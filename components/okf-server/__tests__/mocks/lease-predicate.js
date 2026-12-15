@@ -72,6 +72,18 @@ function opensRegex(text, i) {
 }
 
 /**
+ * The text with every regular-expression metacharacter escaped: the value
+ * interpolated into a pattern matches itself only. ONE spelling of the
+ * escape, so a metacharacter added to one caller cannot go stale in another.
+ *
+ * @param {string} value the value
+ * @returns {string} the escaped value
+ */
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
  * Does the region opened at `from` have a scope of its own? A region is a
  * nested delimiter pair. A parenthesised region has its own scope when it
  * opens a STATEMENT (a subquery: `(FOR m IN y FILTER ...)` or
@@ -516,7 +528,7 @@ function legLocator(kind) {
   // The kind is a VALUE: escaped, so a metacharacter in it matches itself
   // only. Unescaped, the locator is looser than the comparator it must
   // agree with, and it points the read at another leg's statement.
-  const escapedKind = String(kind).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const escapedKind = escapeRegExp(kind);
   const kindClause = new RegExp(`d\\.kind\\s*==\\s*['"]${escapedKind}['"]`);
   const runningClause = /d\.status\s*==\s*['"]running['"]/;
   return {
@@ -609,9 +621,7 @@ function canonicalClauseSet(clauses) {
   const list = Array.isArray(clauses) ? clauses : [clauses];
   const atoms = [];
   for (const clause of list) {
-    const text = normaliseOperators(String(clause))
-      .trim()
-      .replace(/^FILTER\s+/, '');
+    const text = clauseBody(clause);
     const disjuncts = canonicalDisjuncts(text);
     if (disjuncts.length > 1) {
       atoms.push(`(${disjuncts.sort().join(' || ')})`);
@@ -623,31 +633,59 @@ function canonicalClauseSet(clauses) {
 }
 
 /**
- * The GUARD CONJUNCTS of a statement: each top-level FILTER clause split at
- * its top-level `&&`, the FILTER keyword dropped. A clause states a
+ * The GUARD CONJUNCTS of a statement: each top-level FILTER clause read as
+ * its conjunction guards, the FILTER keyword dropped. A clause states a
  * conjunction, and each conjunct is one guard: a clause stating the
  * candidate guard AND the lease guard holds BOTH, and routing the clause as
  * a whole would attribute each guard to the other's bucket.
  *
- * A clause holding a top-level DISJUNCTION is routed whole: `&&` binds
- * tighter than `||`, so its conjunctions are operands of disjuncts, not
- * independent guards (`A && B || C` does not state A on the C branch). The
- * guard is the boolean tree, and the tree-level routing is the canonical
- * form's job, not this split's. The AND/OR keywords are read as the
- * operators they spell.
+ * The guards are read from the boolean TREE, the same one the canonical form
+ * reads: a group holding no disjunction is a conjunction like any other, so
+ * `(A && B)` yields A and B, while a group holding a DISJUNCTION stays one
+ * guard. `&&` binds tighter than `||`, so the conjunctions of a disjunction
+ * are operands of disjuncts, not independent guards (`A && B || C` does not
+ * state A on the C branch). The AND/OR keywords are read as the operators
+ * they spell.
  *
  * @param {string} text the AQL statement
  * @returns {string[]} the guard texts
  */
 function guardConjuncts(text) {
   return filterClauses(text)
-    .flatMap((clause) => {
-      const body = normaliseOperators(clause.replace(/^FILTER\s+/, '')).trim();
-      if (topOperator(body) === '||') return [body];
-      return splitClauses(body, '&&');
-    })
-    .map((guard) => guard.trim())
+    .flatMap((clause) => conjunctGuards(clauseBody(clause)))
     .filter(Boolean);
+}
+
+/**
+ * The guards of one clause body: its conjuncts, descending into a group that
+ * is itself a conjunction.
+ *
+ * @param {string} text the clause body
+ * @returns {string[]} the guard texts
+ */
+function conjunctGuards(text) {
+  const body = text.trim();
+  if (!body || topOperator(body) === '||') return [body];
+  return splitClauses(body, '&&').flatMap((part) => {
+    const inner = groupBody(part);
+    if (inner === null) return [part.trim()];
+    if (topOperator(inner) === '||') return [`(${inner.trim()})`];
+    return conjunctGuards(inner);
+  });
+}
+
+/**
+ * The body of a clause: the FILTER keyword dropped, the AND/OR keywords read
+ * as the operators they spell, trimmed. ONE spelling of the rule, so the
+ * guard router and the canonical form cannot drift.
+ *
+ * @param {string} clause the clause text
+ * @returns {string} its body
+ */
+function clauseBody(clause) {
+  return normaliseOperators(String(clause))
+    .trim()
+    .replace(/^FILTER\s+/, '');
 }
 
 /**
@@ -950,7 +988,7 @@ function canonicalValue(value) {
  *   absent
  */
 function payloadValue(text, key) {
-  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const escaped = escapeRegExp(key);
   const match = new RegExp(`(?:^|[{,])\\s*${escaped}\\s*:\\s*(\\{[^}]*\\}|[^,}]*)`).exec(text);
   return match ? canonicalValue(match[1]) : null;
 }

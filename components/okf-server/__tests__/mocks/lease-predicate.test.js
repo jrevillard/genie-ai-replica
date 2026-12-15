@@ -181,39 +181,34 @@ describe('the canonical form of a lease-bearing clause set', () => {
   // clause; excluding it as a whole drops the candidate guard too, and the
   // candidate comparison then refuses a statement that states the contract.
   test('a clause stating both the candidate and the lease guard is routed per guard', () => {
-    expect(() =>
-      requireCandidateFilter(
-        "FOR d IN c FILTER d.status == 'running' && d.liveness == null RETURN d",
-        "FILTER d.status == 'running'",
-        'boot sweep',
-        'd.liveness'
-      )
-    ).not.toThrow();
-    expect(() =>
-      requireCandidateFilter(
-        "FOR d IN c FILTER d.status == 'running' && d.liveness == null RETURN d",
-        'FILTER d.liveness == null',
-        'boot sweep',
-        'd.liveness'
-      )
-    ).toThrow(/no longer states the candidate filter/);
+    const candidate = (statement, expected) => () =>
+      requireCandidateFilter(statement, expected, 'boot sweep', 'd.liveness');
+    const both = "FOR d IN c FILTER d.status == 'running' && d.liveness == null RETURN d";
+    expect(candidate(both, "FILTER d.status == 'running'")).not.toThrow();
+    expect(candidate(both, 'FILTER d.liveness == null')).toThrow(/no longer states the candidate filter/);
     // The lease guard inside the mixed clause still belongs to the lease
     // predicate: it is exempted from the candidate AND pinned as lease.
     expect(leasePredicate("FILTER d.status == 'running' && d.liveness == null", 'd.liveness')).toBe(
       'd.liveness == null'
     );
-    // The AND keyword spells the same conjunction, in either case.
-    expect(() =>
-      requireCandidateFilter(
-        "FOR d IN c FILTER d.status == 'running' AND d.liveness == null RETURN d",
-        "FILTER d.status == 'running'",
-        'boot sweep',
-        'd.liveness'
+    // A group holding no disjunction is a conjunction like any other: its
+    // guards are routed, not the group as a whole.
+    expect(
+      candidate(
+        `FOR d IN c FILTER (d.status == 'running' && d.liveness == null) RETURN d`,
+        "FILTER d.status == 'running'"
       )
     ).not.toThrow();
+    expect(leasePredicate('FILTER d.a == 1 && (d.liveness == null && d.c == 3)', 'd.liveness')).toBe(
+      'd.liveness == null'
+    );
+  });
+
+  // The AND keyword spells the same conjunction as `&&`, in either case.
+  test.each(['AND', 'and'])('the %s keyword states the same conjunction', (operator) => {
     expect(() =>
       requireCandidateFilter(
-        "FOR d IN c FILTER d.status == 'running' and d.liveness == null RETURN d",
+        `FOR d IN c FILTER d.status == 'running' ${operator} d.liveness == null RETURN d`,
         "FILTER d.status == 'running'",
         'boot sweep',
         'd.liveness'

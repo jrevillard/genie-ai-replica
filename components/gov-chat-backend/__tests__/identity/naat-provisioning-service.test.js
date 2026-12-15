@@ -75,6 +75,35 @@ afterEach(() => {
 });
 
 describe('identity/naat-provisioning-service', () => {
+  it('400s on a genieSub whose shape cannot be a document handle', async () => {
+    const fx = fakePorts();
+    fx.setPorts();
+    for (const bad of ['a/b', '/root', 'trailing/', 'x'.repeat(200), '']) {
+      await expect(service.reconcile(payload({ genieSub: bad }), fx.deps)).rejects.toMatchObject({
+        name: 'ProfileValidationError'
+      });
+    }
+    // The legal shapes still reconcile (UUID-ish, dotted).
+    await expect(
+      service.reconcile(payload({ genieSub: '8c1f2e60-9d3e-4c1a-b4e6-2f7a1d3c5b90' }), fx.deps)
+    ).resolves.toBeTruthy();
+    await expect(service.reconcile(payload({ genieSub: 'user.dot-1@example' }), fx.deps)).resolves.toBeTruthy();
+  });
+
+  it('caps the retry queue and drops the oldest entry when full', () => {
+    const warn = jest.fn();
+    const fill = service._retryQueue.length;
+    for (let i = 0; i < 501 + fill; i++) {
+      service.queueForRetry(
+        { payload: { genieSub: `u${i}`, profileVersion: 1, profile: {} } },
+        { logger: { warn, info: jest.fn(), error: jest.fn() } }
+      );
+    }
+    expect(service._retryQueue.length).toBeLessThanOrEqual(500);
+    expect(warn).toHaveBeenCalled();
+    service._retryQueue.splice(0, service._retryQueue.length); // clean for other tests
+  });
+
   it('adds the desired groups on a fresh user', async () => {
     const t = fakePorts();
     t.setPorts();

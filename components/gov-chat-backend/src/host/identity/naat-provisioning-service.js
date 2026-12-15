@@ -33,6 +33,14 @@ const { assertPort } = require('../../domain/port-check');
 
 const RETRY_MAX_ATTEMPTS = 3;
 const RETRY_DELAY_MS = 2000;
+const RETRY_QUEUE_MAX = 500;
+
+// genieSub becomes a document HANDLE (`UPDATE ${genieSub} IN users`) and a
+// URL segment (GET /:genieSub). ArangoDB keys reject `/` outright and the
+// handle form would split on it; gate the charset at the envelope instead of
+// 500-ing inside the store. (The AQL itself is bind-parameterized — this is
+// a shape gate, not an injection guard.)
+const GENIE_SUB_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._@-]{0,127}$/;
 
 class StaleProfileVersionError extends Error {
   constructor(appliedVersion, incomingVersion) {
@@ -58,6 +66,12 @@ const retryQueue = [];
 let retryTimer = null;
 
 function queueForRetry(entry, deps) {
+  while (retryQueue.length >= RETRY_QUEUE_MAX) {
+    const dropped = retryQueue.shift();
+    (deps.logger || console).warn('[NaatProvisioning] retry queue full — dropped oldest entry', {
+      genieSub: dropped && dropped.payload && dropped.payload.genieSub
+    });
+  }
   retryQueue.push({ ...entry, attempts: entry.attempts || 0 });
   if (!retryTimer) {
     retryTimer = setInterval(() => drainRetryQueue(deps), RETRY_DELAY_MS);
@@ -161,6 +175,9 @@ const service = {
     const { genieSub, iss, profile, profileVersion, replicationId } = payload || {};
     if (!genieSub || typeof genieSub !== 'string') {
       throw new ProfileValidationError('genieSub is required');
+    }
+    if (!GENIE_SUB_PATTERN.test(genieSub)) {
+      throw new ProfileValidationError('genieSub has an invalid shape');
     }
     if (!Number.isInteger(profileVersion) || profileVersion < 1) {
       throw new ProfileValidationError('profileVersion must be a positive integer');

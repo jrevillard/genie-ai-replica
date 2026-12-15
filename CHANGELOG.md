@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **NAAT profile→group sync — the BFF reconciler + the S2S edge** (GL#1238). The NAAT
+  backend can now push a Muslim profile and the BFF reconciles the user's Keycloak group
+  memberships per the naat-data grant law: FULL diff reconcile (a sect switch removes the
+  old shelf and adds the new in one pass — the missing removal was the bug that started the
+  work order), 409 on stale `profileVersion`, `naat-base`/`naat-curation` structurally
+  untouchable, degraded-Keycloak replications queued for a bounded internal retry (202) with
+  the NAAT outbox re-push as the durable path. The mapping is pure (`domain/naat`), driven
+  by a committed dimensions spec drift-guarded against naat-data's generated tables;
+  unknown values skip with a log (never a 400), a bare `shia` provisions nothing
+  sect-gated, `calcMethod` is never a group, `lang` is schema-ready but ignored in v1.
+  Endpoint: `POST/GET /api/internal/naat-profile` — 404 unless
+  `NAAT_SYNC_INTERNAL_ENABLED=1`, bearer + realm role `naat-profile-replicator` required,
+  internal network only (no Kong route). Realm fixtures (`naat-base` + `defaultGroups`, the
+  replicator role, `naat-profile-client` / `naat-provisioner-client` confidential clients)
+  land in `configs/keycloak/genie-realm.yaml`; the chart renders the same four env rows
+  (flag default 0, provisioner secret via `naat-provisioner-secret` Secret) so the
+  config-parity gate stays green.
+
 - **The mobile OKF browser translates to the selected UI locale** (#2595). The Flutter
   concept browser mirrors the web parity (!1437): tree titles and concept card title/body
   translate through the EXISTING translation endpoints via the generated client, the

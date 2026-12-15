@@ -61,8 +61,35 @@ from preparation.prepare import QueryPreparer
 from preparation.translation import TranslationInputTooLongError
 
 from .continuation import canonical_json
-from .registry import ToolDefinition, ToolExecutor
+from .kernel_contracts import (
+    EGRESS_EXTERNAL,
+    EGRESS_INTERNAL,
+    EGRESS_OPEN_WEB,
+    ToolDefinition,
+    ToolExecutor,
+    ToolSource,
+    ToolSourceContext,
+)
 from .run_filesystem import RunFilesystem
+
+__all__ = [
+    "EGRESS_EXTERNAL",
+    "EGRESS_INTERNAL",
+    "EGRESS_OPEN_WEB",
+    "READ_SOURCE_DEFINITION",
+    "SEARCH_KNOWLEDGE_DEFINITION",
+    "WEB_SEARCH_DEFINITION",
+    "DocumentToolSource",
+    "McpToolAdapter",
+    "McpToolBinding",
+    "McpToolSource",
+    "RunFilesystemToolSource",
+    "ToolDefinition",
+    "ToolExecutor",
+    "ToolSource",
+    "ToolSourceContext",
+    "WebSearchToolSource",
+]
 
 # The search query argument, validated on BOTH executor paths (probe and
 # prepared): a missing, non-string or blank query is an argument the
@@ -83,18 +110,6 @@ _QUERY_PARAMETERS = {
     },
     "required": ["query"],
 }
-
-# The egress classes a source may DECLARE it implements (ADR
-# agentic-018 T7): where a tool's call leaves the deployment. ``internal``
-# stays inside, ``open_web`` leaves through the web (the query passes the
-# pii-service first — the Server-Side Tools rule), ``external`` leaves for
-# a named third party — a class no pack declares yet, so the loader
-# refuses it outright. ONE home: the sources declare their classes here
-# and the host's loader reads the same vocabulary.
-EGRESS_INTERNAL = "internal"
-EGRESS_OPEN_WEB = "open_web"
-EGRESS_EXTERNAL = "external"
-
 
 SEARCH_KNOWLEDGE_DEFINITION = ToolDefinition(
     name="search_knowledge",
@@ -150,46 +165,6 @@ WEB_SEARCH_DEFINITION = ToolDefinition(
     # serves, and the same retrieval channel.
     text_fields=("hits",),
 )
-
-
-@dataclass(frozen=True)
-class ToolSourceContext:
-    """What one request hands the sources it builds.
-
-    The core owns the bundle: the caller's identity, the operation
-    budget, the run's preparation entry and the run's two sinks (the
-    preparation status and the insufficiency reason) are all the core's.
-    The host builds the sources FROM the bundle — the host declares
-    WHICH sources and HOW, the core owns WHAT one request carries.
-
-    ``idempotency_keys`` is the resume's carry (ADR agentic-006 §5): per
-    call, not per tool name (#2288), and per sibling — the keys LISTED
-    per dispatch identity in pending order (#2307). The shape, and the
-    resolution at the executor binding, live on
-    ``ResumedSegment.idempotency_keys`` (agent.orchestrator). Unset on
-    every non-resume run.
-    """
-
-    context: CallerContext
-    bearer: str | None
-    operation_budget: OperationBudget
-    preparer: QueryPreparer | None = None
-    on_preparation_status: Callable[[str], None] | None = None
-    abstention_sink: list[str] | None = None
-    idempotency_keys: dict[str, dict[str, list[str]]] | None = None
-
-
-class ToolSource(Protocol):
-    """One declared source of tools.
-
-    The design's §4.3 protocol, verbatim: ONE method, and the core reads
-    only that method. The deployment's facts about a source — the id the
-    catalog names it by, the tools it serves — are the HOST's (the host
-    holds the catalog, and the host discovers a source's tools at
-    startup), so the port does not declare them.
-    """
-
-    def tools(self, context: CallerContext, bearer: str | None) -> Sequence[tuple[ToolDefinition, ToolExecutor]]: ...
 
 
 class DocumentToolSource:

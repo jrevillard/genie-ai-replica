@@ -538,6 +538,36 @@ describe('OkfStepValidate — the load’s evidence grade (#2586)', () => {
     expect(w.text()).not.toContain('10 clean');
   });
 
+  it('counts index failures separately from the report rows (#2736)', async () => {
+    // The summary's clean/needs-review/blocking counts are the REPORT's
+    // findings over the rows it covered. Index-failed pages come from the
+    // repository's FULL concept list and are operational state, not report
+    // findings: two failed pages outside the covered set must not eat into
+    // the covered rows' clean count (the old arithmetic did: 4 covered rows
+    // minus 2 foreign index failures = "2 clean", when the report said all
+    // 4 covered rows were clean).
+    const { w } = mountValidate({
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: { ...reportWith([]), load_complete: false, rows_loaded: 4, rows_eligible: 8, rows_missed: 4 }
+      }),
+      'okf/fetchConcepts': () => ({
+        ok: true,
+        concepts: [
+          { concept_id: 'x1', index_status: 'failed', title: 'X1' },
+          { concept_id: 'x2', index_status: 'failed', title: 'X2' }
+        ]
+      })
+    });
+    await settle(w);
+    expect(w.text()).toContain('4 clean');
+    expect(w.text()).not.toContain('2 clean');
+    // stated in their own clause, not silently dropped
+    expect(w.text()).toContain('2 page(s) failed to index');
+    // and they stay in the issue list the curator acts on
+    expect(w.vm.validationIssues.filter((i) => i.type === 'index_failed')).toHaveLength(2);
+  });
+
   it('states no grade when the load covered the whole repository', async () => {
     const { w } = mountValidate({
       'okf/fetchValidation': () => ({

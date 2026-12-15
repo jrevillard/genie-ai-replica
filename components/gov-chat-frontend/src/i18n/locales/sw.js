@@ -3178,6 +3178,7 @@ export default {
       },
       summary: '{clean} ziko safi · {warnings} zinahitaji ukaguzi · {blockers} zinazuia',
       summaryPartial: '{clean} ziko safi · {warnings} zinahitaji ukaguzi · {blockers} zinazuia — {clause}',
+      summaryIndexFailed: 'kurasa {n} zimeshindwa kuorodheshwa',
       partialCauseNearDup:
         'ukaguzi wa nakala zinazofanana hauku kamili, kwa hivyo baadhi ya nakala zinazofanana zinaweza kukosekana',
       partialCauseLoad:

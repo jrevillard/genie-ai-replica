@@ -3217,6 +3217,7 @@ export default {
       },
       summary: '{clean} fehlerfrei · {warnings} erfordert Prüfung · {blockers} blockierend',
       summaryPartial: '{clean} fehlerfrei · {warnings} erfordert Prüfung · {blockers} blockierend — {clause}',
+      summaryIndexFailed: '{n} Seite(n) konnten nicht indexiert werden',
       partialCauseNearDup: 'der Vergleich auf nahe Dubletten war unvollständig, es können nahe Dubletten fehlen',
       partialCauseLoad:
         'der Bericht hat nur einige Zeilen des Repositorys gelesen, die Zählungen decken daher nur diese Zeilen ab',

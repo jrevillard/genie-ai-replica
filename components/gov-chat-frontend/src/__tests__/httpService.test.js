@@ -266,11 +266,88 @@ describe('httpService', () => {
 
       expect(mockNotificationError).not.toHaveBeenCalled();
     });
+
+    // #2728 — scoped silence: the caller names the statuses it EXPECTS, so
+    // an unexpected status on the same probe still reaches the operator.
+    const makeError = (status, options = {}) => ({
+      config: options,
+      response: { status, statusText: 'x', data: { message: `status ${status}` } }
+    });
+
+    it('silences only the statuses named in silentStatuses', async () => {
+      await expect(responseErrorHandler(makeError(404, { silentStatuses: [404] }))).rejects.toBeDefined();
+      expect(mockNotificationError).not.toHaveBeenCalled();
+
+      mockNotificationError.mockClear();
+      await expect(responseErrorHandler(makeError(500, { silentStatuses: [404] }))).rejects.toBeDefined();
+      expect(mockNotificationError).toHaveBeenCalledWith('status 500');
+    });
+
+    it('logs nothing to the console for a silenced status, and logs an unexpected one', async () => {
+      const consoleSpy = jest.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        await expect(responseErrorHandler(makeError(404, { silentStatuses: [404] }))).rejects.toBeDefined();
+        expect(consoleSpy).not.toHaveBeenCalled();
+
+        await expect(responseErrorHandler(makeError(503, { silentStatuses: [404] }))).rejects.toBeDefined();
+        expect(consoleSpy).toHaveBeenCalled();
+      } finally {
+        consoleSpy.mockRestore();
+      }
+    });
+
+    it('silent: true still silences every status when both options are passed', async () => {
+      await expect(responseErrorHandler(makeError(500, { silent: true, silentStatuses: [404] }))).rejects.toBeDefined();
+      expect(mockNotificationError).not.toHaveBeenCalled();
+    });
   });
 
   // Note: 401 token refresh and error handling tests are complex to test with mocks
   // due to the 'this.axios' context requirement. These behaviors are better tested
   // via integration tests with actual Keycloak/ArangoDB.
+
+  // ========================================================================
+  // ERROR-SHAPE HELPERS (#2790)
+  //
+  // A rejection reaching a consumer may be the httpService envelope
+  // ({status, data, ...}) or a raw axios error ({response: {status, data}}).
+  // The two helpers are the ONE place that knows both shapes.
+  // ========================================================================
+
+  describe('httpErrorStatus / httpErrorBody', () => {
+    it('reads the status and body from the httpService envelope', () => {
+      const err = { status: 404, data: { error: 'DEDUP_JOB_NOT_FOUND' } };
+      expect(httpService.httpErrorStatus(err)).toBe(404);
+      expect(httpService.httpErrorBody(err)).toEqual({ error: 'DEDUP_JOB_NOT_FOUND' });
+    });
+
+    it('reads the status and body from a raw axios error', () => {
+      const err = { response: { status: 409, data: { message: 'conflict' } } };
+      expect(httpService.httpErrorStatus(err)).toBe(409);
+      expect(httpService.httpErrorBody(err)).toEqual({ message: 'conflict' });
+    });
+
+    it('prefers the envelope when a rejection carries both shapes', () => {
+      const err = { status: 500, data: { from: 'envelope' }, response: { status: 404, data: { from: 'axios' } } };
+      expect(httpService.httpErrorStatus(err)).toBe(500);
+      expect(httpService.httpErrorBody(err)).toEqual({ from: 'envelope' });
+    });
+
+    it('returns null (not undefined, not 0) when no status is present', () => {
+      expect(httpService.httpErrorStatus(null)).toBeNull();
+      expect(httpService.httpErrorStatus('a thrown string')).toBeNull();
+      expect(httpService.httpErrorStatus({ message: 'no status anywhere' })).toBeNull();
+    });
+
+    it('keeps status 0 (network error) as a real status', () => {
+      expect(httpService.httpErrorStatus({ status: 0, message: 'Network error' })).toBe(0);
+    });
+
+    it('returns null body when none is present', () => {
+      expect(httpService.httpErrorBody(null)).toBeNull();
+      expect(httpService.httpErrorBody({ status: 500 })).toBeNull();
+    });
+  });
 
   // ========================================================================
   // URL BUILDING

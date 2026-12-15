@@ -3197,6 +3197,7 @@ export default {
       },
       summary: '{clean} limpo(s) · {warnings} precisa(m) de revisão · {blockers} impeditivo(s)',
       summaryPartial: '{clean} limpo(s) · {warnings} precisa(m) de revisão · {blockers} impeditivo(s) — {clause}',
+      summaryIndexFailed: '{n} página(s) não puderam ser indexadas',
       partialCauseNearDup: 'a análise de duplicados próximos foi parcial, por isso podem faltar duplicados próximos',
       partialCauseLoad:
         'o relatório leu apenas algumas linhas do repositório, por isso as contagens cobrem apenas essas linhas',

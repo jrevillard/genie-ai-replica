@@ -3130,6 +3130,7 @@ export default {
       },
       summary: '{clean} سليم · {warnings} يحتاج إلى مراجعة · {blockers} معرقل',
       summaryPartial: '{clean} سليم · {warnings} يحتاج إلى مراجعة · {blockers} معرقل — {clause}',
+      summaryIndexFailed: 'تعذّر فهرسة {n} صفحة',
       partialCauseNearDup: 'كان فحص التكرار القريب جزئيًا، لذا قد تكون هناك تكرارات قريبة مفقودة',
       partialCauseLoad: 'قرأ التقرير بعض صفوف المستودع فقط، لذا تقتصر الأعداد على تلك الصفوف',
       partialClauseBoth: '{load}؛ {nearDup}',

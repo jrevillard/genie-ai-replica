@@ -3197,6 +3197,7 @@ export default {
       },
       summary: '{clean} e hloekileng · {warnings} e hloka tlhahlobo · {blockers} e thibelang',
       summaryPartial: '{clean} e hloekileng · {warnings} e hloka tlhahlobo · {blockers} e thibelang — {clause}',
+      summaryIndexFailed: 'maqephe a {n} a hlolehile ho indexwa',
       partialCauseNearDup:
         'sekolo sa tšoanang ka ho bona se ne ka se sa phetha, ka koo tšoanang ka ho bona tse ding tsa ka lahleheloa',
       partialCauseLoad:

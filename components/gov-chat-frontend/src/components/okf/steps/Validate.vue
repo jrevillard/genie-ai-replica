@@ -853,12 +853,20 @@ export default {
       // IMPOSSIBLE rows either: the base is the covered count (the same
       // number the evidence grade states), so the count can never exceed
       // what the repository holds.
+      //
+      // #2736 — the counts are the REPORT's findings over that base. An
+      // index-failed page comes from the repository's FULL concept list
+      // and says nothing about the report's rows: subtracting it from the
+      // covered base understated the clean count (clamped at 0) while the
+      // caveat claimed the counts covered the report's rows only. They are
+      // stated in their own clause instead, and stay in the issue list.
       let concepts = (this.draft && this.draft.concept_count) || 0;
       if (this.loadPartial) {
         concepts = this.rowsCovered;
       }
-      const blockers = this.validationIssues.filter((i) => i.severity === 'blocker').length;
-      const warnings = this.validationIssues.length - blockers;
+      const reportIssues = this.validationIssues.filter((i) => i.type !== 'index_failed');
+      const blockers = reportIssues.filter((i) => i.severity === 'blocker').length;
+      const warnings = reportIssues.length - blockers;
       const clean = Math.max(0, concepts - blockers - warnings);
       // #2566 — a CAPPED near-dup scan can have MISSED near-duplicate
       // issues, and a PARTIAL load leaves rows the report never read: the
@@ -871,7 +879,17 @@ export default {
             '{clean} clean · {warnings} needs review · {blockers} blocking — {clause}'
           ).replace('{clause}', this.partialClause)
         : this.translate('okf.validation.summary', '{clean} clean · {warnings} needs review · {blockers} blocking');
-      return line.replace('{clean}', clean).replace('{warnings}', warnings).replace('{blockers}', blockers);
+      const indexFailed = this.validationIssues.length - reportIssues.length;
+      const indexClause = indexFailed
+        ? ' · ' +
+          this.translate('okf.validation.summaryIndexFailed', '{n} page(s) failed to index').replace(
+            '{n}',
+            String(indexFailed)
+          )
+        : '';
+      return (
+        line.replace('{clean}', clean).replace('{warnings}', warnings).replace('{blockers}', blockers) + indexClause
+      );
     },
     // #2586/#2716 — how many of the repository's ELIGIBLE rows the report
     // covered. Two counts of different things meet here: rows_missed is

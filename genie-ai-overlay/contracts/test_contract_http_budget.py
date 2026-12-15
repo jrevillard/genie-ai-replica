@@ -168,48 +168,71 @@ def _literal_value(node) -> object:
         return f"<non-literal: {ast.unparse(node)}>"
 
 
-def _spread_retry_values(expr) -> tuple[list, list]:
-    """(ladder values, opaque spreads) for a mapping *expr* spread into a call."""
+def _mapping_retry_values(expr, label: str) -> tuple[list, list]:
+    """(ladder values, opaque markers) for a mapping *expr* passed as *label*.
+
+    A mapping LITERAL is read — its ``max_retries`` key, if it has one, is the
+    ladder. Anything else is reported under *label*: the mapping it points at
+    can be rebound in a nested scope, shadowed by a parameter, mutated in
+    place (``K.update(...)``, ``K['max_retries'] = 5``), merged
+    (``K |= {...}``) or built at runtime, and no scan of the source rules
+    those out — resolving the declaration would certify a ladder the module
+    may never pass.
+    """
     if isinstance(expr, ast.Dict):
         values: list = []
         opaque: list = []
         for key, value in zip(expr.keys, expr.values, strict=True):
             if key is None:
                 # A further spread inside the mapping — the same question, one level down.
-                inner_values, inner_opaque = _spread_retry_values(value)
+                inner_values, inner_opaque = _mapping_retry_values(value, label)
                 values.extend(inner_values)
                 opaque.extend(inner_opaque)
             elif isinstance(key, ast.Constant):
                 if key.value == "max_retries":
-                    values.append(_literal_value(value))
+                    ladder = _literal_value(value)
+                    if ladder is not None:
+                        values.append(ladder)
             else:
                 # A key the scan cannot read (``{K: 5}``) might BE ``max_retries``.
-                opaque.append(f"**{{{ast.unparse(key)}: ...}}")
+                opaque.append(f"{label}{{{ast.unparse(key)}: ...}}")
         return values, opaque
-    # A NAME is never resolved, on purpose. The mapping a name points at can be
-    # rebound in a nested scope, shadowed by a parameter, mutated in place
-    # (``K.update(...)``, ``K['max_retries'] = 5``), merged (``K |= {...}``) or
-    # built at runtime — and no scan of the source rules those out. Resolving
-    # the declaration would certify a ladder the module may never pass, so a
-    # name spread is reported as unreadable instead.
-    return [], [f"**{ast.unparse(expr)}"]
+    return [], [f"{label}{ast.unparse(expr)}"]
+
+
+# Constructor kwargs that carry a retry ladder the scan cannot read from the
+# call: a prebuilt client brings its own, and langchain lifts ``max_retries``
+# out of ``model_kwargs`` into the client it builds (verified against
+# langchain-openai 0.3.23: ``model_kwargs={'max_retries': 5}`` ends on a
+# client with ``max_retries == 5``). Passing ``None`` for any of them is the
+# default — langchain builds its client and the SDK default applies.
+_PREBUILT_CLIENT_KWARGS = ("client", "root_client", "async_client")
+_MAPPING_KWARGS = ("model_kwargs",)
 
 
 class _RetryLadder(NamedTuple):
     """What a scan of the ChatOpenAI constructions in a source found.
 
-    ``values`` is the ladder the constructions SET and ``opaque`` is what they
-    HIDE. ``graph_constructions`` is how many of them are the GRAPH phase's —
-    the one built with comps' ``timeout=VLLM_TIMEOUT``, whose 600 s attempt
-    and retry ladder the worst-case derivation mirrors. The module may hold
-    other constructions (the OpenAI branch holds one), so the graph one is
-    counted on its own: a refactor that moves THAT construction out leaves
-    the others in place, and a count of the whole module would miss it.
+    ``values`` and ``opaque`` cover EVERY construction in the source, not only
+    the graph phase's: any ladder in the file is a movement the derivation
+    mirrors, and a ladder on the other branch is still a ladder someone has
+    to look at. ``graph_constructions`` is how many of the constructions are
+    the GRAPH phase's — the one built with comps' ``timeout=VLLM_TIMEOUT``,
+    whose 600 s attempt and retry ladder the worst-case derivation mirrors.
+    The module may hold other constructions (the OpenAI branch holds one), so
+    the graph one is counted on its own: a refactor that moves THAT
+    construction out leaves the others in place, and a count of the whole
+    module would miss it.
     """
 
     values: list
     opaque: list
     graph_constructions: int
+
+
+def _is_none_literal(node) -> bool:
+    """True for a literal ``None`` and nothing else."""
+    return isinstance(node, ast.Constant) and node.value is None
 
 
 def _chatopenai_retry_ladder(source: str) -> _RetryLadder:
@@ -239,11 +262,21 @@ def _chatopenai_retry_ladder(source: str) -> _RetryLadder:
                 opaque.append(f"*{ast.unparse(arg.value)}")
         for kw in node.keywords:
             if kw.arg == "max_retries":
-                values.append(_literal_value(kw.value))
+                ladder = _literal_value(kw.value)
+                if ladder is not None:
+                    values.append(ladder)
             elif kw.arg is None:
-                spread_values, spread_opaque = _spread_retry_values(kw.value)
+                spread_values, spread_opaque = _mapping_retry_values(kw.value, "**")
                 values.extend(spread_values)
                 opaque.extend(spread_opaque)
+            elif kw.arg in _PREBUILT_CLIENT_KWARGS:
+                if not _is_none_literal(kw.value):
+                    opaque.append(f"{kw.arg}={ast.unparse(kw.value)}")
+            elif kw.arg in _MAPPING_KWARGS:
+                if not _is_none_literal(kw.value):
+                    mapping_values, mapping_opaque = _mapping_retry_values(kw.value, f"{kw.arg}=")
+                    values.extend(mapping_values)
+                    opaque.extend(mapping_opaque)
     return _RetryLadder(values, opaque, graph_constructions)
 
 
@@ -398,8 +431,10 @@ def test_the_retry_ladder_scan_reads_the_spread_forms_too():
     first — so the guard would certify a ladder it never read. The same goes
     for every other spelling of "the ladder is not in a named keyword": a
     starred argument, a mapping key that is not a literal, a name rebound to
-    something the scan cannot resolve. The synthetic sources here are the
-    mutation gate: each one is a construction the scan has to catch, and a
+    something the scan cannot resolve, a ladder routed through
+    ``model_kwargs`` (langchain lifts ``max_retries`` out of it into the
+    client) or through a prebuilt ``client=``. The synthetic sources here are
+    the mutation gate: each one is a construction the scan has to catch, and a
     scan that stopped catching one fails here rather than in a deployment.
     """
     cases = [
@@ -454,9 +489,41 @@ def test_the_retry_ladder_scan_reads_the_spread_forms_too():
         ),
         (
             "a name merged into",
-            "KWARGS = {'model': 'm'}\nKWARGS += {'max_retries': 5}\nChatOpenAI(**KWARGS)",
+            "KWARGS = {'model': 'm'}\nKWARGS |= {'max_retries': 5}\nChatOpenAI(**KWARGS)",
             [],
             ["**KWARGS"],
+        ),
+        (
+            "a ladder carried in model_kwargs",
+            "ChatOpenAI(model='m', timeout=VLLM_TIMEOUT, model_kwargs={'max_retries': 5})",
+            [5],
+            [],
+        ),
+        (
+            "an unreadable model_kwargs mapping",
+            "ChatOpenAI(model_kwargs=KWARGS)",
+            [],
+            ["model_kwargs=KWARGS"],
+        ),
+        (
+            "a model_kwargs mapping with no ladder",
+            "ChatOpenAI(model='m', model_kwargs={'temperature': 0})",
+            [],
+            [],
+        ),
+        (
+            "a prebuilt client",
+            "ChatOpenAI(client=openai.OpenAI(max_retries=5))",
+            [],
+            ["client=openai.OpenAI(max_retries=5)"],
+        ),
+        ("a client=None default", "ChatOpenAI(client=None)", [], []),
+        ("max_retries=None forwarding nothing", "ChatOpenAI(model='m', max_retries=None)", [], []),
+        (
+            "a spread whose max_retries is None",
+            "ChatOpenAI(**{'max_retries': None})",
+            [],
+            [],
         ),
         (
             "a mapping written through a subscript",

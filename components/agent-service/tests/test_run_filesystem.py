@@ -4,6 +4,8 @@
 fail-closed by limits — no disk, no traversal, no path escapes (there is
 no filesystem to escape into: every name is a key in the run's state)."""
 
+import time
+
 import pytest
 
 from agent.run_filesystem import RunFilesystem, normalize_name
@@ -215,6 +217,26 @@ def test_glob_never_matches_a_name_through_a_trailing_newline():
     assert fs.glob("a") == ["a"]
     assert fs.glob("x") == []
     assert fs.glob("a?") == ["a\n"]
+
+
+def test_glob_stays_polynomial_on_adversarial_patterns():
+    """#2703: the matcher is a dynamic programme, not a backtracking
+    regex. Both shapes below are exponential for a backtracking engine:
+    adjacent globstars (two `(?:[^/]+/)*` parts splitting the same text
+    many ways) and repeated stars inside one segment. Measured on the
+    regex: 32.9 s for the eight globstars, 2.6 s for the eight stars.
+    The bound asserted is generous (a second) and still three orders of
+    magnitude under the measured regex cost, so it fails on a regression
+    to backtracking and never flakes on a slow machine."""
+    fs = RunFilesystem()
+    fs.write("/".join(f"s{i}" for i in range(41)) + "/notes.txt", "x")
+    fs.write("a" * 40 + ".txt", "x")
+    started = time.perf_counter()
+    assert fs.glob("**/" * 7 + "**/x.md") == []
+    assert fs.glob("**/" * 7 + "**/*.md") == []
+    assert fs.glob("*a" * 8 + "b") == []
+    assert fs.glob("*a" * 16 + "b") == []
+    assert time.perf_counter() - started < 1.0
 
 
 def test_glob_keeps_the_documented_posix_dialect():

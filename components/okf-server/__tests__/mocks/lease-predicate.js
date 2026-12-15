@@ -34,33 +34,142 @@
 // order carries no meaning (a disjunction and a conjunction are both
 // commutative) while a dropped, negated, reconnected or added clause is a
 // different contract.
+//
+// The canonical form is a form of the PREDICATE a clause states, not of the
+// TEXT it spells it with: the parentheses are read as the structure they
+// express, and the parentheses that carry no meaning are dropped. A
+// statement that states the same predicate in another shape states the
+// same contract.
 
 /**
- * The canonical form of a clause list: the clauses, trimmed, the FILTER
- * keyword stripped, the conjuncts of each clause sorted, and the clauses
- * themselves sorted.
+ * The canonical form of a boolean expression: the OR of its ANDs, each AND
+ * the sorted conjuncts it holds.
  *
- * @param {string} clauseList the normalized clause list
+ * The expression is read as the tree the two boolean operators describe, so
+ * the parentheses are read as what they express: `a && (b || c)` states a
+ * conjunction whose second conjunct is a disjunction, while `a && b || c`
+ * states a disjunction of a conjunction and a term. `&&` binds tighter
+ * than `||`, so the parentheses around a conjunction are redundant wherever
+ * they stand, and the parentheses around a disjunction carry meaning only
+ * where the disjunction is a conjunct.
+ *
+ * @param {string} text the expression, without its FILTER keyword
  * @returns {string} its canonical form
  */
-function canonicalPredicate(clauseList) {
-  return splitClauses(normaliseAnd(String(clauseList)), '||')
-    .map((disjunct) =>
-      splitClauses(disjunct.trim().replace(/^FILTER\s+/, ''), '&&')
-        .map((conjunct) => conjunct.trim())
-        .sort()
-        .join(' && ')
-    )
-    .sort()
-    .join(' || ');
+function canonicalPredicate(text) {
+  return canonicalDisjuncts(text).sort().join(' || ');
 }
 
 /**
- * Split a clause list on an operator, OUTSIDE a quoted literal: inside one
- * the word is text, not an operator (`d.note == 'a || b'` is ONE clause).
- * A split that ignores the quotes canonicalises a clause set the production
- * statement does not state — and the contract check would then pass a
- * different statement than the one in the code.
+ * The canonical CONJUNCTS of a conjunction: each conjunct canonical, with a
+ * nested group flattened when the parentheses it carries are redundant.
+ *
+ * A group whose own operator is a disjunction keeps its parentheses — they
+ * are what makes `a && (b || c)` a different predicate from `a && b || c`.
+ *
+ * @param {string} text the conjunction
+ * @returns {string[]} the canonical conjuncts
+ */
+function canonicalConjuncts(text) {
+  const conjuncts = [];
+  for (const part of splitClauses(text, '&&')) {
+    const body = groupBody(part);
+    if (body === null) {
+      const atom = part.trim();
+      if (atom) conjuncts.push(atom);
+      continue;
+    }
+    if (topOperator(body) === '||') {
+      conjuncts.push(`(${canonicalPredicate(body)})`);
+      continue;
+    }
+    conjuncts.push(...canonicalConjuncts(body));
+  }
+  return conjuncts;
+}
+
+/**
+ * The canonical DISJUNCTS of a disjunction: each disjunct the canonical
+ * form of the conjunction it holds.
+ *
+ * @param {string} text the disjunction
+ * @returns {string[]} the canonical disjuncts
+ */
+function canonicalDisjuncts(text) {
+  const disjuncts = [];
+  for (const part of splitClauses(text, '||')) {
+    const body = groupBody(part);
+    if (body === null) {
+      disjuncts.push(canonicalConjuncts(part).sort().join(' && '));
+      continue;
+    }
+    if (topOperator(body) === '||') {
+      disjuncts.push(...canonicalDisjuncts(body));
+      continue;
+    }
+    disjuncts.push(canonicalConjuncts(body).sort().join(' && '));
+  }
+  return disjuncts;
+}
+
+/**
+ * The BODY of a parenthesised group: the text its parentheses enclose, or
+ * null when the text is not a group.
+ *
+ * The parentheses must span the WHOLE text — `(a) && b` states a group and
+ * a conjunct, not a group of `a) && b`.
+ *
+ * @param {string} text the text
+ * @returns {string|null} the body of the group, or null
+ */
+function groupBody(text) {
+  const trimmed = text.trim();
+  if (!trimmed.startsWith('(') || !trimmed.endsWith(')')) return null;
+  let quote = null;
+  let depth = 0;
+  for (let i = 0; i < trimmed.length; i += 1) {
+    const ch = trimmed[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"') {
+      quote = ch;
+      continue;
+    }
+    if (ch === '(') depth += 1;
+    if (ch === ')') {
+      depth -= 1;
+      if (depth !== 0) continue;
+      return i === trimmed.length - 1 ? trimmed.slice(1, -1) : null;
+    }
+  }
+  return null;
+}
+
+/**
+ * The operator a boolean expression is built on: '||' when it holds a
+ * top-level disjunction, '&&' when it holds a top-level conjunction, null
+ * when it is a single term.
+ *
+ * @param {string} text the expression
+ * @returns {string|null} the operator
+ */
+function topOperator(text) {
+  if (splitClauses(text, '||').length > 1) return '||';
+  if (splitClauses(text, '&&').length > 1) return '&&';
+  return null;
+}
+
+/**
+ * Split a clause list on an operator, OUTSIDE a quoted literal and OUTSIDE
+ * a parenthesised group: inside a literal the word is text, not an operator
+ * (`d.note == 'a || b'` is ONE clause), and inside a group the operator
+ * belongs to the group, not to the clause list (`a && (b || c)` is ONE
+ * conjunction). A split that ignores the quotes or the parentheses
+ * canonicalises a clause set the production statement does not state — and
+ * the contract check would then pass a different statement than the one in
+ * the code.
  *
  * @param {string} text the clause list
  * @param {string} operator the operator to split on ('||' or '&&')
@@ -70,6 +179,7 @@ function splitClauses(text, operator) {
   const parts = [];
   let current = '';
   let quote = null;
+  let depth = 0;
   for (let i = 0; i < text.length; i += 1) {
     const ch = text[i];
     if (quote) {
@@ -82,7 +192,9 @@ function splitClauses(text, operator) {
       current += ch;
       continue;
     }
-    if (text.startsWith(operator, i)) {
+    if (ch === '(') depth += 1;
+    if (ch === ')' && depth > 0) depth -= 1;
+    if (depth === 0 && text.startsWith(operator, i)) {
       parts.push(current);
       current = '';
       i += operator.length - 1;
@@ -249,7 +361,8 @@ function normaliseSpaces(text) {
  * FILTER clauses would CONJOIN, which is a different predicate.
  *
  * A dropped, negated, reconnected or added clause changes this form; the
- * order of the clauses does not.
+ * order of the clauses does not, and neither do the parentheses that carry
+ * no meaning.
  *
  * @param {string|string[]} clauses the clause texts
  * @returns {string} the canonical form of the clause set
@@ -258,17 +371,15 @@ function canonicalClauseSet(clauses) {
   const list = Array.isArray(clauses) ? clauses : [clauses];
   const atoms = [];
   for (const clause of list) {
-    const disjuncts = splitClauses(normaliseAnd(String(clause)), '||')
-      .map((part) => part.trim().replace(/^FILTER\s+/, ''))
-      .filter((part) => part.length);
+    const text = normaliseAnd(String(clause))
+      .trim()
+      .replace(/^FILTER\s+/, '');
+    const disjuncts = canonicalDisjuncts(text);
     if (disjuncts.length > 1) {
-      atoms.push(`(${canonicalPredicate(clause)})`);
+      atoms.push(`(${canonicalPredicate(text)})`);
       continue;
     }
-    for (const conjunct of splitClauses(disjuncts[0] || '', '&&')) {
-      const atom = conjunct.trim();
-      if (atom) atoms.push(atom);
-    }
+    atoms.push(...canonicalConjuncts(text));
   }
   return atoms.sort().join(' && ');
 }

@@ -67,6 +67,7 @@ from typing import NamedTuple
 
 import pytest
 from pytestarch import EvaluableArchitecture, LayeredArchitecture, LayerRule, Rule, get_evaluable_architecture
+from pytestarch.eval_structure.evaluable_architecture import ModuleNameFilter
 
 SERVICE = Path(__file__).resolve().parents[1]
 
@@ -1251,13 +1252,48 @@ def _takes_operation(guard) -> bool:
 _PACK_ALLOWED = ("agent.kernel_contracts",)
 
 
-def _modules_under(roots: tuple[str, ...], graph: EvaluableArchitecture) -> list[str]:
-    """The modules under the given package roots."""
+def _modules_under(roots: tuple[str, ...], graph: EvaluableArchitecture, root: str) -> list[str]:
+    """The modules under the given package roots, relative to the tree's root.
 
-    modules: list[str] = []
-    for root in roots:
-        modules.extend(_modules(graph, root))
-    return modules
+    The roots are PACKAGE names (``packs``), and the graph's nodes carry the
+    tree's own root in front of them (``agent-service.packs.pii.source``):
+    the modules are therefore read off the tree's root and kept when they
+    sit under one of the roots. Reading them under the package root
+    directly finds nothing — the graph knows no node that starts with
+    ``packs.`` — and a rule with no subject is green by looking at nothing.
+    """
+
+    return [module for module in _modules(graph, root) if any(_within(module, name) for name in roots)]
+
+
+def _pack_import_violations(
+    root: str,
+    subjects: list[str],
+    graph: EvaluableArchitecture,
+    allowed: tuple[str, ...],
+) -> set[tuple[str, str]]:
+    """The (pack module, forbidden module) pairs — a pack reaches the
+    kernel through the seam only.
+
+    The rule reads the pack's import TARGETS: what the pack reaches. A
+    rule that named the kernel's PACKAGES would name the seam too (the
+    seam lives inside the kernel's package), and a rule that flags the
+    seam can never be satisfied. The target is the module the import
+    names — the seam, the pack's own files, and nothing else in the
+    service.
+    """
+
+    permitted = {_named(root, name) for name in allowed} | {_named(root, module) for module in subjects}
+    dependencies = graph.get_dependencies(
+        dependents=[ModuleNameFilter(name=_named(root, module)) for module in subjects],
+        dependent_upons=[ModuleNameFilter(name=root)],
+    )
+    return {
+        (importer.identifier, importee.identifier)
+        for pairs in dependencies.values()
+        for importer, importee in pairs
+        if importee.identifier not in permitted
+    }
 
 
 def test_a_kernel_module_imports_no_pack(internal: EvaluableArchitecture) -> None:
@@ -1277,21 +1313,18 @@ def test_a_kernel_module_imports_no_pack(internal: EvaluableArchitecture) -> Non
 def test_a_pack_imports_the_kernel_through_the_seam_only(internal: EvaluableArchitecture) -> None:
     """R8 — a pack imports the kernel through the seam only.
 
-    The rule names EVERY module of the service the pack may not import:
-    the host, the core, the capability, the adapters, the measurement
-    surfaces — everything but the seam module and the pack's own files.
-    A pack that reaches a kernel module imports the kernel's internals,
-    and the seam stops being the contract.
+    The rule reads every module the pack REACHES: the host, the core,
+    the capability, the adapters, the measurement surfaces — everything
+    but the seam module and the pack's own files. A pack that reaches a
+    kernel module imports the kernel's internals, and the seam stops
+    being the contract.
     """
 
-    pack_modules = _modules_under(SERVICE_LAYOUT.packs, internal)
-    forbidden = tuple(
-        module
-        for module in _modules(internal, SERVICE.name)
-        if module not in _PACK_ALLOWED and not _within(module, "packs")
-    )
-    violations = _internal_violations(SERVICE.name, pack_modules, forbidden, internal)
-    assert violations == set()
+    pack_modules = _modules_under(SERVICE_LAYOUT.packs, internal, SERVICE.name)
+    # The rule must INSPECT the packs: an empty subject list would make
+    # it green by looking at nothing.
+    assert pack_modules
+    assert _pack_import_violations(SERVICE.name, pack_modules, internal, _PACK_ALLOWED) == set()
 
 
 def test_leaf_adapters_access_only_the_ports(internal: EvaluableArchitecture) -> None:
@@ -1421,20 +1454,18 @@ def test_the_rules_go_red_on_a_planted_violation(tmp_path: Path) -> None:
     _plant(package, "packs/demo/clean.py", "import fakepkg.kernel_contracts\n")
     packed_layout = layout._replace(packs=("packs",))
     packed_graph = _graph(package, with_libraries=False)
-    pack_modules = _modules_under(packed_layout.packs, packed_graph)
-    pack_forbidden = tuple(
-        module
-        for module in _modules(packed_graph, root)
-        if module not in ("kernel_contracts",) and not _within(module, "packs")
-    )
-    assert _internal_violations(root, pack_modules, pack_forbidden, packed_graph) == set()
+    pack_modules = _modules_under(packed_layout.packs, packed_graph, root)
+    assert pack_modules
+    assert _pack_import_violations(root, pack_modules, packed_graph, ("kernel_contracts",)) == set()
     # The planted violation: a pack that reaches a kernel module. The
-    # graph is read again — the planted file is a NEW module.
+    # graph is read again — the planted file is a NEW module, and the
+    # subject list is read off that graph (a rule that kept the list it
+    # had would look at nothing).
     _plant(package, "packs/demo/leaky.py", "import fakepkg.core.clean\n")
     packed_graph = _graph(package, with_libraries=False)
-    assert _internal_violations(root, pack_modules + ["packs.demo.leaky"], pack_forbidden, packed_graph) == {
-        ("packs.demo.leaky", "core"),
-        ("packs.demo.leaky", "core.clean"),
+    pack_modules = _modules_under(packed_layout.packs, packed_graph, root)
+    assert _pack_import_violations(root, pack_modules, packed_graph, ("kernel_contracts",)) == {
+        ("fakepkg.packs.demo.leaky", "fakepkg.core.clean")
     }
     # And the other direction: a kernel module that reaches the pack.
     _plant(package, "core/clean.py", "import fakepkg.packs.demo.clean\n")

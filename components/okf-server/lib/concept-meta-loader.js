@@ -7,8 +7,10 @@
  *
  * Its consumers: the validation report (#2203), the bulk-dedup analysis
  * (#2232), and the whole-corpus readers that used to take every row in one
- * pass (#2695) — the citation-hub wire, the topic-link authoring load, the
- * curation pass and the editor's concept list. Two of them walked the rows
+ * pass (#2695) — the citation-hub wire, the topic-link authoring load and
+ * the curation pass. (concept-meta-service also pages the collection for the
+ * editor's concept list, but with a DIFFERENT filter and its own OFFSET
+ * browse query: the browse surface, not this pager.) Two of them walked the rows
  * with TWO pagination guarantees (#2579) — the validation loader paged the
  * concept_id KEYSET, the dedup loader paged OFFSET — and an OFFSET page
  * shifts when the corpus moves under it (a concept written or removed

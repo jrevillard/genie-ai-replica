@@ -269,7 +269,11 @@ describe('groupDuplicates hashes each body ONCE (#2699)', () => {
     // expensive part, and one per row is the floor the two passes share.
     const spy = jest.spyOn(String.prototype, 'toLowerCase');
     try {
-      const rows = [row('a', PARA), row('b', PARA), row('c', PARA + ' other')];
+      // Bodies deliberately BELOW the near scan's floor (DUP_MIN_BODY 400):
+      // the near pass then skips shingling, so the only normalizations counted
+      // are the exact pass's. A body long enough to shingle would add its own
+      // calls and the count below would stop measuring the hash passes.
+      const rows = [row('a', 'short body one'), row('b', 'short body one'), row('c', 'short body two')];
       spy.mockClear();
       await service.groupDuplicates(rows);
       // 3 rows, one normalizeBody each. A second hash pass would make it 6.

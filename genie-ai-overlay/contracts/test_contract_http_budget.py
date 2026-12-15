@@ -29,10 +29,12 @@ guess.
 
 The file's other half is the graph call's retry ladder: the vendored
 construction is scanned (in-image, where the vendored ``comps`` exists) and a
-client built WITHOUT a ladder of its own is built and read (in-image, where the
-shipped SDKs are installed) to see the retry count such a client ends up with.
-The scan's own behaviour — the argument forms it has to see through, or refuse
-to see — is pure logic and runs in both venues.
+client built WITHOUT a ladder of its own is built and read (wherever the SDKs
+are installed — in-image that is the pinned stack the deployment ships; a dev
+venv carrying a different langchain-openai judges that venv, not the image) to
+see the retry count such a client ends up with. The scan's own behaviour — the
+argument forms it has to see through, or refuse to see — is pure logic and
+runs in both venues.
 
 It runs in CI via ``contract:unit``; wiring matters as much as the code here,
 because ``pytest.ini`` sets ``testpaths = tests`` and a file in this directory
@@ -174,6 +176,67 @@ def _callee_names(node) -> set[str]:
     return set()
 
 
+def _target_names(targets) -> list[str]:
+    """Every name a binding target binds, through tuple unpacking."""
+    names: list[str] = []
+    for target in targets:
+        if isinstance(target, ast.Name):
+            names.append(target.id)
+        elif isinstance(target, ast.Attribute):
+            names.append(target.attr)
+        elif isinstance(target, (ast.Tuple, ast.List)):
+            names.extend(_target_names(target.elts))
+    return names
+
+
+def _binding_checks(targets, value) -> list[tuple[str, ast.expr]]:
+    """(name, source) pairs a binding offers to the alias follower.
+
+    A tuple unpack pairs element with element — ``A, B = ChatOpenAI, object``
+    binds only A to the constructor — and any other shape binds every name to
+    the whole value.
+    """
+    if (
+        isinstance(value, (ast.Tuple, ast.List))
+        and len(targets) == 1
+        and isinstance(targets[0], (ast.Tuple, ast.List))
+        and len(targets[0].elts) == len(value.elts)
+    ):
+        checks: list[tuple[str, ast.expr]] = []
+        for element, source in zip(targets[0].elts, value.elts, strict=False):
+            if isinstance(element, ast.Name):
+                checks.append((element.id, source))
+            elif isinstance(element, ast.Attribute):
+                checks.append((element.attr, source))
+        return checks
+    return [(name, value) for name in _target_names(targets)]
+
+
+def _exotic_alias_bindings(tree: ast.Module, aliases: set[str]) -> list[str]:
+    """Markers for binding shapes the alias follower cannot turn into names.
+
+    A parameter default (``def build(cls=ChatOpenAI): ...``), a walrus, a
+    ``for`` target and a subscript container all bind the constructor under a
+    name this scan cannot follow — but a construction through such a binding
+    is exactly the movement the guard exists to catch, so each shape is
+    reported instead of silently certified.
+    """
+    markers: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            defaults = list(node.args.defaults) + [d for d in node.args.kw_defaults if d is not None]
+            if any(_callee_names(default) & aliases for default in defaults):
+                markers.append(f"def {node.name}(...): a parameter default binds the constructor")
+        elif isinstance(node, ast.NamedExpr) and (_callee_names(node.value) & aliases):
+            markers.append(f"{ast.unparse(node.target)} := ... binds the constructor")
+        elif isinstance(node, ast.For) and (_referenced_names(node.iter) & aliases):
+            markers.append(f"for ... in {ast.unparse(node.iter)}: binds the constructor")
+        elif isinstance(node, ast.Assign) and any(isinstance(t, ast.Subscript) for t in node.targets):
+            if _referenced_names(node.value) & aliases:
+                markers.append(f"{ast.unparse(node.targets[0])} = ... binds the constructor")
+    return markers
+
+
 def _chatopenai_aliases(tree: ast.Module) -> tuple[set[str], list[str]]:
     """Local names bound to langchain-openai's ``ChatOpenAI``, renames included.
 
@@ -181,14 +244,16 @@ def _chatopenai_aliases(tree: ast.Module) -> tuple[set[str], list[str]]:
     ``from langchain_openai import ChatOpenAI as _C`` makes every construction
     invisible to it, and a guard that a rename can switch off is not a guard.
     The import map is the fix, and it is cheap. A name bound to an alias
-    (``LLM = ChatOpenAI``, ``self.factory = ChatOpenAI``) or a subclass of one
+    (``LLM = ChatOpenAI``, ``self.factory = ChatOpenAI``, a tuple unpack that
+    pairs an element with it) or a subclass of one
     (``class MyChat(ChatOpenAI)``) builds the same client under another name,
     so it is followed too.
 
-    Returns ``(aliases, opaque)``: the names, and the markers for a SUBCLASS
-    that carries its own retry state — a class-level ``max_retries`` default
-    or a custom ``__init__`` — whose ladder this scan cannot read from a call
-    site. A clean subclass is followed like any other alias.
+    Returns ``(aliases, opaque)``: the names, the markers for a SUBCLASS that
+    carries its own retry state — a class-level ``max_retries`` default or a
+    custom ``__init__`` — and the bindings the follower cannot turn into names
+    (``_exotic_alias_bindings``). A clean subclass is followed like any other
+    alias.
     """
     aliases = {"ChatOpenAI"}
     opaque: list[str] = []
@@ -205,33 +270,25 @@ def _chatopenai_aliases(tree: ast.Module) -> tuple[set[str], list[str]]:
     while changed:
         changed = False
         for node in ast.walk(tree):
-            names: list[str] = []
-            hits = False
-            if isinstance(node, ast.Assign):
-                for target in node.targets:
-                    if isinstance(target, ast.Name):
-                        names.append(target.id)
-                    elif isinstance(target, ast.Attribute):
-                        names.append(target.attr)
-                hits = bool(_callee_names(node.value) & aliases)
-            elif isinstance(node, ast.AnnAssign) and node.value is not None:
-                if isinstance(node.target, ast.Name):
-                    names = [node.target.id]
-                elif isinstance(node.target, ast.Attribute):
-                    names = [node.target.attr]
-                hits = bool(_callee_names(node.value) & aliases)
-            elif isinstance(node, ast.ClassDef):
-                names = [node.name]
-                hits = any(_callee_names(base) & aliases for base in node.bases)
-                if hits and _subclass_carries_retry_state(node):
-                    marker = f"{node.name}: a ChatOpenAI subclass carrying its own retry state"
-                    if marker not in opaque:
-                        opaque.append(marker)
-            if hits:
-                for name in names:
-                    if name not in aliases:
-                        aliases.add(name)
+            if isinstance(node, ast.ClassDef):
+                if any(_callee_names(base) & aliases for base in node.bases):
+                    if _subclass_carries_retry_state(node):
+                        marker = f"{node.name}: a ChatOpenAI subclass carrying its own retry state"
+                        if marker not in opaque:
+                            opaque.append(marker)
+                    if node.name not in aliases:
+                        aliases.add(node.name)
                         changed = True
+                continue
+            checks: list[tuple[str, ast.expr]] = []
+            if isinstance(node, ast.Assign):
+                checks = _binding_checks(node.targets, node.value)
+            elif isinstance(node, ast.AnnAssign) and node.value is not None:
+                checks = _binding_checks([node.target], node.value)
+            for name, source in checks:
+                if name not in aliases and _callee_names(source) & aliases:
+                    aliases.add(name)
+                    changed = True
     return aliases, opaque
 
 
@@ -362,6 +419,7 @@ def _chatopenai_retry_ladder(source: str) -> _RetryLadder:
     aliases, subclass_opaque = _chatopenai_aliases(tree)
     values: list = []
     opaque: list = list(subclass_opaque)
+    opaque.extend(_exotic_alias_bindings(tree, aliases))
     graph_constructions = 0
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
@@ -506,7 +564,8 @@ def test_the_composed_graph_call_retry_ladder_is_the_sdk_default():
         import pytest
 
         pytest.skip(
-            "the openai SDK or langchain-openai is not installed in this venue — the composed-ladder half runs in-image"
+            "the openai SDK or langchain-openai is not installed in this venue — "
+            "the composed-ladder half runs wherever the SDKs are installed"
         )
     llm = ChatOpenAI(
         openai_api_key="contract-probe-not-a-real-key",
@@ -719,6 +778,30 @@ def test_the_retry_ladder_scan_reads_the_spread_forms_too():
             "if not isinstance(cfg, ChatOpenAI):\n    pass",
             [],
             [],
+        ),
+        (
+            "a constructor bound by tuple unpack",
+            "GRAPH_LLM, PLAIN_LLM = ChatOpenAI, object\nGRAPH_LLM(model='m', max_retries=5)",
+            [5],
+            [],
+        ),
+        (
+            "a constructor bound as a parameter default",
+            "def build(cls=ChatOpenAI):\n    return cls(max_retries=5)",
+            [],
+            ["def build(...): a parameter default binds the constructor"],
+        ),
+        (
+            "a constructor bound by a walrus",
+            "if (LLM := ChatOpenAI):\n    pass",
+            [],
+            ["LLM := ... binds the constructor"],
+        ),
+        (
+            "a constructor bound in a for target",
+            "for cls in (ChatOpenAI,):\n    pass",
+            [],
+            ["for ... in (ChatOpenAI,): binds the constructor"],
         ),
         (
             "a positional argument",

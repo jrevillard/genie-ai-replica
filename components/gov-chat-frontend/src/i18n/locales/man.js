@@ -3171,7 +3171,7 @@ export default {
       indexFailedRemedy:
         'Kipel̦o̦k peij eo ilo editor eo im kōjparok (kōjparok eo ej bar index), ak bar ajeje jikin kakwōn eo jān source eo an.',
       severity: {
-        blocker: 'Kabōjrak',
+        blocker: 'Ej kabōjrak',
         warning: 'Aikuj etale',
         info: 'Info'
       },

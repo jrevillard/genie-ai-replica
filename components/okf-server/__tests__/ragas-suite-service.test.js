@@ -54,6 +54,15 @@ function llmResponse(obj) {
   return { data: { choices: [{ message: { content: JSON.stringify(obj) } }] } };
 }
 
+/** The model the mocked SIDECAR judged with: its own RAGAS_JUDGE_MODEL when
+ * set (the Compose contract — one variable, both containers), else the model
+ * it discovered. RAGAS_SIDECAR_JUDGE_MODEL lets a test express the DIVERGED
+ * case: on Kubernetes the two containers read different env maps, so the
+ * server can carry a pin the sidecar never saw. */
+function sidecarJudgeModel() {
+  return process.env.RAGAS_SIDECAR_JUDGE_MODEL || process.env.RAGAS_JUDGE_MODEL || 'm';
+}
+
 const GEN_SAMPLES = [
   {
     user_input: 'What seasons apply to tomato planting?',
@@ -131,7 +140,7 @@ beforeEach(() => {
             // variable is set, else with the model it discovered — the
             // mock says so, so the record the service writes is the one a
             // real deployment would produce.
-            generator: { model: process.env.RAGAS_JUDGE_MODEL || 'm', embed_model: 'e' }
+            generator: { model: sidecarJudgeModel(), embed_model: 'e' }
           }
         })
       );
@@ -149,7 +158,7 @@ beforeEach(() => {
               context_recall: 0.5,
               answer_relevancy: 1.0
             })),
-            model: process.env.RAGAS_JUDGE_MODEL || 'm',
+            model: sidecarJudgeModel(),
             n: 2
           }
         })
@@ -1009,6 +1018,32 @@ describe('run', () => {
       else process.env.RAGAS_JUDGE_MODEL = prevModel;
       if (prevPin === undefined) delete process.env.VLLM_LLM_MODEL_ID;
       else process.env.VLLM_LLM_MODEL_ID = prevPin;
+    }
+  });
+
+  it('the fidelity names the SIDECAR model when the two containers are pinned differently', async () => {
+    // The DIVERGED case #2710 exists for: on Kubernetes the two containers
+    // read different env maps, so this server can carry a pin the sidecar
+    // never saw. The record must name the model that judged — not the
+    // local pin, which would be a model that never judged.
+    const prevModel = process.env.RAGAS_JUDGE_MODEL;
+    const prevSidecar = process.env.RAGAS_SIDECAR_JUDGE_MODEL;
+    process.env.RAGAS_JUDGE_MODEL = 'server/pin';
+    process.env.RAGAS_SIDECAR_JUDGE_MODEL = 'sidecar/discovered';
+    try {
+      const sk = await makeSuite();
+      const suite = await svc.getSuite('me', sk);
+      expect(suite.payload.judge.model).toBe('sidecar/discovered');
+      const begun = await svc.beginRunSuite('me', sk, { mode: 'whatif' }, {});
+      await begun.done;
+      const doc = await svc.getRunSuite('me', sk, begun.run_key);
+      expect(doc.payload.fidelity.judge.model).toBe('sidecar/discovered');
+      expect(doc.payload.fidelity.judge.sidecar_reported_model).toBe('sidecar/discovered');
+    } finally {
+      if (prevModel === undefined) delete process.env.RAGAS_JUDGE_MODEL;
+      else process.env.RAGAS_JUDGE_MODEL = prevModel;
+      if (prevSidecar === undefined) delete process.env.RAGAS_SIDECAR_JUDGE_MODEL;
+      else process.env.RAGAS_SIDECAR_JUDGE_MODEL = prevSidecar;
     }
   });
 

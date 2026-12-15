@@ -186,7 +186,7 @@ max_cosine, proposal}` — where `max_cosine` is always MEASURED (the run's reco
   listable `/models` endpoint, and a base that does not needs an explicit pin. The OKF server's own
   judge rows follow the same contract. A deliberate pin belongs in the env map of BOTH containers
   (`okf.ragas.env` and `okf.server.env`): the two read different maps, and a pin in one leaves
-  them disagreeing about the judge model. Chart 0.2.196.
+  them disagreeing about the judge model. Chart 0.2.197.
 - **The Testing Lab names the judge model that actually scored** (#2710).
   With the judge model discovered on the judge base, the OKF server's fidelity block kept
   recording the deployment's model spelling — a model that never judged whenever the judge base

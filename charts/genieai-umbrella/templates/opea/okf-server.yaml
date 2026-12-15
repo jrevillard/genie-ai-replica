@@ -75,9 +75,9 @@ This server's own advisor calls resolve their model from that base the
 same way (services/vllm-model-cache.js: pin -> discovery -> a loud error)
 — but only where the base can be LISTED and reached WITHOUT a credential:
 this container carries no judge credential (RAGAS_JUDGE_API_KEY is empty
-here, exactly as in Compose, so the GPU bearer never travels to another
-endpoint). A PROTECTED judge base needs an explicit RAGAS_JUDGE_API_KEY in
-okf.server.env.
+here, exactly as in Compose) and its credential rule sends the deployment
+bearer only to the deployment endpoint. A PROTECTED judge base needs an
+explicit RAGAS_JUDGE_API_KEY in okf.server.env.
 
 A deliberate model pin goes through the env map of BOTH containers
 (okf.server.env AND okf.ragas.env): the two read different maps, so a pin

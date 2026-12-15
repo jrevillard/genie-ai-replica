@@ -65,6 +65,14 @@ class ProfileValidationError extends Error {
 const retryQueue = [];
 let retryTimer = null;
 
+// Per-genieSub serialization: the realistic same-process race is the NAAT
+// outbox replay racing the degraded-queue drain for the SAME user — both
+// compute their diff against the same prior state and the loser's save
+// would silently drop the winner's tracking. Chains per sub; the map holds
+// only ACTIVE subs (entries delete on settle), so it cannot grow without
+// bound.
+const inFlightReconciles = new Map();
+
 function queueForRetry(entry, deps) {
   while (retryQueue.length >= RETRY_QUEUE_MAX) {
     const dropped = retryQueue.shift();
@@ -169,6 +177,28 @@ const service = {
    *         KeycloakDegradedError (degraded → 202 by the router)
    */
   async reconcile(payload, deps = {}) {
+    const genieSubKey = payload && typeof payload.genieSub === 'string' ? payload.genieSub : null;
+    const previous = genieSubKey ? inFlightReconciles.get(genieSubKey) : null;
+    const run = (previous ? previous.catch(() => {}) : Promise.resolve()).then(() => reconcileOnce(payload, deps));
+    if (genieSubKey) {
+      inFlightReconciles.set(genieSubKey, run);
+      // both handlers: a bare finally() would fork an UNHANDLED rejection
+      // (the caller handles run, not run's cleanup fork)
+      run.then(
+        () => {
+          if (inFlightReconciles.get(genieSubKey) === run) inFlightReconciles.delete(genieSubKey);
+        },
+        () => {
+          if (inFlightReconciles.get(genieSubKey) === run) inFlightReconciles.delete(genieSubKey);
+        }
+      );
+    }
+    return run;
+  }
+};
+
+async function reconcileOnce(payload, deps = {}) {
+  {
     const log = deps.logger || console;
     const { groups, store } = portsFor(deps);
 
@@ -262,15 +292,26 @@ const service = {
     // diff's adds); removed accumulates the removal history for diagnostics.
     const inForce = [...new Set([...previouslyApplied.filter((g) => desiredSet.has(g)), ...added])];
     const now = new Date().toISOString();
-    await store.saveApplied(genieSub, {
-      profile,
-      profileVersion,
-      appliedGroups: inForce,
-      removedGroups: [...new Set([...previouslyRemoved, ...removed])].filter((g) => !inForce.includes(g)),
-      replicationId: replicationId || null,
-      iss: iss || null,
-      appliedAt: now
-    });
+    try {
+      await store.saveApplied(genieSub, {
+        profile,
+        profileVersion,
+        appliedGroups: inForce,
+        removedGroups: [...new Set([...previouslyRemoved, ...removed])].filter((g) => !inForce.includes(g)),
+        replicationId: replicationId || null,
+        iss: iss || null,
+        appliedAt: now
+      });
+    } catch (err) {
+      // Lost the version CAS (a concurrent apply won the race). Re-read so
+      // the 409 carries the REAL current version — the outbox re-reads,
+      // re-pushes and converges.
+      if (err && err.versionConflict) {
+        const fresh = await store.getApplied(genieSub);
+        throw new StaleProfileVersionError(fresh ? fresh.profileVersion : 0, profileVersion);
+      }
+      throw err;
+    }
 
     log.info('[NaatProvisioning] reconciled', {
       genieSub,
@@ -283,7 +324,7 @@ const service = {
     });
     return { applied: { added, removed }, anomalies, skipped };
   }
-};
+}
 
 module.exports = {
   ...service,

@@ -100,6 +100,19 @@ describe('http/naat-profile-routes', () => {
     expect((await post(app)).status).toBe(404);
   });
 
+  it('404 on edge-originated calls — the marker header is refused even with the flag on', async () => {
+    process.env.NAAT_SYNC_INTERNAL_ENABLED = '1';
+    try {
+      // No auth header at all: the marker check fires BEFORE auth, so a
+      // 404 (not 401) proves the edge rule ran first.
+      const { app } = makeApp();
+      const res = await request(app).get('/api/internal/naat-profile').set('X-NAAT-Internal-Blocked', '1');
+      expect(res.status).toBe(404);
+    } finally {
+      delete process.env.NAAT_SYNC_INTERNAL_ENABLED;
+    }
+  });
+
   it('401 without a bearer token', async () => {
     process.env.NAAT_SYNC_INTERNAL_ENABLED = '1';
     const { app } = makeApp();
@@ -111,6 +124,37 @@ describe('http/naat-profile-routes', () => {
     process.env.NAAT_SYNC_INTERNAL_ENABLED = '1';
     const { app } = makeApp({ verifyImpl: jest.fn().mockRejectedValue(new Error('bad')) });
     expect((await post(app, { token: 'forged' })).status).toBe(401);
+  });
+
+  it('azp pin: unset accepts any role-bearing client; set rejects a token naming another client', async () => {
+    // unset (default): role is the only gate
+    process.env.NAAT_SYNC_INTERNAL_ENABLED = '1';
+    delete process.env.KC_NAAT_PROFILE_CLIENT_ID;
+    let res = await post(
+      makeApp({ claims: { iss: 'kc', sub: 'svc', realm_access: { roles: ['naat-profile-replicator'] } } }).app
+    );
+    expect(res.status).toBe(200);
+
+    // set: the token must NAME the pinned client
+    process.env.KC_NAAT_PROFILE_CLIENT_ID = 'naat-profile-client';
+    try {
+      const named = {
+        ...{ iss: 'kc', sub: 'svc', realm_access: { roles: ['naat-profile-replicator'] } },
+        azp: 'naat-profile-client'
+      };
+      expect((await post(makeApp({ claims: named }).app)).status).toBe(200);
+      const other = {
+        ...{ iss: 'kc', sub: 'svc', realm_access: { roles: ['naat-profile-replicator'] } },
+        azp: 'some-other-client'
+      };
+      res = await post(makeApp({ claims: other }).app);
+      expect(res.status).toBe(403);
+      expect(res.body.error).toContain('pinned client');
+      const unnamed = { ...{ iss: 'kc', sub: 'svc', realm_access: { roles: ['naat-profile-replicator'] } } }; // no azp at all
+      expect((await post(makeApp({ claims: unnamed }).app)).status).toBe(403);
+    } finally {
+      delete process.env.KC_NAAT_PROFILE_CLIENT_ID;
+    }
   });
 
   it('403 when the token lacks the naat-profile-replicator role (a wrong client)', async () => {

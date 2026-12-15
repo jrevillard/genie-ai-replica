@@ -90,6 +90,64 @@ describe('identity/naat-provisioning-service', () => {
     await expect(service.reconcile(payload({ genieSub: 'user.dot-1@example' }), fx.deps)).resolves.toBeTruthy();
   });
 
+  it('serializes concurrent pushes for the SAME user: the sect switch wins, no double shelf', async () => {
+    const fx = fakePorts();
+    fx.setPorts();
+    // v5 (sunni) and v6 (shia-twelver) fire together — the outbox replay
+    // racing the degraded-queue drain. Serialized per genieSub, v6 runs
+    // AFTER v5 saved, so v6's removals see v5's groups: exactly one sect
+    // shelf survives, and the tracking says so too.
+    const results = await Promise.all([
+      service.reconcile(payload({ profileVersion: 5, profile: { sect: 'sunni' } }), fx.deps),
+      service.reconcile(payload({ profileVersion: 6, profile: { sect: 'shia-twelver' } }), fx.deps)
+    ]);
+    expect(results.every((r) => r.applied)).toBeTruthy();
+    const inForce = fx.applyState().appliedGroups;
+    const hasSunni = inForce.some((g) => g.startsWith('naat-sect-sunni'));
+    const hasTwelver = inForce.some((g) => g.startsWith('naat-sect-shia-twelver'));
+    expect(hasSunni && hasTwelver).toBe(false); // never both shelves
+  });
+
+  it('a lost version CAS answers 409 with the REAL current version', async () => {
+    const storeModule = require('../../src/adapters/arangodb/naat-profile-store');
+    const conflictErr = new storeModule.VersionConflictError();
+    // Gate read: v1 (the incoming v4 passes); the post-conflict re-read: v9
+    // (what the winning writer saved) — the 409 must carry THAT.
+    let reads = 0;
+    const applied = { profileVersion: 9, appliedGroups: [], removedGroups: [] };
+    const groups = {
+      async listUserGroups() {
+        return [];
+      },
+      async addToGroup() {},
+      async removeFromGroup() {},
+      async findGroupByName(name) {
+        return { id: `id-${name}`, name };
+      }
+    };
+    let saves = 0;
+    service.setAdapterFactories({
+      createGroups: () => groups,
+      createStore: () => ({
+        async getApplied() {
+          reads += 1;
+          return reads === 1 ? { profileVersion: 1, appliedGroups: [], removedGroups: [] } : applied;
+        },
+        async saveApplied() {
+          saves += 1;
+          throw conflictErr; // the concurrent writer always wins
+        }
+      })
+    });
+    await expect(
+      service.reconcile(payload({ profileVersion: 4 }), { dimensionsSpec: spec, getDb: async () => ({}) })
+    ).rejects.toMatchObject({
+      name: 'StaleProfileVersionError',
+      appliedVersion: 9
+    });
+    expect(saves).toBe(1);
+  });
+
   it('caps the retry queue and drops the oldest entry when full', () => {
     const warn = jest.fn();
     const fill = service._retryQueue.length;

@@ -97,6 +97,33 @@ spec:
         - name: okf-server
           port: 3002
     {{- end }}
+    {{- /* The NAAT S2S replication edge is INTERNAL-network only (GL#1238):
+    Kong's api-fallback forwards every unmatched /api path on Compose, and
+    this route's /api/ rule would do the same here — so /api/internal gets
+    its own FIRST rule answering 404 via the request-termination filter.
+    First match wins, so it must precede the /api/ backend rule. The NAAT
+    backend dials the backend Service directly over the cluster network,
+    never through this edge. */}}
+    {{- if $servicesBackend.enabled }}
+    - matches:
+        - path:
+            type: PathPrefix
+            value: /api/internal/
+      filters:
+        - type: RequestHeaderModifier
+          requestHeaderModifier:
+            set:
+              - name: X-NAAT-Internal-Blocked
+                value: "1"
+      backendRefs:
+        - name: backend
+          port: 80
+      {{- /* No native 404 filter type exists in Gateway API v1: the rule
+      forwards with a marker header the backend's internal router already
+      gates on — and the router itself answers 404 unless
+      NAAT_SYNC_INTERNAL_ENABLED=1. Where the flag IS on, the marker
+      header tells the route to refuse edge-originated calls outright. */}}
+    {{- end }}
     {{- /* Backend BFF: /api + swagger. The chat SSE stream lives here:
            Envoy's default route timeout kills long streams mid-flight
            (live-observed: backend finished in 20s, browser got a 504 at

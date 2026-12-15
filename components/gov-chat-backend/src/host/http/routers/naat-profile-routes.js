@@ -68,15 +68,18 @@ function verifierFor(deps) {
  * @param {Function} deps.getDb - resolves the live Arango handle
  * @param {Object} [deps.logger]
  */
-module.exports = function naatProfileRoutes(depsArg = {}) {
-  // The composition root mounts this router with no injected service — the
-  // route supplies its own defaults (host layer may require anything), and
-  // tests override any of them.
+module.exports = function naatProfileRoutes(depsArg) {
+  // The composition root mounts this router with no injected service — and
+  // registerRoutes calls routeModule(service) with service = null for such
+  // routes (the `= {}` default would NOT cover null, only undefined — the
+  // factory then threw and the route was skipped at boot, feature dead
+  // while the suite stayed green). `|| {}` covers both.
+  const arg = depsArg || {};
   const deps = {
-    dimensionsSpec: depsArg.dimensionsSpec || DIMENSIONS_SPEC,
-    getDb: depsArg.getDb || (routeDeps && routeDeps.getDb) || null,
-    logger: depsArg.logger || logger,
-    tokenVerifier: depsArg.tokenVerifier || null
+    dimensionsSpec: arg.dimensionsSpec || DIMENSIONS_SPEC,
+    getDb: arg.getDb || (routeDeps && routeDeps.getDb) || null,
+    logger: arg.logger || logger,
+    tokenVerifier: arg.tokenVerifier || null
   };
   const log = deps.logger;
   const router = express.Router();
@@ -84,6 +87,14 @@ module.exports = function naatProfileRoutes(depsArg = {}) {
   const enabled = () => String(process.env.NAAT_SYNC_INTERNAL_ENABLED) === '1';
 
   router.use((req, res, next) => {
+    // The public edge must NEVER carry this path: Kong's api-fallback
+    // (Compose) and the HTTPRoute /api/ rule (chart) would otherwise
+    // forward it from the internet. The edge answers 404 at nginx /
+    // annotates with the marker header (httproute.yaml) — refuse any
+    // request that still carries it, flag on or off.
+    if (req.get('X-NAAT-Internal-Blocked')) {
+      return res.status(404).json({ error: 'Not found' });
+    }
     if (!enabled()) return res.status(404).json({ error: 'Not found' });
     next();
   });
@@ -113,6 +124,21 @@ module.exports = function naatProfileRoutes(depsArg = {}) {
       });
       return res.status(403).json({ error: 'naat-profile-replicator role required' });
     }
+    // Optional client pin (KC_NAAT_PROFILE_CLIENT_ID, the compose/env docs
+    // describe it): when set, the token must NAME that client (azp / client
+    // id claim). Default unset = role-pinned only — any service account
+    // holding the replicator role is accepted.
+    const pinnedClient = process.env.KC_NAAT_PROFILE_CLIENT_ID;
+    if (pinnedClient) {
+      const namedClient = claims.azp || claims.client_id || null;
+      if (namedClient !== pinnedClient) {
+        log.warn('[NaatProfileRoutes] token does not name the pinned client', {
+          azp: namedClient,
+          pinnedClient
+        });
+        return res.status(403).json({ error: 'token does not name the pinned client' });
+      }
+    }
     req.serviceClaims = claims;
     next();
   };
@@ -132,6 +158,12 @@ module.exports = function naatProfileRoutes(depsArg = {}) {
           error: err.message,
           appliedVersion: err.appliedVersion
         });
+      }
+      if (err && err.missingUser) {
+        // NAAT-only user, never provisioned in the BFF (users docs are
+        // created lazily at the user's first authenticated BFF request).
+        // 404 lets the NAAT outbox dead-letter instead of retrying forever.
+        return res.status(404).json({ error: 'user-not-found', genieSub: payload.genieSub });
       }
       if (err.degraded) {
         queueForRetry({ payload }, callDeps);

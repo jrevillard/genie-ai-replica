@@ -72,21 +72,27 @@ function opensRegex(text, i) {
 }
 
 /**
- * Does the text at `from` open a SUBQUERY? An AQL subquery is a parenthesised
- * STATEMENT: it opens with a statement keyword, not with an expression. The
- * distinction matters wherever a scan crosses a nested region: a mere GROUP
- * states the same scope as the text around it, while a subquery has a scope
- * of its own (its FILTER clauses, its field mentions and its operators belong
- * to it). A keyword must be a whole word: `FOR_each` is a field.
+ * Does the region opened at `from` have a scope of its own? A region is a
+ * nested delimiter pair. A parenthesised region has its own scope when it
+ * opens a STATEMENT (a subquery: `(FOR m IN y FILTER ...)`), not when it is
+ * a mere group; a bracketed region has one when it opens an AQL inline
+ * filter (`[* FILTER ...]`, `[FILTER ...]`); a brace region is an object
+ * literal and never has one. A mere group states the same scope as the
+ * text around it. The keywords are case-insensitive like the rest of AQL,
+ * and a keyword must be a whole word: `FOR_each` is a field.
  *
  * @param {string} text the scanned text
- * @param {number} from the position to read from
- * @returns {boolean} true when a subquery starts at from
+ * @param {string} opener the opening delimiter ('(', '[' or '{')
+ * @param {number} from the position just after the opener
+ * @returns {boolean} true when the region has a scope of its own
  */
-function isSubqueryStart(text, from) {
+function opensOwnScope(text, opener, from) {
   let i = from;
   while (i < text.length && /\s/.test(text[i])) i += 1;
-  return /^(FOR|LET|RETURN|COLLECT)\b/.test(text.slice(i));
+  const rest = text.slice(i);
+  if (opener === '(') return /^(FOR|LET|RETURN|COLLECT)\b/i.test(rest);
+  if (opener === '[') return /^\*?\s*FILTER\b/i.test(rest);
+  return false;
 }
 
 /**
@@ -619,12 +625,23 @@ function canonicalClauseSet(clauses) {
  * candidate guard AND the lease guard holds BOTH, and routing the clause as
  * a whole would attribute each guard to the other's bucket.
  *
+ * A clause holding a top-level DISJUNCTION is routed whole: `&&` binds
+ * tighter than `||`, so its conjunctions are operands of disjuncts, not
+ * independent guards (`A && B || C` does not state A on the C branch). The
+ * guard is the boolean tree, and the tree-level routing is the canonical
+ * form's job, not this split's. The AND/OR keywords are read as the
+ * operators they spell.
+ *
  * @param {string} text the AQL statement
  * @returns {string[]} the guard texts
  */
 function guardConjuncts(text) {
   return filterClauses(text)
-    .flatMap((clause) => splitClauses(clause.replace(/^FILTER\s+/, ''), '&&'))
+    .flatMap((clause) => {
+      const body = normaliseOperators(clause.replace(/^FILTER\s+/, '')).trim();
+      if (topOperator(body) === '||') return [body];
+      return splitClauses(body, '&&');
+    })
     .map((guard) => guard.trim())
     .filter(Boolean);
 }
@@ -708,11 +725,11 @@ function namesField(clause, field) {
       quote = ch;
       continue;
     }
-    if (ch === '(') {
-      scopes.push(isSubqueryStart(clause, i + 1));
+    if (ch === '(' || ch === '[' || ch === '{') {
+      scopes.push(opensOwnScope(clause, ch, i + 1));
       continue;
     }
-    if (ch === ')') {
+    if (ch === ')' || ch === ']' || ch === '}') {
       if (scopes.length) scopes.pop();
       continue;
     }

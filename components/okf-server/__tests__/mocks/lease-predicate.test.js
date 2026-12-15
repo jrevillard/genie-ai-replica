@@ -202,6 +202,26 @@ describe('the canonical form of a lease-bearing clause set', () => {
     expect(leasePredicate("FILTER d.status == 'running' && d.liveness == null", 'd.liveness')).toBe(
       'd.liveness == null'
     );
+    // The AND keyword spells the same conjunction.
+    expect(() =>
+      requireCandidateFilter(
+        "FOR d IN c FILTER d.status == 'running' AND d.liveness == null RETURN d",
+        "FILTER d.status == 'running'",
+        'boot sweep',
+        'd.liveness'
+      )
+    ).not.toThrow();
+  });
+
+  // The per-guard routing must not accept a MIXED statement: `&&` binds
+  // tighter than `||`, so `A && B || C` does not state A on the C branch,
+  // and a clause holding a top-level disjunction is routed whole.
+  test('a clause mixing conjunction and disjunction is not split into independent guards', () => {
+    const mixed = "FOR d IN c FILTER d.status == 'running' && d.liveness == null || d.liveness.at <= @s RETURN d";
+    expect(() => requireCandidateFilter(mixed, "FILTER d.status == 'running'", 'boot sweep', 'd.liveness')).toThrow(
+      /no longer states the candidate filter/
+    );
+    expect(leasePredicate(mixed, 'd.liveness')).not.toBe('d.liveness == null || d.liveness.at <= @s');
   });
 
   // #2765: the kind is a VALUE interpolated into a regular expression; a
@@ -241,5 +261,11 @@ describe('the canonical form of a lease-bearing clause set', () => {
         'liveness'
       )
     ).toBe('d.liveness == null');
+    // AQL keywords are case-insensitive, and an inline filter's bracket
+    // region has a scope of its own too.
+    expect(leasePredicate('FILTER LENGTH((for m in y FILTER m.liveness != null RETURN m)) == 0', 'liveness')).toBe(
+      null
+    );
+    expect(leasePredicate('FILTER LENGTH(d.items[* FILTER CURRENT.liveness != null]) == 0', 'liveness')).toBe(null);
   });
 });

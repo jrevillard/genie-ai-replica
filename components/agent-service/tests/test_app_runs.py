@@ -1232,6 +1232,7 @@ def test_the_pack_is_declared_where_the_redaction_service_runs(tmp_path, monkeyp
     model = _assembled_app(monkeypatch, tmp_path)
     monkeypatch.setenv("PII_SERVICE_URL", "http://pii-service:8000")
     monkeypatch.setenv("OKF_ENABLED", "1")
+    monkeypatch.delenv("PII_SERVICE_ENABLED", raising=False)
     with TestClient(app_module.app) as client:
         response = client.post("/v1/runs", json=BODY)
 
@@ -1289,6 +1290,18 @@ def test_the_sidecar_s_own_gate_declares_the_pack(tmp_path, monkeypatch):
         client.post("/v1/runs", json=BODY)
     names = [definition["function"]["name"] for definition in model.requests[0]["tool_definitions"]]
     assert names == ["search_knowledge", "read_source", "redact_text"]
+
+    # The explicit 0 wins over the web-search tier too: a sidecar the
+    # operator parked is parked, whatever else asks for redaction.
+    model = _assembled_app(monkeypatch, tmp_path, web_pair=True)
+    monkeypatch.setenv("AGENT_WEB_SEARCH_ENABLED", "1")
+    monkeypatch.setenv("PII_SERVICE_ENABLED", "0")
+    monkeypatch.delenv("OKF_ENABLED", raising=False)
+    with TestClient(app_module.app) as client:
+        client.post("/v1/runs", json=BODY)
+    names = [definition["function"]["name"] for definition in model.requests[0]["tool_definitions"]]
+    assert "web_search" in names
+    assert "redact_text" not in names
 
 
 def test_a_half_wired_web_pair_answers_503_naming_the_missing_knob(monkeypatch):

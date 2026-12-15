@@ -266,11 +266,22 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
     # derives the flag as the union of its two consumers (the OKF pillar
     # and the agent's web search), and the chart names the service to the
     # agent only with the web-search sub-tier (#2772 carries the OKF-pillar
-    # half there). The sidecar's flag wins when it is set — that is the
-    # operator's word about whether the service is THERE.
+    # half there). The sidecar's flag wins when it is SET — that is the
+    # operator's word about whether the service is THERE, against every
+    # other signal.
     pii_url = str(env.get("PII_SERVICE_URL", "")).strip()
-    sidecar_enabled = str(env.get("PII_SERVICE_ENABLED", "")).strip() or str(env.get("OKF_ENABLED", "")).strip()
-    pii_deployed = sidecar_enabled == "1" or str(env.get("AGENT_WEB_SEARCH_ENABLED", "")).strip() == "1"
+    sidecar_enabled = str(env.get("PII_SERVICE_ENABLED", "")).strip()
+    if sidecar_enabled:
+        # The operator's word about whether the service is THERE: an
+        # explicit gate decides, even against the web-search tier — a
+        # deployment that parked the sidecar is not handed a tool whose
+        # every call fails.
+        pii_deployed = sidecar_enabled == "1"
+    else:
+        pii_deployed = (
+            str(env.get("OKF_ENABLED", "")).strip() == "1"
+            or str(env.get("AGENT_WEB_SEARCH_ENABLED", "")).strip() == "1"
+        )
     skills_dir = str(env.get("AGENT_SKILLS_DIR", "")).strip()
     deployed_skills = load_skills(Path(skills_dir)) if skills_dir else ()
     skill_catalogue = skills_catalogue_text(deployed_skills)

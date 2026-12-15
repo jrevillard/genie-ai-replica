@@ -27,6 +27,12 @@ in-image contract jobs, where it checks that the reader still exists so the debt
 record's "closing this needs a patch" stays an accurate description rather than a
 guess.
 
+The file's other half is the graph call's retry ladder: the vendored
+construction is scanned (in-image, where the vendored ``comps`` exists) and the
+client that construction ends up with is built and read (in-image, where the
+shipped SDKs are installed). The scan's own behaviour — the ``**`` spread forms
+it has to see through — is pure logic and runs in both venues.
+
 It runs in CI via ``contract:unit``; wiring matters as much as the code here,
 because ``pytest.ini`` sets ``testpaths = tests`` and a file in this directory
 that no job names is a suite that never runs.
@@ -113,29 +119,109 @@ def test_the_vendored_graph_transformer_reads_vllm_timeout(comps):
     )
 
 
-def _chatopenai_max_retries_kwargs(module):
-    """Every explicit ``max_retries=`` value on a ``ChatOpenAI(...)`` call in *module*.
+def _chatopenai_aliases(tree: ast.Module) -> set[str]:
+    """Local names bound to langchain-openai's ``ChatOpenAI``, renames included.
+
+    A scan that recognises only the literal name is defeated by a rename:
+    ``from langchain_openai import ChatOpenAI as _C`` makes every construction
+    invisible to it, and a guard that a rename can switch off is not a guard.
+    The import map is the fix, and it is cheap.
+    """
+    aliases = {"ChatOpenAI"}
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.ImportFrom):
+            continue
+        module = node.module or ""
+        if module != "langchain_openai" and not module.startswith("langchain_openai."):
+            continue
+        for alias in node.names:
+            if alias.name == "ChatOpenAI":
+                aliases.add(alias.asname or alias.name)
+    return aliases
+
+
+def _literal_value(node) -> object:
+    """The value of *node*, or a marker when it is not a literal."""
+    try:
+        return ast.literal_eval(node)
+    except (ValueError, TypeError):
+        return f"<non-literal: {ast.unparse(node)}>"
+
+
+def _module_level_dicts(tree: ast.Module) -> dict[str, ast.Dict]:
+    """Module-level ``NAME = {...}`` bindings, by name."""
+    bound: dict[str, ast.Dict] = {}
+    for node in tree.body:
+        if not isinstance(node, ast.Assign) or not isinstance(node.value, ast.Dict):
+            continue
+        for target in node.targets:
+            if isinstance(target, ast.Name):
+                bound[target.id] = node.value
+    return bound
+
+
+def _spread_retry_values(expr, module_dicts) -> tuple[list, list]:
+    """(ladder values, opaque spreads) for the mapping *expr* spreads into a call."""
+    if isinstance(expr, ast.Name):
+        resolved = module_dicts.get(expr.id)
+        if resolved is None:
+            return [], [f"**{expr.id}"]
+        expr = resolved
+    if isinstance(expr, ast.Dict):
+        return _mapping_retry_values(expr, module_dicts)
+    return [], [f"**{ast.unparse(expr)}"]
+
+
+def _mapping_retry_values(node: ast.Dict, module_dicts) -> tuple[list, list]:
+    """(ladder values, opaque spreads) carried by the mapping literal *node*."""
+    values: list = []
+    opaque: list = []
+    for key, value in zip(node.keys, node.values, strict=True):
+        if key is None:
+            # A further spread inside the mapping — the same question, one level down.
+            inner_values, inner_opaque = _spread_retry_values(value, module_dicts)
+            values.extend(inner_values)
+            opaque.extend(inner_opaque)
+        elif isinstance(key, ast.Constant) and key.value == "max_retries":
+            values.append(_literal_value(value))
+    return values, opaque
+
+
+def _chatopenai_retry_ladder(source: str) -> tuple[list, list]:
+    """The retry ladder a ``ChatOpenAI(...)`` call carries in *source*.
+
+    Two lists, because there are two questions. The first is what the call
+    SETS: the ``max_retries=`` values it names, whether as a plain keyword or
+    carried inside a ``**`` spread whose content is statically visible (a dict
+    literal, or a module-level name bound to one). The second is what the call
+    HIDES: a spread the scan cannot read, so the ladder it carries is unknown
+    — and the caller has to refuse to certify a ladder it never saw rather
+    than pass on the strength of the ones it did.
 
     Parsed, not substring-matched, for the same reason
     ``_vllm_timeout_is_a_client_timeout`` is: a mention in a comment or
     docstring is not a constructor argument.
     """
-    tree = ast.parse(inspect.getsource(module))
-    found = []
+    tree = ast.parse(source)
+    aliases = _chatopenai_aliases(tree)
+    module_dicts = _module_level_dicts(tree)
+    values: list = []
+    opaque: list = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
         names = {n.id for n in ast.walk(node.func) if isinstance(n, ast.Name)}
         names |= {n.attr for n in ast.walk(node.func) if isinstance(n, ast.Attribute)}
-        if "ChatOpenAI" not in names:
+        if not (names & aliases):
             continue
         for kw in node.keywords:
             if kw.arg == "max_retries":
-                try:
-                    found.append(ast.literal_eval(kw.value))
-                except (ValueError, TypeError):
-                    found.append(f"<non-literal: {ast.unparse(kw.value)}>")
-    return found
+                values.append(_literal_value(kw.value))
+            elif kw.arg is None:
+                spread_values, spread_opaque = _spread_retry_values(kw.value, module_dicts)
+                values.extend(spread_values)
+                opaque.extend(spread_opaque)
+    return values, opaque
 
 
 def test_the_vendored_chatopenai_carries_no_explicit_retry_ladder(comps):
@@ -143,23 +229,30 @@ def test_the_vendored_chatopenai_carries_no_explicit_retry_ladder(comps):
 
     ``genieai_dataprep_arangodb`` derives the graph phase's worst case from
     ``(1 + DEFAULT_MAX_RETRIES) x VLLM_TIMEOUT`` — comps' hardcoded 600 s per
-    attempt multiplied by the retry count the client ends up with. comps v1.5
-    builds its ``ChatOpenAI`` with NO ``max_retries`` kwarg, langchain-openai
-    passes nothing to the client when the field is ``None``, and the openai
-    SDK then applies its own ``DEFAULT_MAX_RETRIES = 2`` (which retries
-    timeouts and connection errors — the dead-GPU case the derivation exists
-    for). If an OPEA bump adds an explicit ladder, or the SDK's default
-    moves, the derived 45,000 s default no longer describes the phase —
-    this file is where that surfaces, because the mocked suite cannot see
-    vendored comps.
+    attempt multiplied by the retry count the client ends up with. comps
+    builds its ``ChatOpenAI`` with NO ``max_retries`` kwarg (this test),
+    langchain-openai passes nothing to the client when the field is ``None``
+    (``test_the_composed_graph_call_retry_ladder_is_the_sdk_default``), and
+    the openai SDK then applies its own ``DEFAULT_MAX_RETRIES = 2`` (which
+    retries timeouts and connection errors — the dead-GPU case the derivation
+    exists for). If an OPEA bump adds an explicit ladder, hides one in a
+    ``**`` spread, or the SDK's default moves, the derived 45,000 s default no
+    longer describes the phase — this file is where that surfaces, because
+    the mocked suite cannot see vendored comps.
     """
     module = importlib.import_module("comps.dataprep.src.integrations.arangodb")
-    explicit = _chatopenai_max_retries_kwargs(module)
+    explicit, opaque = _chatopenai_retry_ladder(inspect.getsource(module))
     assert not explicit, (
         f"the vendored comps dataprep now sets an explicit ChatOpenAI retry ladder "
         f"({explicit}) — the graph phase's worst-case derivation in "
         "genieai_dataprep_arangodb.py mirrors the openai SDK DEFAULT (2 retries x "
         "the 600 s VLLM_TIMEOUT) and must be re-derived against what comps now passes"
+    )
+    assert not opaque, (
+        f"the vendored comps dataprep now builds its ChatOpenAI through a spread ({opaque}) whose "
+        "retry ladder this scan cannot read — the graph phase's worst-case derivation mirrors the "
+        "openai SDK default, and a ladder hidden in a mapping is a ladder nobody pinned: re-derive "
+        "it against what comps now passes"
     )
     try:
         import openai
@@ -174,6 +267,138 @@ def test_the_vendored_chatopenai_carries_no_explicit_retry_ladder(comps):
         "worst-case derivation assumes 2 retries on top of comps' 600 s attempt, and the "
         "derived default moves with it"
     )
+
+
+def test_the_composed_graph_call_retry_ladder_is_the_sdk_default():
+    """The MIDDLE leg of the retry chain, pinned by behaviour instead of prose.
+
+    The chain has three layers and the derivation in ``genieai_dataprep_arangodb``
+    mirrors all three: comps builds its ``ChatOpenAI`` with no ``max_retries``
+    (``test_the_vendored_chatopenai_carries_no_explicit_retry_ladder``),
+    langchain-openai forwards ``max_retries`` to the openai client only when
+    its own field is not ``None``, and the openai SDK applies its
+    ``DEFAULT_MAX_RETRIES`` when the client is built with no ladder of its own.
+
+    The middle layer used to be evidenced by a COMMENT — "langchain-openai
+    0.3.23 passes nothing when it is None" — and a comment is not a pin: a
+    langchain-openai bump that turned ``None`` into an explicit larger ladder
+    would leave the derivation under-counting the phase's worst case with
+    nothing red anywhere, which is the exact silent-movement class #2522 was.
+    This test builds the client the way comps builds it and reads the retry
+    count the client actually ends up with, so the composed chain is observed
+    rather than asserted in prose.
+    """
+    try:
+        import openai
+        from langchain_openai import ChatOpenAI
+    except ImportError:
+        import pytest
+
+        pytest.skip(
+            "the openai SDK or langchain-openai is not installed in this venue — the composed-ladder half runs in-image"
+        )
+    llm = ChatOpenAI(
+        openai_api_key="contract-probe-not-a-real-key",
+        openai_api_base="http://127.0.0.1:1/v1",
+        model="contract-probe",
+        temperature=0.0,
+        max_tokens=16,
+        top_p=1.0,
+        timeout=600,
+    )
+    effective = _effective_client_retries(llm)
+    assert effective is not None, (
+        "the langchain-openai client no longer exposes the retry count it ended up with — the "
+        "graph phase's worst-case derivation cannot be checked against what the client does"
+    )
+    assert effective == openai.DEFAULT_MAX_RETRIES, (
+        f"the composed retry ladder moved: a ChatOpenAI built with no max_retries ends up retrying "
+        f"{effective} times, not the openai SDK's default {openai.DEFAULT_MAX_RETRIES} — "
+        "langchain-openai now forwards a ladder of its own, so the graph phase's worst-case "
+        "derivation (genieai_dataprep_arangodb.py) must be re-derived against what is installed"
+    )
+
+
+def _effective_client_retries(llm) -> int | None:
+    """The retry count the openai client under *llm* actually ended up with.
+
+    langchain-openai exposes that client in more than one shape across
+    versions (the ``openai.OpenAI`` client itself, a resource wrapping it),
+    so the probe takes the first candidate carrying an integer ``max_retries``
+    — the openai SDK's own attribute, and the one the derivation mirrors.
+    """
+    for name in ("root_client", "client", "async_client"):
+        candidate = getattr(llm, name, None)
+        if candidate is None:
+            continue
+        for holder in (candidate, getattr(candidate, "_client", None)):
+            retries = getattr(holder, "max_retries", None)
+            if isinstance(retries, int) and not isinstance(retries, bool):
+                return retries
+    return None
+
+
+def test_the_retry_ladder_scan_reads_the_spread_forms_too():
+    """The scan has to see a ladder hidden in a ``**`` spread.
+
+    A scan that reads only the named keywords passes unseen on
+    ``ChatOpenAI(**kwargs)`` — the shape an upstream refactor reaches for
+    first — so the guard would certify a ladder it never read. The synthetic
+    sources here are the mutation gate: each one is a construction the scan
+    has to catch, and a scan that stopped catching one fails here rather than
+    in a deployment.
+    """
+    cases = [
+        ("a named keyword", "ChatOpenAI(model='m', max_retries=5)", [5], []),
+        (
+            "a dict literal spread",
+            "ChatOpenAI(**{'max_retries': 5})",
+            [5],
+            [],
+        ),
+        (
+            "a module-level mapping spread",
+            "KWARGS = {'max_retries': 5}\nChatOpenAI(**KWARGS)",
+            [5],
+            [],
+        ),
+        (
+            "an aliased import",
+            "from langchain_openai import ChatOpenAI as _C\n_C(model='m', max_retries=5)",
+            [5],
+            [],
+        ),
+        (
+            "a mapping carrying another spread",
+            "ChatOpenAI(**{'model': 'm', **build_kwargs()})",
+            [],
+            ["**build_kwargs()"],
+        ),
+        (
+            "an unreadable spread",
+            "ChatOpenAI(**build_kwargs())",
+            [],
+            ["**build_kwargs()"],
+        ),
+        (
+            "a construction with no ladder",
+            "ChatOpenAI(model='m', timeout=600)",
+            [],
+            [],
+        ),
+        (
+            "a mention in a comment",
+            "ChatOpenAI(model='m')  # max_retries=9",
+            [],
+            [],
+        ),
+    ]
+    for label, source, expected_values, expected_opaque in cases:
+        values, opaque = _chatopenai_retry_ladder(source)
+        assert values == expected_values, f"the scan reads {values} for {label} — it should read {expected_values}"
+        assert opaque == expected_opaque, (
+            f"the scan reports {opaque} as unreadable for {label} — it should report {expected_opaque}"
+        )
 
 
 def _overlay_dataprep_source() -> str:

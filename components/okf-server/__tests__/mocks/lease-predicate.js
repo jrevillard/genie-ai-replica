@@ -117,7 +117,8 @@ function canonicalDisjuncts(text) {
  * null when the text is not a group.
  *
  * The parentheses must span the WHOLE text — `(a) && b` states a group and
- * a conjunct, not a group of `a) && b`.
+ * a conjunct, not a group of `a) && b`. The layers are peeled: `((a))` and
+ * `(a)` state the same thing, so the body is what both enclose.
  *
  * @param {string} text the text
  * @returns {string|null} the body of the group, or null
@@ -125,10 +126,27 @@ function canonicalDisjuncts(text) {
 function groupBody(text) {
   const trimmed = text.trim();
   if (!trimmed.startsWith('(') || !trimmed.endsWith(')')) return null;
+  let body = trimmed;
+  while (body.startsWith('(') && body.endsWith(')')) {
+    const inner = enclosed(body);
+    if (inner === null) break;
+    body = inner.trim();
+  }
+  return body === trimmed ? null : body;
+}
+
+/**
+ * The text a parenthesised group encloses, or null when the parentheses do
+ * not span the whole text.
+ *
+ * @param {string} text the text
+ * @returns {string|null} the enclosed text, or null
+ */
+function enclosed(text) {
   let quote = null;
   let depth = 0;
-  for (let i = 0; i < trimmed.length; i += 1) {
-    const ch = trimmed[i];
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
     if (quote) {
       if (ch === quote) quote = null;
       continue;
@@ -141,7 +159,7 @@ function groupBody(text) {
     if (ch === ')') {
       depth -= 1;
       if (depth !== 0) continue;
-      return i === trimmed.length - 1 ? trimmed.slice(1, -1) : null;
+      return i === text.length - 1 ? text.slice(1, -1) : null;
     }
   }
   return null;
@@ -242,7 +260,10 @@ function endsClause(flat, i) {
  * clause is identified by what it SAYS, not by where it sits.
  *
  * A FILTER keyword inside a quoted literal is TEXT, not a keyword — the
- * same rule the clause splitter follows.
+ * same rule the clause splitter follows. A FILTER keyword inside a
+ * SUBQUERY is a clause of that subquery: it belongs to another scope,
+ * and a clause the statement does not state at its own level is a clause
+ * the contract check must not compare.
  *
  * @param {string} text the AQL statement
  * @returns {string[]} the clause texts, each including its FILTER keyword
@@ -252,6 +273,7 @@ function filterClauses(text) {
   const clauses = [];
   let quote = null;
   let start = -1;
+  let depth = 0;
   for (let i = 0; i < flat.length; i += 1) {
     const ch = flat[i];
     if (quote) {
@@ -262,13 +284,21 @@ function filterClauses(text) {
       quote = ch;
       continue;
     }
-    if (flat.startsWith('FILTER ', i) && (i === 0 || !/[A-Za-z0-9_]/.test(flat[i - 1]))) {
+    if (ch === '(') {
+      depth += 1;
+      continue;
+    }
+    if (ch === ')') {
+      if (depth > 0) depth -= 1;
+      continue;
+    }
+    if (depth === 0 && flat.startsWith('FILTER ', i) && (i === 0 || !/[A-Za-z0-9_]/.test(flat[i - 1]))) {
       if (start >= 0) clauses.push(flat.slice(start, i).trim());
       start = i;
       i += 'FILTER '.length - 1;
       continue;
     }
-    if (endsClause(flat, i)) {
+    if (depth === 0 && endsClause(flat, i)) {
       // The clause ENDS here — and the scan continues: a LET between two
       // FILTER clauses states the same predicate, so the FILTER after it
       // is a clause of its own.
@@ -371,12 +401,12 @@ function canonicalClauseSet(clauses) {
   const list = Array.isArray(clauses) ? clauses : [clauses];
   const atoms = [];
   for (const clause of list) {
-    const text = normaliseAnd(String(clause))
+    const text = normaliseOperators(String(clause))
       .trim()
       .replace(/^FILTER\s+/, '');
     const disjuncts = canonicalDisjuncts(text);
     if (disjuncts.length > 1) {
-      atoms.push(`(${canonicalPredicate(text)})`);
+      atoms.push(`(${disjuncts.sort().join(' || ')})`);
       continue;
     }
     atoms.push(...canonicalConjuncts(text));
@@ -543,13 +573,18 @@ function updatedCollection(text) {
 }
 
 /**
- * The AND keyword as the operator the canonical form splits on — outside
- * a quoted literal, where the word is text and not an operator.
+ * The AQL operator KEYWORDS as the operators the canonical form splits on:
+ * the AND keyword as `&&`, the OR keyword as `||` — outside a quoted
+ * literal, where the word is text and not an operator.
+ *
+ * The two spellings of one operator state one predicate, so the canonical
+ * form reads one of them: a group spelled with the OR keyword is a group,
+ * not an atom.
  *
  * @param {string} text the clause list
- * @returns {string} the same text with the keyword normalised
+ * @returns {string} the same text with the keywords normalised
  */
-function normaliseAnd(text) {
+function normaliseOperators(text) {
   let out = '';
   let quote = null;
   for (let i = 0; i < text.length; i += 1) {
@@ -560,14 +595,14 @@ function normaliseAnd(text) {
       continue;
     }
     if (ch === "'" || ch === '"') {
-      quote = ch;
       out += ch;
+      quote = ch;
       continue;
     }
     const rest = text.slice(i);
-    const keyword = /^(\s+)AND(\s+)/.exec(rest);
+    const keyword = /^(\s+)(AND|OR)(\s+)/.exec(rest);
     if (keyword) {
-      out += `${keyword[1]}&&${keyword[2]}`;
+      out += `${keyword[1]}${keyword[2] === 'AND' ? '&&' : '||'}${keyword[3]}`;
       i += keyword[0].length - 1;
       continue;
     }

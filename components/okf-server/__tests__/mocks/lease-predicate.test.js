@@ -13,7 +13,7 @@
 // These tests pin both directions: the forms that must agree, and the forms
 // that must differ.
 
-const { canonicalClauseSet } = require('./lease-predicate');
+const { canonicalClauseSet, wholeFilter } = require('./lease-predicate');
 
 describe('the canonical form of a lease-bearing clause set', () => {
   test('a parenthesised disjunction states the same form as a bare one', () => {
@@ -59,6 +59,34 @@ describe('the canonical form of a lease-bearing clause set', () => {
   test('a disjunction split across two FILTER clauses conjoins — a different predicate', () => {
     expect(canonicalClauseSet('FILTER d.a == 1 || d.b == 2')).not.toBe(
       canonicalClauseSet(['FILTER d.a == 1', 'FILTER d.b == 2'])
+    );
+  });
+  test('the AND and OR keywords state the same predicate as their symbols', () => {
+    expect(canonicalClauseSet('FILTER d.a == 1 AND d.b == 2')).toBe(canonicalClauseSet('FILTER d.a == 1 && d.b == 2'));
+    expect(canonicalClauseSet('FILTER d.a == 1 OR d.b == 2')).toBe(canonicalClauseSet('FILTER d.a == 1 || d.b == 2'));
+  });
+
+  test('a group spelled with the OR keyword stays a group', () => {
+    expect(canonicalClauseSet('FILTER (d.a == 1 OR d.b == 2) && d.c == 3')).not.toBe(
+      canonicalClauseSet('FILTER d.a == 1 OR d.b == 2 && d.c == 3')
+    );
+  });
+
+  test('nested parentheses state the same predicate as one layer', () => {
+    expect(canonicalClauseSet('FILTER d.x == 0 || ((d.a == 1 || d.b == 2))')).toBe(
+      canonicalClauseSet('FILTER d.x == 0 || (d.a == 1 || d.b == 2)')
+    );
+  });
+
+  test("a subquery's FILTER is a clause of that subquery, not of the statement", () => {
+    expect(wholeFilter("LET live = (FOR x IN other FILTER x.ok RETURN x) FILTER d.status == 'running'")).toBe(
+      "d.status == 'running'"
+    );
+  });
+
+  test('a statement that moves a guard into a subquery states another contract', () => {
+    expect(wholeFilter('FILTER (f.a == 1) FILTER LENGTH(FOR m IN y FILTER m.b == 2) == 0')).not.toBe(
+      wholeFilter('FILTER LENGTH(FOR m IN y FILTER f.a == 1 && m.b == 2) == 0')
     );
   });
 });

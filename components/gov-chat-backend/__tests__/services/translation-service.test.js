@@ -206,10 +206,10 @@ describe('TranslationService', () => {
       // after it starts (all that announces it is a per-call stderr
       // TimeoutOverflowWarning). The knob saturates at the ceiling
       // instead — the largest bound setTimeout can actually arm. The
-      // 20-digit string is the same path via Infinity: parseInt of a value
+      // 400-digit string is the true Infinity path: parseInt of a value
       // too large for a double rounds to Infinity, and the max clamp
       // catches it like any other over-ceiling value.
-      for (const huge of ['5000000000', '99999999999999999999']) {
+      for (const huge of ['5000000000', '9'.repeat(400)]) {
         setEnv('TRANSLATION_TIMEOUT_MS', huge);
         jest.isolateModules(() => {
           translationService = require('../../services/translation-service');
@@ -229,8 +229,10 @@ describe('TranslationService', () => {
         translationService = require('../../services/translation-service');
       });
       expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('TRANSLATION_TIMEOUT_MS=7000'));
-      // Nothing refused: the honored value draws no warn.
-      expect(logger.warn).not.toHaveBeenCalled();
+      // Nothing refused: the honored value draws no knob warn (scoped to
+      // the knob name so an unrelated module-load warn elsewhere cannot
+      // false-fail this assertion).
+      expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('TRANSLATION_TIMEOUT_MS'));
     });
   });
 

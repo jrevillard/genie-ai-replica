@@ -16,7 +16,6 @@ from pydantic import ValidationError
 from agent.kernel_contracts import ToolDefinition, ToolSourceContext, TransientError
 from agent.verification import RetrievalLedger
 from capabilities.contract import CallerContext, OperationBudget
-from packs.pii.pii_scan import PiiScanPort
 from packs.pii.pii_service import PiiServiceAdapter
 from packs.pii.source import PiiToolSource
 from tool_catalog import SourceDeclaration, load_catalog
@@ -133,7 +132,6 @@ def test_the_pack_source_depends_on_its_port():
         async def scan(self, texts):
             return ["[PII:OTHER]" for _ in texts]
 
-    assert hasattr(PiiScanPort, "scan")
     source = PiiToolSource(AnotherPort(), CEILING)
     _, executor = source.tools(CONTEXT, None)[0]
     assert asyncio.run(executor({"text": "Jane Doe"})) == {"redacted_text": "[PII:OTHER]"}

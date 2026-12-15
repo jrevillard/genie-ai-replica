@@ -67,4 +67,17 @@ function isArangoConflict(err) {
   return !!(err && (err.errorNum === 1200 || err.code === 409 || err.statusCode === 409));
 }
 
-module.exports = { isArangoNotFound, isArangoConflict };
+/**
+ * COLLECTION-level absence (errorNum 1203 — arangojs COLLECTION_NOT_FOUND,
+ * also VIEW_NOT_FOUND): the named collection or view does not exist.
+ * Deliberately NOT part of isArangoNotFound (a missing collection is a FAULT
+ * for the document-absent call sites); the graph endpoint rewrite is the call
+ * site where collection absence is EXPECTED (a fresh / never-ingested repo).
+ * Verbatim twin of services/arango-errors.js isArangoCollectionNotFound
+ * (MR 4h adds it to this tool dir; the twin rule above applies).
+ */
+function isArangoCollectionNotFound(err) {
+  return !!(err && err.errorNum === 1203);
+}
+
+module.exports = { isArangoNotFound, isArangoConflict, isArangoCollectionNotFound };

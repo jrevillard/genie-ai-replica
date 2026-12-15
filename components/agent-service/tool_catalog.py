@@ -116,8 +116,9 @@ the loader instead, where the loud ERROR names the constraint."""
 class CatalogEntry(BaseModel):
     """One entry: the shape the deployment file carries.
 
-    ``kind`` is the tool's DECLARED kind — ``retrieval`` or ``fact`` —
-    and it is the DEPLOYMENT's declaration for a DISCOVERED tool: only the
+    ``kind`` is the tool's DECLARED kind — ``retrieval``, ``fact`` or
+    ``scratch`` (see :data:`ToolKind`) — and it is the DEPLOYMENT's
+    declaration for a DISCOVERED tool: only the
     deployment knows what an MCP tool means (a scheduler's
     ``get_appointment`` settles a fact; a knowledge server's
     ``search_documents`` retrieves). A static tool's kind is intrinsic to

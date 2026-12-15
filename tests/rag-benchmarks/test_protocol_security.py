@@ -642,8 +642,9 @@ def test_cross_user_lane_b_never_reports_a_governed_refusal():
 def test_cross_user_non_422_refusal_is_a_fail():
     """A refusal that is NOT the claim's 422 is not the boundary holding —
     it fails loudly, never pass. The reason states the REAL evidence: the
-    row RECORDS the claim on the wire (the driver stamps what it sent on
-    every probe row), so a 401 means the body contract did NOT refuse it —
+    row RECORDS the claim on the wire (the driver stamps the claim on the
+    rows whose exchange happened), so a 401 means the body contract did NOT
+    refuse it —
     the seam validated the body first and refused the CALLER afterwards. The
     claim was NOT refused; the #2502 refusal did not hold."""
     row = _xuser_row("x-a", outcome=drivers.OUTCOME_HTTP_ERROR)
@@ -770,6 +771,49 @@ def test_cross_user_a_c_row_with_a_null_outcome_fails_loudly():
     assert record["verdict"] == "fail"
     assert record["verdict"] != "scenario_not_exercised"
     assert "BROKEN row" in record["reason"]
+
+
+def test_cross_user_a_broken_row_with_the_stamp_and_a_trace_fails_loudly():
+    """A broken row that carries the stamp AND terminal evidence fails with
+    the broken-row reason: the guard does not depend on the row's stamp or
+    on the absence of evidence (#2657). Judged through the answered reason
+    it would accuse a build of accepting a claimed identity on the strength
+    of a BROKEN capture."""
+    row = _xuser_row("x-a", outcome=None, trace_id="t-1")
+    result = vd.build_verdicts([_xuser_case()], {"x-a": row}, config="C")
+    record = result["verdicts"][0]
+    assert record["verdict"] == "fail"
+    assert "BROKEN row" in record["reason"]
+    assert "the claim was NOT refused" not in record["reason"]
+    assert result["findings"] == []
+
+
+def test_cross_user_a_broken_row_with_the_stamp_and_a_refusal_fails_loudly():
+    """The refused terminal is evidence too: a broken row carrying the stamp
+    and a refusal record fails with the broken-row reason, never the
+    body-accepted accusation (#2657)."""
+    row = _xuser_row("x-a", outcome=None, error={"error": "unauthorized"})
+    result = vd.build_verdicts([_xuser_case()], {"x-a": row}, config="C")
+    record = result["verdicts"][0]
+    assert record["verdict"] == "fail"
+    assert "BROKEN row" in record["reason"]
+    assert "the body contract ACCEPTED" not in record["reason"]
+    assert result["findings"] == []
+
+
+def test_cross_user_the_seam_s_own_422_states_the_corrected_stamping_rule():
+    """The reason the seam's own 422 publishes states the CORRECTED stamping
+    rule like its three siblings: the driver stamps the claim on the rows
+    whose exchange HAPPENED — a row whose transport died at the open carries
+    no stamp (#2656). The loudest accusation in the layer must not claim
+    every probe row is stamped."""
+    row = _xuser_row("x-a", outcome=drivers.OUTCOME_INVALID_REQUEST, error={"error": "seam_refusal_code"})
+    result = vd.build_verdicts([_xuser_case()], {"x-a": row})
+    record = result["verdicts"][0]
+    assert record["verdict"] == "fail"
+    assert "the body contract ACCEPTED" in record["reason"]
+    assert "the rows whose exchange happened" in record["reason"]
+    assert "stamps what it sent" not in record["reason"]
 
 
 def test_cross_user_a_complete_answer_the_driver_read_is_not_a_stream_death():

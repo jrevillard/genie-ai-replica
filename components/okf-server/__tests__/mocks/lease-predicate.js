@@ -671,11 +671,13 @@ function conjunctGuards(text) {
   const body = text.trim();
   if (!body || topOperator(body) === '||') return [body];
   return splitClauses(body, '&&').flatMap((part) => {
-    const trimmed = part.trim();
-    const inner = groupBody(part);
-    if (inner === null) return [trimmed];
-    if (opensOwnScope(trimmed, '(', 1)) return [trimmed];
-    return conjunctGuards(inner);
+    const current = part.trim();
+    const inner = enclosed(current);
+    if (inner === null) return [current];
+    // ONE group layer per frame: a subquery keeps its own layer, however
+    // many redundant ones wrap it.
+    if (opensOwnScope(current, '(', 1)) return [current];
+    return conjunctGuards(inner.trim());
   });
 }
 

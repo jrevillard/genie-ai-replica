@@ -303,6 +303,14 @@ describe('the canonical form of a lease-bearing clause set', () => {
         'liveness'
       )
     ).toBe('d.liveness == null');
+    // The layers are peeled one at a time: a redundant pair around the
+    // subquery does not hide its scope.
+    expect(
+      leasePredicate(
+        'FOR d IN c FILTER d.liveness == null && ((FOR m IN y FILTER m.liveness != null RETURN m)) RETURN d',
+        'liveness'
+      )
+    ).toBe('d.liveness == null');
   });
 
   // The other side of the scope rule: a mere GROUP, an array index and an

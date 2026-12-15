@@ -221,8 +221,10 @@ function canonicalLiteral(text) {
   while (i < text.length) {
     const ch = text[i];
     if (ch === '`') {
-      const close = text.indexOf('`', i + 1);
-      const end = close < 0 ? text.length : close + 1;
+      // A name may carry an ESCAPED backtick: it closes on an unescaped one.
+      let j = i + 1;
+      while (j < text.length && text[j] !== '`') j += text[j] === '\\' ? 2 : 1;
+      const end = Math.min(j + 1, text.length);
       out += text.slice(i, end);
       i = end;
       continue;
@@ -470,18 +472,24 @@ const CLAUSE_KEYWORDS = [
  *
  * A `.` before it means a FIELD: `d.options`, `d.window` are fields named
  * like a clause keyword, and reading one as the keyword would cut the
- * clause in half and make two different filters compare equal.
+ * clause in half and make two different filters compare equal. The same
+ * holds for a NAME that is not a clause: `@options` is a bind parameter,
+ * `{ options: 1 }` an object key, `{ and: 1 }` a key of the word the
+ * operator normaliser reads - after `@`, or before `:` or `=`, the word is
+ * a name and the clause must keep going.
  *
  * @param {string} text the text to read
  * @param {number} i the position to test
  * @returns {string|null} the keyword as spelled in the table, or null
  */
 function clauseKeywordAt(text, i) {
-  if (i > 0 && /[A-Za-z0-9_.]/.test(text[i - 1])) return null;
+  if (i > 0 && /[A-Za-z0-9_.@]/.test(text[i - 1])) return null;
   for (const keyword of CLAUSE_KEYWORDS) {
     if (text.slice(i, i + keyword.length).toUpperCase() !== keyword) continue;
-    const after = text[i + keyword.length] || '';
-    if (/[A-Za-z0-9_]/.test(after)) continue;
+    // A whole word: the character right after it is not part of a name.
+    if (/[A-Za-z0-9_]/.test(text[i + keyword.length] || '')) continue;
+    // A NAME, not a clause: `{ options: 1 }` is a key, `{ and : 1 }` too.
+    if (/[:=]/.test(text.slice(i + keyword.length).replace(/^\s+/, '')[0] || '')) continue;
     return keyword;
   }
   return null;
@@ -979,9 +987,15 @@ function normaliseOperators(text) {
     }
     const keyword = /\s/.test(ch) ? /^(\s+)(AND|OR)(\s+)/i.exec(text.slice(i)) : null;
     if (keyword) {
-      out += `${keyword[1]}${keyword[2].toUpperCase() === 'AND' ? '&&' : '||'}${keyword[3]}`;
-      i += keyword[0].length - 1;
-      continue;
+      // A KEY of an object literal is a name, not the operator:
+      // `{ and: 1 }` after `{`/`,`, or before `:`/`=`.
+      const before = text.slice(0, i).replace(/\s+$/, '').slice(-1);
+      const after = text.slice(i + keyword[0].length).replace(/^\s+/, '')[0] || '';
+      if (!/[{(,]/.test(before) && !/[:=]/.test(after)) {
+        out += `${keyword[1]}${keyword[2].toUpperCase() === 'AND' ? '&&' : '||'}${keyword[3]}`;
+        i += keyword[0].length - 1;
+        continue;
+      }
     }
     out += ch;
   }

@@ -174,6 +174,8 @@ describe('the canonical form of a lease-bearing clause set', () => {
     expect(leasePredicate("FILTER r.`a'b` == 1 && d.liveness == null", 'd.liveness')).not.toBe(null);
     expect(leasePredicate('FILTER r.`foo-d.liveness` == null', 'd.liveness')).toBe(null);
     expect(leasePredicate('FILTER r.`x\\`y` == 1 && d.liveness == null', 'd.liveness')).not.toBe(null);
+    // A name with an escaped backtick does not swallow the literal after it.
+    expect(canonicalClauseSet('FILTER d.`x\\`y` == "q"')).toBe(canonicalClauseSet("FILTER d.`x\\`y` == 'q'"));
   });
 
   test('a literal compares by its value, not by the quote style it is spelled with', () => {
@@ -225,6 +227,21 @@ describe('the canonical form of a lease-bearing clause set', () => {
     }
     // The conflation the truncation caused: two different filters, one form.
     expect(wholeFilter('FILTER d.options == 1 && d.x == 2')).not.toBe(wholeFilter('FILTER d.options == 1 && d.y == 3'));
+  });
+
+  test('a bind parameter or object key named like a keyword is a name, not a keyword', () => {
+    expect(wholeFilter('FILTER d.x IN @options')).toBe('d.x IN @options');
+    expect(wholeFilter('FILTER @filter == 1')).toBe('@filter == 1');
+    expect(wholeFilter('FILTER d.meta == { options: 1 } && d.status == "running"')).toBe(
+      "d.meta == { options: 1 } && d.status == 'running'"
+    );
+    // The conflation the truncation caused.
+    expect(wholeFilter('FILTER d.meta == { options: 1 } && d.status == "running"')).not.toBe(
+      wholeFilter('FILTER d.meta == { options: 2 } && d.status == "failed"')
+    );
+    // A lowercase identifier is not the UPDATE keyword either.
+    expect(statementUpdate('LET update = 1 RETURN d')).toBe('');
+    expect(statementUpdate('FILTER @update == 1 RETURN d')).toBe('');
   });
 
   test('a literal in a ternary term is read by value too', () => {

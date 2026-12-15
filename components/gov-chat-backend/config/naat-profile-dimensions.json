@@ -1,0 +1,478 @@
+{
+  "_meta": {
+    "name": "naat-profile-dimensions",
+    "specVersion": 1,
+    "generatedFrom": "naat-data docs/generated/import-tables.md (gen_import_runbook.py)",
+    "generatedAt": "2026-12-15",
+    "note": "Committed copy for the drift test: the drift test diffs this file against a local naat-data checkout when one is present, and always validates structure. DO NOT hand-edit values \u2014 regenerate from naat-data.",
+    "neverGroups": [
+      "naat-base",
+      "naat-curation"
+    ],
+    "neverDimensions": [
+      "calcMethod"
+    ]
+  },
+  "dimensions": {
+    "sect": {
+      "payloadField": "sect",
+      "multiValue": false,
+      "values": {
+        "sunni": {
+          "groups": [
+            "naat-sect-sunni"
+          ]
+        },
+        "shia-twelver": {
+          "groups": [
+            "naat-sect-shia-twelver"
+          ]
+        },
+        "ibadi": {
+          "groups": [],
+          "reserved": true
+        },
+        "ahmadiyya": {
+          "groups": [],
+          "reserved": true
+        },
+        "quranist": {
+          "groups": [],
+          "reserved": true
+        },
+        "zaydi": {
+          "groups": [],
+          "reserved": true
+        },
+        "shia-ismaili": {
+          "groups": [],
+          "reserved": true
+        }
+      }
+    },
+    "madhhab": {
+      "payloadField": "madhhab",
+      "multiValue": false,
+      "values": {
+        "hanafi": {
+          "groups": [
+            "naat-madhhab-hanafi"
+          ]
+        },
+        "shafii": {
+          "groups": [
+            "naat-madhhab-shafii"
+          ]
+        },
+        "maliki": {
+          "groups": [],
+          "reserved": true
+        },
+        "hanbali": {
+          "groups": [],
+          "reserved": true
+        },
+        "jafari": {
+          "groups": [],
+          "reserved": true
+        }
+      }
+    },
+    "manhaj": {
+      "payloadField": "manhaj",
+      "multiValue": false,
+      "values": {
+        "salafi": {
+          "groups": [
+            "naat-manhaj-salafi"
+          ]
+        }
+      }
+    },
+    "ormas": {
+      "payloadField": "ormas",
+      "multiValue": true,
+      "values": {
+        "nu": {
+          "groups": [
+            "naat-ormas-nu"
+          ]
+        },
+        "muhammadiyah": {
+          "groups": [
+            "naat-ormas-muhammadiyah"
+          ]
+        },
+        "persis": {
+          "groups": [
+            "naat-ormas-persis"
+          ]
+        },
+        "mui": {
+          "groups": [
+            "naat-ormas-mui"
+          ]
+        },
+        "deoband-in": {
+          "groups": [
+            "naat-ormas-deoband-in"
+          ]
+        }
+      }
+    },
+    "lang": {
+      "payloadField": "lang",
+      "multiValue": true,
+      "v1Ignored": true,
+      "note": "The v1 payload does not carry lang; the spec carries the dimension so the reconciler is schema-ready. Values are shelf names generated from naat-data (naat-lang-<code>).",
+      "values": {
+        "aa": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "af": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "al": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "am": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "ar": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "as": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "az": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "bg": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "bm": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "bn": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "bs": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "ca": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "cs": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "da": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "de": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "dv": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "eo": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "es": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "fa": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "ff": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "fi": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "fr": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "gu": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "ha": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "he": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "hi": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "hr": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "hu": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "id": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "it": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "ja": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "jv": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "kk": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "km": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "kn": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "ko": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "ku": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "ky": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "la": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "lg": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "ln": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "mk": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "ml": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "mr": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "ms": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "mt": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "my": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "ne": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "nl": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "no": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "ny": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "om": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "pa": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "pl": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "ps": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "pt": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "rn": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "ro": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "ru": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "rw": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "sd": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "si": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "sk": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "sn": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "so": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "sq": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "sr": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "st": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "sv": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "sw": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "ta": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "te": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "tg": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "th": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "tr": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "tt": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "tw": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "ug": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "uk": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "ur": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "uz": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "vi": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "xh": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "yo": {
+          "groups": [],
+          "shelfOnly": true
+        },
+        "zu": {
+          "groups": [],
+          "shelfOnly": true
+        }
+      }
+    },
+    "tariqa": {
+      "payloadField": "tariqa",
+      "multiValue": false,
+      "note": "Vocabulary reserved, NO groups (no delivered scopes). Values arrive when naat-data grants tariqa-layered repos.",
+      "values": {}
+    }
+  }
+}

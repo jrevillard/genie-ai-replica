@@ -266,18 +266,26 @@ expect_route_match() {
   # "- name: backend" inside backendRefs — so the block is captured
   # BACKWARDS: awk keeps the pending rule in a buffer and prints it only
   # once the backend name has been seen in it.
+  #
+  # EVERY backend-named rule is collected, not just the first: the route
+  # legitimately carries more than one (the /api/internal edge-refusal
+  # rule precedes the backend's own /api/ rule and names the same
+  # Service), and a value the first rule does not carry may live in a
+  # later one. The assertion is unchanged — removing the rule drops the
+  # value from the collected set, so the needle still discriminates.
   local block
   block="$(printf '%s' "${GUARD_OUTPUT}" | awk '
     # a rule starts at its "- matches:" line
-    /^ +- matches:/ { pending = $0 "\n"; next }
+    /^ +- matches:/ { if (resolved) { all = all "\n" } ; pending = $0 "\n"; resolved = 0; next }
     # inside a rule: keep the lines until the rule is resolved
     pending != "" {
       pending = pending $0 "\n"
       # the backend reference resolves the rule
-      if ($0 ~ /^ +- name: backend$/) { printf "%s", pending; exit }
+      if ($0 ~ /^ +- name: backend$/) { all = all pending; resolved = 1 }
       # a new rule starts before this one was resolved: drop it
-      if ($0 ~ /^ +- matches:/) { pending = $0 "\n" }
+      if ($0 ~ /^ +- matches:/) { pending = $0 "\n"; resolved = 0 }
     }
+    END { printf "%s", all }
   ')"
   if [ -z "${block}" ]; then
     echo "FAIL: ${label} — the render carries no route rule to the backend"

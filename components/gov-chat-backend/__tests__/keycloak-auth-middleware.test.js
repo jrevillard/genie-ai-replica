@@ -43,6 +43,7 @@ jest.mock('../src/host/identity/user-provisioning-service', () => ({
 const {
   keycloakAuthMiddleware,
   setTokenVerifier,
+  getTokenVerifier,
   isPublicRoute,
   PUBLIC_PATHS
 } = require('../src/host/http/middleware/keycloak-auth-middleware');
@@ -720,6 +721,22 @@ describe('keycloakAuthMiddleware.authenticate', () => {
 });
 
 describe('setTokenVerifier', () => {
+  it('getTokenVerifier mirrors the injected instance through set/restore', () => {
+    // Earlier tests in this file may have left a verifier injected — the
+    // getter mirrors whatever the composition root last set, so assert the
+    // DELTA, not a global null.
+    const before = getTokenVerifier();
+    const verifier = {
+      acceptedIssuers: jest.fn().mockReturnValue([]),
+      verify: jest.fn(),
+      checkAccountStatus: jest.fn()
+    };
+    const restore = setTokenVerifier(verifier);
+    expect(getTokenVerifier()).toBe(verifier); // same instance — one verified-identity source
+    restore();
+    expect(getTokenVerifier()).toBe(before || null);
+  });
+
   it('rejects a connector that token-verifier does not implement the port', () => {
     expect(() => setTokenVerifier({ verify: jest.fn() })).toThrow(
       new TypeError('token-verifier does not implement the port (acceptedIssuers)')

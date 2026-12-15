@@ -1,0 +1,114 @@
+// Copyright (C) 2026 International Telecommunication Union (ITU)
+// SPDX-License-Identifier: Apache-2.0
+// Seam tests for the concept-dedup factory (src/domain/concept-dedup/service.js).
+// The through-shim suite (__tests__/concept-dedup.test.js) drives the real
+// hexagon with the REAL validation machinery over a single-page mock db;
+// these pin the factory contracts it cannot reach: the results-cache HITS
+// (a warm stamp answers from the cache, job.cached true, zero store loads),
+// the cache INVALIDATIONS (a moved version stamp, a prune), the MULTI-PAGE
+// load loop (offsets march, onProgress counts, a short page ends it), and
+// the nearCap opt pass-through to the injected finder.
+
+const { createConceptDedup } = require('../../src/domain/concept-dedup/service');
+const { createJobRegistry } = require('../../services/job-registry');
+
+const ROW = (id) => ({
+  concept_id: id,
+  title: id,
+  links: [],
+  body: 'body ' + id,
+  updated_at: '2026-11-01T00:00:00.000Z'
+});
+const PAGE = 400;
+
+function makeDeps(overrides = {}) {
+  const store = {
+    repoVersionStamp: jest.fn(async () => ({ count: 2, stamp: '2026-11-01T00:00:00.000Z' })),
+    loadDedupPage: jest.fn(async (_repo, offset, _page) => (offset === 0 ? [ROW('a'), ROW('b')] : []))
+  };
+  const deps = {
+    store,
+    jobs: createJobRegistry({ prefix: 'dd' }),
+    nearDupFinder: jest.fn((rows) => ({ groups: [], complete: true, comparisons: rows.length, cap: null })),
+    deleteConcept: jest.fn(async () => ({ meta: 1, chunks: 1, has_source: 1, links_to: 1, entity: 1 })),
+    audit: { writeAudit: jest.fn(async () => ({})) },
+    logger: { info: jest.fn(), error: jest.fn(), warn: jest.fn(), debug: jest.fn() },
+    withSpan: jest.fn(async (name, fn) => fn()),
+    sha256Hex: jest.fn((s) => 'h:' + s),
+    clockNow: () => new Date('2026-12-15T00:00:00.000Z')
+  };
+  const eff = { ...deps, ...overrides };
+  return { ...eff, _store: eff.store }; // derive from the EFFECTIVE deps — an override must win
+}
+
+async function settle(svc, job) {
+  let snap = svc.getAnalysisJob(job.job_id);
+  for (let i = 0; i < 200 && snap && snap.status === 'running'; i += 1) {
+    await new Promise((r) => setTimeout(r, 5));
+    snap = svc.getAnalysisJob(job.job_id);
+  }
+  return snap;
+}
+
+describe('concept-dedup factory — the results cache', () => {
+  test('a WARM stamp answers from the cache: job.cached, zero extra store loads', async () => {
+    const deps = makeDeps();
+    const svc = createConceptDedup(deps);
+    const snap1 = await settle(svc, svc.startAnalysis('r-1'));
+    expect(snap1.status).toBe('done');
+    expect(snap1.cached).toBeUndefined();
+    const loads1 = deps._store.loadDedupPage.mock.calls.length;
+    const snap2 = await settle(svc, svc.startAnalysis('r-1'));
+    expect(snap2.status).toBe('done');
+    expect(snap2.cached).toBe(true);
+    expect(deps._store.loadDedupPage.mock.calls.length).toBe(loads1);
+  });
+
+  test('a MOVED version stamp invalidates: the next analysis reloads (not cached)', async () => {
+    const deps = makeDeps();
+    const svc = createConceptDedup(deps);
+    await settle(svc, svc.startAnalysis('r-1'));
+    deps._store.repoVersionStamp.mockResolvedValueOnce({ count: 3, stamp: '2026-12-01T00:00:00.000Z' });
+    const snap2 = await settle(svc, svc.startAnalysis('r-1'));
+    expect(snap2.status).toBe('done');
+    expect(snap2.cached).toBeUndefined();
+    expect(snap2.result.version).toBe('3:2026-12-01T00:00:00.000Z');
+  });
+
+  test('a PRUNE invalidates: the next analysis reloads (no stale panel)', async () => {
+    const deps = makeDeps();
+    const svc = createConceptDedup(deps);
+    await settle(svc, svc.startAnalysis('r-1'));
+    const loads1 = deps._store.loadDedupPage.mock.calls.length;
+    await svc.pruneDuplicates('r-1', { group: ['a', 'b'], keeper: 'a', prune: ['b'], actor: {} });
+    const snap2 = await settle(svc, svc.startAnalysis('r-1'));
+    expect(snap2.cached).toBeUndefined();
+    expect(deps._store.loadDedupPage.mock.calls.length).toBe(loads1 + 1);
+  });
+});
+
+describe('concept-dedup factory — the paged load loop', () => {
+  test('pages march by 400 until a short page; the envelope counts every row', async () => {
+    const deps = makeDeps();
+    deps._store.loadDedupPage.mockImplementation(async (_repo, offset) => {
+      if (offset < PAGE * 2) return Array.from({ length: PAGE }, (_, i) => ROW('r' + offset + '_' + i));
+      return [ROW('tail')]; // 801 rows total — the short page ends the loop
+    });
+    const svc = createConceptDedup(deps);
+    const snap = await settle(svc, svc.startAnalysis('r-1'));
+    const offsets = deps._store.loadDedupPage.mock.calls.map((c) => c[1]);
+    expect(offsets).toEqual([0, PAGE, PAGE * 2]);
+    expect(snap.result.concept_count).toBe(PAGE * 2 + 1);
+  });
+});
+
+describe('concept-dedup factory — the nearCap pass-through', () => {
+  test('opts.nearCap reaches the injected finder as {cap}; bare opts stay {}', () => {
+    const deps = makeDeps();
+    const svc = createConceptDedup(deps);
+    svc.groupDuplicates([ROW('a'), ROW('b')], { nearCap: 5 });
+    expect(deps.nearDupFinder).toHaveBeenLastCalledWith(expect.anything(), { cap: 5 });
+    svc.groupDuplicates([ROW('a'), ROW('b')]);
+    expect(deps.nearDupFinder).toHaveBeenLastCalledWith(expect.anything(), {});
+  });
+});

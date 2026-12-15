@@ -202,10 +202,18 @@ describe('the canonical form of a lease-bearing clause set', () => {
     expect(leasePredicate("FILTER d.status == 'running' && d.liveness == null", 'd.liveness')).toBe(
       'd.liveness == null'
     );
-    // The AND keyword spells the same conjunction.
+    // The AND keyword spells the same conjunction, in either case.
     expect(() =>
       requireCandidateFilter(
         "FOR d IN c FILTER d.status == 'running' AND d.liveness == null RETURN d",
+        "FILTER d.status == 'running'",
+        'boot sweep',
+        'd.liveness'
+      )
+    ).not.toThrow();
+    expect(() =>
+      requireCandidateFilter(
+        "FOR d IN c FILTER d.status == 'running' and d.liveness == null RETURN d",
         "FILTER d.status == 'running'",
         'boot sweep',
         'd.liveness'
@@ -221,7 +229,11 @@ describe('the canonical form of a lease-bearing clause set', () => {
     expect(() => requireCandidateFilter(mixed, "FILTER d.status == 'running'", 'boot sweep', 'd.liveness')).toThrow(
       /no longer states the candidate filter/
     );
-    expect(leasePredicate(mixed, 'd.liveness')).not.toBe('d.liveness == null || d.liveness.at <= @s');
+    // Routed whole: the status guard stays attached to the lease guard, so
+    // the lease predicate is the WHOLE clause, not the lease disjunct alone.
+    expect(leasePredicate(mixed, 'd.liveness')).toBe(
+      "(d.liveness == null && d.status == 'running' || d.liveness.at <= @s)"
+    );
   });
 
   // #2765: the kind is a VALUE interpolated into a regular expression; a
@@ -267,5 +279,20 @@ describe('the canonical form of a lease-bearing clause set', () => {
       null
     );
     expect(leasePredicate('FILTER LENGTH(d.items[* FILTER CURRENT.liveness != null]) == 0', 'liveness')).toBe(null);
+    expect(
+      leasePredicate('FILTER LENGTH((WITH y FOR m IN y FILTER m.liveness != null RETURN m)) == 0', 'liveness')
+    ).toBe(null);
+    expect(leasePredicate('FILTER LENGTH([FOR m IN y FILTER m.liveness != null RETURN m]) == 0', 'liveness')).toBe(
+      null
+    );
+  });
+
+  // The other side of the scope rule: a mere GROUP, an array index and an
+  // object literal state the same scope as the text around them, so a
+  // mention inside one still names the field.
+  test('a lease field named inside a mere group or literal still counts', () => {
+    expect(leasePredicate('FILTER (d.liveness == null)', 'd.liveness')).toBe('d.liveness == null');
+    expect(leasePredicate('FILTER { k: d.liveness } == 1', 'd.liveness')).toBe('{ k: d.liveness } == 1');
+    expect(leasePredicate('FILTER d.arr[d.liveness] == 1', 'd.liveness')).toBe('d.arr[d.liveness] == 1');
   });
 });

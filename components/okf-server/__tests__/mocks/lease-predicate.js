@@ -74,12 +74,14 @@ function opensRegex(text, i) {
 /**
  * Does the region opened at `from` have a scope of its own? A region is a
  * nested delimiter pair. A parenthesised region has its own scope when it
- * opens a STATEMENT (a subquery: `(FOR m IN y FILTER ...)`), not when it is
- * a mere group; a bracketed region has one when it opens an AQL inline
- * filter (`[* FILTER ...]`, `[FILTER ...]`); a brace region is an object
- * literal and never has one. A mere group states the same scope as the
- * text around it. The keywords are case-insensitive like the rest of AQL,
- * and a keyword must be a whole word: `FOR_each` is a field.
+ * opens a STATEMENT (a subquery: `(FOR m IN y FILTER ...)` or
+ * `(WITH y FOR m IN y ...)`), not when it is a mere group; a bracketed
+ * region has one when it opens a subquery (`[FOR m IN y ...]`) or an AQL
+ * inline filter (`[* FILTER ...]`, `[** FILTER ...]`, `[FILTER ...]`); a
+ * brace region is an object literal and never has one. A mere group states
+ * the same scope as the text around it. The keywords are case-insensitive
+ * like the rest of AQL, and a keyword must be a whole word: `FOR_each` is
+ * a field.
  *
  * @param {string} text the scanned text
  * @param {string} opener the opening delimiter ('(', '[' or '{')
@@ -90,8 +92,8 @@ function opensOwnScope(text, opener, from) {
   let i = from;
   while (i < text.length && /\s/.test(text[i])) i += 1;
   const rest = text.slice(i);
-  if (opener === '(') return /^(FOR|LET|RETURN|COLLECT)\b/i.test(rest);
-  if (opener === '[') return /^\*?\s*FILTER\b/i.test(rest);
+  if (opener === '(') return /^(FOR|LET|RETURN|COLLECT|WITH)\b/i.test(rest);
+  if (opener === '[') return /^\*{0,2}\s*(FILTER|FOR)\b/i.test(rest);
   return false;
 }
 
@@ -325,7 +327,9 @@ function topOperator(text) {
  *
  * The regions are every delimiter an AQL expression nests with: the
  * parentheses of a group or a subquery, and the brackets and braces of an
- * array or an object literal.
+ * array or an object literal. The input is assumed WELL-FORMED (the server
+ * validates a statement before it reaches a test), so a crossed delimiter
+ * pair is not tracked: any closer closes the innermost region.
  *
  * @param {string} text the clause list
  * @param {string} operator the operator to split on ('||' or '&&')
@@ -905,9 +909,11 @@ function normaliseOperators(text) {
       quote = ch;
       continue;
     }
-    const keyword = /\s/.test(ch) ? /^(\s+)(AND|OR)(\s+)/.exec(text.slice(i)) : null;
+    // The keywords are case-insensitive like the rest of AQL, and each must
+    // be a whole word: `d.ANDroid` and `d.ORder` are fields.
+    const keyword = /\s/.test(ch) ? /^(\s+)(AND|OR)\b/i.exec(text.slice(i)) : null;
     if (keyword) {
-      out += `${keyword[1]}${keyword[2] === 'AND' ? '&&' : '||'}${keyword[3]}`;
+      out += `${keyword[1]}${keyword[2].toUpperCase() === 'AND' ? '&&' : '||'}`;
       i += keyword[0].length - 1;
       continue;
     }

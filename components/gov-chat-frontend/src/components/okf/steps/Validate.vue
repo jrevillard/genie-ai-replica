@@ -902,9 +902,35 @@ export default {
       const missed = this.report?.rows_missed;
       const loaded = this.report?.rows_loaded;
       if (!Number.isInteger(loaded) || !Number.isInteger(eligible) || !Number.isInteger(missed)) return '';
-      return this.translate('okf.validation.loadGrade', 'It covered {covered} of {eligible} row(s).')
+      return this.translate('okf.validation.loadGrade', 'It covered {covered} of {eligible} row(s). {cause}')
         .replace('{covered}', String(this.rowsCovered))
-        .replace('{eligible}', String(eligible));
+        .replace('{eligible}', String(eligible))
+        .replace('{cause}', this.loadPartialCause)
+        .trim();
+    },
+    // #2713 — WHY the load was partial. The server names the cause
+    // ('rows_missing' — the walk did not read every eligible id, or
+    // 'duplicate_ids' — every eligible id was read yet the repository
+    // holds more rows than the walk read); the panel states it, because
+    // the two call for different actions: the first is transient (the
+    // corpus moves under an active import, a later report covers the
+    // gap), the second is a duplicate row only a curator can clear. An
+    // unknown reason states nothing — the panel never guesses a cause.
+    loadPartialCause() {
+      const reason = this.report?.load_partial_reason;
+      if (reason === 'rows_missing') {
+        return this.translate(
+          'okf.validation.loadCauseRowsMissing',
+          'Some eligible rows were never read — the repository changed while the report was running, so a later report may cover them.'
+        );
+      }
+      if (reason === 'duplicate_ids') {
+        return this.translate(
+          'okf.validation.loadCauseDuplicateIds',
+          'The repository holds more rows than the walk read — two rows share one concept id, and only a curator can clear the duplicate.'
+        );
+      }
+      return '';
     },
     // The error rows from the last repo-wide re-scan — the concepts that are
     // STILL refusing the hand-off after it. Server-side pii_scan_error rides

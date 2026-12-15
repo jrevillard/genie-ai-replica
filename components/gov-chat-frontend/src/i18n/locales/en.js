@@ -4474,7 +4474,11 @@ export default {
       loading: 'Checking the repository…',
       loadFailed: 'Could not load the validation report.',
       loadPartial: 'The validation report did not cover every row of the repository — some rows were never checked.',
-      loadGrade: 'It covered {covered} of {eligible} row(s).',
+      loadGrade: 'It covered {covered} of {eligible} row(s). {cause}',
+      loadCauseRowsMissing:
+        'Some eligible rows were never read — the repository changed while the report was running, so a later report may cover them.',
+      loadCauseDuplicateIds:
+        'The repository holds more rows than the walk read — two rows share one concept id, and only a curator can clear the duplicate.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

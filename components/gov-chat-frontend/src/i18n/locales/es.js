@@ -3218,7 +3218,11 @@ export default {
       loadFailed: 'No se pudo cargar el informe de validación.',
       loadPartial:
         'El informe de validación no cubrió todas las filas del repositorio: algunas filas nunca se comprobaron.',
-      loadGrade: 'Cubrió {covered} de las {eligible} fila(s).',
+      loadGrade: 'Cubrió {covered} de las {eligible} fila(s). {cause}',
+      loadCauseRowsMissing:
+        'Algunas filas elegibles nunca se leyeron — el repositorio cambió mientras se elaboraba el informe, por lo que un informe posterior puede cubrirlas.',
+      loadCauseDuplicateIds:
+        'El repositorio tiene más filas de las que recorrió la lectura — dos filas comparten el mismo id de concepto y solo un curador puede eliminar el duplicado.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

@@ -562,6 +562,70 @@ describe('OkfStepValidate — the load’s evidence grade (#2586)', () => {
   });
 });
 
+describe('OkfStepValidate — the load’s partial reason (#2713)', () => {
+  it('names the transient cause on the grade line', async () => {
+    // The server names WHY the load was partial ('rows_missing': the walk
+    // did not read every eligible id). The two causes call for different
+    // actions, so the panel states the cause beside the coverage.
+    const { w } = mountValidate({
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: {
+          ...reportWith([]),
+          load_complete: false,
+          load_partial_reason: 'rows_missing',
+          rows_loaded: 9,
+          rows_eligible: 10,
+          rows_missed: 1
+        }
+      })
+    });
+    await settle(w);
+    const grade = w.find('[data-test-id="okf-validate-load-grade"]');
+    expect(grade.exists()).toBe(true);
+    expect(grade.text()).toContain('It covered 9 of 10 row(s).');
+    expect(grade.text()).toContain('Some eligible rows were never read');
+  });
+
+  it('names the duplicate cause and the action that clears it', async () => {
+    // 'duplicate_ids': every eligible id was read, yet the repository holds
+    // more rows than the walk read — a duplicate only a curator can clear.
+    const { w } = mountValidate({
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: {
+          ...reportWith([]),
+          load_complete: false,
+          load_partial_reason: 'duplicate_ids',
+          rows_loaded: 49,
+          rows_eligible: 50,
+          rows_missed: 0
+        }
+      })
+    });
+    await settle(w);
+    const grade = w.find('[data-test-id="okf-validate-load-grade"]');
+    expect(grade.text()).toContain('It covered 49 of 50 row(s).');
+    expect(grade.text()).toContain('The repository holds more rows than the walk read');
+    expect(grade.text()).toContain('only a curator can clear the duplicate');
+  });
+
+  it('states no cause when the report does not name one', async () => {
+    // The panel never guesses a cause: a report that names none states
+    // none, and the coverage alone stays.
+    const { w } = mountValidate({
+      'okf/fetchValidation': () => ({
+        ok: true,
+        report: { ...reportWith([]), load_complete: false, rows_loaded: 9, rows_eligible: 10, rows_missed: 1 }
+      })
+    });
+    await settle(w);
+    const grade = w.find('[data-test-id="okf-validate-load-grade"]');
+    expect(grade.text()).toContain('It covered 9 of 10 row(s).');
+    expect(grade.text()).not.toContain('never read');
+  });
+});
+
 describe('OkfStepValidate — orphan link suggestions (#1036 Class A)', () => {
   const orphanReport = () => ({
     ok: true,

@@ -3194,7 +3194,11 @@ export default {
       loadFailed: 'Haikuweza kupakia ripoti ya uthibitishaji.',
       loadPartial:
         'Ripoti ya uthibitishaji haikufikilia kila mstari wa kumbukumbu — baadhi ya mistari hawakughaguliwa kamwe.',
-      loadGrade: 'Imefunika mistari {covered} kati ya {eligible}.',
+      loadGrade: 'Imefunika mistari {covered} kati ya {eligible}. {cause}',
+      loadCauseRowsMissing:
+        'Baadhi ya mistari inayostahili haikusiliwi — hazibaada ilibadilika wakati ripoti ilitengenezwa, hivyo ripoti inayofuza inaweza kuzihusisha.',
+      loadCauseDuplicateIds:
+        'Hazibaada ina mistari zaidi kuliko zile zilizosomewa — mistari miwili inashiriki kitambulisho kimoja cha kihusu, na msimamizi pewa ndiye anayeweza kuondoa nakala rudufu.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

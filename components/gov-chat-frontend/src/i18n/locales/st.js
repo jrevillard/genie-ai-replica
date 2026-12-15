@@ -3213,7 +3213,11 @@ export default {
       loadFailed: 'Ha e kgone ho jarolla tlaleho ea netefatso.',
       loadPartial:
         'TLaleho ea netefatso e se ha nthoeng lintlha tsa polokelo tsohle — lintlha tse ling tsa polokelo ha li a hlahloa ka sebokeng.',
-      loadGrade: 'E akaretsa {covered} ea {eligible} lintlha.',
+      loadGrade: 'E akaretsa {covered} ea {eligible} lintlha. {cause}',
+      loadCauseRowsMissing:
+        'Linthatho tse hlokomelang li keng li baleoa — polokelo ea fetohile ha nako ya report, ka kahoo report e phahameng e ka koala linthatho tseo.',
+      loadCauseDuplicateIds:
+        'Polokelo e na le linthatho tse ngata ho feta tse baleileng — linthatho tse pedi li na le ID ea concept e le tšoanang, mme Mohlophisi ke feela a ka susang tsaofang.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

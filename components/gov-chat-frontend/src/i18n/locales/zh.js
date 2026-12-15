@@ -3083,7 +3083,10 @@ export default {
       loading: '正在检查知识库…',
       loadFailed: '无法加载校验报告。',
       loadPartial: '校验报告未覆盖仓库中的全部条目——部分条目从未被检查。',
-      loadGrade: '覆盖了 {eligible} 条中的 {covered} 条。',
+      loadGrade: '覆盖了 {eligible} 条中的 {covered} 条。{cause}',
+      loadCauseRowsMissing: '部分符合条件的条目从未被读取——报告运行期间仓库发生了变化，因此后续报告可能会覆盖它们。',
+      loadCauseDuplicateIds:
+        '仓库中的条目多于遍历所读到的数量——两行共享同一个概念 ID，只有策展人才能清除这条重复数据。',
       retry: '重试',
       issuesTitle: '待复核问题',
       howToFix: '如何修复',

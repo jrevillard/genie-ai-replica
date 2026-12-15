@@ -477,6 +477,50 @@ describe('okf store — editor actions (Story #978)', () => {
     });
   });
 
+  describe('dedupAnalyze — a 404 poll is transient (#2712)', () => {
+    it('keeps polling while the job document is not visible yet', async () => {
+      // The job document is mirrored to the shared store on a debounce, so a
+      // poll that lands on a replica that has not seen it yet answers 404
+      // while the job is running. The scan keeps polling instead of ending
+      // on the answer.
+      mockDedupAnalyze.mockResolvedValue({ job_id: 'dd4', status: 'running' });
+      mockDedupPoll
+        .mockRejectedValueOnce({
+          status: 404,
+          data: { error: 'DEDUP_JOB_NOT_FOUND' },
+          message: 'No dedup analysis job dd4 for repo r-1'
+        })
+        .mockResolvedValueOnce({ job_id: 'dd4', status: 'done', result: { groups: [] } });
+      const store = buildStore();
+      const result = await store.dispatch('okf/dedupAnalyze', { repoId: 'r-1' });
+      expect(result).toMatchObject({ ok: true });
+      expect(mockDedupPoll).toHaveBeenCalledTimes(2);
+    });
+
+    it('ends the scan when the job stays invisible', async () => {
+      // A job that answers 404 for the whole grace is not observable from
+      // here: the scan ends with the refusal a 404 always produced.
+      jest.useFakeTimers();
+      try {
+        mockDedupAnalyze.mockResolvedValue({ job_id: 'dd5', status: 'running' });
+        mockDedupPoll.mockRejectedValue({
+          status: 404,
+          data: { error: 'DEDUP_JOB_NOT_FOUND' },
+          message: 'No dedup analysis job dd5 for repo r-1'
+        });
+        const store = buildStore();
+        const pending = store.dispatch('okf/dedupAnalyze', { repoId: 'r-1' });
+        await jest.advanceTimersByTimeAsync(400 * 30);
+        const result = await pending;
+        expect(result).toMatchObject({ ok: false, code: 'DEDUP_FAILED' });
+        expect(mockDedupPoll.mock.calls.length).toBeGreaterThan(1);
+      } finally {
+        mockDedupPoll.mockReset();
+        jest.useRealTimers();
+      }
+    });
+  });
+
   describe('renameConcept (#2231)', () => {
     it('renames and refreshes the concept list — the ids are row identity', async () => {
       mockRenameConcept.mockResolvedValue({ ok: true });

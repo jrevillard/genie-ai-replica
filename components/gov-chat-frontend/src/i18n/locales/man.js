@@ -3146,7 +3146,11 @@ export default {
       loading: 'Checking the repository…',
       loadFailed: 'Validation reportoo ti looti.',
       loadPartial: 'Validation reportoo ti goll ny aolep row ko — woo ga boori.',
-      loadGrade: 'Ti goll {covered} row jeh {eligible} row.',
+      loadGrade: 'Ti goll {covered} row jeh {eligible} row. {cause}',
+      loadCauseRowsMissing:
+        'Row ailleer a shellagh — ny repository vareeyl sy report, shoh va ny rae dys shenley ayd pooilleen.',
+      loadCauseDuplicateIds:
+        "Ny repository taym ny row ne va shellagh — taa row gollayn daa concept id, as juubelaa y'ee gollagh y duplicity.",
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

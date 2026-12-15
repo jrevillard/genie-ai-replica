@@ -269,6 +269,15 @@ const LAB_ERROR_KEYS = {
   explainFailed: 'okf.labErrors.explainFailed'
 };
 
+// #2712 — how many polls may answer 404 before the de-duplication scan
+// gives up on its job. The job DOCUMENT is mirrored to the shared store on
+// a debounce (1 s), so a poll that lands on a replica which has not seen
+// the document yet answers "no such job" while the job is running — a
+// transient answer, not a failure. 25 polls at the 400 ms cadence is a 10 s
+// grace, an order of magnitude over the mirror's debounce; a job that stays
+// invisible for the whole grace really is not observable from here.
+const DEDUP_NOT_VISIBLE_POLLS = 25;
+
 const getters = {
   activeDraft: (state) => (repoId) => state.drafts[repoId] || null,
   repoById: (state) => (repoId) => state.reposById[repoId] || null,
@@ -1053,6 +1062,13 @@ const actions = {
       const start = await repoOkfService.dedupAnalyze(repoId);
       if (!start || !start.job_id) return { ok: false, code: 'DEDUP_FAILED', message: 'no job id' };
       let job = start;
+      // #2712 — the poll's 404 is TRANSIENT, not a failure: the job document
+      // is mirrored to the shared store, so the replica that answers may not
+      // have seen it yet and answers "no such job" while the job is running.
+      // The scan keeps polling instead of ending on the answer; a job that
+      // stays invisible for the whole grace ends the scan with the very
+      // refusal a 404 always produced.
+      let notVisible = 0;
       for (let i = 0; i < 150; i += 1) {
         if (job.status === 'done') {
           wait.complete();
@@ -1063,7 +1079,17 @@ const actions = {
           return { ok: false, code: 'DEDUP_FAILED', message: job.error };
         }
         await new Promise((r) => setTimeout(r, 400));
-        job = await repoOkfService.dedupPoll(repoId, start.job_id);
+        let polled = null;
+        try {
+          polled = await repoOkfService.dedupPoll(repoId, start.job_id);
+        } catch (err) {
+          if (!err || err.status !== 404) throw err;
+          notVisible += 1;
+          if (notVisible > DEDUP_NOT_VISIBLE_POLLS) throw err;
+          continue;
+        }
+        notVisible = 0;
+        job = polled;
         if (!job) {
           wait.fail('dedup job vanished');
           return { ok: false, code: 'DEDUP_FAILED', message: 'job vanished' };

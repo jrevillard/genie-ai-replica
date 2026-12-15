@@ -3228,7 +3228,11 @@ export default {
       loadFailed: 'Impossible de charger le rapport de validation.',
       loadPartial:
         "Le rapport de validation n'a pas couvert chaque ligne du dépôt — certaines lignes n'ont jamais été vérifiées.",
-      loadGrade: 'Il couvre {covered} ligne(s) sur les {eligible}.',
+      loadGrade: 'Il couvre {covered} ligne(s) sur les {eligible}. {cause}',
+      loadCauseRowsMissing:
+        "Certaines lignes éligibles n'ont jamais été lues — le dépôt a changé pendant l'exécution du rapport, un rapport ultérieur pourra donc les couvrir.",
+      loadCauseDuplicateIds:
+        'Le dépôt contient plus de lignes que la lecture en a parcouru — deux lignes partagent le même identifiant de concept, et seul un curateur peut supprimer le doublon.',
       retry: 'Retry',
       issuesTitle: 'Issues to review',
       howToFix: 'How to fix',

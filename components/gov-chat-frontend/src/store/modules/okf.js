@@ -1068,7 +1068,8 @@ const actions = {
       // ending on the answer; a job that never becomes visible ends the
       // scan with the loop's own timeout, and the terminal document (which
       // the owner settles for every replica) is picked up as soon as it
-      // lands. A non-404 rejection is still a failure and ends the scan.
+      // lands. A rejection that is not the controller's typed
+      // DEDUP_JOB_NOT_FOUND 404 still ends the scan.
       for (let i = 0; i < 150; i += 1) {
         if (job.status === 'done') {
           wait.complete();

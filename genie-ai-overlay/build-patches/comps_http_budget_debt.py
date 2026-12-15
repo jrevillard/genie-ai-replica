@@ -45,9 +45,11 @@ that position:
     single ingest lane forever — the failure message carries the operator
     guidance (what to raise, what to fix, that the re-ingest is manual). What
     remains vendored-side debt is the per-call HTTP read budget itself: a
-    call parked on a dead socket still burns its full 600 s inside the phase
-    before the ceiling can act, and binding it differently needs a patch to
-    the vendored source.
+    call parked on a dead socket still burns its full ladder inside the phase
+    before the ceiling can act — comps' 600 s attempt on the openai SDK's
+    default of 2 retries, (1 + 2) x 600 s, what
+    ``_GRAPH_CALL_CEILING_SECONDS`` derives — and binding it differently
+    needs a patch to the vendored source.
 
     The transformer also emits no span of its own; the phase around it now
     does (``dataprep.llm.phase``, carrying the budget and the timed_out

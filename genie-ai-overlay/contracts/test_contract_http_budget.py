@@ -87,6 +87,22 @@ def _referenced_names(node) -> set[str]:
     return names
 
 
+def _carries_vllm_timeout(call: ast.Call) -> bool:
+    """True if *call* passes ``VLLM_TIMEOUT`` as its ``timeout=``.
+
+    One predicate, two readers: the module-level check that the budget reader
+    still reaches a client, and the scan that recognises the graph phase's
+    construction (comps builds it with ``timeout=VLLM_TIMEOUT``, its own 600 s).
+    Two copies of this rule drifted apart once already.
+    """
+    for kw in call.keywords:
+        if kw.arg != "timeout":
+            continue
+        if "VLLM_TIMEOUT" in _referenced_names(kw.value):
+            return True
+    return False
+
+
 def _vllm_timeout_is_a_client_timeout(module) -> bool:
     """True if ``VLLM_TIMEOUT`` reaches a client ``timeout=`` in *module*.
 
@@ -94,17 +110,8 @@ def _vllm_timeout_is_a_client_timeout(module) -> bool:
     comment cannot satisfy it — that mistake would read as "the budget applies"
     when the variable is read and then dropped.
     """
-    source = inspect.getsource(module)
-    tree = ast.parse(source)
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call):
-            continue
-        for kw in node.keywords:
-            if kw.arg != "timeout":
-                continue
-            if "VLLM_TIMEOUT" in _referenced_names(kw.value):
-                return True
-    return False
+    tree = ast.parse(inspect.getsource(module))
+    return any(_carries_vllm_timeout(n) for n in ast.walk(tree) if isinstance(n, ast.Call))
 
 
 def test_the_vendored_graph_transformer_reads_vllm_timeout(comps):
@@ -162,9 +169,23 @@ def _literal_value(node) -> object:
 
 
 def _spread_retry_values(expr) -> tuple[list, list]:
-    """(ladder values, opaque spreads) for the mapping *expr* spreads into a call."""
+    """(ladder values, opaque spreads) for a mapping *expr* spread into a call."""
     if isinstance(expr, ast.Dict):
-        return _mapping_retry_values(expr)
+        values: list = []
+        opaque: list = []
+        for key, value in zip(expr.keys, expr.values, strict=True):
+            if key is None:
+                # A further spread inside the mapping — the same question, one level down.
+                inner_values, inner_opaque = _spread_retry_values(value)
+                values.extend(inner_values)
+                opaque.extend(inner_opaque)
+            elif isinstance(key, ast.Constant):
+                if key.value == "max_retries":
+                    values.append(_literal_value(value))
+            else:
+                # A key the scan cannot read (``{K: 5}``) might BE ``max_retries``.
+                opaque.append(f"**{{{ast.unparse(key)}: ...}}")
+        return values, opaque
     # A NAME is never resolved, on purpose. The mapping a name points at can be
     # rebound in a nested scope, shadowed by a parameter, mutated in place
     # (``K.update(...)``, ``K['max_retries'] = 5``), merged (``K |= {...}``) or
@@ -174,31 +195,11 @@ def _spread_retry_values(expr) -> tuple[list, list]:
     return [], [f"**{ast.unparse(expr)}"]
 
 
-def _mapping_retry_values(node: ast.Dict) -> tuple[list, list]:
-    """(ladder values, opaque spreads) carried by the mapping literal *node*."""
-    values: list = []
-    opaque: list = []
-    for key, value in zip(node.keys, node.values, strict=True):
-        if key is None:
-            # A further spread inside the mapping — the same question, one level down.
-            inner_values, inner_opaque = _spread_retry_values(value)
-            values.extend(inner_values)
-            opaque.extend(inner_opaque)
-        elif isinstance(key, ast.Constant):
-            if key.value == "max_retries":
-                values.append(_literal_value(value))
-        else:
-            # A key the scan cannot read (``{K: 5}``) might BE ``max_retries``.
-            opaque.append(f"**{{{ast.unparse(key)}: ...}}")
-    return values, opaque
-
-
 class _RetryLadder(NamedTuple):
     """What a scan of the ChatOpenAI constructions in a source found.
 
-    ``values`` is the ladder the constructions SET, ``opaque`` is what they
-    HIDE, ``constructions`` is how many constructions the scan saw at all,
-    and ``graph_constructions`` is how many of them are the GRAPH phase's —
+    ``values`` is the ladder the constructions SET and ``opaque`` is what they
+    HIDE. ``graph_constructions`` is how many of them are the GRAPH phase's —
     the one built with comps' ``timeout=VLLM_TIMEOUT``, whose 600 s attempt
     and retry ladder the worst-case derivation mirrors. The module may hold
     other constructions (the OpenAI branch holds one), so the graph one is
@@ -208,61 +209,29 @@ class _RetryLadder(NamedTuple):
 
     values: list
     opaque: list
-    constructions: int
     graph_constructions: int
 
 
-def _is_graph_construction(node: ast.Call) -> bool:
-    """True if *node* builds the graph phase's client.
-
-    comps' graph transformer builds its ``ChatOpenAI`` with
-    ``timeout=VLLM_TIMEOUT`` (its own 600 s). That argument is what
-    identifies the construction the worst-case derivation mirrors.
-    """
-    for kw in node.keywords:
-        if kw.arg != "timeout":
-            continue
-        if "VLLM_TIMEOUT" in _referenced_names(kw.value):
-            return True
-    return False
-
-
 def _chatopenai_retry_ladder(source: str) -> _RetryLadder:
-    """The retry ladder a ``ChatOpenAI(...)`` call carries in *source*.
-
-    Four questions, and the last two are the ones a guard forgets. The first
-    is what the call SETS: the ``max_retries=`` values it names, whether as a
-    plain keyword or carried inside a ``**`` spread of a mapping LITERAL.
-    The second is what the call HIDES: an argument the scan cannot read —
-    a spread of a name, a starred argument, a key that is not a literal — so
-    the ladder it carries is unknown, and the caller has to refuse to certify
-    a ladder it never saw. The third is how many constructions the scan saw
-    at all: a module that no longer builds a ChatOpenAI reads as "no ladder"
-    when it really means "the ladder moved somewhere else". The fourth is how
-    many of those constructions are the GRAPH phase's — the one built with
-    comps' ``timeout=VLLM_TIMEOUT``, whose ladder the derivation mirrors;
-    the module may hold other constructions (the OpenAI branch holds one), so
-    that one is counted on its own.
+    """Scan *source* for the retry ladder its ``ChatOpenAI(...)`` calls carry.
 
     Parsed, not substring-matched, for the same reason
     ``_vllm_timeout_is_a_client_timeout`` is: a mention in a comment or
-    docstring is not a constructor argument.
+    docstring is not a constructor argument. What each field means — and why
+    an unreadable argument is reported instead of guessed at — is on
+    ``_RetryLadder``.
     """
     tree = ast.parse(source)
     aliases = _chatopenai_aliases(tree)
     values: list = []
     opaque: list = []
-    constructions = 0
     graph_constructions = 0
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
-        names = {n.id for n in ast.walk(node.func) if isinstance(n, ast.Name)}
-        names |= {n.attr for n in ast.walk(node.func) if isinstance(n, ast.Attribute)}
-        if not (names & aliases):
+        if not (_referenced_names(node.func) & aliases):
             continue
-        constructions += 1
-        if _is_graph_construction(node):
+        if _carries_vllm_timeout(node):
             graph_constructions += 1
         for arg in node.args:
             if isinstance(arg, ast.Starred):
@@ -275,7 +244,7 @@ def _chatopenai_retry_ladder(source: str) -> _RetryLadder:
                 spread_values, spread_opaque = _spread_retry_values(kw.value)
                 values.extend(spread_values)
                 opaque.extend(spread_opaque)
-    return _RetryLadder(values, opaque, constructions, graph_constructions)
+    return _RetryLadder(values, opaque, graph_constructions)
 
 
 def test_the_vendored_chatopenai_carries_no_explicit_retry_ladder(comps):
@@ -327,6 +296,25 @@ def test_the_vendored_chatopenai_carries_no_explicit_retry_ladder(comps):
         "worst-case derivation assumes 2 retries on top of comps' 600 s attempt, and the "
         "derived default moves with it"
     )
+
+
+def _effective_client_retries(llm) -> int | None:
+    """The retry count the openai client under *llm* actually ended up with.
+
+    langchain-openai exposes that client in more than one shape across
+    versions (the ``openai.OpenAI`` client itself, a resource wrapping it),
+    so the probe takes the first candidate carrying an integer ``max_retries``
+    — the openai SDK's own attribute, and the one the derivation mirrors.
+    """
+    for name in ("root_client", "client", "async_client"):
+        candidate = getattr(llm, name, None)
+        if candidate is None:
+            continue
+        for holder in (candidate, getattr(candidate, "_client", None)):
+            retries = getattr(holder, "max_retries", None)
+            if isinstance(retries, int) and not isinstance(retries, bool):
+                return retries
+    return None
 
 
 def test_the_composed_graph_call_retry_ladder_is_the_sdk_default():
@@ -400,25 +388,6 @@ def test_the_composed_graph_call_retry_ladder_is_the_sdk_default():
         "— the graph phase's worst-case ceiling no longer describes the phase, and neither number "
         "is wrong on its own: re-derive them together"
     )
-
-
-def _effective_client_retries(llm) -> int | None:
-    """The retry count the openai client under *llm* actually ended up with.
-
-    langchain-openai exposes that client in more than one shape across
-    versions (the ``openai.OpenAI`` client itself, a resource wrapping it),
-    so the probe takes the first candidate carrying an integer ``max_retries``
-    — the openai SDK's own attribute, and the one the derivation mirrors.
-    """
-    for name in ("root_client", "client", "async_client"):
-        candidate = getattr(llm, name, None)
-        if candidate is None:
-            continue
-        for holder in (candidate, getattr(candidate, "_client", None)):
-            retries = getattr(holder, "max_retries", None)
-            if isinstance(retries, int) and not isinstance(retries, bool):
-                return retries
-    return None
 
 
 def test_the_retry_ladder_scan_reads_the_spread_forms_too():
@@ -547,32 +516,28 @@ def test_the_retry_ladder_scan_counts_the_constructions_it_saw():
 
     "No ladder found" and "no construction found" are different answers, and
     only the first one means the client has no ladder. A module that stopped
-    building a ChatOpenAI — the construction moved to another file — reads as
-    the first answer, and the guard would certify a client it never looked at.
+    building the graph phase's ChatOpenAI — the construction moved to another
+    file — reads as the first answer, and the guard would certify a client it
+    never looked at.
 
-    The GRAPH phase's construction is counted apart: the module also builds a
-    client for comps' OpenAI branch, so a count of the whole module stays
+    The GRAPH phase's construction is the one counted: the module also builds
+    a client for comps' OpenAI branch, so a count of the whole module stays
     positive when the graph client alone moves out.
     """
     counts = [
-        ("one construction", "ChatOpenAI(model='m')", 1, 0),
-        ("two constructions", "ChatOpenAI(model='m')\nChatOpenAI(model='n')", 2, 0),
-        ("a construction in a function", "def build():\n    return ChatOpenAI(model='m')", 1, 0),
-        ("no construction", "x = 1\n", 0, 0),
-        ("the graph construction", "ChatOpenAI(model='m', timeout=VLLM_TIMEOUT)", 1, 1),
-        ("a construction with another timeout", "ChatOpenAI(model='m', timeout=600)", 1, 0),
+        ("no construction", "x = 1\n", 0),
+        ("a construction without the graph timeout", "ChatOpenAI(model='m')", 0),
+        ("a construction with another timeout", "ChatOpenAI(model='m', timeout=600)", 0),
+        ("the graph construction", "ChatOpenAI(model='m', timeout=VLLM_TIMEOUT)", 1),
+        ("the graph construction in a function", "def build():\n    return ChatOpenAI(timeout=VLLM_TIMEOUT)", 1),
         (
             "two constructions, one of them the graph phase's",
             "ChatOpenAI(model='m')\nChatOpenAI(model='n', timeout=VLLM_TIMEOUT)",
-            2,
             1,
         ),
     ]
-    for label, source, expected_constructions, expected_graph in counts:
+    for label, source, expected_graph in counts:
         scan = _chatopenai_retry_ladder(source)
-        assert scan.constructions == expected_constructions, (
-            f"the scan counts {scan.constructions} constructions for {label} — it should count {expected_constructions}"
-        )
         assert scan.graph_constructions == expected_graph, (
             f"the scan counts {scan.graph_constructions} graph constructions for {label} — "
             f"it should count {expected_graph}"

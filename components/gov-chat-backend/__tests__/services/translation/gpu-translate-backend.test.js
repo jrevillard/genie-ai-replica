@@ -147,6 +147,10 @@ describe('GpuTranslateBackend translation', () => {
           const emit = (buf) => res.emit('data', decoder ? decoder.write(buf) : buf);
           emit(body.subarray(0, cut));
           emit(body.subarray(cut));
+          // A real stream flushes its decoder at end of stream; the mock must
+          // too, or a trailing partial sequence would be dropped silently
+          // instead of surfacing as U+FFFD.
+          if (decoder) res.emit('data', decoder.end());
           res.emit('end');
         });
         return req;
@@ -268,8 +272,14 @@ describe('GpuTranslateBackend translation', () => {
       const res2 = new EventEmitter();
       // An IncomingMessage always carries setEncoding; the adapter decodes
       // through it so a chunk boundary never splits a multi-byte character.
+      // The model-info response is fed SPLIT mid-multibyte through a real
+      // StringDecoder, so dropping the decode at the /v1/models site fails.
+      const { StringDecoder } = require('string_decoder');
+      let modelInfoDecoder = null;
       res1.setEncoding = () => {};
-      res2.setEncoding = () => {};
+      res2.setEncoding = (encoding) => {
+        modelInfoDecoder = new StringDecoder(encoding);
+      };
       let callCount = 0;
       http.request.mockImplementation((opts, cb) => {
         callCount++;
@@ -283,7 +293,13 @@ describe('GpuTranslateBackend translation', () => {
           if (callCount === 1) {
             r.emit('end');
           } else {
-            r.emit('data', JSON.stringify({ data: [{ id: backend.modelId, max_model_len: 4096 }] }));
+            const body = Buffer.from(
+              JSON.stringify({ data: [{ id: backend.modelId, max_model_len: 4096, note: 'é' }] }),
+              'utf8'
+            );
+            const cut = body.indexOf(Buffer.from('é')) + 1; // inside the 2-byte é
+            r.emit('data', modelInfoDecoder.write(body.subarray(0, cut)));
+            r.emit('data', modelInfoDecoder.write(body.subarray(cut)));
             r.emit('end');
           }
         });

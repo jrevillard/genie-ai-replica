@@ -52,7 +52,7 @@ from assembly import build_web_search_port
 from capabilities.contract import CallerContext, PreparedQuery, QueryPreparationStatus
 from capabilities.model import ModelTurn, ToolCallRequest
 from preparation.prepare import PreparationResult
-from tool_catalog import DeclaredSource, build_tool_source_factory, load_catalog
+from tool_catalog import DeclaredSource, SourceDeclaration, build_tool_source_factory, load_catalog
 
 CONTEXT = {"requested_graph_names": ["GRAPH"]}
 # The DERIVED context — what the ingress derives from the caller's own scope
@@ -91,7 +91,14 @@ def _runtime(model, tmp_path, lane=None, memory_store=None, legacy_graph_name=""
         SHIPPED_CATALOG,
         served_names={DocumentToolSource.source_id: DocumentToolSource.served_tool_names},
         ceiling=orchestrator_config().operation_budget,
-        egress_classes={"document": DocumentToolSource.egress_classes, "mcp": McpToolSource.egress_classes},
+        declarations={
+            "document": SourceDeclaration(egress_classes=DocumentToolSource.egress_classes),
+            "mcp": SourceDeclaration(
+                egress_classes=McpToolSource.egress_classes,
+                server_scoped=McpToolSource.server_scoped,
+                approval_capable=McpToolSource.approval_capable,
+            ),
+        },
     )
     return RequestOrchestrator(
         config=orchestrator_config(),
@@ -697,7 +704,14 @@ def test_a_budget_hit_ends_the_stream_honestly_with_no_answer_text(tmp_path, mon
         SHIPPED_CATALOG,
         served_names={DocumentToolSource.source_id: DocumentToolSource.served_tool_names},
         ceiling=exhausted.operation_budget,
-        egress_classes={"document": DocumentToolSource.egress_classes, "mcp": McpToolSource.egress_classes},
+        declarations={
+            "document": SourceDeclaration(egress_classes=DocumentToolSource.egress_classes),
+            "mcp": SourceDeclaration(
+                egress_classes=McpToolSource.egress_classes,
+                server_scoped=McpToolSource.server_scoped,
+                approval_capable=McpToolSource.approval_capable,
+            ),
+        },
     )
     monkeypatch.setattr(
         app_module,

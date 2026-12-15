@@ -181,6 +181,27 @@ class CatalogDocument(BaseModel):
 
 
 @dataclass(frozen=True)
+class SourceDeclaration:
+    """What a source DECLARES about itself — the facts the loader reads.
+
+    The three facts a source owns: the egress classes it implements
+    (an entry is carried only when the source it names declares that
+    class), whether it DECLARES server-scoped discovery (the MCP
+    source's served names ARE its startup discovery), and whether it
+    carries the approval fact (the route an approval entry's decision
+    rides).
+
+    The source CLASS owns them; the host reads them off the class and
+    hands the loader one declaration per source — the loader no longer
+    receives three host-level sets it could not trace back to a source.
+    """
+
+    egress_classes: frozenset[str] = frozenset()
+    server_scoped: bool = False
+    approval_capable: bool = False
+
+
+@dataclass(frozen=True)
 class DeclaredSource:
     """One source a deployment runs, as the HOST declares it.
 
@@ -198,12 +219,11 @@ class DeclaredSource:
     The source is built per request because the budget, the preparation
     leg and the sinks are the run's.
 
-    ``egress_classes`` is the source's own DECLARATION of the egress
-    classes it implements: an entry is carried only when the source it
-    names declares that class (an ``open_web`` source's query passes the
-    pii-service, or the call fails closed). The classes ride the row the
-    way the served names do — the source CLASS owns the fact, the row is
-    the host's record of it.
+    The three facts below are the source's own DECLARATIONS, read off
+    its class: the egress classes it implements, whether it declares
+    server-scoped discovery, and whether it carries the approval fact.
+    They ride the row the way the served names do — the source CLASS
+    owns the fact, the row is the host's record of it.
     """
 
     source_id: str
@@ -214,6 +234,25 @@ class DeclaredSource:
     # signature refuses.
     build: Callable[..., ToolSource]
     egress_classes: frozenset[str] = frozenset()
+    server_scoped: bool = False
+    approval_capable: bool = False
+
+
+def declarations_of(sources: Sequence[DeclaredSource]) -> dict[str, SourceDeclaration]:
+    """One declaration per declared source, read off its row.
+
+    The host's own reader: the loader takes the declarations, never a
+    set the host assembled on the side.
+    """
+
+    return {
+        source.source_id: SourceDeclaration(
+            egress_classes=source.egress_classes,
+            server_scoped=source.server_scoped,
+            approval_capable=source.approval_capable,
+        )
+        for source in sources
+    }
 
 
 class ToolCatalog:
@@ -248,31 +287,26 @@ def load_catalog(
     *,
     served_names: Mapping[str, frozenset[str]],
     ceiling: OperationBudget,
-    egress_classes: Mapping[str, frozenset[str]] | None = None,
-    server_scoped_sources: frozenset[str] = frozenset(),
-    approval_capable_sources: frozenset[str] = frozenset(),
+    declarations: Mapping[str, SourceDeclaration] | None = None,
 ) -> ToolCatalog:
     """The catalog at ``path``, validated against the declared sources.
 
     ``served_names`` maps every declared source's id to the names it
     serves — the host's declaration. ``ceiling`` is the deployment's
     budget ceiling: an entry's budget may TIGHTEN it, never widen it.
-    ``egress_classes`` maps every declared source's id to the egress
-    classes it DECLARES it implements — an entry naming a class its
-    source does not declare is refused (the egress nobody implements is
-    an egress nobody honours). The empty default declares NO class on any
-    source: a caller that forgets the declaration cannot serve an entry
-    at all, which is the honest reading of "egress is required and has
-    no default".
-    ``server_scoped_sources`` names the sources that DECLARE server-scoped
-    discovery — the MCP source, whose served names ARE its startup
-    discovery. ``approval_capable_sources`` names the sources that DECLARE
-    the approval fact — the route a requires_approval entry's decision
-    rides (today the MCP source's bindings): an approval entry on any
-    other source is refused, because the host's approval map derives from
-    those bindings alone and the entry would register UNMARKED and
-    dispatch UNAPPROVED. The empty default refuses EVERY approval entry —
-    a caller that forgets the declaration cannot serve one.
+    ``declarations`` carries ONE declaration per declared source: the
+    egress classes it DECLARES it implements (an entry naming a class its
+    source does not declare is refused — the egress nobody implements is
+    an egress nobody honours), whether it DECLARES server-scoped
+    discovery (the MCP source, whose served names ARE its startup
+    discovery), and whether it carries the approval fact (the route a
+    requires_approval entry's decision rides — today the MCP source's
+    bindings): an approval entry on any other source is refused, because
+    the host's approval map derives from those bindings alone and the
+    entry would register UNMARKED and dispatch UNAPPROVED. The empty
+    default declares NOTHING on any source: a caller that forgets the
+    declaration cannot serve an entry at all, which is the honest reading
+    of "egress is required and has no default".
 
     Raises :class:`CatalogError` for the defects that fail the whole
     file: a duplicate exposed name (the model would see an ambiguity)
@@ -313,7 +347,7 @@ def load_catalog(
 
     seen: set[str] = set()
     usable: list[CatalogEntry] = []
-    declared_classes = egress_classes if egress_classes is not None else {}
+    declared = declarations if declarations is not None else {}
     for entry in document.tools:
         if entry.name in seen:
             raise CatalogError(
@@ -321,13 +355,7 @@ def load_catalog(
                 "a duplicate exposed name is a startup error"
             )
         seen.add(entry.name)
-        refusal = _refusal(
-            entry,
-            served_names,
-            declared_classes,
-            server_scoped_sources,
-            approval_capable_sources,
-        )
+        refusal = _refusal(entry, served_names, declared)
         if refusal is None and entry.budget is not None:
             refusal = _check_budget(entry, ceiling)
         if refusal is not None:
@@ -358,9 +386,7 @@ def load_catalog(
 def _refusal(
     entry: CatalogEntry,
     served_names: Mapping[str, frozenset[str]],
-    egress_classes: Mapping[str, frozenset[str]],
-    server_scoped_sources: frozenset[str],
-    approval_capable_sources: frozenset[str],
+    declarations: Mapping[str, SourceDeclaration],
 ) -> str | None:
     """Why this entry cannot be served HERE, or ``None`` when it can.
 
@@ -402,6 +428,7 @@ def _refusal(
             f"it names the source {entry.source!r}, which this deployment does not declare "
             f"(declared: {', '.join(sorted(served_names))})"
         )
+    source_declaration = declarations.get(entry.source, SourceDeclaration())
     if entry.server is not None or entry.tool is not None:
         # The refusals key on the entry's OWN SHAPE (#2290): what it
         # declares and what it lacks — never on ``entry.server`` alone,
@@ -412,7 +439,7 @@ def _refusal(
                 f"(server={entry.server!r}, tool={entry.tool!r}): a server-scoped entry declares "
                 "its server AND its tool — the discovery binds the pair, not either half"
             )
-        if entry.source not in server_scoped_sources:
+        if not source_declaration.server_scoped:
             return "it is a server-scoped tool: no MCP source is deployed yet"
         if ENV_SAFE_SERVER_NAME.fullmatch(entry.server) is None:
             return (
@@ -452,19 +479,19 @@ def _refusal(
         )
     if entry.risk == RISK_WRITE and not entry.requires_approval:
         return "it is a write without an approval: no write reaches a tool outside the approval pause"
-    if entry.requires_approval and entry.source not in approval_capable_sources:
+    if entry.requires_approval and not source_declaration.approval_capable:
         return (
             f"its source {entry.source!r} does not carry the approval fact: the approval route exists "
             "only on the sources that declare it, and an approval entry elsewhere would register "
             "unmarked and dispatch unapproved"
         )
-    egress_refusal = _egress_refusal(entry, egress_classes)
+    egress_refusal = _egress_refusal(entry, declarations)
     if egress_refusal is not None:
         return egress_refusal
     return None
 
 
-def _egress_refusal(entry: CatalogEntry, egress_classes: Mapping[str, frozenset[str]]) -> str | None:
+def _egress_refusal(entry: CatalogEntry, declarations: Mapping[str, SourceDeclaration]) -> str | None:
     """The egress rules: where this entry's call may leave, and whether
     this deployment can HONOUR that.
 
@@ -498,7 +525,7 @@ def _egress_refusal(entry: CatalogEntry, egress_classes: Mapping[str, frozenset[
                 "must say where it reaches, or the exit is one nobody can police"
             )
         return "it declares the external egress class: no pack declares that class yet, so the deployment refuses it"
-    declared = egress_classes.get(entry.source, frozenset())
+    declared = declarations.get(entry.source, SourceDeclaration()).egress_classes
     if entry.egress not in declared:
         if entry.egress == EGRESS_OPEN_WEB:
             return (

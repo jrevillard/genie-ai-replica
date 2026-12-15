@@ -189,6 +189,11 @@ class DocumentToolSource:
     # The egress classes this source implements: the corpus reads stay
     # inside the deployment.
     egress_classes = frozenset({EGRESS_INTERNAL})
+    # The two facts beside it: this source declares no server-scoped
+    # discovery (its names are declared, not discovered) and carries no
+    # approval fact (no write of its own reaches a tool).
+    server_scoped = False
+    approval_capable = False
 
     def __init__(
         self,
@@ -279,6 +284,10 @@ class WebSearchToolSource:
     # catalog carries an open-web entry only for a source that declares
     # it.
     egress_classes = frozenset({EGRESS_OPEN_WEB})
+    # The two facts beside it: no server-scoped discovery (the web source's
+    # name is declared) and no approval fact (a search reaches no write).
+    server_scoped = False
+    approval_capable = False
 
     def __init__(
         self,
@@ -396,6 +405,12 @@ class McpToolSource:
     # DECLARATION, and no deployment declares it (no pack declares that
     # class yet).
     egress_classes = frozenset({EGRESS_INTERNAL})
+    # The two facts beside it: this source DECLARES server-scoped
+    # discovery (its served names ARE the startup discovery) and carries
+    # the approval fact (its bindings are the approval route the host's
+    # approval map derives from).
+    server_scoped = True
+    approval_capable = True
 
     def __init__(
         self,
@@ -823,6 +838,11 @@ class RunFilesystemToolSource:
     source_id = "run_fs"
     # The run's own scratch surface stays inside the deployment.
     egress_classes = frozenset({EGRESS_INTERNAL})
+    # The two facts beside it: no server-scoped discovery (the seven names
+    # are declared) and the approval fact — the write family DECLARES it
+    # per entry, so a write entry without it is the loader's refusal.
+    server_scoped = False
+    approval_capable = True
     served_tool_names = frozenset(
         {
             "runfs_write",

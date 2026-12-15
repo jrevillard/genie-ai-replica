@@ -3184,7 +3184,7 @@ export default {
     validation: {
       healthAria: 'Bophelo: {pct} lekholo, bothata {n}',
       healthAriaPartial: 'Bophelo: {pct} lekholo, bothata {n} — {clause}',
-      healthPartial: 'Bophelo: haeba letho — {clause}',
+      healthPartial: 'Bophelo: ha e tsejoe — {clause}',
       frozen:
         'Litaba li emisitsoe ho {v} — pono ea ho bala feela. Etsa retract mofuteng o sebetsang ho serving ho etsa liphetoho.',
       none: 'Ha e eo',
@@ -3199,9 +3199,9 @@ export default {
       summaryPartial: '{clean} e hloekileng · {warnings} e hloka tlhahlobo · {blockers} e thibelang — {clause}',
       summaryIndexFailed: ' · maqephe a {n} a hlolehile ho indexwa',
       partialCauseNearDup:
-        'sekolo sa tšoanang ka ho bona se ne ka se sa phetha, ka koo tšoanang ka ho bona tse ding tsa ka lahleheloa',
+        'tlhahlobo ea tšoanang haholo e ne e sa phetheha, kahoo ho ka nna ha hlaha mathata a tšoanang haholo',
       partialCauseLoad:
-        'TLaleho e ile ha lintlha tse ding tsa polokelo, kahoo balekane li akasa feela lintlha tseo feela',
+        'Tlaleho e balile feela lintlha tse ling tsa polokelo, kahoo lipalo li akaretsa feela lintlha tseo',
       partialClauseBoth: '{load}; {nearDup}',
       formatter: {
         notReady: 'Sehlophisi se tla fihla ho Pale ea 4.2b.'
@@ -3210,7 +3210,7 @@ export default {
         notReady: 'Netefatso e tla hokahanngoa paleng e tlang.'
       },
       piiTitle: 'Data ea motho — hlahloba kgopolo e nngwe le e nngwe e tšoailitsoeng',
-      loading: 'Checking the repository…',
+      loading: 'E ntse e hlahloba polokelo…',
       loadFailed: 'Ha e kgone ho jarolla tlaleho ea netefatso.',
       loadPartial:
         'TLaleho ea netefatso e se ha nthoeng lintlha tsa polokelo tsohle — lintlha tse ling tsa polokelo ha li a hlahloa ka sebokeng.',
@@ -3287,7 +3287,7 @@ export default {
       wireCreated: 'Leqephe la Mehlodi le thehilwe mme maqephe {n} a hokahanntsoe.',
       mergedPages: '{n} pages',
       preview: {
-        loading: 'Loading page contents…',
+        loading: 'E ntse e kenya ditaba tsa leqephe…',
         truncated: 'Ditlhaku {n} tsa pele — bula editor bakeng sa leqephe la botlalo.'
       },
       tip: {

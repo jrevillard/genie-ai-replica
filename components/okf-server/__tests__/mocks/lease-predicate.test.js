@@ -285,6 +285,8 @@ describe('the canonical form of a lease-bearing clause set', () => {
     expect(leasePredicate('FILTER LENGTH([FOR m IN y FILTER m.liveness != null RETURN m]) == 0', 'liveness')).toBe(
       null
     );
+    expect(leasePredicate('FILTER LENGTH(d.items[** FILTER CURRENT.liveness != null]) == 0', 'liveness')).toBe(null);
+    expect(leasePredicate('FILTER LENGTH([LET m = 1 RETURN m.liveness]) == 0', 'liveness')).toBe(null);
   });
 
   // The other side of the scope rule: a mere GROUP, an array index and an

@@ -93,7 +93,7 @@ function opensOwnScope(text, opener, from) {
   while (i < text.length && /\s/.test(text[i])) i += 1;
   const rest = text.slice(i);
   if (opener === '(') return /^(FOR|LET|RETURN|COLLECT|WITH)\b/i.test(rest);
-  if (opener === '[') return /^\*{0,2}\s*(FILTER|FOR)\b/i.test(rest);
+  if (opener === '[') return /^\*{0,2}\s*(FILTER|FOR|LET|RETURN|COLLECT)\b/i.test(rest);
   return false;
 }
 

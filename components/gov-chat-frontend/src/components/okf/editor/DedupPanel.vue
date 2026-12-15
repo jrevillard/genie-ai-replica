@@ -33,6 +33,17 @@
             )
           }}
         </p>
+        <!-- #2694 — the load's own evidence grade (the validation report's
+          load_complete, rendered the same way): the scan read fewer rows than
+          the repository holds, so a duplicate it never saw is not proven absent. -->
+        <p v-if="!loadComplete" data-test-id="okf-dedup-load-partial" class="okf-dedup__partial">
+          {{
+            translate(
+              'okf.editor.dedup.loadPartial',
+              'The scan did not cover every row of the repository — some rows were never checked.'
+            )
+          }}
+        </p>
         <p v-if="!groups.length" data-test-id="okf-dedup-empty" class="okf-dedup__empty">
           {{ translate('okf.editor.dedup.empty', 'No duplicate groups found.') }}
         </p>
@@ -116,6 +127,7 @@ export default {
       pruning: false,
       groups: [],
       nearDupComplete: true,
+      loadComplete: true,
       skipped: [],
       selected: [],
       expanded: [],
@@ -174,6 +186,7 @@ export default {
       this.error = '';
       this.groups = [];
       this.nearDupComplete = true;
+      this.loadComplete = true;
       const res = await this.$store.dispatch('okf/dedupAnalyze', { repoId: this.repoId });
       this.loading = false;
       if (!res.ok) {
@@ -182,6 +195,7 @@ export default {
       }
       this.groups = res.groups || [];
       this.nearDupComplete = res.near_dup_complete !== false;
+      this.loadComplete = res.load_complete !== false;
       this.skipped = this.groups.map(() => false);
       this.expanded = this.groups.map(() => false);
       // every non-keeper member arrives PRE-CHECKED — the prune default

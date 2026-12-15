@@ -2,14 +2,18 @@
 // SPDX-License-Identifier: Apache-2.0
 /**
  * lib/concept-meta-loader.js — the ONE paged reader of okf_concepts_meta
- * for the ELIGIBLE rows (repo_id, index_status != "rejected").
+ * for the ELIGIBLE rows (the predicate is concept-meta-service's
+ * ELIGIBLE_ROW, #2698: repo_id, index_status != "rejected").
  *
- * Two paged consumers read those rows: the validation report (#2203) and the
- * bulk-dedup analysis (#2232). They walked them with TWO pagination
- * guarantees (#2579) — the validation loader paged the concept_id KEYSET, the
- * dedup loader paged OFFSET — and an OFFSET page shifts when the corpus moves
- * under it (a concept written or removed mid-load shifts every page: a row
- * read twice, or missed). ONE pager, ONE guarantee.
+ * Its consumers: the validation report (#2203), the bulk-dedup analysis
+ * (#2232), and the whole-corpus readers that used to take every row in one
+ * pass (#2695) — the citation-hub wire, the topic-link authoring load, the
+ * curation pass and the editor's concept list. Two of them walked the rows
+ * with TWO pagination guarantees (#2579) — the validation loader paged the
+ * concept_id KEYSET, the dedup loader paged OFFSET — and an OFFSET page
+ * shifts when the corpus moves under it (a concept written or removed
+ * mid-load shifts every page: a row read twice, or missed). ONE pager, ONE
+ * guarantee.
  *
  * THE KEYSET'S INVARIANT: a meta row's concept_id is a non-empty string,
  * unique per repository — enforced by the unique index on (repo_id,
@@ -29,26 +33,22 @@
  * JavaScript stops on a HEALTHY corpus — it truncates the scan and still
  * calls it whole.
  *
- * THE OTHER READERS of this collection with this filter (a census as of
- * #2579 — it is exhaustive, and re-derivable: grep
- * `index_status.*rejected`; each of them writes the same filter out, so
- * the list goes stale the moment one of them changes):
+ * The consumers that do NOT walk the eligible rows whole, and why:
  *   - listEligibleIds (validation) — one pass, one column per eligible row.
  *     It is DELIBERATELY unpaged: it must SEE the rows the walk cannot read
  *     (that is the report's completeness conjunct).
- *   - wireCitationHub (validation), topic-link-authoring's loadConcepts and
- *     llm-curation's curateRepoConcepts — one unpaged pass over the whole
- *     corpus each (filed as #2695).
  *   - repoVersion (dedup) — one AGGREGATE row (count + max(updated_at)).
  *   - countLabelledConcepts (llm-curation) — one AGGREGATE row, over a
- *     STRICTER set than this filter (the curatable rows that carry labels).
+ *     STRICTER set than this predicate (the curatable rows that carry labels).
  *
- * (concept-meta-service pages the collection too, but with a DIFFERENT
- * filter — the browse surface, where OFFSET paging is the contract.)
+ * The census above is ENFORCED, not narrated: __tests__/eligible-row-readers
+ * .test.js walks the source tree and fails when a file reads the collection
+ * with this predicate outside the pinned list (#2698).
  */
 'use strict';
 
 const dbService = require('../shared-lib/db-connection-service');
+const { ELIGIBLE_ROW } = require('../services/concept-meta-service');
 
 const PAGE = 400; // rows per load pass
 // The body prefix the near-dup scan reads — the CONSUMERS' bound (the loader
@@ -113,7 +113,7 @@ async function loadConceptMeta(repo_id, columns, { onPage } = {}) {
   for (;;) {
     const page = await (
       await db.query(
-        'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" ' +
+        `FOR m IN okf_concepts_meta FILTER ${ELIGIBLE_ROW} ` +
           'AND m.concept_id > @last SORT m.concept_id LIMIT @page RETURN { ' +
           projection +
           ' }',

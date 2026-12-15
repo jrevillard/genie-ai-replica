@@ -32,7 +32,8 @@
  */
 const nodeCrypto = require('node:crypto');
 const { createJobRegistry } = require('./job-registry');
-const { findNearDuplicateGroupsDetailed } = require('./validation-service');
+const { findNearDuplicateGroupsDetailed, listEligibleIds } = require('./validation-service');
+const { ELIGIBLE_ROW } = require('./concept-meta-service');
 const auditService = require('./audit-service');
 const ingestService = require('./ingest-service');
 const dbService = require('../shared-lib/db-connection-service');
@@ -74,12 +75,22 @@ function inDegreeMap(rows) {
  *
  * #2203 — the near-dup scan YIELDS to the event loop (it is a CPU-bound
  * pass over the whole corpus), so the grouping is a promise.
+ *
+ * #2699 — each body is hashed ONCE (the hash feeds both the exact pass and
+ * the group signal), and the near-dup scan reads the head and the length
+ * from the row as it arrives instead of a second array of body copies.
  */
 async function groupDuplicates(rows, opts = {}) {
   const nearCap = opts.nearCap || undefined;
+  // The exact-duplicate key of each row, computed once: the pair below (which
+  // groups by it) and the group signal (which asks whether a group's members
+  // share one) read the same map.
+  const idOf = rows.map((r) => norm(r.concept_id));
+  const hashOf = new Map();
+  for (let i = 0; i < rows.length; i += 1) hashOf.set(idOf[i], bodyHash(rows[i].body));
   const near = await findNearDuplicateGroupsDetailed(
-    rows.map((r) => ({
-      concept_id: norm(r.concept_id),
+    rows.map((r, i) => ({
+      concept_id: idOf[i],
       body_len: String(r.body || '').length,
       body_head: String(r.body || '').slice(0, BODY_HEAD_CHARS)
     })),
@@ -87,7 +98,7 @@ async function groupDuplicates(rows, opts = {}) {
   );
 
   // Union-find over the two passes' groups.
-  const parent = new Map(rows.map((r) => [norm(r.concept_id), norm(r.concept_id)]));
+  const parent = new Map(idOf.map((id) => [id, id]));
   const find = (x) => {
     while (parent.get(x) !== x) {
       parent.set(x, parent.get(parent.get(x)));
@@ -102,9 +113,8 @@ async function groupDuplicates(rows, opts = {}) {
   };
 
   const byHash = new Map();
-  for (const r of rows) {
-    const id = norm(r.concept_id);
-    const h = bodyHash(r.body);
+  for (const id of idOf) {
+    const h = hashOf.get(id);
     if (!byHash.has(h)) byHash.set(h, []);
     byHash.get(h).push(id);
   }
@@ -116,11 +126,8 @@ async function groupDuplicates(rows, opts = {}) {
   }
 
   const byRoot = new Map();
-  const hashOf = new Map();
   for (const r of rows) {
-    const id = norm(r.concept_id);
-    hashOf.set(id, bodyHash(r.body));
-    const root = find(id);
+    const root = find(norm(r.concept_id));
     if (!byRoot.has(root)) byRoot.set(root, []);
     byRoot.get(root).push(r);
   }
@@ -174,8 +181,8 @@ async function repoVersion(repo_id) {
   const db = await dbService.getConnection('default');
   const rows = await (
     await db.query(
-      'LET n = (FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" COLLECT WITH COUNT INTO n RETURN n) ' +
-        'LET t = (FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" SORT m.updated_at DESC LIMIT 1 RETURN m.updated_at) ' +
+      `LET n = (FOR m IN okf_concepts_meta FILTER ${ELIGIBLE_ROW} COLLECT WITH COUNT INTO n RETURN n) ` +
+        `LET t = (FOR m IN okf_concepts_meta FILTER ${ELIGIBLE_ROW} SORT m.updated_at DESC LIMIT 1 RETURN m.updated_at) ` +
         'RETURN { count: n[0], stamp: t[0] }',
       { r: repo_id }
     )
@@ -211,6 +218,31 @@ async function runAnalysis(job, repo_id) {
     const rows = await loadDedupRows(repo_id, (done) => {
       job.progress = { phase: 'load', done, total: null };
     });
+    // #2694 — the load's evidence grade, the same conjunct the validation
+    // report publishes: the ids the repository holds NOW (read AFTER the
+    // walk), compared with the ones the walk read. The keyset cannot read a
+    // row whose concept_id is missing (NULL never satisfies the comparison)
+    // and drops a second row sharing one id across a page boundary, so
+    // concept_count alone can be one lower than the corpus and the panel
+    // would render it as a whole-corpus result. A count alone cannot tell a
+    // MISSED row from one removed mid-walk; the ids can.
+    const eligibleIds = await listEligibleIds(repo_id);
+    const readIds = new Set(rows.map((r) => r.concept_id));
+    const missed = eligibleIds.filter((id) => !readIds.has(id));
+    const loadComplete = missed.length === 0 && rows.length >= eligibleIds.length;
+    const loadPartialReason = loadComplete ? null : missed.length > 0 ? 'rows_missing' : 'duplicate_ids';
+    if (!loadComplete) {
+      // A WARN, like the validation report's: under an active import the
+      // corpus moves under every walk, and an ERROR per analysis would be
+      // the log noise that report's own comment exists to avoid.
+      logger.warn('OKF dedup load: the analysis did not cover every row of the repository — it is partial', {
+        repo_id,
+        loaded: rows.length,
+        eligible: eligibleIds.length,
+        missed: missed.length,
+        reason: loadPartialReason
+      });
+    }
     job.progress = { phase: 'analyze', done: rows.length, total: rows.length };
     await yieldNow();
     // AWAIT the wrapper: withSpan (which wraps an async fn) returns a promise —
@@ -226,7 +258,12 @@ async function runAnalysis(job, repo_id) {
       groups: analysis.groups,
       near_dup_complete: analysis.near_dup_complete,
       comparisons: analysis.comparisons,
-      cap: analysis.cap
+      cap: analysis.cap,
+      // #2694 — false when the walk did not cover every eligible row; the
+      // reason names which half of the gap ('rows_missing' = an eligible id
+      // the walk did not read, 'duplicate_ids' = every id read but fewer rows).
+      load_complete: loadComplete,
+      load_partial_reason: loadPartialReason
     };
     resultCache.set(repo_id, { version, result });
     job.progress = { phase: 'done', done: 1, total: 1 };

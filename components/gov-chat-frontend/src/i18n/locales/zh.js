@@ -2068,6 +2068,7 @@ export default {
         scanning: '正在扫描知识库中的重复项…',
         empty: '未发现重复组。',
         partial: '相似度扫描已达到比较上限 —— 这些组可能不完整。',
+        loadPartial: '重复扫描未覆盖仓库中的全部条目——部分条目从未被检查。',
         exact: '完全重复',
         near: '近似重复',
         keeper: '保留',

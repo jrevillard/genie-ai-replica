@@ -37,6 +37,7 @@ const { withSpan } = require('../shared-lib/tracing');
 const dbService = require('../shared-lib/db-connection-service');
 const { logger } = require('../shared-lib/logger');
 const { loadConceptMeta, yieldNow, BODY_HEAD_CHARS } = require('../lib/concept-meta-loader');
+const { ELIGIBLE_ROW } = require('./concept-meta-service');
 
 const norm = (id) => String(id || '').replace(/^concepts\//, '');
 
@@ -423,8 +424,7 @@ async function listEligibleIds(repo_id) {
   const db = await dbService.getConnection('default');
   const rows = await (
     await db.query(
-      'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" ' +
-        'RETURN { eligible_id: m.concept_id }',
+      `FOR m IN okf_concepts_meta FILTER ${ELIGIBLE_ROW} RETURN { eligible_id: m.concept_id }`,
       { r: repo_id },
       // An explicit batch size, so the transfer is deliberate rather than
       // a driver default (the default cursor batch is 1000). The arango
@@ -552,15 +552,17 @@ async function wireCitationHub(repo_id, { hub_concept_id, actor } = {}) {
       throw err;
     }
 
-    const db = await dbService.getConnection('default');
-    const rows = await (
-      await db.query(
-        'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" SORT m.concept_id ' +
-          'RETURN { concept_id: m.concept_id, title: m.title, is_index: m.is_index, links: m.links, ' +
-          'sources: m.frontmatter.sources, fm_links: m.frontmatter.links }',
-        { r: repo_id }
-      )
-    ).all();
+    // The wire reads every eligible row (it needs all of them to decide the
+    // hub) through the shared pager instead of one unbounded query (#2695):
+    // the read is bounded page by page and the event loop breathes between
+    // them. The WRITES below stay where they are; only the READ is paged.
+    const rows = await loadConceptMeta(repo_id, {
+      title: 'm.title',
+      is_index: 'm.is_index',
+      links: 'm.links',
+      sources: 'm.frontmatter.sources',
+      fm_links: 'm.frontmatter.links'
+    });
 
     const cit = citationState(rows);
     let hubId = hub_concept_id ? norm(hub_concept_id) : cit.hub_concept_id;
@@ -657,6 +659,9 @@ async function wireCitationHub(repo_id, { hub_concept_id, actor } = {}) {
 module.exports = {
   getValidationReport,
   wireCitationHub,
+  // The eligible-id read the dedup envelope's completeness conjunct reuses
+  // (#2694) — one definition of "which rows does the repository hold NOW".
+  listEligibleIds,
   // pure, exported for tests
   computeReport,
   findOrphans,

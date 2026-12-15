@@ -1055,3 +1055,61 @@ describe('proposeLinks (llm-curation-service)', () => {
     expect(result.error).toContain('llm down');
   });
 });
+
+describe('#2695 — wireCitationHub reads through the pager', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    db._reset();
+    db.query.mockReset();
+    db.query.mockImplementation(async () => ({ all: async () => [] }));
+  });
+
+  function pagedMock(pages) {
+    const calls = [];
+    db.query.mockImplementation(async (text, binds) => {
+      calls.push({ text: String(text), binds });
+      return { all: async () => pages[calls.length - 1] || [] };
+    });
+    return calls;
+  }
+
+  test('the hub wire is a bounded keyset walk, not one unbounded query', async () => {
+    const page = (n) =>
+      Array.from({ length: 400 }, (_, i) => ({
+        concept_id: `c${String(n * 400 + i).padStart(4, '0')}`,
+        title: 'T',
+        is_index: false,
+        links: [],
+        sources: null,
+        fm_links: []
+      }));
+    const calls = pagedMock([
+      page(0),
+      [{ concept_id: 'c0400', title: 'T', is_index: false, links: [], sources: null, fm_links: [] }],
+      []
+    ]);
+    await validationService.wireCitationHub('repo-1', { hub_concept_id: 'sources', actor: { sub: 'steward' } });
+
+    const walkPages = calls.filter((c) => c.text.includes('okf_concepts_meta'));
+    expect(walkPages.length).toBeGreaterThanOrEqual(2); // the corpus was walked in pages
+    expect(walkPages[1].text).toContain('m.concept_id > @last');
+    expect(walkPages[1].text).not.toContain('@offset');
+  });
+
+  test("the projection is the wire's own columns — the wire never reads bodies", () => {
+    const calls = pagedMock([[]]);
+    // one call is enough to pin the shape
+    return validationService.wireCitationHub('repo-1', { hub_concept_id: 'sources', actor: {} }).then(() => {
+      const walk = calls.find((c) => c.text.includes('okf_concepts_meta'));
+      expect(returnMembers(walk.text).sort()).toEqual([
+        'concept_id',
+        'fm_links',
+        'is_index',
+        'links',
+        'sources',
+        'title'
+      ]);
+      expect(walk.text).not.toContain('m.body');
+    });
+  });
+});

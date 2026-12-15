@@ -2137,6 +2137,8 @@ export default {
         scanning: 'Memindai repositori untuk duplikat…',
         empty: 'Tidak ada kelompok duplikat.',
         partial: 'Pemindaian kemiripan mencapai batas perbandingannya — kelompok ini mungkin tidak lengkap.',
+        loadPartial:
+          'Pemindaian duplikat tidak mencakup setiap baris repositori — sebagian baris tidak pernah diperiksa.',
         exact: 'Duplikat persis',
         near: 'Duplikat mirip',
         keeper: 'Yang disimpan',

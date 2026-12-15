@@ -36,6 +36,16 @@ const parserService = require('./parser-service');
 
 const COLLECTION = 'okf_concepts_meta';
 
+// THE eligible-row predicate (#2698): the rows of a repository a reader may
+// treat as part of the corpus. It is ONE definition because eight readers used
+// to write it out by hand (`m.repo_id == @r AND m.index_status != "rejected"`),
+// and a filter copied eight times drifts the moment one copy changes.
+// `@r` is the repository bind every caller already passes. Composed into a
+// query as `${ELIGIBLE_ROW}`, with the rest of the FILTER appended.
+// The readers are PINNED by __tests__/eligible-row-readers.test.js: a new
+// reader of the collection must route through it (or state why not).
+const ELIGIBLE_ROW = 'm.repo_id == @r AND m.index_status != "rejected"';
+
 const LIFECYCLE_STATUSES = require('./okf-vocabulary').STATUS_VALUES;
 
 // THE canonical drain-claim reset (the #1020 contract, one spelling instead
@@ -1691,6 +1701,7 @@ module.exports = {
   purgeConceptIngestionLogs,
   listConceptsMeta,
   listConceptTree,
+  ELIGIBLE_ROW,
   patchConceptMeta,
   patchConceptFields,
   requeueRepoForRedrain,

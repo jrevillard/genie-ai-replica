@@ -204,6 +204,10 @@ describe('runAnalysis — the job carries the analysis result (live finding 2026
       if (query.startsWith('LET n')) {
         return { all: async () => [{ count: 2, stamp: '2026-11-01T00:00:00.000Z' }] };
       }
+      // #2694: the completeness conjunct's eligible-id read (after the walk).
+      if (String(query).includes('eligible_id')) {
+        return { all: async () => [{ eligible_id: 'a' }, { eligible_id: 'b' }] };
+      }
       return { all: async () => [row('a', PARA), row('b', PARA)] };
     });
 
@@ -222,6 +226,57 @@ describe('runAnalysis — the job carries the analysis result (live finding 2026
     expect(snap.result.groups[0].members.map((m) => m.concept_id).sort()).toEqual(['a', 'b']);
     expect(snap.result.near_dup_complete).toBe(true);
     expect(snap.result.concept_count).toBe(2);
+    // #2694: the walk covered both rows the eligible-id read names.
+    expect(snap.result.load_complete).toBe(true);
+    expect(snap.result.load_partial_reason).toBeNull();
+  });
+
+  test('#2694 — a corpus the walk could not cover is reported partial, with its reason', async () => {
+    // A meta row whose concept_id is MISSING is eligible but unreadable by
+    // the keyset (NULL never satisfies `concept_id > @last`): the eligible-id
+    // read sees it, the walk cannot. concept_count alone would render the
+    // group set as whole-corpus; the envelope must say it is not.
+    const { getConnection } = require('../shared-lib/db-connection-service');
+    const q = jest.fn(async (query) => {
+      if (String(query).startsWith('LET n')) {
+        return { all: async () => [{ count: 3, stamp: '2026-11-01T00:00:00.000Z' }] };
+      }
+      if (String(query).includes('eligible_id')) {
+        return { all: async () => [{ eligible_id: 'a' }, { eligible_id: 'b' }, { eligible_id: null }] };
+      }
+      return { all: async () => [row('a', PARA), row('b', PARA)] };
+    });
+    getConnection.mockResolvedValue({ query: q });
+
+    const job = service.startAnalysis('repo-partial');
+    let snap = await service.getAnalysisJob(job.job_id);
+    for (let i = 0; i < 100 && snap && snap.status === 'running'; i += 1) {
+      await new Promise((r) => setTimeout(r, 5));
+      snap = await service.getAnalysisJob(job.job_id);
+    }
+    expect(snap.status).toBe('done');
+    expect(snap.result.concept_count).toBe(2);
+    expect(snap.result.load_complete).toBe(false);
+    expect(snap.result.load_partial_reason).toBe('rows_missing');
+  });
+});
+
+describe('groupDuplicates hashes each body ONCE (#2699)', () => {
+  test('one normalization per row, whatever the number of passes over it', async () => {
+    // The exact pass and the group signal both need the row's body hash. The
+    // defect was a second full hash (and a second pair of normalized body
+    // copies) in the grouping loop. Count the normalizations: they are the
+    // expensive part, and one per row is the floor the two passes share.
+    const spy = jest.spyOn(String.prototype, 'toLowerCase');
+    try {
+      const rows = [row('a', PARA), row('b', PARA), row('c', PARA + ' other')];
+      spy.mockClear();
+      await service.groupDuplicates(rows);
+      // 3 rows, one normalizeBody each. A second hash pass would make it 6.
+      expect(spy).toHaveBeenCalledTimes(3);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
 
@@ -250,8 +305,15 @@ describe('the dedup load walks the concept_id keyset, not an offset (#2579)', ()
       if (String(query).startsWith('LET n')) {
         return { all: async () => [{ count: 401, stamp: '2026-11-01T00:00:00.000Z' }] };
       }
+      // #2694: the completeness conjunct's eligible-id read runs AFTER the
+      // walk; it answers the ids the two pages carried.
+      if (String(query).includes('eligible_id')) {
+        return { all: async () => [...page1, ...page2].map((r) => ({ eligible_id: r.concept_id })) };
+      }
       // the loader's own pages (the version stamp reads the same collection)
-      const pages = calls.filter((c) => c.text.includes('okf_concepts_meta') && !c.text.startsWith('LET n'));
+      const pages = calls.filter(
+        (c) => c.text.includes('okf_concepts_meta') && !c.text.startsWith('LET n') && !c.text.includes('eligible_id')
+      );
       return { all: async () => (pages.length === 1 ? page1 : page2) };
     });
     getConnection.mockResolvedValue({ query: q });
@@ -264,7 +326,9 @@ describe('the dedup load walks the concept_id keyset, not an offset (#2579)', ()
     }
     expect(snap.status).toBe('done');
 
-    const pages = calls.filter((c) => c.text.includes('okf_concepts_meta') && !c.text.startsWith('LET n'));
+    const pages = calls.filter(
+      (c) => c.text.includes('okf_concepts_meta') && !c.text.startsWith('LET n') && !c.text.includes('eligible_id')
+    );
     expect(pages.length).toBe(2);
     // the guarantee: the next page starts AFTER the last id of the previous
     // one — the predicate, the cursor it carries, and the ABSENCE of an

@@ -162,18 +162,15 @@ function canonicalPredicate(text) {
 function canonicalConjuncts(text) {
   const conjuncts = [];
   for (const part of splitClauses(text, '&&')) {
-    if (statesTernary(part)) {
-      conjuncts.push(`(${part.trim()})`);
+    const body = groupBody(part);
+    const term = body === null ? part : body;
+    if (statesTernary(term)) {
+      conjuncts.push(`(${term.trim()})`);
       continue;
     }
-    const body = groupBody(part);
     if (body === null) {
       const atom = part.trim();
       if (atom) conjuncts.push(atom);
-      continue;
-    }
-    if (statesTernary(body)) {
-      conjuncts.push(`(${body.trim()})`);
       continue;
     }
     if (topOperator(body) === '||') {
@@ -222,7 +219,6 @@ function canonicalDisjuncts(text) {
  */
 function groupBody(text) {
   const trimmed = text.trim();
-  if (!trimmed.startsWith('(') || !trimmed.endsWith(')')) return null;
   let body = trimmed;
   while (body.startsWith('(') && body.endsWith(')')) {
     const inner = enclosed(body);
@@ -836,8 +832,7 @@ function normaliseOperators(text) {
       quote = ch;
       continue;
     }
-    const rest = text.slice(i);
-    const keyword = /^(\s+)(AND|OR)(\s+)/.exec(rest);
+    const keyword = /\s/.test(ch) ? /^(\s+)(AND|OR)(\s+)/.exec(text.slice(i)) : null;
     if (keyword) {
       out += `${keyword[1]}${keyword[2] === 'AND' ? '&&' : '||'}${keyword[3]}`;
       i += keyword[0].length - 1;

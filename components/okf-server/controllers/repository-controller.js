@@ -1978,9 +1978,24 @@ async function dedupAnalyze(req, res, next) {
   }
 }
 
-/** #2232 — GET .../dedup/analyze/:job_id — the poll (404 for a foreign id). */
-async function dedupPoll(req, res) {
-  const job = await dedupService.getAnalysisJob(req.params.job_id);
+/** #2232 — GET .../dedup/analyze/:job_id — the poll (404 for a foreign id,
+ * 503 when the job store itself is unreachable). */
+async function dedupPoll(req, res, next) {
+  let job;
+  try {
+    job = await dedupService.getAnalysisJob(req.params.job_id);
+  } catch (err) {
+    // The registry rejects instead of answering null when it could not read
+    // the shared job doc (#2787): the outage is NOT "no such job". The typed
+    // names come from the registry's JOB_STORE_UNAVAILABLE.
+    if (err && err.code === 'JOB_STORE_UNAVAILABLE') {
+      return res.status(503).json({
+        error: 'DEDUP_JOB_STORE_UNAVAILABLE',
+        message: 'The dedup job store is unreachable; retry shortly'
+      });
+    }
+    return next(err);
+  }
   if (!job || job.repo_id !== req.params.repo_id) {
     return res.status(404).json({
       error: 'DEDUP_JOB_NOT_FOUND',

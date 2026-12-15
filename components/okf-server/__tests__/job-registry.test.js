@@ -3,7 +3,7 @@
 // #2481 — the detached Studio jobs survive a second replica: the job DOC in
 // ArangoDB is the cross-replica truth, the owner lease keeps a dead
 // replica's 'running' doc from running forever.
-const { createJobRegistry, LEASE_FRESH_MS } = require('../services/job-registry');
+const { createJobRegistry, LEASE_FRESH_MS, LEASE_HEARTBEAT_MS } = require('../services/job-registry');
 
 function fakeDb() {
   const dbState = { outage: false };
@@ -131,8 +131,33 @@ describe('#2481 — the doc-backed job registry', () => {
     const polled = await replicaA.get(job.job_id);
     expect(polled).not.toBeNull();
     expect(polled.job_id).toBe(job.job_id);
-    // ...and an unknown id is still null, not a thrown outage.
-    expect(await replicaA.get('bp-unknown')).toBeNull();
+    // ...and an id this replica never ran is NOT answered null: during an
+    // outage the store cannot say what exists, so the registry says the
+    // store is down (#2787).
+    await expect(replicaA.get('bp-unknown')).rejects.toMatchObject({ code: 'JOB_STORE_UNAVAILABLE' });
+  });
+
+  test('a store outage on a NON-OWNER replica is distinguishable from a genuine miss (#2787)', async () => {
+    const db = fakeDb();
+    const replicaA = createJobRegistry({ prefix: 'dd', db });
+    const replicaB = createJobRegistry({ prefix: 'dd', db });
+    const job = replicaA.create({ repo_id: 'r1' });
+    await flushMirror();
+    // A genuine miss while the store answers: absent.
+    expect(await replicaB.get('dd-unknown')).toBeNull();
+    db._state.outage = true;
+    // The outage is NOT an empty answer: the replica cannot tell what exists.
+    await expect(replicaB.get(job.job_id)).rejects.toMatchObject({ code: 'JOB_STORE_UNAVAILABLE' });
+    await expect(replicaB.get('dd-unknown')).rejects.toMatchObject({ code: 'JOB_STORE_UNAVAILABLE' });
+  });
+
+  test('a store outage still answers a job the OWNING replica ran (its Map is the truth there)', async () => {
+    const db = fakeDb();
+    const replicaA = createJobRegistry({ prefix: 'dd', db });
+    const job = replicaA.create({ repo_id: 'r1' });
+    await flushMirror();
+    db._state.outage = true;
+    expect((await replicaA.get(job.job_id)).job_id).toBe(job.job_id);
   });
 
   test('a rejecting db resolver on the FLOATING writes is contained (create and the debounce)', async () => {
@@ -277,6 +302,52 @@ describe('#2481 — the doc-backed job registry', () => {
     await terminal; // the terminal write lands
     await flushMirror();
     expect(db._stores.okf_async_jobs[job.job_id].status).toBe('done');
+  });
+
+  test('a lost CREATE mirror write is retried on the next beats (#2789)', async () => {
+    jest.useFakeTimers();
+    try {
+      const db = fakeDb();
+      let fails = true; // the store is down from the start: the create write is lost
+      const registry = createJobRegistry({
+        prefix: 'dd',
+        db: async () => {
+          if (fails) throw new Error('connect ECONNREFUSED');
+          return db;
+        }
+      });
+      const job = registry.create({ repo_id: 'r1' });
+      await jest.advanceTimersByTimeAsync(0);
+      expect(db._stores.okf_async_jobs || {}).toEqual({});
+      fails = false; // the store answers again
+      await jest.advanceTimersByTimeAsync(10000); // one beat: the create retries
+      expect(db._stores.okf_async_jobs[job.job_id]).toMatchObject({ status: 'running', repo_id: 'r1' });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('the create retry is bounded: past the lease window no more create writes are attempted (#2789)', async () => {
+    jest.useFakeTimers();
+    try {
+      const db = fakeDb();
+      const collection = db.collection('okf_async_jobs');
+      collection.save.mockImplementation(async () => {
+        throw new Error('write unavailable');
+      });
+      const registry = createJobRegistry({ prefix: 'dd', db });
+      registry.create({ repo_id: 'r1' });
+      await jest.advanceTimersByTimeAsync(0);
+      const before = collection.save.mock.calls.length;
+      const bound = Math.ceil(LEASE_FRESH_MS / LEASE_HEARTBEAT_MS);
+      await jest.advanceTimersByTimeAsync(bound * LEASE_HEARTBEAT_MS + LEASE_HEARTBEAT_MS);
+      const after = collection.save.mock.calls.length;
+      expect(after - before).toBe(bound);
+      await jest.advanceTimersByTimeAsync(3 * LEASE_HEARTBEAT_MS);
+      expect(collection.save.mock.calls.length).toBe(after);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   test('a db failure inside the heartbeat is contained: no unhandled rejection, the process survives', async () => {

@@ -69,7 +69,7 @@ function createJobRegistry({ prefix, cap = 100, db = null }) {
   const jobs = new Map();
   const dbHandle = async () => (typeof db === 'function' ? db() : db);
   const timers = new Map(); // job_id -> pending debounce timeout
-  const unmirrored = new Map(); // job_id -> retry attempts left for a failed terminal write
+  const unmirrored = new Map(); // job_id -> retry attempts left for a failed create/terminal write
   // Per job, the tail of its write chain. Writes are whole snapshots and the
   // driver does not preserve issue order (a slow create write landing after
   // the terminal one would revert it), so one job's writes run one at a time
@@ -108,9 +108,9 @@ function createJobRegistry({ prefix, cap = 100, db = null }) {
     return next;
   };
 
-  // How many beats a failed terminal mirror is retried for: enough to outlive
-  // the lease window (derived, so raising the window cannot silently outgrow
-  // the retries), past which the stale-lease verdict is the honest one.
+  // How many beats a failed create/terminal mirror is retried for: enough to
+  // outlive the lease window (derived, so raising the window cannot silently
+  // outgrow the retries), past which the stale-lease verdict is the honest one.
   const TERMINAL_MIRROR_RETRIES = Math.ceil(LEASE_FRESH_MS / LEASE_HEARTBEAT_MS);
 
   const renewLeases = async () => {
@@ -187,7 +187,15 @@ function createJobRegistry({ prefix, cap = 100, db = null }) {
           if (v.status !== 'running') jobs.delete(k);
         }
       }
-      writeDoc(job);
+      // The first mirror write is the one that makes the job visible to the
+      // OTHER replicas: a lost one is retried on the heartbeat's beats (the
+      // same machinery the terminal write uses), or a poll on another replica
+      // reads "no such job" for the whole run (#2789).
+      writeDoc(job)
+        .then((ok) => {
+          if (!ok && db) unmirrored.set(id, TERMINAL_MIRROR_RETRIES);
+        })
+        .catch(() => {});
       armHeartbeat();
       return job;
     },
@@ -221,8 +229,10 @@ function createJobRegistry({ prefix, cap = 100, db = null }) {
     },
     /** Snapshot copy, or null for an unknown id. Reads the shared doc first
      * (the second replica answers from it), the local Map in the ms window
-     * before the first mirror write landed and when the read fails. A running
-     * doc whose owner lease is stale or absent reads as failed. */
+     * before the first mirror write landed. A running doc whose owner lease
+     * is stale or absent reads as failed. A store outage rejects with
+     * JOB_STORE_UNAVAILABLE instead of answering null, so a caller can never
+     * read "the store is down" as "no such job" (#2787). */
     async get(id) {
       const local = jobs.get(id);
       const handle = await dbHandle().catch(() => null);
@@ -233,7 +243,14 @@ function createJobRegistry({ prefix, cap = 100, db = null }) {
       } catch (err) {
         // A genuine miss falls through to the local Map; an outage must NOT
         // read as "job absent" (the poll would answer 404 for a running job).
-        if (!isArangoNotFound(err)) return local ? { ...local } : null;
+        // The replica that ran the job still answers from its Map; any other
+        // replica has nothing to answer from, and says the store is down.
+        if (!isArangoNotFound(err)) {
+          if (local) return { ...local };
+          const unavailable = new Error('the job store is unreachable: ' + (err.message || err));
+          unavailable.code = 'JOB_STORE_UNAVAILABLE';
+          throw unavailable;
+        }
       }
       if (!doc) return local ? { ...local } : null;
       // The doc trails the live object between mirror beats: the local entry

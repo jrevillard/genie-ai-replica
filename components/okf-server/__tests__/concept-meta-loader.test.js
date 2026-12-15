@@ -23,11 +23,12 @@ function rows(n, prefix = 'c') {
 }
 
 /** Serve `pages` in order; record every query the pager issued. */
-async function read(repo_id, columns, pages, opts = {}) {
+async function read(repo_id, columns, pages, opts = {}, onQuery) {
   const calls = [];
   dbService.getConnection.mockResolvedValue({
     query: jest.fn(async (text, binds) => {
       calls.push({ text: String(text), binds });
+      if (onQuery) onQuery(calls.length);
       return { all: async () => pages[calls.length - 1] || [] };
     })
   });
@@ -143,45 +144,28 @@ describe('loadConceptMeta — the ONE paged reader of okf_concepts_meta with thi
     expect(totals).toEqual([PAGE, PAGE + 2]);
   });
 
-  // #2559 — the guarantee the docstring states, pinned as BEHAVIOUR: the load
-  // is PAGED (the driver never sees the whole corpus in one query) but the
-  // rows are ACCUMULATED and returned whole. The analysis downstream is
-  // whole-corpus by construction (near-dup compares globally, union-find and
-  // in-degree span the repo), so a loader that streamed or dropped pages
-  // would change its groups. This test certifies the limitation on purpose:
-  // a rewrite into a streaming loader must fail here and go change the
-  // docstring with it, never silently.
+  // #2559 — the docstring's guarantee as BEHAVIOUR: PAGED, but ACCUMULATED
+  // and returned whole. The analysis downstream is whole-corpus by
+  // construction, so a rewrite into a streaming loader must fail here and
+  // move the docstring with it.
   test('the rows of every page are ACCUMULATED and returned in order', async () => {
     const page1 = rows(PAGE, 'a');
     const page2 = rows(2, 'b');
     const { out } = await read('r1', COLUMNS, [page1, page2, []]);
-    expect(out.length).toBe(PAGE + 2);
-    // identity, not a re-read: the returned rows ARE the served ones
-    expect(out[0]).toBe(page1[0]);
-    expect(out[PAGE - 1]).toBe(page1[PAGE - 1]);
-    expect(out[PAGE]).toBe(page2[0]);
-    expect(out[PAGE + 2 - 1]).toBe(page2[1]);
+    expect(out).toEqual([...page1, ...page2]);
   });
 
   // #2559 / #2203 — the event loop breathes BETWEEN pages: the turn the pager
-  // yields on must run before the next page is asked for. A corpus shorter
-  // than one page has no second page to breathe before, so only the
-  // multi-page shape discriminates a real yield from none.
+  // yields on runs before the next page is asked for. A corpus shorter than a
+  // page has no second page to breathe before, so only this shape
+  // discriminates a real yield from none (a microtask-only await fails too:
+  // the queued tick is a macrotask).
   test('the event loop turn runs between two pages, before the next query', async () => {
     const events = [];
-    dbService.getConnection.mockResolvedValue({
-      query: jest.fn(async (text) => {
-        events.push('query');
-        if (events.filter((e) => e === 'query').length === 1) {
-          setImmediate(() => events.push('tick')); // queued while page 1 is served
-        }
-        const n = events.filter((e) => e === 'query').length;
-        return { all: async () => (n === 1 ? rows(PAGE, 'a') : n === 2 ? rows(2, 'b') : []) };
-      })
+    await read('r1', COLUMNS, [rows(PAGE, 'a'), rows(2, 'b'), []], {}, (n) => {
+      events.push('query');
+      if (n === 1) setImmediate(() => events.push('tick')); // queued during page 1
     });
-    await loadConceptMeta('r1', COLUMNS);
-    // page 1 is full, page 2 is short: two queries, and the turn queued during
-    // the first ran BEFORE the second was issued.
     expect(events).toEqual(['query', 'tick', 'query']);
   });
 });

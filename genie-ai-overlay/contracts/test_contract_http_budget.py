@@ -74,6 +74,19 @@ def _require_repo_root():
     return root
 
 
+def _referenced_names(node) -> set[str]:
+    """Every name an expression mentions, attribute access included.
+
+    ``cfg.VLLM_TIMEOUT`` mentions an ATTRIBUTE, not a bare name, so a detector
+    that reads only the bare names cannot see it — and two detectors that
+    read the same variable have to read it the same way, or one of them
+    reports a movement the other cannot see.
+    """
+    names = {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
+    names |= {n.attr for n in ast.walk(node) if isinstance(n, ast.Attribute)}
+    return names
+
+
 def _vllm_timeout_is_a_client_timeout(module) -> bool:
     """True if ``VLLM_TIMEOUT`` reaches a client ``timeout=`` in *module*.
 
@@ -89,9 +102,7 @@ def _vllm_timeout_is_a_client_timeout(module) -> bool:
         for kw in node.keywords:
             if kw.arg != "timeout":
                 continue
-            names = {n.id for n in ast.walk(kw.value) if isinstance(n, ast.Name)}
-            names |= {n.attr for n in ast.walk(kw.value) if isinstance(n, ast.Attribute)}
-            if "VLLM_TIMEOUT" in names:
+            if "VLLM_TIMEOUT" in _referenced_names(kw.value):
                 return True
     return False
 
@@ -211,8 +222,7 @@ def _is_graph_construction(node: ast.Call) -> bool:
     for kw in node.keywords:
         if kw.arg != "timeout":
             continue
-        names = {n.id for n in ast.walk(kw.value) if isinstance(n, ast.Name)}
-        if "VLLM_TIMEOUT" in names:
+        if "VLLM_TIMEOUT" in _referenced_names(kw.value):
             return True
     return False
 
@@ -220,7 +230,7 @@ def _is_graph_construction(node: ast.Call) -> bool:
 def _chatopenai_retry_ladder(source: str) -> _RetryLadder:
     """The retry ladder a ``ChatOpenAI(...)`` call carries in *source*.
 
-    Three questions, and the third one is the one a guard forgets. The first
+    Four questions, and the last two are the ones a guard forgets. The first
     is what the call SETS: the ``max_retries=`` values it names, whether as a
     plain keyword or carried inside a ``**`` spread of a mapping LITERAL.
     The second is what the call HIDES: an argument the scan cannot read —
@@ -228,7 +238,11 @@ def _chatopenai_retry_ladder(source: str) -> _RetryLadder:
     the ladder it carries is unknown, and the caller has to refuse to certify
     a ladder it never saw. The third is how many constructions the scan saw
     at all: a module that no longer builds a ChatOpenAI reads as "no ladder"
-    when it really means "the ladder moved somewhere else".
+    when it really means "the ladder moved somewhere else". The fourth is how
+    many of those constructions are the GRAPH phase's — the one built with
+    comps' ``timeout=VLLM_TIMEOUT``, whose ladder the derivation mirrors;
+    the module may hold other constructions (the OpenAI branch holds one), so
+    that one is counted on its own.
 
     Parsed, not substring-matched, for the same reason
     ``_vllm_timeout_is_a_client_timeout`` is: a mention in a comment or
@@ -375,7 +389,7 @@ def test_the_composed_graph_call_retry_ladder_is_the_sdk_default():
         "observed but not compared with the derivation it mirrors, which is the comparison that "
         "catches the derivation drifting away from the client"
     )
-    mirrored = re.search(r"_GRAPH_CALL_RETRIES\s*=\s*(\d+)", source)
+    mirrored = re.search(r"(?m)^_GRAPH_CALL_RETRIES\s*=\s*(\d+)", source)
     assert mirrored, (
         "the dataprep entry point no longer names _GRAPH_CALL_RETRIES — the graph phase's "
         "worst-case derivation is spelled differently, and this contract can no longer tell "
@@ -540,17 +554,29 @@ def test_the_retry_ladder_scan_counts_the_constructions_it_saw():
     client for comps' OpenAI branch, so a count of the whole module stays
     positive when the graph client alone moves out.
     """
-    assert _chatopenai_retry_ladder("ChatOpenAI(model='m')").constructions == 1
-    assert _chatopenai_retry_ladder("ChatOpenAI(model='m')\nChatOpenAI(model='n')").constructions == 2
-    assert _chatopenai_retry_ladder("def build():\n    return ChatOpenAI(model='m')").constructions == 1
-    assert _chatopenai_retry_ladder("x = 1\n").constructions == 0
-    # The graph client is the one carrying comps' own timeout.
-    assert _chatopenai_retry_ladder("ChatOpenAI(model='m', timeout=VLLM_TIMEOUT)").graph_constructions == 1
-    assert _chatopenai_retry_ladder("ChatOpenAI(model='m', timeout=600)").graph_constructions == 0
-    # Two constructions, only one of them the graph phase's.
-    both = "ChatOpenAI(model='m')\nChatOpenAI(model='n', timeout=VLLM_TIMEOUT)"
-    assert _chatopenai_retry_ladder(both).constructions == 2
-    assert _chatopenai_retry_ladder(both).graph_constructions == 1
+    counts = [
+        ("one construction", "ChatOpenAI(model='m')", 1, 0),
+        ("two constructions", "ChatOpenAI(model='m')\nChatOpenAI(model='n')", 2, 0),
+        ("a construction in a function", "def build():\n    return ChatOpenAI(model='m')", 1, 0),
+        ("no construction", "x = 1\n", 0, 0),
+        ("the graph construction", "ChatOpenAI(model='m', timeout=VLLM_TIMEOUT)", 1, 1),
+        ("a construction with another timeout", "ChatOpenAI(model='m', timeout=600)", 1, 0),
+        (
+            "two constructions, one of them the graph phase's",
+            "ChatOpenAI(model='m')\nChatOpenAI(model='n', timeout=VLLM_TIMEOUT)",
+            2,
+            1,
+        ),
+    ]
+    for label, source, expected_constructions, expected_graph in counts:
+        scan = _chatopenai_retry_ladder(source)
+        assert scan.constructions == expected_constructions, (
+            f"the scan counts {scan.constructions} constructions for {label} — it should count {expected_constructions}"
+        )
+        assert scan.graph_constructions == expected_graph, (
+            f"the scan counts {scan.graph_constructions} graph constructions for {label} — "
+            f"it should count {expected_graph}"
+        )
 
 
 def _overlay_dataprep_source() -> str:
@@ -558,10 +584,13 @@ def _overlay_dataprep_source() -> str:
 
     In-image the suite is copied to ``/contracts`` and the service lands at
     ``/app/comps/dataprep/src/integrations/``; repo-side it is the source tree.
-    Returns "" when neither is there, and the caller skips — the compose
-    assertions above already establish that no `environment:` entry carries
-    VLLM_TIMEOUT, so this cannot rescue a regression on its own, but the file
-    must not raise FileNotFoundError in a venue it was not written for.
+    Returns "" when neither is there, and what a caller does with that is its
+    own business: the compose assertions skip, while the composed-ladder
+    assertion FAILS LOUDLY, because a comparison it cannot make is a
+    comparison it must not silently drop. The compose assertions above
+    already establish that no `environment:` entry carries VLLM_TIMEOUT, so
+    this cannot rescue a regression on its own, but the file must not raise
+    FileNotFoundError in a venue it was not written for.
     """
     candidates = [
         _overlay_root() / "dataprep" / "genieai_dataprep_arangodb.py",

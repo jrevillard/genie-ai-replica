@@ -2897,12 +2897,28 @@ describe('rescoreRun — re-score a finished run with a different judge (2026-10
     expect(newDoc.payload.fidelity.judge.config).toBe('Second Judge');
     expect(newDoc.payload.fidelity.judge.model).toBe('strong-model');
     expect(newDoc.payload.fidelity.judge.pick.config_key).toBe('judge2');
+    // The picked record's sidecar_reported_model is the override the
+    // sidecar judged with; the mock here answers its env model, so the
+    // field is asserted on the ENV re-score below, not here.
     // The ANSWERS are the source's, verbatim — only the judge changed.
     expect(newDoc.payload.results.map((r) => r.answer)).toEqual(sourceAnswers);
     // The source still exists with its own judge.
     const stillThere = await svc.getRunSuite('me', sk, first.run_key);
     expect(stillThere.status).toBe('done');
     expect(stillThere.payload.fidelity.judge.pick.config_key).not.toBe('judge2');
+  });
+
+  it('the re-score record carries the sidecar-reported judge on the ENV path', async () => {
+    // #2710: the re-score doc must corroborate its judge the way the run
+    // doc does — what the sidecar reported judging with, beside the merged
+    // fidelity fields.
+    const sk = await makeSuite();
+    const first = await svc.beginRunSuite('me', sk, { mode: 'whatif' }, {});
+    await first.done;
+    const begun = await svc.rescoreRun('me', sk, first.run_key, {}, {});
+    const newDoc = await begun.done;
+    expect(newDoc.payload.fidelity.judge.sidecar_reported_model).toBe('m');
+    expect(newDoc.payload.fidelity.judge.model).toBe('m');
   });
 
   it('refuses a run that is not finished', async () => {

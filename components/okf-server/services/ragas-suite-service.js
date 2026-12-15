@@ -2207,6 +2207,10 @@ async function rescoreRun(repoId, suiteKey, runKey, opts = {}, ctx = {}) {
             retrieval: (source.payload && source.payload.fidelity && source.payload.fidelity.retrieval) || null,
             judge: {
               ...judgeFid,
+              // The same corroboration the run record carries: what the
+              // sidecar reported judging with, distinct from the merged
+              // fields above (#2710).
+              sidecar_reported_model: (evaluation && evaluation.model) || null,
               pick: { config_key: opts.judge_config_key || null, model: opts.judge_model || null }
             },
             // The lineage: this run re-scored that one.

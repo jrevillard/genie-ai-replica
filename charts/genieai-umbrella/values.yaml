@@ -1194,8 +1194,9 @@ okf:
   #     vllm-api-key Secret, as in Compose) and that bearer is NOT scoped to
   #     another endpoint: the sidecar's scope-out rule needs the
   #     deployment's own VLLM_ENDPOINT in that container, and NEITHER
-  #     SURFACE'S WIRING sets one there — repointing the judge at a
-  #     third-party base means setting an explicit key there. This server's own row stays empty
+  #     SURFACE'S WIRING sets one there — so WITHOUT an explicit key the
+  #     GPU bearer IS SENT to whatever base the judge names, and setting
+  #     the explicit key both authenticates and stops that. This server's own row stays empty
   #     (as in Compose): it sends the deployment bearer only to the
   #     deployment endpoint, so its calls to a protected judge base need
   #     that explicit key in okf.server.env.

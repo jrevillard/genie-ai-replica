@@ -123,11 +123,13 @@ TRANSLATION_BACKEND=auto   # Probe once at startup, GPU if it answers, else CPU
 # GPU node — a budget that expires on a healthy endpoint stops the service.
 TRANSLATION_PROBE_TIMEOUT_SECONDS=30
 
-# Outer bound for one translation, in milliseconds. Default: 3600000 (1 hour,
+# Outer bound for one translation, in milliseconds. Plain decimal integer
+# only — '5e9' or '60.5' fall back to the default. Default: 3600000 (1 hour,
 # sized for large documents). Lower it when callers carry a tighter HTTP
 # deadline (a proxy timeout, an agent run budget) — it bounds both the
 # service-level race and the CPU backend's per-call wait (#2666). Values
-# above 2147483647 saturate there (Node's setTimeout ceiling).
+# above 2147483647 saturate there (Node's setTimeout ceiling). The boot log
+# names the value the knob actually resolved to.
 TRANSLATION_TIMEOUT_MS=3600000
 ```
 

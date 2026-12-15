@@ -967,6 +967,7 @@ services:
       # so it must cover a cold TLS handshake to a remote GPU node.
       - TRANSLATION_PROBE_TIMEOUT_SECONDS=${TRANSLATION_PROBE_TIMEOUT_SECONDS:-30}
       # Outer bound for one translation (default 1 hour, for large documents).
+      # Plain decimal integer only — '5e9' or '60.5' fall back to the default.
       # Shorten it when callers carry a tighter HTTP deadline than that (#2666) —
       # it bounds both the service-level race and the CPU backend's per-call wait.
       - TRANSLATION_TIMEOUT_MS=${TRANSLATION_TIMEOUT_MS:-3600000}

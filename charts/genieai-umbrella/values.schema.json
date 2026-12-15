@@ -250,6 +250,12 @@
               "properties": {
                 "streamingEnabled": {
                   "type": "boolean"
+                },
+                "timeoutMs": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647,
+                  "description": "Outer bound for one translation, in milliseconds (env TRANSLATION_TIMEOUT_MS). Default 3600000 (1 hour, sized for large documents); lower it when callers carry a tighter HTTP deadline (#2666)."
                 }
               }
             },

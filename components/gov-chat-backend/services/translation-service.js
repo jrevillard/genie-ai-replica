@@ -25,15 +25,29 @@ const translationBackend = process.env.TRANSLATION_BACKEND || 'auto';
 // backend calls included). Default 1 hour for large documents;
 // TRANSLATION_TIMEOUT_MS shortens it for a deployment whose callers carry a
 // tighter HTTP deadline than that (#2666) — the same knob the CPU backend
-// reads for its own per-call bound, so both bounds move together.
-const TRANSLATION_TIMEOUT_MS = parsePositiveInt(process.env.TRANSLATION_TIMEOUT_MS, 3600000, {
-  min: 1,
-  // Node clamps a setTimeout delay above 2^31-1 to 1 ms; saturate there
-  // instead of letting an "effectively unbounded" value refuse every
-  // translation ~1 ms after it starts (all that announces it is a per-call
-  // TimeoutOverflowWarning on stderr).
-  max: 2147483647
-});
+// reads for its own per-call bound, so both bounds move together. Only the
+// PLAIN DECIMAL INTEGER spelling is honored: parseInt would read '5e9' as
+// 5 — a 5 ms bound nobody asked for. Values below 1 fall back to the
+// default; values above 2^31-1 saturate at Node's setTimeout ceiling (the
+// largest delay it can arm).
+const rawTimeoutMs = process.env.TRANSLATION_TIMEOUT_MS;
+const TRANSLATION_TIMEOUT_MS = parsePositiveInt(
+  rawTimeoutMs !== undefined && /^\d+$/.test(rawTimeoutMs) ? rawTimeoutMs : undefined,
+  3600000,
+  { min: 1, max: 2147483647 }
+);
+// Say what the knob resolved to: a misconfigured value (garbage → default,
+// above the ceiling → saturation) must not silently become a different
+// bound than the operator set.
+if (rawTimeoutMs !== undefined && rawTimeoutMs !== '') {
+  if (String(TRANSLATION_TIMEOUT_MS) === rawTimeoutMs) {
+    logger.info(`[TRANSLATION-CONFIG] TRANSLATION_TIMEOUT_MS=${TRANSLATION_TIMEOUT_MS}ms (knob applied)`);
+  } else {
+    logger.warn(
+      `[TRANSLATION-CONFIG] TRANSLATION_TIMEOUT_MS=${rawTimeoutMs} is not honored as written — the bound is ${TRANSLATION_TIMEOUT_MS}ms (a plain integer in [1, 2147483647] is required)`
+    );
+  }
+}
 
 // The `auto` readiness window. A vLLM that is still loading answers its boot
 // health check non-2xx: a single probe would then pin the CPU model for the

@@ -179,13 +179,20 @@ describe('TranslationService', () => {
     it('falls back to the default when TRANSLATION_TIMEOUT_MS is not a positive integer', () => {
       // Garbage, zero and negatives must not reach setTimeout: a NaN or a
       // sub-millisecond bound would fire immediately and refuse every
-      // translation.
-      for (const bad of ['abc', '0', '-5']) {
+      // translation. Scientific notation and decimals are refused too:
+      // parseInt('5e9') is 5 — a 5 ms bound nobody asked for — so only the
+      // plain decimal integer spelling honors the knob.
+      const { logger } = require('../../shared-lib');
+      for (const bad of ['abc', '0', '-5', '5e9', '1e10', '60.5']) {
+        logger.warn.mockClear();
         setEnv('TRANSLATION_TIMEOUT_MS', bad);
         jest.isolateModules(() => {
           translationService = require('../../services/translation-service');
         });
         expect(translationService._internals?.TRANSLATION_TIMEOUT_MS).toBe(3600000);
+        // The refused value says so: a misconfigured knob must not silently
+        // become a different bound than the operator set.
+        expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining(`TRANSLATION_TIMEOUT_MS=${bad}`));
       }
     });
 
@@ -200,6 +207,18 @@ describe('TranslationService', () => {
         translationService = require('../../services/translation-service');
       });
       expect(translationService._internals?.TRANSLATION_TIMEOUT_MS).toBe(2147483647);
+    });
+
+    it('says at load what the knob resolved to when it is set and honored', () => {
+      // The applied spelling is logged too: an operator reading the boot
+      // log can tell the knob took effect without guessing.
+      const { logger } = require('../../shared-lib');
+      logger.info.mockClear();
+      setEnv('TRANSLATION_TIMEOUT_MS', '7000');
+      jest.isolateModules(() => {
+        translationService = require('../../services/translation-service');
+      });
+      expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('TRANSLATION_TIMEOUT_MS=7000'));
     });
   });
 

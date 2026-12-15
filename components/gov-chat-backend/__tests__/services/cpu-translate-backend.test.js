@@ -399,8 +399,13 @@ describe('CpuTranslateBackend', () => {
         // translation. Values above Node's 32-bit setTimeout ceiling are
         // pinned to the ceiling, not passed through: setTimeout CLAMPS a
         // delay above 2147483647 to 1 ms, so a pass-through would fire
-        // immediately and refuse every translation.
-        for (const bad of ['abc', '0', '-5']) {
+        // immediately and refuse every translation. Scientific notation and
+        // decimals are refused too: parseInt('5e9') is 5 — a 5 ms bound
+        // nobody asked for — so only the plain decimal integer spelling
+        // honors the knob.
+        const { logger } = require('../../shared-lib');
+        for (const bad of ['abc', '0', '-5', '5e9', '1e10', '60.5']) {
+          logger.warn.mockClear();
           process.env.TRANSLATION_TIMEOUT_MS = bad;
           try {
             let WithBad;
@@ -408,6 +413,9 @@ describe('CpuTranslateBackend', () => {
               WithBad = require('../../services/translation/cpu-translate-backend');
             });
             expect(WithBad._internals.TRANSLATION_TIMEOUT_MS).toBe(3600000);
+            // The refused value says so: a misconfigured knob must not
+            // silently become a different bound than the operator set.
+            expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining(`TRANSLATION_TIMEOUT_MS=${bad}`));
           } finally {
             delete process.env.TRANSLATION_TIMEOUT_MS;
           }
@@ -427,6 +435,22 @@ describe('CpuTranslateBackend', () => {
             WithOverflow = require('../../services/translation/cpu-translate-backend');
           });
           expect(WithOverflow._internals.TRANSLATION_TIMEOUT_MS).toBe(2147483647);
+        } finally {
+          delete process.env.TRANSLATION_TIMEOUT_MS;
+        }
+      });
+
+      it('says at load what the knob resolved to when it is set and honored', () => {
+        // The applied spelling is logged too: an operator reading the boot
+        // log can tell the knob took effect without guessing.
+        const { logger } = require('../../shared-lib');
+        logger.info.mockClear();
+        process.env.TRANSLATION_TIMEOUT_MS = '5000';
+        try {
+          jest.isolateModules(() => {
+            require('../../services/translation/cpu-translate-backend');
+          });
+          expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('TRANSLATION_TIMEOUT_MS=5000'));
         } finally {
           delete process.env.TRANSLATION_TIMEOUT_MS;
         }

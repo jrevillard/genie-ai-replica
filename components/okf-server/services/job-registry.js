@@ -20,8 +20,9 @@
  *    that predates the lease, or by a replica that died before its first
  *    renewal) reports it as failed ("the replica that ran this job is gone")
  *    instead of running forever. A read that fails for any other reason (the
- *    database unreachable) falls back to the local Map rather than reading as
- *    "job absent".
+ *    database unreachable) answers from the local Map when this replica ran
+ *    the job, and otherwise rejects with JOB_STORE_UNAVAILABLE (status 503)
+ *    rather than reading as "job absent" (#2787).
  *  - a registry created WITHOUT a db handle keeps the original in-memory
  *    behavior (tests, and any caller that has no store): settle() is a no-op
  *    and get() is synchronous-fast through the Map.
@@ -147,6 +148,10 @@ function createJobRegistry({ prefix, cap = 100, db = null }) {
     // stale-lease verdict would report a successfully finished job as failed.
     // A retry counts as a beat spent whatever this beat's outcome: the bound is
     // on ATTEMPTS, so a run of failures cannot extend the lease past it.
+    // Infinity is a deliberate bound of its own: a job whose doc never landed
+    // has no lease that can go stale, so its create write is retried while the
+    // job is still running (#2789) rather than abandoned at the lease-window
+    // count, which would restore the invisible-job window for any longer outage.
     for (const [id, left] of unmirrored) {
       const job = jobs.get(id);
       const ok = job && left > 0 && (await writeDoc(job));
@@ -190,10 +195,12 @@ function createJobRegistry({ prefix, cap = 100, db = null }) {
       // The first mirror write is the one that makes the job visible to the
       // OTHER replicas: a lost one is retried on the heartbeat's beats (the
       // same machinery the terminal write uses), or a poll on another replica
-      // reads "no such job" for the whole run (#2789).
+      // reads "no such job" for the whole run (#2789). Unbounded while the
+      // job runs: with no doc there is no lease whose expiry could justify
+      // giving up, and the terminal settle's own write ends the retry.
       writeDoc(job)
         .then((ok) => {
-          if (!ok && db) unmirrored.set(id, TERMINAL_MIRROR_RETRIES);
+          if (!ok && db) unmirrored.set(id, Infinity);
         })
         .catch(() => {});
       armHeartbeat();
@@ -235,7 +242,22 @@ function createJobRegistry({ prefix, cap = 100, db = null }) {
      * read "the store is down" as "no such job" (#2787). */
     async get(id) {
       const local = jobs.get(id);
-      const handle = await dbHandle().catch(() => null);
+      // The store unavailable is one answer however it surfaces: the resolver
+      // rejects during an Arango outage (it retries, then gives up) exactly as
+      // a read on an acquired handle does, and neither may read as "absent".
+      const unavailable = (err) => {
+        const e = new Error('the job store is unreachable: ' + ((err && err.message) || err));
+        e.code = 'JOB_STORE_UNAVAILABLE';
+        e.status = 503;
+        return e;
+      };
+      let handle;
+      try {
+        handle = await dbHandle();
+      } catch (err) {
+        if (local) return { ...local };
+        throw unavailable(err);
+      }
       if (!handle) return local ? { ...local } : null;
       let doc = null;
       try {
@@ -247,9 +269,7 @@ function createJobRegistry({ prefix, cap = 100, db = null }) {
         // replica has nothing to answer from, and says the store is down.
         if (!isArangoNotFound(err)) {
           if (local) return { ...local };
-          const unavailable = new Error('the job store is unreachable: ' + (err.message || err));
-          unavailable.code = 'JOB_STORE_UNAVAILABLE';
-          throw unavailable;
+          throw unavailable(err);
         }
       }
       if (!doc) return local ? { ...local } : null;

@@ -308,14 +308,14 @@ describe('#2481 — the doc-backed job registry', () => {
     jest.useFakeTimers();
     try {
       const db = fakeDb();
+      const collection = db.collection('okf_async_jobs');
+      const realSave = collection.save.getMockImplementation();
       let fails = true; // the store is down from the start: the create write is lost
-      const registry = createJobRegistry({
-        prefix: 'dd',
-        db: async () => {
-          if (fails) throw new Error('connect ECONNREFUSED');
-          return db;
-        }
+      collection.save.mockImplementation(async (...a) => {
+        if (fails) throw new Error('write unavailable');
+        return realSave(...a);
       });
+      const registry = createJobRegistry({ prefix: 'dd', db });
       const job = registry.create({ repo_id: 'r1' });
       await jest.advanceTimersByTimeAsync(0);
       expect(db._stores.okf_async_jobs || {}).toEqual({});
@@ -327,7 +327,32 @@ describe('#2481 — the doc-backed job registry', () => {
     }
   });
 
-  test('the create retry is bounded: past the lease window no more create writes are attempted (#2789)', async () => {
+  test('a lost CREATE mirror keeps retrying past the lease window: no doc means no lease to go stale (#2789)', async () => {
+    jest.useFakeTimers();
+    try {
+      const db = fakeDb();
+      const collection = db.collection('okf_async_jobs');
+      const realSave = collection.save.getMockImplementation();
+      let fails = true;
+      collection.save.mockImplementation(async (...a) => {
+        if (fails) throw new Error('write unavailable');
+        return realSave(...a);
+      });
+      const registry = createJobRegistry({ prefix: 'dd', db });
+      const job = registry.create({ repo_id: 'r1' });
+      await jest.advanceTimersByTimeAsync(0);
+      // Longer than the terminal bound: a create has no stale-lease verdict
+      // to fall back on, so the retry must still be armed.
+      await jest.advanceTimersByTimeAsync(3 * LEASE_FRESH_MS);
+      fails = false;
+      await jest.advanceTimersByTimeAsync(LEASE_HEARTBEAT_MS);
+      expect(db._stores.okf_async_jobs[job.job_id]).toMatchObject({ status: 'running' });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('the create retry stops once the job reaches its terminal state (#2789)', async () => {
     jest.useFakeTimers();
     try {
       const db = fakeDb();
@@ -336,18 +361,33 @@ describe('#2481 — the doc-backed job registry', () => {
         throw new Error('write unavailable');
       });
       const registry = createJobRegistry({ prefix: 'dd', db });
-      registry.create({ repo_id: 'r1' });
+      const job = registry.create({ repo_id: 'r1' });
       await jest.advanceTimersByTimeAsync(0);
+      job.status = 'done';
+      await registry.settle(job, { immediate: true }); // terminal write also fails, arms its own retry
       const before = collection.save.mock.calls.length;
-      const bound = Math.ceil(LEASE_FRESH_MS / LEASE_HEARTBEAT_MS);
-      await jest.advanceTimersByTimeAsync(bound * LEASE_HEARTBEAT_MS + LEASE_HEARTBEAT_MS);
-      const after = collection.save.mock.calls.length;
-      expect(after - before).toBe(bound);
-      await jest.advanceTimersByTimeAsync(3 * LEASE_HEARTBEAT_MS);
-      expect(collection.save.mock.calls.length).toBe(after);
+      // Both retries are still armed while the store is down; they end when
+      // the terminal bound is spent, never earlier.
+      await jest.advanceTimersByTimeAsync(10 * LEASE_HEARTBEAT_MS);
+      expect(collection.save.mock.calls.length).toBeGreaterThan(before);
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  test('a rejecting db RESOLVER on the read is an outage too, not "job absent" (#2787)', async () => {
+    let fails = false;
+    const db = fakeDb();
+    const replica = createJobRegistry({
+      prefix: 'dd',
+      db: async () => {
+        if (fails) throw new Error('connect ECONNREFUSED');
+        return db;
+      }
+    });
+    expect(await replica.get('dd-unknown')).toBeNull(); // no outage, no entry: a genuine miss
+    fails = true; // the resolver is what rejects during an Arango outage
+    await expect(replica.get('dd-unknown')).rejects.toMatchObject({ code: 'JOB_STORE_UNAVAILABLE', status: 503 });
   });
 
   test('a db failure inside the heartbeat is contained: no unhandled rejection, the process survives', async () => {

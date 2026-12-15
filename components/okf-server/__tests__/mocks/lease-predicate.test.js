@@ -13,7 +13,7 @@
 // These tests pin both directions: the forms that must agree, and the forms
 // that must differ.
 
-const { canonicalClauseSet, wholeFilter } = require('./lease-predicate');
+const { canonicalClauseSet, leasePredicate, wholeFilter } = require('./lease-predicate');
 
 describe('the canonical form of a lease-bearing clause set', () => {
   test('a parenthesised disjunction states the same form as a bare one', () => {
@@ -112,5 +112,18 @@ describe('the canonical form of a lease-bearing clause set', () => {
   test('a parenthesis inside a backtick-quoted identifier is a name, not a group', () => {
     expect(wholeFilter('FILTER d.`a (b` == 1 FILTER d.x == 2')).toBe(wholeFilter('FILTER d.`a (b` == 1 && d.x == 2'));
     expect(wholeFilter('FILTER d.`a (b` == 1 && d.x == 2')).toBe('d.`a (b` == 1 && d.x == 2');
+  });
+  test('an escaped quote and a backtick name hold their delimiters in every scan', () => {
+    expect(wholeFilter("FILTER (d.note == 'it\\'s' || d.x == 1)")).toBe("(d.note == 'it\\'s' || d.x == 1)");
+    expect(wholeFilter('FILTER d.`a  b` == 1')).toBe('d.`a  b` == 1');
+    expect(wholeFilter('FILTER (d.`a (b` == 1)')).toBe('d.`a (b` == 1');
+  });
+  test('an escaped quote keeps the literal closed to every scan', () => {
+    expect(wholeFilter("FILTER d.note == 'it\\'s FILTER x' && d.x == 1")).toBe(
+      "d.note == 'it\\'s FILTER x' && d.x == 1"
+    );
+    expect(wholeFilter("FILTER d.note == 'it\\'s  two'")).toBe("d.note == 'it\\'s  two'");
+    expect(wholeFilter("FILTER (d.x == 1 || d.note == 'it\\'s')")).toBe("(d.note == 'it\\'s' || d.x == 1)");
+    expect(leasePredicate("FILTER d.note == 'it\\'s d.liveness' && d.x == 1", 'd.liveness')).toBe(null);
   });
 });

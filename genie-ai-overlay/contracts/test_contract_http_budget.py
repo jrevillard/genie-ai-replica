@@ -97,11 +97,29 @@ def _carries_vllm_timeout(call: ast.Call) -> bool:
 
     ``request_timeout`` is langchain's own field name — ``timeout`` is its
     alias — so a constructor using either spelling passes the same timeout.
+    A ``**`` spread of a mapping LITERAL carrying the timeout is read too:
+    ``**{'timeout': VLLM_TIMEOUT}`` passes the same timeout, and calling the
+    construction moved when it only changed spelling would send a maintainer
+    hunting a movement that did not happen.
     """
     for kw in call.keywords:
-        if kw.arg not in ("timeout", "request_timeout"):
-            continue
-        if "VLLM_TIMEOUT" in _referenced_names(kw.value):
+        if kw.arg in ("timeout", "request_timeout"):
+            if "VLLM_TIMEOUT" in _referenced_names(kw.value):
+                return True
+        elif kw.arg is None and _spread_carries_vllm_timeout(kw.value):
+            return True
+    return False
+
+
+def _spread_carries_vllm_timeout(expr) -> bool:
+    """True if a mapping-literal spread carries ``VLLM_TIMEOUT`` as its timeout."""
+    if not isinstance(expr, ast.Dict):
+        return False
+    for key, value in zip(expr.keys, expr.values, strict=True):
+        if isinstance(key, ast.Constant) and key.value in ("timeout", "request_timeout"):
+            if "VLLM_TIMEOUT" in _referenced_names(value):
+                return True
+        elif key is None and _spread_carries_vllm_timeout(value):
             return True
     return False
 
@@ -156,17 +174,24 @@ def _callee_names(node) -> set[str]:
     return set()
 
 
-def _chatopenai_aliases(tree: ast.Module) -> set[str]:
+def _chatopenai_aliases(tree: ast.Module) -> tuple[set[str], list[str]]:
     """Local names bound to langchain-openai's ``ChatOpenAI``, renames included.
 
     A scan that recognises only the literal name is defeated by a rename:
     ``from langchain_openai import ChatOpenAI as _C`` makes every construction
     invisible to it, and a guard that a rename can switch off is not a guard.
     The import map is the fix, and it is cheap. A name bound to an alias
-    (``LLM = ChatOpenAI``) or a subclass of one (``class MyChat(ChatOpenAI)``)
-    builds the same client under another name, so it is followed too.
+    (``LLM = ChatOpenAI``, ``self.factory = ChatOpenAI``) or a subclass of one
+    (``class MyChat(ChatOpenAI)``) builds the same client under another name,
+    so it is followed too.
+
+    Returns ``(aliases, opaque)``: the names, and the markers for a SUBCLASS
+    that carries its own retry state — a class-level ``max_retries`` default
+    or a custom ``__init__`` — whose ladder this scan cannot read from a call
+    site. A clean subclass is followed like any other alias.
     """
     aliases = {"ChatOpenAI"}
+    opaque: list[str] = []
     for node in ast.walk(tree):
         if not isinstance(node, ast.ImportFrom):
             continue
@@ -183,20 +208,54 @@ def _chatopenai_aliases(tree: ast.Module) -> set[str]:
             names: list[str] = []
             hits = False
             if isinstance(node, ast.Assign):
-                names = [t.id for t in node.targets if isinstance(t, ast.Name)]
+                for target in node.targets:
+                    if isinstance(target, ast.Name):
+                        names.append(target.id)
+                    elif isinstance(target, ast.Attribute):
+                        names.append(target.attr)
                 hits = bool(_callee_names(node.value) & aliases)
-            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
-                names = [node.target.id]
+            elif isinstance(node, ast.AnnAssign) and node.value is not None:
+                if isinstance(node.target, ast.Name):
+                    names = [node.target.id]
+                elif isinstance(node.target, ast.Attribute):
+                    names = [node.target.attr]
                 hits = bool(_callee_names(node.value) & aliases)
             elif isinstance(node, ast.ClassDef):
                 names = [node.name]
                 hits = any(_callee_names(base) & aliases for base in node.bases)
+                if hits and _subclass_carries_retry_state(node):
+                    marker = f"{node.name}: a ChatOpenAI subclass carrying its own retry state"
+                    if marker not in opaque:
+                        opaque.append(marker)
             if hits:
                 for name in names:
                     if name not in aliases:
                         aliases.add(name)
                         changed = True
-    return aliases
+    return aliases, opaque
+
+
+def _subclass_carries_retry_state(node: ast.ClassDef) -> bool:
+    """True if a ChatOpenAI subclass sets a retry-relevant field or an ``__init__``.
+
+    A class-level default (``max_retries: int = 5``) or a constructor that
+    nudges the kwargs gives every construction through that subclass a ladder
+    the call site never mentions.
+    """
+    for stmt in ast.walk(node):
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)) and stmt.name == "__init__":
+            return True
+        if isinstance(stmt, ast.Assign):
+            targets: list = list(stmt.targets)
+        elif isinstance(stmt, ast.AnnAssign):
+            targets = [stmt.target]
+        else:
+            continue
+        for target in targets:
+            name = target.id if isinstance(target, ast.Name) else getattr(target, "attr", None)
+            if name in _RETRY_FIELD_NAMES:
+                return True
+    return False
 
 
 def _literal_value(node) -> object:
@@ -210,13 +269,17 @@ def _literal_value(node) -> object:
 def _mapping_retry_values(expr, label: str) -> tuple[list, list]:
     """(ladder values, opaque markers) for a mapping *expr* passed as *label*.
 
-    A mapping LITERAL is read — its ``max_retries`` key, if it has one, is the
-    ladder. Anything else is reported under *label*: the mapping it points at
-    can be rebound in a nested scope, shadowed by a parameter, mutated in
-    place (``K.update(...)``, ``K['max_retries'] = 5``), merged
-    (``K |= {...}``) or built at runtime, and no scan of the source rules
-    those out — resolving the declaration would certify a ladder the module
-    may never pass.
+    A mapping LITERAL is read, and its keys are dispatched the same way a
+    constructor's named keywords are: a ``max_retries`` key is the ladder, a
+    prebuilt-client key brings a ladder of its own, and a nested ``model_kwargs``
+    key is read one level down — langchain lifts field names out of
+    ``model_kwargs``, including the prebuilt-client ones (verified against
+    langchain-openai 0.3.23). Anything else is reported under *label*: the
+    mapping it points at can be rebound in a nested scope, shadowed by a
+    parameter, mutated in place (``K.update(...)``, ``K['max_retries'] = 5``),
+    merged (``K |= {...}``) or built at runtime, and no scan of the source
+    rules those out — resolving the declaration would certify a ladder the
+    module may never pass.
     """
     if isinstance(expr, ast.Dict):
         values: list = []
@@ -227,11 +290,18 @@ def _mapping_retry_values(expr, label: str) -> tuple[list, list]:
                 inner_values, inner_opaque = _mapping_retry_values(value, label)
                 values.extend(inner_values)
                 opaque.extend(inner_opaque)
-            elif isinstance(key, ast.Constant):
+            elif isinstance(key, ast.Constant) and isinstance(key.value, str):
                 if key.value == "max_retries":
                     ladder = _literal_value(value)
                     if ladder is not None:
                         values.append(ladder)
+                elif key.value in _PREBUILT_CLIENT_KWARGS:
+                    if not _is_none_literal(value):
+                        opaque.append(f"{label}{key.value}={ast.unparse(value)}")
+                elif key.value in _MAPPING_KWARGS:
+                    inner_values, inner_opaque = _mapping_retry_values(value, f"{label}{key.value}=")
+                    values.extend(inner_values)
+                    opaque.extend(inner_opaque)
             else:
                 # A key the scan cannot read (``{K: 5}``) might BE ``max_retries``.
                 opaque.append(f"{label}{{{ast.unparse(key)}: ...}}")
@@ -249,6 +319,9 @@ def _mapping_retry_values(expr, label: str) -> tuple[list, list]:
 # TypeError during construction, so it is not certified here.
 _PREBUILT_CLIENT_KWARGS = ("client", "root_client", "async_client", "root_async_client")
 _MAPPING_KWARGS = ("model_kwargs",)
+# Fields a ChatOpenAI subclass can set that give its constructions a ladder
+# the call site never mentions.
+_RETRY_FIELD_NAMES = ("max_retries", "model_kwargs") + _PREBUILT_CLIENT_KWARGS
 
 
 class _RetryLadder(NamedTuple):
@@ -286,21 +359,35 @@ def _chatopenai_retry_ladder(source: str) -> _RetryLadder:
     ``_RetryLadder``.
     """
     tree = ast.parse(source)
-    aliases = _chatopenai_aliases(tree)
+    aliases, subclass_opaque = _chatopenai_aliases(tree)
     values: list = []
-    opaque: list = []
+    opaque: list = list(subclass_opaque)
     graph_constructions = 0
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
         if not (_callee_names(node.func) & aliases):
+            # Not a construction — but a call that PASSES the constructor
+            # (``functools.partial(ChatOpenAI, max_retries=5)``, a factory
+            # taking the class) carries its retry settings somewhere this
+            # scan cannot read, so it is reported instead of skipped.
+            argument_names: set[str] = set()
+            for arg in node.args:
+                argument_names |= _referenced_names(arg)
+            for kw in node.keywords:
+                argument_names |= _referenced_names(kw.value)
+            if argument_names & aliases:
+                opaque.append(f"{ast.unparse(node.func)}(...) passes the constructor")
             continue
         if _carries_vllm_timeout(node):
             graph_constructions += 1
         for arg in node.args:
-            if isinstance(arg, ast.Starred):
-                # ``ChatOpenAI(*args)`` — the ladder it carries is not visible here.
-                opaque.append(f"*{ast.unparse(arg.value)}")
+            # A positional argument cannot be attributed to a named parameter
+            # by a source scan, starred or not — the ladder it may carry is
+            # not visible here.
+            prefix = "*" if isinstance(arg, ast.Starred) else ""
+            expr = arg.value if isinstance(arg, ast.Starred) else arg
+            opaque.append(f"{prefix}{ast.unparse(expr)}")
         for kw in node.keywords:
             if kw.arg == "max_retries":
                 ladder = _literal_value(kw.value)
@@ -595,6 +682,42 @@ def test_the_retry_ladder_scan_reads_the_spread_forms_too():
             [],
         ),
         (
+            "a model_kwargs nested in a spread",
+            "ChatOpenAI(**{'model_kwargs': {'max_retries': 5}})",
+            [5],
+            [],
+        ),
+        (
+            "a prebuilt client nested in model_kwargs",
+            "ChatOpenAI(model_kwargs={'client': openai.OpenAI(max_retries=5)})",
+            [],
+            ["model_kwargs=client=openai.OpenAI(max_retries=5)"],
+        ),
+        (
+            "a subclass carrying its own retry state",
+            "class GraphChat(ChatOpenAI):\n    max_retries: int = 5\nGraphChat(model='m')",
+            [],
+            ["GraphChat: a ChatOpenAI subclass carrying its own retry state"],
+        ),
+        (
+            "a constructor bound to an attribute",
+            "self._llm_cls = ChatOpenAI\nself._llm_cls(model='m', max_retries=5)",
+            [5],
+            [],
+        ),
+        (
+            "a factory binding the constructor",
+            "make_llm = functools.partial(ChatOpenAI, max_retries=5)",
+            [],
+            ["functools.partial(...) passes the constructor"],
+        ),
+        (
+            "a positional argument",
+            "ChatOpenAI(some_client)",
+            [],
+            ["some_client"],
+        ),
+        (
             "model_kwargs=None is not a default",
             "ChatOpenAI(model_kwargs=None)",
             [],
@@ -685,6 +808,11 @@ def test_the_retry_ladder_scan_counts_the_constructions_it_saw():
         ("a construction with another timeout", "ChatOpenAI(model='m', timeout=600)", 0),
         ("a construction with another request_timeout", "ChatOpenAI(model='m', request_timeout=600)", 0),
         ("the graph construction", "ChatOpenAI(model='m', timeout=VLLM_TIMEOUT)", 1),
+        (
+            "the graph construction through a spread",
+            "ChatOpenAI(model='m', **{'timeout': VLLM_TIMEOUT})",
+            1,
+        ),
         (
             "the graph construction through langchain's own field name",
             "ChatOpenAI(model='m', request_timeout=VLLM_TIMEOUT)",

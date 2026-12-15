@@ -150,6 +150,31 @@ describe('#2481 — the doc-backed job registry', () => {
     // The outage is NOT an empty answer: the replica cannot tell what exists.
     await expect(replicaB.get(job.job_id)).rejects.toMatchObject({ code: 'JOB_STORE_UNAVAILABLE' });
     await expect(replicaB.get('dd-unknown')).rejects.toMatchObject({ code: 'JOB_STORE_UNAVAILABLE' });
+    // The caller-facing message is fixed: the driver's own text (host, port)
+    // stays out of the body the error handler echoes.
+    await expect(replicaB.get('dd-unknown')).rejects.toMatchObject({
+      message: 'the job store is unreachable'
+    });
+  });
+
+  test('a bare 404 without an errorNum is a fault at this call site, not "job absent" (#2787)', async () => {
+    const db = fakeDb();
+    const realCollection = db.collection.bind(db);
+    db.collection = (name) => {
+      const real = realCollection(name);
+      return {
+        ...real,
+        document: async () => {
+          // a gateway/proxy 404: no errorNum, just the status
+          const e = new Error('404 Page Not Found');
+          e.code = 404;
+          throw e;
+        }
+      };
+    };
+    const registry = createJobRegistry({ prefix: 'dd', db });
+    // Only the driver's own absence (errorNum 1202/1204) means the job is gone.
+    await expect(registry.get('dd-unknown')).rejects.toMatchObject({ code: 'JOB_STORE_UNAVAILABLE' });
   });
 
   test('a rejecting db resolver on the FLOATING writes is contained (create and the debounce)', async () => {
@@ -336,27 +361,91 @@ describe('#2481 — the doc-backed job registry', () => {
     jest.useFakeTimers();
     try {
       const db = fakeDb();
+      db._state.saveFails = true;
       const registry = createJobRegistry({ prefix: 'dd', db });
       const collection = db.collection('okf_async_jobs');
-      const job = registry.create({ repo_id: 'r1' });
-      await jest.advanceTimersByTimeAsync(0); // the create write lands
+      const job = registry.create({ repo_id: 'r1' }); // its create write fails: the UNBOUNDED retry arms
+      await jest.advanceTimersByTimeAsync(0);
+      db._state.saveFails = false;
+      await jest.advanceTimersByTimeAsync(LEASE_HEARTBEAT_MS); // one beat: the create retry lands
       job.status = 'done';
-      // A beat with nothing running disarms the heartbeat: the settle below
-      // then depends on its OWN renewLeases (and its re-arm), not on an
-      // interval that happened to stay armed.
-      await jest.advanceTimersByTimeAsync(LEASE_HEARTBEAT_MS);
-      expect(jest.getTimerCount()).toBe(0);
-      db._state.saveFails = true; // the store goes down: the terminal write fails
+      db._state.saveFails = true; // the store goes down again: the terminal write fails
       const before = collection.save.mock.calls.length;
       await registry.settle(job, { immediate: true });
       const bound = Math.ceil(LEASE_FRESH_MS / LEASE_HEARTBEAT_MS);
       await jest.advanceTimersByTimeAsync((bound + 1) * LEASE_HEARTBEAT_MS);
-      // The bounded retry was ATTEMPTED across the beats and then ended: an
-      // unbounded create retry still held here would keep the heartbeat armed
-      // for the process lifetime. Exact, not a lower bound: one save is the
-      // settle write itself, then one per retry beat.
+      // Exact, not a lower bound: one save is the settle write itself, then
+      // one per retry beat. A create retry left unbounded here would keep the
+      // heartbeat armed for the process lifetime — the disarm is what proves
+      // the Infinity entry was REPLACED by the terminal bound.
       expect(collection.save.mock.calls.length - before).toBe(bound + 1);
       expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('a create retry landing after the heartbeat went dark re-arms it (global-review finding)', async () => {
+    jest.useFakeTimers();
+    try {
+      const db = fakeDb();
+      const realCollection = db.collection.bind(db);
+      let release;
+      const gate = new Promise((r) => {
+        release = r;
+      });
+      let first = true;
+      db.collection = (name) => {
+        const real = realCollection(name);
+        return {
+          ...real,
+          save: async (...a) => {
+            if (first) {
+              first = false;
+              await gate; // the create write stalls past the beats below
+              throw new Error('write unavailable');
+            }
+            return real.save(...a);
+          }
+        };
+      };
+      const registry = createJobRegistry({ prefix: 'dd', db });
+      const job = registry.create({ repo_id: 'r1' });
+      job.status = 'done'; // the worker finished; the settle has not been issued yet
+      // The stalled create holds nothing in unmirrored yet and nothing runs:
+      // an idle beat disarms the heartbeat.
+      await jest.advanceTimersByTimeAsync(LEASE_HEARTBEAT_MS);
+      expect(jest.getTimerCount()).toBe(0);
+      release();
+      await jest.advanceTimersByTimeAsync(0); // the write rejects: Infinity arms
+      // The retry must not sit dark: the create re-arms the heartbeat.
+      expect(jest.getTimerCount()).toBe(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('the lease of a finished-but-unmirrored job keeps renewing: the stale verdict never fires over a succeeded job (#2789)', async () => {
+    jest.useFakeTimers();
+    try {
+      const db = fakeDb();
+      const registry = createJobRegistry({ prefix: 'bp', db });
+      const job = registry.create({ repo_id: 'r1' });
+      await jest.advanceTimersByTimeAsync(0); // the create mirror lands
+      db._state.saveFails = true; // the store goes down: the terminal write fails
+      job.status = 'done';
+      await registry.settle(job, { immediate: true });
+      await jest.advanceTimersByTimeAsync(0); // the settle's own renewLeases runs: not a beat
+      const renewed = [];
+      const realQuery = db.query;
+      db.query = jest.fn((aql, vars) => {
+        renewed.push(vars.key);
+        return realQuery(aql, vars);
+      });
+      for (let i = 0; i < 3; i++) await jest.advanceTimersByTimeAsync(LEASE_HEARTBEAT_MS);
+      // A job whose doc still says running must keep its lease fresh while its
+      // terminal mirror is owed, or a poll reads it failed before the retry ends.
+      expect(renewed).toContain(job.job_id);
     } finally {
       jest.useRealTimers();
     }

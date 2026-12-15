@@ -8,7 +8,7 @@ dies on httpx's verifying default — the venue's own knobs
 convention every other client of that gateway reads (the
 search capability's first live run exposed both)."""
 
-from capabilities.adapters.env_config import ModelEndpointConfig
+from capabilities.adapters.env.env_config import ModelEndpointConfig
 
 
 def test_tls_verify_defaults_on_and_reads_the_venue_skip_knob():

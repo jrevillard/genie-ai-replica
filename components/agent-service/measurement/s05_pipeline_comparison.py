@@ -68,8 +68,8 @@ from agent.registry import ToolRegistry, build_registry
 from agent.runtime import build_run_inputs
 from agent.sources import SEARCH_KNOWLEDGE_DEFINITION, WebSearchToolSource
 from assembly import build_web_search_port
-from capabilities.adapters.httpx import HttpxTransport
-from capabilities.adapters.vllm import VllmModelClient
+from capabilities.adapters.http.httpx import HttpxTransport
+from capabilities.adapters.vllm.vllm import VllmModelClient
 from capabilities.contract import CallerContext, OperationBudget, OperationName, TransientError, WebSearchPort
 from measurement.probe import PROBE_OPERATION_BUDGET, PROBE_RUN_BUDGET, RUNTIME_ID
 from measurement.v06_harness import VerificationTransientError, _error_preview, read_endpoint_identity

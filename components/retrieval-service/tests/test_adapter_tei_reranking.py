@@ -9,7 +9,7 @@ import json
 import httpx
 import pytest
 
-from retrieval_service.adapters.tei_reranking import RerankerInputTooLongError, TeiRerankingAdapter
+from retrieval_service.adapters.tei.tei_reranking import RerankerInputTooLongError, TeiRerankingAdapter
 from retrieval_service.config import AdaptiveConfig, RerankingConfig
 
 

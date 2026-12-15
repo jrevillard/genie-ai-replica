@@ -13,7 +13,7 @@ import asyncio
 
 import pytest
 
-from capabilities.adapters.retrieval_service import RetrievalServiceAdapter
+from capabilities.adapters.retrieval_service.retrieval_service import RetrievalServiceAdapter
 from capabilities.contract import TransientError
 from capabilities.retrieval import RerankerInputTooLongError
 

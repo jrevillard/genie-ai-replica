@@ -42,7 +42,7 @@ only the ports. The code that DECIDES never imports the code that REACHES
 |---|---|
 | `agent/` | the agentic core: loop, orchestrator, dispatcher, governance, budget, cancellation, pause/resume, memory, the SEAM event surface (`events.py`), and `runtimes/` (the harness registry). See `agent/CLAUDE.md`. |
 | `capabilities/` | the hexagon's boundary: driven ports as Protocols, the search capability, and the adapters. See `capabilities/CLAUDE.md`. |
-| `capabilities/adapters/` | one adapter per external system, plus `env_config.py` — the single env-knob surface of the search adapters. |
+| `capabilities/adapters/` | one directory per technology (the fleet convention), plus `env/env_config.py` — the single env-knob surface of the search adapters. |
 | `pipelines/` | pipeline-as-runtime: `driver.py` implements the runtime port, `errand.py`/`extended_research.py` are the pipeline shapes, steps run through `runner.py`. Runtime-agnostic by construction (ADR agentic-006). |
 | `preparation/` | query preparation: language resolution, detection, translation, bounds, config. |
 | `measurement/` | the bounded smoke probe, the comparison harnesses and the config-B pipeline (evidence producers, not production paths). The architecture test names these surfaces as their own layer: a harness that assembles its own runtime to verify a deployment is NOT core. Config B — preparation → search_knowledge → prompt → one generation → verdict — lives in `measurement/noagent/`: it has no serving caller, so the core may not import it. |
@@ -69,11 +69,15 @@ only the ports. The code that DECIDES never imports the code that REACHES
 - **Ports** are named by the datum they expose: `retrieval.py`, `model.py`,
   `memory.py`, `sources.py`, `contract.py`, `identifiers.py`,
   `citations.py`, `executor.py`.
-- **Adapters** are named by the system they reach: `retrieval_service.py`
-  (THE corpus door - the agent reads behind retrieval-service, ADR
-  agentic-018 T5), `vllm.py`, `docrepo.py`, `okf.py`,
-  `mcp.py`, `web_search.py`, `memory.py`, `lane.py`, `http.py`/`httpx.py`.
-- **Environment knobs**: `capabilities/adapters/env_config.py` is the
+- **Adapters** are grouped by TECHNOLOGY, one directory per external system
+  (the fleet convention, the BFF's `src/adapters/<tool>/` shape); the module
+  inside keeps its name: `arangodb/` (`lane.py`, `memory.py`), `okf/`
+  (`okf.py`, `okf_scope.py`), `vllm/vllm.py`, `docrepo/docrepo.py`,
+  `retrieval_service/retrieval_service.py` (THE corpus door - the agent reads
+  behind retrieval-service, ADR agentic-018 T5), `web_search/web_search.py`,
+  `mcp/mcp.py`, `http/` (`http.py`, `httpx.py` — the transport seam),
+  `env/env_config.py`.
+- **Environment knobs**: `capabilities/adapters/env/env_config.py` is the
   agent's env surface (the store, the model transport, the
   retrieval-service client). The `RETRIEVER_*`/`RERANKING_*` family is
   retrieval-service's deployment configuration since the corpus split
@@ -98,7 +102,7 @@ only the ports. The code that DECIDES never imports the code that REACHES
   (ADR-017 D7 — the conditional-write slot pool in the agent's own
   `agentLaneSlots` collection, lazy reclaim, heartbeat renewal, no
   reaper); the chart serves TWO replicas behind a PodDisruptionBudget and
-  `capabilities/adapters/lane.py` is the leaf adapter implementing the
+  `capabilities/adapters/arangodb/lane.py` is the leaf adapter implementing the
   port (`agent/lane.py`).
 - **Runtime selection**: `AGENT_RUNTIME_ID` names the driver in
   `agent/runtimes/` and is REQUIRED — an unset (or blank) value refuses,

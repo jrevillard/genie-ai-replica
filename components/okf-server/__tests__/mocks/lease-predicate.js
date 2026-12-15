@@ -105,7 +105,7 @@ function opensOwnScope(text, opener, from) {
   while (i < text.length && /\s/.test(text[i])) i += 1;
   const rest = text.slice(i);
   if (opener === '(') return /^(FOR|LET|RETURN|COLLECT|WITH)\b/i.test(rest);
-  if (opener === '[') return /^\*{0,2}\s*(FILTER|FOR|LET|RETURN|COLLECT)\b/i.test(rest);
+  if (opener === '[') return /^\*{0,2}\s*(FILTER|FOR|LET|RETURN|COLLECT|WITH)\b/i.test(rest);
   return false;
 }
 
@@ -660,7 +660,9 @@ function guardConjuncts(text) {
  * The guards of one clause body: its conjuncts, descending into a group.
  * A group holding a disjunction descends too: the recursion reads it as the
  * disjunction it is and returns it whole, and the canonical form re-groups
- * it, so the parentheses carry no meaning here.
+ * it, so the parentheses carry no meaning there. A group that opens a
+ * SUBQUERY keeps its parentheses: its scope is the subquery's, and a guard
+ * read from its body would attribute the subquery's mentions to the clause.
  *
  * @param {string} text the clause body
  * @returns {string[]} the guard texts
@@ -669,8 +671,11 @@ function conjunctGuards(text) {
   const body = text.trim();
   if (!body || topOperator(body) === '||') return [body];
   return splitClauses(body, '&&').flatMap((part) => {
+    const trimmed = part.trim();
     const inner = groupBody(part);
-    return inner === null ? [part.trim()] : conjunctGuards(inner);
+    if (inner === null) return [trimmed];
+    if (opensOwnScope(trimmed, '(', 1)) return [trimmed];
+    return conjunctGuards(inner);
   });
 }
 

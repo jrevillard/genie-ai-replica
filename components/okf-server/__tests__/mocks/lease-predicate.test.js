@@ -292,6 +292,17 @@ describe('the canonical form of a lease-bearing clause set', () => {
     );
     expect(leasePredicate('FILTER LENGTH(d.items[** FILTER CURRENT.liveness != null]) == 0', 'liveness')).toBe(null);
     expect(leasePredicate('FILTER LENGTH([LET m = 1 RETURN m.liveness]) == 0', 'liveness')).toBe(null);
+    expect(
+      leasePredicate('FILTER LENGTH([WITH y FOR m IN y FILTER m.liveness != null RETURN m]) == 0', 'liveness')
+    ).toBe(null);
+    // A subquery that is a bare conjunct keeps its scope: peeling its
+    // parentheses would read its mention as the clause's own.
+    expect(
+      leasePredicate(
+        'FOR d IN c FILTER d.liveness == null && (FOR m IN y FILTER m.liveness != null RETURN m) RETURN d',
+        'liveness'
+      )
+    ).toBe('d.liveness == null');
   });
 
   // The other side of the scope rule: a mere GROUP, an array index and an

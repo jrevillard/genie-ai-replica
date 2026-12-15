@@ -224,6 +224,11 @@ describe('the canonical form of a lease-bearing clause set', () => {
         'd.liveness'
       )
     ).not.toThrow();
+    // The lease side is routed too: a keyword read as a disjunction would
+    // keep the two guards in one atom.
+    expect(leasePredicate(`FILTER d.status == 'running' ${operator} d.liveness == null`, 'd.liveness')).toBe(
+      'd.liveness == null'
+    );
   });
 
   // The per-guard routing must not accept a MIXED statement: `&&` binds
@@ -294,6 +299,11 @@ describe('the canonical form of a lease-bearing clause set', () => {
     expect(leasePredicate('FILTER LENGTH([LET m = 1 RETURN m.liveness]) == 0', 'liveness')).toBe(null);
     expect(
       leasePredicate('FILTER LENGTH([WITH y FOR m IN y FILTER m.liveness != null RETURN m]) == 0', 'liveness')
+    ).toBe(null);
+    // The optional expansion (`?`) and a leading comment are read too.
+    expect(leasePredicate('FILTER LENGTH(d.items[? FILTER CURRENT.liveness != null]) == 0', 'liveness')).toBe(null);
+    expect(
+      leasePredicate('FILTER LENGTH((/* q */ FOR m IN y FILTER m.liveness != null RETURN m)) == 0', 'liveness')
     ).toBe(null);
     // A subquery that is a bare conjunct keeps its scope: peeling its
     // parentheses would read its mention as the clause's own.

@@ -84,16 +84,42 @@ function escapeRegExp(value) {
 }
 
 /**
+ * The first position at or after `from` that is not whitespace and not an
+ * AQL comment (`//` to the end of the line, `/* ... *\/`).
+ *
+ * @param {string} text the scanned text
+ * @param {number} from the position to read from
+ * @returns {number} the first meaningful position
+ */
+function skipTrivia(text, from) {
+  let i = from;
+  for (;;) {
+    while (i < text.length && /\s/.test(text[i])) i += 1;
+    if (text.startsWith('/*', i)) {
+      const end = text.indexOf('*/', i + 2);
+      i = end < 0 ? text.length : end + 2;
+      continue;
+    }
+    if (text.startsWith('//', i)) {
+      const end = text.indexOf('\n', i + 2);
+      i = end < 0 ? text.length : end + 1;
+      continue;
+    }
+    return i;
+  }
+}
+
+/**
  * Does the region opened at `from` have a scope of its own? A region is a
  * nested delimiter pair. A parenthesised region has its own scope when it
  * opens a STATEMENT (a subquery: `(FOR m IN y FILTER ...)` or
  * `(WITH y FOR m IN y ...)`), not when it is a mere group; a bracketed
  * region has one when it opens a subquery (`[FOR m IN y ...]`) or an AQL
- * inline filter (`[* FILTER ...]`, `[** FILTER ...]`, `[FILTER ...]`); a
- * brace region is an object literal and never has one. A mere group states
- * the same scope as the text around it. The keywords are case-insensitive
- * like the rest of AQL, and a keyword must be a whole word: `FOR_each` is
- * a field.
+ * inline filter (`[* FILTER ...]`, `[** FILTER ...]`, `[? FILTER ...]`,
+ * `[FILTER ...]`); a brace region is an object literal and never has one.
+ * A mere group states the same scope as the text around it, and a leading
+ * comment states nothing. The keywords are case-insensitive like the rest
+ * of AQL, and a keyword must be a whole word: `FOR_each` is a field.
  *
  * @param {string} text the scanned text
  * @param {string} opener the opening delimiter ('(', '[' or '{')
@@ -101,11 +127,9 @@ function escapeRegExp(value) {
  * @returns {boolean} true when the region has a scope of its own
  */
 function opensOwnScope(text, opener, from) {
-  let i = from;
-  while (i < text.length && /\s/.test(text[i])) i += 1;
-  const rest = text.slice(i);
+  const rest = text.slice(skipTrivia(text, from));
   if (opener === '(') return /^(FOR|LET|RETURN|COLLECT|WITH)\b/i.test(rest);
-  if (opener === '[') return /^\*{0,2}\s*(FILTER|FOR|LET|RETURN|COLLECT|WITH)\b/i.test(rest);
+  if (opener === '[') return /^[?*]{0,2}\s*(FILTER|FOR|LET|RETURN|COLLECT|WITH)\b/i.test(rest);
   return false;
 }
 

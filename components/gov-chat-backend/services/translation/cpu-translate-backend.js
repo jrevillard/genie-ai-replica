@@ -1,13 +1,35 @@
-const { logger } = require('../../shared-lib');
+const { logger, parsePositiveInt } = require('../../shared-lib');
 const { Worker } = require('worker_threads');
 const path = require('path');
 const { languageForLog } = require('./language-log');
 const { ownLanguageCode, hasOwnLanguage, supportedLanguages } = require('./language-map-lookup');
 
-// How long one translation may stay pending before it is refused (1 hour
-// for large documents). The timer rejects the PENDING translation — it
-// never touches another one (#2610).
-const TRANSLATION_TIMEOUT_MS = 3600000;
+// How long one translation may stay pending before it is refused (default
+// 1 hour for large documents; TRANSLATION_TIMEOUT_MS shortens it for a
+// deployment whose callers carry a tighter HTTP deadline — #2666). Only
+// the PLAIN DECIMAL INTEGER spelling is honored: parseInt would read
+// '5e9' as 5 — a 5 ms bound nobody asked for. Values below 1 fall back to
+// the default; values above 2^31-1 saturate at Node's setTimeout ceiling
+// (the largest delay it can arm). The timer rejects the PENDING
+// translation — it never touches another one (#2610).
+const rawTimeoutMs = process.env.TRANSLATION_TIMEOUT_MS;
+const TRANSLATION_TIMEOUT_MS = parsePositiveInt(
+  rawTimeoutMs !== undefined && /^\d+$/.test(rawTimeoutMs) ? rawTimeoutMs : undefined,
+  3600000,
+  { min: 1, max: 2147483647 }
+);
+// Say what the knob resolved to: a misconfigured value (garbage → default,
+// above the ceiling → saturation) must not silently become a different
+// bound than the operator set.
+if (rawTimeoutMs !== undefined && rawTimeoutMs !== '') {
+  if (String(TRANSLATION_TIMEOUT_MS) === rawTimeoutMs) {
+    logger.info(`[CPU-BACKEND] TRANSLATION_TIMEOUT_MS=${TRANSLATION_TIMEOUT_MS}ms (knob applied)`);
+  } else {
+    logger.warn(
+      `[CPU-BACKEND] TRANSLATION_TIMEOUT_MS=${rawTimeoutMs} is not honored as written — the bound is ${TRANSLATION_TIMEOUT_MS}ms (a plain integer in [1, 2147483647] is required)`
+    );
+  }
+}
 
 /**
  * CPU Translation Backend
@@ -284,7 +306,8 @@ class CpuTranslateBackend {
       // (#2610).
       const messageId = ++this.messageId;
 
-      // Set timeout for this translation (1 hour for large documents).
+      // Set timeout for this translation (TRANSLATION_TIMEOUT_MS, default
+      // 1 hour for large documents).
       // The timeout REJECTS the pending translation: dropping the queue
       // entry alone left the promise pending forever, so a caller waited on
       // a translation that could never arrive — and a LATER translation's

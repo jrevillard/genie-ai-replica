@@ -129,6 +129,19 @@ default, not an immediate failure. */ -}}
 {{- $translationEnv = concat $translationEnv (list
     (dict "name" "TRANSLATION_PROBE_TIMEOUT_SECONDS" "value" (printf "%v" $probeTimeout))) -}}
 {{- end -}}
+{{- $translationTimeoutMs := $translation.timeoutMs -}}
+{{- /* Same presence check as the probe budget above: Sprig truthiness
+would silently drop an explicit 0. Note that 0 does NOT shorten the
+bound: the application parses the value with a minimum of 1 and falls
+back to its own 1 h default for anything below, and values above
+2147483647 saturate at that ceiling (#2666). */ -}}
+{{- if not (kindIs "invalid" $translationTimeoutMs) -}}
+{{- /* int before toString: values-sourced numbers decode as float64 and
+printf "%v"/toString would spell 3600000 as "3.6e+06" (the sibling probe
+budget only got away with %v because 30 < 1e6). */ -}}
+{{- $translationEnv = concat $translationEnv (list
+    (dict "name" "TRANSLATION_TIMEOUT_MS" "value" ($translationTimeoutMs | int | toString))) -}}
+{{- end -}}
 {{- if $translationEndpoint }}
 {{- $translationEnv = concat $translationEnv (list
     (dict "name" "VLLM_TRANSLATION_ENDPOINT" "value" $translationEndpoint)

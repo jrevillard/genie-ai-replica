@@ -89,12 +89,13 @@ ToolKind = Literal["retrieval", "fact", "scratch"]
 dispatch is the verification ledger's own currency (its result is citable
 content shaped like the native hits/read contracts). ``fact``: the tool's
 clean success settles a fact and discharges the ``no_successful_retrieval``
-insufficiency reason. ``scratch``: the tool works the RUN'S OWN STATE (the
-run filesystem) — it settles nothing and cites nothing; the verification
-ledger ignores it by construction (its reader dispatches on ``fact`` and
-the ledger's currency, and a scratch result is neither). ``None`` (no
-declaration): the tool settles nothing — the classifier fails closed. The
-catalog's entry model imports this, so a deployment's declaration and the
+insufficiency reason. ``scratch``: the tool works the RUN'S OWN STATE — the
+run filesystem, or a text the model handed over and the tool transforms —
+it settles nothing and cites nothing; the verification ledger ignores it
+by construction (its reader dispatches on ``fact`` and the ledger's
+currency, and a scratch result is neither). ``None`` (no declaration):
+the tool settles nothing — the classifier fails closed. The catalog's
+entry model imports this, so a deployment's declaration and the
 registry's reading cannot drift.
 
 Honest scope note (2026-12-14): the kind still has ONE reader — the
@@ -114,8 +115,9 @@ class ToolDefinition:
     model that ignores the schema gets a structured error back, not a
     crash — the loop feeds that error to the model as the tool result).
 
-    ``kind`` is the tool's DECLARED kind — ``retrieval`` or ``fact`` —
-    and it is NOT part of the model-facing shape: :meth:`ToolRegistry.definitions`
+    ``kind`` is the tool's DECLARED kind — ``retrieval``, ``fact`` or
+    ``scratch`` (see :data:`ToolKind`) — and it is NOT part of the
+    model-facing shape: :meth:`ToolRegistry.definitions`
     spells the OpenAI shape field by field, so the kind never reaches the
     model. A static tool's kind is intrinsic to its source (the definition
     constant declares it); a DISCOVERED tool's kind is the deployment's

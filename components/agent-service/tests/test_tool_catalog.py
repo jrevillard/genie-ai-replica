@@ -185,7 +185,7 @@ def test_a_duplicate_exposed_name_inside_a_pack_s_document_is_a_startup_error(tm
             served_names=SERVED,
             ceiling=CEILING,
             declarations=DECLARATIONS,
-            extra_documents=[pack],
+            extra_documents=[("pii", pack)],
         )
     assert "redact_text" in str(refusal.value)
     assert "twice" in str(refusal.value)
@@ -205,13 +205,45 @@ def test_the_deployment_s_entry_decides_a_name_a_pack_also_declares(tmp_path, ca
             served_names={"document": SERVED["document"], "pii": frozenset({"redact_text"})},
             ceiling=CEILING,
             declarations={**DECLARATIONS, "pii": SourceDeclaration(egress_classes=frozenset({"internal"}))},
-            extra_documents=[pack],
+            extra_documents=[("pii", pack)],
         )
     assert catalog.entry("redact_text") is not None
     # The DEPLOYMENT's entry is the one carried: the pack's entry never
     # takes the name back.
     assert catalog.entry("redact_text").allow is False
     assert "redact_text" in caplog.text
+
+
+def test_a_pack_s_document_declares_only_its_own_source(tmp_path, caplog):
+    """A pack ships the entries of its OWN tool: a pack document that
+    declares an entry for another source (a kernel source the deployment
+    catalog omitted) would bypass the deployment's door. The foreign entry
+    costs itself; the pack's own entry still loads."""
+    pack = tmp_path / "pack-catalog.json"
+    pack.write_text(
+        json.dumps(
+            {
+                "version": 2,
+                "tools": [
+                    _entry(name="redact_text", source="pii"),
+                    _entry(name="read_source", source="document"),
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    path = _write(tmp_path, [])
+    with caplog.at_level(logging.ERROR):
+        catalog = load_catalog(
+            path,
+            served_names={"document": SERVED["document"], "pii": frozenset({"redact_text"})},
+            ceiling=CEILING,
+            declarations={**DECLARATIONS, "pii": SourceDeclaration(egress_classes=frozenset({"internal"}))},
+            extra_documents=[("pii", pack)],
+        )
+    assert catalog.entry("redact_text") is not None
+    assert catalog.entry("read_source") is None
+    assert "read_source" in caplog.text
 
 
 def test_a_deployment_at_the_entry_bound_still_serves_a_pack(tmp_path):
@@ -226,7 +258,7 @@ def test_a_deployment_at_the_entry_bound_still_serves_a_pack(tmp_path):
         served_names={"document": frozenset({"tool-0"}), "pii": frozenset({"redact_text"})},
         ceiling=CEILING,
         declarations={**DECLARATIONS, "pii": SourceDeclaration(egress_classes=frozenset({"internal"}))},
-        extra_documents=[pack],
+        extra_documents=[("pii", pack)],
     )
     assert catalog.entry("redact_text") is not None
     assert len(catalog.entries) == MAX_CATALOG_ENTRIES + 1
@@ -515,7 +547,8 @@ def test_the_shipped_scheduler_reads_load_through_the_declared_mcp_source():
     """The shipped catalog's scheduler entries are server-scoped entries on
     the MCP source, and they load when the host declares that source the way
     the run surface does: the discovery's served names fed as the source's
-    ``served_names`` and the source named in ``server_scoped_sources``. The
+    ``served_names`` and the source's own facts (server-scoped discovery,
+    approval fact) carried by its entry in the ``declarations`` mapping. The
     entries ride the file with the document tools; the loader's verdict on
     them is the server-scoped acceptance, not the undeclared-source refusal.
     book_slot loads WITH its approval fact — the write whose dispatch the

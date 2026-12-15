@@ -166,6 +166,39 @@ def test_the_adapter_refuses_an_answer_it_cannot_read():
         asyncio.run(adapter.scan(["a@b.c"]))
 
 
+def test_the_adapter_refuses_a_blank_redaction():
+    """A blank redaction of a non-blank text is not an answer: the sibling
+    adapter refuses it the same way."""
+
+    def handler(request):
+        return httpx.Response(200, json={"results": [{"id": "text-0", "redacted_text": "   "}]})
+
+    adapter = PiiServiceAdapter("http://pii-service:8000", timeout_s=1.0, transport=httpx.MockTransport(handler))
+    with pytest.raises(TransientError):
+        asyncio.run(adapter.scan(["a@b.c"]))
+
+
+def test_the_adapter_refuses_a_result_for_another_text():
+    """The answer is read by the id it echoes."""
+
+    def handler(request):
+        return httpx.Response(200, json={"results": [{"id": "text-7", "redacted_text": "[PII:EMAIL]"}]})
+
+    adapter = PiiServiceAdapter("http://pii-service:8000", timeout_s=1.0, transport=httpx.MockTransport(handler))
+    with pytest.raises(TransientError):
+        asyncio.run(adapter.scan(["a@b.c"]))
+
+
+def test_the_executor_passes_the_text_untouched():
+    """The redacted form keeps the input's own surrounding whitespace: the
+    validator refuses a blank text without rewriting the string."""
+    port = FakePort()
+    source = PiiToolSource(port, CEILING)
+    _, executor = source.tools(CONTEXT, None)[0]
+    asyncio.run(executor({"text": "  Contact jane@example.org  "}))
+    assert port.calls == [["  Contact jane@example.org  "]]
+
+
 def test_the_adapter_rides_the_deployment_s_tls_knob(monkeypatch):
     """The pack brings its own client, but the setting that governs
     every outbound call of the deployment governs the pack's call too: a
@@ -203,7 +236,7 @@ def test_the_loader_serves_the_pack_s_own_entries(tmp_path):
         served_names={"pii": PiiToolSource.served_tool_names},
         ceiling=CEILING,
         declarations={"pii": SourceDeclaration(egress_classes=PiiToolSource.egress_classes)},
-        extra_documents=[PiiToolSource.catalog_path],
+        extra_documents=[("pii", PiiToolSource.catalog_path)],
     )
     assert catalog.entry("redact_text") is not None
 

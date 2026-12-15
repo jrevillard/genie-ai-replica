@@ -405,8 +405,12 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
         # A pack's own catalog entries, read beside the deployment's file:
         # the documents merge into ONE list, with one refusal pass. The
         # duplicate rule and the entry bound are per document, and the
-        # deployment's entry decides a name a pack also declares.
-        extra_documents=[source.catalog_path for source in sources if source.catalog_path is not None],
+        # deployment's entry decides a name a pack also declares. Each
+        # document is paired with the source id of its row: the pack
+        # ships the entries of its OWN tool only.
+        extra_documents=[
+            (source.source_id, source.catalog_path) for source in sources if source.catalog_path is not None
+        ],
     )
     # The MCP source's bindings, resolved AFTER the loader's verdict: they
     # resolve the USABLE server-scoped entries against the discovery, so

@@ -299,7 +299,7 @@ def load_catalog(
     served_names: Mapping[str, frozenset[str]],
     ceiling: OperationBudget,
     declarations: Mapping[str, SourceDeclaration] | None = None,
-    extra_documents: Sequence[str | Path] = (),
+    extra_documents: Sequence[tuple[str, str | Path]] = (),
 ) -> ToolCatalog:
     """The catalog at ``path``, validated against the declared sources.
 
@@ -320,13 +320,17 @@ def load_catalog(
     declaration cannot serve an entry at all, which is the honest reading
     of "egress is required and has no default".
 
-    ``extra_documents`` are the catalog documents a PACK ships with itself:
-    they are read beside the deployment's own file and merged into ONE
-    list - one refusal pass, one entry bound per document. The
-    DEPLOYMENT's document is read first and DECIDES a name: a pack's
-    entry for a name the deployment already declares is overridden by the
-    deployment's (the door still decides - a deployment switches ONE
-    pack tool off with ``allow: false``), never a startup error.
+    ``extra_documents`` are the catalog documents a PACK ships with itself,
+    each paired with the source id of the row it belongs to: they are read
+    beside the deployment's own file and merged into ONE list - one
+    refusal pass, one entry bound per document. A pack ships the entries
+    of its OWN tool: an entry naming another source is REFUSED (a pack
+    document declaring a kernel source the deployment's catalog omitted
+    would bypass the deployment's door). The DEPLOYMENT's document is
+    read first and DECIDES a name: a pack's entry for a name the
+    deployment already declares is overridden by the deployment's (the
+    door still decides - a deployment switches ONE pack tool off with
+    ``allow: false``), never a startup error.
 
     Raises :class:`CatalogError` for the defects that fail the whole
     file: a duplicate exposed name WITHIN one document (the model would
@@ -334,33 +338,34 @@ def load_catalog(
     declared shape.
 
     EVERY per-entry defect costs the ENTRY, not the catalog: an
-    undeclared source, a server-scoped tool on a source that declares no
-    discovery, a server-scoped tool startup discovery did not serve, a
-    server-scoped entry that declares no kind, a static entry that
-    declares one, a server-scoped entry that declares no text field, a
-    static entry that declares one, a required scope, a write without an
-    approval, an approval entry on a source that carries no approval
-    fact, an entry that declares no egress class, an egress class its
-    source does not declare, an ``external`` entry (refused outright
-    until a pack declares it) and an external entry that names no
-    destination, an open-web egress whose source declares no PII egress
-    path, and a budget that would WIDEN the ceiling — a loud startup
-    ERROR names each and the tool is absent.
-    The catalog still loads, and the deployment's other tools keep
-    working.
+    undeclared source, a pack's entry naming another source, a
+    server-scoped tool on a source that declares no discovery, a
+    server-scoped tool startup discovery did not serve, a server-scoped
+    entry that declares no kind, a static entry that declares one, a
+    server-scoped entry that declares no text field, a static entry that
+    declares one, a required scope, a write without an approval, an
+    approval entry on a source that carries no approval fact, an entry
+    that declares no egress class, an egress class its source does not
+    declare, an ``external`` entry (refused outright until a pack
+    declares it) and an external entry that names no destination, an
+    open-web egress whose source declares no PII egress path, and a
+    budget that would WIDEN the ceiling — a loud startup ERROR names
+    each and the tool is absent. The catalog still loads, and the
+    deployment's other tools keep working.
 
     A catalogued tool a declared source does not serve is a WARNING and
     an absent tool.
     """
     location = Path(path)
-    documents: list[tuple[Path, CatalogDocument]] = [(location, _read_document(location))]
+    documents: list[tuple[Path, CatalogDocument, str | None]] = [(location, _read_document(location), None)]
     # A pack ships its own catalog entries, in a document that travels
     # WITH the pack: the deployment's own file stays the door for the
     # kernel's tools, and the pack's entries ride the row that declares
-    # the pack.
-    for extra in extra_documents:
+    # the pack. The row's source id is the document's OWNER: a pack
+    # ships the entries of its own tool, never another source's.
+    for owner, extra in extra_documents:
         extra_location = Path(extra)
-        documents.append((extra_location, _read_document(extra_location)))
+        documents.append((extra_location, _read_document(extra_location), owner))
     # The DEPLOYMENT's document is read FIRST: its declaration of a name
     # DECIDES that name. A pack's document may declare the same name —
     # the pack ships its own entries — and the deployment's entry wins
@@ -369,7 +374,7 @@ def load_catalog(
     # A name declared TWICE IN ONE document is the startup error it
     # always was: a duplicate exposed name is an ambiguity the model
     # would see.
-    for entry_location, document in documents:
+    for entry_location, document, _owner in documents:
         names = [entry.name for entry in document.tools]
         duplicated = sorted({name for name in names if names.count(name) > 1})
         if duplicated:
@@ -381,7 +386,7 @@ def load_catalog(
     seen: dict[str, Path] = {}
     usable: list[CatalogEntry] = []
     declared = declarations if declarations is not None else {}
-    for entry_location, document in documents:
+    for entry_location, document, owner in documents:
         for entry in document.tools:
             if entry.name in seen:
                 # The name is already declared: the declaration read
@@ -398,7 +403,13 @@ def load_catalog(
                 )
                 continue
             seen[entry.name] = entry_location
-            refusal = _refusal(entry, served_names, declared)
+            if owner is not None and entry.source != owner:
+                refusal = (
+                    f"the entry names source {entry.source!r} and the pack's document belongs to {owner!r}: "
+                    "a pack ships the entries of its own tool only"
+                )
+            else:
+                refusal = _refusal(entry, served_names, declared)
             if refusal is None and entry.budget is not None:
                 refusal = _check_budget(entry, ceiling)
             if refusal is not None:

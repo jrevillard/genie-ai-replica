@@ -32,7 +32,7 @@ class PiiServiceAdapter:
         base_url: str,
         *,
         timeout_s: float = 10.0,
-        transport: httpx.BaseTransport | None = None,
+        transport: httpx.AsyncBaseTransport | None = None,
         verify: bool = True,
     ) -> None:
         self._url = base_url.rstrip("/") + "/v1/pii/scan"
@@ -63,9 +63,15 @@ class PiiServiceAdapter:
         if not isinstance(results, list) or len(results) != len(texts):
             raise TransientError("the pii scan carried no usable result per text")
         redacted: list[str] = []
-        for result in results:
-            text = result.get("redacted_text") if isinstance(result, dict) else None
-            if not isinstance(text, str):
+        for index, result in enumerate(results):
+            # The answer is read by the id it echoes (the service keys its
+            # results on the request's ids), and a blank redaction of a
+            # non-blank text is the sibling adapter's refusal too: a
+            # service that answered nothing usable has not answered.
+            if not isinstance(result, dict) or result.get("id") != f"text-{index}":
+                raise TransientError("the pii scan carried a result for another text")
+            text = result.get("redacted_text")
+            if not isinstance(text, str) or not text.strip():
                 raise TransientError("the pii scan carried no usable redacted_text")
             redacted.append(text)
         return redacted

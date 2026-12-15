@@ -1244,9 +1244,11 @@ def test_the_shipped_posture_declares_no_web_source(tmp_path, monkeypatch):
     """The flag unset — the deployment declares NO web source, whatever the
     endpoints read. The ansible path renders the pii endpoint
     UNCONDITIONALLY, so a deployment holding one endpoint is not
-    half-wired: it simply never asked for web search. The PACK rides that
-    endpoint: the deployment names the redaction service, so the pack's
-    tool is offered — the pack is a declared source, not a web one."""
+    half-wired: it simply never asked for web search. The URL alone does
+    NOT declare the pack: the redaction tier must be enabled too (the
+    sidecar's own gate — the OKF pillar or the agent's web search), so
+    the pack's tool is not offered here — the pack is a declared source,
+    printed beside the documents only when its sidecar is deployed."""
     model = _assembled_app(monkeypatch, tmp_path, web_pair=False)
     monkeypatch.setenv("PII_SERVICE_URL", "http://pii-service:8000")
     monkeypatch.delenv("AGENT_SEARXNG_URL", raising=False)

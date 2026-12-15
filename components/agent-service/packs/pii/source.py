@@ -12,7 +12,7 @@ import json
 from pathlib import Path
 from typing import Annotated
 
-from pydantic import StringConstraints, TypeAdapter
+from pydantic import AfterValidator, TypeAdapter
 
 from agent.kernel_contracts import (
     EGRESS_INTERNAL,
@@ -27,10 +27,24 @@ from agent.kernel_contracts import (
 from .pii_service import PiiServiceAdapter
 from .ports import PiiScanPort
 
-# The text the tool takes: a non-empty string. The service analyses
+
+def _not_blank(value: str) -> str:
+    """A blank text is nothing to redact; any other text travels UNTOUCHED.
+
+    The input's own whitespace is part of the text the model handed over:
+    the redacted form keeps it, so the validator checks emptiness without
+    rewriting the string.
+    """
+
+    if not value.strip():
+        raise ValueError("the text to redact must not be blank")
+    return value
+
+
+# The text the tool takes: a non-blank string. The service analyses
 # English only — the tool's description says so, so a model that reads it
 # hands the service a text it can read.
-_REDACT_TEXT = TypeAdapter(Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)])
+_REDACT_TEXT = TypeAdapter(Annotated[str, AfterValidator(_not_blank)])
 
 REDACT_TEXT_DEFINITION = ToolDefinition(
     name="redact_text",
@@ -94,7 +108,7 @@ class PiiToolSource:
         deployment's ceiling otherwise. The TLS knob rides the keyword
         too — the deployment's one outbound-call setting governs the
         pack's call like every other."""
-        budget = (budgets or {}).get("redact_text", bundle.operation_budget)
+        budget = (budgets or {}).get(REDACT_TEXT_DEFINITION.name, bundle.operation_budget)
         adapter = PiiServiceAdapter(base_url, timeout_s=budget.timeout_ms / 1000, verify=verify)
         return cls(adapter, budget)
 

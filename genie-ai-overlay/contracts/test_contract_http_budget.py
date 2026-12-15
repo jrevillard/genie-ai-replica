@@ -88,15 +88,18 @@ def _referenced_names(node) -> set[str]:
 
 
 def _carries_vllm_timeout(call: ast.Call) -> bool:
-    """True if *call* passes ``VLLM_TIMEOUT`` as its ``timeout=``.
+    """True if *call* passes ``VLLM_TIMEOUT`` as its request timeout.
 
     One predicate, two readers: the module-level check that the budget reader
     still reaches a client, and the scan that recognises the graph phase's
     construction (comps builds it with ``timeout=VLLM_TIMEOUT``, its own 600 s).
     Two copies of this rule drifted apart once already.
+
+    ``request_timeout`` is langchain's own field name — ``timeout`` is its
+    alias — so a constructor using either spelling passes the same timeout.
     """
     for kw in call.keywords:
-        if kw.arg != "timeout":
+        if kw.arg not in ("timeout", "request_timeout"):
             continue
         if "VLLM_TIMEOUT" in _referenced_names(kw.value):
             return True
@@ -139,13 +142,29 @@ def test_the_vendored_graph_transformer_reads_vllm_timeout(comps):
     )
 
 
+def _callee_names(node) -> set[str]:
+    """The name a callee expression resolves to: a bare Name or an Attribute's attr.
+
+    Not every name anywhere in the expression: ``ChatOpenAI(...).with_config()``
+    is a call on a client, not a construction, and matching it would read the
+    method's arguments as constructor arguments.
+    """
+    if isinstance(node, ast.Name):
+        return {node.id}
+    if isinstance(node, ast.Attribute):
+        return {node.attr}
+    return set()
+
+
 def _chatopenai_aliases(tree: ast.Module) -> set[str]:
     """Local names bound to langchain-openai's ``ChatOpenAI``, renames included.
 
     A scan that recognises only the literal name is defeated by a rename:
     ``from langchain_openai import ChatOpenAI as _C`` makes every construction
     invisible to it, and a guard that a rename can switch off is not a guard.
-    The import map is the fix, and it is cheap.
+    The import map is the fix, and it is cheap. A name bound to an alias
+    (``LLM = ChatOpenAI``) or a subclass of one (``class MyChat(ChatOpenAI)``)
+    builds the same client under another name, so it is followed too.
     """
     aliases = {"ChatOpenAI"}
     for node in ast.walk(tree):
@@ -157,6 +176,26 @@ def _chatopenai_aliases(tree: ast.Module) -> set[str]:
         for alias in node.names:
             if alias.name == "ChatOpenAI":
                 aliases.add(alias.asname or alias.name)
+    changed = True
+    while changed:
+        changed = False
+        for node in ast.walk(tree):
+            names: list[str] = []
+            hits = False
+            if isinstance(node, ast.Assign):
+                names = [t.id for t in node.targets if isinstance(t, ast.Name)]
+                hits = bool(_callee_names(node.value) & aliases)
+            elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
+                names = [node.target.id]
+                hits = bool(_callee_names(node.value) & aliases)
+            elif isinstance(node, ast.ClassDef):
+                names = [node.name]
+                hits = any(_callee_names(base) & aliases for base in node.bases)
+            if hits:
+                for name in names:
+                    if name not in aliases:
+                        aliases.add(name)
+                        changed = True
     return aliases
 
 
@@ -204,9 +243,11 @@ def _mapping_retry_values(expr, label: str) -> tuple[list, list]:
 # call: a prebuilt client brings its own, and langchain lifts ``max_retries``
 # out of ``model_kwargs`` into the client it builds (verified against
 # langchain-openai 0.3.23: ``model_kwargs={'max_retries': 5}`` ends on a
-# client with ``max_retries == 5``). Passing ``None`` for any of them is the
-# default — langchain builds its client and the SDK default applies.
-_PREBUILT_CLIENT_KWARGS = ("client", "root_client", "async_client")
+# client with ``max_retries == 5``). Passing ``None`` for a PREBUILT client is
+# the default — langchain builds its client and the SDK default applies. It is
+# not the default for ``model_kwargs``: `ChatOpenAI(model_kwargs=None)` raises
+# TypeError during construction, so it is not certified here.
+_PREBUILT_CLIENT_KWARGS = ("client", "root_client", "async_client", "root_async_client")
 _MAPPING_KWARGS = ("model_kwargs",)
 
 
@@ -252,7 +293,7 @@ def _chatopenai_retry_ladder(source: str) -> _RetryLadder:
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
             continue
-        if not (_referenced_names(node.func) & aliases):
+        if not (_callee_names(node.func) & aliases):
             continue
         if _carries_vllm_timeout(node):
             graph_constructions += 1
@@ -273,10 +314,9 @@ def _chatopenai_retry_ladder(source: str) -> _RetryLadder:
                 if not _is_none_literal(kw.value):
                     opaque.append(f"{kw.arg}={ast.unparse(kw.value)}")
             elif kw.arg in _MAPPING_KWARGS:
-                if not _is_none_literal(kw.value):
-                    mapping_values, mapping_opaque = _mapping_retry_values(kw.value, f"{kw.arg}=")
-                    values.extend(mapping_values)
-                    opaque.extend(mapping_opaque)
+                mapping_values, mapping_opaque = _mapping_retry_values(kw.value, f"{kw.arg}=")
+                values.extend(mapping_values)
+                opaque.extend(mapping_opaque)
     return _RetryLadder(values, opaque, graph_constructions)
 
 
@@ -339,7 +379,7 @@ def _effective_client_retries(llm) -> int | None:
     so the probe takes the first candidate carrying an integer ``max_retries``
     — the openai SDK's own attribute, and the one the derivation mirrors.
     """
-    for name in ("root_client", "client", "async_client"):
+    for name in ("root_client", "client", "async_client", "root_async_client"):
         candidate = getattr(llm, name, None)
         if candidate is None:
             continue
@@ -529,8 +569,37 @@ def test_the_retry_ladder_scan_reads_the_spread_forms_too():
             [],
             ["async_client=openai.AsyncOpenAI(max_retries=5)"],
         ),
+        (
+            "a prebuilt root_async_client",
+            "ChatOpenAI(root_async_client=openai.AsyncOpenAI(max_retries=5))",
+            [],
+            ["root_async_client=openai.AsyncOpenAI(max_retries=5)"],
+        ),
         ("a client=None default", "ChatOpenAI(client=None)", [], []),
-        ("a model_kwargs=None default", "ChatOpenAI(model_kwargs=None)", [], []),
+        (
+            "a name bound to the constructor",
+            "LLM = ChatOpenAI\nLLM(model='m', max_retries=5)",
+            [5],
+            [],
+        ),
+        (
+            "a subclass of the constructor",
+            "class MyChat(ChatOpenAI):\n    pass\nMyChat(model='m', max_retries=5)",
+            [5],
+            [],
+        ),
+        (
+            "a chained call on a client is not a construction",
+            "ChatOpenAI(model='m').with_config(**cfg)",
+            [],
+            [],
+        ),
+        (
+            "model_kwargs=None is not a default",
+            "ChatOpenAI(model_kwargs=None)",
+            [],
+            ["model_kwargs=None"],
+        ),
         ("max_retries=None forwarding nothing", "ChatOpenAI(model='m', max_retries=None)", [], []),
         (
             "a spread whose max_retries is None",
@@ -615,6 +684,11 @@ def test_the_retry_ladder_scan_counts_the_constructions_it_saw():
         ("a construction without the graph timeout", "ChatOpenAI(model='m')", 0),
         ("a construction with another timeout", "ChatOpenAI(model='m', timeout=600)", 0),
         ("the graph construction", "ChatOpenAI(model='m', timeout=VLLM_TIMEOUT)", 1),
+        (
+            "the graph construction through langchain's own field name",
+            "ChatOpenAI(model='m', request_timeout=VLLM_TIMEOUT)",
+            1,
+        ),
         ("the graph construction in a function", "def build():\n    return ChatOpenAI(timeout=VLLM_TIMEOUT)", 1),
         (
             "two constructions, one of them the graph phase's",

@@ -524,6 +524,33 @@ describe('okf store — editor actions (Story #978)', () => {
       }
     });
 
+    it('reads a terminal status on the last poll instead of timing out', async () => {
+      // The budget counts polls and the status is checked at the top of the
+      // next pass: a job that finishes on poll #150 is read as done.
+      jest.useFakeTimers();
+      try {
+        mockDedupAnalyze.mockResolvedValue({ job_id: 'dd11', status: 'running' });
+        let polls = 0;
+        mockDedupPoll.mockImplementation(() => {
+          polls += 1;
+          return Promise.resolve(
+            polls === 150
+              ? { job_id: 'dd11', status: 'done', result: { groups: [] } }
+              : { job_id: 'dd11', status: 'running' }
+          );
+        });
+        const store = buildStore();
+        const pending = store.dispatch('okf/dedupAnalyze', { repoId: 'r-1' });
+        await jest.advanceTimersByTimeAsync(400 * 160);
+        const result = await pending;
+        expect(result).toMatchObject({ ok: true });
+        expect(mockDedupPoll).toHaveBeenCalledTimes(150);
+      } finally {
+        mockDedupPoll.mockReset();
+        jest.useRealTimers();
+      }
+    });
+
     it('ends the scan at once on a poll rejection that is not a 404', async () => {
       // Only a 404 is the "not visible yet" answer; a 500 is a real failure
       // and must not be retried as if it were transient.

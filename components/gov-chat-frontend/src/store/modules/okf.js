@@ -1070,7 +1070,11 @@ const actions = {
       // the owner settles for every replica) is picked up as soon as it
       // lands. A rejection that is not the controller's typed
       // DEDUP_JOB_NOT_FOUND 404 still ends the scan.
-      for (let i = 0; i < 150; i += 1) {
+      // The budget counts POLLS and the status check sits at the top of each
+      // pass: the pass after the last poll still examines it, so a job that
+      // finishes on poll #150 is read as done (or as its terminal failure)
+      // instead of falling through to the timeout.
+      for (let i = 0; ; i += 1) {
         if (job.status === 'done') {
           wait.complete();
           return { ok: true, ...(job.result || {}), cached: !!job.cached };
@@ -1086,6 +1090,7 @@ const actions = {
           wait.fail(error);
           return { ok: false, code: 'DEDUP_FAILED', message: error };
         }
+        if (i >= 150) break;
         await new Promise((r) => setTimeout(r, 400));
         let polled = null;
         try {

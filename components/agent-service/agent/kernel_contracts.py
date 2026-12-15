@@ -4,10 +4,11 @@
 
 A pack plugs into the kernel through THIS module and nothing else: the
 tool definition it declares, the executor it hands over, the source
-protocol it implements, the bundle one request carries to it, and the
-refusals either side raises. The types live here — ONE home — so a pack
-writes ONE import, and the architecture ratchet has ONE allowance to
-police ("a pack imports the kernel through the seam only").
+protocol it implements, the bundle one request carries to it, the
+refusals either side raises, and the byte bound every executor clamps
+its result with. The types live here — ONE home — so a pack writes ONE
+import, and the architecture ratchet has ONE allowance to police ("a
+pack imports the kernel through the seam only").
 
 The core's own homes re-export what moved here: the registry and the
 source module keep their names for the callers that already import them,
@@ -25,6 +26,7 @@ from capabilities.contract import (
     CapabilityError,
     OperationBudget,
     TransientError,
+    byte_truncate,
 )
 from preparation.prepare import QueryPreparer
 
@@ -212,4 +214,5 @@ __all__ = [
     "ToolSourceContext",
     "TransientError",
     "UnregisteredToolError",
+    "byte_truncate",
 ]

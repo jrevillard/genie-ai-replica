@@ -14,6 +14,7 @@ import pytest
 from pydantic import ValidationError
 
 from agent.kernel_contracts import ToolDefinition, ToolSourceContext, TransientError
+from agent.verification import RetrievalLedger
 from capabilities.contract import CallerContext, OperationBudget
 from packs.pii.pii_service import PiiServiceAdapter
 from packs.pii.ports import PiiScanPort
@@ -63,28 +64,61 @@ def test_the_pack_ships_its_own_catalog_document():
 
 
 def test_the_pack_offers_its_tool():
-    source = PiiToolSource(FakePort())
+    source = PiiToolSource(FakePort(), CEILING)
     offered = source.tools(CONTEXT, None)
     assert [definition.name for definition, _ in offered] == ["redact_text"]
     definition = offered[0][0]
     assert isinstance(definition, ToolDefinition)
-    assert definition.kind == "fact"
-    assert definition.text_fields == ("redacted_text",)
+    # SCRATCH: the tool works the RUN'S OWN state (the model's own text,
+    # transformed). It is not a fact and it cites nothing: the redacted
+    # text is the model's own words, not evidence about the corpus.
+    assert definition.kind == "scratch"
+    assert definition.text_fields == ()
+
+
+def test_the_pack_s_tool_settles_nothing_and_cites_nothing():
+    """The redaction service transforms the model's own text: it says
+    nothing about the corpus. A tool declared a FACT would discharge the
+    run's ``no_successful_retrieval`` reason on the strength of that
+    transformation, and a declared text field would turn the model's own
+    words into a citation candidate — so the run would answer as if it
+    had served evidence. The ledger must read the dispatch as neither."""
+    definition = PiiToolSource(FakePort(), CEILING).tools(CONTEXT, None)[0][0]
+    ledger = RetrievalLedger(
+        kind_of=lambda name: definition.kind if name == definition.name else None,
+        text_fields_of=lambda name: definition.text_fields if name == definition.name else (),
+    )
+    ledger.record("redact_text", {"result": {"redacted_text": "[PII:PERSON] spoke"}})
+    assert ledger.successful_retrievals == 0
+    assert ledger.settled_facts == 0
+    assert ledger.entries == []
 
 
 def test_the_executor_returns_the_redacted_text():
     port = FakePort()
-    source = PiiToolSource(port)
+    source = PiiToolSource(port, CEILING)
     _, executor = source.tools(CONTEXT, None)[0]
     result = asyncio.run(executor({"text": "Jane Doe, jane@example.org"}))
     assert result == {"redacted_text": "[PII:PERSON] spoke"}
     assert port.calls == [["Jane Doe, jane@example.org"]]
 
 
+def test_the_result_is_clamped_to_the_tool_s_budget():
+    """The loop puts the serialized result into the model message
+    verbatim: an unclamped payload would ride past the evidence budget
+    the run reserved. The clamp is the siblings' shape."""
+    budget = OperationBudget(timeout_ms=30000, max_results=10, max_result_bytes=64)
+    source = PiiToolSource(FakePort(redacted="x" * 500), budget)
+    _, executor = source.tools(CONTEXT, None)[0]
+    result = asyncio.run(executor({"text": "Jane Doe"}))
+    assert result["truncated"] is True
+    assert len(result["payload"].encode("utf-8")) <= 64
+
+
 def test_the_executor_refuses_a_text_it_cannot_read():
     """An argument the model got wrong is DATA for the model (the
     dispatcher's structured refusal), not a run failure."""
-    source = PiiToolSource(FakePort())
+    source = PiiToolSource(FakePort(), CEILING)
     _, executor = source.tools(CONTEXT, None)[0]
     with pytest.raises(ValidationError):
         asyncio.run(executor({"text": "   "}))
@@ -100,7 +134,7 @@ def test_the_pack_source_depends_on_its_port():
             return ["[PII:OTHER]" for _ in texts]
 
     assert hasattr(PiiScanPort, "scan")
-    source = PiiToolSource(AnotherPort())
+    source = PiiToolSource(AnotherPort(), CEILING)
     _, executor = source.tools(CONTEXT, None)[0]
     assert asyncio.run(executor({"text": "Jane Doe"})) == {"redacted_text": "[PII:OTHER]"}
 
@@ -130,6 +164,33 @@ def test_the_adapter_refuses_an_answer_it_cannot_read():
     adapter = PiiServiceAdapter("http://pii-service:8000", timeout_s=1.0, transport=httpx.MockTransport(handler))
     with pytest.raises(TransientError):
         asyncio.run(adapter.scan(["a@b.c"]))
+
+
+def test_the_adapter_rides_the_deployment_s_tls_knob(monkeypatch):
+    """The pack brings its own client, but the setting that governs
+    every outbound call of the deployment governs the pack's call too: a
+    deployment behind a self-signed certificate must not have every other
+    call succeed and the pack's fail."""
+    captured = {}
+
+    class RecordingClient:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc_info):
+            return False
+
+        async def post(self, url, json=None):
+            raise AssertionError("the client must not be used by this test")
+
+    monkeypatch.setattr(httpx, "AsyncClient", RecordingClient)
+    adapter = PiiServiceAdapter("http://pii-service:8000", timeout_s=1.0, verify=False)
+    with pytest.raises(TransientError):
+        asyncio.run(adapter.scan(["a@b.c"]))
+    assert captured["verify"] is False
 
 
 def test_the_loader_serves_the_pack_s_own_entries(tmp_path):

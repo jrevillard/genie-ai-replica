@@ -8,6 +8,7 @@ travels with the pack: the host reads it off this class, exactly as it
 reads the kernel's own sources.
 """
 
+import json
 from pathlib import Path
 from typing import Annotated
 
@@ -20,6 +21,7 @@ from agent.kernel_contracts import (
     ToolDefinition,
     ToolExecutor,
     ToolSourceContext,
+    byte_truncate,
 )
 
 from .pii_service import PiiServiceAdapter
@@ -43,9 +45,13 @@ REDACT_TEXT_DEFINITION = ToolDefinition(
         },
         "required": ["text"],
     },
-    kind="fact",
-    # Where the result's scannable text lives: the redacted text itself.
-    text_fields=("redacted_text",),
+    # SCRATCH: the tool works the RUN'S OWN state — the text the model
+    # hands it, transformed. It settles nothing about the corpus and
+    # cites nothing: a fact would discharge the run's insufficiency
+    # reason on the strength of a transformation of the model's own
+    # words, and a declared text field would turn those words into a
+    # citation candidate. The redacted text is not evidence.
+    kind="scratch",
 )
 
 
@@ -68,8 +74,9 @@ class PiiToolSource:
     # the pack, so adding a pack touches nothing outside it.
     catalog_path = Path(__file__).resolve().parent / "catalog.json"
 
-    def __init__(self, adapter: PiiScanPort) -> None:
+    def __init__(self, adapter: PiiScanPort, budget: OperationBudget) -> None:
         self._adapter = adapter
+        self._budget = budget
 
     @classmethod
     def from_bundle(
@@ -78,14 +85,18 @@ class PiiToolSource:
         bundle: ToolSourceContext,
         *,
         budgets: dict[str, OperationBudget] | None = None,
+        verify: bool = True,
     ) -> "PiiToolSource":
         """The siblings' one construction home: the host's row binds the
         service's URL, the bundle carries the run's ceiling, and the
         catalog's per-tool budget map rides the keyword. The call's bound
         is the tool's: the catalog's override when it declares one, the
-        deployment's ceiling otherwise."""
+        deployment's ceiling otherwise. The TLS knob rides the keyword
+        too — the deployment's one outbound-call setting governs the
+        pack's call like every other."""
         budget = (budgets or {}).get("redact_text", bundle.operation_budget)
-        return cls(PiiServiceAdapter(base_url, timeout_s=budget.timeout_ms / 1000))
+        adapter = PiiServiceAdapter(base_url, timeout_s=budget.timeout_ms / 1000, verify=verify)
+        return cls(adapter, budget)
 
     def tools(self, context: CallerContext, bearer: str | None) -> list[tuple[ToolDefinition, ToolExecutor]]:
         """The pair the kernel registers: the definition the model is told
@@ -94,11 +105,23 @@ class PiiToolSource:
 
     def _executor(self) -> ToolExecutor:
         """One tool's execution: the service's redacted text, or the
-        structured refusal the dispatcher turns into data."""
+        structured refusal the dispatcher turns into data.
+
+        The RESULT is clamped to the tool's budget like every sibling
+        executor's — the loop puts the serialized result into the model
+        message verbatim, so an unclamped payload would ride past the
+        evidence budget the run reserved.
+        """
 
         async def execute(arguments: dict) -> dict:
             text = _REDACT_TEXT.validate_python(arguments.get("text"))
             redacted = await self._adapter.scan([text])
-            return {"redacted_text": redacted[0]}
+            result = {"redacted_text": redacted[0]}
+            encoded = json.dumps(result, ensure_ascii=False)
+            if len(encoded.encode("utf-8")) > self._budget.max_result_bytes:
+                # The MCP executor's exact clamp shape — one truncation
+                # envelope across the sources, never a second one.
+                return {"payload": byte_truncate(encoded, self._budget.max_result_bytes), "truncated": True}
+            return result
 
         return execute

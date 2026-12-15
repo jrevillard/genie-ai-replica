@@ -342,7 +342,11 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
                 DeclaredSource(
                     source_id=PiiToolSource.source_id,
                     served_tool_names=PiiToolSource.served_tool_names,
-                    build=partial(PiiToolSource.from_bundle, pii_url),
+                    # The deployment's TLS knob rides the row: the pack
+                    # brings its own client, and the setting that governs
+                    # every outbound call of the deployment governs the
+                    # pack's call too.
+                    build=partial(PiiToolSource.from_bundle, pii_url, verify=model_config.tls_verify),
                     egress_classes=PiiToolSource.egress_classes,
                     server_scoped=PiiToolSource.server_scoped,
                     approval_capable=PiiToolSource.approval_capable,

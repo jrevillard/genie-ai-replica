@@ -4,7 +4,9 @@
 
 The adapter brings its own client: the kernel's transport seam is a leaf
 adapter, and a pack imports the kernel only through the seam module — so
-the pack carries the transport it needs.
+the pack carries the transport it needs. The deployment's TLS-verify knob
+rides the client's construction, so one setting governs every outbound
+call of the deployment.
 """
 
 import httpx
@@ -31,10 +33,15 @@ class PiiServiceAdapter:
         *,
         timeout_s: float = 10.0,
         transport: httpx.BaseTransport | None = None,
+        verify: bool = True,
     ) -> None:
         self._url = base_url.rstrip("/") + "/v1/pii/scan"
         self._timeout_s = timeout_s
         self._transport = transport
+        # The deployment's TLS knob: the pack brings its own client, but
+        # the setting that governs every outbound call of the
+        # deployment governs this one too.
+        self._verify = verify
 
     async def scan(self, texts: list[str]) -> list[str]:
         """The redacted texts, in the order they were handed over."""
@@ -44,7 +51,9 @@ class PiiServiceAdapter:
             ]
         }
         try:
-            async with httpx.AsyncClient(timeout=self._timeout_s, transport=self._transport) as client:
+            async with httpx.AsyncClient(
+                timeout=self._timeout_s, transport=self._transport, verify=self._verify
+            ) as client:
                 response = await client.post(self._url, json=payload)
                 response.raise_for_status()
                 body = response.json()

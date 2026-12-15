@@ -2154,6 +2154,18 @@ async function rescoreRun(repoId, suiteKey, runKey, opts = {}, ctx = {}) {
             judge_pick: { config_key: opts.judge_config_key || null, model: opts.judge_model || null }
           })
       });
+      // The judge leg is over and the sidecar's answer is in: one final tick
+      // naming the judge that ACTUALLY scored in the in-flight doc the panel
+      // is polling (#2710) — the final doc's own fidelity block carries the
+      // same answer.
+      report({
+        phase: 'judge',
+        done: samples.length,
+        total: samples.length,
+        force: true,
+        judge: modelConfigService.judgeFidelity(effectiveJudge, evaluation && evaluation.model),
+        judge_pick: { config_key: opts.judge_config_key || null, model: opts.judge_model || null }
+      });
       const summary = summarizeRun(suite, results, metrics);
       // The banner's coverage figure, computed over the IN-SCOPE population
       // (the same rule the run path uses) — without this block a re-score
@@ -3028,6 +3040,18 @@ async function runSuite(repoId, suiteKey, opts = {}) {
           done: Number(p && p.done) || 0,
           total: Number(p && p.total) || total
         })
+    });
+    // The judge leg is over and the sidecar's answer is in: one final tick
+    // naming the judge that ACTUALLY scored, so the live channel — and the
+    // lastProgress the final doc carries — stop naming the pre-answer guess
+    // (#2710).
+    await report(opts, {
+      phase: 'judge',
+      done: total,
+      total,
+      force: true,
+      judge: modelConfigService.judgeFidelity(effectiveJudge, evaluation.model || null),
+      judge_pick: { config_key: opts.judge_config_key || null, model: opts.judge_model || null }
     });
     const judgeCoverage = evaluation.coverage && typeof evaluation.coverage === 'object' ? evaluation.coverage : null;
     const summary = summarizeRun(suite, results, opts.metrics);

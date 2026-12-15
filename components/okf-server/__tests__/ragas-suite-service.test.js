@@ -1039,6 +1039,10 @@ describe('run', () => {
       const doc = await svc.getRunSuite('me', sk, begun.run_key);
       expect(doc.payload.fidelity.judge.model).toBe('sidecar/discovered');
       expect(doc.payload.fidelity.judge.sidecar_reported_model).toBe('sidecar/discovered');
+      // The final progress tick names the judge that ACTUALLY scored — the
+      // live channel stops carrying the pre-answer guess once the judge leg
+      // is over.
+      expect(doc.progress.judge.model).toBe('sidecar/discovered');
     } finally {
       if (prevModel === undefined) delete process.env.RAGAS_JUDGE_MODEL;
       else process.env.RAGAS_JUDGE_MODEL = prevModel;

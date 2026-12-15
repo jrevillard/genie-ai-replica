@@ -18,3 +18,4 @@ class PiiScanPort(Protocol):
 
     async def scan(self, texts: list[str]) -> list[str]:
         """The redacted texts, in the order they were handed over."""
+        ...

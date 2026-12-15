@@ -1253,12 +1253,42 @@ def test_the_shipped_posture_declares_no_web_source(tmp_path, monkeypatch):
     monkeypatch.setenv("PII_SERVICE_URL", "http://pii-service:8000")
     monkeypatch.delenv("AGENT_SEARXNG_URL", raising=False)
     monkeypatch.delenv("AGENT_WEB_SEARCH_ENABLED", raising=False)
+    monkeypatch.delenv("OKF_ENABLED", raising=False)
+    monkeypatch.delenv("PII_SERVICE_ENABLED", raising=False)
     with TestClient(app_module.app) as client:
         response = client.post("/v1/runs", json=BODY)
 
     assert response.status_code == 200
     names = [definition["function"]["name"] for definition in model.requests[0]["tool_definitions"]]
     assert names == ["search_knowledge", "read_source"]
+
+
+def test_the_sidecar_s_own_gate_declares_the_pack(tmp_path, monkeypatch):
+    """The sidecar's replica gate is the pack's gate: compose runs the
+    pii-service with ${PII_SERVICE_ENABLED:-${OKF_ENABLED:-0}}, so an
+    EXPLICIT 0 parks the sidecar beside an OKF pillar (no tool — the
+    service is not THERE), and an explicit 1 deploys it alone (the tool,
+    without either consumer flag)."""
+    monkeypatch.setenv("PII_SERVICE_URL", "http://pii-service:8000")
+    monkeypatch.delenv("AGENT_WEB_SEARCH_ENABLED", raising=False)
+
+    # An explicit 0: the sidecar is parked, the pack is not declared.
+    model = _assembled_app(monkeypatch, tmp_path, web_pair=False)
+    monkeypatch.setenv("PII_SERVICE_ENABLED", "0")
+    monkeypatch.setenv("OKF_ENABLED", "1")
+    with TestClient(app_module.app) as client:
+        client.post("/v1/runs", json=BODY)
+    names = [definition["function"]["name"] for definition in model.requests[0]["tool_definitions"]]
+    assert "redact_text" not in names
+
+    # An explicit 1: the sidecar runs alone, the pack is declared.
+    model = _assembled_app(monkeypatch, tmp_path, web_pair=False)
+    monkeypatch.setenv("PII_SERVICE_ENABLED", "1")
+    monkeypatch.delenv("OKF_ENABLED", raising=False)
+    with TestClient(app_module.app) as client:
+        client.post("/v1/runs", json=BODY)
+    names = [definition["function"]["name"] for definition in model.requests[0]["tool_definitions"]]
+    assert names == ["search_knowledge", "read_source", "redact_text"]
 
 
 def test_a_half_wired_web_pair_answers_503_naming_the_missing_knob(monkeypatch):

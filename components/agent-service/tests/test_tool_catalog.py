@@ -246,6 +246,28 @@ def test_a_pack_s_document_declares_only_its_own_source(tmp_path, caplog):
     assert "read_source" in caplog.text
 
 
+def test_a_pack_s_entry_naming_an_egress_its_source_does_not_declare_is_refused(tmp_path, caplog):
+    """The pack's OWN document is not exempt from the egress rule: an
+    entry naming a class its source does not declare is an egress nobody
+    honours, in a pack's document like in the deployment's own."""
+    pack = tmp_path / "pack-catalog.json"
+    pack.write_text(
+        json.dumps({"version": 2, "tools": [_entry(name="redact_text", source="pii", egress="open_web")]}),
+        encoding="utf-8",
+    )
+    path = _write(tmp_path, [])
+    with caplog.at_level(logging.ERROR):
+        catalog = load_catalog(
+            path,
+            served_names={"document": SERVED["document"], "pii": frozenset({"redact_text"})},
+            ceiling=CEILING,
+            declarations={**DECLARATIONS, "pii": SourceDeclaration(egress_classes=frozenset({"internal"}))},
+            extra_documents=[("pii", pack)],
+        )
+    assert catalog.entry("redact_text") is None
+    assert "open-web" in caplog.text
+
+
 def test_a_deployment_at_the_entry_bound_still_serves_a_pack(tmp_path):
     """The bound is per DOCUMENT: a deployment that grew to the ceiling
     does not stop starting the moment a pack ships its own entries."""

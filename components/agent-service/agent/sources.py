@@ -15,13 +15,14 @@ with a source is ONE method:
 
 The deployment's facts about a source are DECLARED ON THE CORE'S CLASS
 (``source_id``, ``served_tool_names`` — below), because this source is
-the core's own product and its identity is stable; the PORT (the
-protocol below) carries neither — a second source (``web_search``,
-S3-plan-2) declares its own facts on its own class, and the port stays
-source-agnostic. The HOST reads them off the concrete class when it
-fills ``tool_catalog.DeclaredSource`` (§4.4): one WRITER of the facts
-(the class that owns them), one READER (the host's record) — not two
-homes that can disagree.
+the core's own product and its identity is stable; the PORT
+(:class:`agent.kernel_contracts.ToolSource`, re-exported below) carries
+neither — a second source (``web_search``, S3-plan-2) declares its own
+facts on its own class, and the port stays source-agnostic. The HOST
+reads them off the concrete class when it fills
+``tool_catalog.DeclaredSource`` (§4.4): one WRITER of the facts (the
+class that owns them), one READER (the host's record) — not two homes
+that can disagree.
 
 The identity travels with the CALL, never with the construction: the
 source is built per request (the budget, the preparation leg and the

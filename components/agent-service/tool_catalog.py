@@ -372,9 +372,11 @@ def load_catalog(
     # the pack ships its own entries — and the deployment's entry wins
     # (the door still decides: a deployment switches ONE pack tool off
     # with ``allow: false``, and the pack's entry never takes it back).
-    # A name declared TWICE IN ONE document is the startup error it
-    # always was: a duplicate exposed name is an ambiguity the model
-    # would see.
+    # A REFUSED declaration still claims its name (the deployment's word
+    # is final: a mis-declared entry costs the tool a loud ERROR and its
+    # absence, never a pack's entry serving it in its place). A name
+    # declared TWICE IN ONE document is the startup error it always was:
+    # a duplicate exposed name is an ambiguity the model would see.
     for entry_location, document, _owner in documents:
         names = [entry.name for entry in document.tools]
         duplicated = sorted({name for name in names if names.count(name) > 1})
@@ -530,7 +532,7 @@ def _refusal(
         if entry.kind is None:
             return (
                 "it declares no kind: a discovered tool's kind is the deployment's declaration "
-                "('retrieval' or 'fact'), and a tool nobody classified settles no fact"
+                "('retrieval', 'fact' or 'scratch'), and a tool nobody classified settles no fact"
             )
         if entry.text_fields is None:
             return (

@@ -1827,6 +1827,13 @@ services:
       - AGENT_WEB_SEARCH_ENABLED=${AGENT_WEB_SEARCH_ENABLED:-}
       - AGENT_SEARXNG_URL=${AGENT_SEARXNG_URL:-}
       - PII_SERVICE_URL=${PII_SERVICE_URL:-}
+      # The sidecar's own replica gate, mirrored to the agent: the pack's
+      # tool reads it (the pii-service above runs with
+      # ${PII_SERVICE_ENABLED:-${OKF_ENABLED:-0}}), so an EXPLICIT
+      # PII_SERVICE_ENABLED=0 parks the sidecar and the agent's redaction
+      # pack with it — the URL alone can never declare a service that is
+      # not there.
+      - PII_SERVICE_ENABLED=${PII_SERVICE_ENABLED:-}
       # The MCP server knobs — ONE per server the catalog's mcp entries
       # name, derived from the entry's `server` field
       # (AGENT_MCP_SERVER_<SERVER>_URL). Unset or blank = the server is not

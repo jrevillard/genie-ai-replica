@@ -10,12 +10,14 @@ permissions are the caller's context over the registered toolset; nothing
 unregistered is callable, by construction.
 
 The model-facing definitions are registry-owned too: the JSON-schema
-parameter contracts the model sees are declared here, beside the executor
-that runs the tool. WHAT ENFORCES them is the contract's own typed input
-(``capabilities.contract``) — the executor validates the model's arguments
-against that model, not against the JSON schema; the schema is the
-DECLARATION the model is told, and the typed input is the ENFORCEMENT. The
-two are kept in step by the equivalence suite, not by one code path.
+parameter contracts the model sees are declared by the tool's
+definition (:class:`agent.kernel_contracts.ToolDefinition`,
+re-exported below) beside the executor that runs the tool. WHAT ENFORCES
+them is the contract's own typed input (``capabilities.contract``) — the
+executor validates the model's arguments against that model, not against
+the JSON schema; the schema is the DECLARATION the model is told, and
+the typed input is the ENFORCEMENT. The two are kept in step by the
+equivalence suite, not by one code path.
 
 The approval fact is a REGISTRATION fact: a tool whose call requires
 approval carries it on its ``_RegisteredTool``, so a scoped view — which

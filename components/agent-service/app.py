@@ -259,14 +259,18 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
     # host — the pack reads no environment. The URL alone is NOT the
     # pack's signal: the ansible path renders it for the OKF pillar on
     # EVERY deployment, so a URL without the sidecar would offer a tool
-    # whose service is not there. The sidecar's own gate is the union of
-    # its two consumers (the OKF pillar and the agent's web search —
-    # the chart's gate, the ansible derivation), and that gate is what
-    # declares the pack.
+    # whose service is not there. The sidecar's own gate is what declares
+    # the pack, mirrored from the deployment's derivation: Compose runs
+    # the sidecar with ${PII_SERVICE_ENABLED:-${OKF_ENABLED:-0}} (an
+    # EXPLICIT 0 parks it even beside an OKF pillar), the ansible path
+    # derives the flag as the union of its two consumers (the OKF pillar
+    # and the agent's web search), and the chart names the service to the
+    # agent only with the web-search sub-tier (#2772 carries the OKF-pillar
+    # half there). The sidecar's flag wins when it is set — that is the
+    # operator's word about whether the service is THERE.
     pii_url = str(env.get("PII_SERVICE_URL", "")).strip()
-    pii_deployed = (
-        str(env.get("OKF_ENABLED", "")).strip() == "1" or str(env.get("AGENT_WEB_SEARCH_ENABLED", "")).strip() == "1"
-    )
+    sidecar_enabled = str(env.get("PII_SERVICE_ENABLED", "")).strip() or str(env.get("OKF_ENABLED", "")).strip()
+    pii_deployed = sidecar_enabled == "1" or str(env.get("AGENT_WEB_SEARCH_ENABLED", "")).strip() == "1"
     skills_dir = str(env.get("AGENT_SKILLS_DIR", "")).strip()
     deployed_skills = load_skills(Path(skills_dir)) if skills_dir else ()
     skill_catalogue = skills_catalogue_text(deployed_skills)

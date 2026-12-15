@@ -16,8 +16,8 @@ from pydantic import ValidationError
 from agent.kernel_contracts import ToolDefinition, ToolSourceContext, TransientError
 from agent.verification import RetrievalLedger
 from capabilities.contract import CallerContext, OperationBudget
+from packs.pii.pii_scan import PiiScanPort
 from packs.pii.pii_service import PiiServiceAdapter
-from packs.pii.ports import PiiScanPort
 from packs.pii.source import PiiToolSource
 from tool_catalog import SourceDeclaration, load_catalog
 

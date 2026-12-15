@@ -24,8 +24,8 @@ from agent.kernel_contracts import (
     byte_truncate,
 )
 
+from .pii_scan import PiiScanPort
 from .pii_service import PiiServiceAdapter
-from .ports import PiiScanPort
 
 
 def _not_blank(value: str) -> str:

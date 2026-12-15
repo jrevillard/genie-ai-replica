@@ -1,0 +1,172 @@
+// Copyright (C) 2026 International Telecommunication Union (ITU)
+// SPDX-License-Identifier: Apache-2.0
+// The canonical form of a lease-bearing clause set, on its own.
+//
+// The helper is the ONE place the mock decides that a statement states the
+// contract it models: the statement's clauses and the modelled clauses are
+// compared in its canonical form. A form that is a function of the TEXT a
+// clause spells its predicate with refuses a statement that states the same
+// predicate in another shape — a false red; a form that conflates two
+// different predicates accepts a statement that states another contract —
+// a false green, the worse of the two.
+//
+// These tests pin both directions: the forms that must agree, and the forms
+// that must differ.
+
+const { canonicalClauseSet, leasePredicate, wholeFilter } = require('./lease-predicate');
+
+describe('the canonical form of a lease-bearing clause set', () => {
+  test('a parenthesised disjunction states the same form as a bare one', () => {
+    expect(canonicalClauseSet('FILTER d.a == 1 || d.b == 2')).toBe(canonicalClauseSet('FILTER (d.a == 1 || d.b == 2)'));
+    expect(canonicalClauseSet('FILTER d.a == 1 || d.b == 2')).toBe('(d.a == 1 || d.b == 2)');
+  });
+
+  test('a parenthesised conjunction states the same form as a bare one', () => {
+    expect(canonicalClauseSet('FILTER d.a == 1 && d.b == 2')).toBe(canonicalClauseSet('FILTER (d.a == 1 && d.b == 2)'));
+    expect(canonicalClauseSet('FILTER (d.a == 1 && d.b == 2)')).toBe('d.a == 1 && d.b == 2');
+  });
+
+  test('a conjunction inside a disjunction keeps no parentheses of its own', () => {
+    expect(canonicalClauseSet('FILTER (d.a == 1 && d.b == 2) || d.c == 3')).toBe(
+      canonicalClauseSet('FILTER d.a == 1 && d.b == 2 || d.c == 3')
+    );
+    expect(canonicalClauseSet('FILTER (d.a == 1 && d.b == 2) || d.c == 3')).toBe('(d.a == 1 && d.b == 2 || d.c == 3)');
+  });
+
+  test('a nested disjunction stays a group — it is not the outer disjunction', () => {
+    expect(canonicalClauseSet('FILTER d.a == 1 && (d.b == 2 || d.c == 3)')).toBe('(d.b == 2 || d.c == 3) && d.a == 1');
+    expect(canonicalClauseSet('FILTER d.a == 1 && (d.b == 2 || d.c == 3)')).not.toBe(
+      canonicalClauseSet('FILTER d.a == 1 && d.b == 2 || d.c == 3')
+    );
+  });
+
+  test('a disjunction and a conjunction are different contracts', () => {
+    expect(canonicalClauseSet('FILTER d.a == 1 && (d.b == 2 || d.c == 3)')).not.toBe(
+      canonicalClauseSet('FILTER (d.a == 1 && d.b == 2) || d.c == 3')
+    );
+  });
+
+  test('an operator inside a quoted literal is text — it is not an operator', () => {
+    expect(canonicalClauseSet("FILTER d.note == 'a (b) || c'")).toBe("d.note == 'a (b) || c'");
+    expect(canonicalClauseSet("FILTER d.note == 'a (' || d.x == 1")).toBe("(d.note == 'a (' || d.x == 1)");
+  });
+
+  test('a conjunction split across two FILTER clauses states the same predicate', () => {
+    expect(canonicalClauseSet(['FILTER d.a == 1', 'FILTER d.b == 2'])).toBe(
+      canonicalClauseSet('FILTER d.a == 1 && d.b == 2')
+    );
+    expect(canonicalClauseSet(['FILTER d.a == 1', 'FILTER d.b == 2'])).toBe('d.a == 1 && d.b == 2');
+  });
+
+  test('a disjunction split across two FILTER clauses conjoins — a different predicate', () => {
+    expect(canonicalClauseSet('FILTER d.a == 1 || d.b == 2')).not.toBe(
+      canonicalClauseSet(['FILTER d.a == 1', 'FILTER d.b == 2'])
+    );
+  });
+  test('the AND and OR keywords state the same predicate as their symbols', () => {
+    expect(canonicalClauseSet('FILTER d.a == 1 AND d.b == 2')).toBe(canonicalClauseSet('FILTER d.a == 1 && d.b == 2'));
+    expect(canonicalClauseSet('FILTER d.a == 1 OR d.b == 2')).toBe(canonicalClauseSet('FILTER d.a == 1 || d.b == 2'));
+  });
+
+  test('a group spelled with the OR keyword stays a group', () => {
+    expect(canonicalClauseSet('FILTER (d.a == 1 OR d.b == 2) && d.c == 3')).not.toBe(
+      canonicalClauseSet('FILTER d.a == 1 OR d.b == 2 && d.c == 3')
+    );
+  });
+
+  test('nested parentheses state the same predicate as one layer', () => {
+    expect(canonicalClauseSet('FILTER d.x == 0 || ((d.a == 1 || d.b == 2))')).toBe(
+      canonicalClauseSet('FILTER d.x == 0 || (d.a == 1 || d.b == 2)')
+    );
+    expect(canonicalClauseSet('FILTER d.x == 0 || ((d.a == 1 || d.b == 2))')).toBe(
+      '(d.a == 1 || d.b == 2 || d.x == 0)'
+    );
+  });
+
+  test("a subquery's FILTER is a clause of that subquery, not of the statement", () => {
+    expect(wholeFilter("LET live = (FOR x IN other FILTER x.ok RETURN x) FILTER d.status == 'running'")).toBe(
+      "d.status == 'running'"
+    );
+  });
+
+  test('a statement that moves a guard into a subquery states another contract', () => {
+    expect(wholeFilter('FILTER (f.a == 1) FILTER LENGTH(FOR m IN y FILTER m.b == 2) == 0')).not.toBe(
+      wholeFilter('FILTER LENGTH(FOR m IN y FILTER f.a == 1 && m.b == 2) == 0')
+    );
+  });
+  test('an operator keyword is a word — a word that contains it is an atom', () => {
+    expect(canonicalClauseSet('FILTER d.a ORDER BY d.b')).toBe('d.a ORDER BY d.b');
+    expect(canonicalClauseSet('FILTER d.ORDER == 1')).toBe('d.ORDER == 1');
+    expect(canonicalClauseSet('FILTER d.a NOT IN (1, 2)')).toBe('d.a NOT IN (1, 2)');
+  });
+
+  test('a clause keyword inside a subquery does not end the outer clause', () => {
+    expect(wholeFilter('FILTER LENGTH(FOR m IN y RETURN m) == 0 FILTER d.a == 1')).toBe(
+      'LENGTH(FOR m IN y RETURN m) == 0 && d.a == 1'
+    );
+  });
+  test('an operator inside a backtick-quoted identifier or an escaped literal is text', () => {
+    expect(wholeFilter('FILTER d.`a OR b` == 1')).not.toBe(wholeFilter('FILTER d.`a || b` == 1'));
+    expect(wholeFilter('FILTER d.`a OR b` == 1')).toBe('d.`a OR b` == 1');
+    expect(wholeFilter("FILTER d.note == 'it\\'s OR there'")).not.toBe(
+      wholeFilter("FILTER d.note == 'it\\'s || there'")
+    );
+    expect(wholeFilter("FILTER d.note == 'it\\'s OR there'")).toBe("d.note == 'it\\'s OR there'");
+  });
+
+  test('a parenthesis inside a backtick-quoted identifier is a name, not a group', () => {
+    expect(wholeFilter('FILTER d.`a (b` == 1 FILTER d.x == 2')).toBe(wholeFilter('FILTER d.`a (b` == 1 && d.x == 2'));
+    expect(wholeFilter('FILTER d.`a (b` == 1 && d.x == 2')).toBe('d.`a (b` == 1 && d.x == 2');
+  });
+  test('an escaped quote and a backtick name hold their delimiters in every scan', () => {
+    expect(wholeFilter("FILTER (d.note == 'it\\'s' || d.x == 1)")).toBe("(d.note == 'it\\'s' || d.x == 1)");
+    expect(wholeFilter('FILTER d.`a  b` == 1')).toBe('d.`a  b` == 1');
+    expect(wholeFilter('FILTER (d.`a (b` == 1)')).toBe('d.`a (b` == 1');
+  });
+  test('an escaped quote keeps the literal closed to every scan', () => {
+    expect(wholeFilter("FILTER d.note == 'it\\'s FILTER x' && d.x == 1")).toBe(
+      "d.note == 'it\\'s FILTER x' && d.x == 1"
+    );
+    expect(wholeFilter("FILTER d.note == 'it\\'s  two'")).toBe("d.note == 'it\\'s  two'");
+    expect(wholeFilter("FILTER (d.x == 1 || d.note == 'it\\'s')")).toBe("(d.note == 'it\\'s' || d.x == 1)");
+    expect(leasePredicate("FILTER d.note == 'it\\'s d.liveness' && d.x == 1", 'd.liveness')).toBe(null);
+  });
+  test('a ternary is one term — its condition and branches are not reordered', () => {
+    expect(canonicalClauseSet('FILTER (d.a == 1 || d.b == 2 ? d.c == 3 : d.d == 4)')).not.toBe(
+      canonicalClauseSet('FILTER (d.b == 2 ? d.c == 3 : d.d == 4 || d.a == 1)')
+    );
+    expect(canonicalClauseSet('FILTER d.a == 1 || d.b == 2 ? d.c == 3 : d.d == 4')).toBe(
+      canonicalClauseSet('FILTER (d.a == 1 || d.b == 2 ? d.c == 3 : d.d == 4)')
+    );
+    expect(canonicalClauseSet('FILTER d.x == 1 && (d.a ? d.b : d.c)')).not.toBe(
+      canonicalClauseSet('FILTER d.a ? d.b : d.c && d.x == 1')
+    );
+  });
+
+  test('a FILTER after a ternary clause starts a clause of its own', () => {
+    expect(wholeFilter('FOR d IN c FILTER d.a == 1 ? true : false FILTER d.x == 1 RETURN d')).toBe(
+      '(d.a == 1 ? true : false) && d.x == 1'
+    );
+  });
+  test('a ? inside a regex literal is not a ternary', () => {
+    expect(wholeFilter('FILTER d.name =~ /a?b/ && d.x == 1')).toBe(wholeFilter('FILTER d.x == 1 && d.name =~ /a?b/'));
+    expect(wholeFilter('FILTER d.name =~ /a?b/ || d.x == 1')).toBe(wholeFilter('FILTER d.x == 1 || d.name =~ /a?b/'));
+  });
+  test('a regex literal is text — its operators and parentheses are not the clause', () => {
+    expect(wholeFilter('FILTER d.name =~ /a OR b/')).toBe('d.name =~ /a OR b/');
+    expect(wholeFilter('FILTER d.name =~ /a OR b/')).not.toBe(wholeFilter('FILTER d.name =~ /a || b/'));
+    expect(wholeFilter('FILTER d.name =~ /a\\(b/ FILTER d.x == 1')).toBe('d.name =~ /a\\(b/ && d.x == 1');
+    expect(wholeFilter('FILTER d.name =~ /https?:\\/\\// && d.x == 1')).toBe(
+      wholeFilter('FILTER d.x == 1 && d.name =~ /https?:\\/\\//')
+    );
+  });
+
+  test('a field written as a backtick-quoted identifier names the field', () => {
+    expect(leasePredicate('FILTER r.`d.liveness` == null', 'd.liveness')).not.toBe(null);
+    expect(leasePredicate("FILTER d.note == 'd.liveness'", 'd.liveness')).toBe(null);
+    expect(leasePredicate('FILTER d.name =~ /d.liveness/', 'd.liveness')).toBe(null);
+    expect(leasePredicate("FILTER r.`a'b` == 1 && d.liveness == null", 'd.liveness')).not.toBe(null);
+    expect(leasePredicate('FILTER r.`foo-d.liveness` == null', 'd.liveness')).toBe(null);
+    expect(leasePredicate('FILTER r.`x\\`y` == 1 && d.liveness == null', 'd.liveness')).not.toBe(null);
+  });
+});

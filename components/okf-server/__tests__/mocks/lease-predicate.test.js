@@ -230,6 +230,10 @@ describe('the canonical form of a lease-bearing clause set', () => {
   });
 
   test('a bind parameter or object key named like a keyword is a name, not a keyword', () => {
+    // A key named like the AND/OR operator stays a key (the operator regex
+    // needs whitespace around the word, so the key is written with it).
+    expect(canonicalClauseSet('FILTER d.m == { and : 1 }')).toBe('d.m == { and : 1 }');
+    expect(canonicalClauseSet('FILTER d.m == { or : 1 }')).toBe('d.m == { or : 1 }');
     expect(wholeFilter('FILTER d.x IN @options')).toBe('d.x IN @options');
     expect(wholeFilter('FILTER @filter == 1')).toBe('@filter == 1');
     expect(wholeFilter('FILTER d.meta == { options: 1 } && d.status == "running"')).toBe(

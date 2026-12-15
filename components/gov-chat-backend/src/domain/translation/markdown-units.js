@@ -41,6 +41,22 @@ function intoBatches(items, batchCount) {
 }
 
 /**
+ * Flattens the batches back into the nodes' order.
+ *
+ * The invariant this keeps is the one batching promises: a contiguous
+ * partition, flattened in batch order, is the original order. The caller
+ * matches the flattened result to the text nodes index by index, so a batch
+ * consumed out of order (or a batch that answers a different count) would
+ * silently shift every later translation onto the wrong node.
+ *
+ * @param {Array<Array>} batches - The batches, in their original order.
+ * @returns {Array} The items, in the order they were batched.
+ */
+function flattenBatches(batches) {
+  return batches.flat();
+}
+
+/**
  * Plans the unit work of a markdown translation.
  *
  * Each text node value is split into a leading edge, a translatable core and
@@ -81,4 +97,4 @@ function applyTranslations(edges, translations) {
   return edges.map((edge, index) => edge.lead + (translations[index] || '') + edge.trail);
 }
 
-module.exports = { intoBatches, planTranslationUnits, applyTranslations };
+module.exports = { intoBatches, flattenBatches, planTranslationUnits, applyTranslations };

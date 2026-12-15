@@ -28,8 +28,9 @@ Two operator consequences, spelled out where the operator reads them (the
     explicit pin; the discovery fails loudly and names it.
   - a deliberate pin must be set in BOTH containers' maps (okf.ragas.env
     AND okf.server.env): the two read different maps, so a pin in one
-    leaves the sidecar judging the discovered model while this server's
-    own advisor calls name the pin. */ -}}
+    leaves them disagreeing — each container's own calls follow its own map
+    (this sidecar judges what okf.ragas.env says; the OKF server's advisor
+    calls follow okf.server.env). */ -}}
 {{- $ragasEnv := list
     (dict "name" "RAGAS_JUDGE_BASE_URL" "value" (printf "%s/v1" $llmEndpoint))
     (dict "name" "RAGAS_JUDGE_CONTEXT_TOKENS" "value" "65536")

@@ -186,13 +186,14 @@ max_cosine, proposal}` — where `max_cosine` is always MEASURED (the run's reco
   listable `/models` endpoint, and a base that does not needs an explicit pin. The OKF server's own
   judge rows follow the same contract. A deliberate pin belongs in the env map of BOTH containers
   (`okf.ragas.env` and `okf.server.env`): the two read different maps, and a pin in one leaves
-  them disagreeing about the judge model. Chart 0.2.197.
+  them disagreeing about the judge model. Chart 0.2.198.
 - **The Testing Lab names the judge model that actually scored** (#2710).
   With the judge model discovered on the judge base, the OKF server's fidelity block kept
-  recording the deployment's model spelling — a model that never judged whenever the judge base
-  was not the deployment endpoint. The suite, run and re-score records now carry the judge's own
-  answer, so the panel's judge line, the history rows and the exported figures name the model
-  that produced the scores.
+  recording the model's name as the SERVER's own env stated it (its `RAGAS_JUDGE_MODEL` pin,
+  else the deployment's VLLM id) — the model that judged only when the judge base is the
+  deployment endpoint and both agree. The suite, run and re-score records now carry the judge's
+  own answer from the sidecar, so the panel's judge line, the history rows and the exported
+  figures name the model that produced the scores.
 - **The ragas sidecar discovers the served judge model instead of failing "not configured"** (#1217).
   The compose default inherited `VLLM_LLM_MODEL_ID` into `RAGAS_JUDGE_MODEL` — a judge base
   serving a different model than the deployment pins received the deployment's model NAME,

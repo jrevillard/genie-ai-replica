@@ -71,19 +71,22 @@ judge base, and pinning the deployment's declared model id here named a
 model that never judged whenever the judge base was not the deployment
 endpoint.
 
-This server's own advisor calls resolve their model from that base the
-same way (services/vllm-model-cache.js: pin -> discovery -> a loud error)
-— but only where the base can be LISTED and reached WITHOUT a credential:
-this container carries no judge credential (RAGAS_JUDGE_API_KEY is empty
-here, exactly as in Compose) and its credential rule sends the deployment
-bearer only to the deployment endpoint. A PROTECTED judge base needs an
-explicit RAGAS_JUDGE_API_KEY in okf.server.env.
+This server's own advisor calls resolve their model from that base: its
+OWN pin when one is set (services/frontmatter-service.js), else the served
+model DISCOVERED on the base (services/vllm-model-cache.js — the foreign
+path deliberately ignores the deployment pin: there the served model is the
+only authority), loudly when the base cannot be listed. The discovery
+needs the base LISTED and reachable WITHOUT a credential: this container
+carries no judge credential (RAGAS_JUDGE_API_KEY is empty here, exactly as
+in Compose) and its credential rule sends the deployment bearer only to the
+deployment endpoint. A PROTECTED judge base needs an explicit
+RAGAS_JUDGE_API_KEY in okf.server.env.
 
 A deliberate model pin goes through the env map of BOTH containers
 (okf.server.env AND okf.ragas.env): the two read different maps, so a pin
-in one leaves this server's advisor calls naming the pin while the
-sidecar keeps judging the model it discovers. The `okf:` section of
-values.yaml says so where the operator reads it. */ -}}
+in one leaves them disagreeing — each container's own calls follow its own
+map. The `okf:` section of values.yaml says so where the operator reads
+it. */ -}}
 {{- $tuningEnv := list
     (dict "name" "RAGAS_JUDGE_BASE_URL" "value" (printf "%s/v1" $llmEndpoint))
     (dict "name" "OKF_DELETE_GRACE_HOURS" "value" "168")

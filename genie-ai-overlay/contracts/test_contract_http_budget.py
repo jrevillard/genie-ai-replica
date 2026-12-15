@@ -231,7 +231,8 @@ def _exotic_alias_bindings(tree: ast.Module, aliases: set[str]) -> list[str]:
         elif isinstance(node, ast.NamedExpr) and (_callee_names(node.value) & aliases):
             markers.append(f"{ast.unparse(node.target)} := ... binds the constructor")
         elif isinstance(node, (ast.For, ast.AsyncFor)) and (_referenced_names(node.iter) & aliases):
-            markers.append(f"for ... in {ast.unparse(node.iter)}: binds the constructor")
+            prefix = "async " if isinstance(node, ast.AsyncFor) else ""
+            markers.append(f"{prefix}for ... in {ast.unparse(node.iter)}: binds the constructor")
         elif isinstance(node, ast.Assign) and any(isinstance(t, ast.Subscript) for t in node.targets):
             if _referenced_names(node.value) & aliases:
                 markers.append(f"{ast.unparse(node.targets[0])} = ... binds the constructor")
@@ -816,7 +817,7 @@ def test_the_retry_ladder_scan_reads_the_spread_forms_too():
             "a constructor bound by an async for target",
             "async for cls in (ChatOpenAI,):\n    pass",
             [],
-            ["for ... in (ChatOpenAI,): binds the constructor"],
+            ["async for ... in (ChatOpenAI,): binds the constructor"],
         ),
         (
             "a chained retry wrapper on a construction",

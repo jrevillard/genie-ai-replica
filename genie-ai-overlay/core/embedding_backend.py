@@ -34,10 +34,20 @@ never pays for the import (and an image that never activates it does not
 need the package on the request path).
 """
 
+import json
 import logging
 import os
+import ssl
+import time
+import urllib.request
 
-from core.model_http_policy import EMBEDDING_TIMEOUT_SECONDS, http_timeout
+from core.model_http_policy import (
+    EMBEDDING_TIMEOUT_SECONDS,
+    PROBE_TIMEOUT_SECONDS,
+    endpoint_auth_headers,
+    endpoint_verify,
+    http_timeout,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +63,104 @@ _EMBEDDING_BACKENDS = ("tei", "vllm")
 # a misconfigured deployment warns at request rate instead of once.
 _WARNED_UNKNOWN_BACKEND = False
 _WARNED_MISSING_ENDPOINT = False
+
+# The /info probe's TTL (issue #2844): the discovery answer is TTL-cached so
+# the chunk-size clamp can call it per request without paying a round trip —
+# one probe per TTL window per endpoint, the same pattern the LLM window's
+# discovery uses in core/model_cache.py. The MODEL_DETECT_TTL env overrides
+# the default, so an operator tuning the model-window discovery tunes BOTH
+# discoveries (the chart sets MODEL_DETECT_TTL on the dataprep tier).
+_MAX_INPUT_TTL_DEFAULT = 60
+_MAX_INPUT_CACHE: dict[str, tuple[float, int]] = {}
+
+
+def _probe_ttl() -> int:
+    """The effective probe TTL: MODEL_DETECT_TTL env > the 60 s default."""
+    try:
+        return int(os.getenv("MODEL_DETECT_TTL", str(_MAX_INPUT_TTL_DEFAULT)))
+    except ValueError:
+        return _MAX_INPUT_TTL_DEFAULT
+
+
+def _http_get_json(url: str):
+    """GET ``url`` and parse the JSON body; any failure raises.
+
+    Stdlib-only on purpose: this module sits on every consumer's import path
+    (retriever, dataprep) and must stay import-light — the probe runs at most
+    once per TTL window, so the heavier HTTP stacks the services already carry
+    are not needed here. The probe honors the same endpoint posture the
+    sibling /v1/models probe does (core/model_cache): auth headers, the
+    MODEL_PROBE_TIMEOUT_SECONDS budget, and an explicit TLS-verify decision so
+    the genie_ssl_patch startup state cannot make the probe fail while the
+    LLM path's probes succeed.
+    """
+    req = urllib.request.Request(url, method="GET", headers=endpoint_auth_headers())
+    ctx: ssl.SSLContext | None = None
+    if endpoint_verify() is False:
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+    with urllib.request.urlopen(req, timeout=PROBE_TIMEOUT_SECONDS, context=ctx) as resp:  # noqa: S310 — operator-configured endpoint
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def get_max_input_length(endpoint: str | None) -> int | None:
+    """The embedding endpoint's served ``max_input_length`` (issue #2844).
+
+    TEI answers ``GET /info`` with ``max_input_length`` — the per-input token
+    cap the /embed route enforces (the TEI image default is 512). This is the
+    embed-side analogue of the LLM path's served-window discovery: chunk sizes
+    are clamped against it instead of assuming a cap that was never checked.
+
+    The probe is TTL-cached per endpoint; any failure (connection refused,
+    non-JSON body, missing field, a value that is not a positive int) answers
+    ``None`` — the caller decides the fail posture (dataprep refuses the kick
+    rather than guessing, because a wrong guess here retracts concepts; a
+    plain clamp caller would fail closed). A failed answer is deliberately
+    NOT cached: a transient endpoint blip must not poison the TTL window —
+    the next kick re-probes. An endpoint that already carries a scheme-less
+    host gets passed through as-is — the callers pass the same endpoint
+    string their embed client uses.
+    """
+    if not endpoint:
+        return None
+    key = endpoint.rstrip("/")
+    now = time.monotonic()
+    cached = _MAX_INPUT_CACHE.get(key)
+    if cached is not None and now - cached[0] < _probe_ttl():
+        return cached[1]
+    value: int | None = None
+    try:
+        from core.model_cache import coerce_int
+
+        info = _http_get_json(f"{key}/info")
+        raw = info.get("max_input_length") if isinstance(info, dict) else None
+        coerced = coerce_int(raw)  # bools rejected, digit-string proxies accepted
+        if coerced is not None and coerced > 0:
+            value = coerced
+    except Exception as e:  # noqa: BLE001 — the probe answers None on ANY failure
+        logger.warning(f"[ embed-window ] the /info probe at {key}/info failed: {type(e).__name__}: {str(e)[:120]}")
+    if value is not None:
+        _MAX_INPUT_CACHE[key] = (now, value)
+    return value
+
+
+def active_embed_endpoint() -> tuple[str, str]:
+    """(backend, endpoint) the embeddings actually use — probe target and refusal subject.
+
+    The single authority for WHERE embeddings go (the active-check, the
+    builder and the #2844 gate all consume it): on ``EMBEDDING_BACKEND=vllm``
+    (the ROCm Strix Halo profile) the TEI container is absent, and probing or
+    refusing against TEI would address an endpoint nobody embeds through.
+    Both envs are read per call (the values are fixed at container start, and
+    per-call reads keep the resolution monkeypatchable — the same decision
+    ``resolve_embedding_backend`` made).
+    """
+    if resolve_embedding_backend() == "vllm":
+        endpoint = (os.getenv("EMBEDDING_VLLM_ENDPOINT") or "").strip().rstrip("/")
+        if endpoint:
+            return "vllm", endpoint
+    return "tei", (os.getenv("TEI_EMBEDDING_ENDPOINT") or "")
 
 
 def resolve_embedding_backend(requested: str | None = None) -> str:

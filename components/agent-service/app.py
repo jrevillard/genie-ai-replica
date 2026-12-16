@@ -264,13 +264,13 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
     # the sidecar with ${PII_SERVICE_ENABLED:-${OKF_ENABLED:-${AGENT_WEB_SEARCH_ENABLED:-0}}} (an
     # EXPLICIT 0 parks it even beside an OKF pillar), the ansible path
     # derives the flag as the union of its two consumers (the OKF pillar
-    # and the agent's web search), and the chart names the service to the
-    # agent only with the web-search sub-tier (#2772 carries the OKF-pillar
-    # half there). The sidecar's flag wins when it is SET — that is the
-    # operator's word about whether the service is THERE, against every
-    # other signal. The flag arrives on the Compose and Ansible surfaces;
-    # the chart renders no such row, so the fallback (the two consumer
-    # flags) is the chart's own reading until #2772 lands.
+    # and the agent's web search), and the chart renders the sidecar and
+    # hands the agent its URL on the same union (one shared helper). The
+    # sidecar's flag wins when it is SET — that is the operator's word
+    # about whether the service is THERE, against every other signal. The
+    # flag arrives on the Compose and Ansible surfaces; the chart renders
+    # no such row, so the fallback (the two consumer flags) is the chart's
+    # own reading.
     pii_url = str(env.get("PII_SERVICE_URL", "")).strip()
     sidecar_enabled = str(env.get("PII_SERVICE_ENABLED", "")).strip()
     if sidecar_enabled:

@@ -649,7 +649,7 @@ spec:
         - protocol: TCP
           port: 3002
     {{- end }}
-    {{- if or $okfEnabled $webSearchEnabled }}
+    {{- if eq (include "genieai-umbrella.piiServiceEnabledFlag" .) "true" }}
     # The pii-service (PII_SERVICE_URL, #2772): deployed by the union of
     # its two consumers (the OKF pillar or the web search), so the egress
     # row follows the deployment, not the web-search flag. Peer half of

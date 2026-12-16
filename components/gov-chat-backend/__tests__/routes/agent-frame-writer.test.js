@@ -3331,7 +3331,13 @@ describe('POST /api/queries/stream — the pause projection (plan-3 Task 1)', ()
     const frames = parseSSEEvents(response.text);
     expect(frames.some((f) => f.type === 'translation')).toBe(false);
     const finalizeArg = queryService.finalizeStreamQuery.mock.calls[0][3];
+    // Self-contained: the case is the truncated one, and none of the three
+    // translation-status keys was claimed.
+    expect(finalizeArg.agent_run.outcome).toBe('interrupted');
+    expect(finalizeArg.answer_interrupted).toBe(true);
     expect(finalizeArg.translation_status).toBeUndefined();
+    expect(finalizeArg.answer_translation_status).toBeUndefined();
+    expect(finalizeArg.query_translation_status).toBeUndefined();
   });
 
   it('a RELAYED-then-paused stream persists NO translation_status — the pre-pause units are not the answer', async () => {
@@ -3374,6 +3380,49 @@ describe('POST /api/queries/stream — the pause projection (plan-3 Task 1)', ()
     expect(finalizeArg.translation_status).toBeUndefined();
     expect(finalizeArg.answer_translation_status).toBeUndefined();
     expect(finalizeArg.query_translation_status).toBeUndefined();
+  });
+
+  it('a RELAYED-then-truncated stream persists NO translation_status either — the pre-cut units are not the answer', async () => {
+    // Same dishonesty as the paused case one terminal kind over: relayed
+    // units before a cut carried partial text, so the delivered fact and
+    // the verdict's streaming-units annotation must both stay off.
+    process.env.STREAMING_TRANSLATION_ENABLED = '1';
+    setupAgentQuery();
+    translationService.init.mockResolvedValue(undefined);
+    translationService.translateMarkdown.mockImplementation((content) => Promise.resolve(`fr:${content}`));
+    const mockStream = new Readable({ read() {} });
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
+
+    const responsePromise = authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'Book a slot' }],
+      context: { language: 'FR' }
+    });
+    responsePromise.catch(() => {});
+    for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
+      await flush(10);
+    }
+    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
+    mockStream.push(`data: ${JSON.stringify(envelope('run_started', { question: 'q' }, { seq: 0 }))}\n\n`);
+    mockStream.push(
+      `data: ${JSON.stringify(envelope('text_message_content', { text: 'Partial answer' }, { seq: 1 }))}\n\n`
+    );
+    mockStream.push(`data: ${JSON.stringify(envelope('verdict', GROUNDED_VERDICT, { seq: 2 }))}\n\n`);
+    await flush();
+    mockStream.push(null); // cut: no terminal
+
+    const response = await responsePromise;
+
+    expect(response.status).toBe(200);
+    const finalizeArg = queryService.finalizeStreamQuery.mock.calls[0][3];
+    expect(finalizeArg.agent_run.outcome).toBe('interrupted');
+    expect(finalizeArg.translation_status).toBeUndefined();
+    const frames = parseSSEEvents(response.text);
+    const verdictFrame = frames.find((f) => f.type === 'agent_verdict');
+    // Never the streaming-units annotation: the units before the cut were
+    // not the answer's translation. (The frame may carry the service's own
+    // 'none'.)
+    expect(verdictFrame.translation_mode).not.toBe('streaming-units');
   });
 
   it('a relay unit that FAILS then the run pauses persists NO translation_status — the failure latch does not travel', async () => {

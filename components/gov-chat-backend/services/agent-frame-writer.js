@@ -652,8 +652,10 @@ async function proxyAgentRun({
         // A relay that delivered units and THEN failed keeps 'none': the
         // annotation keys on the post-flush failure latch, so a mixed run
         // understates rather than overstates what was verified — never the
-        // other way round.
-        if (streamRelay && !alreadyFailedTranslation && /\S/.test(fullResponseText)) {
+        // other way round. A truncated run keeps 'none' too: the units that
+        // went out before the cut carried partial text, not the answer's
+        // translation (the paused turn's same rule).
+        if (streamRelay && !alreadyFailedTranslation && !truncated && /\S/.test(fullResponseText)) {
           verdictProjection.translation_mode = 'streaming-units';
         }
         writeSSEFrame(res, { type: 'agent_verdict', version: 1, ...verdictProjection });
@@ -739,7 +741,9 @@ async function proxyAgentRun({
         // the GPU leg's construction; the request-resolved translator would
         // still run here).
         skipPostStreamTranslation: Boolean(streamRelay) || Boolean(capturedPause) || truncated,
-        streamingUnitsDelivered: Boolean(streamRelay) && !capturedPause,
+        // A truncated run delivered NO answer translation: the relayed units
+        // before the cut were partial text (the 'ok' status's same rule).
+        streamingUnitsDelivered: Boolean(streamRelay) && !capturedPause && !truncated,
         // The failure latch is the answer-translation outcome's twin (the
         // route's 'failed' branch reads it first): gated on the pause
         // exactly like the delivered fact beside it. A relay unit that

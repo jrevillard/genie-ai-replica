@@ -245,6 +245,28 @@ def _fresh_warn_once_keys():
     dp_module._WINDOW_WARNED.clear()
 
 
+class _GraphNode:
+    """Duck-typed langchain Node stand-in: properties dict is what the
+    bound reads."""
+
+    def __init__(self, **props):
+        self.properties = props
+
+
+class _GraphEdge:
+    """Duck-typed Relationship: endpoints plus its own properties dict."""
+
+    def __init__(self, source, target, **props):
+        self.source, self.target, self.properties = source, target, props
+
+
+class _GraphDoc:
+    """Duck-typed GraphDocument: nodes and edges lists."""
+
+    def __init__(self, nodes, edges):
+        self.nodes, self.edges = nodes, edges
+
+
 class TestEmbedInputBounds:
     """The non-chunk embed inputs are bounded against the discovered window
     (#2848) at their assembly/insertion points: the contextual prefix yields
@@ -289,22 +311,14 @@ class TestEmbedInputBounds:
         assert dp_module._cap_embed_prefix("x" * 10, "c" * 5000, 480) == ""
 
     def test_graph_descriptions_bounded_at_insertion(self):
-        class _N:
-            def __init__(self, **props):
-                self.properties = props
-
-        class _E:
-            def __init__(self, source, target, **props):
-                self.source, self.target, self.properties = source, target, props
-
-        class _D:
-            def __init__(self, nodes, edges):
-                self.nodes, self.edges = nodes, edges
-
         long = "d" * 600
-        n1, n2, n3 = _N(description=long, id="short"), _N(description=long), _N(description="fine")
-        edge = _E(n1, n2, description=long)
-        trimmed = dp_module._bound_graph_descriptions([_D([n1, n2, n3], [edge])], self.CEILING)
+        n1, n2, n3 = (
+            _GraphNode(description=long, id="short"),
+            _GraphNode(description=long),
+            _GraphNode(description="fine"),
+        )
+        edge = _GraphEdge(n1, n2, description=long)
+        trimmed = dp_module._bound_graph_descriptions([_GraphDoc([n1, n2, n3], [edge])], self.CEILING)
         # n1, n2 and the edge property trim; the edge's source/target ARE
         # n1/n2 (already counted — no double count) and n3 stays intact.
         assert trimmed == 3
@@ -314,12 +328,8 @@ class TestEmbedInputBounds:
         assert edge.properties["description"] == "d" * self.CEILING
 
     def test_descriptions_untouched_when_window_unknown(self):
-        class _N:
-            def __init__(self, **props):
-                self.properties = props
-
-        node = _N(description="d" * 600)
-        assert dp_module._bound_graph_descriptions([[node]], None) == 0
+        node = _GraphNode(description="d" * 600)
+        assert dp_module._bound_graph_descriptions([_GraphDoc([node], [])], None) == 0
         assert node.properties["description"] == "d" * 600
         assert dp_module._bound_graph_descriptions([], 480) == 0
 

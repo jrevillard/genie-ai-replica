@@ -555,12 +555,17 @@ _GRAPH_CALL_ATTEMPT_SECONDS = 600.0  # comps' hardcoded ChatOpenAI timeout
 _GRAPH_CALL_CEILING_SECONDS = _GRAPH_CALL_ATTEMPTS * _GRAPH_CALL_ATTEMPT_SECONDS
 
 
+# The DATAPREP_GRAPH_BATCH_SIZE fallback (unset/empty/non-numeric) — one
+# literal so the two returns and the two warning strings cannot disagree.
+_GRAPH_BATCH_DEFAULT = 10
+
+
 def _graph_batch_size() -> int:
     """DATAPREP_GRAPH_BATCH_SIZE through ONE tolerant, clamped read (#2813).
 
     The knob is a divisor and a range step on the phase path (``total_batches
     = (n + BATCH_SIZE - 1) // BATCH_SIZE``), so a hand-set value must never
-    reach it raw: unset/empty/non-numeric falls back to the default (10) and
+    reach it raw: unset/empty/non-numeric falls back to the default and
     a value below 1 clamps to 1 (0 schedules no batches, a negative one
     schedules none either). The derived-budget arithmetic and the phase's own
     batch split BOTH read this helper — the startup warning can no longer
@@ -570,15 +575,16 @@ def _graph_batch_size() -> int:
     """
     raw = os.getenv("DATAPREP_GRAPH_BATCH_SIZE")
     if raw is None or not raw.strip():
-        return 10
+        return _GRAPH_BATCH_DEFAULT
     try:
         value = int(raw)
     except ValueError:
         _warn_once(
             f"graph-batch-size|{raw}",
-            f"DATAPREP_GRAPH_BATCH_SIZE={raw!r} is not a number — running the default (10). Accepted range: >= 1.",
+            f"DATAPREP_GRAPH_BATCH_SIZE={raw!r} is not a number — running the default "
+            f"({_GRAPH_BATCH_DEFAULT}). Accepted range: >= 1.",
         )
-        return 10
+        return _GRAPH_BATCH_DEFAULT
     if value < 1:
         _warn_once(
             f"graph-batch-size|{raw}",
@@ -1344,6 +1350,23 @@ def embed_window_ceiling(window: int | None) -> int | None:
     chunking garbage. This is the ONE copy of the ceiling math: the gate
     delegates its unusable-window decision here and the ingest entry clamps its
     per-extension chunk size against the returned ceiling.
+
+    THE EMBED-INPUT INVENTORY this ceiling serves (the family invariant
+    "every embed input is bounded by the discovered window" holds through
+    exactly these bound points; a NEW embed consumer must take one of
+    them or extend this list, or it silently bypasses the invariant on a
+    small window):
+
+    1. the CHUNK — clamped at kick (``min(configured, ensure_embed_window_usable())``);
+    2. the CONTEXTUAL PREFIX riding a chunk — budgeted at assembly
+       (_assemble_contextual_texts → _cap_embed_prefix, per_chunk AND doc_level);
+    3. the LABEL VOCABULARY — sliced in _label_with_embedding;
+    4. the GRAPH NODE/EDGE DESCRIPTIONS — truncated at the one insertion
+       funnel (_bound_graph_descriptions in _insert_graph_documents).
+
+    All four resolve the window through _current_embed_ceiling and pass
+    through unchanged when it answers None (the kick gate refuses unknown
+    windows at ingest; a mid-pass loss is not a license to guess).
     """
     if window is None:
         return None
@@ -1410,6 +1433,50 @@ def _cap_embed_prefix(ctx: str, chunk: str, ceiling: int | None) -> str:
     return ctx[:keep] if keep > 0 else ""
 
 
+def _current_embed_ceiling() -> int | None:
+    """The window-derived CHAR ceiling every embed-input bound enforces, or None.
+
+    ONE composition of the two-call lookup every bound reads — the kick
+    gate, the two contextualization assemblies, the label vocabulary and
+    the graph funnel all resolve the window the same way, through the same
+    TTL cache. ``None`` = the window cannot be established: the bounds pass
+    through (the kick gate refuses that posture at ingest) instead of
+    guessing a cap.
+    """
+    return embed_window_ceiling(resolve_embed_window())
+
+
+def _assemble_contextual_texts(
+    contexts: dict[int, str], chunks: list[str], ceiling: int | None
+) -> tuple[list[str], int, int, int]:
+    """``<context>\\n\\n<chunk>`` with the prefix budgeted against the embed ceiling (#2848).
+
+    ONE copy of the assembly the per_chunk and doc_level strategies share:
+    the prefix yields to the room the chunk left (_cap_embed_prefix), a
+    fully-elided prefix assembles as the bare chunk (the separator rides
+    the prefix budget), and the same facts come back for the single INFO
+    row each strategy writes. Returns (texts, with_context, chars_dropped,
+    prefixes_trimmed) — with_context counts the chunks that carry a
+    non-empty context, the caller's all-or-nothing guard.
+    """
+    texts = []
+    with_context = 0
+    dropped = 0
+    trimmed = 0
+    for i, chunk in enumerate(chunks):
+        ctx = (contexts.get(i, "") or "").strip()
+        if not ctx:
+            texts.append(chunk)
+            continue
+        with_context += 1
+        capped = _cap_embed_prefix(ctx, chunk, ceiling)
+        if capped != ctx:
+            trimmed += 1
+        dropped += len(ctx) - len(capped)
+        texts.append(f"{capped}\n\n{chunk}" if capped else chunk)
+    return texts, with_context, dropped, trimmed
+
+
 def _bound_graph_descriptions(graph_docs, ceiling: int | None) -> int:
     """Truncate every over-ceiling string property on the graph documents (#2848).
 
@@ -1448,12 +1515,9 @@ def _bound_graph_descriptions(graph_docs, ceiling: int | None) -> int:
         for edge in getattr(doc, "edges", []) or []:
             _trim_node(getattr(edge, "source", None))
             _trim_node(getattr(edge, "target", None))
-            properties = getattr(edge, "properties", None)
-            if isinstance(properties, dict):
-                for key, value in properties.items():
-                    if isinstance(value, str) and len(value) > ceiling:
-                        edge.properties[key] = value[:ceiling]
-                        trimmed += 1
+            # The edge's OWN properties trim through the same rule; the
+            # seen-guard is inert for it (edges are visited once each).
+            _trim_node(edge)
     return trimmed
 
 
@@ -3540,24 +3604,10 @@ class GenieArangoDataprep(OpeaArangoDataprep):
         # against the room the clamped chunk left (the chunk yields nothing;
         # see _cap_embed_prefix). Resolved ONCE per document (the probe is
         # TTL-cached).
-        prefix_ceiling = embed_window_ceiling(resolve_embed_window())
-        result = []
-        with_context = 0
-        prefix_dropped = 0
-        prefixes_trimmed = 0
-        for i, chunk in indexed:
-            ctx = (contexts.get(i, "") or "").strip()
-            if ctx:
-                with_context += 1
-                capped = _cap_embed_prefix(ctx, chunk, prefix_ceiling)
-                if capped != ctx:
-                    prefixes_trimmed += 1
-                prefix_dropped += len(ctx) - len(capped)
-                # A fully-elided prefix assembles as the bare chunk — the
-                # separator rides the prefix budget, never past it.
-                result.append(f"{capped}\n\n{chunk}" if capped else chunk)
-            else:
-                result.append(chunk)
+        prefix_ceiling = _current_embed_ceiling()
+        result, with_context, prefix_dropped, prefixes_trimmed = _assemble_contextual_texts(
+            contexts, chunks, prefix_ceiling
+        )
         if prefix_dropped:
             await self._write_ingestion_log(
                 file_id,
@@ -3782,22 +3832,20 @@ class GenieArangoDataprep(OpeaArangoDataprep):
             )
             return list(chunks), False
         logger.info(f"Contextual Retrieval (doc_level): context generated, prepending to {total} chunks.")
-        # #2848: same prefix budget as the per_chunk assembly — the prefix
-        # yields to the clamped chunk, never the reverse.
-        prefix_ceiling = embed_window_ceiling(resolve_embed_window())
-        texts = []
-        prefix_dropped = 0
-        for chunk in chunks:
-            capped = _cap_embed_prefix(summary, chunk, prefix_ceiling)
-            prefix_dropped += len(summary) - len(capped)
-            texts.append(f"{capped}\n\n{chunk}" if capped else chunk)
+        # #2848: same shared assembly as the per_chunk path — the prefix
+        # yields to the clamped chunk, never the reverse. The one summary
+        # rides every chunk, keyed by index like the per_chunk contexts.
+        prefix_ceiling = _current_embed_ceiling()
+        texts, _with_context, prefix_dropped, prefixes_trimmed = _assemble_contextual_texts(
+            {i: summary for i in range(total)}, chunks, prefix_ceiling
+        )
         if prefix_dropped:
             await self._write_ingestion_log(
                 file_id,
                 "INFO",
                 "Contextualization",
-                f"doc_level context prefix trimmed by {prefix_dropped} chars total to fit the embed window "
-                f"ceiling ({prefix_ceiling} chars) — the chunk content is never cut.",
+                f"doc_level: {prefixes_trimmed} context prefix(es) trimmed by {prefix_dropped} chars total to "
+                f"fit the embed window ceiling ({prefix_ceiling} chars) — the chunk content is never cut.",
             )
         return texts, True
 
@@ -4491,13 +4539,10 @@ class GenieArangoDataprep(OpeaArangoDataprep):
         # bound at fetch (payload file_labels reach only the post-selection
         # ACL union, never this path), so one over-ceiling entry would 422
         # the whole file out of a path with no classifier. Bound the EMBED
-        # input only (head-kept): selection still maps the full label text.
-        label_ceiling = embed_window_ceiling(resolve_embed_window())
-        embed_labels = (
-            all_labels
-            if label_ceiling is None
-            else [l if len(l) <= label_ceiling else l[:label_ceiling] for l in all_labels]
-        )
+        # input only (head-kept; the slice is identity for short labels):
+        # selection still maps the full label text.
+        label_ceiling = _current_embed_ceiling()
+        embed_labels = all_labels if label_ceiling is None else [l[:label_ceiling] for l in all_labels]
         label_vecs = self.embeddings.embed_documents(embed_labels)
         results = []
         for text in chunks:
@@ -4939,7 +4984,7 @@ class GenieArangoDataprep(OpeaArangoDataprep):
         # verbatim and never pass through the chunk clamp — bound them
         # against the embed window at the ONE funnel both the batch path and
         # the per-doc retry insert through.
-        desc_ceiling = embed_window_ceiling(resolve_embed_window())
+        desc_ceiling = _current_embed_ceiling()
         trimmed = _bound_graph_descriptions(graph_docs, desc_ceiling)
         if trimmed:
             logger.info(

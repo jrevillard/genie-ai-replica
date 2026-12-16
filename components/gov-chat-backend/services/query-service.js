@@ -1492,7 +1492,7 @@ class QueryService {
    * @param {string} queryId - The `queries` doc key the caller addresses.
    * @param {string} userId - The authenticated caller (the doc's userId).
    * @param {string} pauseId - The pause the caller names in the path.
-   * @returns {Promise<Object>} `{sessionId, question, plan, messages, pause}` —
+   * @returns {Promise<Object>} `{sessionId, question, plan, messages, context, pause}` —
    *   `pause` is the persisted block (`agentPauseBlock`'s shape, `decided`
    *   still false for a live pause) INCLUDING the signed `continuation`:
    *   SERVER-SIDE ONLY — the route resumes the run from it, and must
@@ -1529,6 +1529,11 @@ class QueryService {
       // the bounded prior dialogue. null on a doc that predates the
       // persisted messages — the route falls back to the question alone.
       messages: Array.isArray(doc.messages) && doc.messages.length > 0 ? doc.messages : null,
+      // The original request's narrowing (basicQueryDoc.context), replayed
+      // into the resume body the same way: the resumed run's CallerContext
+      // derives `requested_labels` from it, so the scope the turn was
+      // narrowed by survives the pause. null keeps the route's {} fallback.
+      context: doc.context && typeof doc.context === 'object' ? doc.context : null,
       pause
     };
   }

@@ -267,6 +267,13 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
   // or the usage record). `fullResponseText`: the answer's text so far.
   let runCompleted = false;
   let fullResponseText = '';
+  // Whether the run reached a TERMINAL fact (run_finished, run_paused, the
+  // terminal usage record). The stream can end cleanly after delivering
+  // text with none of them (a dropped upstream, a trimmed proxy body) — the
+  // settle below reads this latch to persist the turn as interrupted
+  // instead of presenting the truncated text as a complete answer (the
+  // streaming lane's twin).
+  let terminalSeen = false;
   // The ANSWER is in hand: the run reached its terminal AND its text
   // arrived. A deadline that fires after that is the missing usage record
   // (the agent service emits it after `run_finished`), not a timeout of a
@@ -384,6 +391,7 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
           // is cleared when the usage record arrives, or when the stream
           // ends.
           runCompleted = true;
+          terminalSeen = true;
           break;
         case 'text_message_content': {
           const text = event.payload?.text;
@@ -409,6 +417,7 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
           // at the stream end, where the usage record has arrived. The
           // DEADLINE STAYS ARMED here, exactly as for run_finished.
           runCompleted = true;
+          terminalSeen = true;
           break;
         case 'run_error': {
           // The typed 502: the doc stays unanswered, the leg must not keep
@@ -441,6 +450,7 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
       // here — the answer is in hand, and a deadline that fires in the end
       // tick would abort a run that already delivered it.
       runCompleted = true;
+      terminalSeen = true;
       clearDeadline();
     } else {
       logger.warn('AgentJsonResult.seam_parse_error', {
@@ -539,6 +549,16 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
       message: 'Agent service unavailable or timed out'
     });
   }
+  // A stream that settled with text but no terminal fact is TRUNCATED (the
+  // abort gate above only covers an aborted leg): persisted as a complete
+  // answer it would present partial text as whole, and the translation
+  // below would spend on it. The streaming lane's honesty applies: latch
+  // the interrupted outcome, skip the answer translation.
+  const truncated = !terminalSeen;
+  if (truncated) {
+    logger.warn('AgentJsonResult.agent_stream_ended_without_terminal', { queryId });
+    persistRunOutcome('interrupted');
+  }
 
   // ── whole-answer translation: the AGENTIC LEG owns it —
   // GPU-only keyed on the routing decision (never the CPU model, never a
@@ -559,7 +579,7 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
   // streaming path uses: 'post-stream' — the whole answer was translated
   // after the run. Null when no translation was delivered.
   let translationMode = null;
-  if (!capturedPause && wantsTranslation(targetLanguage) && fullResponseText) {
+  if (!capturedPause && !truncated && wantsTranslation(targetLanguage) && fullResponseText) {
     // The bound translator: construction, deadline clock and fail-soft
     // delivery are the leg module's one home (the helper never raises).
     const translateFullAnswer = createWholeAnswerTranslator({
@@ -593,7 +613,10 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
       runId,
       usageRecord,
       runStart,
-      outcome: capturedPause ? 'paused' : 'answered',
+      // The latched terminal fact wins (the streaming terminal's same read):
+      // a truncated stream latched `interrupted` above, and `answered` here
+      // would overwrite it in the assembled block.
+      outcome: attribution.latchedOutcome() ?? (capturedPause ? 'paused' : 'answered'),
       // The scope the run applied (the request's own narrowing) — the doc
       // states it instead of the base's "not recorded" null.
       filterLabels: callerContext?.requested_labels,
@@ -603,6 +626,12 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     }),
     capturedVerdict
   );
+  if (truncated) {
+    // The partial-save vocabulary of the streaming lane: an interrupted
+    // turn's abstention decision is not final.
+    metadata.answer_interrupted = true;
+    metadata.abstained = null;
+  }
 
   // A paused turn renders the pause and NO answer — the additive keys beside
   // the legacy shape (the translationFailed sibling), through createQuery's

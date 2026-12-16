@@ -365,8 +365,19 @@ const mutations = {
   abandonAgentPause(st) {
     st.resumePause = null;
     const entry = st.conversations[st.openId];
-    const last = entry.messages.at(-1);
-    if (last && last.sender === 'bot') delete last.agentPause;
+    // The same identity rule beginAgentResume and agentPauseRefused use: the
+    // message HOLDING the pause, not the last one. The send flow pushes the
+    // user message and the new bot placeholder before dispatching, so with a
+    // pending pause the holder is never last — a last-only delete leaves the
+    // stale card decidable, and deciding it writes the resumed answer into
+    // the newer turn's placeholder.
+    for (let i = entry.messages.length - 1; i >= 0; i--) {
+      const m = entry.messages[i];
+      if (m && m.sender === 'bot' && m.agentPause) {
+        delete m.agentPause;
+        return;
+      }
+    }
   }
 };
 

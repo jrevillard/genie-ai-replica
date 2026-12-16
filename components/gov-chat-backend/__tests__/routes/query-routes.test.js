@@ -3129,6 +3129,67 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
     expect(axios.post).not.toHaveBeenCalled();
   });
 
+  it('refuses a zero-call pause with the arity error BEFORE the single-use write', async () => {
+    // A pause carrying no pending call can never be legally decided: the
+    // agent's resume validation refuses the coverage gap anyway, so deciding
+    // it would burn the single use for a 422-after-record round-trip.
+    setupPauseResolution({ items: [] });
+
+    const response = await authDecide('q1', 'pause-123', { decision: DECISION });
+
+    expect(response.status).toBe(422);
+    expect(response.body.error).toBe('PAUSE_ARITY_UNSUPPORTED');
+    expect(response.body.message).toContain('0');
+    expect(queryService.recordAgentPauseDecision).not.toHaveBeenCalled();
+    expect(axios.post).not.toHaveBeenCalled();
+  });
+
+  it('renders the doc-vanished 410 without a null lifetime', async () => {
+    // The classification answers lifetime_s null when the doc vanished
+    // between the UPDATE and the re-read: there is no minted lifetime to
+    // name, and "null seconds" is not a sentence.
+    setupPauseResolution();
+    queryService.recordAgentPauseDecision.mockResolvedValue({ status: 'expired', lifetime_s: null });
+
+    const response = await authDecide('q1', 'pause-123', { decision: DECISION });
+
+    expect(response.status).toBe(410);
+    expect(response.body.error).toBe('PAUSE_EXPIRED');
+    expect(response.body.message).not.toContain('null');
+    expect(response.body.message).not.toContain('seconds');
+    expect(axios.post).not.toHaveBeenCalled();
+  });
+
+  it('replays the paused turn’s context into the resume body — the resumed run keeps the original narrowing', async () => {
+    // The decision endpoint previously hardcoded context: {}: the resumed
+    // run's CallerContext lost the serviceLabels narrowing and searched
+    // unfiltered, so it could cite documents the original turn was scoped
+    // away from.
+    setupPauseResolution();
+    queryService.resolveAgentPause.mockResolvedValue({
+      sessionId: 's1',
+      question: 'Book me a slot Tuesday',
+      plan: 'errand',
+      context: { categoryLabel: 'Rooms', serviceLabels: ['booking'], language: 'EN' },
+      pause: { ...STORED_PAUSE }
+    });
+    queryService.initStreamQuery.mockResolvedValue({
+      queryId: 'q-resumed',
+      opeaUrl: 'http://chatqna:8888/v1/chatqna',
+      opeaPayload: { messages: [] },
+      authHeaders: { authorization: `Bearer ${validToken}` },
+      queryData: { userId: 'user-123', sessionId: 's1', messages: [] }
+    });
+    queryService.finalizeStreamQuery.mockResolvedValue(undefined);
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: resumedRunStream() });
+
+    const response = await authDecide('q1', 'pause-123', { decision: DECISION });
+
+    expect(response.status).toBe(200);
+    const [resumeData] = queryService.initStreamQuery.mock.calls[0];
+    expect(resumeData.context).toEqual({ categoryLabel: 'Rooms', serviceLabels: ['booking'], language: 'EN' });
+  });
+
   it('refuses a decision body without a call_index 400', async () => {
     const response = await authDecide('q1', 'pause-123', { decision: { approve: true } });
 

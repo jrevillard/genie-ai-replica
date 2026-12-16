@@ -555,6 +555,37 @@ describe('conversation store — agent pause', () => {
       expect(lastMessage(store).agentPause).toBeUndefined();
     });
 
+    it('abandons the pause on the message that HOLDS it, never only the last one', async () => {
+      // Production bug flipped red: abandonAgentPause deleted agentPause only
+      // from the LAST message, but the send flow pushes the user message and
+      // the new bot placeholder BEFORE dispatching sendStream. With a pending
+      // pause, the holder is never last: the stale card survived, stayed
+      // decidable, and deciding it wrote the resumed answer into the newer
+      // turn's placeholder (appendChunk writes messages.at(-1)).
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      const messages = store.state.conversation.conversations[store.state.conversation.openId].messages;
+      const holder = messages.find((m) => m.agentPause);
+      expect(holder).toBeDefined();
+      // The send flow (ChatBotComponent) pushes the user message and the new
+      // bot placeholder BEFORE dispatching sendStream.
+      store.commit('conversation/appendUserMessage', { sender: 'user', content: 'next', isSaved: false });
+      store.commit('conversation/appendBotMessage', {
+        sender: 'bot',
+        content: '',
+        isSaved: false,
+        metadata: {},
+        isStreaming: true,
+        translationFailed: false
+      });
+      expect(holder).not.toBe(messages.at(-1));
+
+      await store.dispatch('conversation/sendStream', { text: 'a different question' });
+
+      expect(holder.agentPause).toBeUndefined();
+      for (const m of messages) expect(m.agentPause).toBeUndefined();
+    });
+
     it('an abort abandons a pending pause', async () => {
       // Production mutation flipped red: dropping abandonAgentPause from
       // abortStream leaves the card up on a turn whose stream is dead.

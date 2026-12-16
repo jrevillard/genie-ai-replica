@@ -148,6 +148,9 @@ function pauseDoc(overrides = {}) {
       { role: 'assistant', content: 'Alpha and beta are free.' },
       { role: 'user', content: 'Book me a slot Tuesday' }
     ],
+    // The original request's narrowing (basicQueryDoc.context) — replayed
+    // into the resume body so the resumed run keeps its scope.
+    context: { categoryLabel: 'Rooms', serviceLabels: ['booking'], language: 'EN' },
     metadata: { agent_run: { pause: { ...PAUSE_BLOCK } } },
     ...overrides
   };
@@ -179,6 +182,9 @@ describe('resolveAgentPause', () => {
         { role: 'assistant', content: 'Alpha and beta are free.' },
         { role: 'user', content: 'Book me a slot Tuesday' }
       ],
+      // The original request's narrowing: the resumed run's CallerContext
+      // derives requested_labels from it.
+      context: { categoryLabel: 'Rooms', serviceLabels: ['booking'], language: 'EN' },
       pause: PAUSE_BLOCK
     });
   });
@@ -188,6 +194,13 @@ describe('resolveAgentPause', () => {
 
     const resolved = await queryService.resolveAgentPause('q1', 'user-1', 'pause-123');
     expect(resolved.messages).toBeNull();
+  });
+
+  it('a doc that predates the persisted context resolves with context null (the route falls back to {})', async () => {
+    ownedRow = pauseDoc({ context: undefined });
+
+    const resolved = await queryService.resolveAgentPause('q1', 'user-1', 'pause-123');
+    expect(resolved.context).toBeNull();
   });
 
   it('answers an empty owned read with the SAME 404 a missing query gets (existence never revealed)', async () => {

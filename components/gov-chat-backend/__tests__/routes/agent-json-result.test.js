@@ -1129,6 +1129,40 @@ describe('POST /api/queries — whole-answer translation (the agentic translatio
     );
   });
 
+  it('a stream that ends cleanly after text with no terminal event is persisted as interrupted, never as a complete answer', async () => {
+    // The upstream closed the body after delivering text but before any
+    // run_finished / run_paused / usage_record: the answer is truncated.
+    // Persisting it as `answered` would make a partial answer
+    // indistinguishable from a complete one, and translating it would
+    // spend on partial text.
+    axios.post.mockResolvedValue({
+      status: 200,
+      headers: {},
+      data: seamStream([
+        envelope('run_started', { question: 'What is the tax rate?' }, { seq: 0 }),
+        envelope('text_message_started', { role: 'assistant' }, { seq: 1 }),
+        envelope('text_message_content', { text: 'Hello wor' }, { seq: 2 })
+      ])
+    });
+
+    const response = await postQuery({ context: { language: 'FR' } });
+
+    expect(response.status).toBe(201);
+    expect(response.body.response).toBe('Hello wor');
+    // The honesty marker + the non-final abstention decision, exactly as the
+    // streaming lane's partial save writes them.
+    expect(response.body.metadata.answer_interrupted).toBe(true);
+    expect(response.body.metadata.abstained).toBeNull();
+    // The assembled block carries the interrupted outcome, not `answered`.
+    expect(response.body.metadata.agent_run.outcome).toBe('interrupted');
+    expect(collections.update).toHaveBeenCalledWith(
+      'q1',
+      expect.objectContaining({ metadata: expect.objectContaining({ answer_interrupted: true }) })
+    );
+    // No translation spend on a truncated answer.
+    expect(createWholeAnswerTranslator).not.toHaveBeenCalled();
+  });
+
   it('a failed leg translation is fail-soft: the English answer stands, translationFailed rides additively', async () => {
     createWholeAnswerTranslator.mockImplementation(() =>
       jest.fn().mockResolvedValue(

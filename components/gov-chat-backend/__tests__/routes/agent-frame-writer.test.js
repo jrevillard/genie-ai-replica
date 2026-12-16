@@ -1000,6 +1000,79 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     expect(queryService.persistAgentRunOutcome).toHaveBeenCalledWith('q1', 'interrupted');
   });
 
+  it('a stream that ends cleanly after text with no terminal event persists the turn as interrupted', async () => {
+    // The upstream closed the body after delivering text but before any
+    // run_finished / run_paused / run_error / usage_record: the answer is
+    // truncated. The 'end' handler must not finalize it as `answered` (the
+    // legacy lane marks the same case answer_interrupted).
+    setupAgentQuery();
+    const mockStream = new Readable({ read() {} });
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
+
+    const responsePromise = authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'q' }]
+    });
+    responsePromise.catch(() => {});
+    for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
+      await flush(10);
+    }
+    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
+    mockStream.push(`data: ${JSON.stringify(envelope('run_started', { question: 'q' }, { seq: 0 }))}\n\n`);
+    mockStream.push(
+      `data: ${JSON.stringify(envelope('text_message_content', { text: 'partial an' }, { seq: 1 }))}\n\n`
+    );
+    await flush();
+    mockStream.push(null); // 'end' with no terminal
+
+    const response = await responsePromise;
+
+    expect(response.status).toBe(200);
+    expect(queryService.finalizeStreamQuery).toHaveBeenCalledTimes(1);
+    const [, text, , metadata] = queryService.finalizeStreamQuery.mock.calls[0];
+    expect(text).toBe('partial an');
+    expect(metadata.answer_interrupted).toBe(true);
+    expect(metadata.abstained).toBeNull();
+    expect(metadata.agent_run.outcome).toBe('interrupted');
+  });
+
+  it('the text-message envelope events are NOT terminal facts — a cut after text_message_finished is interrupted', async () => {
+    // The truncation latch reads only run_finished / run_paused / run_error
+    // / usage_record. The envelope events (text_message_started /
+    // _finished) are stream-internal plumbing: a stream that dies between
+    // the finished envelope and run_finished delivered text that never
+    // completed — persisting it as `answered` would present a truncated
+    // answer as complete.
+    setupAgentQuery();
+    const mockStream = new Readable({ read() {} });
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
+
+    const responsePromise = authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'q' }]
+    });
+    responsePromise.catch(() => {});
+    for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
+      await flush(10);
+    }
+    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
+    mockStream.push(`data: ${JSON.stringify(envelope('run_started', { question: 'q' }, { seq: 0 }))}\n\n`);
+    mockStream.push(`data: ${JSON.stringify(envelope('text_message_started', {}, { seq: 1 }))}\n\n`);
+    mockStream.push(`data: ${JSON.stringify(envelope('text_message_content', { text: 'partial' }, { seq: 2 }))}\n\n`);
+    mockStream.push(`data: ${JSON.stringify(envelope('text_message_finished', {}, { seq: 3 }))}\n\n`);
+    await flush();
+    mockStream.push(null); // 'end' with no run_finished
+
+    const response = await responsePromise;
+
+    expect(response.status).toBe(200);
+    expect(queryService.finalizeStreamQuery).toHaveBeenCalledTimes(1);
+    const [, text, , metadata] = queryService.finalizeStreamQuery.mock.calls[0];
+    expect(text).toBe('partial');
+    expect(metadata.answer_interrupted).toBe(true);
+    expect(metadata.agent_run.outcome).toBe('interrupted');
+  });
+
   it('a run established but silent (no text events) still completes as answered-empty', async () => {
     // The boundary the event-less branch guards: run_started DID arrive, so
     // the run is real — a completed run that delivered no text is the honest
@@ -2486,6 +2559,35 @@ describe('proxyAgentRun — story 2.11, the run-start handshake and the honest o
 describe('POST /api/queries/stream — the terminal facts (the W-P2 wave)', () => {
   afterEach(() => {
     global.__agentUpstreamTimeoutMs = null;
+  });
+
+  it('a terminal whose final write throws still ends the SSE response (no keepalive hang)', async () => {
+    // handleStreamDone's done write + res.end() sit OUTSIDE its inner try
+    // blocks: when one of them throws, doAgentTerminal's catch used to log
+    // and return WITHOUT ending the response, and the SSE socket hung on
+    // keepalive comments until the client's idle timeout.
+    setupAgentQuery();
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: answeredRunStream() });
+
+    const res = fakeRes();
+    const realEnd = res.end;
+    let firstEnd = true;
+    res.end = jest.fn(() => {
+      if (firstEnd) {
+        firstEnd = false;
+        throw new Error('write after end');
+      }
+      return realEnd();
+    });
+
+    await directRun(res);
+    await flush();
+
+    // The first end threw; the catch wrote the error frame and ended the
+    // response for real.
+    expect(res.end).toHaveBeenCalledTimes(2);
+    expect(res.writableEnded).toBe(true);
+    expect(res.writes.some((w) => w.includes('"type":"error"'))).toBe(true);
   });
 
   it('a pre-stream refusal is not logged as a client disconnect', async () => {

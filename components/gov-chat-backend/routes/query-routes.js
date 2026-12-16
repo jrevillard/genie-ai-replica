@@ -901,9 +901,12 @@ module.exports = (queryService) => {
       // The arity honesty: this endpoint records ONE decision, and the core
       // mints one call per pause today. A pause carrying more pending calls
       // is refused naming the arity — never silently deciding the first
-      // call of a set.
+      // call of a set. Zero is refused too: a decision on it would burn
+      // the single use before the agent's resume validation refuses the
+      // coverage gap anyway (a 422-after-record round-trip for a pause that
+      // can never be legally decided).
       const pendingCalls = Array.isArray(pauseContext.pause.items) ? pauseContext.pause.items.length : 0;
-      if (pendingCalls > 1) {
+      if (pendingCalls !== 1) {
         return res.status(422).json({
           error: 'PAUSE_ARITY_UNSUPPORTED',
           message: `this endpoint records ONE decision and the pause carries ${pendingCalls} pending calls`
@@ -921,9 +924,14 @@ module.exports = (queryService) => {
           .json({ error: 'PAUSE_ALREADY_DECIDED', message: 'this pause was already decided — single use' });
       }
       if (record.status === 'expired') {
+        // A null lifetime is the doc-vanished classification: there is no
+        // minted lifetime to name, and "null seconds" is not a sentence.
         return res.status(410).json({
           error: 'PAUSE_EXPIRED',
-          message: `the pause expired — its minted lifetime was ${record.lifetime_s} seconds`
+          message:
+            record.lifetime_s === null || record.lifetime_s === undefined
+              ? 'the pause expired, or its turn no longer exists'
+              : `the pause expired — its minted lifetime was ${record.lifetime_s} seconds`
         });
       }
       // From here the single use IS consumed: any start failure before the
@@ -954,7 +962,14 @@ module.exports = (queryService) => {
         sessionId: pauseContext.sessionId,
         messages: resumeMessages,
         userQuestion: pauseContext.question,
-        context: {},
+        // The ORIGINAL request's narrowing, replayed (the doc carries it —
+        // basicQueryDoc.context): initStreamQuery persists it on the fresh
+        // doc and buildAgentCallerContext derives `requested_labels` from
+        // it, so the resumed run searches with the scope the original turn
+        // was narrowed by. Empty {} (the previous literal) sent the resumed
+        // run out unfiltered — an answer scoped away from by the original
+        // request.
+        context: pauseContext.context || {},
         ...(pauseContext.plan !== undefined ? { plan: pauseContext.plan } : {})
       };
       const { queryId: resumedQueryId, authHeaders } = await queryService.initStreamQuery(

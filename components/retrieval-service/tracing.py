@@ -5,9 +5,9 @@
 The in-app OTel SDK is a no-op unless ``ENABLE_OBSERVABILITY=1`` (the single
 gate, the fleet's convention) — initializing it unconditionally would make
 every DNS lookup of a Collector that is intentionally not deployed a boot
-failure in compose mode. When enabled, the provider exports OTLP/HTTP to
-``OTEL_EXPORTER_OTLP_ENDPOINT`` and FastAPI is instrumented (request spans,
-W3C ``traceparent`` extraction).
+failure in compose mode. When enabled, the providers export OTLP/HTTP to
+``OTEL_EXPORTER_OTLP_ENDPOINT`` (traces and metrics) and FastAPI is
+instrumented (request spans, W3C ``traceparent`` extraction).
 """
 
 import logging
@@ -29,7 +29,7 @@ def setup_tracing() -> None:
     if os.getenv("ENABLE_OBSERVABILITY", "0") != "1":
         logger.info("Observability disabled (ENABLE_OBSERVABILITY != 1) — the OTel SDK stays a no-op")
         return
-    from opentelemetry import trace
+    from opentelemetry import metrics, trace
     from opentelemetry.sdk.resources import Resource
     from opentelemetry.sdk.trace import TracerProvider
     from opentelemetry.sdk.trace.export import BatchSpanProcessor
@@ -49,7 +49,35 @@ def setup_tracing() -> None:
     provider.add_span_processor(BatchSpanProcessor(exporter))
     trace.set_tracer_provider(provider)
 
+    # --- Metrics (the agent-service pattern: one provider, one gate) ---
+    try:
+        from opentelemetry.exporter.otlp.proto.http.metric_exporter import OTLPMetricExporter
+        from opentelemetry.sdk.metrics import MeterProvider
+        from opentelemetry.sdk.metrics.export import PeriodicExportingMetricReader
+
+        metric_reader = PeriodicExportingMetricReader(
+            exporter=OTLPMetricExporter(endpoint=f"{endpoint.rstrip('/')}/v1/metrics"),
+            export_interval_millis=15_000,
+        )
+        metrics.set_meter_provider(MeterProvider(resource=resource, metric_readers=[metric_reader]))
+    except Exception as exc:
+        # Metrics are additive observability: a failed init must never take
+        # the service down (the meter stays a no-op; the spans keep flowing).
+        logger.warning("Failed to initialize OTel MeterProvider — metrics disabled: %s", exc)
+
     from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 
     FastAPIInstrumentor().instrument()
     logger.info(f"Tracing initialized — service={SERVICE_NAME}, endpoint={endpoint}")
+
+
+def get_meter():
+    """Return a meter from the global MeterProvider for custom instruments.
+
+    Safe to call before ``setup_tracing()`` — returns a no-op meter (the
+    API-level proxy defers the instruments to the real provider when it
+    arrives). The scope carries the same fixed identity as the resource.
+    """
+    from opentelemetry import metrics
+
+    return metrics.get_meter(SERVICE_NAME, "1.0.0")

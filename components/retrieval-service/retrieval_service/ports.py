@@ -101,7 +101,13 @@ class CorpusReader(Protocol):
         labels: list[str],
         filter_strategy: str,
         k: int,
-    ) -> list[RetrievedChunk]: ...
+    ) -> tuple[list[RetrievedChunk], bool]:
+        """The BM25 rows plus the leg's degraded verdict. ``degraded`` is
+        True when the lexical channel failed (the view is absent or drifted,
+        or the query itself raised) — the rows are ``[]`` then; the service
+        reports the channel by name, never silently (the graceful-degradation
+        contract above)."""
+        ...
 
     async def enrich(self, graph_name: str, chunks: list[RetrievedChunk]) -> bool:
         """file_id + CAP-1 identity enrichment, in place. Returns False when

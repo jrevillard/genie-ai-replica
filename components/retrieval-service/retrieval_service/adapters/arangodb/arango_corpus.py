@@ -22,7 +22,8 @@ recorded agent lane (``capabilities/adapters/arango_retrieval.py``):
   indistinguishable from "no lexical hits" when only the name is checked.
   A confirmed-good spec is trusted for ``BM25_VIEW_SPEC_RECHECK_TTL_S``;
   each failure KIND is reported once per EPISODE. Never raises — a missing
-  or drifted view degrades dense-only.
+  or drifted view degrades dense-only AND the leg reports the degradation
+  (the verdict beside the rows; #2815).
 * **Label filter** — the same AND/OR strategy applied twice: as an AQL
   clause inside both legs (injected pre-``LIMIT`` so a wrong-label chunk
   never consumes a top-k slot), and again in Python per result row
@@ -282,18 +283,22 @@ class ArangoCorpusAdapter:
         filter_strategy: str,
         k: int,
         bm25_candidates: int = 50,
-    ) -> list[RetrievedChunk]:
+    ) -> tuple[list[RetrievedChunk], bool]:
         """Run a BM25 lexical search over the chunk view.
 
         Tokenizes the RAW query (never the prefixed one). The candidate cap
         is ``max(k, RETRIEVER_HYBRID_BM25_CANDIDATES)``. The label clause is
         injected pre-``LIMIT``, and every returned row is re-checked in
-        Python. Never raises — logs and returns ``[]``.
+        Python. Never raises — logs and returns the rows plus the degraded
+        verdict (``True`` when the view is absent or drifted, or the query
+        raised; the rows are ``[]`` then).
         """
         if not await self.check_bm25_view(graph_name):
             # View absent or drifted — dense-only, without querying a broken
-            # view; the availability check reported which verdict, once.
-            return []
+            # view; the availability check reported which verdict, once. The
+            # verdict rides beside the rows so the caller reports the channel
+            # (contract.py: a channel that degraded is named, never silent).
+            return [], True
         view_name = f"{graph_name}_BM25_VIEW"
         n = max(k, bm25_candidates)
         filter_clause = build_aql_filter_clause(labels, filter_strategy)
@@ -323,8 +328,8 @@ class ArangoCorpusAdapter:
                 results.append(self._row_to_chunk(row, score, graph_name))
         except Exception as e:
             logger.error(f"BM25 search failed on view '{view_name}': {e}")
-            return []
-        return results
+            return [], True
+        return results, False
 
     async def check_bm25_view(self, graph_name: str) -> bool:
         """Verify the ArangoSearch BM25 view over ``<graph>_SOURCE`` is usable.
@@ -570,7 +575,11 @@ FOR doc IN @@collection
         search_res: list[RetrievedChunk] = dense_res
         if hybrid_enabled:
             try:
-                bm25_res = await self.bm25_search(graph_name, query, labels, filter_strategy, k, bm25_candidates)
+                bm25_res, bm25_degraded = await self.bm25_search(
+                    graph_name, query, labels, filter_strategy, k, bm25_candidates
+                )
+                if bm25_degraded:
+                    degraded["bm25"] = True
                 if bm25_res:
                     dense_items = [{"chunk": c, "score": c.score} for c in dense_res]
                     bm25_items = [{"chunk": c, "score": c.score} for c in bm25_res]

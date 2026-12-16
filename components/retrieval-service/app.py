@@ -26,7 +26,7 @@ from fastapi.responses import JSONResponse
 
 from assembly import build_assembly
 from retrieval_service.adapters.tei.tei_reranking import RerankerInputTooLongError
-from tracing import setup_tracing
+from tracing import get_meter, setup_tracing
 
 # The telemetry wiring, before the surface builds (the agent-service
 # pattern): a no-op unless ENABLE_OBSERVABILITY=1 — the compose rows and
@@ -54,6 +54,16 @@ FANOUT_CANDIDATE_CAP_GLOBAL = 200
 # default. A constant, not a knob — the fan-out governance knobs stay the
 # legacy lane's own, and this service carries only the bound's SHAPE.
 MAX_CONCURRENT_GRAPH_LEGS = 5
+
+# One increment per degraded channel per retrieve request, named by the
+# ``channel`` attribute (``bm25``, ``identity``, ...) — the metric side of
+# the degradation contract ("a channel that degraded is named, never
+# silent"): the no-op meter answers before any OTel init, so the emission
+# can never be the reason a request fails.
+_DEGRADED_CHANNEL = get_meter().create_counter(
+    "retrieval.degraded_channel",
+    description="Degraded retrieval channels reported on /v1/retrieve, by channel name",
+)
 
 
 def _load_configs():
@@ -154,6 +164,8 @@ def create_app(assembly=None) -> FastAPI:
             for key, value in graph_degraded.items():
                 if value:
                     degraded.setdefault(key, []).append(graph_name)
+        for channel in degraded:
+            _DEGRADED_CHANNEL.add(1, {"channel": channel})
         # Single graph: the per-graph result IS the answer (the legacy
         # single-graph path runs no Level-2 fusion). N graphs: the cross-graph
         # Level-2 RRF merge, truncated to min(k, FANOUT_CANDIDATE_CAP_GLOBAL).

@@ -219,6 +219,29 @@ def test_retrieve_degradation_reported_per_graph(client):
     assert response.json()["degraded"]["bm25"] == ["g1"]
 
 
+def test_degraded_channel_increments_metric(client, monkeypatch):
+    """A degraded channel is counted — one increment per channel per request,
+    named by the ``channel`` attribute; a clean retrieval emits nothing."""
+    import app as app_module
+
+    added = []
+
+    class RecordingCounter:
+        def add(self, amount, attributes=None):
+            added.append((amount, attributes))
+
+    monkeypatch.setattr(app_module, "_DEGRADED_CHANNEL", RecordingCounter())
+    corpus = client.app.state.assembly.corpus
+    corpus.set_retrieval([], degraded={"bm25": True})
+    client.post("/v1/retrieve", json={"query": "q", "graph_names": ["g1"]})
+    assert added == [(1, {"channel": "bm25"})]
+
+    added.clear()
+    corpus.set_retrieval([], degraded={})
+    client.post("/v1/retrieve", json={"query": "q", "graph_names": ["g1"]})
+    assert added == []
+
+
 def test_retrieve_422_on_extra_field(client):
     response = client.post("/v1/retrieve", json={"query": "q", "graph_names": ["GRAPH"], "user_id": "x"})
     assert response.status_code == 422

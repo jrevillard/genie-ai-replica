@@ -237,6 +237,47 @@ describe('conversation persistence', () => {
     expect(open.messages[0].isError).toBe(true);
   });
 
+  it('rehydrate marks a persisted truncated answer through the retry affordance (#2830)', () => {
+    // The backend persists a truncated stream as a COMPLETE turn whose
+    // metadata carries `answer_interrupted`; chat-history serves it back
+    // (clientFacingMetadata passes it through). The reload path must read
+    // the marker, or the partial answer renders as a normal final bubble —
+    // the defect #2830 names, surviving every reload.
+    sessionStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        openId: 'open',
+        conversations: {
+          open: {
+            messages: [
+              { sender: 'user', content: 'the truncated question' },
+              {
+                sender: 'bot',
+                content: 'partial ans',
+                isStreaming: false,
+                metadata: { answer_interrupted: true, confidence_score: 0.4 }
+              }
+            ],
+            selectedContextItems: [],
+            lastSavedState: { messages: [], contextItems: [] },
+            conversationId: null,
+            title: '',
+            isStreaming: false,
+            streamingQueryId: null,
+            relatedDocuments: []
+          }
+        }
+      })
+    );
+    const store = freshStore();
+    rehydrateConversation(store.state.conversation);
+    const open = store.getters['conversation/openConversation'];
+    const last = open.messages.at(-1);
+    expect(last.isError).toBe(true);
+    expect(last.errorKey).toBe('chatbot.streamingError');
+    expect(open.messages[0].isError).toBe(true);
+  });
+
   it('markInterrupted marks the aborted question together with its answer', () => {
     // Mutation check: dropping the backward walk from
     // markEntryInterrupted leaves this test green — it is the only

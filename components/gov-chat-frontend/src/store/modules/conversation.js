@@ -59,6 +59,21 @@ function markEntryInterrupted(entry) {
   }
 }
 
+// The reload twin of the live-path marker read (#2830): a truncated answer
+// is PERSISTED as a complete turn whose metadata carries the backend's
+// `answer_interrupted` honesty marker (chat-history serves it back through
+// clientFacingMetadata). Without this read the partial answer renders as a
+// normal final bubble on every reload — the defect #2830 names, surviving
+// the live-path fix entirely.
+function markPersistedInterruption(entry) {
+  const last = entry.messages.at(-1);
+  if (last && last.sender === 'bot' && last.metadata && last.metadata.answer_interrupted) {
+    last.isError = true;
+    last.errorKey = 'chatbot.streamingError';
+    markTriggeringQuestion(entry);
+  }
+}
+
 // The fresh single-entry shape — one source of truth for the module state
 // and the full reset (a field added here must not be missed by RESET).
 const initialState = () => ({
@@ -159,10 +174,10 @@ const mutations = {
     // one click away, never a basis claim beside the warning.
     last.sourcesOpen = Boolean(sources.length) && metadata.grounding_status !== 'ungrounded';
     // #2830 — a truncated agent answer still arrives as a COMPLETE turn on
-    // the done frame; its metadata frame honestly carries the marker. Derive
-    // the interrupted state here — the same way the reload path
-    // (markEntryInterrupted) does — so the partial answer renders the
-    // existing retry affordance instead of reading as final.
+    // the done frame; its metadata frame honestly carries the marker.
+    // Derive the interrupted state here so the partial answer renders the
+    // existing retry affordance instead of reading as final (the reload
+    // path reads the same persisted marker — markPersistedInterruption).
     if (metadata && metadata.answer_interrupted) {
       last.isError = true;
       last.errorKey = 'chatbot.streamingError';
@@ -1028,6 +1043,10 @@ export function rehydrateConversation(moduleState) {
       // The fetch died with the page: the turn renders through the
       // existing retry affordance.
       markEntryInterrupted(clean);
+    } else {
+      // #2830 — a persisted truncated answer carries the marker on its
+      // metadata: the reload path derives the interrupted state from it.
+      markPersistedInterruption(clean);
     }
     restored[id] = clean;
   }

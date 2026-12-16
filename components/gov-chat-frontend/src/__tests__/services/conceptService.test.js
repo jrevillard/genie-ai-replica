@@ -62,7 +62,7 @@ describe('conceptService', () => {
     it('GETs /okf/repos/:id/concepts/:conceptId (no /api prefix), silent (probe-style)', async () => {
       mockGet.mockResolvedValue({ data: { id: 'c-1' } });
       await conceptService.get('r-1', 'c-1');
-      // silentStatuses [404, 501] — the refusals every caller maps to a
+      // silentStatuses [403, 404, 501] — the refusals every caller maps to a
       // handled state (fetchOkfConcept's honest unavailable arm; the editor
       // catch paths). An unexpected 5xx stays VISIBLE: the interceptor
       // toasts it. The OPTIONS slot carries the flag — httpService reads it
@@ -70,7 +70,7 @@ describe('conceptService', () => {
       expect(mockGet).toHaveBeenCalledWith(
         '/okf/repos/r-1/concepts/c-1',
         { params: {} },
-        { silentStatuses: [404, 501] }
+        { silentStatuses: [403, 404, 501] }
       );
       expect(mockGet.mock.calls[0][0].startsWith('/api/')).toBe(false);
     });
@@ -83,7 +83,7 @@ describe('conceptService', () => {
       expect(mockGet).toHaveBeenCalledWith(
         '/okf/repos/r-1/concepts/c-1',
         { params: { bundle_version: 'bv-3' } },
-        { silentStatuses: [404, 501] }
+        { silentStatuses: [403, 404, 501] }
       );
       // No pin carried: the config carries NO params key (the shipped shape).
       mockGet.mockClear();
@@ -92,7 +92,7 @@ describe('conceptService', () => {
       expect(mockGet).toHaveBeenCalledWith(
         '/okf/repos/r-1/concepts/c-1',
         { params: {} },
-        { silentStatuses: [404, 501] }
+        { silentStatuses: [403, 404, 501] }
       );
       // A null/empty version is NOT a pin (the citation never carried one).
       mockGet.mockClear();
@@ -101,7 +101,7 @@ describe('conceptService', () => {
       expect(mockGet).toHaveBeenCalledWith(
         '/okf/repos/r-1/concepts/c-1',
         { params: {} },
-        { silentStatuses: [404, 501] }
+        { silentStatuses: [403, 404, 501] }
       );
     });
   });

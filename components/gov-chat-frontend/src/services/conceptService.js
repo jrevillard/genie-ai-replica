@@ -42,10 +42,13 @@ const conceptService = {
   },
 
   async get(repoId, conceptId, { bundleVersion } = {}) {
-    // #2795 — the silenced statuses are EXACTLY the refusals the catch below
-    // handles (404 anti-enumeration, 501 endpoint absent): one named set
-    // consumed by BOTH the options and the catch, so the two cannot drift.
-    // An unexpected 5xx stays visible to the interceptor's toast + log.
+    // #2795 — the silenced statuses are EXACTLY the refusals the handling
+    // chain maps to a handled state: 404 anti-enumeration and 501 endpoint
+    // absent in the catch below, 403 the closed-mode scope gate's authz
+    // refusal that fetchOkfConcept (document-opener) maps to the same
+    // honest "unavailable" arm. One named set consumed by BOTH the options
+    // and the handlers, so the two cannot drift; an unexpected 5xx stays
+    // visible to the interceptor's toast + log.
     // A carried bundleVersion (#2113) pins the read: the route flags a
     // mismatch additively, and a null/empty version is NOT a pin (the
     // citation never carried one).
@@ -54,7 +57,7 @@ const conceptService = {
       const res = await httpService.get(
         `/okf/repos/${encodeURIComponent(repoId)}/concepts/${encodeURIComponent(conceptId)}`,
         { params },
-        { silentStatuses: [404, 501] }
+        { silentStatuses: [403, 404, 501] }
       );
       return res && res.data ? res.data : null;
     } catch (err) {

@@ -51,7 +51,7 @@ Two findings after its merge opened the question:
    `genie-ai-overlay/retriever`, still serving until the retirement (R3). Two owners for one
    behaviour is the violation ADR agentic-017 was written against, and the parity manifest
    (#2403) is a ratchet over the duplication, not its cure. **Landed (the corpus split,
-   #2464):** the agent's copy is deleted — the behaviour is retrieval-service's now (T5).
+   #2464) —** the agent's copy is deleted; the behaviour is retrieval-service's now (T5).
 2. **The kernel is corpus-shaped.** The extraction both the ledger and the taint scan share
    (`retrieved_texts`, `agent/verification.py`) is keyed to three tool names. The
    corpus-shaped error type (`RerankerInputTooLongError`, `capabilities/retrieval.py`), the default prompt's search-first
@@ -547,7 +547,9 @@ included (since removed — `assertSchema` asserts only,
 `components/okf-server/db/collections.js`). dataprep remains the vector index's
 creator. The agent's corpus grant is revoked at the corpus split, after its lazy
 `<GRAPH>_BM25_VIEW` creation (`capabilities/adapters/arango_retrieval.py`) is deleted with the
-corpus adapters (#2464) — D13's ordering, carried.
+corpus adapters (#2464) — D13's ordering, carried. **Landed (the corpus split, #2464) —** the
+adapters are gone from the tree, and the provisioning job's corrective sweep clears the corpus
+grant on its next run (`000-provision-agent-store.js`).
 
 **T16 — The approximate-search flip is gated on a measurement.** The dense leg's recall delta
 against the exact scan is measured on the eval harness; dataprep creates the index;
@@ -593,7 +595,7 @@ decision kernels. They are listed once, by slice, so none is lost.
 - **#2406 — the lane and the 2-replica posture.** Leases released on `SIGTERM`; a stop grace
   covering one turn on the chart, compose and the Ansible path; the sizing protocol (a stated
   demand, a hold time measured per language) and its measured row: a pod killed under load, no
-  refusal beyond the bound. **Landed (#2406)** — T11 above carries the posture as it stands.
+  refusal beyond the bound. **Landed (#2406) —** T11 above carries the posture as it stands.
 - **The frontend.** A full lane shows a waiting message in the user's language, read from
   `Retry-After`, not `chatbot.processingError`
   (`components/gov-chat-frontend/src/store/modules/conversation.js`). The defect exists
@@ -619,8 +621,8 @@ decision kernels. They are listed once, by slice, so none is lost.
   chart and the `AGENT_RUNTIME_ID` row of `scripts/acceptance/rotate_pass.sh`; the remedy sites — the `env` template,
   `deploy/ansible/templates/env.j2`, the `Choosing a runtime` section of
   `site/content/en/docs/operate/agent-runtime.md` — and
-  the CHANGELOG and UPGRADE entries. **Landed (#2455)** — the test asserts the refusal as
-  required, the rows are in on every surface, and the CHANGELOG and UPGRADE entries shipped.
+  the CHANGELOG and UPGRADE entries. **Landed (#2455) —** T14 above carries the posture;
+  every item in this bullet is in.
 - **The web-search and memory switches (R7).** The risk's text test; the tested inventory of
   caller-text writes (T9's table) with its planted violation; searxng naming its engines in the
   shipped settings instead of inheriting the image's (`use_default_settings`,

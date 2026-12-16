@@ -3,7 +3,7 @@
 // Lazy Proxy shim at the LEGACY path (MR 4p, #2711) — the 15th slice of the
 // hexagonal carry-over. The topic-link AUTHORING hexagon lives in
 // src/domain/topic-link + src/adapters; this file is the composition root
-// the legacy consumers keep requiring. Doctrine (12 prior slices): lazy
+// the legacy consumers keep requiring. Doctrine (14 prior slices): lazy
 // then-guard, write-through MUTABLE STATIC_VALUES, ownKeys dedupe, gOPD
 // VALUE descriptors, NO bind in the get trap.
 

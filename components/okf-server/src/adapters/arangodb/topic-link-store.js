@@ -30,4 +30,3 @@ function createTopicLinkStore({ getDb }) {
 }
 
 module.exports = { createTopicLinkStore };
-

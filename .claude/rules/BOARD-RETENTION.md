@@ -7,10 +7,11 @@ The board is the append-only, cross-home record of dispatch claims, wave
 notes, merge-GO grants/revokes and waivers. It is shared by every
 orchestrator home on this machine, so a retention scheme is a cross-home
 convention: it is written down here BEFORE anyone prunes. The claim and
-merge-GO record formats are owned by the issue-orchestrator skill
-(`reference/claim-protocol.md`); this file owns only what may leave the
-board, and its marker list in condition 1 is the one place that names the
-archivable markers.
+merge-GO record formats that the issue-orchestrator skill defines
+(`reference/claim-protocol.md`) are owned there; this file owns only what
+may leave the board. Condition 1 is the one place that names the archivable
+markers, including the ones the protocol file does not define
+(`merge-go`, `merged`, `merge-execution`, `wave-note`, ...).
 
 ## The rule (decided 2026-12-16, option C of #2723)
 
@@ -29,15 +30,16 @@ target, then deleted from the board) only when ALL of these hold:
      note id OR by `created_at` (the two orders disagree on 3 MRs today:
      697, 948, 1213, so the check keeps both);
    - no other board note cites it (`supersedes=` / `winner=` / `note <id>`);
-   - no orchestrator state file references its id: grep the id over
-     `~/.claude/state/` EXCLUDING board snapshot caches (a cache carries
-     every note's own `"id": <id>`, which is not a reference), and match
-     reference shapes (`"go_note": <id>`, `"board_note": <id>`) rather than
-     a bare number. Today: `genie-ai-orchestration.json`
-     `waves[].go_note` (when present) / `landings[].go_note`, and
-     `triage/<date>/go-<MR>.json` `board_note`. A new state field must not
-     escape the scan, which is why the scan is by shape over the whole
-     directory, not a field list;
+   - no orchestrator state file references its id. Scan `~/.claude/state/`
+     for the id as a TEXT match, EXCLUDING the board snapshot caches
+     `~/.claude/state/board-2723/` (a cache carries every note's own
+     `"id": <id>`, which is not a reference). The text match is the primary
+     rule because it catches every shape: a JSON value under ANY key name
+     (`go_note`, `board_note`, `go`, `waiver_note`, `decision_note`, a
+     future one) and prose in state `.md` files. A hit is a reference to
+     verify by eye, not a verdict. Today, for the record: 18
+     `landings[].go_note` in `genie-ai-orchestration.json` and
+     `board_note` in `triage/<date>/go-<MR>.json`;
    - it is not inside the gate's page, the newest 100 notes by note id
      (order by id, not `created_at`; the page precedes the system-note
      filter, see below).

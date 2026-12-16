@@ -53,13 +53,14 @@ def isolated_env(tmp_path, monkeypatch):
     monkeypatch.setattr(micro, "LOCK_FILE_PATH", str(tmp_path / "test.lock"))
     monkeypatch.delenv("ARANGO_GRAPH_NAME", raising=False)
     micro.active_ingestion_tasks.clear()
-    # The embed-window gate (#2844) runs at kick entry against a real TEI
-    # /info route; these tests exercise graph-name threading, not window
-    # discovery — satisfy the gate with a known-authoritative window.
+    # The embed-window gate (#2844) runs at kick entry against the active
+    # embedding backend's discovery route; these tests exercise graph-name
+    # threading, not window discovery — satisfy the gate with a
+    # known-authoritative window.
     monkeypatch.setattr(
         __import__("dataprep.genieai_dataprep_arangodb", fromlist=["resolve_embed_window"]),
         "resolve_embed_window",
-        lambda endpoint: (512, True),
+        lambda: (512, True),
     )
 
 

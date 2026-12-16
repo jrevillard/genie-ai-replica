@@ -38,18 +38,24 @@ containers must be recreated.
 - **The proxy buffers cost memory per in-flight response.** 8 × 1 MB is 8 MB
   of buffers per concurrent upstream response. `proxy_max_temp_file_size 0`
   is the blunt alternative (no disk write, body held in the connection).
-- **The embed window is derived, never assumed.** The TEI embedding endpoint
-  serves `max_input_length` (image default **512**); dataprep discovers it at
-  arm time (`GET /info`, TTL 60 s) and clamps `DATAPREP_CHUNK_SIZE` to
-  `window − 32` (prefix margin). A 500-token chunk + ~16-token prefix = 516
-  tokens → TEI 422 → before the fail-fast, the drain silently retracted the
-  concept and the repository settled "serving partial". Discovery failure
-  with no `DATAPREP_EMBED_MAX_INPUT_LENGTH` override refuses the ingest at
-  kick time (422 naming the knob) — a non-authoritative window is never
-  guessed. Override ONLY when `/info` does not answer; a pin copied from a
-  larger endpoint re-breaks ingestion mid-drain, exactly like the
-  doc-context budget trap in `ENVIRONMENT.md`. A late failure is classified
-  `embed_input_too_long` in the ingestion log with measured length vs cap.
+- **The embed window is derived, never assumed.** The ACTIVE embedding
+  backend answers its discovery route (TEI `/info` → `max_input_length`,
+  image default **512**; vLLM pooling on the ROCm profile → `/v1/models`
+  `max_model_len`); dataprep discovers it at arm time (TTL 60 s) and clamps
+  `DATAPREP_CHUNK_SIZE` to `window − 32` TOKENS, converted at **1:1
+  chars:tokens** (chunk sizes are chars; 1:1 is the only assumption that
+  holds for every content class — the DEV failure measured a 500-char chunk
+  as ~500 tokens, so 500 + ~16 prefix = 516 → TEI 422 → before the
+  fail-fast, the drain silently retracted the concept and the repository
+  settled "serving partial"). Discovery failure with no
+  `DATAPREP_EMBED_MAX_INPUT_LENGTH` override refuses the ingest at kick
+  time (422 naming the knob and the probed endpoint) — a non-authoritative
+  window is never guessed, and a failed probe is not cached (a recovered
+  endpoint answers the next kick). Override ONLY when discovery does not
+  answer; a pin copied from a larger endpoint re-breaks ingestion
+  mid-drain, exactly like the doc-context budget trap in `ENVIRONMENT.md`.
+  A late failure is classified `embed_input_too_long` in the ingestion log
+  with measured length vs cap.
 
 ## The measured numbers (local build, 13 repositories, 2026-11-28)
 

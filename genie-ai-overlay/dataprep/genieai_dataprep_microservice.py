@@ -437,26 +437,6 @@ async def ingest_file_from_repo(payload: DocRepoIngestPayload):
                 status_code=400,
                 detail=f"fileName must be a bare file name, got {payload.fileName!r}",
             )
-        # The embed-window gate (#2844): the kick is REFUSED when the embedding
-        # endpoint's per-input token cap cannot be established (the /info probe
-        # answered nothing and no DATAPREP_EMBED_MAX_INPUT_LENGTH override is
-        # set) or cannot hold a minimum chunk after the margin — fail fast at
-        # the arm boundary instead of running and retracting the corpus on a
-        # guessed window. The returned ceiling clamps the per-extension chunk
-        # size (chunk + context prefix must fit the served cap; the configured
-        # DATAPREP_CHUNK_SIZE_* are ceilings to clamp, never pins).
-        from dataprep.genieai_dataprep_arangodb import (
-            EmbedWindowUnusableError,
-            ensure_embed_window_usable,
-        )
-
-        try:
-            embed_ceiling = ensure_embed_window_usable(os.getenv("TEI_EMBEDDING_ENDPOINT", ""))
-        except EmbedWindowUnusableError as gate_err:
-            # 422 so the worker's kick-refusal path records the MESSAGE (the
-            # remedy travels with the failure) instead of a bare 500.
-            raise HTTPException(status_code=422, detail=str(gate_err)) from gate_err
-        CHUNK_SIZE = min(get_chunk_size_for_file(payload.fileName), embed_ceiling)
         # Per-request chunkOverlap wins over env; env wins over hardcoded default.
         CHUNK_OVERLAP = payload.chunkOverlap
         if CHUNK_OVERLAP is None:
@@ -469,6 +449,32 @@ async def ingest_file_from_repo(payload: DocRepoIngestPayload):
                 status_code=400,
                 detail=f"chunkOverlap must be >= 0, got {CHUNK_OVERLAP}",
             )
+        # The embed-window gate (#2844): the kick is REFUSED when the ACTIVE
+        # embedding backend's per-input token cap cannot be established (the
+        # discovery probe answered nothing and no DATAPREP_EMBED_MAX_INPUT_LENGTH
+        # override is set) or cannot hold a minimum chunk after the margin —
+        # fail fast at the arm boundary instead of running and retracting the
+        # corpus on a guessed window. It sits AFTER request validation (a
+        # malformed request must get its validation diagnostic, not the window
+        # refusal) but BEFORE the slot lock (a refused kick must not hold a
+        # slot). The returned ceiling is the window-derived cap in CHARS; the
+        # per-extension chunk size is clamped against it (chunk + context prefix
+        # must fit the served cap; the configured DATAPREP_CHUNK_SIZE_* are
+        # ceilings to clamp, never pins). The probe is a blocking HTTP round
+        # trip — asyncio.to_thread keeps the event loop (concurrent lanes'
+        # status/kill endpoints) responsive while it runs.
+        from dataprep.genieai_dataprep_arangodb import (
+            EmbedWindowUnusableError,
+            ensure_embed_window_usable,
+        )
+
+        try:
+            embed_ceiling = await asyncio.to_thread(ensure_embed_window_usable)
+        except EmbedWindowUnusableError as gate_err:
+            # 422 so the worker's kick-refusal path records the MESSAGE (the
+            # remedy travels with the failure) instead of a bare 500.
+            raise HTTPException(status_code=422, detail=str(gate_err)) from gate_err
+        CHUNK_SIZE = min(get_chunk_size_for_file(payload.fileName), embed_ceiling)
 
         # --- Environment-specific Arango config, still pre-lock: a malformed
         # env value (int() on ARANGO_BATCH_SIZE, for one) must fail before

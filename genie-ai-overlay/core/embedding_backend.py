@@ -109,7 +109,15 @@ def get_max_input_length(endpoint: str | None) -> int | None:
             value = raw
     except Exception as e:  # noqa: BLE001 — the probe answers None on ANY failure
         logger.warning(f"[ embed-window ] the /info probe at {key}/info failed: {type(e).__name__}: {str(e)[:120]}")
-    _MAX_INPUT_CACHE[key] = (now, value)
+    if value is not None:
+        # A failed probe is deliberately NOT cached (code review, 2026-12-16):
+        # a transient endpoint blip (a TEI pod restart, a dropped connection)
+        # must not poison the whole TTL window — the next kick re-probes, so
+        # a recovered endpoint answers on the very next call instead of
+        # refusing kicks for a minute.
+        _MAX_INPUT_CACHE[key] = (now, value)
+    else:
+        _MAX_INPUT_CACHE.pop(key, None)
     return value
 
 

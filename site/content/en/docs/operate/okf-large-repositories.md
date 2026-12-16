@@ -186,7 +186,7 @@ them starves it. They are documented here so an operator can find them, not
 so they can be raised on a hunch — change one, re-run a small corpus, and
 compare the links.
 
-## Lever 5 — the embed window
+## Lever 5 — the embed window {#lever-5-the-embed-window}
 
 The ingest path has its own ceiling, and it is not one you set: the
 **embedding endpoint's** `max_input_length` (the TEI default image serves
@@ -195,18 +195,25 @@ The ingest path has its own ceiling, and it is not one you set: the
 **422**, and before the fail-fast landed the drain silently retracted the
 concept and settled the repository "serving partial".
 
-Dataprep now derives the window from the endpoint at arm time (`GET /info`,
-TTL-cached 60 s) and **clamps the chunk size** to `window − 32` (the margin
-covers the prefix), floored so a usable chunk always remains:
+Dataprep now derives the window from the **active embedding backend** at arm
+time (TEI answers `GET /info` with `max_input_length`; the vLLM pooling
+backend on the ROCm profile answers `/v1/models` with `max_model_len` — both
+TTL-cached 60 s) and **clamps the chunk size** to `window − 32` tokens.
+Chunk sizes are characters, and the clamp converts at **1:1 — every
+character is treated as a token**, the only assumption that holds for every
+content class (English prose is ~4 chars/token, so the clamp is
+deliberately conservative for it; the DEV failure measured a 500-character
+chunk as ~500 tokens). A refused kick never reaches the corpus:
 
 - **Override** `DATAPREP_EMBED_MAX_INPUT_LENGTH` — an operator pin that wins
-  over discovery. Set it only when the endpoint's `/info` does not answer
-  (a strict OpenAI-compatible provider, an air-gapped front); a value copied
-  from a bigger endpoint re-breaks ingestion exactly the way the
-  doc-context budget does.
+  over discovery. Set it only when the backend's discovery route does not
+  answer (`/info` for TEI, `/v1/models` for vLLM); a value copied from a
+  bigger endpoint re-breaks ingestion exactly the way the doc-context budget
+  does.
 - **Fail fast** — when discovery fails with no override, or the window
   cannot hold a minimum chunk, the ingest **refuses at kick time** with an
-  explicit 422 naming the knob, before any work is done.
+  explicit 422 naming the knob and the probed endpoint, before any work is
+  done.
 - **Per-chunk surface** — an embedding call that still fails is classified
   (`embed_input_too_long`) in the ingestion log with the measured length
   against the cap, instead of a bare upstream error.

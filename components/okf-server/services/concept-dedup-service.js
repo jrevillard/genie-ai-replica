@@ -25,7 +25,9 @@ function build() {
   const { createConceptDedupStore } = require('../src/adapters/arangodb/concept-dedup-store');
   _svc = createConceptDedup({
     store: createConceptDedupStore({ getDb: () => dbService.getConnection('default') }),
-    jobs: createJobRegistry({ prefix: 'dd' }),
+    // The shared doc-backed registry (the okf tier runs 2 replicas): a poll
+    // lands on any replica and must read the job's mirrored state.
+    jobs: createJobRegistry({ prefix: 'dd', db: () => dbService.getConnection('default') }),
     nearDupFinder: findNearDuplicateGroupsDetailed,
     deleteConcept: (...args) => require('./ingest-service').deleteConcept(...args),
     audit: require('./audit-service'),

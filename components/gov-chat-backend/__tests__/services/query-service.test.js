@@ -1848,13 +1848,13 @@ describe('QueryService', () => {
         .mockResolvedValueOnce(createMockCursor([{ _key: 'msg-1', conversationId: 'conv-1' }]))
         .mockResolvedValueOnce(createMockCursor([1]));
       await queryService.linkQueryToMessage('query-1', 'msg-1');
-      // The BFF fills the two documented defaults; everything else is the
-      // callee's.
+      // The defaults belong to the callee (linkQueryToConversation): the BFF
+      // forwards the options bag untouched, so a confidence of 0 survives.
       expect(queryService.chatHistoryService.linkQueryToConversation).toHaveBeenCalledWith(
         'query-1',
         'conv-1',
         'msg-1',
-        { responseType: 'primary', confidenceScore: 1 }
+        {}
       );
     });
 

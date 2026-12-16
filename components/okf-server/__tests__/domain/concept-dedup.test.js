@@ -110,6 +110,21 @@ describe('concept-dedup factory — the paged load loop', () => {
   });
 });
 
+describe('concept-dedup factory — the terminal mirror', () => {
+  test('a finished analysis SETTLES the registry: the shared doc carries the final state (#2481)', async () => {
+    const deps = makeDeps();
+    const settleSpy = jest.spyOn(deps.jobs, 'settle');
+    const svc = createConceptDedup(deps);
+    const snap = await settle(svc, svc.startAnalysis('r-1'));
+    expect(snap.status).toBe('done');
+    // Without the terminal settle the doc keeps its initial 'running'
+    // snapshot and a cross-replica poll past the lease window rewrites a
+    // SUCCESSFUL job to failed.
+    expect(settleSpy).toHaveBeenCalledWith(expect.objectContaining({ status: 'done' }), { immediate: true });
+    expect(snap.finished_at).toEqual(expect.any(String));
+  });
+});
+
 describe('concept-dedup factory — the nearCap pass-through', () => {
   test('opts.nearCap reaches the injected finder as {cap}; bare opts stay {}', () => {
     const deps = makeDeps();

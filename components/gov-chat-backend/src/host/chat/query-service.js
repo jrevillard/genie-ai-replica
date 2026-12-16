@@ -2697,10 +2697,15 @@ class QueryService {
       // the message and compares against the stored value, so a full
       // 'conversations/<key>' id must not arrive normalized (convKey above is
       // only for the ownership edge).
-      const link = await this.chatHistoryService.linkQueryToConversation(queryId, message.conversationId, messageId, {
-        responseType: options.responseType || 'primary',
-        confidenceScore: options.confidenceScore || 1.0
-      });
+      // The defaults belong to the callee (linkQueryToConversation): it
+      // guards a confidence of 0 as legal, which a BFF-side `|| 1.0` would
+      // have coerced away.
+      const link = await this.chatHistoryService.linkQueryToConversation(
+        queryId,
+        message.conversationId,
+        messageId,
+        options
+      );
 
       logger.info('QueryService.query_linked_to_message', {
         queryId,

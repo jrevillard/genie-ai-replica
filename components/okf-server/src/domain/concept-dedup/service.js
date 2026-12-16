@@ -255,6 +255,18 @@ function createConceptDedup(deps) {
       job.status = 'error';
       job.error = err.message;
       logger.error('OKF dedup analysis failed', { repo_id, error: err.message });
+    } finally {
+      // #2481: the terminal mirror is awaited so any replica's poll reads the
+      // final state (the lease would otherwise read it as failed later).
+      job.finished_at = new Date().toISOString();
+      // A failed terminal mirror leaves a running doc until the registry's
+      // retries land (or give up): say so at the worker, the only place that
+      // knows the job itself succeeded.
+      if ((await jobs.settle(job, { immediate: true })) === false) {
+        logger.warn('OKF dedup analysis: terminal state not yet mirrored to the shared doc', {
+          job_id: job.job_id
+        });
+      }
     }
   }
 

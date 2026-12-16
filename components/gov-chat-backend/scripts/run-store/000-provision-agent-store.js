@@ -131,11 +131,17 @@ async function ensureStoreSchema(systemDb, database, collections, memoryCollecti
     const wantsCompound = memoryCollections.includes(name);
     if (!wantsTtl && !wantsCompound) continue;
     const indexes = await collection.indexes();
-    if (wantsTtl && !indexes.some((index) => index.type === 'ttl' && index.fields && index.fields[0] === 'expires_at')) {
+    if (
+      wantsTtl &&
+      !indexes.some((index) => index.type === 'ttl' && index.fields && index.fields[0] === 'expires_at')
+    ) {
       await collection.ensureIndex({ type: 'ttl', fields: ['expires_at'], expireAfter: 0 });
       console.log(`  Created ttl index: ${database}/${name}(expires_at)`);
     }
-    if (wantsCompound && !indexes.some((index) => index.type === 'persistent' && index.fields.join() === 'scope.user_id,created_at')) {
+    if (
+      wantsCompound &&
+      !indexes.some((index) => index.type === 'persistent' && index.fields.join() === 'scope.user_id,created_at')
+    ) {
       await collection.ensureIndex({ type: 'persistent', fields: ['scope.user_id', 'created_at'] });
       console.log(`  Created persistent index: ${database}/${name}(scope.user_id, created_at)`);
     }
@@ -175,7 +181,13 @@ module.exports = {
         'manifest.json is missing "ttlCollections": the array naming which agentCollections carry the ttl erasure index is required'
       );
     }
-    await ensureStoreSchema(db, manifest.database, manifest.agentCollections, manifest.memoryCollections, manifest.ttlCollections);
+    await ensureStoreSchema(
+      db,
+      manifest.database,
+      manifest.agentCollections,
+      manifest.memoryCollections,
+      manifest.ttlCollections
+    );
 
     const wanted = wantedGrants(manifest);
     for (const grant of wanted) {

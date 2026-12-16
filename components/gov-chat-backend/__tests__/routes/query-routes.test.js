@@ -3093,7 +3093,9 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
       queryData: { userId: 'user-123', sessionId: 's1', messages: [] }
     });
     const refusalStream = new Readable({ read() {} });
-    refusalStream.push(JSON.stringify({ error: 'PAUSE_ALREADY_DECIDED', message: 'this pause was already decided — single use' }));
+    refusalStream.push(
+      JSON.stringify({ error: 'PAUSE_ALREADY_DECIDED', message: 'this pause was already decided — single use' })
+    );
     refusalStream.push(null);
     axios.post.mockResolvedValue({ status: 409, headers: {}, data: refusalStream });
 
@@ -3393,9 +3395,7 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
     expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
-    mockStream.push(
-      `data: ${JSON.stringify(envelope('text_message_content', { text: 'partial' }, { seq: 0 }))}\n\n`
-    );
+    mockStream.push(`data: ${JSON.stringify(envelope('text_message_content', { text: 'partial' }, { seq: 0 }))}\n\n`);
     await new Promise((resolve) => setTimeout(resolve, 20));
     mockStream.push(
       `data: ${JSON.stringify(envelope('run_error', { code: 'error', message: 'upstream died' }, { seq: 1 }))}\n\n`

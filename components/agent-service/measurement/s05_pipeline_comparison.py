@@ -38,7 +38,9 @@ Environment: the probe's model knobs (``VLLM_LLM_ENDPOINT`` or
 ``OPEA_SSL_SKIP_VERIFY`` — the reads ``agent.config`` already makes)
 plus ``AGENT_VERIFICATION_VENUE`` (the venue label, the V06 harness's
 knob) plus the web source's trio (``AGENT_WEB_SEARCH_ENABLED=1``,
-``PII_SERVICE_URL``, ``AGENT_SEARXNG_URL``). The questions come from
+``PII_SERVICE_URL``, ``AGENT_SEARXNG_URL``). The pii URL is also read by
+app.py's pack gate (the sidecar's deployment, OKF pillar or web search);
+here it is the web port's endpoint. The questions come from
 ``tests/rag-benchmarks``' assessment subset through ITS loader
 (``protocol.evalset``) — reused, never copied.
 

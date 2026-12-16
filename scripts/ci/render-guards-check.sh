@@ -1456,6 +1456,16 @@ expect_doc_contains_all "the OKF pillar without the agent admits no agent-to-pii
   -- \
   $(valid_flags) --set okf.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
 
+# 38c. The ragas sidecar's credential-scoping anchor (#2771): VLLM_ENDPOINT
+#      is what the #1209 rule compares the judge base against. A deleted row
+#      passes every other gate while the rule goes inert again - the
+#      injected GPU bearer then travels to whatever RAGAS_JUDGE_BASE_URL
+#      names. The value is the OPEA tier's LLM endpoint (external nodeHost
+#      here), the same base the judge URL is derived from.
+expect_env_values "the ragas sidecar carries its credential-scoping anchor" \
+  test-genieai-umbrella-ragas-service VLLM_ENDPOINT https://gpu.ci-render.local:444/llm \
+  -- $(valid_flags) --set okf.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
+
 # 38. The OKF tier's HIGH-AVAILABILITY posture (ADR agentic-018 T13, ruling
 #     R1): okf-server is the single authorization authority and must answer
 #     while a pod is lost, so it runs TWO replicas behind a

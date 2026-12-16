@@ -208,12 +208,14 @@ def build_web_search_port(env=None, transport=None) -> WebSearchPort | None:
     The PRESENCE signal is the deployment's own INTENT
     (``AGENT_WEB_SEARCH_ENABLED``), never the shape of the knobs:
     ``PII_SERVICE_URL`` belongs to the OKF pillar (the ansible render sets it
-    unconditionally), so inferring presence from it would make every agent
-    deployment look half-wired — and a half-wired deployment is a 503 on every
-    run. The knob PAIR supplies the ENDPOINTS: an ENABLED deployment with an
-    incomplete pair is refused with the honest ``ValueError`` naming the
-    missing knob — a web search that redacts without searching, or searches
-    without redacting, is a lie the deployment believes.
+    unconditionally; on the chart it follows the pii-service's deployment,
+    OKF pillar or web search — see app.py's pack gate for the other reader),
+    so inferring presence from it would make every agent deployment look
+    half-wired — and a half-wired deployment is a 503 on every run. The knob
+    PAIR supplies the ENDPOINTS: an ENABLED deployment with an incomplete
+    pair is refused with the honest ``ValueError`` naming the missing knob —
+    a web search that redacts without searching, or searches without
+    redacting, is a lie the deployment believes.
     """
     source = os.environ if env is None else env
     if str(source.get("AGENT_WEB_SEARCH_ENABLED", "")).strip() != "1":

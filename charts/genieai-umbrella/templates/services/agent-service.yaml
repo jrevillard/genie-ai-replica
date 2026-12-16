@@ -652,11 +652,14 @@ spec:
     {{- if eq (include "genieai-umbrella.piiServiceEnabledFlag" .) "true" }}
     # The pii-service (PII_SERVICE_URL, #2772): deployed by the union of
     # its two consumers (the OKF pillar or the web search), so the egress
-    # row follows the deployment, not the web-search flag. Peer half of
-    # the service's own ingress rule (opea/networkpolicies.yaml) — one
-    # without the other passes every render gate and silently drops the
-    # traffic. The query passes it before any outbound search (POST
-    # /v1/pii/scan); the redaction pack fails closed when the scan fails.
+    # row follows the deployment, not the web-search flag. The enclosing
+    # agent.enabled gate still applies (this whole document is the agent's):
+    # with the agent off, the sidecar stays reachable by okf-server alone
+    # and no agent row exists on either policy half. Peer half of the
+    # service's own ingress rule (opea/networkpolicies.yaml) — one without
+    # the other passes every render gate and silently drops the traffic.
+    # The query passes it before any outbound search (POST /v1/pii/scan);
+    # the redaction pack fails closed when the scan fails.
     - to:
         - podSelector:
             matchLabels:

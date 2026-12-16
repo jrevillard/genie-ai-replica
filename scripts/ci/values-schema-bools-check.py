@@ -43,10 +43,11 @@ Usage:
 The chart's templates are read from the values file's sibling directory
 (`<chart>/templates`), which is where the helper's call sites live. A
 LOCAL dependency (`file://` in the chart's own `Chart.yaml` — the
-library chart) has its templates scanned too: Helm compiles a chart and
-its local dependencies into ONE template namespace, so the helper is
-callable from either side, and a library helper reads the PARENT's
-values — the ones this schema types.
+library chart) has its templates scanned too, one level deep: Helm
+compiles a chart and its dependencies into ONE template namespace, so
+the helper is callable from a dependency's side, and a library helper
+reads the PARENT's values — the ones this schema types. A registry
+dependency's side is not scanned; the gate names it in its output.
 """
 
 import json
@@ -375,34 +376,54 @@ def served_bool_knobs(templates_dir, label=""):
 
 
 def local_dependency_templates(chart_dir):
-    """(templates_dir, label) for every LOCAL dependency of the chart.
+    """(scan targets, skipped) for the chart's dependencies.
 
-    Helm compiles a chart's templates and its local dependencies' into
-    ONE template namespace, so the umbrella's helper is callable from a
-    dependency's templates too, and a library helper reads the PARENT's
-    values — the ones this gate's schema types. A dependency pulled from
-    a registry (`oci://`, an https repo) is somebody else's chart: it
-    does not call this chart's helpers, and its templates are not ours
-    to gate — only `file://` siblings are scanned. A dependency without
-    a `templates/` directory (a cargo chart) contributes nothing.
+    Helm compiles a chart's templates and ALL its dependencies' — local
+    and registry — into ONE template namespace, so the umbrella's helper
+    is callable from a dependency's templates whatever the dependency's
+    `repository` spells, and a library helper reads the PARENT's values
+    — the ones this gate's schema types.
+
+    The scan's bound is deliberate: it reads what this repository owns —
+    the `file://` siblings, ONE level deep (a nested library's own
+    dependencies are out of reach today). A registry dependency could
+    call the helper too; its side is NOT scanned, and the caller NAMES
+    it in the output — the bound is a printed fact, not a silence, and
+    the day the library chart moves to registry distribution the gate's
+    own log says its coverage stopped there. A dependency without a
+    `templates/` directory (a cargo chart) contributes nothing and is
+    not a skipped side. A DECLARED `file://` dependency whose directory
+    is missing is a loud failure: a side the manifest names and the disk
+    does not carry is a side the gate would silently not check.
     """
     manifest = chart_dir / "Chart.yaml"
     if not manifest.is_file():
-        return []
+        return [], []
     try:
         declared = yaml.safe_load(manifest.read_text(encoding="utf-8")) or {}
     except yaml.YAMLError as error:
         raise ValueError(f"the gate cannot read {manifest}: {error}") from error
     found = []
+    skipped = []
     for dep in declared.get("dependencies") or []:
+        if not isinstance(dep, dict):
+            raise ValueError(f"malformed dependency entry in {manifest}: {dep!r}")
         repository = dep.get("repository") or ""
+        name = dep.get("name") or "?"
         if not repository.startswith("file://"):
+            skipped.append(name)
             continue
         dep_dir = (chart_dir / repository[len("file://") :]).resolve()
+        if not dep_dir.is_dir():
+            raise ValueError(
+                f"the manifest declares dependency {name} at {repository}, "
+                f"but {dep_dir} is missing — the gate would silently not "
+                f"check that side"
+            )
         templates = dep_dir / "templates"
         if templates.is_dir():
-            found.append((templates, dep.get("name") or dep_dir.name))
-    return found
+            found.append((templates, name))
+    return found, skipped
 
 
 def schema_node(schema, path):
@@ -615,7 +636,7 @@ def main(argv):
     chart_dir = templates_dir.parent
     served, unresolved = served_bool_knobs(templates_dir)
     try:
-        dependencies = local_dependency_templates(chart_dir)
+        dependencies, skipped = local_dependency_templates(chart_dir)
     except ValueError as error:
         print(error)
         return 1
@@ -623,6 +644,12 @@ def main(argv):
         dep_served, dep_unresolved = served_bool_knobs(dep_templates, label)
         served |= dep_served
         unresolved += dep_unresolved
+    for label in skipped:
+        # A side the gate does not check, NAMED: a registry dependency
+        # shares Helm's one template namespace, so its templates could
+        # serve a parent-schema knob — the printed line is what turns
+        # that bound from a silence into a fact of the run.
+        print(f"not scanned (registry dependency): {label}")
     narrowed = []
     refused = []
     untyped = []

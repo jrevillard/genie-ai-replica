@@ -602,10 +602,13 @@ def test_a_local_dependency_call_site_the_scan_cannot_read_fails_loudly(
     assert "cannot read" in output
 
 
-def test_a_registry_dependency_is_not_scanned(tmp_path):
-    """A dependency pulled from a registry is somebody else's chart: it
-    does not call this chart's helpers, and its templates are not ours
-    to gate. A `boolEnvValue` call there is outside the contract."""
+def test_a_registry_dependency_is_named_but_not_scanned(tmp_path):
+    """A registry dependency shares Helm's one template namespace and
+    could call the helper too, but its side is not this repository's to
+    scan. The bound is a printed fact: the gate is green over zero
+    served knobs AND names the dependency it did not check — a
+    coverage bound that disappears silently is a bound nobody knows
+    about."""
     foreign_manifest = (
         "apiVersion: v2\n"
         "name: umbrella\n"
@@ -628,10 +631,11 @@ def test_a_registry_dependency_is_not_scanned(tmp_path):
     )
     # The umbrella's own templates were emptied, so a scanned foreign
     # template would report 1 knob and fail; not scanned, the gate is
-    # green over zero served knobs.
+    # green over zero served knobs — and says the side went unscanned.
     code, output = _run(chart)
     assert code == 0
     assert "admits the string half (0 knobs" in output
+    assert "not scanned (registry dependency): foreign" in output
 
 
 def test_a_missing_dependency_manifest_leaves_the_gate_standalone(tmp_path):
@@ -652,7 +656,8 @@ def test_a_missing_dependency_manifest_leaves_the_gate_standalone(tmp_path):
 def test_a_dependency_without_a_templates_directory_is_skipped(tmp_path):
     """A local dependency can be a cargo chart — it carries files the
     umbrella renders, not templates of its own. No `templates/`
-    directory, no call sites, nothing to scan."""
+    directory, no call sites, nothing to scan — and not a skipped side
+    either, so nothing is reported."""
     cargo_manifest = (
         "apiVersion: v2\n"
         "name: umbrella\n"
@@ -676,6 +681,35 @@ def test_a_dependency_without_a_templates_directory_is_skipped(tmp_path):
     code, output = _run(chart)
     assert code == 0
     assert "admits the string half (0 knobs" in output
+    assert "not scanned" not in output
+
+
+def test_a_declared_local_dependency_missing_from_disk_fails_loudly(tmp_path):
+    """A side the manifest names and the disk does not carry is a side
+    the gate would silently not check. The declared-but-missing sibling
+    fails the gate instead of shrinking it to the umbrella's half."""
+    chart = _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]), "")
+    (chart / "Chart.yaml").write_text(DEPENDENCY_MANIFEST, encoding="utf-8")
+    # No genieai-common sibling is created: the manifest names a side
+    # the checkout does not carry.
+    code, output = _run(chart)
+    assert code == 1
+    assert "genieai-common" in output
+    assert "missing" in output
+
+
+def test_a_malformed_dependency_entry_fails_loudly(tmp_path):
+    """A dependency entry that is not a mapping (`dependencies: [name]`,
+    a name-only shorthand) would crash the scan with a bare
+    AttributeError; the gate reports it in its own words instead."""
+    chart = _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]), "")
+    (chart / "Chart.yaml").write_text(
+        "apiVersion: v2\nname: umbrella\nversion: 0.0.0\ndependencies:\n  - genieai-common\n",
+        encoding="utf-8",
+    )
+    code, output = _run(chart)
+    assert code == 1
+    assert "malformed dependency entry" in output
 
 
 def test_an_unreadable_dependency_manifest_fails_loudly(tmp_path):

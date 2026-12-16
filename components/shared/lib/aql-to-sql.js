@@ -276,9 +276,26 @@ class AqlToSqlTranslator {
             this._matchOutsideLiterals(segment.content, joinFinder)
         );
         if (!joinSegment) {
-          // The join pattern appears only outside a FILTER clause (in a
-          // SORT, say): there is no join to carry into the ON clause —
-          // the join-less nested-FOR family (#2561).
+          // The join pattern inside a clause the join shape cannot carry
+          // (a LET, COLLECT, OPTIONS) is refused: the join-less fallback
+          // would emit invalid SQL with no diagnostic, where the old
+          // strip's guard refused this shape with a typed error.
+          const clauseSegment = segments.find(
+            (segment) =>
+              segment.keyword !== null &&
+              segment.keyword !== 'SORT' &&
+              segment.keyword !== 'LIMIT' &&
+              this._matchOutsideLiterals(segment.content, joinFinder)
+          );
+          if (clauseSegment) {
+            throw new AqlUnsupportedShapeError(
+              `A nested-FOR join condition inside a ${clauseSegment.keyword} clause cannot be expressed: ` +
+                'the join must be a FILTER conjunct.'
+            );
+          }
+          // Otherwise the pattern appears only outside a FILTER clause
+          // (in a SORT, say): there is no join to carry into the ON
+          // clause — the join-less nested-FOR family (#2561).
           logger.warn(`[AQL_TRANSLATE_NESTED_FOR] Join pattern not in a FILTER clause: ${sql}`);
           return this._translateCoreForLoop(sql, params);
         }
@@ -355,15 +372,29 @@ class AqlToSqlTranslator {
               let expr = letBody[2].trim();
               let isArrayIndex = false;
               if (expr.endsWith('[0]')) {
-                isArrayIndex = true;
-                expr = expr.slice(0, -3).trim();
+                const inner = expr.slice(0, -3).trim();
+                // The trailing [0] is the value's OWN accessor only when
+                // what precedes it is one operand - a parenthesized
+                // subquery or an atom. On a compound value
+                // (`n = d.a[0] == d.b[0]`) the index belongs to the last
+                // sub-operand, and moving it would index the comparison.
+                if (this._isParenGroup(inner) || /^[A-Za-z_][\w.]*((\[[^\[\]]*\])|(\([^()]*\)))*$/.test(inner)) {
+                  isArrayIndex = true;
+                  expr = inner;
+                }
               }
               if (this._isParenGroup(expr)) {
                 expr = expr.slice(1, -1).trim();
               }
-              let translatedExpr = /^(FOR|LET|RETURN)\s+/i.test(expr)
-                ? this.translateQuery(expr, params).sql
-                : this._translateExpression(expr);
+              let translatedExpr;
+              if (/^(FOR|LET|RETURN)\s+/i.test(expr)) {
+                translatedExpr = this.translateQuery(expr, params).sql;
+              } else {
+                // A value the operand scan cannot read (`n = d.a +`) is
+                // refused, never hoisted verbatim into the WITH clause.
+                this._requireReadableFilter(expr);
+                translatedExpr = this._translateExpression(expr);
+              }
               if (isArrayIndex) {
                 translatedExpr = `(${translatedExpr})[0]`;
               }
@@ -450,6 +481,10 @@ class AqlToSqlTranslator {
           'the remainder is not a complete expression.'
       );
     };
+    // AQL array expansion `[*]` is content the expression translation
+    // rewrites to `[]`: the scan reads the rewritten form, so its `*` is
+    // never a dangling arithmetic operator.
+    text = text.replace(/\[\*\]/g, '[]');
     const spans = this._literalSpans(text);
     // An unterminated literal cannot be read: the scan would treat its
     // tail as content and accept an expression that is not one - the
@@ -501,11 +536,15 @@ class AqlToSqlTranslator {
         while (j < text.length && /\s/.test(text[j])) j++;
         if (text[j] === ',') refused();
         // The star argument of COUNT(*) is an operand of its own, not a
-        // dangling arithmetic operator (#2828).
-        if (char === '(' && text[j] === '*' && text[j + 1] === ')') {
-          expectOperand = false;
-          i = j + 2;
-          continue;
+        // dangling arithmetic operator (#2828); spaces may surround it.
+        if (char === '(' && text[j] === '*') {
+          let k = j + 1;
+          while (k < text.length && /\s/.test(text[k])) k++;
+          if (text[k] === ')') {
+            expectOperand = false;
+            i = k + 1;
+            continue;
+          }
         }
         if (text[j] === closer) {
           // An empty array/object literal and an empty argument list

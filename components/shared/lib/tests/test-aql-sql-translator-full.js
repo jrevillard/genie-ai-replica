@@ -1838,6 +1838,44 @@ const testSuite = [
     // the join's own clause wherever it is written.
     aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d.a == 1 FILTER d._id == q._to AND d.b == 2 RETURN d.a`,
     expectedSql: `SELECT d.a FROM queries AS q JOIN documents AS d ON d._id = q._to WHERE (q.x == 1) AND (d.a == 1) AND (d.b == 2)`
+  },
+
+  // --- review round 1: the corrections ---
+  {
+    description: '[#2828-r1] an AQL array expansion [*] stays readable in a nested-FOR filter',
+    // The guard reads the rewritten form the expression translation
+    // produces ([*] -> []): the `*` is content, never a dangling operator.
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d.tags[*] == 'a' AND d._id == q._to RETURN d._id`,
+    expectedSql: `SELECT d._id FROM queries AS q JOIN documents AS d ON d._id = q._to WHERE (q.x == 1) AND (d.tags[] == 'a')`
+  },
+  {
+    description: '[#2828-r1] COUNT( * ) with spaces around the star stays readable',
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d._id == q._to AND COUNT( * ) == 1 RETURN d._id`,
+    expectedSql: `SELECT d._id FROM queries AS q JOIN documents AS d ON d._id = q._to WHERE (q.x == 1) AND (COUNT(*) == 1)`
+  },
+  {
+    description: '[#2840-r1] a join inside a LET clause is refused, not silently degraded to the fallback',
+    // The join-less fallback emitted invalid SQL here (a dangling WHERE);
+    // base refused through the old strip's guard - the typed refusal
+    // keeps that contract.
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER LET n = d.a AND d._id == q._to RETURN d._id`,
+    expectedError: 'the join must be a FILTER conjunct',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2840-r1] a trailing [0] that belongs to a sub-operand stays put (#2840)',
+    // `n = d.a[0] == d.b[0]` ends on a sub-operand's index: hoisting it
+    // as the value's own accessor indexed the comparison instead.
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d._id == q._to LET n = d.a[0] == d.b[0] RETURN n`,
+    expectedSql: `WITH n = d.a[0] == d.b[0] SELECT n FROM queries AS q JOIN documents AS d ON d._id = q._to WHERE q.x == 1`
+  },
+  {
+    description: '[#2840-r1] a LET value ending on a dangling operator is refused, not hoisted (#2840)',
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d._id == q._to LET n = d.a + FILTER d.y == 1 RETURN n`,
+    expectedError: 'unreadable filter',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
   }
 ];
 

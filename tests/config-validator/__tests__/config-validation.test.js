@@ -996,7 +996,13 @@ describe('Configuration Validation Suite', () => {
 
     test('the ragas-service compose block carries judge/embedder env with inherited defaults', () => {
       const full = fs.readFileSync(COMPOSE_FILE, 'utf8');
-      const block = full.slice(full.indexOf('  ragas-service:'), full.indexOf('  document-repository:'));
+      // The block is bounded by the NEXT service key: slicing to
+      // document-repository swallowed agent-service/retrieval-service, so a
+      // row asserted here could match a sibling and stay green with the
+      // ragas row deleted.
+      const start = full.indexOf('  ragas-service:');
+      const next = full.slice(start + 1).search(/\n  [a-z][a-z0-9-]*:\n/);
+      const block = full.slice(start, start + 1 + next);
       // #2771: the deployment's own base + bearer are the anchor of the
       // #1209 scoping rule — without them it is inert and the injected
       // judge key travels to any judge base.

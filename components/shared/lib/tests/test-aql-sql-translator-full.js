@@ -1433,6 +1433,35 @@ const testSuite = [
     expectedSql: `SELECT d._id FROM queries AS q JOIN documents AS d ON d._id = q._to WHERE (q.x == 1) AND (COUNT(*) > 0)`
   },
   {
+    description: '[#2757] a bind variable named and in operator position stays readable (#2757)',
+    // The text reaches the guard after @and was rewritten to :and, so the
+    // preceding character is a colon.
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d._id == q._to AND @and AND d.x == 1 RETURN d._id`,
+    expectedSql: `SELECT d._id FROM queries AS q JOIN documents AS d ON d._id = q._to WHERE (q.x == 1) AND (:and AND d.x == 1)`
+  },
+  {
+    description: '[#2757] a parenthesized join alone is dropped, not refused (#2757)',
+    // The join is the group's whole content: after the strip the filter
+    // holds an empty group only, which is no filter - the same outcome as
+    // the unparenthesized join.
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER (d._id == q._to) RETURN d._id`,
+    expectedSql: `SELECT d._id FROM queries AS q JOIN documents AS d ON d._id = q._to WHERE q.x == 1`
+  },
+  {
+    description: '[#2757] a comparison left by the join strip is refused (#2757)',
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d._id == q._to == 1 RETURN d._id`,
+    expectedError: 'join condition leaves an unreadable filter',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2757] a trailing comma in a call is refused (#2757)',
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d._id == q._to AND CONCAT(d.a,) == 1 RETURN d._id`,
+    expectedError: 'join condition leaves an unreadable filter',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
     description: '[#2581-10] a LET after a LIMIT is hoisted, not refused (#2581)',
     // LET is row-wise: the WITH alias filters nothing, the LIMIT still
     // bounds the FROM stream.

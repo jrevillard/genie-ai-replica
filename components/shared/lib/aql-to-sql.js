@@ -288,9 +288,13 @@ class AqlToSqlTranslator {
             filterParts.push(segment.content);
           }
         }
-        const extraFilters = filterParts.map((f) => {
+        const extraFilters = filterParts.flatMap((f) => {
+          // A filter that is only empty groups is what a parenthesized
+          // join leaves behind: it carries no predicate, exactly like the
+          // unparenthesized join, which leaves nothing at all.
+          if (/^(\(\s*\)\s*)+$/.test(f.trim())) return [];
           this._requireReadableFilter(f);
-          return this._translateExpression(f);
+          return [this._translateExpression(f)];
         });
         // Every filter the traversal ANDs - the outer FILTER first - is
         // joined parenthesized: a bare join would let an OR inside one
@@ -317,10 +321,15 @@ class AqlToSqlTranslator {
    * database refuses at query time (#2757). Re-deriving the expression
    * would be a rewrite; refusing is the honest, smallest change.
    *
-   * The scan skips string literals like the rest of the file: a
-   * conjunction inside a literal is content, and a conjunction glued to
-   * surrounding text (`q.and` an attribute, `@and` a bind variable) is
-   * not one.
+   * The scan is the file's literal-aware convention: a keyword inside a
+   * string literal is content, and a keyword glued to surrounding text
+   * (`q.and` an attribute, `:and` a bind variable) is not a keyword. It
+   * tracks operand position only - the shapes the strip leaves are a
+   * conjunction without an operand on either side of it, and an empty
+   * group. Balanced brackets and closed literals are NOT checked here:
+   * the nested-FOR match itself can hand this a text cut mid-subquery
+   * (a RETURN inside a LET value ends the match), and a real service
+   * query relies on the translation of that text today.
    *
    * @param {string} text - the filter remainder after the join strip
    */
@@ -328,7 +337,7 @@ class AqlToSqlTranslator {
     const refused = () => {
       throw new AqlUnsupportedShapeError(
         `A nested-FOR join condition leaves an unreadable filter ('${text.trim()}'): ` +
-          'the join is one operand of a conjunction in the inner FILTER.'
+          'the remainder is not a complete expression.'
       );
     };
     let quote = null;
@@ -365,17 +374,28 @@ class AqlToSqlTranslator {
         i++;
         continue;
       }
-      const operator = text.slice(i).match(/^(&&|\|\||!|\b(AND|OR|NOT|XOR)\b)/i);
-      if (operator && !(i > 0 && /[\w.@]/.test(text[i - 1]))) {
-        // NOT and ! are prefix operators: they may open an operand.
-        const isPrefix = /^(NOT|!)$/i.test(operator[0]);
+      // A conjunction is a whole word, and NOT / ! open an operand.
+      const conjunction = text.slice(i).match(/^(&&|\|\||!|\b(AND|OR|NOT|XOR)\b)/i);
+      if (conjunction && !(i > 0 && /[\w.:]/.test(text[i - 1]))) {
+        const isPrefix = /^(NOT|!)$/i.test(conjunction[0]);
         if (expectOperand && !isPrefix) refused();
         expectOperand = true;
-        i += operator[0].length;
+        i += conjunction[0].length;
+        continue;
+      }
+      // A comparison operator is infix: it closes an operand and opens
+      // one (`a == 1 == 1` stays readable; a leading `== 1` does not).
+      const comparison = text.slice(i).match(/^(==|!=|<=|>=|<>|=|<|>)/);
+      if (comparison) {
+        if (expectOperand) refused();
+        expectOperand = true;
+        i += comparison[0].length;
         continue;
       }
       if (char === ')' || char === ',') {
         if (expectOperand) refused();
+        // A comma opens the next argument, an operand of its own.
+        expectOperand = char === ',';
         i++;
         continue;
       }

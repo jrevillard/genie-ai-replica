@@ -137,8 +137,8 @@ def _vllm_timeout_is_a_client_timeout(module) -> bool:
     return any(_carries_vllm_timeout(n) for n in ast.walk(tree) if isinstance(n, ast.Call))
 
 
-def _bindings_of(source: str, name: str) -> list[tuple[str, ast.expr | None]]:
-    """Every binding of *name* in *source*: (kind, value) per occurrence.
+def _bindings_of(source: str, name: str) -> list[tuple[type, ast.expr | None]]:
+    """Every binding of *name* in *source*: (node class, value) per occurrence.
 
     Every shape that can change the effective value, not only ``X = ...``:
     a plain or annotated assignment (``X = v`` / ``X: t = v``, the latter with
@@ -149,9 +149,8 @@ def _bindings_of(source: str, name: str) -> list[tuple[str, ast.expr | None]]:
     value. Nested scopes are walked too: a binding under a module-level
     ``if``/``try`` is still executed at import.
     """
-    found: list[tuple[str, ast.expr | None]] = []
+    found: list[tuple[type, ast.expr | None]] = []
     for node in ast.walk(ast.parse(source)):
-        kind = type(node).__name__
         if isinstance(node, ast.Assign):
             targets, value = node.targets, node.value
         elif isinstance(node, (ast.AnnAssign, ast.AugAssign, ast.NamedExpr)):
@@ -163,7 +162,7 @@ def _bindings_of(source: str, name: str) -> list[tuple[str, ast.expr | None]]:
         else:
             continue
         if name in _target_names(targets):
-            found.append((kind, value))
+            found.append((type(node), value))
     return found
 
 
@@ -177,11 +176,11 @@ def _only_binding(source: str, name: str):
     """
     bindings = _bindings_of(source, name)
     if len(bindings) != 1:
-        shapes = ", ".join(kind for kind, _ in bindings) or "none"
+        shapes = ", ".join(node_class.__name__ for node_class, _ in bindings) or "none"
         return f"<{len(bindings)} binding(s) of {name} ({shapes}), expected exactly one plain assignment>"
-    kind, value = bindings[0]
-    if kind != "Assign":
-        return f"<{name} bound by {kind}, not a plain assignment>"
+    node_class, value = bindings[0]
+    if node_class is not ast.Assign:
+        return f"<{name} bound by {node_class.__name__}, not a plain assignment>"
     if value is None:
         return f"<unreadable assignment: {name} annotated with no value>"
     return value

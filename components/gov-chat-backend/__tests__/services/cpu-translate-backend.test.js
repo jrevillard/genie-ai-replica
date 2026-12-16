@@ -310,6 +310,29 @@ describe('CpuTranslateBackend', () => {
       expect(backend.workerError).toBeNull();
     });
 
+    it("a shutdown's late exit still drains the in-flight translations", async () => {
+      backend.initialized = true;
+      backend.workerReady = true;
+      const settled = backend.translate(['Hello'], 'en', 'fr').catch((error) => error);
+
+      // terminate() resolves and nulls the worker; the worker's own exit
+      // handler then fires late. With nothing left to serve the queue, the
+      // pending translation must reject with the exit cause, not wait for
+      // the one-hour timeout that would mislabel it (#2739).
+      const terminatePromise = backend.terminate();
+      mockWorker._fireExit(0);
+      await terminatePromise;
+      expect(backend.worker).toBeNull();
+
+      lastHandler('exit')(0);
+
+      // A regression that re-introduced the early return leaves this
+      // pending until the one-hour timeout: the test then times out.
+      const error = await settled;
+      expect(error.cause.message).toMatch(/worker exited/i);
+      expect(backend.messageQueue.size).toBe(0);
+    });
+
     it('terminate never respawns', async () => {
       backend.initialized = true;
       backend.workerReady = true;

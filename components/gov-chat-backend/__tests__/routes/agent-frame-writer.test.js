@@ -3414,15 +3414,62 @@ describe('POST /api/queries/stream — the pause projection (plan-3 Task 1)', ()
     const response = await responsePromise;
 
     expect(response.status).toBe(200);
+    // The relay DID deliver a translated unit before the cut (otherwise the
+    // assertions below would pass for the wrong reason).
+    const frames = parseSSEEvents(response.text);
+    expect(frames.some((f) => f.type === 'chunk' && String(f.content).startsWith('fr:'))).toBe(true);
     const finalizeArg = queryService.finalizeStreamQuery.mock.calls[0][3];
     expect(finalizeArg.agent_run.outcome).toBe('interrupted');
     expect(finalizeArg.translation_status).toBeUndefined();
-    const frames = parseSSEEvents(response.text);
+    expect(finalizeArg.answer_translation_status).toBeUndefined();
+    expect(finalizeArg.query_translation_status).toBeUndefined();
     const verdictFrame = frames.find((f) => f.type === 'agent_verdict');
-    // Never the streaming-units annotation: the units before the cut were
-    // not the answer's translation. (The frame may carry the service's own
-    // 'none'.)
-    expect(verdictFrame.translation_mode).not.toBe('streaming-units');
+    // The service's own 'none' stands: the units before the cut were not
+    // the answer's translation, so no streaming-units annotation.
+    expect(verdictFrame.translation_mode).toBe('none');
+  });
+
+  it('a relay unit that FAILS then the stream is CUT persists NO translation_status — the failure latch does not travel', async () => {
+    // The truncation twin of the pause case below: the failure latch is
+    // read only after the flush, so a SUCCESSFUL relay cannot exercise its
+    // gate (the latch is false whatever the gate says). Here the unit
+    // FAILS and the stream is then cut with no terminal fact: the latch is
+    // true and truncated is true, and persisting 'failed' would claim a
+    // translation outcome on a turn whose text was partial.
+    process.env.STREAMING_TRANSLATION_ENABLED = '1';
+    setupAgentQuery();
+    translationService.init.mockResolvedValue(undefined);
+    translationService.translateMarkdown.mockRejectedValue(new Error('translator down'));
+    const mockStream = new Readable({ read() {} });
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
+
+    const responsePromise = authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'Book a slot' }],
+      context: { language: 'FR' }
+    });
+    responsePromise.catch(() => {});
+    for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
+      await flush(10);
+    }
+    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
+    mockStream.push(`data: ${JSON.stringify(envelope('run_started', { question: 'q' }, { seq: 0 }))}\n\n`);
+    mockStream.push(
+      `data: ${JSON.stringify(envelope('text_message_content', { text: 'Partial answer' }, { seq: 1 }))}\n\n`
+    );
+    await flush();
+    mockStream.push(null); // cut: no terminal
+
+    const response = await responsePromise;
+
+    expect(response.status).toBe(200);
+    const frames = parseSSEEvents(response.text);
+    const finalizeArg = queryService.finalizeStreamQuery.mock.calls[0][3];
+    expect(finalizeArg.agent_run.outcome).toBe('interrupted');
+    expect(finalizeArg.translation_status).toBeUndefined();
+    expect(finalizeArg.answer_translation_status).toBeUndefined();
+    expect(finalizeArg.query_translation_status).toBeUndefined();
+    expect(frames[frames.length - 1].translationFailed).toBe(false);
   });
 
   it('a relay unit that FAILS then the run pauses persists NO translation_status — the failure latch does not travel', async () => {

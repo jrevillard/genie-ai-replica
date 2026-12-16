@@ -1978,9 +1978,18 @@ async function dedupAnalyze(req, res, next) {
   }
 }
 
-/** #2232 — GET .../dedup/analyze/:job_id — the poll (404 for a foreign id). */
-async function dedupPoll(req, res) {
-  const job = await dedupService.getAnalysisJob(req.params.job_id);
+/** #2232 — GET .../dedup/analyze/:job_id — the poll (404 for a foreign id).
+ * A job-store outage rejects out of the registry with JOB_STORE_UNAVAILABLE
+ * (#2787, status 503) and the shared error handler answers it as its 503,
+ * never as the not-found 404. The catch forwards only: Express 4 does not
+ * catch an async handler's rejection by itself. */
+async function dedupPoll(req, res, next) {
+  let job;
+  try {
+    job = await dedupService.getAnalysisJob(req.params.job_id);
+  } catch (err) {
+    return next(err);
+  }
   if (!job || job.repo_id !== req.params.repo_id) {
     return res.status(404).json({
       error: 'DEDUP_JOB_NOT_FOUND',

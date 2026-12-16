@@ -33,7 +33,18 @@ from typing import Protocol, runtime_checkable
 
 from capabilities.model import ToolCallRequest
 
-from .continuation import canonical_json
+from .continuation import canonical_json  # re-exported: the adapter's digest material (L1 keeps the leaf on the port)
+
+__all__ = [
+    "AuditVerdict",
+    "RunAudit",
+    "RunRecord",
+    "RunStore",
+    "RunStoreUnavailable",
+    "RunUsageEntry",
+    "ToolAuditEntry",
+    "canonical_json",
+]
 
 
 @dataclass(frozen=True)
@@ -200,14 +211,3 @@ class RunAudit:
                 approved_at=self._now() if approved else None,
             )
         )
-
-
-__all__ = [
-    "AuditVerdict",
-    "RunAudit",
-    "RunRecord",
-    "RunStore",
-    "RunStoreUnavailable",
-    "RunUsageEntry",
-    "ToolAuditEntry",
-]

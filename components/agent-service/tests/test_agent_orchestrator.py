@@ -157,6 +157,7 @@ def _full_env(**overrides) -> dict:
         "AGENT_TOOL_MAX_RESULTS": "8",
         "AGENT_TOOL_MAX_RESULT_BYTES": "65536",
         "AGENT_VERDICT_JUDGE_TIMEOUT_MS": "5000",
+        "AGENT_AUDIT_KEY": "the-tests-audit-key",
     }
     return {**values, **overrides}
 
@@ -223,6 +224,43 @@ def test_the_pause_secret_is_a_tolerant_read_that_defaults_to_empty():
     config = OrchestratorConfig.load(env=_full_env(AGENT_PAUSE_SECRET="  s3cr3t  "))
     assert config.pause_secret == "s3cr3t"
     assert OrchestratorConfig.load(env=_full_env()).pause_secret == ""
+
+
+def test_the_audit_key_is_a_required_knob():
+    """AGENT_AUDIT_KEY is REQUIRED (fail-closed): the audit rows' digest
+    and MAC have no key material without it, and a run whose evidence
+    cannot be keyed is a run whose exactly-once gate is broken — the
+    config load refuses, naming the knob, before any run is served."""
+    with pytest.raises(MissingKnobsError) as missing:
+        OrchestratorConfig.load(env=_full_env(AGENT_AUDIT_KEY=""))
+    assert "AGENT_AUDIT_KEY" in missing.value.knobs
+    with pytest.raises(MissingKnobsError) as missing:
+        OrchestratorConfig.load(env=_full_env(AGENT_AUDIT_KEY="   "))
+    assert "AGENT_AUDIT_KEY" in missing.value.knobs
+
+
+def test_the_audit_key_is_trimmed_and_carried_verbatim():
+    config = OrchestratorConfig.load(env=_full_env(AGENT_AUDIT_KEY="  audit-key-1  "))
+    assert config.audit_key == "audit-key-1"
+
+
+def test_the_retention_knob_defaults_to_ninety_days():
+    """ADR-018 T10: the audit, the run record and the usage ledger expire
+    at the same figure by default (90 days); a deployment that reports
+    cost over a longer window raises it."""
+    assert OrchestratorConfig.load(env=_full_env(AGENT_AUDIT_KEY="k")).run_retention_days == 90
+    assert OrchestratorConfig.load(env=_full_env(AGENT_AUDIT_KEY="k")).retention_s == 90 * 86400
+
+
+@pytest.mark.parametrize("broken", [{"AGENT_RUN_RETENTION_DAYS": "abc"}, {"AGENT_RUN_RETENTION_DAYS": "0"}])
+def test_a_broken_retention_falls_back_to_the_default(broken):
+    assert OrchestratorConfig.load(env=_full_env(AGENT_AUDIT_KEY="k", **broken)).run_retention_days == 90
+
+
+def test_an_explicit_retention_is_honored():
+    config = OrchestratorConfig.load(env=_full_env(AGENT_AUDIT_KEY="k", AGENT_RUN_RETENTION_DAYS="180"))
+    assert config.run_retention_days == 180
+    assert config.retention_s == 180 * 86400
 
 
 @pytest.mark.parametrize(

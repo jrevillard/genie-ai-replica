@@ -46,13 +46,13 @@ from collections.abc import Callable
 
 from cryptography.fernet import Fernet, InvalidToken
 
-from agent.continuation import canonical_json
 from agent.run_store import (
     AuditVerdict,
     RunRecord,
     RunStoreUnavailable,
     RunUsageEntry,
     ToolAuditEntry,
+    canonical_json,
 )
 
 logger = logging.getLogger(__name__)

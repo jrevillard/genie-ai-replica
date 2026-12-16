@@ -829,6 +829,7 @@ REQUIRED_KNOBS = (
     "AGENT_TOOL_MAX_RESULTS",
     "AGENT_TOOL_MAX_RESULT_BYTES",
     "AGENT_VERDICT_JUDGE_TIMEOUT_MS",
+    "AGENT_AUDIT_KEY",
 )
 """The REQUIRED run-budget knobs the orchestrator reads fail-closed — one
 home for the suites that pin the fail-closed surface."""

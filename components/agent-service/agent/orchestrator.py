@@ -196,6 +196,8 @@ class OrchestratorConfig:
     turns_max_chars: int
     pause_ttl_s: int = 86400
     pause_secret: str = ""
+    audit_key: str = ""
+    run_retention_days: int = 90
     memory_recall_limit: int = 10
     memory_block_max_bytes: int = 4096
     memory_item_max_bytes: int = 1024
@@ -210,6 +212,13 @@ class OrchestratorConfig:
             max_results=self.operation_budget.max_results,
             max_result_bytes=self.operation_budget.max_result_bytes,
         )
+
+    @property
+    def retention_s(self) -> int:
+        """The per-run collections' retention in seconds (T10): the
+        ``expires_at`` every run record, usage entry and audit row
+        carries."""
+        return self.run_retention_days * 86400
 
     @classmethod
     def load(cls, env=None) -> "OrchestratorConfig":
@@ -237,6 +246,13 @@ class OrchestratorConfig:
         tool_max_results = required_positive_int(source, "AGENT_TOOL_MAX_RESULTS", failed)
         tool_max_result_bytes = required_positive_int(source, "AGENT_TOOL_MAX_RESULT_BYTES", failed)
         judge_timeout_ms = required_positive_int(source, JUDGE_TIMEOUT_KNOB, failed)
+        # The audit key is REQUIRED like the budget knobs (ADR-017 D4 as
+        # amended by R9): the rows' digest and MAC have no key material
+        # without it — an audit-key-less deployment would serve runs whose
+        # exactly-once evidence cannot be written or verified.
+        audit_key = str(source.get("AGENT_AUDIT_KEY", "")).strip()
+        if not audit_key:
+            failed.append("AGENT_AUDIT_KEY")
         if failed:
             # The knob refusal aggregates FIRST: a deployment with several
             # defects sees every missing knob named in one 503, not one at
@@ -253,6 +269,11 @@ class OrchestratorConfig:
         turns_max_chars = tolerant_positive_int(source, "AGENT_TURNS_MAX_CHARS", 12000)
         pause_ttl_s = tolerant_positive_int(source, "AGENT_PAUSE_TTL", 86400)
         pause_secret = str(source.get("AGENT_PAUSE_SECRET", "")).strip()
+        # The per-run collections' retention (ADR-018 T10): the audit at
+        # 90 days, the run record with it, the usage ledger at the same
+        # figure by default — one knob, raised by a deployment that
+        # reports cost over a longer window.
+        run_retention_days = tolerant_positive_int(source, "AGENT_RUN_RETENTION_DAYS", 90)
         memory_recall_limit = tolerant_positive_int(source, "AGENT_MEMORY_RECALL_LIMIT", 10)
         memory_block_max_bytes = tolerant_positive_int(source, "AGENT_MEMORY_BLOCK_MAX_BYTES", 4096)
         memory_item_max_bytes = tolerant_positive_int(source, "AGENT_MEMORY_ITEM_MAX_BYTES", 1024)
@@ -280,6 +301,8 @@ class OrchestratorConfig:
             turns_max_chars=turns_max_chars,
             pause_ttl_s=pause_ttl_s,
             pause_secret=pause_secret,
+            audit_key=audit_key,
+            run_retention_days=run_retention_days,
             memory_recall_limit=memory_recall_limit,
             memory_block_max_bytes=memory_block_max_bytes,
             memory_item_max_bytes=memory_item_max_bytes,

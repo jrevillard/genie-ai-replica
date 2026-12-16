@@ -413,7 +413,7 @@ def local_dependency_templates(chart_dir):
         repository = dep.get("repository") or ""
         name = dep.get("name") or "?"
         if not repository.startswith("file://"):
-            skipped.append(name)
+            skipped.append((name, repository))
             continue
         dep_dir = (chart_dir / repository[len("file://") :]).resolve()
         if not dep_dir.is_dir():
@@ -649,12 +649,11 @@ def main(argv):
         dep_served, dep_unresolved = served_bool_knobs(dep_templates, label)
         served |= dep_served
         unresolved += dep_unresolved
-    for label in skipped:
-        # A side the gate does not check, NAMED: a registry dependency
-        # shares Helm's one template namespace, so its templates could
-        # serve a parent-schema knob — the printed line is what turns
-        # that bound from a silence into a fact of the run.
-        print(f"not scanned (registry dependency): {label}")
+    for name, repository in skipped:
+        # The bound, named — why a side goes unscanned is
+        # local_dependency_templates' to explain; the line derives the
+        # reason from what discovery classified.
+        print(f"not scanned ({repository}): {name}")
     narrowed = []
     refused = []
     untyped = []

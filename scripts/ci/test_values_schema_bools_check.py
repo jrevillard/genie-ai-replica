@@ -534,6 +534,12 @@ env: {{ include "genieai-umbrella.boolEnvValue" (dict "value" $keycloak.verifyEm
 {{- end -}}
 """
 
+UNREADABLE_HELPER = (
+    '{{- define "genieai-common.probe" -}}\n'
+    'env: {{ include "genieai-umbrella.boolEnvValue" $mystery }}\n'
+    "{{- end -}}\n"
+)
+
 DEPENDENCY_MANIFEST = (
     "apiVersion: v2\n"
     "name: umbrella\n"
@@ -587,14 +593,10 @@ def test_a_local_dependency_call_site_the_scan_cannot_read_fails_loudly(
     """A call site the scan cannot read fails wherever it sits. The
     message names the dependency's file, so the report points at the
     right chart."""
-    unreadable = (
-        '{{- define "genieai-common.probe" -}}\n'
-        'env: {{ include "genieai-umbrella.boolEnvValue" $mystery }}\n'
-        "{{- end -}}\n"
-    )
     code, output = _run(
         _chart_with_dependency(
-            tmp_path, (["boolean", "string"], ["boolean", "string"]), unreadable
+            tmp_path, (["boolean", "string"], ["boolean", "string"]),
+            UNREADABLE_HELPER,
         )
     )
     assert code == 1
@@ -635,7 +637,7 @@ def test_a_registry_dependency_is_named_but_not_scanned(tmp_path):
     code, output = _run(chart)
     assert code == 0
     assert "admits the string half (0 knobs" in output
-    assert "not scanned (registry dependency): foreign" in output
+    assert "not scanned (oci://registry.example/foreign): foreign" in output
 
 
 def test_a_missing_dependency_manifest_leaves_the_gate_standalone(tmp_path):
@@ -716,9 +718,7 @@ def test_an_unreadable_dependency_manifest_fails_loudly(tmp_path):
     """A `Chart.yaml` the gate cannot parse leaves the dependency list
     unknown — a dependency the gate cannot see is a side it does not
     check, so the gate says so instead of passing over it."""
-    chart = _chart_with_dependency(
-        tmp_path, (["boolean", "string"], ["boolean", "string"]), None
-    )
+    chart = _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]), "")
     (chart / "Chart.yaml").write_text("dependencies: [oops\n", encoding="utf-8")
     code, output = _run(chart)
     assert code == 1
@@ -785,11 +785,7 @@ def test_a_nameless_local_dependency_is_labelled_by_its_directory(tmp_path):
         "  - repository: file://../genieai-common\n"
         "    version: 0.1.0\n"
     )
-    unreadable = (
-        '{{- define "genieai-common.probe" -}}\n'
-        'env: {{ include "genieai-umbrella.boolEnvValue" $mystery }}\n'
-        "{{- end -}}\n"
-    )
+    unreadable = UNREADABLE_HELPER
     code, output = _run(
         _chart_with_dependency(
             tmp_path, (["boolean", "string"], ["boolean", "string"]), unreadable,

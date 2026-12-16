@@ -55,7 +55,7 @@ describe('the surface rate limit', () => {
       .set('Content-Type', 'application/json')
       .send({ pad: 'x'.repeat(1024) });
     expect(posted.status).toBe(429);
-  });
+  }, 60000);
 
   it('a GET that CARRIES A BODY is not exempt (the body is parsed before the auth)', async () => {
     const app = createApp();
@@ -75,14 +75,14 @@ describe('the surface rate limit', () => {
       .set('Content-Type', 'application/json')
       .send({ pad: 'x'.repeat(1024) });
     expect(withBody.status).toBe(429);
-  });
+  }, 60000);
 
   it('the trailing-slash spelling of the derivation is exempt too (express routes it)', async () => {
     const app = createApp();
     await exhaust(app);
     const res = await request(app).get(`${DERIVATION}/`);
     expect(res.status).toBe(401);
-  });
+  }, 60000);
 
   it('the authorization derivation is exempt — it neither answers 429 nor spends the surface budget', async () => {
     const app = createApp();

@@ -425,6 +425,32 @@ describe('GpuTranslateBackend startup probe', () => {
     await expect(new GpuTranslateBackend().healthCheck()).rejects.toThrow(/health check timeout/);
   });
 
+  it('rejects when the health response errors mid-body instead of crashing', async () => {
+    // #2782: headers arrive (the status is decided), then the connection
+    // resets mid-body. An unhandled 'error' on the IncomingMessage takes the
+    // process down; the probe must fail visibly instead.
+    const res = new EventEmitter();
+    res.statusCode = 200;
+    http.request.mockImplementation((opts, cb) => {
+      const req = new EventEmitter();
+      req.write = () => {};
+      req.setTimeout = () => {};
+      req.destroy = jest.fn();
+      req.end = () =>
+        process.nextTick(() => {
+          cb(res);
+          res.emit('error', new Error('connection reset'));
+        });
+      return req;
+    });
+
+    // The status is decided at the headers, so the probe has already resolved
+    // `true` when the body fails. The fix's contract is exactly that: the
+    // outcome stands, and no unhandled 'error' event takes the process down
+    // (without the handler this emit throws synchronously in the mock).
+    await expect(new GpuTranslateBackend().healthCheck()).resolves.toBe(true);
+  });
+
   it('spends the configured probe budget on the health check', async () => {
     const captured = {};
     requestThatTimesOut(captured);

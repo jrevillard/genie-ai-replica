@@ -645,7 +645,11 @@ module.exports = (queryService) => {
       });
 
       stream.on('end', () => {
-        if (fullResponseText && res.writableEnded === false) {
+        // An upstream answer can end without a single content frame (error or
+        // metadata frames only). The client still needs the metadata + done
+        // frames and the response end — leaving the stream open would hold the
+        // request slot and write keepalive comments forever.
+        if (res.writableEnded === false) {
           doHandleStreamDone();
         }
       });

@@ -405,6 +405,11 @@ function seamRunOutcome(event, usageRecord) {
   return typeof code === 'string' && code ? code : 'error';
 }
 
+// The event-less stream's pinned message (#2570): ONE home — the streaming
+// frame writer and the non-streaming JSON consumer raise the same wording,
+// and a wording change must not drift between them.
+const SEAM_NO_ANSWER_MESSAGE = 'the upstream stream ended without an answer';
+
 /**
  * The per-run attribution writer pair both consumers share — ONE home for
  * the fire-and-forget discipline (an attribution write failure must never
@@ -571,6 +576,7 @@ module.exports = {
   clientFacingMetadata,
   captureRunStart,
   seamRunOutcome,
+  SEAM_NO_ANSWER_MESSAGE,
   createAgentRunAttribution,
   passthroughBody,
   readUpstreamBody,

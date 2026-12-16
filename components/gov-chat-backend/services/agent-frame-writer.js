@@ -4,13 +4,14 @@ const axios = require('axios');
 const { trace } = require('@opentelemetry/api');
 const { logger, spanAttrs } = require('../shared-lib');
 const { agentRunUrl } = require('./agent-routing');
-const { parseAgentSeamLine } = require('./agent-seam-parser');
+const { parseAgentSeamLine, seamSpoke } = require('./agent-seam-parser');
 const {
   resolveUpstreamTimeoutMs,
   deriveDeadlineMs,
   assembleAgentMetadata,
   captureRunStart,
   seamRunOutcome,
+  SEAM_NO_ANSWER_MESSAGE,
   createAgentRunAttribution,
   readUpstreamBody,
   passthroughBody,
@@ -934,11 +935,11 @@ async function proxyAgentRun({
   // chunk handler and the end-of-stream remainder flush.
   const handleSeamDataLine = (dataContent) => {
     const parsed = parseAgentSeamLine(dataContent);
+    // The shared depth predicate: ANY parsed seam content counts as spoken.
+    seamContentSeen = seamContentSeen || seamSpoke(parsed);
     if (parsed.type === 'event') {
-      seamContentSeen = true;
       onSeamEvent(parsed.event);
     } else if (parsed.type === 'usage_record') {
-      seamContentSeen = true;
       // The failure latch: a usage record that arrives AFTER the terminal
       // (the stream's own teardown) must not overwrite the record the
       // terminal read — the JSON sibling's loop breaks on the same latch.
@@ -1004,7 +1005,7 @@ async function proxyAgentRun({
     // terminal's answered-empty turn, the JSON consumer's pinned contract.
     if (!seamContentSeen) {
       logger.error('AgentFrameWriter.agent_stream_ended_without_answer', { queryId });
-      finishWithErrorFrame('the upstream stream ended without an answer', 'AGENT_STREAM_ERROR', 'interrupted');
+      finishWithErrorFrame(SEAM_NO_ANSWER_MESSAGE, 'AGENT_STREAM_ERROR', 'interrupted');
       return;
     }
     doAgentTerminal();

@@ -160,6 +160,13 @@ describe('CpuTranslateBackend', () => {
   });
 
   describe("the worker's death (#2739)", () => {
+    beforeEach(() => {
+      // Every test here starts from a served backend; the model-load test
+      // unsets the pair itself.
+      backend.initialized = true;
+      backend.workerReady = true;
+    });
+
     // The LIVE worker's LAST registered handler: a respawn creates a new
     // worker with its own handlers, so the first worker's handler is stale
     // once the worker was re-spawned.
@@ -169,8 +176,6 @@ describe('CpuTranslateBackend', () => {
         .pop()[1];
 
     it('a hard worker death rejects in-flight translations with the real cause', async () => {
-      backend.initialized = true;
-      backend.workerReady = true;
       const settled = backend.translate(['Hello'], 'en', 'fr').catch((error) => error);
 
       // A hard death (OOM kill, native crash) sends no error message.
@@ -184,9 +189,6 @@ describe('CpuTranslateBackend', () => {
     });
 
     it('a hard worker death respawns the worker once the backend was initialized', () => {
-      backend.initialized = true;
-      backend.workerReady = true;
-      const { Worker } = require('worker_threads');
       const spawnsBefore = Worker.mock.calls.length;
 
       lastHandler('exit')(1);
@@ -198,9 +200,6 @@ describe('CpuTranslateBackend', () => {
     });
 
     it('a worker that keeps dying is respawned exactly MAX_RESPAWN_ATTEMPTS times', () => {
-      backend.initialized = true;
-      backend.workerReady = true;
-      const { Worker } = require('worker_threads');
       const spawnsBefore = Worker.mock.calls.length;
 
       // Enough deaths to exhaust the bounded attempts (a crashed worker
@@ -213,9 +212,6 @@ describe('CpuTranslateBackend', () => {
     });
 
     it('an init success between deaths does not reset the respawn bound', () => {
-      backend.initialized = true;
-      backend.workerReady = true;
-      const { Worker } = require('worker_threads');
       const spawnsBefore = Worker.mock.calls.length;
       const messageHandler = lastHandler('message');
 
@@ -231,9 +227,6 @@ describe('CpuTranslateBackend', () => {
     });
 
     it('a completed translation resets the respawn bound', async () => {
-      backend.initialized = true;
-      backend.workerReady = true;
-      const { Worker } = require('worker_threads');
       const spawnsBefore = Worker.mock.calls.length;
       const messageHandler = lastHandler('message');
 
@@ -256,9 +249,6 @@ describe('CpuTranslateBackend', () => {
     });
 
     it('a stale death handler from a replaced worker does not drain or respawn', async () => {
-      backend.initialized = true;
-      backend.workerReady = true;
-      const { Worker } = require('worker_threads');
       const spawnsBefore = Worker.mock.calls.length;
 
       // Capture the dying worker's handler, let the death be handled (the
@@ -296,9 +286,6 @@ describe('CpuTranslateBackend', () => {
     });
 
     it('a fresh worker clearing init erases the stale death from workerError', () => {
-      backend.initialized = true;
-      backend.workerReady = true;
-
       // The death is recorded first: a thread-level error latches it.
       lastHandler('error')(new Error('thread-level failure'));
       expect(backend.workerError).toBeInstanceOf(Error);
@@ -311,8 +298,6 @@ describe('CpuTranslateBackend', () => {
     });
 
     it("a shutdown's late exit still drains the in-flight translations", async () => {
-      backend.initialized = true;
-      backend.workerReady = true;
       const settled = backend.translate(['Hello'], 'en', 'fr').catch((error) => error);
 
       // terminate() resolves and nulls the worker; the worker's own exit
@@ -334,9 +319,6 @@ describe('CpuTranslateBackend', () => {
     });
 
     it('terminate never respawns', async () => {
-      backend.initialized = true;
-      backend.workerReady = true;
-      const { Worker } = require('worker_threads');
       const spawnsBefore = Worker.mock.calls.length;
 
       const terminatePromise = backend.terminate();

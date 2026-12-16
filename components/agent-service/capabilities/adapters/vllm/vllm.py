@@ -306,6 +306,15 @@ def _unread_note(count: int) -> str:
     return f"unread events: {count}; " if count else ""
 
 
+def _transport_failure_note(failure: BaseException) -> str:
+    """The ONE formatting home for a transport failure's identity — the
+    class name plus the first 200 characters (the core clamps there, so
+    more is dead weight). Every `VllmTransientError` body this module
+    raises rides on this helper: a change to the cap or the shape is one
+    edit, never five f-strings."""
+    return f"{type(failure).__name__}: {str(failure)[:200]}"
+
+
 def _tool_request(call_id, name, raw_arguments: str) -> ToolCallRequest:
     """The ONE strictness home both completion paths map a tool call
     through: the assembled arguments must parse to a JSON OBJECT and the
@@ -438,7 +447,7 @@ class VllmModelClient:
             try:
                 status, body = await self._transport.get_json(url, headers, self._config.discovery_timeout_seconds)
             except Exception as e:  # noqa: BLE001 — every discovery failure is transient
-                raise VllmTransientError(f"the model discovery failed: {type(e).__name__}: {str(e)[:200]}") from e
+                raise VllmTransientError(f"the model discovery failed: {_transport_failure_note(e)}") from e
             if status >= 400:
                 raise VllmTransientError(f"the model discovery answered {status}: {str(body)[:200]}")
             data = body.get("data") if isinstance(body, dict) else None
@@ -566,7 +575,7 @@ class VllmModelClient:
         try:
             status, body = await self._transport.post_json(url, headers, payload, self._config.llm_timeout_seconds)
         except Exception as e:  # noqa: BLE001 — every transport failure is transient
-            raise VllmTransientError(f"the generation call failed: {type(e).__name__}: {str(e)[:200]}") from e
+            raise VllmTransientError(f"the generation call failed: {_transport_failure_note(e)}") from e
         if status >= 400:
             raise VllmTransientError(f"the generation endpoint answered {status}: {str(body)[:200]}")
         if not isinstance(body, dict):
@@ -627,9 +636,7 @@ class VllmModelClient:
             try:
                 stream = self._transport.post_stream(url, headers, payload, self._config.llm_timeout_seconds)
             except Exception as failure:  # noqa: BLE001 — every transport failure is transient
-                raise VllmTransientError(
-                    f"the generation call failed: {type(failure).__name__}: {str(failure)[:200]}"
-                ) from failure
+                raise VllmTransientError(f"the generation call failed: {_transport_failure_note(failure)}") from failure
             while True:
                 try:
                     data = await anext(stream)
@@ -644,8 +651,7 @@ class VllmModelClient:
                     ) from failure
                 except Exception as failure:  # noqa: BLE001 — every transport failure is transient
                     raise VllmTransientError(
-                        f"{_unread_note(unread_events)}the generation call failed: "
-                        f"{type(failure).__name__}: {str(failure)[:200]}"
+                        f"{_unread_note(unread_events)}the generation call failed: {_transport_failure_note(failure)}"
                     ) from failure
                 chunks, unread, done = _read_event(data)
                 unread_events += unread
@@ -659,10 +665,13 @@ class VllmModelClient:
             # exception: an exception already propagating (the sink's abort,
             # the wrapped transport failure above, a cancellation) is the
             # one that must win — the close failure is logged, never raised
-            # over it. BaseException covers CancelledError, which a close
-            # must never swallow. A close that raises while nothing else
-            # does becomes the typed transient the port promises.
-            in_flight = sys.exc_info()[1]
+            # over it. The DETECTION is BaseException-wide (sys.exception()
+            # sees CancelledError too, which a close must never mask); the
+            # catch below stays Exception, so a BaseException raised BY the
+            # close still propagates as itself. A close that raises while
+            # nothing else does becomes the typed transient the port
+            # promises.
+            in_flight = sys.exception()
             # Nothing to close when the factory itself failed (stream is
             # still None) — that failure already propagates classified.
             if stream is not None:
@@ -678,7 +687,7 @@ class VllmModelClient:
                     else:
                         raise VllmTransientError(
                             f"{_unread_note(unread_events)}the generation call failed closing the stream: "
-                            f"{type(close_failure).__name__}: {str(close_failure)[:200]}"
+                            f"{_transport_failure_note(close_failure)}"
                         ) from close_failure
             if unread_events:
                 # One line per stream, and the COUNT only: a body can

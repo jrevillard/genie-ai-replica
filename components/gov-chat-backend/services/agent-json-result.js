@@ -3,13 +3,14 @@
 const axios = require('axios');
 const { logger } = require('../shared-lib');
 const { agentRunUrl } = require('./agent-routing');
-const { parseAgentSeamLine } = require('./agent-seam-parser');
+const { parseAgentSeamLine, seamSpoke } = require('./agent-seam-parser');
 const {
   resolveUpstreamTimeoutMs,
   deriveDeadlineMs,
   assembleAgentMetadata,
   captureRunStart,
   seamRunOutcome,
+  SEAM_NO_ANSWER_MESSAGE,
   createAgentRunAttribution,
   readUpstreamBody,
   passthroughBody,
@@ -359,8 +360,9 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
   // same idiom: a trailing line that never got its newline is still a frame).
   const handleSeamDataLine = (dataContent) => {
     const parsed = parseAgentSeamLine(dataContent);
+    // The shared depth predicate: ANY parsed seam content counts as spoken.
+    seamContentSeen = seamContentSeen || seamSpoke(parsed);
     if (parsed.type === 'event') {
-      seamContentSeen = true;
       const event = parsed.event;
       runId = event.run_id;
       switch (event.kind) {
@@ -442,7 +444,6 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
           logger.debug('AgentJsonResult.seam_kind_unrecognized', { queryId, kind: event.kind, seq: event.seq });
       }
     } else if (parsed.type === 'usage_record') {
-      seamContentSeen = true;
       usageRecord = parsed.record;
       // The terminal record: the run is complete. The deadline is cleared
       // here — the answer is in hand, and a deadline that fires in the end
@@ -559,7 +560,7 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     persistRunOutcome('interrupted');
     throw new AgentJsonTurnError(504, {
       error: 'AGENT_SERVICE_UNAVAILABLE',
-      message: 'the upstream stream ended without an answer'
+      message: SEAM_NO_ANSWER_MESSAGE
     });
   }
 

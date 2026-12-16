@@ -233,7 +233,14 @@ function createJobRegistry({ prefix, cap = 100, db = null }) {
         if (job.status !== 'running') {
           done
             .then((ok) => {
+              // The write landed: whatever retry was armed (a create's
+              // Infinity included) has nothing left to mirror. Without the
+              // delete, a create-armed entry survives the successful settle
+              // and beats forever once the store goes down again. Ordering is
+              // safe: this write is chained behind the create's, whose arm
+              // runs first.
               if (!ok) unmirrored.set(job.job_id, TERMINAL_MIRROR_RETRIES);
+              else unmirrored.delete(job.job_id);
               return renewLeases();
             })
             .catch(() => {});

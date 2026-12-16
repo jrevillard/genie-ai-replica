@@ -451,6 +451,28 @@ describe('#2481 — the doc-backed job registry', () => {
     }
   });
 
+  test('a SUCCESSFUL terminal settle clears a create-armed retry: no eternal beat (global-review finding)', async () => {
+    jest.useFakeTimers();
+    try {
+      const db = fakeDb();
+      db._state.saveFails = true;
+      const registry = createJobRegistry({ prefix: 'dd', db });
+      const job = registry.create({ repo_id: 'r1' });
+      await jest.advanceTimersByTimeAsync(0); // the create write fails: Infinity arms
+      db._state.saveFails = false;
+      job.status = 'done';
+      await registry.settle(job, { immediate: true }); // the terminal write SUCCEEDS
+      db._state.saveFails = true; // ...and the store goes down again
+      const bound = Math.ceil(LEASE_FRESH_MS / LEASE_HEARTBEAT_MS);
+      await jest.advanceTimersByTimeAsync((bound + 2) * LEASE_HEARTBEAT_MS);
+      // The doc is terminal and the settle landed: nothing is owed, so the
+      // heartbeat must disarm. A surviving Infinity entry would beat forever.
+      expect(jest.getTimerCount()).toBe(0);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   test('a rejecting db RESOLVER on the read is an outage too, not "job absent" (#2787)', async () => {
     let fails = false;
     const db = fakeDb();

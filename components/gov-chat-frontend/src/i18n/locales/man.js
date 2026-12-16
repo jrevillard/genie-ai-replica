@@ -2108,7 +2108,7 @@ export default {
         scanning: 'Šiŋmaa kaŋ zeera ra ga kaaw…',
         empty: 'Zeera hanse šiŋmaa ra.',
         partial: 'Zeera kaŋ šiŋmaa ga duu kalkam žen — woo ga boori.',
-        loadPartial: 'Chaaghlagh scan cha row rieau ny goll ny row yn store — paar row nagh row rieau curtit.',
+        loadPartial: 'Šiŋmaa ga duu kalkam žen zeera kul — zeera foo dabaree.',
         exact: 'Zeero tanaofanana',
         near: 'Zeero kaŋ ga nda šiŋmaa',
         keeper: 'Šiŋmaa ga tee',

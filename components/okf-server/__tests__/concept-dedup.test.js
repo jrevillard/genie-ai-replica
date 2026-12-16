@@ -287,19 +287,15 @@ describe('groupDuplicates hashes each body ONCE (#2699)', () => {
     // A duplicate id is an id-integrity violation the report flags as
     // partial (#2694) — but the analysis must not be corrupted by it: a
     // per-id hash map would let the second row overwrite the first's, so
-    // solo's exact twin is lost and two DIFFERENT bodies group as exact.
-    const rows = [
-      row('dup', 'alpha body'),
-      row('dup', 'beta body'),
-      row('solo', 'alpha body')
-    ];
+    // solo's exact twin would be lost (solo's group would hold one member
+    // and be dropped). Members carry body_len, never the body, so the pin
+    // is the GROUPING: solo joins dup only through the shared 'alpha body'
+    // hash of the FIRST dup row — a hash a per-id map no longer holds.
+    const rows = [row('dup', 'alpha body'), row('dup', 'beta body'), row('solo', 'alpha body')];
     const res = await service.groupDuplicates(rows);
-    const exact = res.groups.filter((g) => g.signal === 'exact');
-    // solo pairs with the FIRST dup row (same body); the second dup is apart.
-    const withSolo = exact.find((g) => g.members.some((m) => m.concept_id === 'solo'));
-    expect(withSolo).toBeTruthy();
-    const bodies = withSolo.members.map((m) => m.body);
-    expect(new Set(bodies).size).toBe(1); // an exact group never mixes bodies
+    const withSolo = res.groups.find((g) => g.members.some((m) => m.concept_id === 'solo'));
+    expect(withSolo).toBeTruthy(); // solo survived the union with dup
+    expect(withSolo.members.length).toBe(3); // both dup rows AND solo, one root
   });
 });
 

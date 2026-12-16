@@ -71,7 +71,11 @@ function inDegreeMap(rows) {
  * Pure grouping over {concept_id, title, links, body, updated_at} rows.
  * Returns a PROMISE of { groups, near_dup_complete, comparisons, cap } —
  * groups carry members (+title/body_len), the suggested keeper and the
- * signal ('exact' | 'near'). Empty/duplicate ids are the caller's problem.
+ * signal ('exact' | 'near'). Empty ids never reach here (the pager skips
+ * them); DUPLICATE ids do — the union-find is id-keyed, so they collapse
+ * into one group whose signal may say 'exact' although the bodies differ;
+ * the caller surfaces that corpus as load_partial_reason 'duplicate_ids'
+ * (#2694, filed as #2805 for the grouping itself).
  *
  * #2203 — the near-dup scan YIELDS to the event loop (it is a CPU-bound
  * pass over the whole corpus), so the grouping is a promise.

@@ -1528,6 +1528,9 @@ describe('POST /api/queries — the paused turn (the JSON consumer, plan-3 Task 
     expect(collections.update).toHaveBeenCalledTimes(1);
     const updateData = collections.update.mock.calls[0][1];
     expect(updateData.response).toBe('');
+    // A paused turn is not an answered one: response '' + isAnswered true
+    // would read as an empty answered turn (the streaming tail's pin too).
+    expect(updateData.isAnswered).toBe(false);
     expect(updateData.metadata.agent_run.outcome).toBe('paused');
     expect(updateData.metadata.agent_run.pause.continuation).toBe(PAUSE_REQUESTED.continuation);
     expect(updateData.metadata.agent_run.pause.decided).toBe(false);

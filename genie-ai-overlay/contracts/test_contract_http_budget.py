@@ -394,11 +394,6 @@ def _exotic_alias_bindings(tree: ast.Module, aliases: set[str]) -> list[str]:
                 # ``value.func`` — which is why the plain ``_callee_names``
                 # of a Call reads empty.
                 value_callee = value.func if isinstance(value, ast.Call) else value
-                resolvable = (
-                    not paired_unpack
-                    and all(isinstance(t, (ast.Name, ast.Attribute)) for t in targets)
-                    and bool(_callee_names(value_callee) & aliases)
-                )
                 # A Call value is covered by a more specific report at the
                 # call level — a construction the walk reads (``llm =
                 # ChatOpenAI(...)``) or one that PASSES the constructor
@@ -415,10 +410,21 @@ def _exotic_alias_bindings(tree: ast.Module, aliases: set[str]) -> list[str]:
                         for default in list(value.args.defaults) + [d for d in value.args.kw_defaults if d is not None]
                     )
                 )
-                if not resolvable and not covered_elsewhere:
-                    for target in targets:
-                        if isinstance(target, (ast.Name, ast.Attribute, ast.Subscript)):
-                            markers.append(f"{ast.unparse(target)} = ... binds the constructor")
+                # Each target resolves INDEPENDENTLY, mirroring the
+                # follower: in ``LLM = CACHE[0] = ChatOpenAI`` the name LLM
+                # resolves and stays clean while CACHE[0] — a target the
+                # follower can never turn into a name — reports.
+                for target in targets:
+                    if not isinstance(target, (ast.Name, ast.Attribute, ast.Subscript)):
+                        continue
+                    resolves = (
+                        not paired_unpack
+                        and isinstance(target, (ast.Name, ast.Attribute))
+                        and bool(_callee_names(value_callee) & aliases)
+                    )
+                    if resolves or covered_elsewhere:
+                        continue
+                    markers.append(f"{ast.unparse(target)} = ... binds the constructor")
     return markers
 
 
@@ -581,10 +587,12 @@ _RETRY_FIELD_NAMES = ("max_retries", "model_kwargs") + _PREBUILT_CLIENT_KWARGS
 # sibling vendored module is the live case — and the call carries an
 # unreadable retry kwarg or spread. The wording claims no ladder it has not
 # read: a spread's contents are unknown, so the marker names a form that CAN
-# carry one, not one that does. A template shared by the scan and the table
-# below so the two cannot drift.
+# carry one, not one that does — and "calls", not "builds": the widened arm
+# fires on receivers it cannot attribute (``Document(**meta)``), which may
+# not construct anything. A template shared by the scan and the table below
+# so the two cannot drift.
 UNFOLLOWED_CONSTRUCTION = (
-    "{callee}(...) builds through a name this scan does not follow, in a form that can carry a retry kwarg"
+    "{callee}(...) calls through a name this scan does not follow, in a form that can carry a retry kwarg"
 )
 
 
@@ -611,6 +619,18 @@ class _RetryLadder(NamedTuple):
 def _is_none_literal(node) -> bool:
     """True for a literal ``None`` and nothing else."""
     return isinstance(node, ast.Constant) and node.value is None
+
+
+def _wraps_fresh_construction(func, aliases) -> bool:
+    """True if *func* is a method call ON a construction the walk already scanned.
+
+    ``ChatOpenAI(...).with_config(...)`` — the alias Call inside the callee
+    expression means the client was built and scanned right there; the
+    method only re-wraps it. A class-level accessor on the alias itself
+    (``ChatOpenAI.model_validate(...)``) carries NO alias Call — the alias
+    builds through it, and the unfollowed-construction arm must see it.
+    """
+    return any(isinstance(n, ast.Call) and bool(_callee_names(n.func) & aliases) for n in ast.walk(func))
 
 
 def _carries_unreadable_retry_kwargs(keywords) -> bool:
@@ -685,14 +705,21 @@ def _chatopenai_retry_ladder(source: str) -> _RetryLadder:
             # helpers import GraphLLM`` — is neither an alias here nor
             # followable from this one file, and its construction with
             # ``max_retries=`` reads as "no ladder" while carrying one.
-            # Reported, never certified. A call ON a followed construction —
-            # ``chain.bind(...)`` — is a method of a name the scan DID
-            # follow, not an unfollowed construction, so an alias anywhere
-            # in the callee expression excludes it; the documented re-wrap
-            # methods are excluded too, on an Attribute callee only (a bare
-            # function named ``bind`` still reports).
+            # Reported, never certified for the KWARGS the call carries —
+            # a ladder hiding at class level in the sibling module, behind
+            # a clean-kwargs construction, stays outside one file's reach
+            # (only the graph construction's own disappearance, via
+            # ``graph_constructions == 0``, is loud for the move itself).
+            # A call ON a fresh construction — ``ChatOpenAI(...).bind(...)``
+            # — is a method of a client the walk already scanned, so an
+            # alias Call inside the callee expression excludes it; a
+            # class-level accessor (``ChatOpenAI.model_validate(...)``) is
+            # NOT such a call — the alias itself builds there, and the arm
+            # must catch it. The documented re-wrap methods are excluded
+            # too, on an Attribute callee only (a bare function named
+            # ``bind`` still reports).
             elif (
-                not (_referenced_names(node.func) & aliases)
+                not _wraps_fresh_construction(node.func, aliases)
                 and not (isinstance(node.func, ast.Attribute) and node.func.attr in _CLEAN_REWRAP_METHODS)
                 and _carries_unreadable_retry_kwargs(node.keywords)
             ):
@@ -725,7 +752,10 @@ def _chatopenai_retry_ladder(source: str) -> _RetryLadder:
                 opaque.extend(mapping_opaque)
     # Identical markers collapse: two lambdas with the same default, or two
     # call sites the scan reads the same way, are one movement to look at.
-    return _RetryLadder(values, list(dict.fromkeys(opaque)), graph_constructions)
+    # Identical markers collapse on both lists: two constructions the scan
+    # reads the same way — same marker text, same literal ladder — are one
+    # movement to look at.
+    return _RetryLadder(list(dict.fromkeys(values)), list(dict.fromkeys(opaque)), graph_constructions)
 
 
 def test_the_vendored_chatopenai_carries_no_explicit_retry_ladder(comps):
@@ -1111,6 +1141,24 @@ def test_the_retry_ladder_scan_reads_the_spread_forms_too():
             "from helpers import GraphLLM\nGraphLLM(model='m', max_retries=5)",
             [],
             [UNFOLLOWED_CONSTRUCTION.format(callee="GraphLLM")],
+        ),
+        (
+            "a class-level accessor on the alias itself is not an instance method",
+            "ChatOpenAI.model_validate(**{'max_retries': 5})",
+            [],
+            [UNFOLLOWED_CONSTRUCTION.format(callee="ChatOpenAI.model_validate")],
+        ),
+        (
+            "a mixed chained assignment resolves each target independently",
+            "LLM = CACHE[0] = ChatOpenAI",
+            [],
+            ["CACHE[0] = ... binds the constructor"],
+        ),
+        (
+            "two identical laddered constructions read one ladder",
+            "ChatOpenAI(model='m', max_retries=5)\nChatOpenAI(model='n', max_retries=5)",
+            [5],
+            [],
         ),
         (
             "a spread through a name imported from another module",

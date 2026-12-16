@@ -760,3 +760,41 @@ def test_a_backtick_spelled_include_name_is_served(tmp_path):
     )
     assert code == 0
     assert "admits the string half (1 knobs: 1 typed by the schema" in output
+
+
+def test_a_manifest_that_is_not_a_mapping_fails_loudly(tmp_path):
+    """A `Chart.yaml` whose document is a YAML list (or scalar) parses
+    fine and then has no `dependencies` to read — the gate reports it
+    in its own words instead of crashing with a bare AttributeError."""
+    chart = _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]), "")
+    (chart / "Chart.yaml").write_text("- just\n- a\n- list\n", encoding="utf-8")
+    code, output = _run(chart)
+    assert code == 1
+    assert "not a mapping" in output
+
+
+def test_a_nameless_local_dependency_is_labelled_by_its_directory(tmp_path):
+    """A `file://` dependency without a `name` is labelled by its
+    directory, so a message about its call sites points at a file a
+    human can find."""
+    nameless_manifest = (
+        "apiVersion: v2\n"
+        "name: umbrella\n"
+        "version: 0.0.0\n"
+        "dependencies:\n"
+        "  - repository: file://../genieai-common\n"
+        "    version: 0.1.0\n"
+    )
+    unreadable = (
+        '{{- define "genieai-common.probe" -}}\n'
+        'env: {{ include "genieai-umbrella.boolEnvValue" $mystery }}\n'
+        "{{- end -}}\n"
+    )
+    code, output = _run(
+        _chart_with_dependency(
+            tmp_path, (["boolean", "string"], ["boolean", "string"]), unreadable,
+            nameless_manifest,
+        )
+    )
+    assert code == 1
+    assert "genieai-common/_helpers.tpl" in output

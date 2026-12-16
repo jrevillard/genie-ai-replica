@@ -403,6 +403,8 @@ def local_dependency_templates(chart_dir):
         declared = yaml.safe_load(manifest.read_text(encoding="utf-8")) or {}
     except yaml.YAMLError as error:
         raise ValueError(f"the gate cannot read {manifest}: {error}") from error
+    if not isinstance(declared, dict):
+        raise ValueError(f"the gate cannot read {manifest}: not a mapping")
     found = []
     skipped = []
     for dep in declared.get("dependencies") or []:
@@ -422,7 +424,10 @@ def local_dependency_templates(chart_dir):
             )
         templates = dep_dir / "templates"
         if templates.is_dir():
-            found.append((templates, name))
+            # A nameless local dependency is labelled by its directory,
+            # so an unresolved-site message still points at a file a
+            # human can find.
+            found.append((templates, dep.get("name") or dep_dir.name))
     return found, skipped
 
 

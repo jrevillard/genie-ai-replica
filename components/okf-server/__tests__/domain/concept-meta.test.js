@@ -84,7 +84,7 @@ function makeDeps(over) {
           const fm = {};
           if (m) {
             for (const line of m[1].split('\n')) {
-              const kv = line.match(/^(\\w+):\\s*(.*)$/);
+              const kv = line.match(/^(w+):s*(.*)$/);
               if (kv) fm[kv[1]] = kv[2].replace(/^"|"$/g, '');
             }
           }

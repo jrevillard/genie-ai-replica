@@ -307,11 +307,13 @@ def _unread_note(count: int) -> str:
 
 
 def _transport_failure_note(failure: BaseException) -> str:
-    """The ONE formatting home for a transport failure's identity — the
+    """The ONE formatting home for a TRANSPORT failure's identity — the
     class name plus the first 200 characters (the core clamps there, so
-    more is dead weight). Every `VllmTransientError` body this module
-    raises rides on this helper: a change to the cap or the shape is one
-    edit, never five f-strings."""
+    more is dead weight). Every `VllmTransientError` body that wraps a
+    transport exception rides on this helper: a change to the cap or the
+    shape is one edit, never five f-strings. The protocol-level failures
+    (a status error, a missing choice or finish reason, malformed tool
+    arguments) carry their own messages and do not."""
     return f"{type(failure).__name__}: {str(failure)[:200]}"
 
 
@@ -685,6 +687,12 @@ class VllmModelClient:
                             str(close_failure)[:200],
                         )
                     else:
+                        # The unread count still gets its own log line before
+                        # the raise: the message carries the note, but the
+                        # per-stream line must not be skipped by the close
+                        # failure.
+                        if unread_events:
+                            logger.info("the generation stream left unread events: %d", unread_events)
                         raise VllmTransientError(
                             f"{_unread_note(unread_events)}the generation call failed closing the stream: "
                             f"{_transport_failure_note(close_failure)}"

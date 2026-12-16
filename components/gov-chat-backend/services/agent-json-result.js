@@ -548,8 +548,9 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     });
   }
   if (!seamContentSeen) {
-    // An event-less stream — not one byte of seam content arrived — means
-    // the agent service crashed after the 200 headers, or a proxy
+    // An event-less stream — no PARSEABLE seam content arrived (a stream of
+    // nothing but unparseable lines counts: nothing usable was delivered) —
+    // means the agent service crashed after the 200 headers, or a proxy
     // returned 200 with an empty body. The legacy lane's contract applies
     // (#2570's pinned wording): the turn fails honestly and the doc stays
     // unanswered, because a terminal here would persist an ANSWERED turn

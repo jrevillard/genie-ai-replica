@@ -93,15 +93,22 @@ class CpuTranslateBackend {
         }
       });
 
+      // The handlers below read the worker this spawn created, not
+      // `this.worker` at fire time: a stale handler from a replaced worker
+      // must never touch the live one's state, drain or re-spawn on
+      // behalf of the live one.
+      const spawned = this.worker;
+
       // Handle worker messages
       this.worker.on('message', (message) => {
+        // A replaced worker's late message must not resolve a live
+        // caller's pending translation with dead text or reset the
+        // crash-loop bound (the same identity rule as the death handlers).
+        if (this.worker !== spawned) {
+          return;
+        }
         this.handleWorkerMessage(message);
       });
-
-      // The death handlers below read the worker this spawn created, not
-      // `this.worker` at fire time: a stale handler from a replaced worker
-      // must never drain or re-spawn on behalf of the live one.
-      const spawned = this.worker;
 
       // Handle worker errors
       this.worker.on('error', (error) => {
@@ -129,11 +136,15 @@ class CpuTranslateBackend {
         if (this.worker !== spawned && !this.shuttingDown) {
           return;
         }
+        const isLive = this.worker === spawned;
         if (code !== 0) {
           logger.error(`[CPU-BACKEND] Worker stopped with exit code ${code}`);
         }
-        this.workerReady = false;
-        if (this.worker === spawned) {
+        // The readiness flag is the LIVE worker's: a stale exit during a
+        // shutdown drains the queue but must not mark the replacement
+        // not-ready.
+        if (isLive) {
+          this.workerReady = false;
           this.worker = null;
         }
         // A hard death sends no error message: drain the in-flight

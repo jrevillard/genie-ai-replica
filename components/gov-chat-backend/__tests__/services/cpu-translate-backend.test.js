@@ -213,14 +213,15 @@ describe('CpuTranslateBackend', () => {
 
     it('an init success between deaths does not reset the respawn bound', () => {
       const spawnsBefore = Worker.mock.calls.length;
-      const messageHandler = lastHandler('message');
 
       // The inference-OOM loop: every reload loads cleanly (init success)
       // and dies again at the first request. An init success must not
-      // restart the count — only a completed translation does.
+      // restart the count — only a completed translation does. The init
+      // success is delivered through the LIVE worker's handler: a stale
+      // one is ignored by identity (so it could never reset the bound).
       for (let i = 0; i < 4; i++) {
         lastHandler('exit')(1);
-        messageHandler({ type: 'init', success: true });
+        lastHandler('message')({ type: 'init', success: true });
       }
 
       expect(Worker.mock.calls.length).toBe(spawnsBefore + 3);
@@ -228,15 +229,15 @@ describe('CpuTranslateBackend', () => {
 
     it('a completed translation resets the respawn bound', async () => {
       const spawnsBefore = Worker.mock.calls.length;
-      const messageHandler = lastHandler('message');
 
       // One death, then a worker that loads, serves one translation, and
       // dies again: the served translation proves the worker was healthy,
-      // so the count restarts and three more deaths are absorbable.
+      // so the count restarts and three more deaths are absorbable. Each
+      // message goes through the LIVE worker's handler.
       lastHandler('exit')(1);
-      messageHandler({ type: 'init', success: true });
+      lastHandler('message')({ type: 'init', success: true });
       const settled = backend.translate(['Hello'], 'en', 'fr').then(() => 'done');
-      messageHandler({
+      lastHandler('message')({
         type: 'translate',
         success: true,
         data: { messageId: backend.messageId, translations: ['Bonjour'] }
@@ -316,6 +317,34 @@ describe('CpuTranslateBackend', () => {
       const error = await settled;
       expect(error.cause.message).toMatch(/worker exited/i);
       expect(backend.messageQueue.size).toBe(0);
+    });
+
+    it('a stale message handler from a replaced worker cannot resolve the live queue', async () => {
+      const staleMessage = lastHandler('message');
+      lastHandler('exit')(1); // the first worker dies: the backend re-spawns
+      backend.workerReady = true;
+      const liveTranslation = backend.translate(['Hello'], 'en', 'fr').catch((error) => error);
+
+      // The dead worker's late answer, carrying the live translation's id:
+      // it must neither resolve the live caller with dead text nor reset
+      // the crash-loop bound.
+      backend.respawnAttempts = 1;
+      staleMessage({
+        type: 'translate',
+        success: true,
+        data: { messageId: backend.messageId, translations: ['dead text'] }
+      });
+
+      expect(backend.messageQueue.size).toBe(1);
+      expect(backend.respawnAttempts).toBe(1);
+
+      // Cleanup: the live worker answers.
+      lastHandler('message')({
+        type: 'translate',
+        success: true,
+        data: { messageId: backend.messageId, translations: ['Bonjour'] }
+      });
+      await expect(liveTranslation).resolves.toEqual(['Bonjour']);
     });
 
     it('a stale error handler from a replaced worker does not drain the live queue', async () => {

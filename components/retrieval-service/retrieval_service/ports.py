@@ -101,6 +101,7 @@ class CorpusReader(Protocol):
         labels: list[str],
         filter_strategy: str,
         k: int,
+        bm25_candidates: int = 50,
     ) -> tuple[list[RetrievedChunk], bool]:
         """The BM25 rows plus the leg's degraded verdict. ``degraded`` is
         True when the lexical channel failed (the view is absent or drifted,

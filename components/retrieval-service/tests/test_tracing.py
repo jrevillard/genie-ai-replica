@@ -23,14 +23,17 @@ from tracing import get_meter, setup_tracing
 @pytest.fixture
 def _fresh_tracing(monkeypatch):
     """Reset the module's init guard around one test; tear down any SDK
-    provider the enabled test created so nothing outlives the test."""
+    provider the enabled test created so nothing outlives the test. The
+    shutdown budget is bounded — the exporters point at an unreachable
+    endpoint, and an unbounded final flush would retry through the
+    exporter's whole backoff window on every run."""
     monkeypatch.setattr(tracing, "_tracing_initialized", False)
     yield
     for get_provider in (trace.get_tracer_provider, metrics.get_meter_provider):
         shutdown = getattr(get_provider(), "shutdown", None)
         if shutdown:
             with contextlib.suppress(Exception):
-                shutdown()
+                shutdown(timeout_millis=1_000)
 
 
 def test_setup_tracing_disabled_stays_noop(_fresh_tracing, monkeypatch):

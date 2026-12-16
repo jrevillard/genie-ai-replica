@@ -505,7 +505,7 @@ def test_retrieve_bm25_failure_reported():
 
 
 def test_retrieve_view_missing_reports_bm25_degradation():
-    """The silent case (#2815): a missing BM25 view serves the dense rows
+    """The silent case: a missing BM25 view serves the dense rows
     AND the graph's degradation report names bm25 — never a bare degraded={}.
     The fusion-level handler cannot see this path: the verdict comes from
     the leg itself."""

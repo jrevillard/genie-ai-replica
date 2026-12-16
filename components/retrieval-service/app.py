@@ -164,8 +164,6 @@ def create_app(assembly=None) -> FastAPI:
             for key, value in graph_degraded.items():
                 if value:
                     degraded.setdefault(key, []).append(graph_name)
-        for channel in degraded:
-            _DEGRADED_CHANNEL.add(1, {"channel": channel})
         # Single graph: the per-graph result IS the answer (the legacy
         # single-graph path runs no Level-2 fusion). N graphs: the cross-graph
         # Level-2 RRF merge, truncated to min(k, FANOUT_CANDIDATE_CAP_GLOBAL).
@@ -193,6 +191,11 @@ def create_app(assembly=None) -> FastAPI:
         # and only when the service computed the embedding itself.
         if rows and service_computed:
             rows[0].query_embedding = query_embedding
+        # The count rides the DELIVERED report: one increment per degraded
+        # channel per answered request. The rerank refusal (422) delivers no
+        # degradation report, so it counts none.
+        for channel in degraded:
+            _DEGRADED_CHANNEL.add(1, {"channel": channel})
         return RetrieveResponse(results=rows, degraded=degraded)
 
     @app.post("/v1/read")

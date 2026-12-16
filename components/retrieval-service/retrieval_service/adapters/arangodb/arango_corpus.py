@@ -23,7 +23,7 @@ recorded agent lane (``capabilities/adapters/arango_retrieval.py``):
   A confirmed-good spec is trusted for ``BM25_VIEW_SPEC_RECHECK_TTL_S``;
   each failure KIND is reported once per EPISODE. Never raises — a missing
   or drifted view degrades dense-only AND the leg reports the degradation
-  (the verdict beside the rows; #2815).
+  (the verdict beside the rows).
 * **Label filter** — the same AND/OR strategy applied twice: as an AQL
   clause inside both legs (injected pre-``LIMIT`` so a wrong-label chunk
   never consumes a top-k slot), and again in Python per result row

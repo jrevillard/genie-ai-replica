@@ -86,20 +86,25 @@ def test_error_envelope_maps_to_the_error_outcome_and_its_code():
 
 
 def test_the_resolved_key_is_recorded_as_given():
-    """The caller resolves BEFORE the dispatch and hands the value in:
-    the executor consumes the carry's head on success (#2307), so the row
-    must record the key the dispatch actually rode — the audit never
-    re-resolves (a post-dispatch resolution would name the NEXT
-    sibling's key)."""
+    """record_call stores the GIVEN value and never re-resolves: the
+    carried key is written AS PASSED, even when the carry's own head
+    names a different value — a record_call that re-resolved internally
+    (the pre-fix shape) would write the carry's head and this pin would
+    go red."""
     store = FakeStore()
     audit = _collaborator(store, carry=CARRY)
     request = ToolCallRequest(call_id="c3", name="book_slot", arguments={"slot": "am", "date": "2027-01-02"})
-    resolved = audit.resolve_idempotency_key(request.name, request.arguments)
     asyncio.run(
-        audit.record_call(request, {"result": {"booked": True}}, duration_ms=5.0, bytes=10, idempotency_key=resolved)
+        audit.record_call(
+            request,
+            {"result": {"booked": True}},
+            duration_ms=5.0,
+            bytes=10,
+            idempotency_key="the-key-as-resolved-before-dispatch",
+        )
     )
     row = store.rows[0]
-    assert row.idempotency_key == "idem-key-1"
+    assert row.idempotency_key == "the-key-as-resolved-before-dispatch"
     # The approval facts ride exactly when a key resolved (an approval-gated
     # write is the only dispatch that carries one).
     assert row.approved_by == "https://id.example/realms/genie#u-1"

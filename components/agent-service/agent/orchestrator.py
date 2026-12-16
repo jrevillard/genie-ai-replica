@@ -1155,9 +1155,7 @@ class RequestOrchestrator:
             )
             if not evidence_persisted:
                 evidence_persisted = True
-                self._persist_run_evidence(
-                    run_id, usage, execution_versions=execution_versions, emitter=emitter
-                )
+                self._persist_run_evidence(run_id, usage, execution_versions=execution_versions, emitter=emitter)
             return usage
 
         try:

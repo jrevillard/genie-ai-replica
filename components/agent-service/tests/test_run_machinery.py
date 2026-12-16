@@ -224,21 +224,23 @@ from capabilities.model import ToolCallRequest as _ToolCallRequest
 
 
 class _RecordingAudit:
-    """The RunAudit double: records the rows the dispatch measured — and
-    the moment the resolution was asked for, relative to the dispatch."""
+    """The RunAudit double over a LIVE carry: its resolution reads the
+    head of a list the EXECUTOR pops on success — exactly the #2307
+    shape. A resolution taken AFTER the dispatch reads the popped state
+    and yields a DIFFERENT value, so a regression that moves the
+    resolution past the dispatch turns the recorded key red (the pin is
+    mutation-sensitive, not a constant)."""
 
     def __init__(self, failure: Exception | None = None) -> None:
         self.rows = []
         self._failure = failure
-        self.resolved_before_dispatch = None
-        self._dispatching = False
+        # The two-identical-siblings carry (#2307): the executor pops the
+        # head on success; the audit must read the head BEFORE that.
+        self.carry = {"book": ["key-the-first-dispatch-rode", "key-the-second-will-ride"]}
 
     def resolve_idempotency_key(self, tool, arguments):
-        # The production contract: the resolution happens BEFORE the
-        # dispatch awaits (the executor consumes the carry's head on
-        # success, #2307) — record the flag the dispatch flips.
-        self.resolved_before_dispatch = not self._dispatching
-        return "resolved-key"
+        siblings = self.carry.get("book")
+        return siblings[0] if siblings else None
 
     async def record_call(self, request, result_payload, *, duration_ms, bytes, idempotency_key):
         if self._failure is not None:
@@ -246,9 +248,21 @@ class _RecordingAudit:
         self.rows.append((request, dict(result_payload), duration_ms, bytes, idempotency_key))
 
 
-def _audited_dispatcher(audit=None, **registry_kwargs):
+def _audited_dispatcher(audit=None, *, executor_pops=None, **registry_kwargs):
+    """The audited dispatcher; ``executor_pops`` hands the registry an
+    executor that pops the carry's head on success — the #2307 consume
+    shape a real write executor carries."""
+
+    async def _popping_success(arguments):
+        if executor_pops is not None:
+            siblings = executor_pops.get("book")
+            if siblings:
+                del siblings[0]
+        return {"outcome": "success"}
+
+    executor = _popping_success if executor_pops is not None else async_success
     registry = ToolRegistry()
-    registry.register(TOOL, async_success, **registry_kwargs)
+    registry.register(TOOL, executor, **registry_kwargs)
     return ToolDispatcher(
         registry=registry,
         monitor=_monitor(),
@@ -274,7 +288,7 @@ def test_a_measured_dispatch_writes_one_row_with_the_measured_facts():
     from agent.dispatcher import dispatch_measured
 
     audit = _RecordingAudit()
-    dispatcher = _audited_dispatcher(audit)
+    dispatcher = _audited_dispatcher(audit, executor_pops=audit.carry)
     request = _ToolCallRequest(call_id="c1", name=TOOL.name, arguments={})
     result_json = asyncio.run(dispatch_measured(dispatcher, dispatcher._monitor, request))
     assert len(audit.rows) == 1
@@ -284,11 +298,11 @@ def test_a_measured_dispatch_writes_one_row_with_the_measured_facts():
     assert duration_ms >= 0.0
     # ONE serialization home: the audit's bytes are the reported bytes.
     assert audit_bytes == len(result_json.encode("utf-8"))
-    # The key resolution happened BEFORE the dispatch awaited, and the
-    # row records the resolved value (never a post-dispatch re-read of
-    # the carry — the executor consumes its head on success, #2307).
-    assert audit.resolved_before_dispatch is True
-    assert key == "resolved-key"
+    # The row records the key the dispatch RODE — the carry's head read
+    # BEFORE the executor popped it. A resolution moved after the
+    # dispatch would read the popped state and record the SECOND
+    # sibling's key, and this pin would go red.
+    assert key == "key-the-first-dispatch-rode"
 
 
 def test_a_declared_error_maps_to_the_error_row():

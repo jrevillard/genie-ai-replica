@@ -211,7 +211,15 @@ async def dispatch_measured(dispatcher: ToolDispatcher, monitor: RunBudgetMonito
     # The carried key resolves BEFORE the dispatch: the executor consumes
     # the carry's head on success (#2307), so a post-dispatch resolution
     # would name the NEXT sibling's key on a multi-sibling identity — the
-    # row must record the key the dispatch actually rode.
+    # row must record the key the dispatch actually rode. NAMED CORNER
+    # (accepted, sequential dispatch is the contract): two CONCURRENT
+    # identical dispatches could both resolve the head here — the
+    # executor's per-identity lock (#2310) serializes the CONSUMPTION,
+    # not this read — so the second row could name a key its wire call
+    # did not ride. No in-tree runtime dispatches identical calls
+    # concurrently (the resume paths are sequential by #2307/#2310); a
+    # runtime that does must move this resolution INSIDE the executor's
+    # locked section, where the consumed head is the dispatched key.
     resolved_key = (
         dispatcher.audit.resolve_idempotency_key(request.name, request.arguments)
         if dispatcher.audit is not None

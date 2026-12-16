@@ -254,7 +254,9 @@ def test_a_dispatch_without_an_audit_touches_no_store():
     from agent.dispatcher import dispatch_measured
 
     dispatcher = _audited_dispatcher()
-    result_json = asyncio.run(dispatch_measured(dispatcher, dispatcher._monitor, _ToolCallRequest(call_id="c1", name=TOOL.name, arguments={})))
+    result_json = asyncio.run(
+        dispatch_measured(dispatcher, dispatcher._monitor, _ToolCallRequest(call_id="c1", name=TOOL.name, arguments={}))
+    )
     assert "success" in result_json
 
 
@@ -277,6 +279,7 @@ def test_a_measured_dispatch_writes_one_row_with_the_measured_facts():
 def test_a_declared_error_maps_to_the_error_row():
     """The declared-error surface flows back as data — the audit row
     records THAT outcome (the dispute record), never a fabricated ok."""
+
     class _FailingRegistry(ToolRegistry):
         def dispatch(self, name, arguments):
             raise AuthorizationError("the tool refused")
@@ -291,7 +294,9 @@ def test_a_declared_error_maps_to_the_error_row():
     )
     from agent.dispatcher import dispatch_measured
 
-    asyncio.run(dispatch_measured(dispatcher, dispatcher._monitor, _ToolCallRequest(call_id="c1", name=TOOL.name, arguments={})))
+    asyncio.run(
+        dispatch_measured(dispatcher, dispatcher._monitor, _ToolCallRequest(call_id="c1", name=TOOL.name, arguments={}))
+    )
     row_request, payload, _duration, _bytes = audit.rows[0]
     assert payload["error"]["code"] == "authorization_failure"
 
@@ -307,7 +312,11 @@ def test_an_audit_refusal_fails_the_dispatch_fail_closed():
     audit = _RecordingAudit(failure=RunStoreUnavailable("the store did not answer"))
     dispatcher = _audited_dispatcher(audit)
     with pytest.raises(RunStoreUnavailable):
-        asyncio.run(dispatch_measured(dispatcher, dispatcher._monitor, _ToolCallRequest(call_id="c1", name=TOOL.name, arguments={})))
+        asyncio.run(
+            dispatch_measured(
+                dispatcher, dispatcher._monitor, _ToolCallRequest(call_id="c1", name=TOOL.name, arguments={})
+            )
+        )
     assert audit.rows == []
 
 
@@ -320,5 +329,9 @@ def test_an_intercepted_call_writes_no_row():
     audit = _RecordingAudit()
     dispatcher = _audited_dispatcher(audit, approval=True)
     with pytest.raises(ApprovalRequired):
-        asyncio.run(dispatch_measured(dispatcher, dispatcher._monitor, _ToolCallRequest(call_id="c1", name=TOOL.name, arguments={})))
+        asyncio.run(
+            dispatch_measured(
+                dispatcher, dispatcher._monitor, _ToolCallRequest(call_id="c1", name=TOOL.name, arguments={})
+            )
+        )
     assert audit.rows == []

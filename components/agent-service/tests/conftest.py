@@ -1313,7 +1313,12 @@ class FakeRunStore:
 
     async def record_usage(self, entry):
         self.usage.append(
-            {"run_id": entry.run_id, "outcome": entry.outcome, "usage": dict(entry.usage), "expires_at": entry.expires_at}
+            {
+                "run_id": entry.run_id,
+                "outcome": entry.outcome,
+                "usage": dict(entry.usage),
+                "expires_at": entry.expires_at,
+            }
         )
 
     async def record_tool_call(self, entry):

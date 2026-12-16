@@ -44,7 +44,7 @@ import logging
 import time
 from collections.abc import Callable
 
-from cryptography.fernet import Fernet, InvalidToken
+from cryptography.fernet import Fernet
 
 from agent.run_store import (
     AuditVerdict,
@@ -65,21 +65,11 @@ _TTL_FIELD = "expires_at"
 # The finalize: ONE update carrying the terminal facts and the MAC'd call
 # count. The count MAC is computed by the adapter — the only holder of the
 # key material — and the reader recomputes it.
-_FINISH_AQL = (
-    f"FOR d IN {_RUNS} "
-    f"FILTER d._key == @run_id "
-    f"UPDATE d WITH @patch IN {_RUNS} "
-    f"RETURN OLD._key"
-)
+_FINISH_AQL = f"FOR d IN {_RUNS} FILTER d._key == @run_id UPDATE d WITH @patch IN {_RUNS} RETURN OLD._key"
 
 # The reader's row fetch: the run's rows, ordered by rank — the ordinal
 # sequence the integrity gate judges.
-_ROWS_AQL = (
-    f"FOR d IN {_AUDIT} "
-    f"FILTER d.run_id == @run_id "
-    f"SORT d.rank ASC "
-    f"RETURN d"
-)
+_ROWS_AQL = f"FOR d IN {_AUDIT} FILTER d.run_id == @run_id SORT d.rank ASC RETURN d"
 
 # The row-MAC material's fields, in one home — the reader recomputes over
 # exactly these keys, so a field added to the row without joining this
@@ -124,7 +114,7 @@ def _row_mac(secret: str, material: dict) -> str:
 
 
 def _count_mac(secret: str, run_id: str, count: int) -> str:
-    return _mac(secret, b"count\0", f"{run_id}:{count}".encode("utf-8"))
+    return _mac(secret, b"count\0", f"{run_id}:{count}".encode())
 
 
 class ArangoRunStore:
@@ -239,9 +229,7 @@ class ArangoRunStore:
         if self._fernet is None:
             raise RunStoreUnavailable("AGENT_AUDIT_KEY is unset: the audit rows have no key")
         rank = self._counts.get(entry.run_id, 0)
-        args_digest = _mac(
-            self._mac_secret, b"args\0", canonical_json(entry.arguments or {}).encode("utf-8")
-        )[:32]
+        args_digest = _mac(self._mac_secret, b"args\0", canonical_json(entry.arguments or {}).encode("utf-8"))[:32]
         approved = entry.approved_by is not None
         args_encrypted = (
             self._fernet.encrypt(canonical_json(entry.arguments or {}).encode("utf-8")).decode("ascii")
@@ -308,8 +296,12 @@ class ArangoRunStore:
         except Exception as failure:  # noqa: BLE001 - classified to the outage
             raise RunStoreUnavailable(f"the audit read failed: {type(failure).__name__}: {failure}") from failure
         if record is None:
-            return AuditVerdict(run_id=run_id, expected_count=None, rows_checked=0,
-                                failures=("the run record is absent: nothing to verify",))
+            return AuditVerdict(
+                run_id=run_id,
+                expected_count=None,
+                rows_checked=0,
+                failures=("the run record is absent: nothing to verify",),
+            )
         count = record.get("audit_call_count")
         count_mac = record.get("audit_call_count_mac")
         if not isinstance(count, int) or not isinstance(count_mac, str):
@@ -329,8 +321,7 @@ class ArangoRunStore:
             failures.append(f"the rows' ranks are not contiguous from 0 (got {ranks}): a row was deleted or forged")
         if expected is not None and len(rows) != expected:
             failures.append(f"the rows ({len(rows)}) do not match the MAC'd call count ({expected})")
-        return AuditVerdict(run_id=run_id, expected_count=expected, rows_checked=len(rows),
-                            failures=tuple(failures))
+        return AuditVerdict(run_id=run_id, expected_count=expected, rows_checked=len(rows), failures=tuple(failures))
 
     async def _insert(self, collection: str, doc: dict) -> None:
         try:

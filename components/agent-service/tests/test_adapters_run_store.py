@@ -45,7 +45,11 @@ def _fernet(secret: str) -> Fernet:
 
 
 def _row_mac(material: dict, secret: str = SECRET) -> str:
-    return hmac.new(_mac_key(secret), b"row\0" + json.dumps(material, sort_keys=True, separators=(",", ":")).encode(), hashlib.sha256).hexdigest()
+    return hmac.new(
+        _mac_key(secret),
+        b"row\0" + json.dumps(material, sort_keys=True, separators=(",", ":")).encode(),
+        hashlib.sha256,
+    ).hexdigest()
 
 
 def _count_mac(run_id: str, count: int, secret: str = SECRET) -> str:
@@ -230,9 +234,7 @@ def test_start_run_inserts_the_run_record_verbatim():
 
 def test_record_usage_inserts_the_ledger_row():
     db = FakeDb()
-    entry = RunUsageEntry(
-        run_id=RUN_ID, outcome="answered", usage={"steps": 3}, recorded_at=1002.0, expires_at=9999.0
-    )
+    entry = RunUsageEntry(run_id=RUN_ID, outcome="answered", usage={"steps": 3}, recorded_at=1002.0, expires_at=9999.0)
     asyncio.run(_store(db).record_usage(entry))
     doc = db.docs[RUN_ID]
     assert doc["usage"] == {"steps": 3}

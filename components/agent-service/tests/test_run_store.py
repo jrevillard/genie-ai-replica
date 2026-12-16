@@ -13,7 +13,6 @@ fail-closed propagation of a store refusal.
 import asyncio
 
 import pytest
-from capabilities.model import ToolCallRequest
 
 from agent.run_store import (
     RunAudit,
@@ -21,6 +20,7 @@ from agent.run_store import (
     RunStoreUnavailable,
     ToolAuditEntry,
 )
+from capabilities.model import ToolCallRequest
 
 
 class FakeStore:
@@ -88,9 +88,7 @@ def test_error_envelope_maps_to_the_error_outcome_and_its_code():
 def test_idempotency_key_resolves_readonly_from_the_carry():
     store = FakeStore()
     audit = _collaborator(store, carry=CARRY)
-    request = ToolCallRequest(
-        call_id="c3", name="book_slot", arguments={"slot": "am", "date": "2027-01-02"}
-    )
+    request = ToolCallRequest(call_id="c3", name="book_slot", arguments={"slot": "am", "date": "2027-01-02"})
     asyncio.run(audit.record_call(request, {"result": {"booked": True}}, duration_ms=5.0, bytes=10))
     row = store.rows[0]
     assert row.idempotency_key == "idem-key-1"

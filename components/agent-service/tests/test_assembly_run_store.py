@@ -13,14 +13,14 @@ import logging
 
 import pytest
 from conftest import GOVERNED_CONTEXT, REQUIRED_KNOBS, FakePauseStore, FakeRunStore, ScriptedLoopModel, adapters_stub
+from fixtures.local_lane import LocalLane
+from test_adapters_run_store import FakeDb
 
 import app as app_module
 import assembly as assembly_module
 from agent.orchestrator import AgentRunRequest
 from capabilities.adapters.arangodb.run_store import ArangoRunStore
 from capabilities.model import ModelTurn
-from fixtures.local_lane import LocalLane
-from test_adapters_run_store import FakeDb
 
 
 def test_build_run_store_demands_the_provisioned_schema(monkeypatch):
@@ -110,5 +110,7 @@ def test_the_assembly_wires_the_trace_logger(tmp_path, monkeypatch):
     monkeypatch.setattr(app_module, "VllmModelClient", lambda config, transport=None: ScriptedLoopModel(()))
 
     app_module._build_orchestrator()
-    mine = [handler for handler in logging.getLogger(LOGGER_NAME).handlers if getattr(handler, "_run_event_trace", False)]
+    mine = [
+        handler for handler in logging.getLogger(LOGGER_NAME).handlers if getattr(handler, "_run_event_trace", False)
+    ]
     assert len(mine) == 1

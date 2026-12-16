@@ -63,11 +63,13 @@ from agent.sources import (
     RunFilesystemToolSource,
     WebSearchToolSource,
 )
+from agent.trace import wire_run_event_logging
 from agent.version_record import IMPLEMENTATION_VERSION
 from assembly import (
     build_admission_lane,
     build_mcp_server_adapter,
     build_pause_store,
+    build_run_store,
     build_stateless_adapters,
     build_web_search_port,
     mcp_server_url_knob,
@@ -241,6 +243,14 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
     # assemble the read ports without it, and no probe demands a pause).
     # The collection is DEMANDED at build; the SECRET keeps the path dark.
     pause_store = build_pause_store(env)
+    # The run store (ADR-017 D4+D5, #2409): built beside the pause store —
+    # the run record, the usage ledger and the tool audit, the agent's own
+    # writes. The provisioning is DEMANDED at build (the lane's posture).
+    run_store = build_run_store(env)
+    # The run-event trace's wiring (ADR-018 R2): the HOST installs the
+    # bare-formatter handler — the line is the envelope the collector
+    # parses. Idempotent.
+    wire_run_event_logging()
     # The preparation wiring (the preparation module): one per-run
     # preparer over the run's budget monitor; the discovery caches are
     # process-wide.
@@ -482,6 +492,9 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
         # into and the resume gate loads/consumes from — built beside the
         # lane above, the run surface's own wiring.
         pause_store=pause_store,
+        # The run store (ADR-017 D4+D5, #2409): the run record, the usage
+        # ledger and the insert-only tool audit — the agent's own writes.
+        run_store=run_store,
         legacy_graph_name=adapters.legacy_graph_name,
         # The scope resolver (ADR agentic-017 D9): the mode's authority,
         # built by the assembly with the same posture read ONCE.

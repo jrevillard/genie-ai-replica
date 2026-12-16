@@ -1126,3 +1126,51 @@ describe('#2695 — wireCitationHub reads through the pager', () => {
     });
   });
 });
+
+describe('#2694/#2695 — gradeLoad pins the load-verdict taxonomy', () => {
+  // The ONE verdict both the validation report and the dedup analysis
+  // publish. Each case is a distinct cause a consumer must be able to act on.
+  const rows = (...ids) => ids.map((concept_id) => ({ concept_id }));
+  const cases = [
+    // [name, rows read, eligible ids, expected]
+    [
+      'complete: every id read, counts agree',
+      rows('a', 'b'),
+      ['a', 'b'],
+      { load_complete: true, load_partial_reason: null, missed: 0 }
+    ],
+    [
+      'rows_missing: an eligible id the walk never read',
+      rows('a'),
+      ['a', 'b'],
+      { load_complete: false, load_partial_reason: 'rows_missing', missed: 1 }
+    ],
+    [
+      'rows_missing: a NULL id is never in readIds',
+      rows('a'),
+      ['a', null],
+      { load_complete: false, load_partial_reason: 'rows_missing', missed: 1 }
+    ],
+    [
+      'duplicate_ids: every id read, fewer rows than eligible',
+      rows('a'),
+      ['a', 'a'],
+      { load_complete: false, load_partial_reason: 'duplicate_ids', missed: 0 }
+    ],
+    [
+      'the unread id WINS when both causes apply',
+      rows('a'),
+      ['a', 'a', 'b'],
+      { load_complete: false, load_partial_reason: 'rows_missing', missed: 1 }
+    ],
+    [
+      'a superset is graded complete (stale, not partial)',
+      rows('a', 'b', 'c'),
+      ['a', 'b'],
+      { load_complete: true, load_partial_reason: null, missed: 0 }
+    ]
+  ];
+  test.each(cases)('%s', (_name, read, eligible, expected) => {
+    expect(validationService.gradeLoad(read, eligible)).toEqual(expected);
+  });
+});

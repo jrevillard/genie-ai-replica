@@ -38,7 +38,7 @@ const ALLOWED = new Map([
   ],
   [
     OWNER,
-    "the predicate's public owner: re-exports lib/eligible-row.js's ELIGIBLE_ROW beside the collection it filters"
+    "the predicate's public owner: pins a REFERENCE, not a reader — it re-exports lib/eligible-row.js's ELIGIBLE_ROW beside the collection it filters"
   ],
   [
     path.join('lib', 'concept-meta-loader.js'),

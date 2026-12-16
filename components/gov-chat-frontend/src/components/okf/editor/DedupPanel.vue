@@ -107,8 +107,7 @@ import DsSpinner from '../../ds/Spinner.vue';
 
 export default {
   name: 'OkfDedupPanel',
-  components: { DsDialog, DsPill, DsSpinner },
-  components: { DedupLoadNotice },
+  components: { DsDialog, DsPill, DsSpinner, DedupLoadNotice },
   mixins: [translateMixin],
   props: {
     visible: { type: Boolean, default: false },

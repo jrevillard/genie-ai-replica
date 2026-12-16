@@ -549,8 +549,16 @@ const TYPE_TIPS = {
 
 export default {
   name: 'OkfStepValidate',
-  components: { DsHealthRing, DsInfoTip, DsButton, DsStatusTag, DsSpinner, DsProgress, OkfPiiOccurrences },
-  components: { DedupLoadNotice },
+  components: {
+    DsHealthRing,
+    DsInfoTip,
+    DsButton,
+    DsStatusTag,
+    DsSpinner,
+    DsProgress,
+    OkfPiiOccurrences,
+    DedupLoadNotice
+  },
   mixins: [translateMixin],
   props: { draft: { type: Object, default: null }, expert: { type: Boolean, default: false } },
   emits: ['gate'],

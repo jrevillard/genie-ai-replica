@@ -237,6 +237,12 @@ async function runAnalysis(job, repo_id) {
     // needs (ids read AFTER the rows) is kept, while the DB wait overlaps
     // the CPU-bound pass instead of preceding it.
     const eligibleIdsPromise = listEligibleIds(repo_id);
+    // The overlap must not turn an error into an UNHANDLED rejection: if the
+    // grouping below rejects first, this promise is never awaited and the
+    // process would die on it (the okf-server has no unhandledRejection
+    // handler). Pre-attaching a no-op catch marks it handled; the awaited
+    // read below still rethrows its error into the caller's try/catch.
+    eligibleIdsPromise.catch(() => {});
     job.progress = { phase: 'analyze', done: rows.length, total: rows.length };
     await yieldNow();
     // AWAIT the wrapper: withSpan (which wraps an async fn) returns a promise —

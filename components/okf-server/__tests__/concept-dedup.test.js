@@ -299,6 +299,41 @@ describe('groupDuplicates hashes each body ONCE (#2699)', () => {
   });
 });
 
+describe('the overlapped eligible-id read never becomes an unhandled rejection', () => {
+  test('a failing id read while the grouping runs is caught, not fatal', async () => {
+    // #2694 overlaps the id read with the grouping. Without a pre-attached
+    // catch, a rejection from the id read is unhandled whenever the grouping
+    // finishes first (or rejects too) — and the okf-server has no
+    // unhandledRejection handler, so the PROCESS would exit. This test fails
+    // on that code (probed) and passes when the promise is marked handled.
+    const { getConnection } = require('../shared-lib/db-connection-service');
+    getConnection.mockResolvedValue({
+      query: jest.fn(async (q) => {
+        const t = String(q);
+        if (t.includes('MAX(m.updated_at)')) return { all: async () => [{ n: 1, t: 'x' }] };
+        if (t.includes('eligible_id')) throw new Error('db read failed');
+        return { all: async () => [{ concept_id: 'a', body: 'x', title: 'a', links: [] }] };
+      })
+    });
+    const unhandled = [];
+    const onUnhandled = (e) => unhandled.push(e);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const job = service.startAnalysis('repo-overlap');
+      for (let i = 0; i < 100; i += 1) {
+        const snap = await service.getAnalysisJob(job.job_id);
+        if (snap && snap.status !== 'running') break;
+        await new Promise((r) => setTimeout(r, 5));
+      }
+      // one macrotask turn for a stray rejection to surface
+      await new Promise((r) => setTimeout(r, 20));
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+    expect(unhandled).toEqual([]);
+  });
+});
+
 describe('the dedup load walks the concept_id keyset, not an offset (#2579)', () => {
   // The dedup panel and the validation report read the SAME collection with
   // the SAME filter. The validation loader paged the concept_id KEYSET; the

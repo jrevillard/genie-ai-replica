@@ -159,6 +159,10 @@ agent_pause_ttl: "86400"
 # stays dark — the mint and the resume refuse naming the knob). Set a
 # per-venue secret to turn the pause path on.
 agent_pause_secret: ""
+# The run store's integrity key (ADR-018 R9); REQUIRED for agent runs.
+agent_audit_key: ""
+# The per-run collections' retention in days (ADR-018 T10).
+agent_run_retention_days: "90"
 # The agent run store's least-privilege user password (ADR-017 D2): the
 # migrate tier creates the 'agent-service' ArangoDB user with it and only
 # the agent service authenticates with it. REQUIRED when the agent runs

@@ -1364,9 +1364,11 @@ def embed_window_ceiling(window: int | None) -> int | None:
     4. the GRAPH NODE/EDGE DESCRIPTIONS — truncated at the one insertion
        funnel (_bound_graph_descriptions in _insert_graph_documents).
 
-    All four resolve the window through _current_embed_ceiling and pass
-    through unchanged when it answers None (the kick gate refuses unknown
-    windows at ingest; a mid-pass loss is not a license to guess).
+    Points 2–4 resolve the window through _current_embed_ceiling and pass
+    through unchanged when it answers None (a mid-pass discovery loss is
+    not a license to guess). Point 1 goes through ensure_embed_window_usable
+    instead, which RAISES on a None (or too-small) window — refusing the
+    kick is the ingest boundary's stricter posture.
     """
     if window is None:
         return None

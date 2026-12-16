@@ -147,6 +147,45 @@ describe('GpuTranslateBackend translation', () => {
     });
     afterEach(() => jest.clearAllMocks());
 
+    const serveBody = (body) => {
+      const res = new EventEmitter();
+      res.statusCode = 200;
+      res.setEncoding = () => {};
+      http.request.mockImplementation((opts, cb) => {
+        const req = new EventEmitter();
+        req.write = () => {};
+        req.end = () => {};
+        process.nextTick(() => {
+          cb(res);
+          res.emit('data', JSON.stringify(body));
+          res.emit('end');
+        });
+        return req;
+      });
+    };
+
+    it('rejects when the response errors mid-body instead of crashing', async () => {
+      // #2782: an unhandled 'error' on the IncomingMessage takes the process
+      // down; the request must fail visibly instead.
+      const res = new EventEmitter();
+      res.statusCode = 200;
+      res.setEncoding = () => {};
+      http.request.mockImplementation((opts, cb) => {
+        const req = new EventEmitter();
+        req.write = () => {};
+        req.end = () => {};
+        process.nextTick(() => {
+          cb(res);
+          res.emit('error', new Error('socket hang up'));
+        });
+        return req;
+      });
+
+      await expect(
+        backend.callVllmService({ model: 'm', messages: [{ role: 'user', content: 'hi' }] })
+      ).rejects.toThrow(/socket hang up/);
+    });
+
     it('keeps a multi-byte character split across two chunks', async () => {
       // TCP may cut inside a UTF-8 sequence. A raw chunk coerced on its own
       // turns the halves into U+FFFD; decoding through setEncoding keeps the
@@ -320,6 +359,37 @@ describe('GpuTranslateBackend translation', () => {
       expect(backend.maxModelLen).toBe(4096);
     });
 
+    it('init survives an error on the model-info response', async () => {
+      // #2782: the model-info read decides nothing about the service, so a
+      // response error degrades to the default budget instead of crashing.
+      backend.initialized = false;
+      const res1 = new EventEmitter();
+      const res2 = new EventEmitter();
+      res1.setEncoding = () => {};
+      res2.setEncoding = () => {};
+      let callCount = 0;
+      http.request.mockImplementation((opts, cb) => {
+        callCount++;
+        const req = new EventEmitter();
+        req.write = () => {};
+        req.end = () => {};
+        process.nextTick(() => {
+          const r = callCount === 1 ? res1 : res2;
+          r.statusCode = 200;
+          cb(r);
+          if (callCount === 1) {
+            r.emit('end');
+          } else {
+            r.emit('error', new Error('reset'));
+          }
+        });
+        return req;
+      });
+
+      await expect(backend.init()).resolves.toBeUndefined();
+      expect(backend.initialized).toBe(true);
+    });
+
     it('translate catch propagates error on callVllmService failure', async () => {
       jest.spyOn(backend, 'callVllmService').mockRejectedValue(new Error('vLLM 500'));
       await expect(backend.translate(['Hello'], 'en', 'es')).rejects.toThrow(/Failed to perform translation/);
@@ -369,6 +439,32 @@ describe('GpuTranslateBackend startup probe', () => {
   it('rejects when the health check times out', async () => {
     serveRequest({ timeout: true });
     await expect(new GpuTranslateBackend().healthCheck()).rejects.toThrow(/health check timeout/);
+  });
+
+  it('rejects when the health response errors mid-body instead of crashing', async () => {
+    // #2782: headers arrive (the status is decided), then the connection
+    // resets mid-body. An unhandled 'error' on the IncomingMessage takes the
+    // process down; the probe must fail visibly instead.
+    const res = new EventEmitter();
+    res.statusCode = 200;
+    http.request.mockImplementation((opts, cb) => {
+      const req = new EventEmitter();
+      req.write = () => {};
+      req.setTimeout = () => {};
+      req.destroy = jest.fn();
+      req.end = () =>
+        process.nextTick(() => {
+          cb(res);
+          res.emit('error', new Error('connection reset'));
+        });
+      return req;
+    });
+
+    // The status is decided at the headers, so the probe has already resolved
+    // `true` when the body fails. The fix's contract is exactly that: the
+    // outcome stands, and no unhandled 'error' event takes the process down
+    // (without the handler this emit throws synchronously in the mock).
+    await expect(new GpuTranslateBackend().healthCheck()).resolves.toBe(true);
   });
 
   it('spends the configured probe budget on the health check', async () => {

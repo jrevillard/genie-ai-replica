@@ -475,6 +475,70 @@ describe('POST /stream', () => {
     expect(response.headers['content-type']).toBe('text/event-stream');
   });
 
+  it('forwards a multi-byte character split across chunks intact (#2781)', async () => {
+    // TCP may cut inside a UTF-8 sequence: a raw chunk coerced on its own
+    // turns the halves into U+FFFD in the answer forwarded to the client.
+    queryService.initStreamQuery.mockResolvedValue({
+      queryId: 'q1',
+      opeaUrl: 'http://chatqna:8888/v1/chatqna',
+      opeaPayload: { messages: [] }
+    });
+    queryService.parseChatQnASSELine.mockImplementation((data) => JSON.parse(data));
+    queryService.finalizeStreamQuery.mockResolvedValue(undefined);
+    const mockStream = new Readable({ read() {} });
+    axios.post.mockResolvedValue({ data: mockStream });
+
+    const responsePromise = authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'hello' }],
+      context: { language: 'EN' }
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const line = Buffer.from('data: {"type":"chunk","content":"précise"}\n\n', 'utf8');
+    const cut = line.indexOf(Buffer.from('é')) + 1; // inside the 2-byte é
+    mockStream.push(line.subarray(0, cut));
+    mockStream.push(line.subarray(cut));
+    mockStream.push(null);
+
+    const response = await responsePromise;
+    expect(response.text).toContain('précise');
+    expect(response.text).not.toContain('\uFFFD');
+  });
+
+  it('finishes the SSE response when the upstream ends with no content frames', async () => {
+    // An upstream that ends with no content frames must still END the
+    // response (gating the end handler on non-empty text held the request
+    // slot open with keepalive comments forever). MERGE RECONCILIATION: the
+    // PRD branch pins the terminal shape for this input as the error
+    // contract (an error frame, no metadata/done, no finalize of an empty
+    // answer); this test's original metadata+done expectation came from the
+    // same no-hang fix and is superseded by that deliberate, separately
+    // tested contract. Shared intent asserted here: the response completes.
+    queryService.initStreamQuery.mockResolvedValue({
+      queryId: 'q1',
+      opeaUrl: 'http://chatqna:8888/v1/chatqna',
+      opeaPayload: { messages: [] }
+    });
+    queryService.parseChatQnASSELine.mockImplementation((data) => JSON.parse(data));
+    queryService.finalizeStreamQuery.mockResolvedValue(undefined);
+    const mockStream = new Readable({ read() {} });
+    axios.post.mockResolvedValue({ data: mockStream });
+
+    const responsePromise = authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'hello' }],
+      context: { language: 'EN' }
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    mockStream.push(null);
+
+    const response = await responsePromise;
+    expect(response.text).toContain('"type":"error"');
+    expect(response.text).toContain('CHATQNA_STREAM_ERROR');
+    expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
+  });
+
   it('posts to the upstream the service resolved, never to one from the request body', async () => {
     // The `nosemgrep` annotations on these axios.post sinks rest on this: the
     // route takes the upstream from initStreamQuery — env-derived, pinned in

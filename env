@@ -396,6 +396,12 @@ HUGGING_FACE_HUB_TOKEN=
 #                                      #   Do NOT copy a number from another deployment: a budget
 #                                      #   sized for a big GPU overflows a small one, and the calls
 #                                      #   are rejected and silently fall back to raw chunks.
+# DATAPREP_EMBED_MAX_INPUT_LENGTH=0    # 0 = probe the ACTIVE embedding backend's discovery route for its
+#                                      #   per-input token cap (TEI /info max_input_length, image default
+#                                      #   512; vLLM pooling /v1/models max_model_len); chunks clamp to
+#                                      #   cap-32 tokens at 1:1 chars. Discovery failed + no override = the
+#                                      #   ingest kick is REFUSED (a guessed cap retracts concepts). Set >0
+#                                      #   only to state the cap.
 # DATAPREP_MAX_MODEL_LEN=0             # 0 = discover the serving model's window at runtime, from
 #                                      #   VLLM_ENDPOINT (the same endpoint labeling and context
 #                                      #   generation talk to). Set it >0 to state the window the

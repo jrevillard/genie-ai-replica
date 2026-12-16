@@ -3239,6 +3239,10 @@ class TestDocRepoIngestPayload:
         tests can patch against it), the loader mock, and the module-wide
         fcntl.flock mock. ``tasks`` pre-seeds the idempotency-guard registry
         (default: empty) — the 409-contract tests plant a live task in it.
+        The #2844 embed-window gate is satisfied with a huge ceiling — these
+        tests exercise validation/lock mechanics, not window discovery, and
+        there is no embedding endpoint in the test env (the gate would 422
+        every kick before the code under test runs).
         """
         with (
             patch.object(ms, "loader") as mock_loader,
@@ -3247,6 +3251,7 @@ class TestDocRepoIngestPayload:
             patch.object(ms, "upload_folder", "/tmp/test-ingest"),
             patch("builtins.open", MagicMock()),
             patch("fcntl.flock") as flock_mock,
+            patch.object(dp_module, "ensure_embed_window_usable", return_value=1000000),
         ):
             mock_loader.ingest_file_with_guardrail = AsyncMock()
             yield ms, mock_loader, flock_mock

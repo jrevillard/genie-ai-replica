@@ -180,6 +180,19 @@ class GpuTranslateBackend {
         };
 
         const req = client.request(options, (res) => {
+          // An error on the response (reset mid-body, or the timeout
+          // destroying the request after headers) is unhandled otherwise and
+          // takes the process down (#2782). The outcome is decided at the
+          // status code, so the body is drained and discarded.
+          res.on('error', (error) => {
+            logger.warn(`[GPU-BACKEND] Health check response failed: ${error.message}`);
+            reject(new Error(`vLLM service health response failed: ${error.message}`));
+          });
+          // Drain the body so the socket is released; a minimal response
+          // (health answers can be empty) carries no stream methods.
+          if (typeof res.resume === 'function') {
+            res.resume();
+          }
           if (res.statusCode >= 200 && res.statusCode < 300) {
             logger.info(`[GPU-BACKEND] Health check passed (status ${res.statusCode})`);
             resolve(true);
@@ -244,6 +257,14 @@ class GpuTranslateBackend {
           let data = '';
           res.on('data', (chunk) => {
             data += chunk;
+          });
+          // An error on the response (reset mid-body, or the timeout
+          // destroying the request after headers) is unhandled otherwise and
+          // takes the process down (#2782). This call decides nothing about
+          // the service, so it degrades to the default.
+          res.on('error', (error) => {
+            logger.warn(`[GPU-BACKEND] Model info response failed: ${error.message}`);
+            resolve();
           });
           res.on('end', () => {
             try {
@@ -577,6 +598,13 @@ class GpuTranslateBackend {
 
         res.on('data', (chunk) => {
           data += chunk;
+        });
+
+        // An error on the response (reset mid-body, or the timeout
+        // destroying the request after headers) is unhandled otherwise and
+        // takes the process down (#2782).
+        res.on('error', (error) => {
+          reject(new Error(`vLLM service response failed: ${error.message}`));
         });
 
         res.on('end', () => {

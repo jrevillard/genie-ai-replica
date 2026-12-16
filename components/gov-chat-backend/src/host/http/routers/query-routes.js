@@ -551,6 +551,10 @@ module.exports = (queryService) => {
         : await axios.post(opeaUrl, opeaPayload, opeaRequestOptions); // nosemgrep: nodejs_scan.javascript-ssrf-rule-node_ssrf
 
       const stream = opeaResponse.data;
+      // Decode across chunk boundaries: a raw chunk coerced on its own
+      // splits multi-byte characters into U+FFFD in the forwarded answer
+      // (#2781).
+      stream.setEncoding('utf8');
       let buffer = '';
 
       function cleanupKeepalive() {
@@ -700,12 +704,14 @@ module.exports = (queryService) => {
           }
           doHandleStreamDone(!hadCapturedMetadata);
         } else if (!doneState.handled && res.writableEnded === false) {
-          // The upstream ended cleanly with NO chunk and NO `done` frame:
-          // the terminal never ran, so the response would hang on the
-          // keepalives until the client's idle watch aborts it. The error
-          // contract ends it honestly — the same shape the stream-error
-          // path uses (error frame, then end; no metadata, no done). The doc
-          // stays unanswered: an empty answer is nothing to finalize.
+          // An upstream answer can end without a single content frame (error or
+          // metadata frames only). The client still needs the response end —
+          // leaving the stream open would hold the request slot and write
+          // keepalive comments forever. The upstream ended cleanly with NO
+          // chunk and NO `done` frame: the terminal never ran, so the error
+          // contract ends it honestly — the same shape the stream-error path
+          // uses (error frame, then end; no metadata, no done). The doc stays
+          // unanswered: an empty answer is nothing to finalize.
           doneState.handled = true;
           writeSSEFrame(res, {
             type: 'error',

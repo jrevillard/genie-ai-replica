@@ -328,6 +328,11 @@ keycloak_theme: genie
 #                                         #   carries no max_model_len) and the way to state the
 #                                         #   window of a dataprep_contextual_model that is not
 #                                         #   the model the endpoint lists first.
+#   dataprep_embed_max_input_length: 0    # 0 (default) = probe the embedding endpoint's /info
+#                                         #   for its per-input token cap (TEI max_input_length,
+#                                         #   image default 512); chunks clamp to cap-32 so chunk
+#                                         #   + prefix fits. Discovery failed + no override REFUSES
+#                                         #   the ingest kick (#2844). Set >0 only to state the cap.
 #   dataprep_contextual_doc_budget: 0     # 0 (default) = DERIVED from the window the endpoint
 #                                         #   SERVES, discovered at runtime from VLLM_ENDPOINT.
 #                                         #   (vllm_max_model_len is the vLLM-side knob only.)

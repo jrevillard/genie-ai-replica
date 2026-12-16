@@ -1,71 +1,39 @@
-// Copyright (C) 2026 International Telecommunication Union (ITU)
-// SPDX-License-Identifier: Apache-2.0
-// #2061 phase 2 — E-1, the Evaluation Context object.
-//
-// An Evaluation Context is a NAMED, VERSIONED, SNAPSHOT-RESOLVED
-// authorization principal. It answers one question — "which serving graphs
-// does THIS principal traverse?" — and it answers it through the ONE
-// authority that already answers it for a live caller:
-//
-//   resolveGraphSet(okfScopes, isSuperAdmin)      authz-resolver-service.js
-//     ← deriveReadAuthz            scope-authz-service.js   (the single rule)
-//     ← servingRepos               retrieval-config-service.js
-//     ← filterServingByAcl         access-control-service.js
-//
-// The context resolves the SAME way, with the scope list of the UNION of the
-// groups it references — which is exactly the reduction a multi-group token
-// gets (a group grant is a realm role whose name is a scope string; the
-// middleware folds realm role names into the caller's effective scopes).
-// There is no second authority here and no hand-listed graph set: the only
-// inputs are scopes and group references, and the resolved graph set is a
-// SNAPSHOT of the authority's answer.
-//
-// The OPEN context is first-class: empty scopes + empty principal refs resolve
-// as the deployment's default posture. In open mode that is every
-// UNRESTRICTED serving repository (restricted ones stay fenced); in closed
-// mode it is an EMPTY carrier WITH a loud warning — never a silent one.
-//
-// A principal that CANNOT BE READ is neither the open context nor a silent
-// empty carrier: it is REFUSED. The failure mode it must never have is the
-// one that reads best and means least — a context that names a group which
-// cannot be resolved quietly resolving to the whole public corpus, and
-// measuring it as if it had measured the group.
+'use strict';
 
-const nodeCrypto = require('crypto');
+// services/evaluation-context-service.js — the INTERIM wiring shim (MR 4k
+// of the hexagonal carry-over, #2711). ZERO policy and zero AQL live
+// here: the resolution, the freezing, the carrier narrowing and the
+// binding all live in the domain; every store effect crosses the
+// evaluation-context-store port (built here and injected). The authority
+// (resolveGraphSet), the authz helpers, Keycloak access, audit, runPool,
+// logger and tracing are injected; sha256Hex + mintId are this shim's
+// node:crypto tools. ONE identity: EvalContextError lives in the domain
+// module and the shim re-exports the SAME object.
+
 const dbService = require('../shared-lib/db-connection-service');
-const { resolveGraphSet } = require('./authz-resolver-service');
-const { deriveReadAuthz, baseWithinMode } = require('./scope-authz-service');
-const { callerMayTraverseRepo } = require('./access-control-service');
-const { servingRepos } = require('./retrieval-config-service');
-const { parseOkfScope } = require('./scope-authz-service');
-const keycloakAccess = require('./keycloak-access-service');
-const { writeAudit } = require('./audit-service');
 const { logger } = require('../shared-lib/logger');
 const { withSpan } = require('../shared-lib/tracing');
-// The ONE worker-pool implementation (new callers require it).
+const { resolveGraphSet } = require('./authz-resolver-service');
+const scopeAuthz = require('./scope-authz-service');
+const { callerMayTraverseRepo } = require('./access-control-service');
+const { servingRepos } = require('./retrieval-config-service');
+const keycloakAccess = require('./keycloak-access-service');
+const { writeAudit } = require('./audit-service');
 const { runPool } = require('./run-pool');
-const { isArangoConflict } = require('./arango-errors');
+const nodeCrypto = require('crypto');
+// ONE identity: the class lives in the domain module; the shim re-exports
+// the SAME object.
+const { createEvaluationContextService, EvalContextError } = require('../src/domain/evaluation-context/service');
 
 const COLLECTION = 'okf_evaluation_contexts';
-const SUPERADMIN_REALM_ROLE = 'tools-admin';
-// The suite KINDS that can carry a context binding — minted by
-// head-suite-service ('suite') and ragas-suite-service ('ragas_suite'). The
-// delete guard asks THIS list (bind param), so a new suite family must be
-// added here or its contexts lose their delete protection.
-const SUITE_KINDS = ['suite', 'ragas_suite'];
-// A Keycloak group id is an opaque uuid. A principal reference that is NOT
-// uuid-shaped and does not resolve by name is a name that does not exist —
-// it never becomes a path segment.
-const UUID_SHAPED = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-/** An Evaluation Context is refused with this shape (the repo's error style). */
-class EvalContextError extends Error {
-  constructor(code, message, status) {
-    super(message);
-    this.name = 'EvalContextError';
-    this.code = code;
-    this.status = status;
-  }
+const STATICS = new Set(['COLLECTION', 'EvalContextError']);
+
+// One MUTABLE store backing every static — jest.spyOn installs through
+// the write-through set/defineProperty traps (the MR4c semantics,
+// extended to statics).
+function resolveStatic(prop) {
+  return STATIC_VALUES[prop];
 }
 
 /**
@@ -1085,21 +1053,84 @@ async function bindingFor(contextId, caller = {}) {
   };
 }
 
-module.exports = {
+const STATIC_VALUES = {
   COLLECTION,
-  EvalContextError,
-  resolveContext,
-  effectiveScopes,
-  repoSetHash,
-  headVersionHash,
-  createContext,
-  previewContext,
-  listGroups,
-  getContext,
-  listContexts,
-  refreshContext,
-  updateContext,
-  deleteContext,
-  carrierFor,
-  bindingFor
+  EvalContextError
 };
+
+let _svc = null;
+function build() {
+  if (_svc) return _svc;
+  const { createEvaluationContextStore } = require('../src/adapters/arangodb/evaluation-context-store');
+  _svc = createEvaluationContextService({
+    store: createEvaluationContextStore({ getDb: () => dbService.getConnection('default') }),
+    resolveGraphSet,
+    deriveReadAuthz: scopeAuthz.deriveReadAuthz,
+    baseWithinMode: scopeAuthz.baseWithinMode,
+    parseOkfScope: scopeAuthz.parseOkfScope,
+    callerMayTraverseRepo,
+    servingRepos,
+    keycloakAccess,
+    writeAudit,
+    logger,
+    withSpan,
+    runPool,
+    sha256Hex: (s) => nodeCrypto.createHash('sha256').update(s).digest('hex').slice(0, 32),
+    mintId: () => nodeCrypto.randomUUID()
+  });
+  return _svc;
+}
+
+module.exports = new Proxy(
+  {},
+  {
+    get(_t, prop) {
+      if (prop === 'then') return undefined; // thenable-guard: never await the shim itself
+      if (STATICS.has(prop)) return resolveStatic(prop);
+      return build()[prop]; // NO bind: this-free closures; a bound wrapper loses jest-mock identity (MR4c)
+    },
+    set(_t, prop, value) {
+      // write through: jest.spyOn and bare automocks must install so consumers
+      // see the mock (the MR4c lesson) — statics write into the mutable store.
+      if (STATICS.has(prop)) {
+        STATIC_VALUES[prop] = value;
+        return true;
+      }
+      build()[prop] = value;
+      return true;
+    },
+    defineProperty(_t, prop, desc) {
+      if (STATICS.has(prop)) {
+        Object.defineProperty(STATIC_VALUES, prop, desc);
+        return true;
+      }
+      Object.defineProperty(build(), prop, desc);
+      return true;
+    },
+    deleteProperty(_t, prop) {
+      if (STATICS.has(prop)) {
+        delete STATIC_VALUES[prop];
+        return true;
+      }
+      delete build()[prop];
+      return true;
+    },
+    ownKeys() {
+      // build() already carries the re-bound statics — dedupe (MR4b HIGH-2).
+      return [...new Set([...Reflect.ownKeys(build()), ...STATICS])];
+    },
+    getOwnPropertyDescriptor(_t, prop) {
+      if (STATICS.has(prop)) {
+        // A VALUE descriptor (not a synthetic getter): jest.spyOn redefines it
+        // through the defineProperty trap and returns a working mock.
+        return {
+          enumerable: true,
+          configurable: true,
+          writable: true,
+          value: resolveStatic(prop)
+        };
+      }
+      return Reflect.getOwnPropertyDescriptor(build(), prop);
+    }
+  }
+);

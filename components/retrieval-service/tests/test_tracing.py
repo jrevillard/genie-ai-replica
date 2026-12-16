@@ -9,8 +9,6 @@ the counter the surface increments must never be the reason a request
 fails.
 """
 
-import contextlib
-
 import pytest
 from opentelemetry import metrics, trace
 from opentelemetry.sdk.metrics import MeterProvider as SdkMeterProvider
@@ -31,10 +29,10 @@ class _NoopSpanExporter:
     def export(self, spans):
         return SpanExportResult.SUCCESS
 
-    def shutdown(self, timeout_millis=None):
+    def shutdown(self, timeout_millis=None, **kwargs):
         return True
 
-    def force_flush(self, timeout_millis=None):
+    def force_flush(self, timeout_millis=None, **kwargs):
         return True
 
 
@@ -43,19 +41,20 @@ class _NoopMetricExporter:
     shape: the MetricExporter contract keeps the preferred-temporality and
     preferred-aggregation overrides as instance attributes (None = the SDK
     defaults) — the PeriodicExportingMetricReader reads them at
-    construction."""
+    construction. The ``**kwargs`` absorbers mirror the real exporters,
+    which accept the timeout kwarg the SDK actually passes."""
 
     def __init__(self, *args, **kwargs):
         self._preferred_temporality = None
         self._preferred_aggregation = None
 
-    def export(self, metrics_data, timeout_millis=None):
+    def export(self, metrics_data, timeout_millis=None, **kwargs):
         return MetricExportResult.SUCCESS
 
-    def shutdown(self, timeout_millis=None):
+    def shutdown(self, timeout_millis=None, **kwargs):
         return True
 
-    def force_flush(self, timeout_millis=None):
+    def force_flush(self, timeout_millis=None, **kwargs):
         return True
 
 
@@ -64,14 +63,15 @@ def _fresh_tracing(monkeypatch):
     """Reset the module's init guard around one test; tear down any SDK
     provider the enabled test created so nothing outlives the test. The
     providers under test carry the no-op exporters, so the shutdown is
-    instant and local — there is no network flush to bound or hide."""
+    instant and local — there is no network flush to bound or hide, and
+    no failure mode a suppress would mask: a contract drift fails the
+    teardown loudly."""
     monkeypatch.setattr(tracing, "_tracing_initialized", False)
     yield
     for get_provider in (trace.get_tracer_provider, metrics.get_meter_provider):
         shutdown = getattr(get_provider(), "shutdown", None)
         if shutdown:
-            with contextlib.suppress(Exception):
-                shutdown()
+            shutdown()
 
 
 def test_setup_tracing_disabled_stays_noop(_fresh_tracing, monkeypatch):

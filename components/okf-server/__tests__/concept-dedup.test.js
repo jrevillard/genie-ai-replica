@@ -204,6 +204,10 @@ describe('runAnalysis — the job carries the analysis result (live finding 2026
       if (query.startsWith('LET n')) {
         return { all: async () => [{ count: 2, stamp: '2026-11-01T00:00:00.000Z' }] };
       }
+      // #2694: the completeness conjunct's eligible-id read (after the walk).
+      if (String(query).includes('eligible_id')) {
+        return { all: async () => [{ eligible_id: 'a' }, { eligible_id: 'b' }] };
+      }
       return { all: async () => [row('a', PARA), row('b', PARA)] };
     });
 
@@ -222,6 +226,111 @@ describe('runAnalysis — the job carries the analysis result (live finding 2026
     expect(snap.result.groups[0].members.map((m) => m.concept_id).sort()).toEqual(['a', 'b']);
     expect(snap.result.near_dup_complete).toBe(true);
     expect(snap.result.concept_count).toBe(2);
+    // #2694: the walk covered both rows the eligible-id read names.
+    expect(snap.result.load_complete).toBe(true);
+    expect(snap.result.load_partial_reason).toBeNull();
+  });
+
+  test('#2694 — a corpus the walk could not cover is reported partial, with its reason', async () => {
+    // A meta row whose concept_id is MISSING is eligible but unreadable by
+    // the keyset (NULL never satisfies `concept_id > @last`): the eligible-id
+    // read sees it, the walk cannot. concept_count alone would render the
+    // group set as whole-corpus; the envelope must say it is not.
+    const { getConnection } = require('../shared-lib/db-connection-service');
+    const q = jest.fn(async (query) => {
+      if (String(query).startsWith('LET n')) {
+        return { all: async () => [{ count: 3, stamp: '2026-11-01T00:00:00.000Z' }] };
+      }
+      if (String(query).includes('eligible_id')) {
+        return { all: async () => [{ eligible_id: 'a' }, { eligible_id: 'b' }, { eligible_id: null }] };
+      }
+      return { all: async () => [row('a', PARA), row('b', PARA)] };
+    });
+    getConnection.mockResolvedValue({ query: q });
+
+    const job = service.startAnalysis('repo-partial');
+    let snap = await service.getAnalysisJob(job.job_id);
+    for (let i = 0; i < 100 && snap && snap.status === 'running'; i += 1) {
+      await new Promise((r) => setTimeout(r, 5));
+      snap = await service.getAnalysisJob(job.job_id);
+    }
+    expect(snap.status).toBe('done');
+    expect(snap.result.concept_count).toBe(2);
+    expect(snap.result.load_complete).toBe(false);
+    expect(snap.result.load_partial_reason).toBe('rows_missing');
+  });
+});
+
+describe('groupDuplicates hashes each body ONCE (#2699)', () => {
+  test('one normalization per row, whatever the number of passes over it', async () => {
+    // The exact pass and the group signal both need the row's body hash. The
+    // defect was a second full hash (and a second pair of normalized body
+    // copies) in the grouping loop. Count the normalizations: they are the
+    // expensive part, and one per row is the floor the two passes share.
+    const spy = jest.spyOn(String.prototype, 'toLowerCase');
+    try {
+      // Bodies deliberately BELOW the near scan's floor (DUP_MIN_BODY 400):
+      // the near pass then skips shingling, so the only normalizations counted
+      // are the exact pass's. A body long enough to shingle would add its own
+      // calls and the count below would stop measuring the hash passes.
+      const rows = [row('a', 'short body one'), row('b', 'short body one'), row('c', 'short body two')];
+      spy.mockClear();
+      await service.groupDuplicates(rows);
+      // 3 rows, one normalizeBody each. A second hash pass would make it 6.
+      expect(spy).toHaveBeenCalledTimes(3);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test('two rows sharing one concept_id keep their OWN hashes', async () => {
+    // A duplicate id is an id-integrity violation the report flags as
+    // partial (#2694) — but the analysis must not be corrupted by it: a
+    // per-id hash map would let the second row overwrite the first's, so
+    // solo's exact twin would be lost (solo's group would hold one member
+    // and be dropped). Members carry body_len, never the body, so the pin
+    // is the GROUPING: solo joins dup only through the shared 'alpha body'
+    // hash of the FIRST dup row — a hash a per-id map no longer holds.
+    const rows = [row('dup', 'alpha body'), row('dup', 'beta body'), row('solo', 'alpha body')];
+    const res = await service.groupDuplicates(rows);
+    const withSolo = res.groups.find((g) => g.members.some((m) => m.concept_id === 'solo'));
+    expect(withSolo).toBeTruthy(); // solo survived the union with dup
+    expect(withSolo.members.length).toBe(3); // both dup rows AND solo, one root
+  });
+});
+
+describe('the overlapped eligible-id read never becomes an unhandled rejection', () => {
+  test('a failing id read while the grouping runs is caught, not fatal', async () => {
+    // #2694 overlaps the id read with the grouping. Without a pre-attached
+    // catch, a rejection from the id read is unhandled whenever the grouping
+    // finishes first (or rejects too) — and the okf-server has no
+    // unhandledRejection handler, so the PROCESS would exit. This test fails
+    // on that code (probed) and passes when the promise is marked handled.
+    const { getConnection } = require('../shared-lib/db-connection-service');
+    getConnection.mockResolvedValue({
+      query: jest.fn(async (q) => {
+        const t = String(q);
+        if (t.includes('MAX(m.updated_at)')) return { all: async () => [{ n: 1, t: 'x' }] };
+        if (t.includes('eligible_id')) throw new Error('db read failed');
+        return { all: async () => [{ concept_id: 'a', body: 'x', title: 'a', links: [] }] };
+      })
+    });
+    const unhandled = [];
+    const onUnhandled = (e) => unhandled.push(e);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const job = service.startAnalysis('repo-overlap');
+      for (let i = 0; i < 100; i += 1) {
+        const snap = await service.getAnalysisJob(job.job_id);
+        if (snap && snap.status !== 'running') break;
+        await new Promise((r) => setTimeout(r, 5));
+      }
+      // one macrotask turn for a stray rejection to surface
+      await new Promise((r) => setTimeout(r, 20));
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+    expect(unhandled).toEqual([]);
   });
 });
 
@@ -236,6 +345,11 @@ describe('the dedup load walks the concept_id keyset, not an offset (#2579)', ()
   // the next page must start after the last id of the previous one.
   test('the second page starts after the last id of the first', async () => {
     const { getConnection } = require('../shared-lib/db-connection-service');
+    // the loader's own pages (the version stamp reads the same collection)
+    const walkCalls = () =>
+      calls.filter(
+        (c) => c.text.includes('okf_concepts_meta') && !c.text.startsWith('LET n') && !c.text.includes('eligible_id')
+      );
     const page1 = Array.from({ length: 400 }, (_, i) => ({
       concept_id: `c${String(i).padStart(4, '0')}`,
       title: 'T',
@@ -250,9 +364,13 @@ describe('the dedup load walks the concept_id keyset, not an offset (#2579)', ()
       if (String(query).startsWith('LET n')) {
         return { all: async () => [{ count: 401, stamp: '2026-11-01T00:00:00.000Z' }] };
       }
+      // #2694: the completeness conjunct's eligible-id read runs AFTER the
+      // walk; it answers the ids the two pages carried.
+      if (String(query).includes('eligible_id')) {
+        return { all: async () => [...page1, ...page2].map((r) => ({ eligible_id: r.concept_id })) };
+      }
       // the loader's own pages (the version stamp reads the same collection)
-      const pages = calls.filter((c) => c.text.includes('okf_concepts_meta') && !c.text.startsWith('LET n'));
-      return { all: async () => (pages.length === 1 ? page1 : page2) };
+      return { all: async () => (walkCalls().length === 1 ? page1 : page2) };
     });
     getConnection.mockResolvedValue({ query: q });
 
@@ -264,7 +382,7 @@ describe('the dedup load walks the concept_id keyset, not an offset (#2579)', ()
     }
     expect(snap.status).toBe('done');
 
-    const pages = calls.filter((c) => c.text.includes('okf_concepts_meta') && !c.text.startsWith('LET n'));
+    const pages = walkCalls();
     expect(pages.length).toBe(2);
     // the guarantee: the next page starts AFTER the last id of the previous
     // one — the predicate, the cursor it carries, and the ABSENCE of an

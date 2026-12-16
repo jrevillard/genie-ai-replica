@@ -32,7 +32,8 @@
  */
 const nodeCrypto = require('node:crypto');
 const { createJobRegistry } = require('./job-registry');
-const { findNearDuplicateGroupsDetailed } = require('./validation-service');
+const { findNearDuplicateGroupsDetailed, listEligibleIds, gradeLoad } = require('./validation-service');
+const { ELIGIBLE_ROW } = require('./concept-meta-service');
 const auditService = require('./audit-service');
 const ingestService = require('./ingest-service');
 const dbService = require('../shared-lib/db-connection-service');
@@ -70,16 +71,38 @@ function inDegreeMap(rows) {
  * Pure grouping over {concept_id, title, links, body, updated_at} rows.
  * Returns a PROMISE of { groups, near_dup_complete, comparisons, cap } —
  * groups carry members (+title/body_len), the suggested keeper and the
- * signal ('exact' | 'near'). Empty/duplicate ids are the caller's problem.
+ * signal ('exact' | 'near'). Empty ids never reach here (the pager skips
+ * them); DUPLICATE ids do — the union-find is id-keyed, so they collapse
+ * into one group whose signal may say 'exact' although the bodies differ;
+ * the caller surfaces that corpus as load_partial_reason 'duplicate_ids'
+ * (#2694, filed as #2805 for the grouping itself).
  *
  * #2203 — the near-dup scan YIELDS to the event loop (it is a CPU-bound
  * pass over the whole corpus), so the grouping is a promise.
+ *
+ * #2699 — each body is hashed ONCE (the hash feeds both the exact pass and
+ * the group signal), and the near-dup scan reads the head and the length
+ * from the row as it arrives instead of a second array of body copies.
  */
 async function groupDuplicates(rows, opts = {}) {
   const nearCap = opts.nearCap || undefined;
+  // The exact-duplicate key of each row, computed once: the pair below (which
+  // groups by it) and the group signal (which asks whether a group's members
+  // share one) read the same hashes. Keyed by ROW, not by id: two rows sharing
+  // one concept_id (an id-integrity violation the report flags as partial)
+  // must not overwrite each other's hash.
+  const idOf = rows.map((r) => norm(r.concept_id));
+  // hashByRow is keyed by ROW IDENTITY: the exact pass below and the group
+  // signal both look rows up in the SAME array the caller passed. A caller
+  // that clones rows between passes would look up a copy and read
+  // `undefined` — the exact signal would then be silently wrong. Pass the
+  // same elements. (Keyed by ROW, not by id: two rows sharing one
+  // concept_id — an id-integrity violation the report flags as partial —
+  // must not overwrite each other's hash.)
+  const hashByRow = new Map(rows.map((r) => [r, bodyHash(r.body)]));
   const near = await findNearDuplicateGroupsDetailed(
-    rows.map((r) => ({
-      concept_id: norm(r.concept_id),
+    rows.map((r, i) => ({
+      concept_id: idOf[i],
       body_len: String(r.body || '').length,
       body_head: String(r.body || '').slice(0, BODY_HEAD_CHARS)
     })),
@@ -87,7 +110,7 @@ async function groupDuplicates(rows, opts = {}) {
   );
 
   // Union-find over the two passes' groups.
-  const parent = new Map(rows.map((r) => [norm(r.concept_id), norm(r.concept_id)]));
+  const parent = new Map(idOf.map((id) => [id, id]));
   const find = (x) => {
     while (parent.get(x) !== x) {
       parent.set(x, parent.get(parent.get(x)));
@@ -103,10 +126,9 @@ async function groupDuplicates(rows, opts = {}) {
 
   const byHash = new Map();
   for (const r of rows) {
-    const id = norm(r.concept_id);
-    const h = bodyHash(r.body);
+    const h = hashByRow.get(r);
     if (!byHash.has(h)) byHash.set(h, []);
-    byHash.get(h).push(id);
+    byHash.get(h).push(norm(r.concept_id));
   }
   for (const [, ids] of byHash) {
     for (let i = 1; i < ids.length; i += 1) union(ids[0], ids[i]);
@@ -116,11 +138,8 @@ async function groupDuplicates(rows, opts = {}) {
   }
 
   const byRoot = new Map();
-  const hashOf = new Map();
   for (const r of rows) {
-    const id = norm(r.concept_id);
-    hashOf.set(id, bodyHash(r.body));
-    const root = find(id);
+    const root = find(norm(r.concept_id));
     if (!byRoot.has(root)) byRoot.set(root, []);
     byRoot.get(root).push(r);
   }
@@ -129,7 +148,7 @@ async function groupDuplicates(rows, opts = {}) {
   const groups = [];
   for (const members of byRoot.values()) {
     if (members.length < 2) continue;
-    const hashes = new Set(members.map((m) => hashOf.get(norm(m.concept_id))));
+    const hashes = new Set(members.map((m) => hashByRow.get(m)));
     const exactShared = members.length !== hashes.size;
     const sorted = [...members].sort((a, b) => {
       const da = inc.get(norm(a.concept_id)) || 0;
@@ -174,8 +193,8 @@ async function repoVersion(repo_id) {
   const db = await dbService.getConnection('default');
   const rows = await (
     await db.query(
-      'LET n = (FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" COLLECT WITH COUNT INTO n RETURN n) ' +
-        'LET t = (FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" SORT m.updated_at DESC LIMIT 1 RETURN m.updated_at) ' +
+      `LET n = (FOR m IN okf_concepts_meta FILTER ${ELIGIBLE_ROW} COLLECT WITH COUNT INTO n RETURN n) ` +
+        `LET t = (FOR m IN okf_concepts_meta FILTER ${ELIGIBLE_ROW} SORT m.updated_at DESC LIMIT 1 RETURN m.updated_at) ` +
         'RETURN { count: n[0], stamp: t[0] }',
       { r: repo_id }
     )
@@ -211,6 +230,19 @@ async function runAnalysis(job, repo_id) {
     const rows = await loadDedupRows(repo_id, (done) => {
       job.progress = { phase: 'load', done, total: null };
     });
+    // #2694 — the load's evidence grade is the SHARED grader
+    // (validation-service's gradeLoad): the analysis and the report must
+    // publish the same conjunct and the same reasons. The id read starts
+    // ALONGSIDE the grouping, not before it: the walk ordering the grader
+    // needs (ids read AFTER the rows) is kept, while the DB wait overlaps
+    // the CPU-bound pass instead of preceding it.
+    const eligibleIdsPromise = listEligibleIds(repo_id);
+    // The overlap must not turn an error into an UNHANDLED rejection: if the
+    // grouping below rejects first, this promise is never awaited and the
+    // process would die on it (the okf-server has no unhandledRejection
+    // handler). Pre-attaching a no-op catch marks it handled; the awaited
+    // read below still rethrows its error into the caller's try/catch.
+    eligibleIdsPromise.catch(() => {});
     job.progress = { phase: 'analyze', done: rows.length, total: rows.length };
     await yieldNow();
     // AWAIT the wrapper: withSpan (which wraps an async fn) returns a promise —
@@ -218,6 +250,20 @@ async function runAnalysis(job, repo_id) {
     // done-log threw "Cannot read properties of undefined (reading 'length')":
     // every uncached analysis died (live finding 2026-12-02, #2263).
     const analysis = await withSpan('okf.dedup.analyze', async () => groupDuplicates(rows));
+    const eligibleIds = await eligibleIdsPromise;
+    const grade = gradeLoad(rows, eligibleIds);
+    if (!grade.load_complete) {
+      // A WARN, like the validation report's: under an active import the
+      // corpus moves under every walk, and an ERROR per analysis would be
+      // the log noise that report's own comment exists to avoid.
+      logger.warn('OKF dedup load: the analysis did not cover every row of the repository — it is partial', {
+        repo_id,
+        loaded: rows.length,
+        eligible: eligibleIds.length,
+        missed: grade.missed,
+        reason: grade.load_partial_reason
+      });
+    }
     const result = {
       repo_id,
       version,
@@ -226,7 +272,12 @@ async function runAnalysis(job, repo_id) {
       groups: analysis.groups,
       near_dup_complete: analysis.near_dup_complete,
       comparisons: analysis.comparisons,
-      cap: analysis.cap
+      cap: analysis.cap,
+      // #2694 — false when the walk did not cover every eligible row; the
+      // reason names which half of the gap ('rows_missing' = an eligible id
+      // the walk did not read, 'duplicate_ids' = every id read but fewer rows).
+      load_complete: grade.load_complete,
+      load_partial_reason: grade.load_partial_reason
     };
     resultCache.set(repo_id, { version, result });
     job.progress = { phase: 'done', done: 1, total: 1 };

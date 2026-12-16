@@ -11,6 +11,12 @@ jest.mock('../shared-lib/db-connection-service', () => {
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
 jest.mock('../services/concept-meta-service', () => ({
+  // The real ELIGIBLE_ROW text, read from its leaf module (never re-spelled
+  // here): the shared pager composes the filter from it, and a mock without
+  // it would build queries reading `FILTER undefined` while every shape
+  // assertion stayed green over a dead query.
+  ELIGIBLE_ROW: require('../lib/eligible-row').ELIGIBLE_ROW,
+  listEligibleIds: jest.fn(async () => []),
   patchConceptFields: jest.fn(async () => ({}))
 }));
 jest.mock('../services/ingest-service', () => ({
@@ -1053,5 +1059,118 @@ describe('proposeLinks (llm-curation-service)', () => {
     const result = await proposeLinks({ repo_id: 'r1' }, 'l');
     expect(result.proposals).toEqual([]);
     expect(result.error).toContain('llm down');
+  });
+});
+
+describe('#2695 — wireCitationHub reads through the pager', () => {
+  beforeEach(() => {
+    jest.clearAllMocks();
+    db._reset();
+    db.query.mockReset();
+    db.query.mockImplementation(async () => ({ all: async () => [] }));
+  });
+
+  function pagedMock(pages) {
+    const calls = [];
+    db.query.mockImplementation(async (text, binds) => {
+      calls.push({ text: String(text), binds });
+      return { all: async () => pages[calls.length - 1] || [] };
+    });
+    return calls;
+  }
+
+  test('the hub wire is a bounded keyset walk, not one unbounded query', async () => {
+    const page = (n) =>
+      Array.from({ length: 400 }, (_, i) => ({
+        concept_id: `c${String(n * 400 + i).padStart(4, '0')}`,
+        title: 'T',
+        is_index: false,
+        links: [],
+        sources: null,
+        fm_links: []
+      }));
+    const calls = pagedMock([
+      page(0),
+      [{ concept_id: 'c0400', title: 'T', is_index: false, links: [], sources: null, fm_links: [] }],
+      []
+    ]);
+    await validationService.wireCitationHub('repo-1', { hub_concept_id: 'sources', actor: { sub: 'steward' } });
+
+    const walkPages = calls.filter((c) => c.text.includes('okf_concepts_meta'));
+    expect(walkPages.length).toBeGreaterThanOrEqual(2); // the corpus was walked in pages
+    expect(walkPages[1].text).toContain('m.concept_id > @last');
+    expect(walkPages[1].text).not.toContain('@offset');
+    // The eligibility filter is COMPOSED, not a literal here: an undefined
+    // ELIGIBLE_ROW would render `FILTER undefined` and still satisfy every
+    // shape assertion above (the mocks must carry the real text).
+    for (const c of walkPages) {
+      expect(c.text).toContain('m.repo_id == @r AND m.index_status != "rejected"');
+      expect(c.text).not.toContain('undefined');
+    }
+  });
+
+  test("the projection is the wire's own columns — the wire never reads bodies", () => {
+    const calls = pagedMock([[]]);
+    // one call is enough to pin the shape
+    return validationService.wireCitationHub('repo-1', { hub_concept_id: 'sources', actor: {} }).then(() => {
+      const walk = calls.find((c) => c.text.includes('okf_concepts_meta'));
+      expect(returnMembers(walk.text).sort()).toEqual([
+        'concept_id',
+        'fm_links',
+        'is_index',
+        'links',
+        'sources',
+        'title'
+      ]);
+      expect(walk.text).not.toContain('m.body');
+    });
+  });
+});
+
+describe('#2694/#2695 — gradeLoad pins the load-verdict taxonomy', () => {
+  // The ONE verdict both the validation report and the dedup analysis
+  // publish. Each case is a distinct cause a consumer must be able to act on.
+  const rows = (...ids) => ids.map((concept_id) => ({ concept_id }));
+  const cases = [
+    // [name, rows read, eligible ids, expected]
+    [
+      'complete: every id read, counts agree',
+      rows('a', 'b'),
+      ['a', 'b'],
+      { load_complete: true, load_partial_reason: null, missed: 0 }
+    ],
+    [
+      'rows_missing: an eligible id the walk never read',
+      rows('a'),
+      ['a', 'b'],
+      { load_complete: false, load_partial_reason: 'rows_missing', missed: 1 }
+    ],
+    [
+      'rows_missing: a NULL id is never in readIds',
+      rows('a'),
+      ['a', null],
+      { load_complete: false, load_partial_reason: 'rows_missing', missed: 1 }
+    ],
+    [
+      'duplicate_ids: every id read, fewer rows than eligible',
+      rows('a'),
+      ['a', 'a'],
+      { load_complete: false, load_partial_reason: 'duplicate_ids', missed: 0 }
+    ],
+    [
+      'the unread id WINS when both causes apply',
+      rows('a'),
+      ['a', 'a', 'b'],
+      { load_complete: false, load_partial_reason: 'rows_missing', missed: 1 }
+    ],
+    [
+      'a superset is graded complete (stale, not partial)',
+      rows('a', 'b', 'c'),
+      ['a', 'b'],
+      { load_complete: true, load_partial_reason: null, missed: 0 }
+    ]
+  ];
+  test.each(cases)('%s', (_name, read, eligible, expected) => {
+    expect(validationService.gradeLoad(read, eligible)).toEqual(expected);
   });
 });

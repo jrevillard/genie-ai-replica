@@ -2148,6 +2148,7 @@ export default {
         scanning: 'Escaneando el repositorio en busca de duplicados…',
         empty: 'No se encontraron grupos duplicados.',
         partial: 'El escaneo de similitud alcanzó su límite de comparaciones — estos grupos pueden ser parciales.',
+        loadPartial: 'El escaneo no cubrió cada fila del repositorio — algunas filas nunca se comprobaron.',
         exact: 'Duplicado exacto',
         near: 'Duplicado cercano',
         keeper: 'Se conserva',

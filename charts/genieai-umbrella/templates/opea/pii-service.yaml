@@ -5,7 +5,7 @@
   union of the two - the chart mirror of the ansible render's
   PII_SERVICE_ENABLED derivation (okf_enabled OR agent_web_search_enabled).
   The compose service carries two tuning knobs and a readiness endpoint. */ -}}
-{{- if or (eq true (index (.Values.okf | default dict) "enabled")) (eq true (index (index (.Values.agent | default dict) "webSearch" | default dict) "enabled")) -}}
+{{- if eq (include "genieai-umbrella.piiServiceEnabledFlag" .) "true" -}}
 {{- $okfPii := index (.Values.okf | default dict) "pii" | default dict -}}
 {{- $vals  := deepCopy .Values -}}
 {{- $piiTuningEnv := list

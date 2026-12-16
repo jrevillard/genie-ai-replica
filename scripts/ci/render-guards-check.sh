@@ -1417,17 +1417,21 @@ expect_env_values "a quoted capitalized smtp flag renders ON" \
 #      is handed its URL and BOTH NetworkPolicy halves admit the traffic
 #      - an OKF-only deployment that names the service but drops its
 #      packets is the half-wired declaration this guards. The web-search
-#      sub-tier is OFF in this render: the rows below must not depend on
+#      sub-tier is OFF in these renders: the rows below must not depend on
 #      it. The URL row is asserted on the agent's Deployment document
 #      (`agentservice` - the values key `agentService`; `agent-service`
 #      names only the NetworkPolicy and the PDB). Kept after the
 #      expect_env_values definition: a call before it is a silent no-op
 #      under `set -uo pipefail` (no -e).
+okf_agent_flags() {
+  valid_flags
+  printf '%s\n' --set agent.enabled=true --set okf.enabled=true \
+    --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
+  cat "$(dirname "${CHART}")/ci/render-agent-flags"
+}
 expect_env_values "the OKF pillar alone wires the agent to the pii-service" \
   test-genieai-umbrella-agentservice PII_SERVICE_URL http://pii-service:8000 \
-  -- \
-  $(valid_flags) --set agent.enabled=true --set okf.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
-  $(cat "$(dirname "${CHART}")/ci/render-agent-flags")
+  -- $(okf_agent_flags)
 
 # The two policy halves, per DOCUMENT (a render-global needle cannot tell
 # which policy carries the row): the agent-service policy's egress row to
@@ -1438,15 +1442,11 @@ expect_env_values "the OKF pillar alone wires the agent to the pii-service" \
 expect_doc_contains_all "the OKF pillar alone admits the agent-to-pii traffic (agent egress)" \
   "NetworkPolicy:agent-service" \
   "genieai.io/component: pii-service" \
-  -- \
-  $(valid_flags) --set agent.enabled=true --set okf.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
-  $(cat "$(dirname "${CHART}")/ci/render-agent-flags")
+  -- $(okf_agent_flags)
 expect_doc_contains_all "the OKF pillar alone admits the agent-to-pii traffic (pii ingress)" \
   "NetworkPolicy:pii-service" \
   "genieai.io/component: agent-service" \
-  -- \
-  $(valid_flags) --set agent.enabled=true --set okf.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
-  $(cat "$(dirname "${CHART}")/ci/render-agent-flags")
+  -- $(okf_agent_flags)
 # The peer row follows the agent's DEPLOYMENT too: with the agent tier off
 # (the OKF pillar alone still runs the sidecar) no agent-service pod exists,
 # so the policy must not admit one. `0:` is the count form's absence.

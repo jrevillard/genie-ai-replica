@@ -14,7 +14,8 @@ const {
   parseAnsibleImages,
   parseGitlabCiImages,
   parseGitlabCiJobChanges,
-  parseComposeServiceContracts
+  parseComposeServiceContracts,
+  parseComposeServiceBlock
 } = require('../validators/parse-compose');
 const { parseEnvTemplateImageVars } = require('../validators/parse-env-template');
 const { extractCiShellBlocks } = require('../validators/extract-ci-shell');
@@ -996,13 +997,11 @@ describe('Configuration Validation Suite', () => {
 
     test('the ragas-service compose block carries judge/embedder env with inherited defaults', () => {
       const full = fs.readFileSync(COMPOSE_FILE, 'utf8');
-      // The block is bounded by the NEXT service key: slicing to
-      // document-repository swallowed agent-service/retrieval-service, so a
-      // row asserted here could match a sibling and stay green with the
-      // ragas row deleted.
-      const start = full.indexOf('  ragas-service:');
-      const next = full.slice(start + 1).search(/\n  [a-z][a-z0-9-]*:\n/);
-      const block = full.slice(start, start + 1 + next);
+      // The block is bounded by the NEXT service key (the shared parser):
+      // slicing to document-repository swallowed agent-service and
+      // retrieval-service, so a row asserted here could match a sibling
+      // and stay green with the ragas row deleted.
+      const block = parseComposeServiceBlock(full, 'ragas-service');
       // #2771: the deployment's own base + bearer are the anchor of the
       // #1209 scoping rule — without them it is inert and the injected
       // judge key travels to any judge base.

@@ -44,12 +44,9 @@ override strands the orchestrator behind its own default-deny. */ -}}
   caller sees a timeout instead of a refusal. */ -}}
 {{- $okfEnabled := eq true (index (.Values.okf | default dict) "enabled") -}}
 {{- $agentEnabled := eq true (index (.Values.agent | default dict) "enabled") -}}
-{{- $piiWsEnabled := eq true (index (index (.Values.agent | default dict) "webSearch" | default dict) "enabled") -}}
-{{- /* pii-service's own gate - the same union its Deployment renders on
-  (opea/pii-service.yaml), with NO opea disjunct: an opea-only deployment
-  runs no sidecar, so a policy rendered there would claim a consumer that
-  does not exist. */ -}}
-{{- $piiDeployed := or $okfEnabled $piiWsEnabled -}}
+{{- /* The sidecar's own gate: the shared flag helper, so this policy and the
+  Deployment (opea/pii-service.yaml) can never disagree. */ -}}
+{{- $piiDeployed := eq (include "genieai-umbrella.piiServiceEnabledFlag" .) "true" -}}
 {{- if $piiDeployed -}}
 ---
 # pii-service (port 8000). Ingress: okf-server, and agent-service when the
@@ -73,6 +70,11 @@ spec:
     - Ingress
     - Egress
   ingress:
+    {{- /* Both consumer peers follow their sender's DEPLOYMENT, the same
+      rule for both: okf-server (the OKF pillar) and agent-service (the
+      agent tier). A peer for pods that do not exist is a claim, not a
+      rule. */ -}}
+    {{- if $okfEnabled }}
     - from:
         - podSelector:
             matchLabels:
@@ -80,6 +82,7 @@ spec:
       ports:
         - protocol: TCP
           port: 8000
+    {{- end }}
     {{- /* The agent reaches the sidecar whenever it is DEPLOYED to it -
       the union of the sidecar's two consumers (the OKF pillar or the
       agent's web search), the same derivation the deployment gate above
@@ -1035,11 +1038,12 @@ spec:
       ports:
         - protocol: TCP
           port: 8090
-    {{- if $piiDeployed }}
     # The pii-service's primary consumer (#2772): okf-server calls it on the
     # import scan and publish paths, and the service's ingress admits
-    # okf-server - this is that rule's peer half. Without it the scan
-    # fails closed and every concept carries pii_state=error.
+    # okf-server - this is that rule's peer half. This document renders only
+    # with the OKF pillar on, which is one of the sidecar's two consumers,
+    # so the peer always exists here. Without the row the scan fails closed
+    # and every concept carries pii_state=error.
     - to:
         - podSelector:
             matchLabels:
@@ -1047,7 +1051,6 @@ spec:
       ports:
         - protocol: TCP
           port: 8000
-    {{- end }}
     - to:
         - podSelector:
             matchLabels:

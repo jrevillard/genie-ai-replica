@@ -403,14 +403,14 @@
 {{- $wsSearxngRow = "http://searxng:8080" -}}
 {{- end -}}
 {{- /* The pii-service is DEPLOYED by the union of its two consumers (the
-  OKF pillar or the agent's web search - the same derivation the
-  pii-service template and the ansible PII_SERVICE_ENABLED render), so
-  the agent is handed its URL whenever the service exists, not only with
-  the web-search sub-tier (#2772): an OKF-pillar-only deployment runs the
+  OKF pillar or the agent's web search - one shared helper, so this row
+  and the pii-service template can never disagree), so the agent is
+  handed its URL whenever the service exists, not only with the
+  web-search sub-tier (#2772): an OKF-pillar-only deployment runs the
   sidecar and the redaction pack would otherwise never be declared. The
   row alone declares no tool - the pack's own gate (PII_SERVICE_ENABLED,
   or the consumer flags when it is unset) decides that in the agent. */ -}}
-{{- if or $okfEnabled $webSearchEnabled -}}
+{{- if eq (include "genieai-umbrella.piiServiceEnabledFlag" .) "true" -}}
 {{- $wsPiiRow = "http://pii-service:8000" -}}
 {{- end -}}
 {{- /* Three rows carry the run ingress's authentication config (#2369):

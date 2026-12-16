@@ -67,11 +67,12 @@ const INSUFFICIENCY_VERDICT = {
 const INSUFFICIENCY_RESPONSE = 'I could not find supporting evidence in the knowledge base to answer this question.';
 
 // The pause_requested projection payload, faithful to agent/pause.py
-// emit_pause: the display-safe scalars (minted_at/lifetime_s — Task 0)
+// emit_pause (ADR-017 D3): the display-safe scalars (minted_at/lifetime_s)
 // ride TOP-LEVEL beside pause_id/kind, the items are the bounded display
 // pairs (tool + label + argument_summary, a declared risk when the tool
-// carries one — never a raw argument), the continuation is the opaque
-// signed string the BFF stores without opening (AD-12). `options` rides
+// carries one — never a raw argument), and NO continuation rides the
+// event — the blob is the agent store's record now, keyed by the
+// pause_id; the BFF stores the display fields only. `options` rides
 // only for a choice pause — an approval pause omits the key (emit_pause
 // writes it only when the pending call declared a set).
 const PAUSE_REQUESTED = {
@@ -87,8 +88,7 @@ const PAUSE_REQUESTED = {
       risk: 'write'
     }
   ],
-  options: ['Monday 09:00', 'Tuesday 14:00'],
-  continuation: 'v1.opaque-signed-continuation.not-opened-by-the-bff'
+  options: ['Monday 09:00', 'Tuesday 14:00']
 };
 
 function legacyPosture() {

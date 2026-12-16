@@ -1911,7 +1911,16 @@ async function runJudgePhase({
   const evaluation = await pollSidecarJobOwned(
     body.job_id,
     { kind: 'evaluate', repo_id: repoId, suite_key: suiteKey, run_key: runKey },
-    { onProgress }
+    {
+      // The judge leg OWNS its denominator: a sidecar tick without a total
+      // (its opening scoring event) is normalized here, once, against the
+      // scorable rows this leg was handed. Callers' ticks then never need a
+      // fallback of their own, and none can name a wider population (the
+      // run's row count, or a second spelling of the same number) (#2779).
+      onProgress: onProgress
+        ? (p) => onProgress({ ...(p || {}), total: Number(p && p.total) || scorable.length })
+        : undefined
+    }
   );
   const perQuery = Array.isArray(evaluation.per_query) ? evaluation.per_query : [];
   if (perQuery.length !== scorable.length) {
@@ -2131,12 +2140,13 @@ async function rescoreRun(repoId, suiteKey, runKey, opts = {}, ctx = {}) {
         logPrefix: 'ragas-suite.rescore',
         // The FIRST tick carries the judge and the pick (force), so the
         // panel names the model the re-score is using and its picker
-        // adopts it (David 2026-10-25).
+        // adopts it (David 2026-10-25). The total is normalized by the
+        // judge leg against its own denominator (#2779).
         onProgress: (p) =>
           report({
             phase: 'judge',
             done: Number(p && p.done) || 0,
-            total: Number(p && p.total) || samples.length,
+            total: Number(p && p.total) || 0,
             force: true,
             judge: modelConfigService.judgeFidelity(effectiveJudge),
             judge_pick: { config_key: opts.judge_config_key || null, model: opts.judge_model || null }
@@ -3016,12 +3026,14 @@ async function runSuite(repoId, suiteKey, opts = {}) {
       cancelLabel: 'run',
       logPrefix: 'ragas-suite.run',
       // the sidecar's rows-done/rows-total becomes the run's judge-phase
-      // progress (David 2026-10-18: per-phase progress bars)
+      // progress (David 2026-10-18: per-phase progress bars). The total is
+      // normalized by the judge leg itself against its own denominator
+      // (scorable.length, #2779) before this callback runs.
       onProgress: (p) =>
         report(opts, {
           phase: 'judge',
           done: Number(p && p.done) || 0,
-          total: Number(p && p.total) || total
+          total: Number(p && p.total) || 0
         })
     });
     const judgeCoverage = evaluation.coverage && typeof evaluation.coverage === 'object' ? evaluation.coverage : null;

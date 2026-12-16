@@ -43,6 +43,7 @@ seam-owned), ADR agentic-006 (the client frames are additive and versioned).
 | `turns` | no | the bounded prior dialogue (user/assistant, plain text); the service truncates keeping the MOST RECENT within `AGENT_TURNS_MAX_MESSAGES` / `AGENT_TURNS_MAX_CHARS` (defaults 8 / 12000); history tokens count against the run's token budget through the served `prompt_tokens` and the bounded client's room estimate (ADR agentic-010) |
 | `plan` | no | names a pipeline to run INSTEAD of the simple run; absent = a simple run (today's behavior, byte-identical at the envelope level). Declared values: `extended_research` (plan → fan-out web search → synthesize, `pipelines/extended_research.py`). An unknown or empty name is the run's honest `run_error` terminal through the orchestrator's existing build-failure path — never a silent fallback to the simple run (ADR agentic-006 §2). The terminal usage record names the plan in `pipeline_id` (`None` for a simple run, the raw string on a build failure). The declared pipeline's step instructions are code-declared constants (ADR agentic-006: fixed pipelines first) — `AGENT_RUN_SYSTEM_PROMPT` governs the SIMPLE run only and does NOT reach a plan's steps; the run must also fit the deployment's segment budget (`AGENT_RUN_MAX_MODEL_CALLS`/`AGENT_RUN_MAX_STEPS`): a plan whose declared caps exceed the knobs fails at build naming both — raise the knobs to serve pipelines |
 | `turn_id` | no | the run's turn identity (the BFF's queries doc key), carried on EVERY run request so a retried turn names one identity. The pause mint feeds it to the idempotency key's derivation, where it REPLACES the user as the turn's identity (§4.9); absent keeps the `(user_id, question)` identity. The identity is PER RUN REQUEST: a resumed segment is its own turn (the BFF's fresh doc key), never the paused doc's |
+| `resume` | no | the resumed segment's body (ADR-017 D3): `{"pause_id": …, "decisions": [{"call_index": 0, "approve": true} \| {"call_index": 0, "chosen_option": "…"}]}` — the PAUSE_ID of the stored record and one decision per pending call. The continuation itself never travels: the agent loads it from its own store by the pause_id, validates against the record (the record's user binding, its minted lifetime on the agent's one clock, the pipeline that paused, the decisions' coverage and options) and consumes it atomically before the stream opens. The gate's statuses are the §1 refusal rows (404/409/410/422); a refusal consumes nothing |
 
 The body is `extra="forbid"` (`app.py`, `RunRequestBody`): an unknown field
 is a 422, never a silent ignore.
@@ -60,18 +61,34 @@ only the deadline the caller communicated.
 | 503 | `{"error": "run_surface_unconfigured", "message": …}` | the port assembly's own fail-closed read refused (a missing doc-repo / TEI URL, or the okf-server URL on a deployment that RUNS the OKF pillar) |
 | 403 | `{"error": "scope_refused", "message": …}` | the request and the derived scope do not overlap — the request names graphs outside the caller's scope (or the caller holds none): an authorization terminal, never an availability one |
 | 503 | `{"error": "scope_unavailable", "message": …}` | the scope could not be derived — the authority unreachable or garbled, or the request names no corpus (the shape an unreadable deployment posture produces — unless the client's last-known-good copy still carries the deployment's own mode, ADR-017 D15: an unreadable scope is never a wider one; the mode's own scope applies again, so a `legacy` or `hybrid` deployment names its legacy corpus and an `okf_only` one names nothing) |
-| 422 | `{"error": "resume_refused", "message": …}` | the request carries a `resume` whose validation refused (ADR-017 D3b: the ordered refusals — an unusable or unsigned continuation, an expired one, a foreign user, a pipeline mismatch, a decision-coverage gap, an option outside the set). The stream never opens on a refused resume: the caller's recorded decision stays revertable |
+| 404 | `{"error": "PAUSE_NOT_FOUND", "message": …}` | the request carries a `resume` whose `pause_id` names no stored record (ADR-017 D3: never minted, or swept past its grace) |
+| 409 | `{"error": "PAUSE_ALREADY_DECIDED", "message": "this pause was already decided — single use"}` | the record is consumed — the store's single-use fact, or the losing side of a racing pair of decisions |
+| 410 | `{"error": "PAUSE_EXPIRED", "message": …}` | the record is past its minted lifetime, judged ONCE by the agent on its own clock |
+| 503 | `{"error": "pause_store_unavailable", "message": …}` | the pause store did not answer — an outage, never a refused pause; nothing was consumed |
+| 422 | `{"error": "resume_refused", "message": …}` | the request carries a `resume` whose validation refused (ADR-017 D3: the ordered refusals — an unset pause secret, an unwired store, a foreign record binding, a corrupt stored blob, a pipeline mismatch, a decision-coverage gap, an option outside the set). The stream never opens on a refused resume, and a refusal CONSUMES nothing: the pause stays decidable |
 
 The admission claim is taken BEFORE the response starts: a saturated lane
 answers 429 with no stream byte written (`app.py`, `runs`). The same holds
-for the resume refusal: the claim is released by the refusal, and a caller
-that repairs the request is admitted again.
+for every resume refusal: the claim is released by the refusal, and a
+caller that repairs the request is admitted again — nothing was consumed
+(a refusal never consumes; only a fully validated resume does).
 
-A resumed-run refusal that slips past the pre-stream gate (the expiry race
-between the gate and the run's own re-validation) rides the stream as the
-distinguishable `resume_refused` marker event (below), NOT as a 422 — the
-stream is already open, and the BFF's consumer un-consumes its recorded
-decision through it.
+**The residual stranded-pause window (accepted, bounded).** The gate
+consumes the record BEFORE the stream object exists, and a pause whose
+run never delivered a terminal is re-armed on three of the four no-outcome
+exits: the gate's own interrupted consume, the cancelled run, and the
+stream generator's teardown before any terminal. The fourth — the caller
+(or its proxy) vanishing in the instant between the consume committing and
+the stream's first byte, with the cancellation never reaching the
+generator — has no live handler left to re-arm it. That window is the
+same class as a process crash (no loop survives to re-arm); both are
+BOUNDED, not covered: the record erases at the TTL
+(`minted_at + lifetime_s + PAUSE_RECORD_GRACE_S`), and until then a retry
+answers the honest 409. A deploy that lands while a caller has a live
+paused turn minted by the previous build reads the same way — the new
+agent store holds no record under the old pause's id, so the decision
+answers 404 `PAUSE_NOT_FOUND` even while the old TTL had hours left;
+the in-flight pauses of a deploy window die with it.
 
 ## 2. The stream — the seam envelope
 
@@ -120,7 +137,6 @@ collides with one (`agent/events.py`, `BFF_FRAME_NAMES`).
 | `verdict` | the verification payload | the citation verdict, after the last text event and before the terminal. |
 | `run_finished` | `{"outcome": "answered"}` | the terminal: an answer was delivered. |
 | `run_error` | `{"code": …, "message": …}` | the terminal: the run failed honestly. `code` is the outcome (`error`, `budget_exhausted`). |
-| `resume_refused` | `{"message": …}` | ADR-017 D3b: a resumed run the core refused IN-STREAM (the pre-stream gate's expiry race) announces this marker BEFORE its `run_error` terminal — it is NOT a terminal. The BFF's consumer un-consumes the pause decision it recorded through it; a BFF that does not know the kind ignores it (additive envelope), and the non-streaming JSON answer never carries a resume, so it omits the kind. |
 
 **The wire order is pinned:** `run_started` → the tool events →
 `text_message_started`, `text_message_content`, `text_message_finished` →
@@ -182,7 +198,7 @@ and writes every client frame itself
 | `chunk` | one `text_message_content` — the answer's text |
 | `agent_activity` (version 1) | one `tool_call_started` / `tool_call_finished` — `status` is `started`, `completed` or `failed` |
 | `agent_verdict` (version 1) | the terminal, after the last chunk and before the metadata |
-| `agent_pause` (version 1) | one `pause_requested` — the turn's decision surface; the signed continuation never rides it |
+| `agent_pause` (version 1) | one `pause_requested` — the turn's decision surface; the continuation never rides it (ADR-017 D3: the blob is the agent store's record keyed by the pause_id — the event carries the display fields only) |
 | `metadata` | the terminal (the run's attribution) |
 | `translation` | the terminal, when the answer is translated |
 | `done` | the terminal, ALWAYS last |

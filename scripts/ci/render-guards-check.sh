@@ -1577,6 +1577,21 @@ else
   echo "PASS: the OKF tier's spread fill-in — release labels win the conflict, the operator override loses, and nothing leaks between constraints"
 fi
 
+#     The derivation budget (#2726): OKF_AUTHZ_RATE_LIMIT_MAX reaches the
+#     workload with the shipped default, and an explicit 0 renders
+#     VERBATIM - it is the documented "disabled" spelling the raw-capacity
+#     probe run requires, and Sprig's `default` treats 0 as empty, so a
+#     `| default` regression would silently ship 20000 instead.
+#     ONE render, both assertions: the 0 override also carries the row,
+#     and the default case is the same render without the override.
+expect_env_values "the OKF derivation budget" \
+  test-genieai-umbrella-okf-server OKF_AUTHZ_RATE_LIMIT_MAX 0 \
+  -- $(valid_flags) $(okf_flags) --set okf.server.authzRateLimitMax=0
+
+expect_env_values "the OKF derivation budget carries its default" \
+  test-genieai-umbrella-okf-server OKF_AUTHZ_RATE_LIMIT_MAX 20000 \
+  -- $(valid_flags) $(okf_flags)
+
 if [ "${fails}" -ne 0 ]; then
   echo
   echo "${fails} render guard(s) did not behave as documented."

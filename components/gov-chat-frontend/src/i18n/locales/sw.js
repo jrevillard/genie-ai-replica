@@ -1827,7 +1827,12 @@ export default {
       runCancelled: 'Uendeshaji umeghairiwa na mtumiaji',
       runStillExecuting: 'Uendeshaji bado unaendelea kwenye seva.',
       generationStillServerSide: 'Uzalishaji bado unaendelea upande wa seva.',
-      explainStillRunningShort: 'Maelezo bado yanaendelea — fungua tena Lab baadaye; hakuna kilichopotea.'
+      explainStillRunningShort: 'Maelezo bado yanaendelea — fungua tena Lab baadaye; hakuna kilichopotea.',
+      dedupNoJobId: 'Uchunguzi haukuanza — seva ilikubali ombi lakini haikurudisha kazi ya kufuatilia.',
+      dedupFailed: 'Uchunguzi wa nakala rudufu umeshindikana.',
+      dedupJobVanished: 'Kazi ya kuondoa nakala rudufu ilitoweka kabla ya kujibu.',
+      dedupStillRunning: 'Uchambuzi bado unaendelea kwenye seva — fungua tena Studio baadaye kuona matokeo.',
+      dedupJobNotVisible: 'Kazi ya uchambuzi haikuonekana kamwe — jaribu tena.'
     },
     models: {
       title: 'Mipangilio ya modeli',

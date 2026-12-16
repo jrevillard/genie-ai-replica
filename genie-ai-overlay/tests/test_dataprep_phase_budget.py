@@ -34,6 +34,7 @@ sys.path.insert(0, str(OVERLAY_ROOT))
 # pytest.ini collects this directory alongside tests/, so the stubs are already
 # in place by the time this module is imported.
 import dataprep.genieai_dataprep_arangodb as dataprep  # noqa: E402
+from tests.test_model_http_policy import _called_name  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -1286,6 +1287,119 @@ class TestThePhaseCeilingMustOutliveTheRetryLadder:
         assert "36,000" in ansible_doc and "45,000" in ansible_doc, (
             "the Ansible group_vars' graph-budget entry no longer names the derivation's "
             "numbers — update the prose with the code"
+        )
+
+
+class TestTheEnvReferencePageKeepsEveryReadRow:
+    """The env-vars reference page keeps a row per knob the dataprep module reads.
+
+    The page is a third operator-facing surface beside ``env``/compose/chart,
+    and no CI job asserted anything about its content: a knob can ship on every
+    deployment surface, be read by the service, and carry no row on the page —
+    with nothing saying so (#2721 was exactly that for
+    ``DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS``). The knob list is DERIVED from the
+    module's env reads rather than hand-listed, and the gate is DENY-BY-DEFAULT:
+    every ``DATAPREP_`` name the module reads must have a row, with no filter
+    in between — a name-based family filter would be a hand list a new knob
+    could dodge (a ``DATAPREP_GRAPH_WORKERS`` matches no phase regex and would
+    ship unrowed). A knob the gate names but nobody wants on the page is a
+    reviewable decision, not a silent pass.
+
+    Cross-tree note: this overlay suite reads a repo-root ``site/`` file on
+    purpose — the page is the surface under test, and the family vocabulary
+    this file pins has its one home here (``test:python``'s rules:changes
+    carries the page for exactly this reason).
+    """
+
+    @staticmethod
+    def _env_read_names(source: str) -> set[str]:
+        """DATAPREP_ env names a module source READS, by every read shape.
+
+        Call-shaped reads (os.getenv / os.environ.get / the ``*_env`` parser
+        family) carry the name in the first positional argument; a subscript
+        read (``os.environ["DATAPREP_X"]``) carries it in the slice. A
+        subscript WRITE is not a read — a knob the module only sets is not a
+        knob the page must document.
+        """
+        tree = ast.parse(source)
+        read_names = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Subscript):
+                if not isinstance(node.ctx, ast.Load):
+                    continue
+                # os.environ["DATAPREP_X"] — a subscript read carries the name
+                # in the slice, not in a call argument.
+                value = node.value
+                target = value.value if isinstance(value, ast.Attribute) else value
+                name = getattr(target, "id", None)
+                if name == "os" and isinstance(node.slice, ast.Constant):
+                    env_name = node.slice.value
+                    if isinstance(env_name, str) and env_name.startswith("DATAPREP_"):
+                        read_names.add(env_name)
+                continue
+            if not isinstance(node, ast.Call):
+                continue
+            first = node.args[0] if node.args and isinstance(node.args[0], ast.Constant) else None
+            env_name = first.value if first is not None and isinstance(first.value, str) else None
+            if not env_name or not env_name.startswith("DATAPREP_"):
+                continue
+            # The validated shared parsers end in/with ``_env``; the raw shapes
+            # are os.getenv / os.environ.get. Any of these is an env READ.
+            called = _called_name(node.func) or ""
+            if called in {"getenv", "get"} or called.endswith("_env") or called.startswith("_env"):
+                read_names.add(env_name)
+        return read_names
+
+    def _dataprep_env_reads(self) -> set[str]:
+        source = (OVERLAY_ROOT / "dataprep" / "genieai_dataprep_arangodb.py").read_text(encoding="utf-8")
+        return self._env_read_names(source)
+
+    def test_the_read_shape_walk_pins_its_shapes(self):
+        """The env-read walk is pinned by a synthetic module, not by the real file.
+
+        The real dataprep module reads through the call shapes only today, so
+        the subscript branch matches nothing there — deleting it would keep
+        every green test green. This fixture pins each shape the walk claims:
+        the four call shapes (os.getenv, an ``os.environ.get`` attribute
+        call, a ``*_env``-suffixed parser, an ``_env``-prefixed parser such
+        as the module's ``_env_int``), the subscript read, and the two
+        non-reads (a subscript WRITE and a non-os subscript).
+        """
+        synthetic = (
+            "A = os.getenv('DATAPREP_GETENV_SHAPE', 'x')\n"
+            "B = positive_float_env('DATAPREP_PARSER_SHAPE', default=1.0)\n"
+            "B2 = os.environ.get('DATAPREP_ENVGET_SHAPE')\n"
+            "B3 = _env_int('DATAPREP_ENVINT_SHAPE', 0)\n"
+            "C = os.environ['DATAPREP_SUBSCRIPT_SHAPE']\n"
+            "os.environ['DATAPREP_WRITE_ONLY_SHAPE'] = C\n"
+            "D = other_table['DATAPREP_NOT_OS_SHAPE']\n"
+            "E = unrelated('DATAPREP_NOT_A_READ_SHAPE')\n"
+        )
+        assert self._env_read_names(synthetic) == {
+            "DATAPREP_GETENV_SHAPE",
+            "DATAPREP_PARSER_SHAPE",
+            "DATAPREP_ENVGET_SHAPE",
+            "DATAPREP_ENVINT_SHAPE",
+            "DATAPREP_SUBSCRIPT_SHAPE",
+        }
+
+    def test_every_dataprep_env_read_has_a_reference_row(self):
+        knobs = self._dataprep_env_reads()
+        # A vacuous read set (the read-shape predicate matching nothing) would
+        # pass the row check for the wrong reason — pin the walk's identity.
+        assert "DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS" in knobs, (
+            "the derivation no longer finds the graph-phase knob — the env-read "
+            "shape moved and the family gate is reading nothing"
+        )
+        repo_root = OVERLAY_ROOT.parent
+        page = (repo_root / "site" / "content" / "en" / "docs" / "reference" / "env-vars.md").read_text(
+            encoding="utf-8"
+        )
+        missing = sorted(name for name in knobs if f"| `{name}` |" not in page)
+        assert not missing, (
+            "the env-vars reference page has no row for these knobs the dataprep module "
+            f"reads — add one row per knob (site/content/en/docs/reference/env-vars.md): "
+            f"{', '.join(missing)}"
         )
 
 

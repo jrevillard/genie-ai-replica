@@ -1320,6 +1320,15 @@ okf:
       - maxSkew: 1
         topologyKey: kubernetes.io/hostname
         whenUnsatisfiable: ScheduleAnyway
+    # The authorization derivation's budget (OKF_AUTHZ_RATE_LIMIT_MAX):
+    # requests per caller per 15 minutes per pod on
+    # GET /api/okf/authz/graphs, keyed on the verified subject. The code
+    # default is 20000; an explicit 0 (or 00, 0.0) DISABLES the budget —
+    # the raw-capacity measurement (scripts/acceptance/probe_okf_authz_qps.py,
+    # ADR agentic-018 T13) requires a run with it disabled, otherwise the
+    # census measures the budget, not the resolver. Any other invalid value
+    # falls back to the default, never to disabled.
+    authzRateLimitMax: "20000"
   retrievalConfig:
     ttlMs: "30000"
     timeoutMs: "3000"

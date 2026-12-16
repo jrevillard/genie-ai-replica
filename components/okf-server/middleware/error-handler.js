@@ -52,6 +52,9 @@ function errorHandler(err, req, res, next) {
     logger.error(
       'Unhandled OKF error: ' +
         (err && err.stack ? err.stack : String(err)) +
+        // A typed wrapper's own stack stops at the wrapper: the driver detail
+        // lives on `cause`, and Node's stack does not include it.
+        (err && err.cause ? ' cause=' + (err.cause.stack || err.cause) : '') +
         ' path=' +
         req.path +
         ' method=' +

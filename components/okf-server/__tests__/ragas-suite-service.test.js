@@ -77,6 +77,15 @@ function llmResponse(obj) {
   return { data: { choices: [{ message: { content: JSON.stringify(obj) } }] } };
 }
 
+/** The model the mocked SIDECAR judged with: its own RAGAS_JUDGE_MODEL when
+ * set (the Compose contract — one variable, both containers), else the model
+ * it discovered. RAGAS_SIDECAR_JUDGE_MODEL lets a test express the DIVERGED
+ * case: on Kubernetes the two containers read different env maps, so the
+ * server can carry a pin the sidecar never saw. */
+function sidecarJudgeModel() {
+  return process.env.RAGAS_SIDECAR_JUDGE_MODEL || process.env.RAGAS_JUDGE_MODEL || 'm';
+}
+
 const GEN_SAMPLES = [
   {
     user_input: 'What seasons apply to tomato planting?',
@@ -169,7 +178,14 @@ beforeEach(() => {
           job_id: 'j-gen',
           kind: 'generate-testset',
           status: 'done',
-          result: { samples: GEN_SAMPLES, generator: { model: 'm', embed_model: 'e' } }
+          result: {
+            samples: GEN_SAMPLES,
+            // The sidecar judges with ITS OWN RAGAS_JUDGE_MODEL when the
+            // variable is set, else with the model it discovered — the
+            // mock says so, so the record the service writes is the one a
+            // real deployment would produce.
+            generator: { model: sidecarJudgeModel(), embed_model: 'e' }
+          }
         })
       );
     if (u.includes('/jobs/j-eval'))
@@ -186,7 +202,7 @@ beforeEach(() => {
               context_recall: 0.5,
               answer_relevancy: 1.0
             })),
-            model: 'm',
+            model: sidecarJudgeModel(),
             n: 2
           }
         })
@@ -1020,6 +1036,72 @@ describe('run', () => {
       base_url: 'https://api.minimax.io/v1',
       model: 'mm-large'
     });
+  });
+
+  // #2710: the judge model is DISCOVERED on the judge base, so the
+  // deployment's spelling is not the model that judged — the sidecar's own
+  // answer is, and the record must carry it.
+  it('the fidelity names the model the sidecar ACTUALLY judged with', async () => {
+    const prevBase = process.env.RAGAS_JUDGE_BASE_URL;
+    const prevModel = process.env.RAGAS_JUDGE_MODEL;
+    const prevPin = process.env.VLLM_LLM_MODEL_ID;
+    process.env.RAGAS_JUDGE_BASE_URL = 'https://judge-gpu.example/v1';
+    delete process.env.RAGAS_JUDGE_MODEL;
+    // The deployment's spelling — the PRE-ANSWER guess, and the name of a
+    // model the judge base does not serve.
+    process.env.VLLM_LLM_MODEL_ID = 'ibm-granite/granite-4.1-8b';
+    try {
+      const sk = await makeSuite();
+      // The SUITE record: the judge that generated it — the sidecar's own
+      // answer ('m' in the mocked generate result).
+      const suite = await svc.getSuite('me', sk);
+      expect(suite.payload.judge.source).toBe('env');
+      expect(suite.payload.judge.model).toBe('m');
+      const begun = await svc.beginRunSuite('me', sk, { mode: 'whatif' }, {});
+      await begun.done;
+      const doc = await svc.getRunSuite('me', sk, begun.run_key);
+      expect(doc.status).toBe('done');
+      expect(doc.payload.fidelity.judge.source).toBe('env');
+      expect(doc.payload.fidelity.judge.model).toBe('m');
+      expect(doc.payload.fidelity.judge.sidecar_reported_model).toBe('m');
+    } finally {
+      if (prevBase === undefined) delete process.env.RAGAS_JUDGE_BASE_URL;
+      else process.env.RAGAS_JUDGE_BASE_URL = prevBase;
+      if (prevModel === undefined) delete process.env.RAGAS_JUDGE_MODEL;
+      else process.env.RAGAS_JUDGE_MODEL = prevModel;
+      if (prevPin === undefined) delete process.env.VLLM_LLM_MODEL_ID;
+      else process.env.VLLM_LLM_MODEL_ID = prevPin;
+    }
+  });
+
+  it('the fidelity names the SIDECAR model when the two containers are pinned differently', async () => {
+    // The DIVERGED case #2710 exists for: on Kubernetes the two containers
+    // read different env maps, so this server can carry a pin the sidecar
+    // never saw. The record must name the model that judged — not the
+    // local pin, which would be a model that never judged.
+    const prevModel = process.env.RAGAS_JUDGE_MODEL;
+    const prevSidecar = process.env.RAGAS_SIDECAR_JUDGE_MODEL;
+    process.env.RAGAS_JUDGE_MODEL = 'server/pin';
+    process.env.RAGAS_SIDECAR_JUDGE_MODEL = 'sidecar/discovered';
+    try {
+      const sk = await makeSuite();
+      const suite = await svc.getSuite('me', sk);
+      expect(suite.payload.judge.model).toBe('sidecar/discovered');
+      const begun = await svc.beginRunSuite('me', sk, { mode: 'whatif' }, {});
+      await begun.done;
+      const doc = await svc.getRunSuite('me', sk, begun.run_key);
+      expect(doc.payload.fidelity.judge.model).toBe('sidecar/discovered');
+      expect(doc.payload.fidelity.judge.sidecar_reported_model).toBe('sidecar/discovered');
+      // The final progress tick names the judge that ACTUALLY scored — the
+      // live channel stops carrying the pre-answer guess once the judge leg
+      // is over.
+      expect(doc.progress.judge.model).toBe('sidecar/discovered');
+    } finally {
+      if (prevModel === undefined) delete process.env.RAGAS_JUDGE_MODEL;
+      else process.env.RAGAS_JUDGE_MODEL = prevModel;
+      if (prevSidecar === undefined) delete process.env.RAGAS_SIDECAR_JUDGE_MODEL;
+      else process.env.RAGAS_SIDECAR_JUDGE_MODEL = prevSidecar;
+    }
   });
 
   it('a pinned CHATQNA_SYSTEM_PROMPT overrides the built-in chat default', async () => {
@@ -3312,12 +3394,31 @@ describe('rescoreRun — re-score a finished run with a different judge (2026-10
     expect(newDoc.payload.fidelity.judge.config).toBe('Second Judge');
     expect(newDoc.payload.fidelity.judge.model).toBe('strong-model');
     expect(newDoc.payload.fidelity.judge.pick.config_key).toBe('judge2');
+    // The picked record's sidecar_reported_model is the override the
+    // sidecar judged with; the mock here answers its env model, so the
+    // field is asserted on the ENV re-score below, not here.
     // The ANSWERS are the source's, verbatim — only the judge changed.
     expect(newDoc.payload.results.map((r) => r.answer)).toEqual(sourceAnswers);
     // The source still exists with its own judge.
     const stillThere = await svc.getRunSuite('me', sk, first.run_key);
     expect(stillThere.status).toBe('done');
     expect(stillThere.payload.fidelity.judge.pick.config_key).not.toBe('judge2');
+  });
+
+  it('the re-score record carries the sidecar-reported judge on the ENV path', async () => {
+    // #2710: the re-score doc must corroborate its judge the way the run
+    // doc does — what the sidecar reported judging with, beside the merged
+    // fidelity fields.
+    const sk = await makeSuite();
+    const first = await svc.beginRunSuite('me', sk, { mode: 'whatif' }, {});
+    await first.done;
+    const begun = await svc.rescoreRun('me', sk, first.run_key, {}, {});
+    const newDoc = await begun.done;
+    expect(newDoc.payload.fidelity.judge.sidecar_reported_model).toBe('m');
+    expect(newDoc.payload.fidelity.judge.model).toBe('m');
+    // The terminal doc carries the last progress with the judge that
+    // ACTUALLY scored — the same shape the run doc has (#2710).
+    expect(newDoc.progress.judge.model).toBe('m');
   });
 
   it('refuses a run that is not finished', async () => {

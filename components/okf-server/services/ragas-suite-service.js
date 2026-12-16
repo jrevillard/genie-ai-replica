@@ -1485,6 +1485,9 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
       throw err;
     }
     const repos = await Promise.all(repoIds.map((rid) => repositoryService.getById(rid, { authz: opts.authz })));
+    // The generator row and the judge fidelity both name the model the
+    // sidecar reported generating/judging with — one guarded read.
+    const genModel = firstGen && firstGen.generator ? firstGen.generator.model : null;
     const suiteDoc = {
       _key: opts.suiteKey,
       repo_id: repoId,
@@ -1495,7 +1498,7 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
       created_at: now,
       created_by: (opts.actor && opts.actor.user_id) || 'system',
       payload: {
-        generator: `ragas:${firstGen && firstGen.generator ? firstGen.generator.model : ''}`,
+        generator: `ragas:${genModel || ''}`,
         // Judge memory (David 2026-10-21: the model selection must survive
         // leaving and re-entering the dialog, not reset to the deployment
         // default). judge_pick is the selection AS MADE in the Generate
@@ -1503,7 +1506,11 @@ async function generateSuite(repoId, payload = {}, opts = {}) {
         // restore source; judge is the resolved judge that actually
         // generated the suite (the fidelity record).
         judge_pick: { config_key: opts.judge_config_key || null, model: opts.judge_model || null },
-        judge: modelConfigService.judgeFidelity(effectiveJudge),
+        // The judge that ACTUALLY generated the suite: the sidecar's own
+        // answer, read back from its run record (#2710) — when the sidecar
+        // judged with a DISCOVERED model, the deployment's spelling is not
+        // the model that judged.
+        judge: modelConfigService.judgeFidelity(effectiveJudge, genModel),
         repos: repos.map((r) => ({ id: r.repo_id || r._key, name: r.name })),
         // #2061 phase 3 (E-7): the CONTEXT SNAPSHOT this suite was minted
         // for — the snapshot, never a reference alone. Absent on a suite
@@ -2117,7 +2124,9 @@ async function rescoreRun(repoId, suiteKey, runKey, opts = {}, ctx = {}) {
   const releaseLease = runLease.startLeaseHeartbeat(db, COLLECTION, newRunKey, LEASE_HEARTBEAT_MS);
   const done = (async () => {
     try {
-      await runJudgePhase({
+      // The sidecar's answer comes back with the evaluation: it names the
+      // judge that actually re-scored (#2710).
+      const { evaluation } = await runJudgePhase({
         db,
         repoId,
         suiteKey,
@@ -2150,7 +2159,8 @@ async function rescoreRun(repoId, suiteKey, runKey, opts = {}, ctx = {}) {
       const measuredRows = Object.keys(summary.coverage || {}).length
         ? Math.max(0, ...Object.values(summary.coverage).map((c) => Number(c && c.scored) || 0))
         : 0;
-      const judgeFid = modelConfigService.judgeFidelity(effectiveJudge);
+      const sidecarModel = (evaluation && evaluation.model) || null;
+      const judgeFid = modelConfigService.judgeFidelity(effectiveJudge, sidecarModel);
       const newDoc = {
         _key: newRunKey,
         repo_id: repoId,
@@ -2161,6 +2171,17 @@ async function rescoreRun(repoId, suiteKey, runKey, opts = {}, ctx = {}) {
         created_by: (ctx.actor && ctx.actor.user_id) || 'system',
         repo_ids: source.repo_ids || [],
         metrics,
+        // The last progress, with the judge that ACTUALLY scored — the same
+        // shape the run doc carries, so the panel's judge line survives the
+        // terminal replace naming what judged, not the pre-answer guess
+        // (#2710).
+        progress: {
+          phase: 'judge',
+          done: samples.length,
+          total: samples.length,
+          judge: judgeFid,
+          judge_pick: { config_key: opts.judge_config_key || null, model: opts.judge_model || null }
+        },
         payload: {
           suite_created_at: suite.created_at,
           entries: entries.map((e) => ({
@@ -2193,10 +2214,12 @@ async function rescoreRun(repoId, suiteKey, runKey, opts = {}, ctx = {}) {
             // The SAME retrieval as the source run — the answers were not
             // regenerated, only re-judged.
             retrieval: (source.payload && source.payload.fidelity && source.payload.fidelity.retrieval) || null,
-            judge: {
-              ...judgeFid,
-              pick: { config_key: opts.judge_config_key || null, model: opts.judge_model || null }
-            },
+            // judgeFid already carries what the sidecar reported judging
+            // with beside the resolved fidelity (#2710).
+            judge: judgeRecordBlock(judgeFid, sidecarModel, {
+              config_key: opts.judge_config_key || null,
+              model: opts.judge_model || null
+            }),
             // The lineage: this run re-scored that one.
             rescore_of: runKey,
             rescore_note: `re-scored ${runKey} with the selected judge — the answers are identical`
@@ -3024,6 +3047,23 @@ async function runSuite(repoId, suiteKey, opts = {}) {
           total: Number(p && p.total) || total
         })
     });
+    // The judge leg is over and the sidecar's answer is in: one final tick
+    // naming the judge that ACTUALLY scored, so the live channel — and the
+    // lastProgress the final doc carries — stop naming the pre-answer guess
+    // (#2710).
+    const sidecarModel = evaluation.model || null;
+    const judgeFid = modelConfigService.judgeFidelity(effectiveJudge, sidecarModel);
+    await report(opts, {
+      phase: 'judge',
+      // The phase's OWN total — the rows the judge leg was handed (the
+      // scorable subset), the same denominator the leg's ticks used, so the
+      // envelope does not rescale at completion.
+      done: scorable.length,
+      total: scorable.length,
+      force: true,
+      judge: judgeFid,
+      judge_pick: { config_key: opts.judge_config_key || null, model: opts.judge_model || null }
+    });
     const judgeCoverage = evaluation.coverage && typeof evaluation.coverage === 'object' ? evaluation.coverage : null;
     const summary = summarizeRun(suite, results, opts.metrics);
     // #2061 phase 2 (E-4): the run-level attribution roll-up — WHICH
@@ -3159,13 +3199,14 @@ async function runSuite(repoId, suiteKey, opts = {}) {
                 source: process.env.CHATQNA_SYSTEM_PROMPT ? 'CHATQNA_SYSTEM_PROMPT' : 'builtin-default'
               },
           judge: {
-            ...modelConfigService.judgeFidelity(effectiveJudge),
-            sidecar_reported_model: evaluation.model || null,
-            embed_model: null,
-            // The selection AS MADE in the Run dialog (nulls = deployment
-            // default) — the panel's restore source, distinct from the
-            // resolved fidelity fields above.
-            pick: { config_key: opts.judge_config_key || null, model: opts.judge_model || null }
+            // The sidecar's own answer names the judge that scored THIS
+            // run (#2710): under discovery the deployment's spelling is not
+            // the model that judged, and the record said otherwise.
+            ...judgeRecordBlock(judgeFid, sidecarModel, {
+              config_key: opts.judge_config_key || null,
+              model: opts.judge_model || null
+            }),
+            embed_model: null
           },
           // Which model answered (David 2026-10-20): the deployment's chat
           // by default; a config explicitly checked for benchmark answers
@@ -3218,6 +3259,14 @@ function rowWasJudged(r) {
   if (r && typeof r.judged === 'boolean') return r.judged;
   const m = (r && r.metrics) || {};
   return Object.keys(m).some((k) => typeof m[k] === 'number' && m[k] === m[k]);
+}
+
+/** The judge block a run/re-score record carries: the resolved fidelity,
+ * what the sidecar reported judging with beside it (the corroboration the
+ * merged fields cannot provide under discovery, #2710), and the pick as
+ * made. The run record adds embed_model beside the spread. */
+function judgeRecordBlock(fid, sidecarReportedModel, pick) {
+  return { ...fid, sidecar_reported_model: sidecarReportedModel || null, pick };
 }
 
 /**

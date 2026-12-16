@@ -93,7 +93,14 @@ describe('conversion sweep vocabulary', () => {
    */
   describe('writer coverage', () => {
     it('every documented in-flight status is still emitted by a writer', () => {
-      const sources = [readSource('crawl-conversion-service.js'), readSource('producer-service.js')].join('\n');
+      // MR 4j: the crawl writer moved to the hexagon domain — the guard reads
+      // BOTH addresses (the intent is unchanged: the writers still emit every
+      // documented in-flight status).
+      const sources = [
+        readSource('crawl-conversion-service.js'),
+        readSource('producer-service.js'),
+        fs.readFileSync(path.join(SERVICES, '..', 'src', 'domain', 'crawl-conversion', 'service.js'), 'utf8')
+      ].join('\n');
       const missing = [];
       for (const list of Object.values(NON_TERMINAL_STATUSES)) {
         for (const s of list) {

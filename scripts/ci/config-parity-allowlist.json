@@ -133,7 +133,7 @@
         }
       },
       "composeOnly": {
-        "PII_SERVICE_ENABLED": "the chart's agent carries no such row: the sidecar's deployment gate is expressed on the chart by its own values (the pii-service deploys when the OKF pillar or the agent's web search is on), and the agent's env already carries OKF_ENABLED and AGENT_WEB_SEARCH_ENABLED, so the pack's gate fallback reads the chart's facts directly. Compose adds the row so an EXPLICIT PII_SERVICE_ENABLED=0 parks the sidecar and the pack with it - a divergence that REMAINS: on the chart no explicit 0 can park them (#2772 fixed the union wiring, not this row's absence)"
+        "PII_SERVICE_ENABLED": "the chart's agent carries no such row: the sidecar's deployment gate is expressed on the chart by its own values (the pii-service deploys when the OKF pillar or the agent's web search is on), and the agent's env already carries OKF_ENABLED and AGENT_WEB_SEARCH_ENABLED, so the pack's gate fallback reads the chart's facts directly. Compose adds the row so an EXPLICIT PII_SERVICE_ENABLED=0 parks the sidecar and the pack with it - a divergence that REMAINS for the WORKLOAD only: on the chart no explicit 0 can park the pii-service, while the agent still reads an operator-set row in agent.server.env and parks the pack with it (#2772 fixed the union wiring, not this row's absence)"
       }
     },
     "documentRepository": {

@@ -1447,6 +1447,14 @@ expect_doc_contains_all "the OKF pillar alone admits the agent-to-pii traffic (p
   -- \
   $(valid_flags) --set agent.enabled=true --set okf.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
   $(cat "$(dirname "${CHART}")/ci/render-agent-flags")
+# The peer row follows the agent's DEPLOYMENT too: with the agent tier off
+# (the OKF pillar alone still runs the sidecar) no agent-service pod exists,
+# so the policy must not admit one. `0:` is the count form's absence.
+expect_doc_contains_all "the OKF pillar without the agent admits no agent-to-pii traffic" \
+  "NetworkPolicy:pii-service" \
+  "0:genieai.io/component: agent-service" \
+  -- \
+  $(valid_flags) --set okf.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
 
 # 38. The OKF tier's HIGH-AVAILABILITY posture (ADR agentic-018 T13, ruling
 #     R1): okf-server is the single authorization authority and must answer

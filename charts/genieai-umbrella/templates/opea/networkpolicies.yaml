@@ -43,8 +43,14 @@ override strands the orchestrator behind its own default-deny. */ -}}
   the pod runs, the default-deny graph drops its traffic, and the
   caller sees a timeout instead of a refusal. */ -}}
 {{- $okfEnabled := eq true (index (.Values.okf | default dict) "enabled") -}}
+{{- $agentEnabled := eq true (index (.Values.agent | default dict) "enabled") -}}
 {{- $piiWsEnabled := eq true (index (index (.Values.agent | default dict) "webSearch" | default dict) "enabled") -}}
-{{- if or $opea.enabled $okfEnabled $piiWsEnabled -}}
+{{- /* pii-service's own gate - the same union its Deployment renders on
+  (opea/pii-service.yaml), with NO opea disjunct: an opea-only deployment
+  runs no sidecar, so a policy rendered there would claim a consumer that
+  does not exist. */ -}}
+{{- $piiDeployed := or $okfEnabled $piiWsEnabled -}}
+{{- if $piiDeployed -}}
 ---
 # pii-service (port 8000). Ingress: okf-server, and agent-service when the
 # sidecar is deployed to it - the union of the sidecar's two consumers, the
@@ -78,8 +84,10 @@ spec:
       the union of the sidecar's two consumers (the OKF pillar or the
       agent's web search), the same derivation the deployment gate above
       uses (#2772). Gating on the web-search flag alone dropped the
-      traffic of an OKF-pillar-only deployment that named the service. */ -}}
-    {{- if or $okfEnabled $piiWsEnabled }}
+      traffic of an OKF-pillar-only deployment that named the service.
+      The agent.enabled leg matches every other agent-service peer in this
+      file: a peer for pods that do not exist is a claim, not a rule. */ -}}
+    {{- if and $agentEnabled $piiDeployed }}
     - from:
         - podSelector:
             matchLabels:
@@ -1027,7 +1035,7 @@ spec:
       ports:
         - protocol: TCP
           port: 8090
-    {{- if or $okfEnabled $piiWsEnabled }}
+    {{- if $piiDeployed }}
     # The pii-service's primary consumer (#2772): okf-server calls it on the
     # import scan and publish paths, and the service's ingress admits
     # okf-server - this is that rule's peer half. Without it the scan

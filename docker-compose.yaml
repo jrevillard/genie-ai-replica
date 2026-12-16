@@ -1583,8 +1583,10 @@ services:
       # #1209 credential-scoping rule compares the judge base against. Without
       # them the rule is inert (its precondition is that the container knows
       # the deployment base) and an injected RAGAS_JUDGE_API_KEY travels to
-      # whatever RAGAS_JUDGE_BASE_URL names. Same pair okf-server's block
-      # carries for its own credentialForBase rule.
+      # whatever RAGAS_JUDGE_BASE_URL names. The endpoint default is this
+      # stack's own vLLM service on purpose - an empty default (okf-server's
+      # opt-in shape) would leave the rule inert on every deployment that
+      # does not set VLLM_ENDPOINT explicitly.
       - VLLM_ENDPOINT=${VLLM_ENDPOINT:-http://vllm:8000}
       - VLLM_API_KEY=${VLLM_API_KEY:-}
       # Judge LLM (OpenAI-compatible) — defaults inherit the deployment's

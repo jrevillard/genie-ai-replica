@@ -86,8 +86,7 @@ function makeDeps(over) {
       sampleN: 400,
       promptChars: 20000,
       validateSamplePct: 0.1,
-      inconsistencyThreshold: 0.3,
-      suggestLlmTimeoutMs: 300000
+      inconsistencyThreshold: 0.3
     },
     over
   );
@@ -552,7 +551,7 @@ describe('the adapters', () => {
       collection: () => ({ indexes: async () => [], ensureIndex: async () => {} }),
       query: async () => ({ all: async () => [] })
     }));
-    const store = createFrontmatterStore({ getDb, aql: {} });
+    const store = createFrontmatterStore({ getDb });
     for (const op of STORE_OPS) expect(typeof store[op]).toBe('function');
     await store.getRepoById('r');
     expect(getDb).toHaveBeenCalled();

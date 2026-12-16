@@ -715,7 +715,7 @@ function createFrontmatterService(deps) {
       // unset the served model is discovered from the judge base itself —
       // the deployment pin never names a model on another endpoint.
       if (env.RAGAS_JUDGE_BASE_URL) {
-        host = process.env.RAGAS_JUDGE_BASE_URL;
+        host = env.RAGAS_JUDGE_BASE_URL;
       }
       const judgeModel = (env.RAGAS_JUDGE_MODEL || '').trim();
       if (judgeModel) model = judgeModel;

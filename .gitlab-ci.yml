@@ -6993,7 +6993,12 @@ chart:parity:
     # AGENT_RETRIEVAL_SERVICE_URL joined as mayDiffer (not counted).
     # When in doubt, trust the measurement: run the gate with the floor
     # one above and one below.
-    - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=430
+    # 430 → 436 (#2726): OKF_AUTHZ_RATE_LIMIT_MAX left the composeOnly
+    # allowlist once the chart carried its value path (+1), and the
+    # render measures 436 on this base (the floor was one below its own
+    # count again: the base tree already measured 435). Re-measured on
+    # the render, not derived.
+    - python3 scripts/ci/config-parity-check.py /tmp/rendered.yaml --min-compared=436
     # Gate (c) of the parity manifest (the chart-CI half — the
     # config-validator suite is static and renders nothing): the agent
     # render above carries every non-waived agent-read knob under the

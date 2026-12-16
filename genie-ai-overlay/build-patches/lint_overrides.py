@@ -10,7 +10,10 @@ Implements the override-audit contract (architecture pattern 1):
 * ``added_in`` and ``last_validated`` are OPEA versions (e.g., v1.3, v1.5);
 * every entry is matched by a ``# OVERRIDE <module>.<name> | disposition: ...``
   comment record in the source tree (core/*.py and build-patches/*), and the
-  record's disposition agrees with the manifest entry.
+  record's disposition agrees with the manifest entry;
+* a manifest entry's optional ``test:`` list is mirrored by the record's
+  ``test:`` field: the two copies name the same pytest paths, so one copy
+  updated and the other left behind fails the lint.
 
 Exit code 0 on success, 1 on any violation. No third-party dependencies.
 """
@@ -31,6 +34,10 @@ SCAN_PATTERNS = ("core/*.py", "build-patches/*", "reranker/*.py", "contracts/*.p
 
 # Matches ``# OVERRIDE <identifier> | disposition: <value>``
 MARKER_RE = re.compile(r"#\s*OVERRIDE\s+(\S+?)\s*\|\s*disposition:\s*(\S+)")
+
+# Strips a trailing noqa suppression directive from a marker line: it
+# silences the line-length lint, it is not part of the recorded ``test:`` list.
+NOQA_RE = re.compile(r"\s*#\s*noqa:.*$", re.IGNORECASE)
 
 _errors: list[str] = []
 
@@ -75,12 +82,17 @@ def parse_manifest(text: str) -> list[dict]:
     return entries
 
 
-def scan_markers() -> dict[str, set[str]]:
-    """Collect ``# OVERRIDE <id> | disposition: ...`` markers from source files.
+def _scan_marker_blocks() -> dict[str, list[list[str]]]:
+    """Collect each ``# OVERRIDE`` marker and its comment block.
 
-    Returns ``{override_id: set(dispositions)}``.
+    A marker's record can span more than one comment line (the ``test:`` field
+    rides a continuation line, e.g. the MCPFuncType marker in core/constants.py).
+    Returns ``{override_id: [block, ...]}`` where each block is the list of
+    consecutive comment lines from the marker line onward, with the leading
+    ``#`` and surrounding whitespace stripped. Documentation placeholders
+    (``<module>.<name>``) are skipped.
     """
-    found: dict[str, set[str]] = {}
+    found: dict[str, list[list[str]]] = {}
     for pattern in SCAN_PATTERNS:
         for path in OVERLAY_ROOT.glob(pattern):
             if not path.is_file():
@@ -89,11 +101,74 @@ def scan_markers() -> dict[str, set[str]]:
                 content = path.read_text(encoding="utf-8")
             except (OSError, UnicodeDecodeError):
                 continue
+            lines = content.splitlines()
             for match in MARKER_RE.finditer(content):
-                # Skip documentation placeholders (e.g. ``<module>.<name>``).
-                if "<" in match.group(1) or ">" in match.group(1):
+                marker_id = match.group(1)
+                if "<" in marker_id or ">" in marker_id:
                     continue
-                found.setdefault(match.group(1), set()).add(match.group(2))
+                # The record starts at the matched ``#`` — a marker may ride
+                # an inline comment after code, so the first block line is the
+                # remainder of the MATCH line from the marker onward.
+                line_end = content.find("\n", match.start())
+                first = content[match.start() : line_end if line_end != -1 else len(content)]
+                block: list[str] = [first.strip().lstrip("#").strip()]
+                start_line = content[: match.start()].count("\n")
+                for raw in lines[start_line + 1 :]:
+                    stripped = raw.strip()
+                    if stripped.startswith("#"):
+                        block.append(stripped.lstrip("#").strip())
+                    else:
+                        break
+                found.setdefault(marker_id, []).append(block)
+    return found
+
+
+def scan_markers() -> dict[str, set[str]]:
+    """Collect ``# OVERRIDE <id> | disposition: ...`` markers from source files.
+
+    Returns ``{override_id: set(dispositions)}``.
+    """
+    found: dict[str, set[str]] = {}
+    for marker_id, blocks in _scan_marker_blocks().items():
+        for block in blocks:
+            match = MARKER_RE.search("# " + block[0]) if block else None
+            if match:
+                found.setdefault(marker_id, set()).add(match.group(2))
+    return found
+
+
+def _split_test_paths(field: str) -> set[str]:
+    """Split a ``test:`` field into its normalised pytest path set.
+
+    Both copies carry the same list in different dress: the manifest line is
+    plain comma-separated paths, while the marker may annotate each path (a
+    parenthetical note) and may close the line with a ``# noqa:`` directive.
+    Annotations and noqa tails are not part of the recorded path, so they are
+    stripped before the comparison.
+    """
+    paths: set[str] = set()
+    for part in field.split(","):
+        part = re.sub(r"\s*\([^)]*\)\s*$", "", part.strip()).strip()
+        if part:
+            paths.add(part)
+    return paths
+
+
+def scan_marker_tests() -> dict[str, set[str]]:
+    """Collect the ``test:`` field of each ``# OVERRIDE`` marker record.
+
+    Returns ``{override_id: set(test paths)}``. A marker without a ``test:``
+    segment is absent from the result — the field is optional.
+    """
+    found: dict[str, set[str]] = {}
+    for marker_id, blocks in _scan_marker_blocks().items():
+        for block in blocks:
+            for line in block:
+                line = NOQA_RE.sub("", line).strip()
+                for segment in line.split("|"):
+                    segment = segment.strip()
+                    if segment.startswith("test:"):
+                        found.setdefault(marker_id, set()).update(_split_test_paths(segment[len("test:") :]))
     return found
 
 
@@ -150,6 +225,30 @@ def validate() -> int:
     for marker_id in sorted(markers):
         if marker_id not in manifest_ids:
             _fail(f"orphan marker '# OVERRIDE {marker_id}' found in source tree with no manifest entry")
+
+    # The marker mirrors the manifest's ``test:`` list: one copy updated and
+    # the other left behind is the drift the field exists to prevent (a test
+    # renamed away leaves a dangling path in both). An entry without a
+    # ``test:`` value carries nothing to compare, so it is skipped.
+    marker_tests = scan_marker_tests()
+    for entry in entries:
+        override_id = entry.get("override")
+        manifest_tests = entry.get("test")
+        if not manifest_tests or override_id is None:
+            continue
+        line = entry.get("_line", "?")
+        expected = _split_test_paths(manifest_tests)
+        actual = marker_tests.get(override_id)
+        if actual is None:
+            _fail(
+                f"line {line}: manifest lists test: {sorted(expected)} for {override_id!r} "
+                "but the source marker carries no test: field"
+            )
+        elif actual != expected:
+            _fail(
+                f"line {line}: the marker's test: field disagrees with the manifest entry "
+                f"for {override_id!r}: manifest={sorted(expected)} marker={sorted(actual)}"
+            )
 
     if _errors:
         for message in _errors:

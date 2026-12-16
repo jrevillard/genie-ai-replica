@@ -19,6 +19,7 @@ import contextlib
 import gc
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -1286,6 +1287,61 @@ class TestThePhaseCeilingMustOutliveTheRetryLadder:
         assert "36,000" in ansible_doc and "45,000" in ansible_doc, (
             "the Ansible group_vars' graph-budget entry no longer names the derivation's "
             "numbers — update the prose with the code"
+        )
+
+
+class TestTheEnvReferencePageKeepsEveryFamilyRow:
+    """The env-vars reference page keeps a row per phase/batching knob.
+
+    The page is a third operator-facing surface beside ``env``/compose/chart,
+    and no CI job asserted anything about its content: a knob can ship on every
+    deployment surface, be read by the service, and carry no row on the page —
+    with nothing saying so (#2721 was exactly that for
+    ``DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS``). The knob list is DERIVED from the
+    module's env reads rather than hand-listed, so a new family knob cannot
+    dodge the gate, and the family filter is the phase/wall-clock/batching
+    vocabulary this file already pins.
+    """
+
+    FAMILY_RE = re.compile(r"PHASE_TIMEOUT|BUDGET|CONCURRENT_BATCHES|PROGRESS_INTERVAL|BATCH_SIZE")
+
+    def _family_knobs_read_by_dataprep(self):
+        """Env names the dataprep module reads through the shared read shapes."""
+        source = (OVERLAY_ROOT / "dataprep" / "genieai_dataprep_arangodb.py").read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        read_names = set()
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            first = node.args[0] if node.args and isinstance(node.args[0], ast.Constant) else None
+            env_name = first.value if first is not None and isinstance(first.value, str) else None
+            if not env_name or not env_name.startswith("DATAPREP_"):
+                continue
+            func = node.func
+            called = func.id if isinstance(func, ast.Name) else getattr(func, "attr", "")
+            # The validated shared parsers end in/with ``_env``; the raw shapes
+            # are os.getenv / os.environ.get. Any of these is an env READ.
+            if called in {"getenv", "get"} or called.endswith("_env") or called.startswith("_env"):
+                read_names.add(env_name)
+        return read_names
+
+    def test_every_family_knob_has_a_reference_row(self):
+        knobs = self._family_knobs_read_by_dataprep()
+        family = {name for name in knobs if self.FAMILY_RE.search(name)}
+        # A vacuous family (the read-shape predicate matching nothing) would
+        # pass the row check for the wrong reason — pin the family's identity.
+        assert "DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS" in family, (
+            "the derivation no longer finds the graph-phase knob — the env-read "
+            "shape moved and the family gate is reading nothing"
+        )
+        repo_root = OVERLAY_ROOT.parent
+        page = (repo_root / "site" / "content" / "en" / "docs" / "reference" / "env-vars.md").read_text(
+            encoding="utf-8"
+        )
+        missing = sorted(name for name in family if f"| `{name}` |" not in page)
+        assert not missing, (
+            "the env-vars reference page has no row for these shipped knobs — add one row "
+            f"per knob (site/content/en/docs/reference/env-vars.md): {', '.join(missing)}"
         )
 
 

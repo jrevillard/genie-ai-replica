@@ -146,6 +146,12 @@ async function groupDuplicates(rows, opts = {}) {
   const groups = [];
   for (const members of byRoot.values()) {
     if (members.length < 2) continue;
+    // The row-identity contract, ENFORCED: a member not in hashByRow means
+    // the caller handed us cloned rows between passes, and the exact signal
+    // would be silently wrong (every hash would read undefined).
+    if (members.some((m) => !hashByRow.has(m))) {
+      throw new Error('groupDuplicates: a group member is not one of the rows hashed — pass the same row objects');
+    }
     const hashes = new Set(members.map((m) => hashByRow.get(m)));
     const exactShared = members.length !== hashes.size;
     const sorted = [...members].sort((a, b) => {

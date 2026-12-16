@@ -99,7 +99,8 @@ describe('conversion sweep vocabulary', () => {
       const sources = [
         readSource('crawl-conversion-service.js'),
         readSource('producer-service.js'),
-        fs.readFileSync(path.join(SERVICES, '..', 'src', 'domain', 'crawl-conversion', 'service.js'), 'utf8')
+        fs.readFileSync(path.join(SERVICES, '..', 'src', 'domain', 'crawl-conversion', 'service.js'), 'utf8'),
+        fs.readFileSync(path.join(SERVICES, '..', 'src', 'domain', 'producer-documents', 'service.js'), 'utf8')
       ].join('\n');
       const missing = [];
       for (const list of Object.values(NON_TERMINAL_STATUSES)) {
@@ -115,7 +116,12 @@ describe('conversion sweep vocabulary', () => {
       // Named explicitly, not derived: these four are the regression. If a future
       // refactor renames one, this test fails and forces a deliberate decision
       // rather than letting the vocabulary drift apart unnoticed.
-      const producer = readSource('producer-service.js');
+      // The writers moved to the hexagon (MR 4l, #2711): the shim + the domain
+      // file are BOTH read — the intent unchanged (every documented in-flight
+      // status still emitted by a writer).
+      const producer =
+        readSource('producer-service.js') +
+        fs.readFileSync(path.join(SERVICES, '..', 'src', 'domain', 'producer-documents', 'service.js'), 'utf8');
       for (const s of ['converting', 'cross-linking', 'classifying', 'linking-topics']) {
         expect(new RegExp(`status:\\s*'${s}'`).test(producer)).toBe(true);
       }

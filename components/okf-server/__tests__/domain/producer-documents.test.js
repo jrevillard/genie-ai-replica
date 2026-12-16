@@ -134,4 +134,3 @@ test('the adapter maps the canonical absence to null and rethrows real faults', 
   const store2 = createProducerDocumentsStore({ getDb: async () => failingDb });
   await expect(store2.fetchRepoDoc('r9')).rejects.toBe(boom);
 });
-

@@ -2043,32 +2043,6 @@ class QueryService {
   }
 
   /**
-   * Get a query by ID
-   * @param {String} queryId - Query ID
-   * @returns {Promise<Object>} The query
-   */
-  async getQuery(queryId) {
-    const startTime = Date.now();
-    try {
-      logger.info('QueryService.get_query_start', { queryId });
-      const query = await this.queryStore.findQuery(queryId);
-      logger.info('QueryService.query_retrieved', {
-        queryId,
-        durationMs: Date.now() - startTime
-      });
-      return query;
-    } catch (error) {
-      logger.error('QueryService.get_query_failed', {
-        queryId,
-        error: error.message,
-        stack: error.stack,
-        durationMs: Date.now() - startTime
-      });
-      throw error;
-    }
-  }
-
-  /**
    * Update the response time for a query
    * @param {String} queryId - Query ID
    * @param {Number} responseTime - Response time in milliseconds

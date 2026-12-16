@@ -595,6 +595,9 @@ async function armRagDrain(db, repoId, repo, actor, opts = {}) {
 // settles after its bound fired is logged (late completion), not silently
 // dropped.
 const repoTransitionGates = new Map();
+// repo_id -> transitions queued or running; the honest "is a predecessor in
+// front of me" signal the gate map cannot give (see queuedBehind below).
+const repoTransitionsInFlight = new Map();
 // (#2537 reuse round) shared-lib parsePositiveInt — one env-int policy in
 // the repo, not another private spelling. min:0 preserves the 0-disables
 // contract; garbage AND whitespace-only values fall back to the 600000
@@ -607,7 +610,16 @@ const withRepoTransition = (repoId, fn) => {
   // (0) and the ternary + `undefined` branch carried nothing. The per-call
   // parse stays — the lifecycle test mutates the env per test.
   const holdBoundMs = parseHoldBoundMs();
-  return withKeyedGate(repoTransitionGates, repoId, fn, {
+  // The count tracks the CHAIN, not the caller: it drops when the body
+  // settles (the same moment the gate's tail releases), never when the hold
+  // bound answers a caller whose work still runs - a successor queues behind
+  // the WORK.
+  const leave = () => {
+    const n = (repoTransitionsInFlight.get(repoId) || 1) - 1;
+    if (n > 0) repoTransitionsInFlight.set(repoId, n);
+    else repoTransitionsInFlight.delete(repoId);
+  };
+  return withKeyedGate(repoTransitionGates, repoId, () => Promise.resolve().then(fn).finally(leave), {
     holdBoundMs,
     boundError: () =>
       new LifecycleError(
@@ -651,7 +663,12 @@ async function transition(repoId, action, actor, opts = {}) {
   // (a lock timeout can surface from any branch's DB calls) but sits one
   // wrapper OUT — the body keeps its original shape and blame history.
   const gateHeldSince = Date.now();
-  const queuedBehind = repoTransitionGates.get(repoId) ? Date.now() : 0; // a predecessor exists
+  // A predecessor EXISTS while another transition for this repo is queued or
+  // running. The gate map cannot answer that (its entry is the chain tail and
+  // is never removed, so it outlives every transition), hence the counter.
+  const ahead = repoTransitionsInFlight.get(repoId) || 0;
+  const queuedBehind = ahead > 0 ? Date.now() : 0;
+  repoTransitionsInFlight.set(repoId, ahead + 1);
   return withRepoTransition(repoId, () => {
     if (queuedBehind) {
       // (altitude): the wait is the mechanism's whole story — make it

@@ -796,7 +796,7 @@ def _preserve_instruction(source_lang_name: str | None) -> str:
     foreign-language names, terms of art — and must pass through
     verbatim, unchanged, in its original script. The canonical wording
     lives in the Node translation service
-    (components/gov-chat-backend/services/translation/
+    (components/gov-chat-backend/src/domain/translation/
     preserve-instruction.js); this helper mirrors it so both prompt
     families tell the model the same thing. A source the language map
     does not name falls back to the generic wording: the instruction

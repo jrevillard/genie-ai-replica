@@ -206,10 +206,11 @@ class TokenVerificationError extends Error {
 // The details key that marks an expiry the VERIFIER reported (#1766): the
 // shared verifier sets it on its TOKEN_EXPIRED rejection, and the backend
 // middleware reads it to decide whether the Keycloak UserInfo probe may
-// run. The key is named ONCE, here, and exported — the two components
-// shared a bare string, so a rename on either side left both test suites
-// green while every genuine expiry silently stopped probing.
-const SIGNATURE_VERIFIED_DETAIL = 'signatureVerified';
+// run. The key is named ONCE, in keycloak-auth-markers.js (a LIGHT module -
+// this service pulls the ESM-only jose at load, so a consumer that only
+// needs the key name must not require this file), and re-exported here so
+// existing consumers keep one vocabulary.
+const { SIGNATURE_VERIFIED_DETAIL } = require('./keycloak-auth-markers');
 
 // How many published candidate keys the kid-less token trial tries (#1767).
 // The candidate count is the REALM's (Keycloak keeps retired keys published),

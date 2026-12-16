@@ -6623,6 +6623,7 @@ chart:lint:
         - configs/keycloak/**/*
         - configs/grafana/**/*
         - configs/agent/**/*
+        - components/agent-service/agent/kernel_contracts.py
         - .gitlab-ci.yml
 
 # Chart contract gate — proves the CHART-RENDERED observability config,

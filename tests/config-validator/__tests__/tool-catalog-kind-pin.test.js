@@ -16,7 +16,10 @@ const KIND_SOURCE = 'components/agent-service/agent/kernel_contracts.py';
 // run the EXACT block the CI job runs, in a fixture tree, so the wiring is
 // proven rather than assumed.
 
-// Can this machine run the block? (python3 in PATH)
+// Can this machine run the block? (python3 in PATH) Only this probe may skip
+// the suite: a MISSING BLOCK is a defect of the checkout, not of the machine,
+// and gets its own failing test below — a reworded CI block must fail loudly,
+// never silently skip the proof.
 function python3Available() {
   const probe = spawnSync('python3', ['--version']);
   return !probe.error;
@@ -59,11 +62,14 @@ function buildFixtureTree(tmpRoot, catalogKinds, kindSourceOverride) {
 
 function runBlock(tmpRoot) {
   const block = extractToolCatalogBlock();
+  if (!block) {
+    throw new Error('the tool-catalog block vanished from .gitlab-ci.yml — see the extractability test');
+  }
   fs.writeFileSync(path.join(tmpRoot, 'run.sh'), block.text);
   return spawnSync('bash', ['run.sh'], { cwd: tmpRoot, encoding: 'utf8' });
 }
 
-const describeIfPython = python3Available() && extractToolCatalogBlock() ? describe : describe.skip;
+const describeIfPython = python3Available() ? describe : describe.skip;
 
 describeIfPython('chart:lint tool-catalog kind pin reads the ToolKind source', () => {
   let tmpRoot;
@@ -74,6 +80,12 @@ describeIfPython('chart:lint tool-catalog kind pin reads the ToolKind source', (
 
   afterEach(() => {
     fs.rmSync(tmpRoot, { recursive: true, force: true });
+  });
+
+  test('the tool-catalog block is extractable from .gitlab-ci.yml', () => {
+    // A reworded print string or a changed block shape would make every
+    // proof below vanish as a silent skip — this assertion is the tripwire.
+    expect(extractToolCatalogBlock()).toBeDefined();
   });
 
   test('a catalog over the real vocabulary passes', () => {

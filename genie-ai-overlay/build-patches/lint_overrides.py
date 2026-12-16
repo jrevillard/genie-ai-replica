@@ -11,9 +11,10 @@ Implements the override-audit contract (architecture pattern 1):
 * every entry is matched by a ``# OVERRIDE <module>.<name> | disposition: ...``
   comment record in the source tree (core/*.py and build-patches/*), and the
   record's disposition agrees with the manifest entry;
-* a manifest entry's optional ``test:`` list is mirrored by the record's
-  ``test:`` field: the two copies name the same pytest paths, so one copy
-  updated and the other left behind fails the lint.
+* the manifest entry's ``test:`` list and the record's ``test:`` field are
+  mirrored in both directions: whichever copy declares them, the two name
+  the same pytest paths, so one copy updated (or one declaring what the
+  other omits) fails the lint.
 
 Exit code 0 on success, 1 on any violation. No third-party dependencies.
 """
@@ -115,10 +116,13 @@ def _scan_marker_blocks() -> dict[str, list[list[str]]]:
                 start_line = content[: match.start()].count("\n")
                 for raw in lines[start_line + 1 :]:
                     stripped = raw.strip()
-                    if stripped.startswith("#"):
-                        block.append(stripped.lstrip("#").strip())
-                    else:
+                    if not stripped.startswith("#"):
                         break
+                    if MARKER_RE.search(stripped):
+                        # A second record starts here: its lines belong to the
+                        # next marker, not to this one.
+                        break
+                    block.append(stripped.lstrip("#").strip())
                 found.setdefault(marker_id, []).append(block)
     return found
 
@@ -228,8 +232,9 @@ def validate() -> int:
 
     # The marker mirrors the manifest's ``test:`` list: one copy updated and
     # the other left behind is the drift the field exists to prevent (a test
-    # renamed away leaves a dangling path in both). An entry without a
-    # ``test:`` value carries nothing to compare, so it is skipped.
+    # renamed away leaves a dangling path in both). The mirror is checked in
+    # BOTH directions: whichever copy declares the field, the other must
+    # declare the same paths.
     marker_tests = scan_marker_tests()
     for entry in entries:
         override_id = entry.get("override")
@@ -249,6 +254,17 @@ def validate() -> int:
                 f"line {line}: the marker's test: field disagrees with the manifest entry "
                 f"for {override_id!r}: manifest={sorted(expected)} marker={sorted(actual)}"
             )
+
+    entries_by_id = {entry.get("override"): entry for entry in entries if entry.get("override") is not None}
+    for marker_id in sorted(marker_tests):
+        entry = entries_by_id.get(marker_id)
+        if entry is None or entry.get("test"):
+            continue
+        line = entry.get("_line", "?")
+        _fail(
+            f"line {line}: the marker for {marker_id!r} lists test: "
+            f"{sorted(marker_tests[marker_id])} but the manifest entry records no test: field"
+        )
 
     if _errors:
         for message in _errors:

@@ -1311,6 +1311,17 @@ class TestTheEnvReferencePageKeepsEveryFamilyRow:
         tree = ast.parse(source)
         read_names = set()
         for node in ast.walk(tree):
+            if isinstance(node, ast.Subscript):
+                # os.environ["DATAPREP_X"] — a subscript read carries the name
+                # in the slice, not in a call argument.
+                value = node.value
+                target = value.value if isinstance(value, ast.Attribute) else value
+                name = getattr(target, "id", None)
+                if name == "os" and isinstance(node.slice, ast.Constant):
+                    env_name = node.slice.value
+                    if isinstance(env_name, str) and env_name.startswith("DATAPREP_"):
+                        read_names.add(env_name)
+                continue
             if not isinstance(node, ast.Call):
                 continue
             first = node.args[0] if node.args and isinstance(node.args[0], ast.Constant) else None

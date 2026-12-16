@@ -152,13 +152,27 @@ def test_marker_test_field_agreement_passes(lint, monkeypatch):
     assert lint.validate() == 0
 
 
+def test_marker_test_without_manifest_test_fails(lint, monkeypatch):
+    """A marker test: list the manifest does not record must fail the lint.
+
+    The mirror runs in both directions: a manifest edit that drops the test:
+    line while the source marker keeps the paths is the same drift as the
+    forward direction (#2777's review).
+    """
+    monkeypatch.setattr(lint, "scan_markers", lambda: {"a.b": {"still-needed"}})
+    monkeypatch.setattr(lint, "scan_marker_tests", lambda: {"a.b": {"tests/test_old.py"}})
+    lint.MANIFEST.write_text(FULL_ENTRY.format(tests=""), encoding="utf-8")
+    assert lint.validate() != 0
+
+
 def test_scan_marker_tests_reads_the_whole_record(lint, tmp_path, monkeypatch):
     """The parser reads continuation lines and strips annotations and noqa tails.
 
     The real markers carry the test: field in three dresses: an inline comment
     after code, a single-line record closing with ``# noqa:``, and a record
     whose test: field rides a continuation line, each path optionally annotated
-    in parentheses. All must reduce to the plain path set.
+    in parentheses. All must reduce to the plain path set. A record that
+    directly follows another one starts its own block: its paths stay its own.
     """
     overlay = tmp_path / "overlay"
     core_dir = overlay / "core"
@@ -172,7 +186,14 @@ def test_scan_marker_tests_reads_the_whole_record(lint, tmp_path, monkeypatch):
         "# OVERRIDE core.n | disposition: still-needed\n# reason: r | test: tests/test_c.py\n",
         encoding="utf-8",
     )
+    (core_dir / "p.py").write_text(
+        "# OVERRIDE core.p | disposition: still-needed | reason: r | test: tests/test_p1.py\n"
+        "# OVERRIDE core.q | disposition: still-needed | reason: r | test: tests/test_q1.py\n",
+        encoding="utf-8",
+    )
     monkeypatch.setattr(lint, "OVERLAY_ROOT", overlay)
     tests = lint.scan_marker_tests()
     assert tests["core.m"] == {"tests/test_a.py::test_one", "tests/test_b.py"}
     assert tests["core.n"] == {"tests/test_c.py"}
+    assert tests["core.p"] == {"tests/test_p1.py"}
+    assert tests["core.q"] == {"tests/test_q1.py"}

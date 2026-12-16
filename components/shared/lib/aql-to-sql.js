@@ -359,6 +359,7 @@ class AqlToSqlTranslator {
     const COMPARISON = /(?:==|!=|<=|>=|<>|=~|=|<|>|\bNOT\s+(?:IN|LIKE)\b|\b(?:IN|LIKE)\b)/iy;
     let spanIndex = 0;
     let expectOperand = true;
+    let pendingTernary = 0;
     let i = 0;
     while (i < limit) {
       while (spanIndex < spans.length && spans[spanIndex][1] <= i) spanIndex++;
@@ -423,13 +424,22 @@ class AqlToSqlTranslator {
         i += conjunction[0].length;
         continue;
       }
-      // The ternary separator closes a branch and opens the next one, like
-      // a comparison: a join stripped out of one branch leaves it bare
-      // (`? d.y :` / `?  : d.y`), which is not a complete expression. A
-      // bind-variable `:` (`:and`) is part of its name, and an array slice
-      // bound (`a[1:]`) ends at the bracket - neither is a separator.
-      if (char === '?' || (char === ':' && !/^\w/.test(text.slice(i + 1)) && !/^\s*\]/.test(text.slice(i + 1)))) {
+      // A `?` opens a ternary branch, and only a `:` that resolves it closes
+      // one: a join stripped out of a branch leaves it bare (`? d.y :` /
+      // `?  : d.y`), which is not a complete expression. A `:` with no open
+      // ternary is not a separator - a bind-variable `:` (`:and`), an array
+      // slice bound (`a[1:]`, `a[:2]`) and an object key (`{ a: 1 }`) all
+      // carry one, and a bind variable never is a separator.
+      if (char === '?') {
         if (expectOperand) refused();
+        pendingTernary++;
+        expectOperand = true;
+        i++;
+        continue;
+      }
+      if (char === ':' && pendingTernary > 0 && !/\w/.test(text[i + 1] || ' ')) {
+        if (expectOperand) refused();
+        pendingTernary--;
         expectOperand = true;
         i++;
         continue;
@@ -444,7 +454,7 @@ class AqlToSqlTranslator {
       expectOperand = false;
       i++;
     }
-    if (tailQuote === -1 && expectOperand) refused();
+    if (tailQuote === -1 && (expectOperand || pendingTernary > 0)) refused();
   }
 
   /**

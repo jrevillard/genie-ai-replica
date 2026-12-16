@@ -1559,6 +1559,19 @@ const testSuite = [
     expectedSql: `SELECT d._id FROM queries AS q JOIN documents AS d ON d._id = q._to WHERE (q.x == 1) AND (d.items[1:] != [])`
   },
   {
+    description: '[#2757] a join leaving a ternary branch inside an array index is refused (#2757)',
+    // The `:` resolves the `?` and leaves the else-branch empty.
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d.items[d.x == 1 ? d.y : d._id == q._to] == 1 RETURN d._id`,
+    expectedError: 'join condition leaves an unreadable filter',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2757] an array slice with an omitted start stays readable (#2757)',
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d._id == q._to AND d.items[:2] != [] RETURN d._id`,
+    expectedSql: `SELECT d._id FROM queries AS q JOIN documents AS d ON d._id = q._to WHERE (q.x == 1) AND (d.items[:2] != [])`
+  },
+  {
     description: '[#2757] a join as one array element leaves an empty element: refused (#2757)',
     // A comma inside brackets is an element separator too: `[, 2]`
     // silently loses the first element.

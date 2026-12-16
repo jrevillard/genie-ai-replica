@@ -9,14 +9,30 @@ judge/embedding endpoints follow the tier's in-cluster addresses. */ -}}
 {{- $ns := .Values.namespace -}}
 {{- $llmEndpoint := include "genieai-umbrella.opeaGpuEndpoint" (dict "root" . "path" "llm") -}}
 {{- $embeddingEndpoint := include "genieai-umbrella.opeaGpuEndpoint" (dict "root" . "path" "embedding") -}}
-{{- $opeaModels := index (.Values.opea | default dict) "models" | default dict -}}
 {{- $opea := .Values.opea | default dict -}}
 {{- $internalSecretEnv := list (include "genieai-umbrella.secretKeyRefEnv" (dict "var" "RAGAS_INTERNAL_SECRET" "secret" "okf-internal-secret" "key" "OKF_INTERNAL_SECRET" "optional" true) | fromJson)
     (include "genieai-umbrella.secretKeyRefEnv" (dict "var" "RAGAS_JUDGE_API_KEY" "secret" "vllm-api-key" "key" "VLLM_API_KEY" "optional" true) | fromJson) -}}
 {{- $gpuSecretEnv := include "genieai-umbrella.gpuApiKeyEnv" (dict "keys" (list "VLLM_API_KEY")) | fromJsonArray -}}
+{{- /* The judge model is NOT pinned here (#1217, mirrored in the chart by
+#2709): the Compose sidecar block is explicit-only, so an unset
+RAGAS_JUDGE_MODEL makes the sidecar DISCOVER the model the judge base
+actually serves (GET {base}/v1/models). This template used to flow
+opea.models.llm.modelId into the row — a name that is WRONG on a judge
+base serving another model, and that made every judge call 404 there: the
+foreign-base failure #1217 removed on Compose.
+
+Two operator consequences, spelled out where the operator reads them (the
+`okf:` section of values.yaml):
+  - the judge base must expose a LISTABLE /models endpoint — that listing
+    IS the judge identity. A base that does not list its models needs an
+    explicit pin; the discovery fails loudly and names it.
+  - a deliberate pin must be set in BOTH containers' maps (okf.ragas.env
+    AND okf.server.env): the two read different maps, so a pin in one
+    leaves them disagreeing — each container's own calls follow its own map
+    (this sidecar judges what okf.ragas.env says; the OKF server's advisor
+    calls follow okf.server.env). */ -}}
 {{- $ragasEnv := list
     (dict "name" "RAGAS_JUDGE_BASE_URL" "value" (printf "%s/v1" $llmEndpoint))
-    (dict "name" "RAGAS_JUDGE_MODEL" "value" (index (index ($opeaModels | default dict) "llm" | default dict) "modelId" | default "ibm-granite/granite-4.1-8b" | toString))
     (dict "name" "RAGAS_JUDGE_CONTEXT_TOKENS" "value" "65536")
     (dict "name" "RAGAS_MODEL_DISCOVERY_TTL" "value" "60")
     (dict "name" "RAGAS_EMBED_BASE_URL" "value" $embeddingEndpoint)

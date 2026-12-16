@@ -143,6 +143,46 @@ describe('GpuTranslateBackend translation', () => {
       ).rejects.toThrow(/socket hang up/);
     });
 
+    it('keeps a multi-byte character split across two chunks', async () => {
+      // TCP may cut inside a UTF-8 sequence. A raw chunk coerced on its own
+      // turns the halves into U+FFFD; decoding through setEncoding keeps the
+      // partial bytes for the next chunk. The mock honours setEncoding with
+      // the same StringDecoder Node uses, so the test models the real stream.
+      const { StringDecoder } = require('string_decoder');
+      const res = new EventEmitter();
+      res.statusCode = 200;
+      let decoder = null;
+      res.setEncoding = (encoding) => {
+        decoder = new StringDecoder(encoding);
+      };
+      http.request.mockImplementation((opts, cb) => {
+        const req = new EventEmitter();
+        req.write = () => {};
+        req.end = () => {};
+        process.nextTick(() => {
+          cb(res);
+          const body = Buffer.from(
+            JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: 'précise🔍?' } }] }),
+            'utf8'
+          );
+          const cut = body.indexOf(Buffer.from('🔍')) + 2; // inside the 4-byte emoji
+          const emit = (buf) => res.emit('data', decoder ? decoder.write(buf) : buf);
+          emit(body.subarray(0, cut));
+          emit(body.subarray(cut));
+          // A real stream flushes its decoder at end of stream; the mock must
+          // too, or a trailing partial sequence would be dropped silently
+          // instead of surfacing as U+FFFD.
+          if (decoder) res.emit('data', decoder.end());
+          res.emit('end');
+        });
+        return req;
+      });
+
+      const out = await backend.callVllmService({ model: 'm', messages: [{ role: 'user', content: 'hi' }] });
+      expect(out).toContain('🔍');
+      expect(out).not.toContain('�');
+    });
+
     it('rejects a non-streaming translation that stopped at max_tokens', async () => {
       // A budget is a ceiling: without this the caller cannot tell a short text
       // from a cut-off one, and the shortened answer reaches the cache.
@@ -252,6 +292,16 @@ describe('GpuTranslateBackend translation', () => {
       backend.initialized = false;
       const res1 = new EventEmitter();
       const res2 = new EventEmitter();
+      // An IncomingMessage always carries setEncoding; the adapter decodes
+      // through it so a chunk boundary never splits a multi-byte character.
+      // The model-info response is fed SPLIT mid-multibyte through a real
+      // StringDecoder, so dropping the decode at the /v1/models site fails.
+      const { StringDecoder } = require('string_decoder');
+      let modelInfoDecoder = null;
+      res1.setEncoding = () => {};
+      res2.setEncoding = (encoding) => {
+        modelInfoDecoder = new StringDecoder(encoding);
+      };
       let callCount = 0;
       http.request.mockImplementation((opts, cb) => {
         callCount++;
@@ -265,7 +315,13 @@ describe('GpuTranslateBackend translation', () => {
           if (callCount === 1) {
             r.emit('end');
           } else {
-            r.emit('data', JSON.stringify({ data: [{ id: backend.modelId, max_model_len: 4096 }] }));
+            const body = Buffer.from(
+              JSON.stringify({ data: [{ id: backend.modelId, max_model_len: 4096, note: 'é' }] }),
+              'utf8'
+            );
+            const cut = body.indexOf(Buffer.from('é')) + 1; // inside the 2-byte é
+            r.emit('data', modelInfoDecoder.write(body.subarray(0, cut)));
+            r.emit('data', modelInfoDecoder.write(body.subarray(cut)));
             r.emit('end');
           }
         });

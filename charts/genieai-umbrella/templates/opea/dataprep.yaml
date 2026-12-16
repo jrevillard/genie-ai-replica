@@ -51,6 +51,7 @@ incident held an ingest thread 30+ min with no log line). */ -}}
     (dict "name" "DATAPREP_INGEST_CONCURRENCY" "value" ($opeaDataprep.dataprepIngestConcurrency | default "1" | toString))
     (dict "name" "VLLM_MAX_MODEL_LEN" "value" ($opeaDataprep.dataprepVllmMaxModelLen | default "65536" | toString))
     (dict "name" "DATAPREP_MAX_MODEL_LEN" "value" ($opeaDataprep.dataprepMaxModelLen | default "0" | toString))
+    (dict "name" "DATAPREP_EMBED_MAX_INPUT_LENGTH" "value" ($opeaDataprep.dataprepEmbedMaxInputLength | default "0" | toString))
     (dict "name" "DATAPREP_RECOVERY_MAX_ATTEMPTS" "value" "30")
     (dict "name" "DATAPREP_RECOVERY_RETRY_SECONDS" "value" "10")
     (dict "name" "MODEL_DETECT_TTL" "value" "60")

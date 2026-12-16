@@ -162,6 +162,10 @@ class TestDataprepEndpointSpans:
                 patch.object(dps_module, "upload_folder", "/tmp/test"),
                 patch("builtins.open", MagicMock()),
                 patch("fcntl.flock"),
+                # The #2844 embed-window gate runs pre-lock at kick entry;
+                # these tests exercise span recording, not window discovery —
+                # satisfy the gate (no embedding endpoint in the test env).
+                patch.object(dp_arangodb_module, "ensure_embed_window_usable", return_value=1000000),
                 patch.object(
                     dps_module,
                     "ArangoDBDataprepRequestFromDocRepo",

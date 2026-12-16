@@ -8,7 +8,7 @@ docs-site corpus; the seed data is fully data-driven
 hierarchy/corpus/buttons without touching the script.
 
 > **Never run against production without an explicit operator GO** —
-> phase 1 deletes the existing hierarchy and phase 5 replaces the
+> phase 1 deletes the existing hierarchy and phase 3 replaces the
 > frontend runtime config. The intended case: a fresh demo/evaluation
 > instance with an empty ArangoDB whose quick-help buttons point at a
 > hierarchy that does not exist.
@@ -17,9 +17,9 @@ hierarchy/corpus/buttons without touching the script.
 
 | File | Role |
 |---|---|
-| `genie-demo-seed.py` | the tool (phases: reset → hierarchy → upload → ingest → config) |
+| `genie-demo-seed.py` | the tool (phases: reset → hierarchy → config → upload → ingest) |
 | `demo-seed-config.json` | ALL seed data: hierarchy (categories + FR + services), corpus (path → category), quickHelp buttons, welcome message |
-| `genie-ai-config.json` | generated output (phase 5) — the config that gets mounted into the frontend |
+| `genie-ai-config.json` | generated output (phase 3) — the config that gets mounted into the frontend |
 
 ## Prerequisites
 

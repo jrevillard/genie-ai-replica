@@ -307,6 +307,7 @@ describe('retrieval-config-service (Story 1.7, ADR-okf-039)', () => {
       expect(auditService.writeAudit).toHaveBeenCalledTimes(1);
       const audit = auditService.writeAudit.mock.calls[0][0];
       expect(audit).toMatchObject({
+        description: expect.stringContaining(' (revision 1)'), // the space before the revision survives (LOW-1)
         action: 'system.retrieval_config.update',
         repo_id: '_system',
         actor: 'steward-1',
@@ -330,6 +331,23 @@ describe('retrieval-config-service (Story 1.7, ADR-okf-039)', () => {
       expect(next.spine_max_hops).toBe(3);
     });
 
+    test('CONCURRENT FIRST-EVER PUT: the SAVE path retries on a conflict too (HIGH-1, MR4e review)', async () => {
+      const col = mockDb.collection('okf_system_config');
+      const actor = { sub: 'steward-1' };
+      auditService.writeAudit.mockClear();
+      // Two concurrent first-ever governance PUTs: the losing save hits the
+      // duplicate-key conflict (errorNum 1210 riding HTTP 409). The legacy
+      // try/catch wrapped BOTH write branches, so the loser retried,
+      // re-read, and still landed its row. The adapter must classify the
+      // save path too — a raw driver error here would surface as a 500.
+      const conflict = Object.assign(new Error('duplicate key'), { errorNum: 1210, code: 409 });
+      col.save.mockImplementationOnce(async () => {
+        throw conflict;
+      });
+      const next = await svc.putRetrievalConfig({ mode: 'hybrid' }, actor);
+      expect(next.revision).toBe(1); // the retry re-read (still no doc) → save wins
+      expect(auditService.writeAudit).toHaveBeenCalledTimes(1);
+    });
     test('CONCURRENT PUT conflict: retry-once re-reads and wins (no lost write)', async () => {
       const col = mockDb.collection('okf_system_config');
       const actor = { sub: 'steward-1' };

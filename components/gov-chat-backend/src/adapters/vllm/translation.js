@@ -225,6 +225,9 @@ class GpuTranslateBackend {
         };
 
         const req = client.request(options, (res) => {
+          // Decode across chunk boundaries: a raw chunk coerced on its own
+          // splits multi-byte characters into U+FFFD.
+          res.setEncoding('utf8');
           let data = '';
           res.on('data', (chunk) => {
             data += chunk;
@@ -490,6 +493,9 @@ class GpuTranslateBackend {
       };
 
       const req = client.request(options, (res) => {
+        // Decode across chunk boundaries: a raw chunk coerced on its own
+        // splits multi-byte characters into U+FFFD.
+        res.setEncoding('utf8');
         let data = '';
 
         res.on('data', (chunk) => {

@@ -24,7 +24,6 @@ literals — they are tuning constants, not deployment facts.
 {{- $dataArangodb := $data.arangodb | default dict -}}
 {{- $llmEndpoint := include "genieai-umbrella.opeaGpuEndpoint" (dict "root" . "path" "llm") -}}
 {{- $embeddingEndpoint := include "genieai-umbrella.opeaGpuEndpoint" (dict "root" . "path" "embedding") -}}
-{{- $opeaModels := index ($opea | default dict) "models" | default dict -}}
 {{- /* The ceiling's MIRROR knobs (main's #1205): the ceiling the okf-server
 derives must come from the SAME deployment values dataprep reads. Without
 them reaching this container the mirror silently falls back to the code
@@ -66,9 +65,32 @@ retriever and the Lab together — exactly as one .env line does in Compose. */ 
     (dict "name" "ENABLE_OBSERVABILITY" "value" (include "genieai-umbrella.observabilityEnabledFlag" .))
     (dict "name" "OTEL_EXPORTER_OTLP_ENDPOINT" "value" (include "genieai-umbrella.otlpEndpoint" .))
 -}}
+{{- /* RAGAS_JUDGE_MODEL is not pinned here either (#1217, mirrored in the
+chart by #2709): the sidecar judges with the model it DISCOVERS on the
+judge base, and pinning the deployment's declared model id here named a
+model that never judged whenever the judge base was not the deployment
+endpoint.
+
+This server's own advisor calls resolve their model from that base: its
+OWN pin when one is set (services/frontmatter-service.js), else the served
+model DISCOVERED on the base (services/vllm-model-cache.js — the foreign
+path deliberately ignores the deployment pin: there the served model is the
+only authority), loudly when the base cannot be listed. The discovery
+needs the base LISTED — and on a FOREIGN judge base, the case this chart
+ships (the OPEA GPU endpoint is not this container's own deployment
+endpoint), reachable WITHOUT a credential: this container carries no judge
+credential (RAGAS_JUDGE_API_KEY is empty here, exactly as in Compose) and
+its credential rule sends the deployment bearer only to the deployment
+endpoint. A PROTECTED judge base needs an explicit RAGAS_JUDGE_API_KEY in
+okf.server.env.
+
+A deliberate model pin goes through the env map of BOTH containers
+(okf.server.env AND okf.ragas.env): the two read different maps, so a pin
+in one leaves them disagreeing — each container's own calls follow its own
+map. The `okf:` section of values.yaml says so where the operator reads
+it. */ -}}
 {{- $tuningEnv := list
     (dict "name" "RAGAS_JUDGE_BASE_URL" "value" (printf "%s/v1" $llmEndpoint))
-    (dict "name" "RAGAS_JUDGE_MODEL" "value" (index (index ($opeaModels | default dict) "llm" | default dict) "modelId" | default "ibm-granite/granite-4.1-8b" | toString))
     (dict "name" "OKF_DELETE_GRACE_HOURS" "value" "168")
     (dict "name" "OKF_BUNDLE_STORE_TIMEOUT_MS" "value" "300000")
     (dict "name" "OKF_AUDIENCE" "value" "")

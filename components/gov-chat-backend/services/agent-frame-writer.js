@@ -687,6 +687,13 @@ async function proxyAgentRun({
         // keying on a non-null reason would contradict the flag.
         delete metadata.abstention_reason;
       }
+      if (capturedPause) {
+        // A paused turn has no answer, so a verdict captured before the
+        // pause certifies nothing this block can claim: the disconnect
+        // path's precedent (abstained null, decision never final).
+        metadata.abstained = null;
+        delete metadata.abstention_reason;
+      }
       // The post-stream whole-answer translation: the AGENTIC LEG owns it on
       // the non-relay terminal (GPU-only keyed on the routing decision,
       // bounded by the run's residual budget — the terminal usage record —

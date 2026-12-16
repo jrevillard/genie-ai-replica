@@ -1138,6 +1138,101 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     expect(res.writes.some((w) => w.includes('"type":"error"'))).toBe(true);
   });
 
+  it('a truncated stream with an abstention verdict drops the reason with the nulled flag', async () => {
+    // applyAbstentionOverlay ran before the truncation block: it set
+    // abstained: true plus abstention_reason from the verdict. Nulling only
+    // the flag would leave a reason describing a decision the code itself
+    // declares not final.
+    setupAgentQuery();
+    axios.post.mockResolvedValue({
+      status: 200,
+      headers: {},
+      data: seamStream([
+        envelope('run_started', { question: 'q' }, { seq: 0 }),
+        envelope('verdict', INSUFFICIENCY_VERDICT, { seq: 1 }),
+        envelope('text_message_content', { text: 'I cannot' }, { seq: 2 })
+      ])
+    });
+
+    const response = await authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'q' }]
+    });
+
+    expect(response.status).toBe(200);
+    const [, , , metadata] = queryService.finalizeStreamQuery.mock.calls[0];
+    expect(metadata.abstained).toBeNull();
+    expect(metadata.abstention_reason).toBeUndefined();
+    expect(metadata.answer_interrupted).toBe(true);
+  });
+
+  it('a pause cut with a captured verdict clears the abstention overlay too (decision never final)', async () => {
+    // The paused block claims no answer, so a verdict captured before the
+    // cut certifies nothing: abstained must read null, never a decision
+    // beside outcome paused (the disconnect path's precedent).
+    setupAgentQuery();
+    const mockStream = new Readable({ read() {} });
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
+
+    const responsePromise = authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'q' }]
+    });
+    responsePromise.catch(() => {});
+    for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
+      await flush(10);
+    }
+    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
+    mockStream.push(`data: ${JSON.stringify(envelope('run_started', { question: 'q' }, { seq: 0 }))}\n\n`);
+    mockStream.push(`data: ${JSON.stringify(envelope('verdict', INSUFFICIENCY_VERDICT, { seq: 1 }))}\n\n`);
+    mockStream.push(
+      `data: ${JSON.stringify(
+        envelope('pause_requested', { pause_id: 'p1', continuation: 'c', lifetime_s: 60 }, { seq: 2 })
+      )}\n\n`
+    );
+    await flush();
+    mockStream.push(null); // cut before run_paused
+
+    const response = await responsePromise;
+
+    expect(response.status).toBe(200);
+    const [, , , metadata] = queryService.finalizeStreamQuery.mock.calls[0];
+    expect(metadata.agent_run.outcome).toBe('paused');
+    expect(metadata.abstained).toBeNull();
+    expect(metadata.abstention_reason).toBeUndefined();
+  });
+
+  it('a finalize that throws after a captured pause persists the paused outcome', async () => {
+    // The catch's paused branch: the pause block is complete at
+    // pause_requested, so the doc's outcome must say paused even when the
+    // finalize never ran.
+    setupAgentQuery();
+    const mockStream = new Readable({ read() {} });
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
+
+    const res = fakeRes();
+    const runPromise = directRun(res, {
+      handleStreamDone: jest.fn(async () => {
+        throw new Error('done write exploded');
+      })
+    });
+    for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
+      await flush(10);
+    }
+    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
+    mockStream.push(`data: ${JSON.stringify(envelope('run_started', { question: 'q' }, { seq: 0 }))}\n\n`);
+    mockStream.push(
+      `data: ${JSON.stringify(
+        envelope('pause_requested', { pause_id: 'p1', continuation: 'c', lifetime_s: 60 }, { seq: 1 })
+      )}\n\n`
+    );
+    mockStream.push(null);
+    await runPromise;
+    await flush();
+
+    expect(queryService.persistAgentRunOutcome).toHaveBeenCalledWith('q1', 'paused');
+  });
+
   it('a run established but silent (no text events) still completes as answered-empty', async () => {
     // The boundary the event-less branch guards: run_started DID arrive, so
     // the run is real — a completed run that delivered no text is the honest

@@ -673,7 +673,12 @@ def _chatopenai_retry_ladder(source: str) -> _RetryLadder:
             # common spelling through. ``with_config``/``bind`` only
             # re-wrap the call, so they stay clean.
             elif methods & _RETRY_WRAPPER_METHODS:
-                opaque.append(f"{ast.unparse(node.func)}(...) wraps the construction in a retry ladder")
+                # Hedged wording: the widened arm fires on any
+                # wrapper-method call, including receivers the scan cannot
+                # attribute (``cache.with_fallbacks(other)``) — the marker
+                # names a form that carries an application-level ladder,
+                # not one it has read.
+                opaque.append(f"{ast.unparse(node.func)}(...) wraps a call in a retry ladder")
             # A construction through a name this scan does not follow,
             # carrying an unreadable retry kwarg (#2798): a ChatOpenAI
             # subclass imported from a sibling vendored module — ``from
@@ -1238,13 +1243,19 @@ def test_the_retry_ladder_scan_reads_the_spread_forms_too():
             "a chained retry wrapper on a construction",
             "ChatOpenAI(model='m', timeout=VLLM_TIMEOUT).with_retry(stop_after_attempt=3)",
             [],
-            ["ChatOpenAI(model='m', timeout=VLLM_TIMEOUT).with_retry(...) wraps the construction in a retry ladder"],
+            ["ChatOpenAI(model='m', timeout=VLLM_TIMEOUT).with_retry(...) wraps a call in a retry ladder"],
         ),
         (
             "a retry wrapper on a bound instance, the two-line spelling",
             "llm = ChatOpenAI(model='m')\nllm.with_retry(stop_after_attempt=3)",
             [],
-            ["llm.with_retry(...) wraps the construction in a retry ladder"],
+            ["llm.with_retry(...) wraps a call in a retry ladder"],
+        ),
+        (
+            "a retry wrapper with an unreadable spread on a bound instance",
+            "llm = ChatOpenAI(model='m')\nllm.with_retry(**cfg)",
+            [],
+            ["llm.with_retry(...) wraps a call in a retry ladder"],
         ),
         (
             "a lambda carrying the constructor only in its body",

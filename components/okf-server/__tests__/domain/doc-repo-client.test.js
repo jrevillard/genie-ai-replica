@@ -72,7 +72,9 @@ describe('doc-repo client factory', () => {
     // the union fallback: an older doc-repo build ships type/mimetype
     expect(client.docRepoFileFields({ file_name: 'b', type: 't' }).file_type).toBe('t');
     expect(client.docRepoFileFields({ file_name: 'c', mimetype: 'm' }).file_type).toBe('m');
-    // size coercion: size_bytes wins when size is absent; neither finite → null
+    // size coercion: file_size is what doc-repo writes (#1743) and wins; the
+    // legacy spellings only matter for an older build; none finite → null
+    expect(client.docRepoFileFields({ file_size: 5, size: 10, size_bytes: 7 }).size_bytes).toBe(5);
     expect(client.docRepoFileFields({ size_bytes: 7 }).size_bytes).toBe(7);
     expect(client.docRepoFileFields({ size: 'big' }).size_bytes).toBeNull();
   });

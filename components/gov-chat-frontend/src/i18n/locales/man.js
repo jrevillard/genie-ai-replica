@@ -1810,7 +1810,12 @@ export default {
       runCancelled: 'Useroo run bɛn na.',
       runStillExecuting: 'Runoo bɛ server kono run.',
       generationStillServerSide: 'Generationoo bɛ server kono run.',
-      explainStillRunningShort: 'Explainoo bɛ run — Lab land; haya ti loss ke.'
+      explainStillRunningShort: 'Explainoo bɛ run — Lab land; haya ti loss ke.',
+      dedupNoJobId: 'Scan ti wuli — serveroo accept request ye nga a ma job ti jaabi i ma a track.',
+      dedupFailed: 'Duplicate scan ma kɛ.',
+      dedupJobVanished: 'Dedup job bɛn na jaabi kɔnɔ.',
+      dedupStillRunning: 'Analysisoo bɛ server kono run — Studio land latriku a result ye.',
+      dedupJobNotVisible: 'Analysis job ma je abada — ari taama.'
     },
     models: {
       title: 'Model configurations',

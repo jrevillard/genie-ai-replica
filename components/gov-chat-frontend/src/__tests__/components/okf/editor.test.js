@@ -402,6 +402,35 @@ describe('OkfDedupPanel (#2232 — detect, preview, prune before publish)', () =
     expect(wrapper.emitted('done')).toBeUndefined();
   });
 
+  it('a labErrors-keyed scan failure is translated, not rendered as a raw key (#2783)', async () => {
+    const store = panelStore({
+      'okf/dedupAnalyze': { ok: false, code: 'DEDUP_FAILED', message: 'okf.labErrors.dedupFailed' }
+    });
+    const wrapper = mount(OkfDedupPanel, {
+      global: {
+        mocks: {
+          $store: store,
+          $i18n: { locale: 'en', messages: { en: { okf: { labErrors: { dedupFailed: 'The scan failed.' } } } } }
+        },
+        stubs: { teleport: true }
+      },
+      props: { visible: true, repoId: 'r-1' }
+    });
+    await new Promise((r) => setTimeout(r, 0));
+    await wrapper.vm.$nextTick();
+    expect(wrapper.vm.error).toBe('The scan failed.');
+  });
+
+  it('a server-worded scan failure passes through verbatim (#2783)', async () => {
+    const store = panelStore({
+      'okf/dedupAnalyze': { ok: false, code: 'DEDUP_FAILED', message: 'the repo is locked' }
+    });
+    const wrapper = mountWith(OkfDedupPanel, store, { visible: true, repoId: 'r-1' }, { teleport: true });
+    await new Promise((r) => setTimeout(r, 0));
+    await wrapper.vm.$nextTick();
+    expect(wrapper.vm.error).toBe('the repo is locked');
+  });
+
   it('a partial near-dup scan says so', async () => {
     const store = panelStore({ 'okf/dedupAnalyze': { ...RESULT, near_dup_complete: false, cap: 20000 } });
     const wrapper = mountWith(OkfDedupPanel, store, { visible: true, repoId: 'r-1' }, { teleport: true });

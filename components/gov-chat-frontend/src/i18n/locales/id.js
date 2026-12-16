@@ -1835,7 +1835,13 @@ export default {
       runCancelled: 'Eksekusi dibatalkan oleh pengguna',
       runStillExecuting: 'Eksekusi masih berjalan di server.',
       generationStillServerSide: 'Pembuatan masih berjalan di sisi server.',
-      explainStillRunningShort: 'Penjelasan masih berjalan — buka kembali Lab nanti; tidak ada yang hilang.'
+      explainStillRunningShort: 'Penjelasan masih berjalan — buka kembali Lab nanti; tidak ada yang hilang.',
+      dedupNoJobId:
+        'Pemindaian tidak dimulai — server menerima permintaan tetapi tidak mengembalikan tugas untuk dilacak.',
+      dedupFailed: 'Pemindaian duplikat gagal.',
+      dedupJobVanished: 'Tugas deduplikasi menghilang sebelum menjawab.',
+      dedupStillRunning: 'Analisis masih berjalan di server — buka kembali Studio nanti untuk melihat hasilnya.',
+      dedupJobNotVisible: 'Tugas analisis tidak pernah terlihat — coba lagi.'
     },
     models: {
       title: 'Konfigurasi model',

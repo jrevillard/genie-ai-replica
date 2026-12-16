@@ -59,7 +59,7 @@ jest.mock('ioredis', () => require('../mocks/ioredis'));
 // where the gate REFUSES: Keycloak does not confirm the account, so the
 // document the lookup PICKED is what the service answers with. (The
 // fail-closed branches of the gate are covered by the unit suite.)
-jest.mock('../../src/adapters/keycloak/token-verifier', () => ({
+jest.mock('../../../shared-lib/keycloak-auth-service', () => ({
   checkUserStatusInKeycloak: jest.fn().mockResolvedValue({ active: false, disabled: true })
 }));
 

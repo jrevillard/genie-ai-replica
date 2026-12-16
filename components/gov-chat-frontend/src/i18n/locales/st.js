@@ -1842,7 +1842,13 @@ export default {
       runCancelled: 'Tsamaiso e khansetsoe ke mosebedisi',
       runStillExecuting: 'Tsamaiso e ntse e phethahala seva.',
       generationStillServerSide: 'Tlhahiso e ntse e tsoela pele seva.',
-      explainStillRunningShort: 'Hlaloso e ntse e tsoela pele — bulela Lab hape hamorao; ha ho letho le ileng la lahla.'
+      explainStillRunningShort:
+        'Hlaloso e ntse e tsoela pele — bulela Lab hape hamorao; ha ho letho le ileng la lahla.',
+      dedupNoJobId: 'Tlhahlobo ha ea qala — seva e amohetse kopo empa ha ea ka ea khutlisa mosebetsi oa ho latelloa.',
+      dedupFailed: 'Tlhahlobo ea likopi e hlotsoe.',
+      dedupJobVanished: 'Mosebetsi oa ho tlosa likopi o ile oa nyamela pele o araba.',
+      dedupStillRunning: 'Tlhahlobo e ntse e tsoela pele ho seva — bulela Studio hape hamorao ho bona sephetho.',
+      dedupJobNotVisible: 'Mosebetsi oa tlhahlobo ha oa ka oa bonahala — leka hape.'
     },
     models: {
       title: 'Dipehelo tsa dimela',

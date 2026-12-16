@@ -42,7 +42,12 @@
           {{ translate('okf.opwait.cancel', 'Cancel') }}
         </DsButton>
       </div>
-      <div v-if="lastFailure" class="op-wait__failure" data-test-id="op-wait-failure">{{ lastFailure.message }}</div>
+      <!-- The store authors poll-envelope messages as okf.labErrors.* KEYS
+           (it has no translate context) — resolve them here; a server
+           message passes through verbatim. -->
+      <div v-if="lastFailure" class="op-wait__failure" data-test-id="op-wait-failure">
+        {{ translateLabError(lastFailure.message, translate) }}
+      </div>
     </div>
   </div>
 </template>
@@ -52,6 +57,7 @@ import DsButton from '../ds/Button.vue';
 import DsProgress from '../ds/Progress.vue';
 import DsSpinner from '../ds/Spinner.vue';
 import translateMixin from '../../mixins/translateMixin';
+import { translateLabError } from '../../services/okfRepoOps';
 import opWait from '@/services/operationWaitService';
 
 export default {
@@ -79,6 +85,7 @@ export default {
     if (this.unsubscribe) this.unsubscribe();
   },
   methods: {
+    translateLabError,
     onCancel(op) {
       opWait.cancel(op.id);
     }

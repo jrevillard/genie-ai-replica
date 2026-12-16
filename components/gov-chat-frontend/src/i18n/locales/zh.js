@@ -1773,7 +1773,12 @@ export default {
       runCancelled: '用户已取消运行',
       runStillExecuting: '运行仍在服务器上执行。',
       generationStillServerSide: '生成仍在服务器端运行。',
-      explainStillRunningShort: '解释仍在进行——稍后重新打开测试实验室；没有任何丢失。'
+      explainStillRunningShort: '解释仍在进行——稍后重新打开测试实验室；没有任何丢失。',
+      dedupNoJobId: '扫描未开始——服务器接受了请求，但没有返回可跟踪的任务。',
+      dedupFailed: '重复项扫描失败。',
+      dedupJobVanished: '去重任务在应答前消失了。',
+      dedupStillRunning: '分析仍在服务器上运行——稍后重新打开工作室查看结果。',
+      dedupJobNotVisible: '分析任务始终不可见——请重试。'
     },
     models: {
       title: '模型配置',

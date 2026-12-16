@@ -515,13 +515,13 @@ describe('okf store — editor actions (Story #978)', () => {
       expect(mockDedupPoll).toHaveBeenCalledTimes(2);
     });
 
-    it('keeps polling a job that never becomes visible until the loop times out', async () => {
+    it('words a job that never became visible as such, not as still running (#2786)', async () => {
       // The dedup job mirrors its document once at create and again only at
       // the terminal settle — there is no running-state mirror — so a job
       // whose document is not visible yet keeps being polled for the loop's
-      // whole budget (150 polls at the 400 ms cadence) and ends with the
-      // loop's own timeout; the terminal document is picked up as soon as
-      // the owner settles it.
+      // whole budget (150 polls at the 400 ms cadence). When NO poll ever saw
+      // the job, "the analysis is still running" is a guess the scan cannot
+      // support: it observed nothing running. The scan says so instead.
       jest.useFakeTimers();
       try {
         mockDedupAnalyze.mockResolvedValue({ job_id: 'dd5', status: 'running' });
@@ -534,7 +534,30 @@ describe('okf store — editor actions (Story #978)', () => {
         const pending = store.dispatch('okf/dedupAnalyze', { repoId: 'r-1' });
         await jest.advanceTimersByTimeAsync(400 * 155);
         const result = await pending;
-        expect(result).toMatchObject({ ok: false, code: 'DEDUP_TIMEOUT' });
+        expect(result).toMatchObject({
+          ok: false,
+          code: 'DEDUP_JOB_NOT_VISIBLE',
+          message: 'okf.labErrors.dedupJobNotVisible'
+        });
+        expect(mockDedupPoll).toHaveBeenCalledTimes(150);
+      } finally {
+        mockDedupPoll.mockReset();
+        jest.useRealTimers();
+      }
+    });
+
+    it('keeps the still-running wording when the job WAS visible but never finished (#2786)', async () => {
+      // The other budget-exhaustion path: the job answered every poll as
+      // running. Here "still running" is what the scan observed.
+      jest.useFakeTimers();
+      try {
+        mockDedupAnalyze.mockResolvedValue({ job_id: 'dd12', status: 'running' });
+        mockDedupPoll.mockResolvedValue({ job_id: 'dd12', status: 'running' });
+        const store = buildStore();
+        const pending = store.dispatch('okf/dedupAnalyze', { repoId: 'r-1' });
+        await jest.advanceTimersByTimeAsync(400 * 155);
+        const result = await pending;
+        expect(result).toMatchObject({ ok: false, code: 'DEDUP_TIMEOUT', message: 'okf.labErrors.dedupStillRunning' });
         expect(mockDedupPoll).toHaveBeenCalledTimes(150);
       } finally {
         mockDedupPoll.mockReset();
@@ -592,6 +615,23 @@ describe('okf store — editor actions (Story #978)', () => {
       expect(mockDedupPoll).toHaveBeenCalledTimes(1);
     });
 
+    it('a poll answering nothing ends the scan with the vanished wording (#2783)', async () => {
+      mockDedupAnalyze.mockResolvedValue({ job_id: 'dd13', status: 'running' });
+      mockDedupPoll.mockResolvedValueOnce(null);
+      const store = buildStore();
+      const result = await store.dispatch('okf/dedupAnalyze', { repoId: 'r-1' });
+      expect(result).toMatchObject({ ok: false, code: 'DEDUP_FAILED', message: 'okf.labErrors.dedupJobVanished' });
+      expect(mockDedupPoll).toHaveBeenCalledTimes(1);
+    });
+
+    it('a rejection with no message falls back to the registry key, never bare English (#2783)', async () => {
+      mockDedupAnalyze.mockResolvedValue({ job_id: 'dd14', status: 'running' });
+      mockDedupPoll.mockRejectedValueOnce({ status: 500 });
+      const store = buildStore();
+      const result = await store.dispatch('okf/dedupAnalyze', { repoId: 'r-1' });
+      expect(result).toMatchObject({ ok: false, code: 'DEDUP_FAILED', message: 'okf.labErrors.dedupFailed' });
+    });
+
     it('reads the axios-shaped 404 and its typed code as not ready', async () => {
       mockDedupAnalyze.mockResolvedValue({ job_id: 'dd10', status: 'running' });
       mockDedupPoll
@@ -611,7 +651,7 @@ describe('okf store — editor actions (Story #978)', () => {
       mockDedupPoll.mockResolvedValueOnce({ job_id: 'dd8', status: 'failed' });
       const store = buildStore();
       const result = await store.dispatch('okf/dedupAnalyze', { repoId: 'r-1' });
-      expect(result).toMatchObject({ ok: false, code: 'DEDUP_FAILED', message: 'dedup analysis failed' });
+      expect(result).toMatchObject({ ok: false, code: 'DEDUP_FAILED', message: 'okf.labErrors.dedupFailed' });
     });
 
     it('ends the scan on the registry failed status (owner replica gone)', async () => {
@@ -640,7 +680,7 @@ describe('okf store — editor actions (Story #978)', () => {
       mockDedupAnalyze.mockResolvedValue({ status: 'running' });
       const store = buildStore();
       const result = await store.dispatch('okf/dedupAnalyze', { repoId: 'r-1' });
-      expect(result).toMatchObject({ ok: false, code: 'DEDUP_FAILED', message: 'no job id' });
+      expect(result).toMatchObject({ ok: false, code: 'DEDUP_FAILED', message: 'okf.labErrors.dedupNoJobId' });
       const wait = require('@/services/operationWaitService').default;
       const active = wait.getSnapshot().operations.filter((o) => o.name === 'dedup-analyze' && o.state === 'active');
       expect(active).toHaveLength(0);

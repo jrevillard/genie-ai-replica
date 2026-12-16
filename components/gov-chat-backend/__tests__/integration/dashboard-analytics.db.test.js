@@ -130,8 +130,11 @@ describeWithDatabase('the dashboard aggregate (against a real ArangoDB)', () => 
     db = new Database(databaseConfig(TEST_URL, DB_NAME, TEST_USER, TEST_PASSWORD));
     await seed(db);
     // The service is a singleton whose init() would dial the configured
-    // ArangoDB; the test hands it THIS database instead.
+    // ArangoDB; the test hands it THIS database instead - and the store,
+    // which the hexagon takes by injection (its AQL reads the same db).
+    const { createAnalyticsStore } = require('../../src/adapters/arangodb/analytics-store');
     analyticsService.db = db;
+    analyticsService.setAnalyticsStore(createAnalyticsStore({ getDb: async () => db }));
     analyticsService.initialized = true;
     // ONE evaluation, three assertions: the aggregate reads a fixed
     // corpus, and each evaluation costs a probe query plus the

@@ -1829,7 +1829,12 @@ export default {
       runCancelled: 'Run cancelled by user',
       runStillExecuting: 'The run is still executing on the server.',
       generationStillServerSide: 'The generation is still running server-side.',
-      explainStillRunningShort: 'The explain is still running — reopen the Lab later; nothing was lost.'
+      explainStillRunningShort: 'The explain is still running — reopen the Lab later; nothing was lost.',
+      dedupNoJobId: 'The scan did not start — the server accepted the request but returned no job to track.',
+      dedupFailed: 'The de-duplication scan failed.',
+      dedupJobVanished: 'The de-duplication job disappeared before it answered.',
+      dedupStillRunning: 'The analysis is still running on the server — reopen the Studio later to see its result.',
+      dedupJobNotVisible: 'The analysis job never became visible — try again.'
     },
     models: {
       title: 'Model configurations',

@@ -517,3 +517,280 @@ def test_a_helper_defined_across_lines_is_not_a_call_site(tmp_path):
     )
     assert code == 0
     assert "admits the string half (1 knobs: 1 typed by the schema" in output
+
+
+# A library dependency renders INTO the parent's output, and Helm
+# compiles the parent and its local dependencies into ONE template
+# namespace — a helper the umbrella defines is callable from a
+# dependency's templates, and such a helper reads the PARENT's values,
+# the ones this gate's schema types. A call site on that side is as
+# much a served knob as one in the umbrella's own templates.
+
+COMMON_HELPER = """\
+{{- define "genieai-common.probe" -}}
+{{- $data := .Values.data | default dict -}}
+{{- $keycloak := $data.keycloak | default dict -}}
+env: {{ include "genieai-umbrella.boolEnvValue" (dict "value" $keycloak.verifyEmail "default" true) }}
+{{- end -}}
+"""
+
+UNREADABLE_HELPER = (
+    '{{- define "genieai-common.probe" -}}\n'
+    'env: {{ include "genieai-umbrella.boolEnvValue" $mystery }}\n'
+    "{{- end -}}\n"
+)
+
+DEPENDENCY_MANIFEST = (
+    "apiVersion: v2\n"
+    "name: umbrella\n"
+    "version: 0.0.0\n"
+    "dependencies:\n"
+    "  - name: genieai-common\n"
+    "    repository: file://../genieai-common\n"
+    "    version: 0.1.0\n"
+)
+
+
+def _chart_with_dependency(
+    tmp_path,
+    types,
+    common_helper=COMMON_HELPER,
+    manifest=DEPENDENCY_MANIFEST,
+    template=TEMPLATE,
+):
+    """A chart plus a `file://` library sibling whose helper serves one
+    of the same knobs. `common_helper=None` leaves the sibling without
+    templates (the cargo-chart shape); `template=""` empties the
+    umbrella's own templates so only the sibling serves a knob."""
+    chart = _chart(tmp_path, types, template)
+    (chart / "Chart.yaml").write_text(manifest, encoding="utf-8")
+    common = tmp_path / "genieai-common" / "templates"
+    common.mkdir(parents=True)
+    if common_helper is not None:
+        (common / "_helpers.tpl").write_text(common_helper, encoding="utf-8")
+    return chart
+
+
+def test_a_knob_served_from_a_local_dependency_is_checked(tmp_path):
+    """The library chart's templates render into the umbrella's output,
+    and a helper there reads the umbrella's values. A knob served from
+    that side must be checked against the umbrella's schema exactly as
+    if the umbrella's own templates served it — the class contract is
+    chart-wide, not half the tree."""
+    code, output = _run(
+        _chart_with_dependency(
+            tmp_path, ("boolean", ["boolean", "string"]), template=""
+        )
+    )
+    assert code == 1
+    assert "data.keycloak.verifyEmail" in output
+    assert "refuses the string half" in output
+
+
+def test_a_local_dependency_call_site_the_scan_cannot_read_fails_loudly(
+    tmp_path,
+):
+    """A call site the scan cannot read fails wherever it sits. The
+    message names the dependency's file, so the report points at the
+    right chart."""
+    code, output = _run(
+        _chart_with_dependency(
+            tmp_path, (["boolean", "string"], ["boolean", "string"]),
+            UNREADABLE_HELPER,
+        )
+    )
+    assert code == 1
+    assert "genieai-common/_helpers.tpl" in output
+    assert "cannot read" in output
+
+
+def test_a_registry_dependency_is_named_but_not_scanned(tmp_path):
+    """A registry dependency shares Helm's one template namespace and
+    could call the helper too, but its side is not this repository's to
+    scan. The bound is a printed fact: the gate is green over zero
+    served knobs AND names the dependency it did not check — a
+    coverage bound that disappears silently is a bound nobody knows
+    about."""
+    foreign_manifest = (
+        "apiVersion: v2\n"
+        "name: umbrella\n"
+        "version: 0.0.0\n"
+        "dependencies:\n"
+        "  - name: foreign\n"
+        "    repository: oci://registry.example/foreign\n"
+        "    version: 1.0.0\n"
+    )
+    chart = _chart_with_dependency(
+        tmp_path,
+        (["boolean", "string"], ["boolean", "string"]),
+        None,
+        foreign_manifest,
+        template="",
+    )
+    (tmp_path / "foreign" / "templates").mkdir(parents=True)
+    (tmp_path / "foreign" / "templates" / "foreign.yaml").write_text(
+        COMMON_HELPER, encoding="utf-8"
+    )
+    # The umbrella's own templates were emptied, so a scanned foreign
+    # template would report 1 knob and fail; not scanned, the gate is
+    # green over zero served knobs — and says the side went unscanned.
+    code, output = _run(chart)
+    assert code == 0
+    assert "admits the string half (0 knobs" in output
+    assert "not scanned (oci://registry.example/foreign): foreign" in output
+
+
+def test_a_missing_dependency_manifest_leaves_the_gate_standalone(tmp_path):
+    """No `Chart.yaml` — a bare values/schema pair the gate is pointed
+    at — means no dependencies are declared, so the umbrella's own
+    templates are the whole contract. A library sibling that happens to
+    sit next to the chart is not scanned, because nothing declares it."""
+    chart = _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]), "")
+    (tmp_path / "genieai-common" / "templates").mkdir(parents=True)
+    (tmp_path / "genieai-common" / "templates" / "_helpers.tpl").write_text(
+        COMMON_HELPER, encoding="utf-8"
+    )
+    code, output = _run(chart)
+    assert code == 0
+    assert "admits the string half (0 knobs" in output
+
+
+def test_a_dependency_without_a_templates_directory_is_skipped(tmp_path):
+    """A local dependency can be a cargo chart — it carries files the
+    umbrella renders, not templates of its own. No `templates/`
+    directory, no call sites, nothing to scan — and not a skipped side
+    either, so nothing is reported."""
+    cargo_manifest = (
+        "apiVersion: v2\n"
+        "name: umbrella\n"
+        "version: 0.0.0\n"
+        "dependencies:\n"
+        "  - name: genieai-assets\n"
+        "    repository: file://../genieai-assets\n"
+        "    version: 0.1.0\n"
+    )
+    chart = _chart_with_dependency(
+        tmp_path,
+        (["boolean", "string"], ["boolean", "string"]),
+        None,
+        cargo_manifest,
+        template="",
+    )
+    (tmp_path / "genieai-assets" / "files").mkdir(parents=True)
+    (tmp_path / "genieai-assets" / "files" / "placeholder.txt").write_text(
+        "cargo", encoding="utf-8"
+    )
+    code, output = _run(chart)
+    assert code == 0
+    assert "admits the string half (0 knobs" in output
+    assert "not scanned" not in output
+
+
+def test_a_declared_local_dependency_missing_from_disk_fails_loudly(tmp_path):
+    """A side the manifest names and the disk does not carry is a side
+    the gate would silently not check. The declared-but-missing sibling
+    fails the gate instead of shrinking it to the umbrella's half."""
+    chart = _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]), "")
+    (chart / "Chart.yaml").write_text(DEPENDENCY_MANIFEST, encoding="utf-8")
+    # No genieai-common sibling is created: the manifest names a side
+    # the checkout does not carry.
+    code, output = _run(chart)
+    assert code == 1
+    assert "genieai-common" in output
+    assert "missing" in output
+
+
+def test_a_malformed_dependency_entry_fails_loudly(tmp_path):
+    """A dependency entry that is not a mapping (`dependencies: [name]`,
+    a name-only shorthand) would crash the scan with a bare
+    AttributeError; the gate reports it in its own words instead."""
+    chart = _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]), "")
+    (chart / "Chart.yaml").write_text(
+        "apiVersion: v2\nname: umbrella\nversion: 0.0.0\ndependencies:\n  - genieai-common\n",
+        encoding="utf-8",
+    )
+    code, output = _run(chart)
+    assert code == 1
+    assert "malformed dependency entry" in output
+
+
+def test_an_unreadable_dependency_manifest_fails_loudly(tmp_path):
+    """A `Chart.yaml` the gate cannot parse leaves the dependency list
+    unknown — a dependency the gate cannot see is a side it does not
+    check, so the gate says so instead of passing over it."""
+    chart = _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]), "")
+    (chart / "Chart.yaml").write_text("dependencies: [oops\n", encoding="utf-8")
+    code, output = _run(chart)
+    assert code == 1
+    assert "cannot read" in output
+    assert "Chart.yaml" in output
+
+
+def test_a_backtick_spelled_binding_fails_loudly(tmp_path):
+    """A Go raw string is a legal spelling of the helper's name, and it
+    carries no quote for the mention to anchor on. The widened mention
+    reads the backtick too, so the variable-named call the scan cannot
+    follow still fails loudly instead of passing over the knob."""
+    template = (
+        "{{- $h := `genieai-umbrella.boolEnvValue` -}}\n"
+        "{{- $data := .Values.data | default dict -}}\n"
+        "{{- $keycloak := $data.keycloak | default dict -}}\n"
+        'env: {{ include $h (dict "value" $keycloak.verifyEmail "default" true) | quote }}\n'
+    )
+    code, output = _run(
+        _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]), template)
+    )
+    assert code == 1
+    assert "cannot read" in output
+
+
+def test_a_backtick_spelled_include_name_is_served(tmp_path):
+    """An `include` whose name is a raw string names the helper as
+    directly as a quoted one does. The gate reads the call site and
+    checks the knob it serves — typed wide, the chart is green with the
+    knob counted."""
+    template = (
+        "{{- $data := .Values.data | default dict -}}\n"
+        "{{- $keycloak := $data.keycloak | default dict -}}\n"
+        "env: {{ include `genieai-umbrella.boolEnvValue` "
+        '(dict "value" $keycloak.verifyEmail "default" true) | quote }}\n'
+    )
+    code, output = _run(
+        _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]), template)
+    )
+    assert code == 0
+    assert "admits the string half (1 knobs: 1 typed by the schema" in output
+
+
+def test_a_manifest_that_is_not_a_mapping_fails_loudly(tmp_path):
+    """A `Chart.yaml` whose document is a YAML list (or scalar) parses
+    fine and then has no `dependencies` to read — the gate reports it
+    in its own words instead of crashing with a bare AttributeError."""
+    chart = _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]), "")
+    (chart / "Chart.yaml").write_text("- just\n- a\n- list\n", encoding="utf-8")
+    code, output = _run(chart)
+    assert code == 1
+    assert "not a mapping" in output
+
+
+def test_a_nameless_local_dependency_is_labelled_by_its_directory(tmp_path):
+    """A `file://` dependency without a `name` is labelled by its
+    directory, so a message about its call sites points at a file a
+    human can find."""
+    nameless_manifest = (
+        "apiVersion: v2\n"
+        "name: umbrella\n"
+        "version: 0.0.0\n"
+        "dependencies:\n"
+        "  - repository: file://../genieai-common\n"
+        "    version: 0.1.0\n"
+    )
+    unreadable = UNREADABLE_HELPER
+    code, output = _run(
+        _chart_with_dependency(
+            tmp_path, (["boolean", "string"], ["boolean", "string"]), unreadable,
+            nameless_manifest,
+        )
+    )
+    assert code == 1
+    assert "genieai-common/_helpers.tpl" in output

@@ -1849,7 +1849,14 @@ export default {
       runCancelled: 'Ausführung vom Benutzer abgebrochen',
       runStillExecuting: 'Die Ausführung läuft auf dem Server noch.',
       generationStillServerSide: 'Die Generierung läuft serverseitig noch.',
-      explainStillRunningShort: 'Die Erklärung läuft noch — öffnen Sie das Lab später wieder; nichts geht verloren.'
+      explainStillRunningShort: 'Die Erklärung läuft noch — öffnen Sie das Lab später wieder; nichts geht verloren.',
+      dedupNoJobId:
+        'Der Scan wurde nicht gestartet — der Server nahm die Anfrage an, lieferte aber keinen verfolgbaren Auftrag.',
+      dedupFailed: 'Der Duplikat-Scan ist fehlgeschlagen.',
+      dedupJobVanished: 'Der Deduplizierungs-Auftrag verschwand, bevor er geantwortet hat.',
+      dedupStillRunning:
+        'Die Analyse läuft noch auf dem Server — öffnen Sie das Studio später wieder, um ihr Ergebnis zu sehen.',
+      dedupJobNotVisible: 'Der Analyse-Auftrag wurde nie sichtbar — versuchen Sie es erneut.'
     },
     models: {
       title: 'Modellkonfigurationen',

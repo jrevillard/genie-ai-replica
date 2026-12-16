@@ -359,7 +359,10 @@ class AqlToSqlTranslator {
     const COMPARISON = /(?:==|!=|<=|>=|<>|=~|=|<|>|\bNOT\s+(?:IN|LIKE)\b|\b(?:IN|LIKE)\b)/iy;
     let spanIndex = 0;
     let expectOperand = true;
-    let pendingTernary = 0;
+    // The bracket depth of each unresolved `?`: its `:` only resolves at
+    // the depth the `?` was seen at.
+    const ternaryDepths = [];
+    let bracketDepth = 0;
     let i = 0;
     while (i < limit) {
       while (spanIndex < spans.length && spans[spanIndex][1] <= i) spanIndex++;
@@ -392,6 +395,7 @@ class AqlToSqlTranslator {
           i = j + 1;
           continue;
         }
+        bracketDepth++;
         expectOperand = true;
         i++;
         continue;
@@ -424,28 +428,36 @@ class AqlToSqlTranslator {
         i += conjunction[0].length;
         continue;
       }
-      // A `?` opens a ternary branch, and only a `:` that resolves it closes
-      // one: a join stripped out of a branch leaves it bare (`? d.y :` /
-      // `?  : d.y`), which is not a complete expression. A `:` with no open
-      // ternary is not a separator - a bind-variable `:` (`:and`), an array
-      // slice bound (`a[1:]`, `a[:2]`) and an object key (`{ a: 1 }`) all
-      // carry one, and a bind variable never is a separator.
+      // A `?` opens a ternary branch, and only a `:` at the SAME bracket
+      // depth resolves it: a join stripped out of a branch leaves it bare
+      // (`? d.y :` / `?  : d.y`), which is not a complete expression. A `:`
+      // with no open ternary is not a separator - a bind-variable `:`
+      // (`:and`), an array slice bound (`a[1:]`, `a[:2]`) and an object key
+      // (`{ a: 1 }`) all carry one, and a bind variable never is a
+      // separator. Depth matters: the `:` of `[1:]` or `{ k: 1 }` inside a
+      // branch closes nothing.
       if (char === '?') {
         if (expectOperand) refused();
-        pendingTernary++;
+        ternaryDepths.push(bracketDepth);
         expectOperand = true;
         i++;
         continue;
       }
-      if (char === ':' && pendingTernary > 0 && !/\w/.test(text[i + 1] || ' ')) {
+      if (
+        char === ':' &&
+        ternaryDepths.length > 0 &&
+        ternaryDepths[ternaryDepths.length - 1] === bracketDepth &&
+        !/\w/.test(text[i + 1] || ' ')
+      ) {
         if (expectOperand) refused();
-        pendingTernary--;
+        ternaryDepths.pop();
         expectOperand = true;
         i++;
         continue;
       }
       if (char === ')' || char === ']' || char === '}' || char === ',') {
         if (expectOperand) refused();
+        if (char !== ',' && bracketDepth > 0) bracketDepth--;
         // A comma opens the next argument or element, an operand of its own.
         expectOperand = char === ',';
         i++;
@@ -454,7 +466,7 @@ class AqlToSqlTranslator {
       expectOperand = false;
       i++;
     }
-    if (tailQuote === -1 && (expectOperand || pendingTernary > 0)) refused();
+    if (tailQuote === -1 && (expectOperand || ternaryDepths.length > 0)) refused();
   }
 
   /**

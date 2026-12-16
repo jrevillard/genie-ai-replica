@@ -288,7 +288,10 @@ class AqlToSqlTranslator {
             filterParts.push(segment.content);
           }
         }
-        const extraFilters = filterParts.map((f) => this._translateExpression(f));
+        const extraFilters = filterParts.map((f) => {
+          this._requireReadableFilter(f);
+          return this._translateExpression(f);
+        });
         // Every filter the traversal ANDs - the outer FILTER first - is
         // joined parenthesized: a bare join would let an OR inside one
         // filter leak into the next (AND binds tighter) and select
@@ -303,6 +306,83 @@ class AqlToSqlTranslator {
     }
     logger.warn(`[AQL_TRANSLATE_NESTED_FOR] No matching pattern for: ${sql}`);
     return this._translateCoreForLoop(sql, params);
+  }
+
+  /**
+   * Refuse a filter text that is no longer a readable expression. The
+   * join strip removes the join text from the inner FILTER wherever it
+   * sits: as ONE OPERAND of a conjunction it leaves the conjunction
+   * behind (`a == 1 OR`, `OR a == 1`, `a == 1 OR OR b == 2`, `()`), and
+   * that remainder flowed verbatim into the WHERE - invalid SQL the
+   * database refuses at query time (#2757). Re-deriving the expression
+   * would be a rewrite; refusing is the honest, smallest change.
+   *
+   * The scan skips string literals like the rest of the file: a
+   * conjunction inside a literal is content, and a conjunction glued to
+   * surrounding text (`q.and` an attribute, `@and` a bind variable) is
+   * not one.
+   *
+   * @param {string} text - the filter remainder after the join strip
+   */
+  _requireReadableFilter(text) {
+    const refused = () => {
+      throw new AqlUnsupportedShapeError(
+        `A nested-FOR join condition leaves an unreadable filter ('${text.trim()}'): ` +
+          'the join is one operand of a conjunction in the inner FILTER.'
+      );
+    };
+    let quote = null;
+    let expectOperand = true;
+    let i = 0;
+    while (i < text.length) {
+      const char = text[i];
+      if (quote) {
+        if (char === '\\' && i + 1 < text.length) {
+          i += 2;
+          continue;
+        }
+        if (char === quote) quote = null;
+        i++;
+        continue;
+      }
+      if (char === "'" || char === '"') {
+        quote = char;
+        expectOperand = false;
+        i++;
+        continue;
+      }
+      if (/\s/.test(char)) {
+        i++;
+        continue;
+      }
+      if (char === '(') {
+        // An empty GROUP in operand position is an empty operand
+        // (`() AND x`); `COUNT()` is an empty argument list instead -
+        // its open parenthesis follows an operand.
+        let j = i + 1;
+        while (j < text.length && /\s/.test(text[j])) j++;
+        if (expectOperand && text[j] === ')') refused();
+        i++;
+        continue;
+      }
+      const operator = text.slice(i).match(/^(&&|\|\||!|\b(AND|OR|NOT|XOR)\b)/i);
+      if (operator && !(i > 0 && /[\w.@]/.test(text[i - 1]))) {
+        // NOT and ! are prefix operators: they may open an operand.
+        const isPrefix = /^(NOT|!)$/i.test(operator[0]);
+        if (expectOperand && !isPrefix) refused();
+        expectOperand = true;
+        i += operator[0].length;
+        continue;
+      }
+      if (char === ')' || char === ',') {
+        if (expectOperand) refused();
+        i++;
+        continue;
+      }
+      expectOperand = false;
+      i++;
+    }
+    if (expectOperand) refused();
   }
 
   /**
@@ -782,9 +862,11 @@ class AqlToSqlTranslator {
       const coll = match[2];
       // The loop variable's prefix is stripped from the filter; the
       // strip's rules (a literal keeps what it holds, the strip is
-      // word-bounded) live on the helper. The case-insensitive flag
-      // predates the helper (#2756 owns unifying the case axis).
-      const filters = this._stripVarPrefix(this._translateExpression(match[3]), varName, 'gi');
+      // word-bounded) live on the helper. AQL identifiers are
+      // case-sensitive, so the strip is too (#2756): `U.` is not the
+      // loop variable `u.`, and stripping it drops a prefix the AQL
+      // never meant as the loop variable.
+      const filters = this._stripVarPrefix(this._translateExpression(match[3]), varName);
       let finalSql = `DELETE FROM ${coll} WHERE ${filters}`;
       if (match[4] === 'OLD') {
         finalSql += ' RETURN BEFORE';
@@ -1095,7 +1177,7 @@ class AqlToSqlTranslator {
           const removeColl = match[2];
           finalSql = `DELETE FROM ${removeColl}` + finalSql.replace(` FROM ${coll} LET ${varName} = @this`, '');
           // The same prefix strip as the UPDATE branch (#2668).
-          finalSql = this._stripVarPrefix(finalSql, varName, 'g');
+          finalSql = this._stripVarPrefix(finalSql, varName);
           type = 'delete';
         }
       }
@@ -1115,8 +1197,7 @@ class AqlToSqlTranslator {
       const allFilters = updateParts.filters.concat(updateReturnPlan.extraFilters);
       finalSql = this._stripVarPrefix(
         `UPDATE ${updateParts.collection} SET ${updateParts.setSql}${this._whereSql(allFilters)}${updateParts.tail}${updateReturnPlan.returnSql}`,
-        varName,
-        'g'
+        varName
       );
       logger.debug(`[AQL_TRANSLATE_CORE_FOR_LOOP] Translated to: ${finalSql}`);
       return { sql: finalSql, params, type };
@@ -1432,18 +1513,17 @@ class AqlToSqlTranslator {
    * prefix inside a literal is a VALUE, and rewriting it would make the
    * statement match the wrong rows.
    *
+   * The match is case-SENSITIVE, like AQL identifiers: `U.` is not the
+   * loop variable `u.` (#2756).
+   *
    * @param {string} text - the statement or filter to rewrite
    * @param {string} varName - the loop variable's name
-   * @param {string} flags - the regex flags; one site strips
-   *   case-insensitively ('gi') where the flag predates this helper
-   *   (#2756 owns unifying the case axis), the write paths strip
-   *   case-sensitively ('g')
    * @returns {string} the rewritten text
    */
-  _stripVarPrefix(text, varName, flags) {
+  _stripVarPrefix(text, varName) {
     return this._replaceOutsideLiterals(
       text,
-      new RegExp(`(?<![\\w.])${escapeRegExp(varName)}\\.`, flags), // nosemgrep: eslint.detect-non-literal-regexp
+      new RegExp(`(?<![\\w.])${escapeRegExp(varName)}\\.`, 'g'), // nosemgrep: eslint.detect-non-literal-regexp
       () => ''
     );
   }

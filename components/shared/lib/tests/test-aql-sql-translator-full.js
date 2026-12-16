@@ -1312,6 +1312,14 @@ const testSuite = [
     expectedSql: `DELETE FROM users WHERE a == 'u.x'`
   },
   {
+    description: '[#2756] the REMOVE prefix strip is case-sensitive, like the UPDATE one (#2756)',
+    // AQL identifiers are case-sensitive: `U.` is not the loop variable
+    // `u.`. The `gi` flag stripped it anyway, so the DELETE dropped a
+    // prefix the AQL never meant as the loop variable.
+    aql: `FOR u IN users FILTER U.name == 1 REMOVE u IN users`,
+    expectedSql: `DELETE FROM users WHERE U.name == 1`
+  },
+  {
     description: '[#2671] an OPTIONS before a trailing WHERE is refused, and the WHERE is never silently lost (#2671)',
     // The WHERE is gathered today, but the OPTIONS between the target
     // collection and the WHERE was dropped without a word - it changes
@@ -1361,6 +1369,68 @@ const testSuite = [
     description: '[#2672] a nested FOR with no extra filter keeps the outer filter unparenthesized (#2672)',
     aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d._id == q._to RETURN d._id`,
     expectedSql: `SELECT d._id FROM queries AS q JOIN documents AS d ON d._id = q._to WHERE q.x == 1`
+  },
+  {
+    description: '[#2757] a join as one OR operand leaves a dangling OR: refused, not emitted (#2757)',
+    // The join strip leaves `d.a == 1 OR` behind, which flowed verbatim
+    // into the WHERE: invalid SQL the database refuses at query time.
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d.a == 1 OR d._id == q._to RETURN d._id`,
+    expectedError: 'join condition leaves an unreadable filter',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2757] a join leading an OR operand leaves a leading OR: refused too (#2757)',
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d._id == q._to OR d.a == 1 RETURN d._id`,
+    expectedError: 'join condition leaves an unreadable filter',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2757] the join between two operands leaves a doubled OR: refused (#2757)',
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d.a == 1 OR d._id == q._to OR d.b == 2 RETURN d._id`,
+    expectedError: 'join condition leaves an unreadable filter',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2757] a join inside parentheses leaves an empty group: refused (#2757)',
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER (d._id == q._to) AND d.a == 1 RETURN d._id`,
+    expectedError: 'join condition leaves an unreadable filter',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2757] the join strip never refuses a readable remainder (#2757)',
+    // The guard is about the SEAM: a join followed by AND and a join
+    // followed by a parenthesized group both read fine after the strip.
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d._id == q._to AND d.a == 1 RETURN d._id`,
+    expectedSql: `SELECT d._id FROM queries AS q JOIN documents AS d ON d._id = q._to WHERE (q.x == 1) AND (d.a == 1)`
+  },
+  {
+    description: '[#2757] a join left operand of && is refused too (#2757)',
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d._id == q._to && d.a == 1 RETURN d._id`,
+    expectedError: 'join condition leaves an unreadable filter',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2757] a prefix NOT operand is readable, not a dangling operator (#2757)',
+    // NOT (and its ! spelling) opens an operand: the strip leaves
+    // `AND !d.a`, which is a complete expression.
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d._id == q._to AND !d.a RETURN d._id`,
+    expectedSql: `SELECT d._id FROM queries AS q JOIN documents AS d ON d._id = q._to WHERE (q.x == 1) AND (!d.a)`
+  },
+  {
+    description: '[#2757] a bind variable named and is not a conjunction (#2757)',
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d._id == q._to AND @and == 1 RETURN d._id`,
+    expectedSql: `SELECT d._id FROM queries AS q JOIN documents AS d ON d._id = q._to WHERE (q.x == 1) AND (:and == 1)`
+  },
+  {
+    description: '[#2757] an empty call argument list is not an empty operand (#2757)',
+    // COUNT() is a complete operand; `() AND x` is refused (above).
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d._id == q._to AND COUNT() > 0 RETURN d._id`,
+    expectedSql: `SELECT d._id FROM queries AS q JOIN documents AS d ON d._id = q._to WHERE (q.x == 1) AND (COUNT(*) > 0)`
   },
   {
     description: '[#2581-10] a LET after a LIMIT is hoisted, not refused (#2581)',

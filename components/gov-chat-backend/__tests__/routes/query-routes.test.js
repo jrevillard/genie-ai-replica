@@ -3334,11 +3334,12 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
     expect(runBody.question).toBe('Book me a slot Tuesday');
   });
 
-  // ── the start failures: NOTHING is consumed before the run starts
-  // (ADR-017 D3 — the gate consumes atomically at the resume), so there is
-  // no revert machinery: a start failure that never opened the SSE stream
-  // consumed nothing, and the pause is decidable by construction. The
-  // refusals relay verbatim.
+  // ── the start failures: the refusals relay verbatim, and a start
+  // failure THAT NEVER REACHED THE GATE (ECONNREFUSED — the request died
+  // on the wire) consumed nothing. A failure that died MID-GATE is the
+  // documented residual window instead: consumed with no run, bounded by
+  // the TTL erasure (the wire contract's residual-window note) — the
+  // honest boundary is stated, not feigned.
   it('a 502 from the proxy start consumes nothing — the pause stays decidable', async () => {
     setupPauseResolution();
     queryService.initStreamQuery.mockResolvedValue({
@@ -3354,10 +3355,10 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
 
     expect(response.status).toBe(502);
     expect(response.body.error).toBe('AGENT_SERVICE_UNAVAILABLE');
-    // A retry after the service recovers is possible again BY
-    // CONSTRUCTION: the failed start consumed nothing in the agent's
-    // store — there is no revert machinery left to run.
-    expect(axios.post.mock.calls.length).toBe(1); // the run was attempted — the consumption is the gate's own
+    // A retry after the service recovers is possible again: the connection
+    // never reached the gate, so the consume never committed (the
+    // mid-gate death is the documented residual window, not this case).
+    expect(axios.post.mock.calls.length).toBe(1); // the run was attempted
   });
 
   it('a start failure that throws before headers answers the honest 500, consuming nothing', async () => {

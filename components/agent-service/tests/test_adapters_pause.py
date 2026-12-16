@@ -266,6 +266,10 @@ def test_load_of_a_corrupt_envelope_is_corrupt_never_a_crash():
     with pytest.raises(PauseCorrupt):
         asyncio.run(_store(db).load(PAUSE_ID))
     db.docs[PAUSE_ID]["nonce"] = NONCE
+    db.docs[PAUSE_ID]["blob"] = 12345
+    with pytest.raises(PauseCorrupt):
+        asyncio.run(_store(db).load(PAUSE_ID))
+    db.docs[PAUSE_ID]["blob"] = _fernet().encrypt(BLOB.encode()).decode()
     db.docs[PAUSE_ID]["consumed_at"] = "not-a-number"
     with pytest.raises(PauseCorrupt):
         asyncio.run(_store(db).load(PAUSE_ID))

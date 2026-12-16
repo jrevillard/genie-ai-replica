@@ -920,35 +920,40 @@ module.exports = (queryService) => {
         // for one answer. Server-derived (the path's queryId), never the body.
         { skipFanoutCarrier: true, resumedFrom: queryId }
       );
-      await proxyAgentRun({
-        res,
-        queryService,
-        queryId: resumedQueryId,
-        queryData: resumeQueryData,
-        authHeaders,
-        targetLanguage: '',
-        translator: null,
-        streamStartTime,
-        handleStreamDone,
-        // ADR-017 D3: the resume names the pause_id — the agent loads the
-        // record from its own store, validates against it and consumes it
-        // atomically BEFORE its stream opens. A refusal (404/409/410/422)
-        // is the relayed JSON answer; a store outage (503) means the
-        // consume never committed — both leave the pause decidable.
-        resume: { pause_id: pauseId, decisions: [decision] }
-      });
-      // A pre-stream refusal (any non-200 JSON answer before the SSE
-      // opened) leaves the JUST-CREATED resumed doc as a phantom
-      // unanswered turn — a double-click or a retry on a decided pause
-      // would accumulate one per attempt. Delete the doc THIS request
-      // created (a racing winner created and keeps a different key); the
-      // relay's headers going out with a non-200 status is exactly the
-      // "no stream ran" fact.
-      if (res.headersSent && res.statusCode && res.statusCode !== 200) {
-        try {
-          await queryService.deleteQuery(resumedQueryId);
-        } catch (cleanupError) {
-          logger.warn(`could not delete the refused resumed doc ${resumedQueryId}: ${cleanupError.message}`);
+      try {
+        await proxyAgentRun({
+          res,
+          queryService,
+          queryId: resumedQueryId,
+          queryData: resumeQueryData,
+          authHeaders,
+          targetLanguage: '',
+          translator: null,
+          streamStartTime,
+          handleStreamDone,
+          // ADR-017 D3: the resume names the pause_id — the agent loads the
+          // record from its own store, validates against it and consumes it
+          // atomically BEFORE its stream opens. A refusal (404/409/410/422)
+          // is the relayed JSON answer; a store outage (503) means the
+          // consume never committed — both leave the pause decidable.
+          resume: { pause_id: pauseId, decisions: [decision] }
+        });
+      } finally {
+        // Any outcome where the SSE never opened leaves the JUST-CREATED
+        // resumed doc as a phantom unanswered turn — a double-click or a
+        // retry on a decided pause would accumulate one per attempt: a
+        // pre-stream JSON refusal (non-200), a client that vanished before
+        // the relay wrote anything, or a throw before any header. Delete
+        // the doc THIS request created (a racing winner created and keeps
+        // a different key; a retry recreates a fresh doc, so deletion can
+        // never strand a retry behind a stale one).
+        const unstreamed = !res.headersSent || (res.statusCode && res.statusCode !== 200);
+        if (unstreamed) {
+          try {
+            await queryService.deleteQuery(resumedQueryId);
+          } catch (cleanupError) {
+            logger.warn(`could not delete the refused resumed doc ${resumedQueryId}: ${cleanupError.message}`);
+          }
         }
       }
     } catch (error) {

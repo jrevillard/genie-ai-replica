@@ -81,10 +81,11 @@
             )
           }}
         </p>
-        <p v-if="!dedupGroups.length" class="okf-step-validate__dedup-empty">
+        <DedupLoadNotice :load-complete="dedupLoadComplete" />
+        <p v-if="!dedupGroups.length && dedupLoadComplete && !dedupError" class="okf-step-validate__dedup-empty">
           {{ translate('okf.editor.dedup.empty', 'No duplicate groups found.') }}
         </p>
-        <template v-else>
+        <template v-else-if="dedupGroups.length">
           <div v-for="g in exactGroups" :key="g.keeper" class="okf-step-validate__dedup-exact">
             <DsStatusTag variant="danger" small>
               {{ translate('okf.editor.dedup.exact', 'Exact duplicate') }}
@@ -521,6 +522,7 @@ import OkfPiiOccurrences from '../editor/PiiOccurrences.vue';
 // control (editor/PiiRepoRescan.vue) — one constant, one 15-minute answer.
 import { PII_RESCAN_MAX_MS } from '../piiReview';
 import translateMixin from '../../../mixins/translateMixin';
+import DedupLoadNotice from '../DedupLoadNotice.vue';
 
 // #1039 near-duplicate preview: how much of each member's body to render.
 const PREVIEW_CHARS = 1500;
@@ -547,7 +549,16 @@ const TYPE_TIPS = {
 
 export default {
   name: 'OkfStepValidate',
-  components: { DsHealthRing, DsInfoTip, DsButton, DsStatusTag, DsSpinner, DsProgress, OkfPiiOccurrences },
+  components: {
+    DsHealthRing,
+    DsInfoTip,
+    DsButton,
+    DsStatusTag,
+    DsSpinner,
+    DsProgress,
+    OkfPiiOccurrences,
+    DedupLoadNotice
+  },
   mixins: [translateMixin],
   props: { draft: { type: Object, default: null }, expert: { type: Boolean, default: false } },
   emits: ['gate'],
@@ -627,6 +638,10 @@ export default {
       dedupPruning: false,
       dedupArmed: false,
       dedupComplete: true,
+      // #2694 — the scan says whether it covered the WHOLE repository. A
+      // partial load is a partial LIST: the rows the walk never read can
+      // hold a duplicate the card claims does not exist.
+      dedupLoadComplete: true,
       dedupGroups: [],
       dedupError: '',
       dedupNote: ''
@@ -1044,6 +1059,7 @@ export default {
       this.dedupPruning = false;
       this.dedupArmed = false;
       this.dedupComplete = true;
+      this.dedupLoadComplete = true;
       this.dedupGroups = [];
       this.dedupError = '';
       this.dedupNote = '';
@@ -1205,6 +1221,11 @@ export default {
       this.dedupScanned = true;
       this.dedupError = '';
       this.dedupArmed = false;
+      // The flags describe the scan about to run, never the previous one:
+      // a failed re-scan must not keep a stale notice (or a stale "complete")
+      // beside the new error.
+      this.dedupComplete = true;
+      this.dedupLoadComplete = true;
       const res = await this.$store.dispatch('okf/dedupAnalyze', { repoId: this.repoId });
       this.dedupScanning = false;
       if (repoGeneration !== this.repoEpoch) return;
@@ -1216,6 +1237,7 @@ export default {
       }
       this.dedupGroups = res.groups || [];
       this.dedupComplete = res.near_dup_complete !== false;
+      this.dedupLoadComplete = res.load_complete !== false;
     },
     // TWO-STEP CONFIRM (#2258): first click arms, the second runs. One
     // dispatch per exact group; the keeper is the server's suggestion (most

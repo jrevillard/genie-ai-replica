@@ -29,6 +29,8 @@
 
 const dbService = require('../shared-lib/db-connection-service');
 const { logger } = require('../shared-lib/logger');
+const { loadConceptMeta } = require('../lib/concept-meta-loader');
+const { ELIGIBLE_ROW } = require('./concept-meta-service');
 const modelCache = require('./vllm-model-cache');
 const { withSpan } = require('../shared-lib/tracing');
 // #914 (b): the bounded sanitizer — prompt slices are sanitized, never the
@@ -332,7 +334,7 @@ function hasLabels(meta) {
  * once per pass, at the terminal write: the mid-pass numbers are seeded and
  * incremented from ground truth already in hand, so no tick needs a re-scan. */
 const LABELLED_COUNT_AQL =
-  'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" ' +
+  `FOR m IN okf_concepts_meta FILTER ${ELIGIBLE_ROW} ` +
   'FILTER !m.is_index && IS_ARRAY(m.labels) && LENGTH(m.labels) > 0 ' +
   'COLLECT WITH COUNT INTO labelled RETURN labelled';
 
@@ -356,12 +358,19 @@ async function curateRepoConcepts(repo, { classification, lanes, onProgress } = 
     injection_flagged: 0
   };
   const db = await dbService.getConnection('default');
-  const rows = await (
-    await db.query(
-      'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" SORT m.concept_id RETURN m',
-      { r: repo.repo_id }
-    )
-  ).all();
+  // Through the shared pager (#2695): the whole eligible corpus in bounded
+  // passes. The columns are what this pass reads: the prompt (title, body),
+  // the keyword labeler (summary, body) and the row's own identity and state
+  // (type, is_index, labels, _key for the write).
+  const rows = await loadConceptMeta(repo.repo_id, {
+    _key: 'm._key',
+    title: 'm.title',
+    type: 'm.type',
+    is_index: 'm.is_index',
+    labels: 'm.labels',
+    summary: 'm.summary',
+    body: 'm.body'
+  });
   // Denominator = the curatable population (the index root is excluded — see
   // the counter contract above). Numerator = seeded from ground truth, so the
   // FIRST tick already answers "how many of my concepts are labelled?" instead

@@ -413,6 +413,18 @@ describe('OkfDedupPanel (#2232 — detect, preview, prune before publish)', () =
     expect(banner.exists()).toBe(true);
   });
 
+  it('#2694 a partial load says so — the rows the walk never read are admitted', async () => {
+    const store = panelStore({
+      'okf/dedupAnalyze': { ...RESULT, load_complete: false, load_partial_reason: 'rows_missing' }
+    });
+    const wrapper = mountWith(OkfDedupPanel, store, { visible: true, repoId: 'r-1' }, { teleport: true });
+    await new Promise((r) => setTimeout(r, 0));
+    await wrapper.vm.$nextTick();
+    expect(wrapper.vm.loadComplete).toBe(false);
+    const banner = wrapper.find('[data-test-id="okf-dedup-load-partial"]');
+    expect(banner.exists()).toBe(true);
+  });
+
   it('an empty repo renders the honest empty line', async () => {
     const store = panelStore({ 'okf/dedupAnalyze': { ...RESULT, groups: [] } });
     const wrapper = mountWith(OkfDedupPanel, store, { visible: true, repoId: 'r-1' }, { teleport: true });

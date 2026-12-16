@@ -2144,6 +2144,8 @@ export default {
         scanning: 'E batla ditshebedi tša mabapi…',
         empty: 'Ga ho honoa dihlopha tša mabapi.',
         partial: 'Sekolo sa ho fana ka mabapi se fihlile moeling wa ho bapisa — dihlopha tše di ka ba tša karolo.',
+        loadPartial:
+          'Tlhatlhobo ya dikhopi ha ya koa go akaretsa mela yohle ya polokelo — mela e nngwe ha ya ka ya hlahlobwa.',
         exact: 'E tšoanang ka ho tlala',
         near: 'E tšoanang ka ho bona',
         keeper: 'E bolokileng',

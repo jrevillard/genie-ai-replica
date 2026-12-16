@@ -2153,6 +2153,7 @@ export default {
         empty: 'Keine Dublettengruppen gefunden.',
         partial:
           'Der Ähnlichkeitsvergleich hat das Vergleichslimit erreicht — diese Gruppen können unvollständig sein.',
+        loadPartial: 'Der Scan hat nicht jede Zeile des Repositories abgedeckt — einige Zeilen wurden nie geprüft.',
         exact: 'Exakte Dublette',
         near: 'Nahe Dublette',
         keeper: 'Behalten',

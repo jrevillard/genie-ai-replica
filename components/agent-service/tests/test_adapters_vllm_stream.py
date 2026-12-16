@@ -1093,3 +1093,30 @@ def test_a_close_time_failure_never_replaces_the_sink_abort():
     with pytest.raises(_Abort):
         asyncio.run(_collect(transport, on_delta))
     assert transport.closed
+
+
+def test_a_close_time_failure_under_an_abort_is_logged(caplog):
+    """The warning is the ONLY observable trace of a teardown failure that
+    must not be raised over an in-flight exception: a refactor that drops it
+    would leave a real connection-teardown defect with no signal anywhere
+    (#2751)."""
+
+    class _Abort(Exception):
+        pass
+
+    transport = _FailingCloseTransport(
+        _sse([_content_chunk("first"), _content_chunk("second", finish_reason="stop")]),
+        httpx.ReadError("connection reset while closing"),
+    )
+
+    def on_delta(text):
+        if text == "first":
+            raise _Abort()
+
+    with caplog.at_level(logging.WARNING, logger=_VLLM_LOGGER), pytest.raises(_Abort):
+        asyncio.run(_collect(transport, on_delta))
+
+    warnings = [r for r in caplog.records if "close failed under an in-flight" in r.getMessage()]
+    assert len(warnings) == 1
+    assert "_Abort" in warnings[0].getMessage()
+    assert "connection reset while closing" in warnings[0].getMessage()

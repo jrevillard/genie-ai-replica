@@ -208,8 +208,9 @@ So the procedure is: read the ingestion log, fix what it names, then re-kick.
 
 1. Open the document's ingestion log and read the `ERROR` line — it names the
    cause and, for the phase-budget failure, the knob to raise.
-2. Apply the fix (raise `DATAPREP_LLM_PHASE_TIMEOUT_SECONDS`, fix the
-   endpoint, change the model).
+2. Apply the fix (raise the phase's budget — `DATAPREP_LLM_PHASE_TIMEOUT_SECONDS`
+   for labelling and context, `DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS` for graph —
+   fix the endpoint, or change the model).
 3. Re-kick the document: tick its row in the **Documents** table of the admin
    dashboard and use the batch **Ingest** action, or call
    `POST /api/files/{fileId}/ingest`.

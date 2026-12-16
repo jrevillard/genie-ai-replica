@@ -288,15 +288,16 @@ class AqlToSqlTranslator {
             filterParts.push(segment.content);
           }
         }
-        const extraFilters = filterParts.flatMap((f) => {
-          // A filter that is only parentheses and whitespace is what a
-          // parenthesized join leaves behind (however deeply nested): it
-          // carries no predicate, exactly like the unparenthesized join,
-          // which leaves nothing at all.
-          if (/^[\s()]*$/.test(f)) return [];
-          this._requireReadableFilter(f);
-          return [this._translateExpression(f)];
-        });
+        // A filter that is only parentheses and whitespace is what a
+        // parenthesized join leaves behind (however deeply nested): it
+        // carries no predicate, exactly like the unparenthesized join,
+        // which leaves nothing at all.
+        const extraFilters = filterParts
+          .filter((f) => !/^[\s()]*$/.test(f))
+          .map((f) => {
+            this._requireReadableFilter(f);
+            return this._translateExpression(f);
+          });
         // Every filter the traversal ANDs - the outer FILTER first - is
         // joined parenthesized: a bare join would let an OR inside one
         // filter leak into the next (AND binds tighter) and select
@@ -341,26 +342,29 @@ class AqlToSqlTranslator {
           'the remainder is not a complete expression.'
       );
     };
-    let quote = null;
+    const spans = this._literalSpans(text);
+    // An unterminated literal swallows the tail: scanning stops at the
+    // first quote after the last complete literal, and the end check is
+    // skipped (the tail is literal content, whatever it holds).
+    const tailStart = spans.length ? spans[spans.length - 1][1] : 0;
+    const tailQuote = text.slice(tailStart).search(/['"]/);
+    const limit = tailQuote === -1 ? text.length : tailStart + tailQuote;
+    // Sticky patterns anchored at the scan position: no substring copy per
+    // character.
+    const CONJUNCTION = /(?:&&|\|\||!(?!=)|\b(AND|OR|NOT|XOR)\b)/iy;
+    const COMPARISON = /(?:==|!=|<=|>=|<>|=|<|>)/y;
+    let spanIndex = 0;
     let expectOperand = true;
     let i = 0;
-    while (i < text.length) {
-      const char = text[i];
-      if (quote) {
-        if (char === '\\' && i + 1 < text.length) {
-          i += 2;
-          continue;
-        }
-        if (char === quote) quote = null;
-        i++;
-        continue;
-      }
-      if (char === "'" || char === '"') {
-        quote = char;
+    while (i < limit) {
+      while (spanIndex < spans.length && spans[spanIndex][1] <= i) spanIndex++;
+      if (spanIndex < spans.length && spans[spanIndex][0] <= i) {
+        // A complete literal is an operand.
         expectOperand = false;
-        i++;
+        i = spans[spanIndex][1];
         continue;
       }
+      const char = text[i];
       if (/\s/.test(char)) {
         i++;
         continue;
@@ -377,7 +381,8 @@ class AqlToSqlTranslator {
       }
       // A conjunction is a whole word, and NOT / ! open an operand. The
       // `!` of a `!=` comparison is not the prefix negation.
-      const conjunction = text.slice(i).match(/^(&&|\|\||!(?!=)|\b(AND|OR|NOT|XOR)\b)/i);
+      CONJUNCTION.lastIndex = i;
+      const conjunction = CONJUNCTION.exec(text);
       if (conjunction && !(i > 0 && /[\w.:]/.test(text[i - 1]))) {
         const isPrefix = /^(NOT|!)$/i.test(conjunction[0]);
         if (expectOperand && !isPrefix) refused();
@@ -387,7 +392,8 @@ class AqlToSqlTranslator {
       }
       // A comparison operator is infix: it closes an operand and opens
       // one (`a == 1 == 1` stays readable; a leading `== 1` does not).
-      const comparison = text.slice(i).match(/^(==|!=|<=|>=|<>|=|<|>)/);
+      COMPARISON.lastIndex = i;
+      const comparison = COMPARISON.exec(text);
       if (comparison) {
         if (expectOperand) refused();
         expectOperand = true;
@@ -404,7 +410,7 @@ class AqlToSqlTranslator {
       expectOperand = false;
       i++;
     }
-    if (expectOperand) refused();
+    if (tailQuote === -1 && expectOperand) refused();
   }
 
   /**

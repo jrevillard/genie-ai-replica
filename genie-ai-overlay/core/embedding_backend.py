@@ -34,8 +34,11 @@ never pays for the import (and an image that never activates it does not
 need the package on the request path).
 """
 
+import json
 import logging
 import os
+import time
+import urllib.request
 
 from core.model_http_policy import EMBEDDING_TIMEOUT_SECONDS, http_timeout
 
@@ -53,6 +56,61 @@ _EMBEDDING_BACKENDS = ("tei", "vllm")
 # a misconfigured deployment warns at request rate instead of once.
 _WARNED_UNKNOWN_BACKEND = False
 _WARNED_MISSING_ENDPOINT = False
+
+# The /info probe's TTL (issue #2844): the discovery answer is TTL-cached so
+# the chunk-size clamp can call it per request without paying a round trip —
+# one probe per TTL window per endpoint, the same pattern the LLM window's
+# discovery uses in core/model_cache.py.
+_MAX_INPUT_TTL_SECONDS = 60
+_MAX_INPUT_CACHE: dict[str, tuple[float, int | None]] = {}
+
+
+def _http_get_json(url: str, timeout_seconds: float = 5.0):
+    """GET ``url`` and parse the JSON body; any failure raises.
+
+    Stdlib-only on purpose: this module sits on every consumer's import path
+    (retriever, dataprep) and must stay import-light — the probe runs at most
+    once per TTL window, so the heavier HTTP stacks the services already carry
+    are not needed here.
+    """
+    req = urllib.request.Request(url, method="GET")
+    with urllib.request.urlopen(req, timeout=timeout_seconds) as resp:  # noqa: S310 — operator-configured endpoint
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def get_max_input_length(endpoint: str | None) -> int | None:
+    """The embedding endpoint's served ``max_input_length`` (issue #2844).
+
+    TEI answers ``GET /info`` with ``max_input_length`` — the per-input token
+    cap the /embed route enforces (the TEI image default is 512). This is the
+    embed-side analogue of the LLM path's served-window discovery: chunk sizes
+    are clamped against it instead of assuming a cap that was never checked.
+
+    The probe is TTL-cached per endpoint; any failure (connection refused,
+    non-JSON body, missing field, a value that is not a positive int) answers
+    ``None`` — the caller decides the fail posture (dataprep refuses the kick
+    rather than guessing, because a wrong guess here retracts concepts; a
+    plain clamp caller would fail closed). An endpoint that already carries a
+    scheme-less host gets passed through as-is — the callers pass the same
+    endpoint string their embed client uses.
+    """
+    if not endpoint:
+        return None
+    key = endpoint.rstrip("/")
+    now = time.monotonic()
+    cached = _MAX_INPUT_CACHE.get(key)
+    if cached is not None and now - cached[0] < _MAX_INPUT_TTL_SECONDS:
+        return cached[1]
+    value: int | None = None
+    try:
+        info = _http_get_json(f"{key}/info")
+        raw = info.get("max_input_length") if isinstance(info, dict) else None
+        if isinstance(raw, int) and raw > 0:
+            value = raw
+    except Exception as e:  # noqa: BLE001 — the probe answers None on ANY failure
+        logger.warning(f"[ embed-window ] the /info probe at {key}/info failed: {type(e).__name__}: {str(e)[:120]}")
+    _MAX_INPUT_CACHE[key] = (now, value)
+    return value
 
 
 def resolve_embedding_backend(requested: str | None = None) -> str:

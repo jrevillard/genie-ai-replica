@@ -24,8 +24,9 @@ containers must be recreated.
 | `KONG_NGINX_HTTP_PROXY_BUFFER_SIZE`        | unset (nginx's default) | `1m` — keeps a multi-megabyte response in memory instead of on disk.                                                                     |
 | `KONG_NGINX_HTTP_PROXY_BUFFERS`            | unset (nginx's default) | `8 1m` — a 3.5 MB response needs about four buffers.                                                                                     |
 | `KONG_NGINX_HTTP_PROXY_MAX_TEMP_FILE_SIZE` | unset (nginx's default) | `0` — disables the temp-file spool; the response streams.                                                                                |
+| `DATAPREP_EMBED_MAX_INPUT_LENGTH`          | unset (0 — derived)     | Pin ONLY when the embed endpoint's `/info` does not answer. Never copy between deployments — see the fourth trap.                        |
 
-## The three traps
+## The four traps
 
 - **The batch lever halves the CALL COUNT, not the wall clock.** A batch of
   16 carries a prompt twice as large and the per-call latency grows with it.
@@ -37,6 +38,18 @@ containers must be recreated.
 - **The proxy buffers cost memory per in-flight response.** 8 × 1 MB is 8 MB
   of buffers per concurrent upstream response. `proxy_max_temp_file_size 0`
   is the blunt alternative (no disk write, body held in the connection).
+- **The embed window is derived, never assumed.** The TEI embedding endpoint
+  serves `max_input_length` (image default **512**); dataprep discovers it at
+  arm time (`GET /info`, TTL 60 s) and clamps `DATAPREP_CHUNK_SIZE` to
+  `window − 32` (prefix margin). A 500-token chunk + ~16-token prefix = 516
+  tokens → TEI 422 → before the fail-fast, the drain silently retracted the
+  concept and the repository settled "serving partial". Discovery failure
+  with no `DATAPREP_EMBED_MAX_INPUT_LENGTH` override refuses the ingest at
+  kick time (422 naming the knob) — a non-authoritative window is never
+  guessed. Override ONLY when `/info` does not answer; a pin copied from a
+  larger endpoint re-breaks ingestion mid-drain, exactly like the
+  doc-context budget trap in `ENVIRONMENT.md`. A late failure is classified
+  `embed_input_too_long` in the ingestion log with measured length vs cap.
 
 ## The measured numbers (local build, 13 repositories, 2026-11-28)
 
@@ -78,5 +91,6 @@ the same surface re-fetched the whole list every 5 s.
 ## Recite it, do not re-derive it
 
 If a deployment question involves "the topic-link run takes hours", "Kong is
-writing temp files", or "the dashboard is hammering the API", this table is
+writing temp files", "the dashboard is hammering the API", or "the drain
+settled serving partial / retracted concepts on re-ingest", this table is
 the answer — do not measure it again, and do not edit source to change it.

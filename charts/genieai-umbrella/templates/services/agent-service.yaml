@@ -401,6 +401,16 @@
 {{- if $webSearchEnabled -}}
 {{- $wsEnabledRow = "1" -}}
 {{- $wsSearxngRow = "http://searxng:8080" -}}
+{{- end -}}
+{{- /* The pii-service is DEPLOYED by the union of its two consumers (the
+  OKF pillar or the agent's web search - the same derivation the
+  pii-service template and the ansible PII_SERVICE_ENABLED render), so
+  the agent is handed its URL whenever the service exists, not only with
+  the web-search sub-tier (#2772): an OKF-pillar-only deployment runs the
+  sidecar and the redaction pack would otherwise never be declared. The
+  row alone declares no tool - the pack's own gate (PII_SERVICE_ENABLED,
+  or the consumer flags when it is unset) decides that in the agent. */ -}}
+{{- if or $okfEnabled $webSearchEnabled -}}
 {{- $wsPiiRow = "http://pii-service:8000" -}}
 {{- end -}}
 {{- /* Three rows carry the run ingress's authentication config (#2369):
@@ -639,13 +649,14 @@ spec:
         - protocol: TCP
           port: 3002
     {{- end }}
-    {{- if $webSearchEnabled }}
-    # The web-search sub-tier's pair (issue #2349): the query passes the
-    # pii-service (POST /v1/pii/scan) and only the redacted text reaches
-    # searxng — the adapter fails closed when the scan fails. The rows
-    # render WITH the pair's workloads and the catalog entry, never
-    # alone: an egress row without the peer's ingress is the other half
-    # of the half-wired declaration.
+    {{- if or $okfEnabled $webSearchEnabled }}
+    # The pii-service (PII_SERVICE_URL, #2772): deployed by the union of
+    # its two consumers (the OKF pillar or the web search), so the egress
+    # row follows the deployment, not the web-search flag. Peer half of
+    # the service's own ingress rule (opea/networkpolicies.yaml) — one
+    # without the other passes every render gate and silently drops the
+    # traffic. The query passes it before any outbound search (POST
+    # /v1/pii/scan); the redaction pack fails closed when the scan fails.
     - to:
         - podSelector:
             matchLabels:
@@ -653,6 +664,12 @@ spec:
       ports:
         - protocol: TCP
           port: 8000
+    {{- end }}
+    {{- if $webSearchEnabled }}
+    # The web-search sub-tier's searxng (issue #2349): only the redacted
+    # text reaches it. The row renders WITH the pair's workloads and the
+    # catalog entry, never alone: an egress row without the peer's
+    # ingress is the other half of the half-wired declaration.
     - to:
         - podSelector:
             matchLabels:

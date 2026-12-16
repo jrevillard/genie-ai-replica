@@ -42,8 +42,9 @@ override strands the orchestrator behind its own default-deny. */ -}}
   gates - a policy left behind by a gate mismatch is the silent kind:
   the pod runs, the default-deny graph drops its traffic, and the
   caller sees a timeout instead of a refusal. */ -}}
+{{- $okfEnabled := eq true (index (.Values.okf | default dict) "enabled") -}}
 {{- $piiWsEnabled := eq true (index (index (.Values.agent | default dict) "webSearch" | default dict) "enabled") -}}
-{{- if or $opea.enabled (eq true (index (.Values.okf | default dict) "enabled")) $piiWsEnabled -}}
+{{- if or $opea.enabled $okfEnabled $piiWsEnabled -}}
 ---
 # pii-service (port 8000). Ingress: okf-server, and the agent-service's
 # web-search leg (the agent's egress row is this rule's peer half - one
@@ -71,7 +72,12 @@ spec:
       ports:
         - protocol: TCP
           port: 8000
-    {{- if $piiWsEnabled }}
+    {{- /* The agent reaches the sidecar whenever it is DEPLOYED to it -
+      the union of the sidecar's two consumers (the OKF pillar or the
+      agent's web search), the same derivation the deployment gate above
+      uses (#2772). Gating on the web-search flag alone dropped the
+      traffic of an OKF-pillar-only deployment that named the service. */ -}}
+    {{- if or $okfEnabled $piiWsEnabled }}
     - from:
         - podSelector:
             matchLabels:

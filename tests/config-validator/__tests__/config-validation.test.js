@@ -997,6 +997,11 @@ describe('Configuration Validation Suite', () => {
     test('the ragas-service compose block carries judge/embedder env with inherited defaults', () => {
       const full = fs.readFileSync(COMPOSE_FILE, 'utf8');
       const block = full.slice(full.indexOf('  ragas-service:'), full.indexOf('  document-repository:'));
+      // #2771: the deployment's own base + bearer are the anchor of the
+      // #1209 scoping rule — without them it is inert and the injected
+      // judge key travels to any judge base.
+      expect(block).toMatch(/- VLLM_ENDPOINT=\$\{VLLM_ENDPOINT:-http:\/\/vllm:8000\}/);
+      expect(block).toMatch(/- VLLM_API_KEY=\$\{VLLM_API_KEY:-\}/);
       expect(block).toMatch(/- RAGAS_JUDGE_BASE_URL=\$\{RAGAS_JUDGE_BASE_URL:-http:\/\/vllm:8000\/v1\}/);
       expect(block).toMatch(/- RAGAS_JUDGE_MODEL=\$\{RAGAS_JUDGE_MODEL:-\$\{VLLM_LLM_MODEL_ID:-\}\}/);
       expect(block).toMatch(/- RAGAS_INTERNAL_SECRET=\$\{RAGAS_INTERNAL_SECRET:-\$\{OKF_INTERNAL_SECRET:-\}\}/);

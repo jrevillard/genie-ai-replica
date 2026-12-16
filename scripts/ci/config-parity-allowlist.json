@@ -503,6 +503,7 @@
       "compose": "ragas-service",
       "chart": "ragas-service",
       "mayDiffer": {
+        "VLLM_ENDPOINT": "the deployment's own LLM base, the anchor of the #1209 credential-scoping rule (#2771): the chart derives it from the OPEA GPU tier (external nodeHost or the in-cluster service), Compose points at its own vllm container",
         "RAGAS_JUDGE_BASE_URL": "the chart derives the LLM endpoint from the OPEA GPU tier (external nodeHost or the in-cluster service); Compose points at its own vllm container",
         "RAGAS_EMBED_BASE_URL": "the chart derives the embedding endpoint from the OPEA GPU tier (external nodeHost or the in-cluster service); Compose names its own TEI container — a name that exists on neither Kubernetes surface, so the derived address is the only live one here",
         "RAGAS_JUDGE_MODEL": "the chart flows the deployment's declared model id (opea.models.*); Compose carries an unresolvable nested default that resolves to empty at runtime — with the id empty the judge falls back to the server's served model, with it set the judge names the model explicitly",
@@ -516,6 +517,11 @@
         },
         "RAGAS_JUDGE_API_KEY": {
           "why": "the judge's Bearer key is the GPU node key the chart delivers from the vllm-api-key Secret under this row's name; the operator provides the key, so there is no value to compare",
+          "secret": "vllm-api-key",
+          "via": "secretKeyRef"
+        },
+        "VLLM_API_KEY": {
+          "why": "the deployment bearer the #1209 scoping rule compares the judge key against (#2771); the chart delivers it from the vllm-api-key Secret, the operator provides the key",
           "secret": "vllm-api-key",
           "via": "secretKeyRef"
         }

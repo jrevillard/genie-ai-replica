@@ -217,7 +217,7 @@ def test_load_returns_the_record_with_the_decrypted_blob():
     db = FakeDb()
     asyncio.run(_store(db).save(_record()))
     loaded = asyncio.run(_store(db).load(PAUSE_ID))
-    assert loaded == _record(consumed=False, consumed_at=None)
+    assert loaded == _record(consumed=False)
 
 
 def test_load_of_unknown_pause_answers_none():
@@ -270,13 +270,10 @@ def test_load_of_a_corrupt_envelope_is_corrupt_never_a_crash():
     with pytest.raises(PauseCorrupt):
         asyncio.run(_store(db).load(PAUSE_ID))
     db.docs[PAUSE_ID]["blob"] = _fernet().encrypt(BLOB.encode()).decode()
-    db.docs[PAUSE_ID]["consumed_at"] = "not-a-number"
-    with pytest.raises(PauseCorrupt):
-        asyncio.run(_store(db).load(PAUSE_ID))
     # `consumed` itself: a truthy mistyped value ("no", 2) would classify a
     # live pause as consumed — the gate would answer 409 until the TTL
-    # erasure. Only a real bool passes.
-    db.docs[PAUSE_ID]["consumed_at"] = None
+    # erasure. Only a real bool passes. (consumed_at is audit data at
+    # rest, unread by the port — deliberately unguarded.)
     db.docs[PAUSE_ID]["consumed"] = "false"
     with pytest.raises(PauseCorrupt):
         asyncio.run(_store(db).load(PAUSE_ID))

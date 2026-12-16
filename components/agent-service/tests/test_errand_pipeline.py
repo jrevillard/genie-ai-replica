@@ -304,7 +304,6 @@ def test_a_refused_booking_settles_as_the_declined_answer_without_a_read(tmp_pat
             pending_calls=(("book_slot", {"slot_id": "s9"}),),
             question=QUESTION,
             user_id=CALLER_IDENTITY,
-            run_id="run-orig",
             lifetime_s=3600,
             nonce=nonce,
             kind="approval",

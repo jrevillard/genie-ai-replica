@@ -49,7 +49,6 @@ def mint_continuation(
     pending_calls: tuple[tuple[str, dict], ...],
     question: str,
     user_id: str,
-    run_id: str,
     lifetime_s: int,
     nonce: str,
     step_outputs: tuple[str, ...] = (),
@@ -125,8 +124,6 @@ def mint_continuation(
         step_index=step_index,
         pending_calls=calls,
         step_outputs=step_outputs,
-        user_id=user_id,
-        run_id=run_id,
         minted_at=time.time(),
         lifetime_s=lifetime_s,
     )

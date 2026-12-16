@@ -46,7 +46,9 @@ class PauseRecord:
     lifetime_s: int
     expires_at: float
     consumed: bool = False
-    consumed_at: float | None = None
+    # The record's consume timestamp is AUDIT DATA AT REST only (the AQL
+    # flips write it; the port carries no reader — the gate judges
+    # ``consumed`` alone), so it is deliberately not a field here.
 
 
 class PauseUnavailable(RuntimeError):

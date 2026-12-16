@@ -113,7 +113,14 @@ class ArangoPauseStore:
                 "the deployment's migrate tier provisions it (ADR-017 D2) - "
                 "run the migrations for this deployment before starting the agent"
             )
-        indexes = self._db.collection(_COLLECTION).indexes()
+        try:
+            indexes = self._db.collection(_COLLECTION).indexes()
+        except Exception as failure:  # noqa: BLE001 - any driver failure is the store's absence
+            raise ValueError(
+                f"the agent run store is not usable ({type(failure).__name__}: {failure}): "
+                "the deployment's migrate tier provisions the store (ADR-017 D2) - "
+                "run the migrations for this deployment before starting the agent"
+            ) from failure
         if not any(index.get("type") == "ttl" and index.get("fields") == [_TTL_FIELD] for index in indexes):
             raise ValueError(
                 f"the agent run store's {_COLLECTION!r} collection carries no ttl index on "
@@ -180,15 +187,14 @@ class ArangoPauseStore:
             for name in ("minted_at", "lifetime_s", _TTL_FIELD)
             if isinstance(doc.get(name), bool) or not isinstance(doc.get(name), (int, float))
         ] + [name for name in ("_key", "nonce", "user_binding", "blob") if not isinstance(doc.get(name), str)]
-        consumed_at = doc.get("consumed_at")
-        if consumed_at is not None and (isinstance(consumed_at, bool) or not isinstance(consumed_at, (int, float))):
-            mistyped.append("consumed_at")
         consumed = doc.get("consumed", False)
         if not isinstance(consumed, bool):
             # A truthy mistyped value ("no", 2) would classify a live pause
             # as consumed — the gate would answer 409 until the TTL
             # erasure. Only a real bool is the single-use fact.
             mistyped.append("consumed")
+        # consumed_at is audit data at rest (the AQL flips write it); the
+        # port record carries no reader for it, so it is not ferried.
         if missing or mistyped:
             raise PauseCorrupt(
                 f"the stored pause {pause_id!r} has a corrupt envelope (missing: {missing}, mistyped: {mistyped})"
@@ -207,7 +213,6 @@ class ArangoPauseStore:
             lifetime_s=doc["lifetime_s"],
             expires_at=doc[_TTL_FIELD],
             consumed=consumed,
-            consumed_at=consumed_at,
         )
 
     async def consume(self, pause_id: str, nonce: str) -> bool:

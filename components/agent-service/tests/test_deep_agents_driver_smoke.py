@@ -393,8 +393,6 @@ def test_the_resume_path_runs_over_this_driver():
         step_index=0,
         pending_calls=(pending,),
         step_outputs=(),
-        user_id="u-1",
-        run_id="run-1",
         minted_at=1000.0,
         lifetime_s=86400,
     )

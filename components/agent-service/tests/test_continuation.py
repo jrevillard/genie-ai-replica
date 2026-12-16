@@ -43,8 +43,6 @@ def a_continuation(**overrides) -> Continuation:
         "step_index": 1,
         "pending_calls": (a_pending_call(),),
         "step_outputs": ("slots: slot-7, slot-9",),
-        "user_id": "u-1",
-        "run_id": "run-1",
         "minted_at": 1000.0,
         "lifetime_s": 86400,
     }
@@ -160,6 +158,7 @@ def test_the_turn_id_replaces_the_user_as_the_turn_identity():
     no-turn-id calls keep the ``(user_id, question)`` identity — the
     pre-turn-id behavior, pinned by the derivation test above."""
     common = {
+        "user_id": "u-1",
         "question": "book the first slot",
         "tool": "scheduler.book_slot",
         "arguments": {"slot_id": "slot-7", "patient_name": "Ada"},
@@ -167,22 +166,18 @@ def test_the_turn_id_replaces_the_user_as_the_turn_identity():
         "call_index": 0,
     }
     # Same turn id, same everything: the same key, deterministically.
-    first = derive_idempotency_key(user_id="u-1", **common, turn_id="q-1")
-    assert first == derive_idempotency_key(user_id="u-1", **common, turn_id="q-1")
+    first = derive_idempotency_key(**common, turn_id="q-1")
+    assert first == derive_idempotency_key(**common, turn_id="q-1")
     assert len(first) == 32
     # The turn id REPLACES the user: a different account on the same
     # turn derives the SAME key — the retried turn is one dedupe unit.
-    assert first == derive_idempotency_key(user_id="u-2", **common, turn_id="q-1")
+    assert first == derive_idempotency_key(**{**common, "user_id": "u-2"}, turn_id="q-1")
     # Two different turn ids: different keys.
-    assert derive_idempotency_key(user_id="u-1", **common, turn_id="q-2") != first
+    assert derive_idempotency_key(**common, turn_id="q-2") != first
     # A None turn id keeps the user identity: it derives exactly what the
     # no-turn-id derivation derives (the material falls back to user_id).
-    assert derive_idempotency_key(user_id="u-1", **common, turn_id=None) == derive_idempotency_key(
-        user_id="u-1", **common
-    )
-    assert derive_idempotency_key(user_id="u-1", **common, turn_id="q-1") != derive_idempotency_key(
-        user_id="u-1", **common
-    )
+    assert derive_idempotency_key(**common, turn_id=None) == derive_idempotency_key(**common)
+    assert derive_idempotency_key(**common, turn_id="q-1") != derive_idempotency_key(**common)
 
 
 def test_the_call_index_separates_two_identical_calls_of_one_pause():

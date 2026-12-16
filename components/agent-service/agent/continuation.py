@@ -175,10 +175,12 @@ class Continuation(BaseModel):
     # not), so a second pause's mint keeps the alignment the next resume
     # maps back onto the steps by position.
     step_outputs: tuple[str | None, ...]
-    user_id: str  # audit data — the gate judges the STORE RECORD's binding
-    run_id: str  # audit data — the resume does NOT check it
-    minted_at: float  # audit data — the gate judges the STORE RECORD's mint
-    lifetime_s: int  # audit data — the gate judges the STORE RECORD's mint
+    # The mint's timestamp channel: the orchestrator reads these back to
+    # build the store record's own minted_at/lifetime_s/expires_at (the
+    # gate judges the RECORD's numbers — these are minted from the same
+    # mint call, never re-derived).
+    minted_at: float
+    lifetime_s: int
 
 
 def serialize_continuation(continuation: Continuation) -> str:

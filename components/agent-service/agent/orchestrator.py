@@ -158,15 +158,15 @@ class OrchestratorConfig:
     is the grounding judge's REQUIRED hard bound: missing or unusable is a
     missing knob like any other. ``pause_ttl_s`` (``AGENT_PAUSE_TTL``) is
     the pause lifetime in seconds — like the turns bounds a server setting
-    with a SHIPPED DEFAULT (86400 = 24 h), read tolerantly and carried AT
-    MINT on the continuation: the resume validates against the carried
-    value, so a knob change never strands a live pause.
-    ``pause_secret`` (``AGENT_PAUSE_SECRET``) is the continuation
-    signature's key — a tolerant read with NO shipped value: the empty
-    default keeps the pause path DARK (the mint and the resume refuse
-    while it is unset — the continuation is a client-held blob, and
-    signing it with nothing would serve a forgeable one), so the
-    operator's opt-in is what turns the pause path on.
+    with a SHIPPED DEFAULT (86400 = 24 h), read tolerantly and stamped on
+    the mint's store record: the gate judges the RECORD's minted lifetime,
+    so a knob change never strands a live pause.
+    ``pause_secret`` (``AGENT_PAUSE_SECRET``) is the pause record's
+    AT-REST ENCRYPTION key (ADR-018 T9) — a tolerant read with NO shipped
+    value: the empty default keeps the pause path DARK (the mint and the
+    resume refuse while it is unset — a record nobody can decrypt is a
+    pause nobody can resume), so the operator's opt-in is what turns the
+    pause path on.
     The memory knobs (ADR agentic-011) are server settings with SHIPPED
     DEFAULTS, read tolerantly like the turns bounds:
     ``memory_recall_limit`` (``AGENT_MEMORY_RECALL_LIMIT`` 10) bounds the
@@ -926,7 +926,7 @@ class RequestOrchestrator:
 
     def take_usage_record(self, run_id: str) -> RunUsageRecord | None:
         """Take the usage record of a run that ended without a terminal
-        event — the refusal paths (the pause path's unsigned-mint refusal,
+        event — the refusal paths (the pause path's dark-knob refusal,
         a sink that refuses the pause pair) still owe the counter-metrics
         the cost the run spent. Taking REMOVES the entry: one run, one
         take, and a record nobody took leaves no trace behind.
@@ -1318,7 +1318,6 @@ class RequestOrchestrator:
                 pending_calls=result.pending_calls,
                 question=request.question,
                 user_id=request.caller_identity,
-                run_id=run_id,
                 lifetime_s=self._config.pause_ttl_s,
                 nonce=nonce,
                 kind=trigger.kind,

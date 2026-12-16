@@ -38,6 +38,7 @@ from conftest import (
     multihop_turns,
     orchestrator_config,
     run_budget,
+    stored_pause,
 )
 from fixtures.local_lane import LocalLane
 
@@ -60,8 +61,8 @@ from agent.orchestrator import (
     RequestOrchestrator,
     ResumeRefused,
 )
-from agent.pause import PAUSE_PIPELINE_SIMPLE, mint_continuation, new_pause_id
-from agent.pause_store import PAUSE_RECORD_GRACE_S, PauseRecord, PauseUnavailable
+from agent.pause import PAUSE_PIPELINE_SIMPLE, mint_continuation
+from agent.pause_store import PAUSE_RECORD_GRACE_S, PauseUnavailable
 from agent.prompt import PRODUCTION_SYSTEM_PROMPT
 from agent.registry import ToolDefinition
 from agent.runtime import (
@@ -1090,8 +1091,6 @@ def test_the_full_pause_path_ends_with_run_paused_never_run_error(tmp_path):
     assert continuation is not None
     assert continuation.pipeline == "simple"
     assert continuation.step_index == 0
-    assert continuation.user_id == CALLER_IDENTITY
-    assert continuation.run_id == record.run_id
     assert continuation.lifetime_s == 86400
     assert [call.tool for call in continuation.pending_calls] == ["search_knowledge"]
     # The mint derives the carried key from the turn, the call and ITS
@@ -1303,11 +1302,11 @@ def test_a_pause_store_write_failure_refuses_the_pause_and_records_the_cost(tmp_
 
 def test_an_unset_pause_secret_refuses_the_mint_naming_the_knob(tmp_path):
     """The pause secret is the deployment's fail-closed knob: an EMPTY
-    AGENT_PAUSE_SECRET leaves the pause path UNSAFE (the mint would sign
-    nothing and the resume would verify nothing), so the orchestrator's
-    mint REFUSES — the honest error names the knob — instead of serving a
-    forgeable continuation. A mint that signs with an empty secret reds
-    THIS pin."""
+    AGENT_PAUSE_SECRET leaves the pause path UNREADABLE (the adapter
+    could not encrypt the record at rest, and a resume could not
+    decrypt it), so the orchestrator's mint REFUSES — the honest error
+    names the knob — instead of storing a record no resume can ever
+    load. A mint that stores under an empty secret reds THIS pin."""
     model = ScriptedLoopModel(
         (ModelTurn(tool_calls=(ToolCallRequest(call_id="call-1", name="search_knowledge", arguments={"query": "q"}),)),)
     )
@@ -1454,7 +1453,7 @@ def test_an_unset_pause_secret_refuses_the_resume_as_one_more_ordered_refusal(tm
     orchestrator, adapter = _resume_orchestrator(
         model, tmp_path, config=replace(orchestrator_config(), pause_secret=""), pause_store=store
     )
-    pause_id = _stored_pause(store)
+    pause_id = stored_pause(store)
 
     with pytest.raises(ResumeRefused) as refused:
         _gate(orchestrator, pause_id)
@@ -1477,7 +1476,7 @@ def test_the_pre_stream_gate_answers_the_generic_text_and_logs_the_knob(tmp_path
     orchestrator, _ = _resume_orchestrator(
         model, tmp_path, config=replace(orchestrator_config(), pause_secret=""), pause_store=store
     )
-    pause_id = _stored_pause(store)
+    pause_id = stored_pause(store)
     request = _resume(pause_id, [{"call_index": 0, "approve": True}])
 
     with caplog.at_level(logging.WARNING), pytest.raises(ResumeRefused) as refused:
@@ -1586,41 +1585,6 @@ def _resume_orchestrator(model, tmp_path, adapter=None, *, config=None, pause_st
     return built, used
 
 
-def _stored_pause(store, **overrides):
-    """Mint one "simple" approval continuation over the book_slot call and
-    SAVE it into the test's store — the resume body's handle is the
-    pause_id it answers (ADR-017 D3: the request names the pause, never
-    the blob). ``minted_at`` shifts the stored record's clock (the expiry
-    pin); ``user_binding`` rebinds it (the binding pin)."""
-    values = {
-        "pipeline": "simple",
-        "step_index": 0,
-        "pending_calls": (("book_slot", {"slot_id": "s9"}),),
-        "question": "book the slot",
-        "user_id": CALLER_IDENTITY,
-        "run_id": "run-orig",
-        "lifetime_s": 3600,
-    }
-    values.update(overrides)
-    minted_at = values.pop("minted_at", None)
-    nonce = values.pop("nonce", "n" * 32)
-    continuation = mint_continuation(**values, nonce=nonce)
-    if minted_at is not None:
-        continuation = continuation.model_copy(update={"minted_at": minted_at})
-    pause_id = new_pause_id()
-    record = PauseRecord(
-        pause_id=pause_id,
-        blob=serialize_continuation(continuation),
-        nonce=nonce,
-        user_binding=continuation.user_id,
-        minted_at=continuation.minted_at,
-        lifetime_s=continuation.lifetime_s,
-        expires_at=continuation.minted_at + continuation.lifetime_s + PAUSE_RECORD_GRACE_S,
-    )
-    asyncio.run(store.save(record))
-    return pause_id
-
-
 def _resume(pause_id, decisions):
     return AgentRunRequest(
         question="book the slot",
@@ -1647,7 +1611,7 @@ def test_an_expired_pause_is_refused_410_naming_the_lifetime(tmp_path):
     model = ScriptedLoopModel((ModelTurn(content="never reached"),))
     store = FakePauseStore()
     orchestrator, adapter = _resume_orchestrator(model, tmp_path, pause_store=store)
-    pause_id = _stored_pause(store, minted_at=time.time() - 4000)
+    pause_id = stored_pause(store, minted_at=time.time() - 4000)
 
     with pytest.raises(ResumeRefused) as refused:
         _gate(orchestrator, pause_id)
@@ -1681,7 +1645,7 @@ def test_a_consumed_pause_is_refused_409(tmp_path):
     model = ScriptedLoopModel((ModelTurn(content="never reached"),))
     store = FakePauseStore()
     orchestrator, adapter = _resume_orchestrator(model, tmp_path, pause_store=store)
-    pause_id = _stored_pause(store)
+    pause_id = stored_pause(store)
     store.consumed.add(pause_id)
 
     with pytest.raises(ResumeRefused) as refused:
@@ -1700,7 +1664,7 @@ def test_the_consume_race_loser_is_refused_409(tmp_path):
     model = ScriptedLoopModel((ModelTurn(content="never reached"),))
     store = FakePauseStore()
     orchestrator, adapter = _resume_orchestrator(model, tmp_path, pause_store=store)
-    pause_id = _stored_pause(store)
+    pause_id = stored_pause(store)
     store.lose_consume = True  # the record is live, the nonce is right, the write loses
 
     with pytest.raises(ResumeRefused) as refused:
@@ -1720,7 +1684,7 @@ def test_a_foreign_binding_is_refused_naming_the_caller(tmp_path, caplog):
     model = ScriptedLoopModel((ModelTurn(content="never reached"),))
     store = FakePauseStore()
     orchestrator, adapter = _resume_orchestrator(model, tmp_path, pause_store=store)
-    pause_id = _stored_pause(store, user_id="u-owner")
+    pause_id = stored_pause(store, user_id="u-owner")
 
     with caplog.at_level(logging.WARNING, logger="agent.orchestrator"), pytest.raises(ResumeRefused) as refused:
         _gate(orchestrator, pause_id)
@@ -1738,7 +1702,7 @@ def test_a_resume_into_a_different_plan_is_refused_naming_both(tmp_path):
     model = ScriptedLoopModel((ModelTurn(content="never reached"),))
     store = FakePauseStore()
     orchestrator, adapter = _resume_orchestrator(model, tmp_path, pause_store=store)
-    pause_id = _stored_pause(store, pipeline="errand")
+    pause_id = stored_pause(store, pipeline="errand")
 
     with pytest.raises(ResumeRefused) as refused:
         _gate(orchestrator, pause_id)
@@ -1753,7 +1717,7 @@ def test_a_decision_count_mismatch_is_refused_naming_the_indices(tmp_path):
     model = ScriptedLoopModel((ModelTurn(content="never reached"),))
     store = FakePauseStore()
     orchestrator, adapter = _resume_orchestrator(model, tmp_path, pause_store=store)
-    pause_id = _stored_pause(store)
+    pause_id = stored_pause(store)
 
     with pytest.raises(ResumeRefused) as refused:
         _gate(orchestrator, pause_id, decisions=[])
@@ -1772,7 +1736,7 @@ def test_a_duplicated_decision_is_refused_naming_the_indices(tmp_path):
     model = ScriptedLoopModel((ModelTurn(content="never reached"),))
     store = FakePauseStore()
     orchestrator, _ = _resume_orchestrator(model, tmp_path, pause_store=store)
-    pause_id = _stored_pause(
+    pause_id = stored_pause(
         store, pending_calls=(("book_slot", {"slot_id": "s9"}), ("cancel_slot", {"appointment_id": "apt-1"}))
     )
 
@@ -1805,7 +1769,7 @@ def test_an_option_outside_the_set_is_refused_naming_the_options(tmp_path):
         options=("s1", "s2"),
         template_slot="slot_id",
     )
-    pause_id = _stored_pause(store)
+    pause_id = stored_pause(store)
     saved = store.rows[pause_id]
     rebind = parse_continuation(saved.blob).model_copy(update={"pending_calls": (input_call,)})
     store.rows[pause_id] = dataclasses.replace(saved, blob=serialize_continuation(rebind))
@@ -1827,7 +1791,7 @@ def test_a_corrupt_stored_blob_is_refused_as_the_invalid_payload(tmp_path):
     model = ScriptedLoopModel((ModelTurn(content="never reached"),))
     store = FakePauseStore()
     orchestrator, adapter = _resume_orchestrator(model, tmp_path, pause_store=store)
-    pause_id = _stored_pause(store)
+    pause_id = stored_pause(store)
     store.rows[pause_id] = dataclasses.replace(store.rows[pause_id], blob="not-a-continuation")
 
     with pytest.raises(ResumeRefused) as refused:
@@ -1846,7 +1810,7 @@ def test_a_corrupt_record_at_load_is_refused_422_never_a_500(tmp_path):
     model = ScriptedLoopModel((ModelTurn(content="never reached"),))
     store = FakePauseStore()
     orchestrator, adapter = _resume_orchestrator(model, tmp_path, pause_store=store)
-    pause_id = _stored_pause(store)
+    pause_id = stored_pause(store)
     store.corrupt_load = True
 
     with pytest.raises(ResumeRefused) as refused:
@@ -1868,7 +1832,7 @@ def test_a_cancelled_resumed_run_leaves_the_pause_decidable(tmp_path):
     recorder: dict = {}
     store = FakePauseStore()
     orchestrator, _ = _resume_orchestrator(HangingLoopModel(recorder), tmp_path, pause_store=store)
-    pause_id = _stored_pause(store)
+    pause_id = stored_pause(store)
     request = _resume(pause_id, [{"call_index": 0, "approve": True}])
     resumed = asyncio.run(orchestrator.resume_segment(request))
     assert pause_id in store.consumed
@@ -1894,7 +1858,7 @@ def test_a_gate_bypassing_run_call_is_the_loud_miswire(tmp_path):
     model = ScriptedLoopModel((ModelTurn(content="never reached"),))
     store = FakePauseStore()
     orchestrator, adapter = _resume_orchestrator(model, tmp_path, pause_store=store)
-    pause_id = _stored_pause(store)
+    pause_id = stored_pause(store)
     request = _resume(pause_id, [{"call_index": 0, "approve": True}])
 
     with pytest.raises(RuntimeError, match="the resume gate"):
@@ -1911,7 +1875,7 @@ def test_a_store_outage_at_the_gate_is_never_a_resume_refusal(tmp_path):
     model = ScriptedLoopModel((ModelTurn(content="never reached"),))
     store = FakePauseStore()
     orchestrator, _ = _resume_orchestrator(model, tmp_path, pause_store=store)
-    pause_id = _stored_pause(store)
+    pause_id = stored_pause(store)
     store.fail_load = True
 
     with pytest.raises(PauseUnavailable):
@@ -1939,7 +1903,7 @@ def test_the_resume_dispatches_the_filled_option_and_the_carried_key(tmp_path):
     adapter = RecordingResumeAdapter()
     model = ScriptedLoopModel((ModelTurn(content="the slot is booked"), ModelTurn(content='{"verdict": "grounded"}')))
     orchestrator, _ = _resume_orchestrator(model, tmp_path, adapter=adapter, pause_store=store)
-    pause_id = _stored_pause(store)
+    pause_id = stored_pause(store)
     saved = store.rows[pause_id]
     store.rows[pause_id] = dataclasses.replace(
         saved,
@@ -1977,7 +1941,7 @@ def test_a_refused_approval_is_not_executed_and_told_as_data(tmp_path):
         (ModelTurn(content="the booking was not approved"), ModelTurn(content='{"verdict": "grounded"}'))
     )
     orchestrator, _ = _resume_orchestrator(model, tmp_path, adapter=adapter, pause_store=store)
-    pause_id = _stored_pause(store)
+    pause_id = stored_pause(store)
     request = _resume(pause_id, [{"call_index": 0, "approve": False}])
     resumed = asyncio.run(orchestrator.resume_segment(request))
 
@@ -2056,7 +2020,6 @@ def test_two_identical_same_tool_pending_calls_mint_distinct_keys(monkeypatch):
         pending_calls=(("book_slot", arguments), ("book_slot", arguments)),
         question="book the first slot",
         user_id=CALLER_IDENTITY,
-        run_id="run-1",
         lifetime_s=3600,
         nonce=fixed_nonce,
         turn_id="q-turn-1",
@@ -2090,7 +2053,6 @@ def test_the_mint_stamps_each_pending_call_its_own_declared_risk():
         pending_calls=(("lookup_slot", {"slot": "a"}), ("book_slot", {"slot": "b"})),
         question="book the first slot",
         user_id=CALLER_IDENTITY,
-        run_id="run-1",
         lifetime_s=3600,
         nonce="n" * 32,
         risks=("read", "write"),
@@ -2111,7 +2073,6 @@ def test_the_mint_refuses_a_risk_list_that_does_not_fit_the_pending_calls():
             pending_calls=(("lookup_slot", {"slot": "a"}), ("book_slot", {"slot": "b"})),
             question="book the first slot",
             user_id=CALLER_IDENTITY,
-            run_id="run-1",
             lifetime_s=3600,
             nonce="n" * 32,
             risks=("read",),
@@ -2182,7 +2143,7 @@ def test_two_same_tool_pending_calls_carry_their_own_keys(tmp_path):
     LATENT today (producers mint one pending call per pause), and the
     collapse becomes live with the first multi-call producer."""
     store = FakePauseStore()
-    pause_id = _stored_pause(store, pending_calls=(("book_slot", {"slot_id": "s1"}), ("book_slot", {"slot_id": "s2"})))
+    pause_id = stored_pause(store, pending_calls=(("book_slot", {"slot_id": "s1"}), ("book_slot", {"slot_id": "s2"})))
     continuation = parse_continuation(store.rows[pause_id].blob)
     [key_a, key_b] = [call.idempotency_key for call in continuation.pending_calls]
     assert key_a != key_b  # the mint already derives per call
@@ -2213,7 +2174,7 @@ def test_the_resume_carry_keeps_identical_siblings_in_pending_order(tmp_path):
     consumer resolves positionally, so the list order IS the contract."""
     arguments = {"slot_id": "s1"}
     store = FakePauseStore()
-    pause_id = _stored_pause(store, pending_calls=(("book_slot", arguments), ("book_slot", arguments)))
+    pause_id = stored_pause(store, pending_calls=(("book_slot", arguments), ("book_slot", arguments)))
     request = _resume(pause_id, [{"call_index": 1, "approve": True}, {"call_index": 0, "approve": True}])
     orchestrator, _ = _resume_orchestrator(ScriptedLoopModel(()), tmp_path, pause_store=store)
 
@@ -2233,7 +2194,7 @@ def test_two_identical_same_tool_pending_calls_dispatch_their_own_keys(tmp_path)
     silently deduped the second write."""
     arguments = {"slot_id": "s1"}
     store = FakePauseStore()
-    pause_id = _stored_pause(store, pending_calls=(("book_slot", arguments), ("book_slot", arguments)))
+    pause_id = stored_pause(store, pending_calls=(("book_slot", arguments), ("book_slot", arguments)))
     continuation = parse_continuation(store.rows[pause_id].blob)
     [key_a, key_b] = [call.idempotency_key for call in continuation.pending_calls]
     assert key_a != key_b  # the mint already derives per pending index

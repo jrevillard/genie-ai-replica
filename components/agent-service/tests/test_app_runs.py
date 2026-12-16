@@ -37,17 +37,16 @@ from conftest import (
     multihop_turns,
     orchestrator_config,
     peer_missing,
+    stored_pause,
     wait_for_record,
 )
 from fastapi.testclient import TestClient
 from fixtures.local_lane import LocalLane
 
 import app as app_module
-from agent.continuation import ResumeBody, parse_continuation, serialize_continuation
+from agent.continuation import ResumeBody, parse_continuation
 from agent.events import BFF_FRAME_NAMES
 from agent.orchestrator import AdmissionRefused, RequestOrchestrator, RunUsageRecord
-from agent.pause import mint_continuation, new_pause_id
-from agent.pause_store import PAUSE_RECORD_GRACE_S, PauseRecord
 from agent.registry import ToolDefinition
 from agent.sources import DocumentToolSource, McpToolBinding, McpToolSource
 from assembly import build_web_search_port
@@ -332,39 +331,6 @@ def _runtime_with_store(model, tmp_path, monkeypatch, store, lane=None):
     return runtime
 
 
-def _stored_pause(store, **overrides):
-    """Mint one "simple" approval continuation over the book_slot call and
-    save it into the test's store — the resume body names the pause_id
-    (ADR-017 D3: the request carries no blob)."""
-    values = {
-        "pipeline": "simple",
-        "step_index": 0,
-        "pending_calls": (("book_slot", {"slot_id": "s9"}),),
-        "question": "How are complaints handled?",
-        "user_id": CALLER_IDENTITY,
-        "run_id": "run-orig",
-        "lifetime_s": 3600,
-    }
-    values.update(overrides)
-    minted_at = values.pop("minted_at", None)
-    nonce = values.pop("nonce", "n" * 32)
-    continuation = mint_continuation(**values, nonce=nonce)
-    if minted_at is not None:
-        continuation = continuation.model_copy(update={"minted_at": minted_at})
-    pause_id = new_pause_id()
-    record = PauseRecord(
-        pause_id=pause_id,
-        blob=serialize_continuation(continuation),
-        nonce=nonce,
-        user_binding=continuation.user_id,
-        minted_at=continuation.minted_at,
-        lifetime_s=continuation.lifetime_s,
-        expires_at=continuation.minted_at + continuation.lifetime_s + PAUSE_RECORD_GRACE_S,
-    )
-    asyncio.run(store.save(record))
-    return pause_id
-
-
 def _resume_body(pause_id, decisions):
     return {**BODY, "resume": {"pause_id": pause_id, "decisions": decisions}}
 
@@ -379,7 +345,7 @@ def test_a_refused_resume_answers_422_before_any_stream_byte(tmp_path, monkeypat
     _runtime_with_store(model, tmp_path, monkeypatch, store, lane=lane)
     # One pending call, ZERO decisions: the coverage refusal — an honest,
     # deterministic cause that needs no clock control.
-    pause_id = _stored_pause(store)
+    pause_id = stored_pause(store, user_id=CALLER_IDENTITY)
     body = _resume_body(pause_id, [])
 
     with TestClient(app_module.app) as client:
@@ -412,7 +378,7 @@ def test_a_valid_resume_passes_the_gate_and_opens_the_stream(tmp_path, monkeypat
     model = ScriptedLoopModel((ModelTurn(content="never reached"),))
     store = FakePauseStore()
     _runtime_with_store(model, tmp_path, monkeypatch, store)
-    pause_id = _stored_pause(store)
+    pause_id = stored_pause(store, user_id=CALLER_IDENTITY)
     body = _resume_body(pause_id, [{"call_index": 0, "approve": True}])
 
     with TestClient(app_module.app) as client:
@@ -432,7 +398,7 @@ def test_a_pause_bound_to_another_user_answers_422_before_any_stream_byte(tmp_pa
     model = ScriptedLoopModel((ModelTurn(content="never reached"),))
     store = FakePauseStore()
     _runtime_with_store(model, tmp_path, monkeypatch, store)
-    pause_id = _stored_pause(store, user_id="someone-else")
+    pause_id = stored_pause(store, user_id="someone-else")
     body = _resume_body(pause_id, [{"call_index": 0, "approve": True}])
 
     with TestClient(app_module.app) as client:
@@ -455,7 +421,7 @@ def test_an_unknown_pause_answers_404_and_an_expired_one_410(tmp_path, monkeypat
     model = ScriptedLoopModel((ModelTurn(content="never reached"),))
     store = FakePauseStore()
     _runtime_with_store(model, tmp_path, monkeypatch, store)
-    expired_id = _stored_pause(store, minted_at=time.time() - 4000)
+    expired_id = stored_pause(store, user_id=CALLER_IDENTITY, minted_at=time.time() - 4000)
     body_expired = _resume_body(expired_id, [{"call_index": 0, "approve": True}])
     body_unknown = _resume_body("p" * 32, [{"call_index": 0, "approve": True}])
 
@@ -476,7 +442,7 @@ def test_a_consumed_pause_answers_409_before_any_stream_byte(tmp_path, monkeypat
     model = ScriptedLoopModel((ModelTurn(content="never reached"),))
     store = FakePauseStore()
     _runtime_with_store(model, tmp_path, monkeypatch, store)
-    pause_id = _stored_pause(store)
+    pause_id = stored_pause(store, user_id=CALLER_IDENTITY)
     store.consumed.add(pause_id)
     body = _resume_body(pause_id, [{"call_index": 0, "approve": True}])
 
@@ -496,7 +462,7 @@ def test_a_store_outage_at_the_gate_answers_503(tmp_path, monkeypatch):
     model = ScriptedLoopModel((ModelTurn(content="never reached"),))
     store = FakePauseStore()
     _runtime_with_store(model, tmp_path, monkeypatch, store)
-    pause_id = _stored_pause(store)
+    pause_id = stored_pause(store, user_id=CALLER_IDENTITY)
     store.fail_load = True
     body = _resume_body(pause_id, [{"call_index": 0, "approve": True}])
 
@@ -1026,7 +992,7 @@ def test_a_stream_closed_before_any_terminal_re_arms_the_pause(tmp_path, monkeyp
     model = ScriptedLoopModel((ModelTurn(content="never reached"),))
     store = FakePauseStore()
     orchestrator = _runtime(model, tmp_path, pause_store=store)
-    pause_id = _stored_pause(store)
+    pause_id = stored_pause(store, user_id=CALLER_IDENTITY)
     request = app_module.AgentRunRequest(
         question="q",
         deadline_ms=5000,
@@ -1076,7 +1042,7 @@ def test_a_cancel_landing_inside_the_gate_re_arms_the_pause(tmp_path, monkeypatc
     model = ScriptedLoopModel((ModelTurn(content="never reached"),))
     store = FakePauseStore()
     orchestrator = _runtime(model, tmp_path, pause_store=store)
-    pause_id = _stored_pause(store)
+    pause_id = stored_pause(store, user_id=CALLER_IDENTITY)
     request = app_module.AgentRunRequest(
         question="q",
         deadline_ms=5000,

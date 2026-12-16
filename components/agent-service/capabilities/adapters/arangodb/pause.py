@@ -137,7 +137,6 @@ class ArangoPauseStore:
         doc = {
             "_key": record.pause_id,
             "nonce": record.nonce,
-            "user_binding": record.user_binding,
             "blob": fernet.encrypt(record.blob.encode("utf-8")).decode("ascii"),
             "minted_at": record.minted_at,
             "lifetime_s": record.lifetime_s,
@@ -147,6 +146,10 @@ class ArangoPauseStore:
             "expires_at": record.expires_at,
             "consumed": False,
             "consumed_at": None,
+            # The binding is identity data (the caller's iss#sub composite):
+            # the at-rest encryption covers it like the blob — the doc
+            # stores no plaintext identity.
+            "user_binding": fernet.encrypt(record.user_binding.encode("utf-8")).decode("ascii"),
         }
         try:
             await asyncio.to_thread(self._db.collection(_COLLECTION).insert, doc)
@@ -167,7 +170,8 @@ class ArangoPauseStore:
             return None
         try:
             blob = fernet.decrypt(doc["blob"].encode("utf-8")).decode("utf-8")
-        except (InvalidToken, KeyError, UnicodeDecodeError) as failure:
+            binding = fernet.decrypt(doc["user_binding"].encode("utf-8")).decode("utf-8")
+        except (InvalidToken, KeyError, UnicodeDecodeError, TypeError) as failure:
             raise PauseCorrupt(f"the stored pause {pause_id!r} did not decrypt: {type(failure).__name__}") from failure
         # The envelope gets its own guard: a row whose fields are missing
         # or mistyped (hand-edited, half-migrated) is corrupt like a
@@ -179,7 +183,10 @@ class ArangoPauseStore:
             name
             for name in ("minted_at", "lifetime_s", _TTL_FIELD)
             if isinstance(doc.get(name), bool) or not isinstance(doc.get(name), (int, float))
-        ] + [name for name in ("_key", "nonce", "user_binding") if not isinstance(doc.get(name), str)]
+        ] + [name for name in ("_key", "nonce") if not isinstance(doc.get(name), str)]
+        consumed_at = doc.get("consumed_at")
+        if consumed_at is not None and (isinstance(consumed_at, bool) or not isinstance(consumed_at, (int, float))):
+            mistyped.append("consumed_at")
         if missing or mistyped:
             raise PauseCorrupt(
                 f"the stored pause {pause_id!r} has a corrupt envelope (missing: {missing}, mistyped: {mistyped})"
@@ -189,12 +196,12 @@ class ArangoPauseStore:
                 pause_id=doc["_key"],
                 blob=blob,
                 nonce=doc["nonce"],
-                user_binding=doc["user_binding"],
+                user_binding=binding,
                 minted_at=doc["minted_at"],
                 lifetime_s=doc["lifetime_s"],
                 expires_at=doc[_TTL_FIELD],
                 consumed=bool(doc.get("consumed", False)),
-                consumed_at=doc.get("consumed_at"),
+                consumed_at=consumed_at,
             )
         except (KeyError, TypeError, ValueError) as failure:
             raise PauseCorrupt(

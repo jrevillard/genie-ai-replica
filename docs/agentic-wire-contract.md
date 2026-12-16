@@ -73,6 +73,23 @@ for every resume refusal: the claim is released by the refusal, and a
 caller that repairs the request is admitted again — nothing was consumed
 (a refusal never consumes; only a fully validated resume does).
 
+**The residual stranded-pause window (accepted, bounded).** The gate
+consumes the record BEFORE the stream object exists, and a pause whose
+run never delivered a terminal is re-armed on three of the four no-outcome
+exits: the gate's own interrupted consume, the cancelled run, and the
+stream generator's teardown before any terminal. The fourth — the caller
+(or its proxy) vanishing in the instant between the consume committing and
+the stream's first byte, with the cancellation never reaching the
+generator — has no live handler left to re-arm it. That window is the
+same class as a process crash (no loop survives to re-arm); both are
+BOUNDED, not covered: the record erases at the TTL
+(`minted_at + lifetime_s + PAUSE_RECORD_GRACE_S`), and until then a retry
+answers the honest 409. A deploy that lands while a caller has a live
+paused turn minted by the previous build reads the same way — the new
+agent store holds no record under the old pause's id, so the decision
+answers 404 `PAUSE_NOT_FOUND` even while the old TTL had hours left;
+the in-flight pauses of a deploy window die with it.
+
 ## 2. The stream — the seam envelope
 
 `text/event-stream`. Every frame is one `data:` line:

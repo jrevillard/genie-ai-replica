@@ -477,13 +477,17 @@ async function proxyAgentRun({
     streamFinished = true;
     return res.status(422).json(passthroughBody(parsed) || { error: 'invalid_run_request' });
   }
-  if (status === 404 || status === 409 || status === 410) {
+  if (resume && (status === 404 || status === 409 || status === 410)) {
     // The pause gate's own refusals (ADR-017 D3): not-found, single-use
     // and expiry are the AGENT STORE's answers now, relayed VERBATIM —
     // the status and the body are the contract the clients already pin
     // (`PAUSE_ALREADY_DECIDED` / `PAUSE_EXPIRED` / `PAUSE_NOT_FOUND`).
     // There is no BFF-side decision record behind them anymore: nothing
-    // to revert, the refusal IS the single-use fact.
+    // to revert, the refusal IS the single-use fact. GATED on the resume:
+    // an ORDINARY run cannot refuse at the pause gate — its 404 is a
+    // routing fault, and the catch-all below classifies it honestly
+    // instead of borrowing the gate's client-facing meaning (the same
+    // split agent-json-result.js makes).
     const parsed = await readRefusalBody(status);
     if (parsed === CLIENT_GONE) {
       return;

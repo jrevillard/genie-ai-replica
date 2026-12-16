@@ -1050,7 +1050,13 @@ async def runs(body: RunRequestBody):
         # 200 whose SSE body refuses. The BFF relays those bodies verbatim
         # (there is no BFF-side decision record to revert anymore — the
         # gate consumed nothing on a refusal, and the winner of a racing
-        # pair owns the pause).
+        # pair owns the pause). Every no-outcome exit re-arms the consumed
+        # pause EXCEPT one: a caller vanishing in the instant between the
+        # consume committing and the stream's first byte leaves no live
+        # handler to re-arm — the same bounded-not-covered class as a
+        # process crash, recorded on the wire contract's residual-window
+        # note (the TTL erasure bounds it; a retry answers the honest 409
+        # until it).
         resumed = await runtime.resume_segment(request)
     except ResumeRefused as refused:
         # The refusal branch sits OUTSIDE the try, with its own release: an

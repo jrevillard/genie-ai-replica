@@ -176,12 +176,16 @@ def test_save_stores_an_encrypted_blob_with_the_record_envelope():
     doc = db.docs[PAUSE_ID]
     assert doc["_key"] == PAUSE_ID
     assert doc["nonce"] == NONCE
-    assert doc["user_binding"] == BINDING
     assert doc["minted_at"] == 1000.0
     assert doc["lifetime_s"] == 3600
     assert doc["expires_at"] == 9999.0  # verbatim — no re-derivation
     assert doc["consumed"] is False
     assert doc["consumed_at"] is None
+    # The binding is identity data (the caller's iss#sub): the at-rest
+    # encryption covers it too, not just the blob — the doc stores no
+    # plaintext binding.
+    assert doc["user_binding"] != BINDING
+    assert _fernet().decrypt(doc["user_binding"].encode()).decode() == BINDING
     # The stored blob is NOT the plaintext: it decrypts to it under the
     # same secret, and reads as garbage to a reader without one.
     assert BLOB not in doc["blob"]
@@ -259,6 +263,10 @@ def test_load_of_a_corrupt_envelope_is_corrupt_never_a_crash():
         asyncio.run(_store(db).load(PAUSE_ID))
     db.docs[PAUSE_ID]["minted_at"] = 1000.0
     db.docs[PAUSE_ID]["nonce"] = 42
+    with pytest.raises(PauseCorrupt):
+        asyncio.run(_store(db).load(PAUSE_ID))
+    db.docs[PAUSE_ID]["nonce"] = NONCE
+    db.docs[PAUSE_ID]["consumed_at"] = "not-a-number"
     with pytest.raises(PauseCorrupt):
         asyncio.run(_store(db).load(PAUSE_ID))
 

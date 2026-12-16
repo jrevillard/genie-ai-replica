@@ -2215,6 +2215,28 @@ describe('proxyAgentRun — posture failures (401 propagates, others fail closed
     expect(response.body.error).toBe('UNAUTHENTICATED');
     expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
   });
+
+  it('a 404 on an ORDINARY run (no resume) is the catch-all upstream failure, never the pause gate’s meaning', async () => {
+    // The refusal ladder (404/409/410) exists for the decision endpoint's
+    // RESUMED run — the run body carries the resume. An ordinary run
+    // cannot refuse at the pause gate: a 404 here is a routing
+    // misconfiguration (wrong agent path, swept proxy), and the honest
+    // answer is the upstream-failure catch-all (502), not a
+    // client-facing `resume_refused` that would mislabel the fault.
+    axios.post.mockResolvedValue({
+      status: 404,
+      headers: {},
+      data: dataStream('{"error":"Not Found","message":"route nope"}')
+    });
+
+    const res = fakeRes();
+    await directRun(res);
+    await flush();
+
+    expect(res.statusCode).toBe(502);
+    expect(res.jsonBody.error).toBe('AGENT_SERVICE_UNAVAILABLE');
+    expect(res.jsonBody.message).toBe('route nope');
+  });
 });
 
 // ── execution attribution and observability ────────────────────────────────

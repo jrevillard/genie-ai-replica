@@ -41,6 +41,7 @@ jest.mock('../../services/query-service', () => ({
   createConversationFromQuery: jest.fn(),
   linkQueryToMessage: jest.fn(),
   resolveAgentPause: jest.fn(),
+  deleteQuery: jest.fn(),
   resolveFanoutPosture: jest.fn(),
   buildAgentCallerContext: jest.fn(),
   pickUserText: jest.fn(),
@@ -3129,6 +3130,33 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
     expect(response.status).toBe(410);
     expect(response.body.error).toBe('PAUSE_EXPIRED');
     expect(response.body.message).toContain('3600');
+  });
+
+  it('a pre-stream refusal deletes the freshly created resumed doc — no phantom turn', async () => {
+    // The refusal arrives AFTER initStreamQuery created the resumed turn's
+    // doc: a re-decide (double-click, retry on a decided pause) would
+    // otherwise accumulate phantom unanswered turns per retry. The refusal
+    // branch deletes the doc it just created (its own — the winner of a
+    // racing pair created and keeps a DIFFERENT doc).
+    setupPauseResolution();
+    queryService.initStreamQuery.mockResolvedValue({
+      queryId: 'q-resumed',
+      opeaUrl: 'http://chatqna:8888/v1/chatqna',
+      opeaPayload: { messages: [] },
+      authHeaders: { authorization: `Bearer ${validToken}` },
+      queryData: { userId: 'user-123', sessionId: 's1', messages: [] }
+    });
+    const refusalStream = new Readable({ read() {} });
+    refusalStream.push(
+      JSON.stringify({ error: 'PAUSE_ALREADY_DECIDED', message: 'this pause was already decided — single use' })
+    );
+    refusalStream.push(null);
+    axios.post.mockResolvedValue({ status: 409, headers: {}, data: refusalStream });
+
+    const response = await authDecide('q1', 'pause-123', { decision: DECISION });
+
+    expect(response.status).toBe(409);
+    expect(queryService.deleteQuery).toHaveBeenCalledWith('q-resumed');
   });
 
   it('refuses a multi-call pause with the honest arity error and records nothing', async () => {

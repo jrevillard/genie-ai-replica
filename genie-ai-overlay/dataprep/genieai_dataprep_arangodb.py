@@ -4487,10 +4487,11 @@ class GenieArangoDataprep(OpeaArangoDataprep):
             self._initialize_embeddings()
 
         # #2848: the label vocabulary rides embed_documents like every other
-        # embed input — the taxonomy labels are short by construction, but a
-        # payload-supplied file_label over the window ceiling would 422 the
-        # whole file out of a path with no classifier. Bound the EMBED input
-        # only (head-kept): selection still maps the full label text.
+        # embed input — the taxonomy is the pool here and carries NO length
+        # bound at fetch (payload file_labels reach only the post-selection
+        # ACL union, never this path), so one over-ceiling entry would 422
+        # the whole file out of a path with no classifier. Bound the EMBED
+        # input only (head-kept): selection still maps the full label text.
         label_ceiling = embed_window_ceiling(resolve_embed_window())
         embed_labels = (
             all_labels

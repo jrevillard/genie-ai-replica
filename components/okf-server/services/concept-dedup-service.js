@@ -89,6 +89,10 @@ async function groupDuplicates(rows, opts = {}) {
   // must not overwrite each other's hash.
   const idOf = rows.map((r) => norm(r.concept_id));
   const hashOf = rows.map((r) => bodyHash(r.body));
+  // hashByRow is keyed by ROW IDENTITY: the group signal below looks its
+  // members up in the SAME array the caller passed. A caller that clones
+  // rows between passes would look up a copy and read `undefined` — the
+  // exact signal would then be silently wrong. Pass the same elements.
   const hashByRow = new Map(rows.map((r, i) => [r, hashOf[i]]));
   const near = await findNearDuplicateGroupsDetailed(
     rows.map((r, i) => ({

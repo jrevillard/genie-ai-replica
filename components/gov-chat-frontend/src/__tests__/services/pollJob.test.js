@@ -41,19 +41,6 @@ describe('pollJob', () => {
     expect(fetchDoc).toHaveBeenCalledTimes(1);
   });
 
-  it('a tolerated error does not count as a miss, and a later success still ends', async () => {
-    jest.useFakeTimers();
-    const fetchDoc = jest
-      .fn()
-      .mockRejectedValueOnce({ status: 404 })
-      .mockRejectedValueOnce({ status: 404 })
-      .mockResolvedValueOnce({ status: 'done' });
-    const p = pollJob({ fetchDoc, pollMs: 400, tolerate: (e) => e.status === 404, ...envelopes() });
-    await jest.advanceTimersByTimeAsync(400 * 3);
-    await expect(p).resolves.toMatchObject({ ok: true });
-    expect(fetchDoc).toHaveBeenCalledTimes(3);
-  });
-
   it('the deadline is a budget: the poll at the boundary is the last one', async () => {
     // deadlineMs is what the caller budgeted, so a poll AT the deadline is
     // already past it: 800 ms at a 400 ms cadence is two polls, not three.

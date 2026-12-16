@@ -15,9 +15,11 @@ const PAIRING_REASONS = {
 };
 
 // A cause may be an Error, a plain details object ({code}) or anything else a
-// driver hands over. It must never throw: this runs in the LAST middleware, so
-// a coercion error would replace the real error and lose the response. A bare
-// String() throws on a null-prototype object or a Symbol cause.
+// driver hands over. It never throws for driver-shaped causes (Errors, plain
+// objects, primitives): this runs in the LAST middleware, so a coercion error
+// would replace the real error and lose the response. A bare concatenation
+// throws on a null-prototype object or a Symbol; String() still throws on the
+// null-prototype one. A cause with hostile own getters is out of scope.
 function describeCause(cause) {
   if (!cause) return '';
   const detail = cause.stack || cause.message || cause.code;

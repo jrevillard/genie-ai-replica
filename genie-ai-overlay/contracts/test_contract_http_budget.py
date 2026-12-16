@@ -399,13 +399,22 @@ def _exotic_alias_bindings(tree: ast.Module, aliases: set[str]) -> list[str]:
                     and all(isinstance(t, (ast.Name, ast.Attribute)) for t in targets)
                     and bool(_callee_names(value_callee) & aliases)
                 )
-                # A Call or Lambda value is covered by a more specific
-                # report at the call level — a construction the walk reads
-                # (``llm = ChatOpenAI(...)``) or one that PASSES the
-                # constructor (``make_llm = functools.partial(ChatOpenAI,
-                # ...)``) — or by the parameter-default arm (a Lambda); the
-                # binding marker would only duplicate those.
-                covered_elsewhere = isinstance(value, (ast.Call, ast.Lambda))
+                # A Call value is covered by a more specific report at the
+                # call level — a construction the walk reads (``llm =
+                # ChatOpenAI(...)``) or one that PASSES the constructor
+                # (``make_llm = functools.partial(ChatOpenAI, ...)``); the
+                # binding marker would only duplicate those. A Lambda value
+                # whose parameter DEFAULTS mention the constructor is
+                # covered by the parameter-default arm; a lambda carrying
+                # the constructor only in its BODY (``f = lambda:
+                # ChatOpenAI``) is NOT — it reports here.
+                covered_elsewhere = isinstance(value, ast.Call) or (
+                    isinstance(value, ast.Lambda)
+                    and any(
+                        _callee_names(default) & aliases
+                        for default in list(value.args.defaults) + [d for d in value.args.kw_defaults if d is not None]
+                    )
+                )
                 if not resolvable and not covered_elsewhere:
                     for target in targets:
                         if isinstance(target, (ast.Name, ast.Attribute, ast.Subscript)):
@@ -425,11 +434,13 @@ def _chatopenai_aliases(tree: ast.Module) -> tuple[set[str], list[str]]:
     (``class MyChat(ChatOpenAI)``) builds the same client under another name,
     so it is followed too.
 
-    Returns ``(aliases, opaque)``: the names, the markers for a SUBCLASS that
-    carries its own retry state — a class-level ``max_retries`` default or a
-    custom ``__init__`` — and the bindings the follower cannot turn into names
-    (``_exotic_alias_bindings``). A clean subclass is followed like any other
-    alias.
+    Returns ``(aliases, opaque)``: the names, and the markers for a SUBCLASS
+    that carries its own retry state — a class-level ``max_retries`` default
+    or a custom ``__init__``. A clean subclass is followed like any other
+    alias. The bindings the follower cannot turn into names are collected
+    separately, by ``_exotic_alias_bindings``, and extended onto the scan's
+    opaque list in ``_chatopenai_retry_ladder`` — they do NOT flow through
+    this return.
     """
     aliases = {"ChatOpenAI"}
     opaque: list[str] = []
@@ -654,9 +665,14 @@ def _chatopenai_retry_ladder(source: str) -> _RetryLadder:
             # A chained RETRY wrapper on a construction —
             # ``ChatOpenAI(...).with_retry(stop_after_attempt=3)`` — is an
             # application-level ladder on top of the client's own, and
-            # langchain composes them. ``with_config``/``bind`` only re-wrap
-            # the call, so they stay clean.
-            elif methods & _RETRY_WRAPPER_METHODS and _referenced_names(node.func) & aliases:
+            # langchain composes them. ANY wrapper-method call reports: the
+            # two-line spelling (``llm = ChatOpenAI(...)`` then
+            # ``llm.with_retry(...)``) wraps the same hidden ladder, and a
+            # name bound from a Call is never an alias, so requiring an
+            # alias reference in the callee expression would let the
+            # common spelling through. ``with_config``/``bind`` only
+            # re-wrap the call, so they stay clean.
+            elif methods & _RETRY_WRAPPER_METHODS:
                 opaque.append(f"{ast.unparse(node.func)}(...) wraps the construction in a retry ladder")
             # A construction through a name this scan does not follow,
             # carrying an unreadable retry kwarg (#2798): a ChatOpenAI
@@ -1223,6 +1239,21 @@ def test_the_retry_ladder_scan_reads_the_spread_forms_too():
             "ChatOpenAI(model='m', timeout=VLLM_TIMEOUT).with_retry(stop_after_attempt=3)",
             [],
             ["ChatOpenAI(model='m', timeout=VLLM_TIMEOUT).with_retry(...) wraps the construction in a retry ladder"],
+        ),
+        (
+            "a retry wrapper on a bound instance, the two-line spelling",
+            "llm = ChatOpenAI(model='m')\nllm.with_retry(stop_after_attempt=3)",
+            [],
+            ["llm.with_retry(...) wraps the construction in a retry ladder"],
+        ),
+        (
+            "a lambda carrying the constructor only in its body",
+            "f = lambda: ChatOpenAI\nf()(model='m', max_retries=5)",
+            [],
+            [
+                "f = ... binds the constructor",
+                UNFOLLOWED_CONSTRUCTION.format(callee="f()"),
+            ],
         ),
         (
             "a constructor bound by a walrus",

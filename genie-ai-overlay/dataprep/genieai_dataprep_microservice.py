@@ -462,8 +462,12 @@ async def ingest_file_from_repo(payload: DocRepoIngestPayload):
         # must fit the served cap; the configured DATAPREP_CHUNK_SIZE_* are
         # ceilings to clamp, never pins). The probe is a blocking HTTP round
         # trip — asyncio.to_thread keeps the event loop (concurrent lanes'
-        # status/kill endpoints) responsive while it runs.
-        from dataprep.genieai_dataprep_arangodb import (
+        # status/kill endpoints) responsive while it runs. The import targets
+        # the identity this process ALREADY loaded at startup (the same file
+        # is registered above via importlib) — a warm sys.modules hit, and the
+        # ONLY identity that exists in the deployed image (the dev-tree
+        # `dataprep.` package does not resolve there).
+        from integrations.genieai_dataprep_arangodb import (
             EmbedWindowUnusableError,
             ensure_embed_window_usable,
         )
@@ -475,6 +479,17 @@ async def ingest_file_from_repo(payload: DocRepoIngestPayload):
             # remedy travels with the failure) instead of a bare 500.
             raise HTTPException(status_code=422, detail=str(gate_err)) from gate_err
         CHUNK_SIZE = min(get_chunk_size_for_file(payload.fileName), embed_ceiling)
+        # The pair moves together (the same lock-step discipline as the lane
+        # pairs): RecursiveCharacterTextSplitter rejects overlap >= chunk_size,
+        # so a large CHUNK_OVERLAP config paired with a window-clamped chunk
+        # would die INSIDE the accepted task — the exact mid-drain posture the
+        # gate exists to prevent, reintroduced through the sibling knob.
+        if CHUNK_OVERLAP >= CHUNK_SIZE:
+            logger.warning(
+                f"[ ingest ] DATAPREP_CHUNK_OVERLAP={CHUNK_OVERLAP} >= the clamped chunk size {CHUNK_SIZE} "
+                f"(window ceiling {embed_ceiling}) — clamping the overlap to {max(0, CHUNK_SIZE - 1)}."
+            )
+            CHUNK_OVERLAP = max(0, CHUNK_SIZE - 1)
 
         # --- Environment-specific Arango config, still pre-lock: a malformed
         # env value (int() on ARANGO_BATCH_SIZE, for one) must fail before

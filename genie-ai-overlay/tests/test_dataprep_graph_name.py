@@ -36,6 +36,7 @@ if "fcntl" not in sys.modules:
         _fcntl.LOCK_UN = 8
         sys.modules["fcntl"] = _fcntl
 
+import dataprep.genieai_dataprep_arangodb as dp_arango  # noqa: E402
 import dataprep.genieai_dataprep_microservice as micro  # noqa: E402
 from dataprep.genieai_dataprep_arangodb import GenieArangoDataprep  # noqa: E402
 
@@ -56,12 +57,10 @@ def isolated_env(tmp_path, monkeypatch):
     # The embed-window gate (#2844) runs at kick entry against the active
     # embedding backend's discovery route; these tests exercise graph-name
     # threading, not window discovery — satisfy the gate with a
-    # known-authoritative window.
-    monkeypatch.setattr(
-        __import__("dataprep.genieai_dataprep_arangodb", fromlist=["resolve_embed_window"]),
-        "resolve_embed_window",
-        lambda: (512, True),
-    )
+    # known-authoritative window. (The conftest aliases the dev-tree module
+    # under the deployed integrations.* identity the gate resolves through,
+    # so patching dataprep.* reaches the gate.)
+    monkeypatch.setattr(dp_arango, "resolve_embed_window", lambda: 512)
 
 
 def _ingest_call(file_id="f-okf", graph=None, file_name="concept.md"):

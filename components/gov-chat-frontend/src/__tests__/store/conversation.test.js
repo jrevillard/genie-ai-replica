@@ -278,6 +278,57 @@ describe('conversation persistence', () => {
     expect(open.messages[0].isError).toBe(true);
   });
 
+  it('rehydrate derives an OLDER truncation marker even while the entry is mid-stream (#2830)', () => {
+    // The claim the helper was wired for: a sessionStorage payload written
+    // mid-stream (entry isStreaming — the markEntryInterrupted arm) can
+    // still carry an OLDER truncated turn whose metadata holds the marker.
+    // BOTH the in-flight last message and the older answer + its question
+    // must come out marked.
+    sessionStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        openId: 'open',
+        conversations: {
+          open: {
+            messages: [
+              { sender: 'user', content: 'an unrelated earlier question' },
+              { sender: 'user', content: 'older question' },
+              {
+                sender: 'bot',
+                content: 'older partial answer',
+                isStreaming: false,
+                metadata: { answer_interrupted: true }
+              },
+              { sender: 'user', content: 'a newer question' },
+              { sender: 'bot', content: '', isStreaming: true }
+            ],
+            selectedContextItems: [],
+            lastSavedState: { messages: [], contextItems: [] },
+            conversationId: null,
+            title: '',
+            isStreaming: true,
+            streamingQueryId: null,
+            relatedDocuments: []
+          }
+        }
+      })
+    );
+    const store = freshStore();
+    rehydrateConversation(store.state.conversation);
+    const open = store.getters['conversation/openConversation'];
+    const byContent = (content) => open.messages.find((m) => m.content === content);
+    // the dead mid-stream turn renders through the retry affordance; its
+    // own question is marked with it (the markEntryInterrupted contract)
+    expect(open.messages.at(-1).isError).toBe(true);
+    expect(byContent('a newer question').isError).toBe(true);
+    // the older truncation is derived from its persisted marker, its own
+    // question marked with it — and the unrelated earlier turn stays clean
+    expect(byContent('older partial answer').isError).toBe(true);
+    expect(byContent('older partial answer').errorKey).toBe('chatbot.streamingError');
+    expect(byContent('older question').isError).toBe(true);
+    expect(byContent('an unrelated earlier question').isError).toBeFalsy();
+  });
+
   it('markInterrupted marks the aborted question together with its answer', () => {
     // Mutation check: dropping the backward walk from
     // markEntryInterrupted leaves this test green — it is the only

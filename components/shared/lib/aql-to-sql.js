@@ -426,8 +426,9 @@ class AqlToSqlTranslator {
       // The ternary separator closes a branch and opens the next one, like
       // a comparison: a join stripped out of one branch leaves it bare
       // (`? d.y :` / `?  : d.y`), which is not a complete expression. A
-      // bind-variable `:` (`:and`) is part of its name, not a separator.
-      if (char === '?' || (char === ':' && !/\w/.test(text[i + 1] || ' '))) {
+      // bind-variable `:` (`:and`) is part of its name, and an array slice
+      // bound (`a[1:]`) ends at the bracket - neither is a separator.
+      if (char === '?' || (char === ':' && !/^\w/.test(text.slice(i + 1)) && !/^\s*\]/.test(text.slice(i + 1)))) {
         if (expectOperand) refused();
         expectOperand = true;
         i++;

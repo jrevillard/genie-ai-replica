@@ -318,6 +318,42 @@ describe('CpuTranslateBackend', () => {
       expect(backend.messageQueue.size).toBe(0);
     });
 
+    it('a stale error handler from a replaced worker does not drain the live queue', async () => {
+      const staleError = lastHandler('error');
+      lastHandler('exit')(1); // the first worker dies: the backend re-spawns
+      backend.workerReady = true;
+      const liveTranslation = backend.translate(['Hello'], 'en', 'fr').catch((error) => error);
+
+      staleError(new Error('late thread-level failure'));
+
+      expect(backend.messageQueue.size).toBe(1);
+      expect(backend.workerError).toBeNull();
+
+      // Cleanup: settle the pending translation the live worker holds.
+      lastHandler('message')({
+        type: 'translate',
+        success: true,
+        data: { messageId: backend.messageId, translations: ['Bonjour'] }
+      });
+      await liveTranslation;
+    });
+
+    it('a stale exit during shutdown does not null the live worker', () => {
+      const staleExit = lastHandler('exit');
+      staleExit(1); // the first worker dies: the backend re-spawns
+      const liveWorker = backend.worker;
+      expect(liveWorker).not.toBeNull();
+
+      // A shutdown in progress, and the replaced worker's exit arrives
+      // late: the drain still runs, but the LIVE worker must survive it —
+      // nulling it leaves translate() posting to null (the mutation the
+      // unconditional `this.worker = null` was, #2739 fix-review 3).
+      backend.shuttingDown = true;
+      staleExit(1);
+
+      expect(backend.worker).toBe(liveWorker);
+    });
+
     it('terminate never respawns', async () => {
       const spawnsBefore = Worker.mock.calls.length;
 

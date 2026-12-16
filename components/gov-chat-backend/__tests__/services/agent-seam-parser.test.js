@@ -9,7 +9,7 @@ require('../setup-env');
 // validated, and anything else degrades to `{type:'error', raw}` — never a
 // half-valid event that drives client frames.
 
-const { parseAgentSeamLine } = require('../../services/agent-seam-parser');
+const { parseAgentSeamLine, seamSpoke } = require('../../services/agent-seam-parser');
 
 const ENVELOPE = {
   run_id: 'run-abc',
@@ -137,5 +137,21 @@ describe('parseAgentSeamLine — __proto__ exclusion (the parser discipline)', (
     expect(parsed.type).toBe('event');
     expect(parsed.event).toEqual({ run_id: 'r', call_id: null, seq: 0, kind: 'verdict', payload: {} });
     expect({}.x).toBeUndefined();
+  });
+});
+
+describe('seamSpoke — did the stream carry content', () => {
+  it('an event spoke', () => {
+    expect(seamSpoke(parseAgentSeamLine('{"run_id":"r","seq":0,"kind":"run_started"}'))).toBe(true);
+  });
+
+  it('the terminal usage record spoke', () => {
+    // A usage-record-only stream is a completed run, not an event-less one:
+    // the event-less error contract must not claim it.
+    expect(seamSpoke(parseAgentSeamLine('{"usage_record":{"outcome":"answered"}}'))).toBe(true);
+  });
+
+  it('an unparseable line did not speak', () => {
+    expect(seamSpoke(parseAgentSeamLine('not json'))).toBe(false);
   });
 });

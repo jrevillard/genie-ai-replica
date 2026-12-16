@@ -19,7 +19,6 @@ import contextlib
 import gc
 import json
 import os
-import re
 import sys
 import time
 from pathlib import Path
@@ -35,6 +34,7 @@ sys.path.insert(0, str(OVERLAY_ROOT))
 # pytest.ini collects this directory alongside tests/, so the stubs are already
 # in place by the time this module is imported.
 import dataprep.genieai_dataprep_arangodb as dataprep  # noqa: E402
+from tests.test_model_http_policy import _called_name  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -1290,20 +1290,26 @@ class TestThePhaseCeilingMustOutliveTheRetryLadder:
         )
 
 
-class TestTheEnvReferencePageKeepsEveryFamilyRow:
-    """The env-vars reference page keeps a row per phase/batching knob.
+class TestTheEnvReferencePageKeepsEveryReadRow:
+    """The env-vars reference page keeps a row per knob the dataprep module reads.
 
     The page is a third operator-facing surface beside ``env``/compose/chart,
     and no CI job asserted anything about its content: a knob can ship on every
     deployment surface, be read by the service, and carry no row on the page —
     with nothing saying so (#2721 was exactly that for
     ``DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS``). The knob list is DERIVED from the
-    module's env reads rather than hand-listed, so a new family knob cannot
-    dodge the gate, and the family filter is the phase/wall-clock/batching
-    vocabulary this file already pins.
-    """
+    module's env reads rather than hand-listed, and the gate is DENY-BY-DEFAULT:
+    every ``DATAPREP_`` name the module reads must have a row, with no filter
+    in between — a name-based family filter would be a hand list a new knob
+    could dodge (a ``DATAPREP_GRAPH_WORKERS`` matches no phase regex and would
+    ship unrowed). A knob the gate names but nobody wants on the page is a
+    reviewable decision, not a silent pass.
 
-    FAMILY_RE = re.compile(r"PHASE_TIMEOUT|BUDGET|CONCURRENT_BATCHES|PROGRESS_INTERVAL|BATCH_SIZE")
+    Cross-tree note: this overlay suite reads a repo-root ``site/`` file on
+    purpose — the page is the surface under test, and the family vocabulary
+    this file pins has its one home here (``test:python``'s rules:changes
+    carries the page for exactly this reason).
+    """
 
     @staticmethod
     def _env_read_names(source: str) -> set[str]:
@@ -1337,15 +1343,14 @@ class TestTheEnvReferencePageKeepsEveryFamilyRow:
             env_name = first.value if first is not None and isinstance(first.value, str) else None
             if not env_name or not env_name.startswith("DATAPREP_"):
                 continue
-            func = node.func
-            called = func.id if isinstance(func, ast.Name) else getattr(func, "attr", "")
             # The validated shared parsers end in/with ``_env``; the raw shapes
             # are os.getenv / os.environ.get. Any of these is an env READ.
+            called = _called_name(node.func) or ""
             if called in {"getenv", "get"} or called.endswith("_env") or called.startswith("_env"):
                 read_names.add(env_name)
         return read_names
 
-    def _family_knobs_read_by_dataprep(self) -> set[str]:
+    def _dataprep_env_reads(self) -> set[str]:
         source = (OVERLAY_ROOT / "dataprep" / "genieai_dataprep_arangodb.py").read_text(encoding="utf-8")
         return self._env_read_names(source)
 
@@ -1378,12 +1383,11 @@ class TestTheEnvReferencePageKeepsEveryFamilyRow:
             "DATAPREP_SUBSCRIPT_SHAPE",
         }
 
-    def test_every_family_knob_has_a_reference_row(self):
-        knobs = self._family_knobs_read_by_dataprep()
-        family = {name for name in knobs if self.FAMILY_RE.search(name)}
-        # A vacuous family (the read-shape predicate matching nothing) would
-        # pass the row check for the wrong reason — pin the family's identity.
-        assert "DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS" in family, (
+    def test_every_dataprep_env_read_has_a_reference_row(self):
+        knobs = self._dataprep_env_reads()
+        # A vacuous read set (the read-shape predicate matching nothing) would
+        # pass the row check for the wrong reason — pin the walk's identity.
+        assert "DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS" in knobs, (
             "the derivation no longer finds the graph-phase knob — the env-read "
             "shape moved and the family gate is reading nothing"
         )
@@ -1391,10 +1395,11 @@ class TestTheEnvReferencePageKeepsEveryFamilyRow:
         page = (repo_root / "site" / "content" / "en" / "docs" / "reference" / "env-vars.md").read_text(
             encoding="utf-8"
         )
-        missing = sorted(name for name in family if f"| `{name}` |" not in page)
+        missing = sorted(name for name in knobs if f"| `{name}` |" not in page)
         assert not missing, (
-            "the env-vars reference page has no row for these shipped knobs — add one row "
-            f"per knob (site/content/en/docs/reference/env-vars.md): {', '.join(missing)}"
+            "the env-vars reference page has no row for these knobs the dataprep module "
+            f"reads — add one row per knob (site/content/en/docs/reference/env-vars.md): "
+            f"{', '.join(missing)}"
         )
 
 

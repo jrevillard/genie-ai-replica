@@ -83,17 +83,17 @@ def parse_manifest(text: str) -> list[dict]:
     return entries
 
 
-def _scan_marker_blocks() -> dict[str, list[list[str]]]:
+def _scan_marker_blocks() -> dict[str, list[tuple[str, list[str]]]]:
     """Collect each ``# OVERRIDE`` marker and its comment block.
 
     A marker's record can span more than one comment line (the ``test:`` field
     rides a continuation line, e.g. the MCPFuncType marker in core/constants.py).
-    Returns ``{override_id: [block, ...]}`` where each block is the list of
-    consecutive comment lines from the marker line onward, with the leading
-    ``#`` and surrounding whitespace stripped. Documentation placeholders
-    (``<module>.<name>``) are skipped.
+    Returns ``{override_id: [(disposition, block), ...]}`` where each block is
+    the list of consecutive comment lines from the marker line onward, with the
+    leading ``#`` and surrounding whitespace stripped. Documentation
+    placeholders (``<module>.<name>``) are skipped.
     """
-    found: dict[str, list[list[str]]] = {}
+    found: dict[str, list[tuple[str, list[str]]]] = {}
     for pattern in SCAN_PATTERNS:
         for path in OVERLAY_ROOT.glob(pattern):
             if not path.is_file():
@@ -123,7 +123,7 @@ def _scan_marker_blocks() -> dict[str, list[list[str]]]:
                         # next marker, not to this one.
                         break
                     block.append(stripped.lstrip("#").strip())
-                found.setdefault(marker_id, []).append(block)
+                found.setdefault(marker_id, []).append((match.group(2), block))
     return found
 
 
@@ -133,11 +133,9 @@ def scan_markers() -> dict[str, set[str]]:
     Returns ``{override_id: set(dispositions)}``.
     """
     found: dict[str, set[str]] = {}
-    for marker_id, blocks in _scan_marker_blocks().items():
-        for block in blocks:
-            match = MARKER_RE.search("# " + block[0]) if block else None
-            if match:
-                found.setdefault(marker_id, set()).add(match.group(2))
+    for marker_id, records in _scan_marker_blocks().items():
+        for disposition, _block in records:
+            found.setdefault(marker_id, set()).add(disposition)
     return found
 
 
@@ -165,8 +163,8 @@ def scan_marker_tests() -> dict[str, set[str]]:
     segment is absent from the result — the field is optional.
     """
     found: dict[str, set[str]] = {}
-    for marker_id, blocks in _scan_marker_blocks().items():
-        for block in blocks:
+    for marker_id, records in _scan_marker_blocks().items():
+        for _disposition, block in records:
             for line in block:
                 line = NOQA_RE.sub("", line).strip()
                 for segment in line.split("|"):
@@ -233,17 +231,24 @@ def validate() -> int:
     # The marker mirrors the manifest's ``test:`` list: one copy updated and
     # the other left behind is the drift the field exists to prevent (a test
     # renamed away leaves a dangling path in both). The mirror is checked in
-    # BOTH directions: whichever copy declares the field, the other must
-    # declare the same paths.
+    # BOTH directions in one pass: whichever copy declares the field, the
+    # other must declare the same paths.
     marker_tests = scan_marker_tests()
     for entry in entries:
         override_id = entry.get("override")
-        manifest_tests = entry.get("test")
-        if not manifest_tests or override_id is None:
+        if override_id is None:
             continue
         line = entry.get("_line", "?")
-        expected = _split_test_paths(manifest_tests)
+        manifest_tests = entry.get("test")
         actual = marker_tests.get(override_id)
+        if not manifest_tests:
+            if actual:
+                _fail(
+                    f"line {line}: the marker for {override_id!r} lists test: "
+                    f"{sorted(actual)} but the manifest entry records no test: field"
+                )
+            continue
+        expected = _split_test_paths(manifest_tests)
         if actual is None:
             _fail(
                 f"line {line}: manifest lists test: {sorted(expected)} for {override_id!r} "
@@ -254,17 +259,6 @@ def validate() -> int:
                 f"line {line}: the marker's test: field disagrees with the manifest entry "
                 f"for {override_id!r}: manifest={sorted(expected)} marker={sorted(actual)}"
             )
-
-    entries_by_id = {entry.get("override"): entry for entry in entries if entry.get("override") is not None}
-    for marker_id in sorted(marker_tests):
-        entry = entries_by_id.get(marker_id)
-        if entry is None or entry.get("test"):
-            continue
-        line = entry.get("_line", "?")
-        _fail(
-            f"line {line}: the marker for {marker_id!r} lists test: "
-            f"{sorted(marker_tests[marker_id])} but the manifest entry records no test: field"
-        )
 
     if _errors:
         for message in _errors:

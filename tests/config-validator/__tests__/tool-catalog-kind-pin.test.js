@@ -1,8 +1,8 @@
 const path = require('path');
 const fs = require('fs');
-const os = require('os');
 const { spawnSync } = require('child_process');
 const { extractCiShellBlocks } = require('../validators/extract-ci-shell');
+const { withTree } = require('../validators/temp-tree');
 
 const ROOT = path.resolve(__dirname, '../../..');
 const CI_FILE = path.join(ROOT, '.gitlab-ci.yml');
@@ -72,16 +72,6 @@ function runBlock(tmpRoot) {
 const describeIfPython = python3Available() ? describe : describe.skip;
 
 describeIfPython('chart:lint tool-catalog kind pin reads the ToolKind source', () => {
-  let tmpRoot;
-
-  beforeEach(() => {
-    tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tool-catalog-pin-'));
-  });
-
-  afterEach(() => {
-    fs.rmSync(tmpRoot, { recursive: true, force: true });
-  });
-
   test('the tool-catalog block is extractable from .gitlab-ci.yml', () => {
     // A reworded print string or a changed block shape would make every
     // proof below vanish as a silent skip — this assertion is the tripwire.
@@ -89,37 +79,43 @@ describeIfPython('chart:lint tool-catalog kind pin reads the ToolKind source', (
   });
 
   test('a catalog over the real vocabulary passes', () => {
-    buildFixtureTree(tmpRoot, ['retrieval', 'fact', 'scratch']);
-    const r = runBlock(tmpRoot);
-    expect(r.status).toBe(0);
-    expect(r.stdout).toContain('all clean');
+    withTree('tool-catalog-pin-', {}, (tmpRoot) => {
+      buildFixtureTree(tmpRoot, ['retrieval', 'fact', 'scratch']);
+      const r = runBlock(tmpRoot);
+      expect(r.status).toBe(0);
+      expect(r.stdout).toContain('all clean');
+    });
   });
 
   test('a kind outside the vocabulary fails (the gate can fail)', () => {
-    buildFixtureTree(tmpRoot, ['retrieval', 'bogus']);
-    const r = runBlock(tmpRoot);
-    expect(r.status).not.toBe(0);
-    expect(`${r.stdout}${r.stderr}`).toContain('unknown kind');
+    withTree('tool-catalog-pin-', {}, (tmpRoot) => {
+      buildFixtureTree(tmpRoot, ['retrieval', 'bogus']);
+      const r = runBlock(tmpRoot);
+      expect(r.status).not.toBe(0);
+      expect(`${r.stdout}${r.stderr}`).toContain('unknown kind');
+    });
   });
 
   test('the vocabulary follows kernel_contracts.py, not a hand copy', () => {
     // The SAME catalog against the unmutated source refuses 'draft'...
     const source = fs.readFileSync(path.join(ROOT, KIND_SOURCE), 'utf8');
     expect(source).not.toContain('draft');
-    buildFixtureTree(tmpRoot, ['draft']);
-    expect(runBlock(tmpRoot).status).not.toBe(0);
+    withTree('tool-catalog-pin-', {}, (tmpRoot) => {
+      buildFixtureTree(tmpRoot, ['draft']);
+      expect(runBlock(tmpRoot).status).not.toBe(0);
 
-    // ...and the pin accepts it the moment the DEFINITION declares it —
-    // proof the block reads the file, not a copied tuple.
-    const mutated = source.replace(
-      'ToolKind = Literal["retrieval", "fact", "scratch"]',
-      'ToolKind = Literal["retrieval", "fact", "scratch", "draft"]'
-    );
-    expect(mutated).not.toBe(source);
-    fs.rmSync(tmpRoot, { recursive: true, force: true });
-    tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'tool-catalog-pin-'));
-    buildFixtureTree(tmpRoot, ['draft'], mutated);
-    const r = runBlock(tmpRoot);
-    expect(r.status).toBe(0);
+      // ...and the pin accepts it the moment the DEFINITION declares it —
+      // proof the block reads the file, not a copied tuple. buildFixtureTree
+      // overwrites every file it writes, so the same tree takes the second
+      // pass directly.
+      const mutated = source.replace(
+        'ToolKind = Literal["retrieval", "fact", "scratch"]',
+        'ToolKind = Literal["retrieval", "fact", "scratch", "draft"]'
+      );
+      expect(mutated).not.toBe(source);
+      buildFixtureTree(tmpRoot, ['draft'], mutated);
+      const r = runBlock(tmpRoot);
+      expect(r.status).toBe(0);
+    });
   });
 });

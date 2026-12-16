@@ -34,9 +34,14 @@ describe('QueryService query-store port', () => {
 
   it('setQueryStore rejects a connector missing a port method', () => {
     const service = require('../../src/host/chat/query-service');
-    expect(() => service.setQueryStore({ saveQuery: jest.fn(), updateQuery: jest.fn(), findQuery: jest.fn() })).toThrow(
-      /query-store does not implement the port \(removeQuery\)/
-    );
+    expect(() =>
+      service.setQueryStore({
+        saveQuery: jest.fn(),
+        updateQuery: jest.fn(),
+        findQuery: jest.fn(),
+        findOwnedQuery: jest.fn()
+      })
+    ).toThrow(/query-store does not implement the port \(removeQuery\)/);
   });
 
   it('reads a query through the connector', async () => {

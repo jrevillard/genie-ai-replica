@@ -123,7 +123,9 @@ describe('concept-dedup factory — the terminal mirror', () => {
       settled.push(job.status);
       return false;
     });
-    const deps = makeDeps({ jobs: { create: createJobRegistry({ prefix: 'dd' }).create, get: async (id) => null, settle: settleStub } });
+    const deps = makeDeps({
+      jobs: { create: createJobRegistry({ prefix: 'dd' }).create, get: async (_id) => null, settle: settleStub }
+    });
     const svc = createConceptDedup(deps);
     svc.startAnalysis('r-1');
     await new Promise((r) => setTimeout(r, 20));

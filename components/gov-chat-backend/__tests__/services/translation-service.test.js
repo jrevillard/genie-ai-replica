@@ -149,16 +149,6 @@ describe('TranslationService', () => {
     return translationService;
   };
 
-  // An endpoint of its own says "GPU API configured" even with no GPU node
-  // host — a deployment may route through a proxy that sets only this.
-  const gpuApi = (overrides = {}) => ({
-    endpointExplicit: true,
-    init: jest.fn().mockResolvedValue(undefined),
-    getLanguageCode: (l) => l,
-    translate: mockGpuTranslate,
-    ...overrides
-  });
-
   describe('constructor', () => {
     it('should create instance with correct defaults', () => {
       expect(translationService.backend).toBeNull();
@@ -178,10 +168,10 @@ describe('TranslationService', () => {
       setEnv('TRANSLATION_TIMEOUT_MS', undefined);
       jest.isolateModules(() => {
         translationService = require('../../src/host/chat/translation-service').setAdapterDeps({
-        createRedisCacheClient: require('../../src/adapters/redis/cache-client').createRedisCacheClient,
-        CpuTranslateBackend,
-        GpuTranslateBackend
-      });
+          createRedisCacheClient: require('../../src/adapters/redis/cache-client').createRedisCacheClient,
+          CpuTranslateBackend,
+          GpuTranslateBackend
+        });
       });
       expect(translationService._internals.TRANSLATION_TIMEOUT_MS).toBe(3600000);
     });
@@ -190,10 +180,10 @@ describe('TranslationService', () => {
       setEnv('TRANSLATION_TIMEOUT_MS', '7000');
       jest.isolateModules(() => {
         translationService = require('../../src/host/chat/translation-service').setAdapterDeps({
-        createRedisCacheClient: require('../../src/adapters/redis/cache-client').createRedisCacheClient,
-        CpuTranslateBackend,
-        GpuTranslateBackend
-      });
+          createRedisCacheClient: require('../../src/adapters/redis/cache-client').createRedisCacheClient,
+          CpuTranslateBackend,
+          GpuTranslateBackend
+        });
       });
       expect(translationService._internals.TRANSLATION_TIMEOUT_MS).toBe(7000);
     });
@@ -211,10 +201,10 @@ describe('TranslationService', () => {
         setEnv('TRANSLATION_TIMEOUT_MS', bad);
         jest.isolateModules(() => {
           translationService = require('../../src/host/chat/translation-service').setAdapterDeps({
-        createRedisCacheClient: require('../../src/adapters/redis/cache-client').createRedisCacheClient,
-        CpuTranslateBackend,
-        GpuTranslateBackend
-      });
+            createRedisCacheClient: require('../../src/adapters/redis/cache-client').createRedisCacheClient,
+            CpuTranslateBackend,
+            GpuTranslateBackend
+          });
         });
         expect(translationService._internals.TRANSLATION_TIMEOUT_MS).toBe(3600000);
         // The refused value says so: a misconfigured knob must not silently
@@ -239,10 +229,10 @@ describe('TranslationService', () => {
         setEnv('TRANSLATION_TIMEOUT_MS', huge);
         jest.isolateModules(() => {
           translationService = require('../../src/host/chat/translation-service').setAdapterDeps({
-        createRedisCacheClient: require('../../src/adapters/redis/cache-client').createRedisCacheClient,
-        CpuTranslateBackend,
-        GpuTranslateBackend
-      });
+            createRedisCacheClient: require('../../src/adapters/redis/cache-client').createRedisCacheClient,
+            CpuTranslateBackend,
+            GpuTranslateBackend
+          });
         });
         expect(translationService._internals.TRANSLATION_TIMEOUT_MS).toBe(2147483647);
       }
@@ -257,10 +247,10 @@ describe('TranslationService', () => {
       setEnv('TRANSLATION_TIMEOUT_MS', '7000');
       jest.isolateModules(() => {
         translationService = require('../../src/host/chat/translation-service').setAdapterDeps({
-        createRedisCacheClient: require('../../src/adapters/redis/cache-client').createRedisCacheClient,
-        CpuTranslateBackend,
-        GpuTranslateBackend
-      });
+          createRedisCacheClient: require('../../src/adapters/redis/cache-client').createRedisCacheClient,
+          CpuTranslateBackend,
+          GpuTranslateBackend
+        });
       });
       expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('TRANSLATION_TIMEOUT_MS=7000'));
       // Nothing refused: the honored value draws no knob warn (scoped to
@@ -278,10 +268,10 @@ describe('TranslationService', () => {
       setEnv('TRANSLATION_TIMEOUT_MS', '');
       jest.isolateModules(() => {
         translationService = require('../../src/host/chat/translation-service').setAdapterDeps({
-        createRedisCacheClient: require('../../src/adapters/redis/cache-client').createRedisCacheClient,
-        CpuTranslateBackend,
-        GpuTranslateBackend
-      });
+          createRedisCacheClient: require('../../src/adapters/redis/cache-client').createRedisCacheClient,
+          CpuTranslateBackend,
+          GpuTranslateBackend
+        });
       });
       expect(translationService._internals.TRANSLATION_TIMEOUT_MS).toBe(3600000);
       expect(logger.warn).not.toHaveBeenCalled();

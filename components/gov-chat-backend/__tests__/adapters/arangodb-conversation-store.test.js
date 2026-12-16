@@ -821,8 +821,12 @@ describe('adapters/arangodb conversation-store', () => {
       db.query.mockResolvedValue({ next: jest.fn().mockResolvedValue(1) });
       await expect(store.hasFolderAccess('f1', 'u1')).resolves.toBe(true);
       await expect(store.hasConversationAccess('c1', 'u1')).resolves.toBe(true);
+      await expect(store.hasConversationOwnership('c1', 'u1')).resolves.toBe(true);
       expect(Object.values(db.query.mock.calls[0][0].bindVars)).toEqual(['folders/f1', 'users/u1']);
       expect(Object.values(db.query.mock.calls[1][0].bindVars)).toEqual(['conversations/c1', 'users/u1']);
+      // Owner-only (#2441): the ownership read filters the edge's role.
+      expect(db.query.mock.calls[2][0].query).toContain("edge.role == 'owner'");
+      expect(Object.values(db.query.mock.calls[2][0].bindVars)).toEqual(['conversations/c1', 'users/u1']);
 
       db.query.mockResolvedValue({ next: jest.fn().mockResolvedValue(null) });
       await expect(store.hasFolderAccess('f1', 'u1')).resolves.toBe(false);

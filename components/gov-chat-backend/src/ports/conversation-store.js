@@ -92,6 +92,9 @@
 // @property {(folderId: string, userKey: string) => Promise<boolean>} hasFolderAccess
 // @property {(conversationId: string, userKey: string) => Promise<boolean>} hasConversationAccess
 //   Whether the user holds the edge to that folder / conversation.
+// @property {(conversationId: string, userKey: string) => Promise<boolean>} hasConversationOwnership
+//   Whether the user's conversation edge carries the OWNER role (a shared
+//   viewer/editor edge is access, not ownership - #2441).
 // @property {(folderId: string, conversationId: string) => Promise<Object|null>} findFolderConversation
 //   The membership edge of that conversation in that folder, or null.
 // @property {(membership: {folderId: string, conversationId: string, addedBy: string}) => Promise<Object>} saveFolderConversation
@@ -173,6 +176,7 @@ const CONVERSATION_STORE_METHODS = Object.freeze([
   'updateFolder',
   'hasFolderAccess',
   'hasConversationAccess',
+  'hasConversationOwnership',
   'findMembershipEdgeByConversation',
   'findMembershipEdgeInFolder',
   'saveFolderConversation',

@@ -275,23 +275,25 @@ describe('QueryService', () => {
   });
 
   describe('getOwnedQuery', () => {
-    it('reads through the store and compares the owner on the returned doc', async () => {
-      // The id rule and the 404 grading are the store's; the ownership
-      // comparison is the service's. A foreign doc answers the SAME null
-      // as a missing one (existence never revealed).
-      mockQueriesCollection.document.mockResolvedValueOnce({ _key: 'q1', userId: 'user-1' });
+    it('filters the owner IN the query and answers one null for foreign and missing', async () => {
+      // Ownership runs INSIDE the database (#2423): a foreign doc and a
+      // missing one do the same work and share ONE answer, so the response
+      // time is no existence oracle.
+      mockDb.query.mockResolvedValueOnce(createMockCursor([{ _key: 'q1', userId: 'user-1' }]));
 
       const result = await queryService.getOwnedQuery('q1', 'user-1');
 
       expect(result).toEqual({ _key: 'q1', userId: 'user-1' });
-      expect(mockQueriesCollection.document).toHaveBeenCalledWith('q1');
+      const { strings, values } = mockDb.query.mock.calls[0][0];
+      expect(strings.join(' ')).toContain('q.userId == ');
+      expect(values).toEqual(expect.arrayContaining(['q1', 'user-1']));
 
-      mockQueriesCollection.document.mockResolvedValueOnce({ _key: 'q2', userId: 'someone-else' });
+      mockDb.query.mockResolvedValueOnce(createMockCursor([]));
       await expect(queryService.getOwnedQuery('q2', 'user-1')).resolves.toBeNull();
     });
 
     it('propagates a transport-class failure unchanged — an outage is not a not-found', async () => {
-      mockQueriesCollection.document.mockRejectedValueOnce(new Error('connect ECONNREFUSED'));
+      mockDb.query.mockRejectedValueOnce(new Error('connect ECONNREFUSED'));
 
       await expect(queryService.getOwnedQuery('q1', 'user-1')).rejects.toThrow('connect ECONNREFUSED');
     });
@@ -1629,7 +1631,7 @@ describe('QueryService', () => {
     it('should create conversation from query and forward the CALLER id to the gate', async () => {
       // The ownership-filtered read: the database answers with the caller's
       // OWN doc, or with nothing (#2423).
-      mockQueriesCollection.document.mockResolvedValueOnce({ _key: 'query-1', text: 'test query', userId: 'caller-1' });
+      mockDb.query.mockResolvedValueOnce(createMockCursor([{ _key: 'query-1', text: 'test query', userId: 'caller-1' }]));
       const result = await queryService.createConversationFromQuery(
         'query-1',
         {
@@ -1652,7 +1654,7 @@ describe('QueryService', () => {
     });
 
     it('should use query text as default title', async () => {
-      mockQueriesCollection.document.mockResolvedValueOnce({ _key: 'query-1', text: 'test query', userId: 'caller-1' });
+      mockDb.query.mockResolvedValueOnce(createMockCursor([{ _key: 'query-1', text: 'test query', userId: 'caller-1' }]));
       await queryService.createConversationFromQuery('query-1', {}, 'caller-1');
       expect(queryService.chatHistoryService.createConversationFromQuery).toHaveBeenCalledWith(
         'query-1',

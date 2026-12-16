@@ -147,23 +147,6 @@ describe('GpuTranslateBackend translation', () => {
     });
     afterEach(() => jest.clearAllMocks());
 
-    const serveBody = (body) => {
-      const res = new EventEmitter();
-      res.statusCode = 200;
-      res.setEncoding = () => {};
-      http.request.mockImplementation((opts, cb) => {
-        const req = new EventEmitter();
-        req.write = () => {};
-        req.end = () => {};
-        process.nextTick(() => {
-          cb(res);
-          res.emit('data', JSON.stringify(body));
-          res.emit('end');
-        });
-        return req;
-      });
-    };
-
     it('keeps a multi-byte character split across two chunks', async () => {
       // TCP may cut inside a UTF-8 sequence. A raw chunk coerced on its own
       // turns the halves into U+FFFD; decoding through setEncoding keeps the

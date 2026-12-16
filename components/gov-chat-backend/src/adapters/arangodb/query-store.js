@@ -126,6 +126,25 @@ function createQueryStore({ getDb }) {
       return findQueryDocument(getDb(), queryId);
     },
 
+    async findOwnedQuery(queryId, userId) {
+      // Ownership filtered IN THE QUERY (#2423): a fetch-then-compare makes a
+      // foreign key distinguishable from a missing one by response time. The
+      // id rule and the 404 grading stay the shared read's.
+      const key = strictDocumentKey(queryId, QUERIES_COLLECTION);
+      if (key === null) throw new NotFoundError(`Query ${queryId} not found`);
+      try {
+        const cursor = await getDb().query(aql`
+          FOR q IN ${getDb().collection(QUERIES_COLLECTION)}
+            FILTER q._key == ${key} AND q.userId == ${userId}
+            LIMIT 1
+            RETURN q
+        `);
+        return (await cursor.next()) ?? null;
+      } catch (error) {
+        throw gradeQueryDocumentError(error, key);
+      }
+    },
+
     async removeQuery(queryId) {
       // The write path grades a missing document like the read: domain 404.
       const key = writableKey(queryId);

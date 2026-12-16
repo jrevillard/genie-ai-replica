@@ -442,6 +442,24 @@ describe('ConceptBrowserDialog — a locale switch mid-session (#2594)', () => {
     });
   });
 
+  it('keeps the citation bundle pin on the re-open (#2326 x #2594)', async () => {
+    const i18n = reactive({ locale: 'fr' });
+    const w = mountDialog(
+      BROWSER({ repoId: 'repo-1', startConceptId: 'c1', historyBundleVersions: [42], historyIndex: 0 }),
+      i18n
+    );
+    await w.vm.$nextTick();
+    i18n.locale = 'de';
+    await w.vm.$nextTick();
+    // Without the pin the reload is unpinned and the drift verdict the
+    // citation opened with silently disappears.
+    expect(w.vm.$store.dispatch).toHaveBeenCalledWith('okf/openConceptBrowser', {
+      repoId: 'repo-1',
+      conceptId: 'c1',
+      bundleVersion: 42
+    });
+  });
+
   it('does nothing when the dialog is closed', async () => {
     const i18n = reactive({ locale: 'fr' });
     const w = mountDialog(BROWSER({ visible: false }), i18n, { visible: false });

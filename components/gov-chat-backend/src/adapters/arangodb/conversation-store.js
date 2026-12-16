@@ -874,6 +874,18 @@ function createConversationStore({ getDb }) {
       `);
     },
 
+    async hasConversationOwnership(conversationId, userKey) {
+      // Owner-only (the #2441 rule): a shared (viewer/editor) edge gives
+      // ACCESS but not ownership, and the link route must not write a query
+      // edge into a conversation the caller merely participates in.
+      return edgeExists(aql`
+        FOR edge IN userConversations
+          FILTER edge._to == ${conversationDocId(conversationId)} AND edge._from == ${userDocId(userKey)} AND edge.role == 'owner'
+          LIMIT 1
+          RETURN 1
+      `);
+    },
+
     async findMembershipEdgeByConversation(conversationId) {
       const cursor = await getDb().query(aql`
         FOR edge IN folderConversations

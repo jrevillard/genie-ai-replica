@@ -6,7 +6,6 @@ const { NotFoundError, ValidationError } = require('../../domain/errors');
 const { pickUserText } = require('../../domain/chat/pick-user-text');
 const { pickLanguage } = require('../../domain/chat/pick-language');
 const { resolveCarrierLimit, CARRIER_MAX_GRAPHS_DEFAULT } = require('../../domain/chat/carrier-limit');
-const { normalizeRequestedLanguage } = require('../../domain/translation/language-request');
 const { isAgentPathEnabled, agentRunUrl } = require('../../../services/agent-routing');
 const { runAgentJsonTurn } = require('../../../services/agent-json-result');
 const { clientFacingMetadata } = require('../../../services/agent-run-contract');
@@ -139,6 +138,7 @@ const QUERY_STORE_METHODS = [
   'saveQuery',
   'updateQuery',
   'findQuery',
+  'findOwnedQuery',
   'removeQuery',
   'searchQueries',
   'findInspectorQueries'
@@ -2018,16 +2018,12 @@ class QueryService {
     const startTime = Date.now();
     try {
       logger.info('QueryService.get_owned_query_start', { queryId });
-      // The store's findQuery is the one read (id rule + 404 grading); the
-      // ownership comparison below is the owner half. The direct AQL this
-      // replaces filtered on userId in the query itself; the comparison
-      // keeps the same 404 for a foreign doc (existence never revealed).
-      const query = await this.queryStore.findQuery(queryId);
-      if (query && query.userId !== userId) {
-        logger.info('QueryService.owned_query_retrieved', { queryId, found: false, foreign: true });
-        return null;
-      }
-      logger.info('QueryService.owned_query_retrieved', {        queryId,
+      // Ownership is filtered IN THE STORE (#2423): a fetch-then-compare
+      // would make a foreign key distinguishable from a missing one by
+      // response time. A foreign doc and a missing one share ONE answer.
+      const query = await this.queryStore.findOwnedQuery(queryId, userId);
+      logger.info('QueryService.owned_query_retrieved', {
+        queryId,
         found: Boolean(query),
         durationMs: Date.now() - startTime
       });
@@ -2681,10 +2677,11 @@ class QueryService {
       const convKey = String(message.conversationId).includes('/')
         ? String(message.conversationId).split('/').pop()
         : String(message.conversationId);
-      // Ownership by the userConversations edge, through the connector's own
-      // access check (any role on the edge passes, the same rule
-      // chat-history-service's assertConversationAccess applies).
-      const owned = await this.conversationStore.hasConversationAccess(convKey, userKey);
+      // OWNER-only (#2441): a shared viewer/editor edge is access, not
+      // ownership - linking writes a query edge into the conversation, so a
+      // mere participant must not reach it. The read is the connector's,
+      // owner-role-filtered in AQL.
+      const owned = await this.conversationStore.hasConversationOwnership(convKey, userKey);
 
       if (!owned) {
         // A foreign message shares the missing one's 404 — existence is

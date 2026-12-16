@@ -355,7 +355,10 @@ export default {
       if (next === prev || !this.visible || !this.browser.repoId) return;
       this.$store.dispatch('okf/openConceptBrowser', {
         repoId: this.browser.repoId,
-        conceptId: this.browser.startConceptId || undefined
+        conceptId: this.browser.startConceptId || undefined,
+        // The seed entry's PIN rides the re-open too (#2326): dropping it
+        // would silently lose the drift verdict the citation opened with.
+        bundleVersion: this.browser.historyBundleVersions?.[0] ?? undefined
       });
     },
     // Leaving a concept: remember where the reader was in it (#1836).

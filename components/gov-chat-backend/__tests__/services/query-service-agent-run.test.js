@@ -162,10 +162,10 @@ describe('resolveAgentPause', () => {
 
   beforeEach(() => {
     ownedRow = pauseDoc();
-    // The owned read goes through the query-store: its document read answers
-    // the caller's row, its failure is the read's failure.
+    // The owned read goes through the query-store: its owner-filtered read
+    // answers the caller's row, its failure is the read's failure.
     queryService.queryStore = {
-      findQuery: jest.fn(async () => {
+      findOwnedQuery: jest.fn(async () => {
         if (ownedRow instanceof Error) throw ownedRow;
         // The store's absent read is the domain 404 (findQueryDocument).
         if (!ownedRow) {
@@ -252,7 +252,7 @@ describe('recordAgentPauseDecision', () => {
   it('records the decision in ONE conditional UPDATE and reports it recorded on a non-zero count', async () => {
     dbQuery = jest.fn().mockResolvedValue({ all: jest.fn().mockResolvedValue(['q1']) });
     queryService.db = { query: dbQuery };
-    queryService.queryStore = { findQuery: jest.fn() };
+    queryService.queryStore = { findOwnedQuery: jest.fn() };
 
     const decision = { call_index: 0, approve: true };
     const result = await queryService.recordAgentPauseDecision('q1', 'pause-123', decision);
@@ -283,7 +283,7 @@ describe('recordAgentPauseDecision', () => {
     expect(arg.values[3]).toEqual(expect.any(String));
 
     // A successful write never re-reads.
-    expect(queryService.queryStore.findQuery).not.toHaveBeenCalled();
+    expect(queryService.queryStore.findOwnedQuery).not.toHaveBeenCalled();
   });
 
   it('classifies a zero count with decided:true on the doc as already decided (the 409 source)', async () => {

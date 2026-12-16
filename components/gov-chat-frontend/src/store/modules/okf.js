@@ -31,8 +31,9 @@
 // #2432 — pure PII-verdict helpers. The scan-run horizon lives beside
 // PII_RESCAN_MAX_MS (one ceiling, one home); the getter consumes it.
 const { isPiiScanRunLive } = require('@/components/okf/piiReview');
-// #2790 — the rejection-shape helpers live in httpService (the module that
-// manufactures the envelope); resolved once, like the other pure helpers.
+// #2790 — the rejection-shape helpers live in the axios instance (the
+// module that manufactures the envelope); resolved once, like the other
+// pure helpers.
 const { httpErrorStatus, httpErrorBody } = require('@/adapters/http/axios-instance');
 
 const initialState = () => ({
@@ -825,7 +826,7 @@ const actions = {
       // ONLY a 404 means 'no concepts yet' — every other failure (5xx,
       // network) must surface, not masquerade as empty placeholders
       // (review !622 round 10, #78748). The rejection's shape is
-      // httpService's knowledge, read through its one helper (#2790).
+      // the axios instance's knowledge, read through its one helper (#2790).
       const status = httpErrorStatus(err);
       if (status === 404) {
         commit('setRepoMetrics', { repoId, metrics: null });
@@ -872,7 +873,7 @@ const actions = {
       // runs only AFTER a successful PUT (the old comment claimed otherwise,
       // review !622 round 10, #78749). Pass the real status through so the UI
       // can tell 'endpoint missing' from 'labels rejected' (the shape is
-      // httpService's, read through its helper, #2790).
+      // the axios instance's, read through its helper, #2790).
       const status = httpErrorStatus(err);
       return {
         ok: false,
@@ -1077,12 +1078,11 @@ const actions = {
       let job = start;
       // #2712 — the poll's 404 is TRANSIENT, not a failure: the job document
       // lives in the shared store behind a registry, and the scan polls it
-      // across replicas. The dedup job mirrors its document ONCE at create
-      // (an unawaited write with no retry) and again only at the terminal
-      // settle — there is no running-state mirror — so a poll that lands on
-      // another replica answers "no such job" until that document exists,
-      // which can be the whole run when the create write was lost and the
-      // terminal one has not landed yet. The scan therefore keeps polling
+      // across replicas. The dedup job mirrors its document at create and
+      // debounced while it runs, and retries a failed terminal write at
+      // settle (job-registry) — but the mirror is best-effort, so a poll
+      // that lands on another replica can still answer "no such job" until
+      // a write lands. The scan therefore keeps polling
       // for its own budget (150 polls at the 400 ms cadence) instead of
       // ending on the answer; a job that never becomes visible ends the
       // scan with the loop's own timeout, and the terminal document (which
@@ -1123,7 +1123,7 @@ const actions = {
           // transient "not visible yet" case: the typed DEDUP_JOB_NOT_FOUND
           // 404. Any other failure — a 404 for a missing route or a
           // misroute, a 500 — ends the scan at once. The rejection's shape
-          // (httpService envelope or raw axios error) is httpService's
+          // (envelope or raw axios error) is the axios instance's
           // knowledge, read through its one helper (#2790).
           const status = httpErrorStatus(err);
           const body = httpErrorBody(err);

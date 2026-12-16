@@ -12,6 +12,11 @@
  *  - transient tolerance: a gateway blip (kong restart = 502) must not end
  *    tracking — the server-side job completes regardless (live 2026-10-18
  *    incident). Solid failure for 60 consecutive polls rethrows.
+ *  - tolerate(err) (opt-in): a caller that knows EXACTLY which rejections are
+ *    transient hands that predicate in. An accepted error retries; anything
+ *    else rethrows AT ONCE (the caller declared the set, so the 60-miss grace
+ *    no longer applies to the rest). Absent = the historical miss tolerance,
+ *    unchanged.
  *  - signal: the component's cancel token ({aborted}). Checked before every
  *    tick AND after every sleep, so an unmount stops the loop within one
  *    cadence — a closed surface stops hammering the gateway; the job itself
@@ -31,6 +36,8 @@
  * @param {{code: string, message: string}} p.failed    failed-status envelope
  * @param {(doc: object) => object} p.done        terminal mapping (cancelled
  *        branches and result-vs-payload differences live HERE, per caller)
+ * @param {(err: *) => boolean} [p.tolerate]      retry predicate for a rejected
+ *        poll attempt (default: every error is a miss, 60 in a row rethrows)
  * @param {{aborted?: boolean}} [p.signal]        component cancel token
  * @param {{code: string, message: string}} [p.aborted] envelope when the
  *        signal is seen before a tick (default POLL_ABORTED)
@@ -49,6 +56,7 @@ export async function pollJob({
   timeout,
   failed,
   done,
+  tolerate = null,
   signal = null,
   aborted = null,
   abortedAfterSleep = null,
@@ -67,7 +75,7 @@ export async function pollJob({
     if (signal && signal.aborted) {
       return abortEnvelope(aborted);
     }
-    if (Date.now() > deadline) return { ok: false, code: timeout.code, message: timeout.message };
+    if (Date.now() >= deadline) return { ok: false, code: timeout.code, message: timeout.message };
     const cadence = backoffAfter != null && backoffTo != null && polls >= backoffAfter ? backoffTo : pollMs;
     await new Promise((resolve) => setTimeout(resolve, cadence));
     polls += 1;
@@ -79,6 +87,10 @@ export async function pollJob({
       doc = await fetchDoc();
       misses = 0;
     } catch (err) {
+      if (tolerate) {
+        if (!tolerate(err)) throw err;
+        continue;
+      }
       if (++misses >= 60) throw err;
       continue;
     }

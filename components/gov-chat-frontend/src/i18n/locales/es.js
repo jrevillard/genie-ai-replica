@@ -1842,7 +1842,14 @@ export default {
       runCancelled: 'Ejecución cancelada por el usuario',
       runStillExecuting: 'La ejecución sigue en curso en el servidor.',
       generationStillServerSide: 'La generación sigue en curso en el servidor.',
-      explainStillRunningShort: 'La explicación sigue en curso — vuelva a abrir el Lab más tarde; no se perdió nada.'
+      explainStillRunningShort: 'La explicación sigue en curso — vuelva a abrir el Lab más tarde; no se perdió nada.',
+      dedupNoJobId:
+        'El escaneo no se inició: el servidor aceptó la solicitud pero no devolvió ninguna tarea que seguir.',
+      dedupFailed: 'El escaneo de duplicados ha fallado.',
+      dedupJobVanished: 'La tarea de deduplicación desapareció antes de responder.',
+      dedupStillRunning:
+        'El análisis sigue ejecutándose en el servidor: vuelva a abrir el Studio más tarde para ver su resultado.',
+      dedupJobNotVisible: 'La tarea de análisis nunca se hizo visible: inténtelo de nuevo.'
     },
     models: {
       title: 'Configuraciones de modelo',

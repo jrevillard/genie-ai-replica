@@ -193,6 +193,53 @@ describe('OkfStepValidate — the bulk de-duplication control (#2258)', () => {
     expect(w.find('[data-test-id="okf-dedup-load-partial"]').exists()).toBe(true);
   });
 
+  it('a labErrors-keyed scan failure renders the resolved sentence, not the raw key (#2783)', async () => {
+    // A REAL $i18n message tree: the assertion below can then only pass if
+    // the panel routed the store's key through translateLabError into the
+    // mixin's lookup (with no $i18n the fallback IS the key and the test
+    // would pass for the wrong reason).
+    const store = new Vuex.Store({
+      modules: {
+        okf: {
+          namespaced: true,
+          getters: { repoById: () => () => ({ repo_id: 'r1', lifecycle_state: 'draft' }), isExpert: () => false }
+        }
+      }
+    });
+    store.dispatch = (type) => {
+      if (type === 'okf/dedupAnalyze')
+        return Promise.resolve({ ok: false, code: 'DEDUP_FAILED', message: 'okf.labErrors.dedupFailed' });
+      if (type === 'okf/fetchConcepts') return Promise.resolve({ ok: true, concepts: [] });
+      if (type === 'okf/fetchRepoMetrics') return Promise.resolve({ ok: true, metrics: null });
+      if (type === 'okf/fetchValidation')
+        return Promise.resolve({ ok: true, report: { issues: [], summary: { total: 0 } } });
+      return Promise.resolve({ ok: false });
+    };
+    const w = mount(Validate, {
+      props: { draft: { repo_id: 'r1', concept_count: 5 }, expert: false },
+      global: {
+        plugins: [store],
+        mocks: {
+          $i18n: { locale: 'en', messages: { en: { okf: { labErrors: { dedupFailed: 'The scan failed.' } } } } }
+        }
+      }
+    });
+    await settle(w);
+    await w.vm.onBulkDedupScan();
+    await settle(w);
+    expect(w.vm.dedupError).toBe('The scan failed.');
+  });
+
+  it('a server-worded scan failure passes through verbatim (#2783)', async () => {
+    const { w } = mountStep({
+      'okf/dedupAnalyze': () => ({ ok: false, code: 'DEDUP_FAILED', message: 'the repo is locked' })
+    });
+    await settle(w);
+    await w.vm.onBulkDedupScan();
+    await settle(w);
+    expect(w.vm.dedupError).toBe('the repo is locked');
+  });
+
   it('a failed scan surfaces the failure, a failed prune stops the loop', async () => {
     const { w } = mountStep({ 'okf/dedupAnalyze': () => ({ ok: false, message: 'boom' }) });
     await settle(w);

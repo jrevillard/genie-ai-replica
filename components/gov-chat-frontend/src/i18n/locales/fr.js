@@ -1849,7 +1849,12 @@ export default {
       runCancelled: "Exécution annulée par l'utilisateur",
       runStillExecuting: "L'exécution se poursuit sur le serveur.",
       generationStillServerSide: 'La génération se poursuit côté serveur.',
-      explainStillRunningShort: "L'explication est encore en cours — rouvrez le Lab plus tard ; rien n'a été perdu."
+      explainStillRunningShort: "L'explication est encore en cours — rouvrez le Lab plus tard ; rien n'a été perdu.",
+      dedupNoJobId: "Le scan n'a pas démarré — le serveur a accepté la requête mais n'a renvoyé aucune tâche à suivre.",
+      dedupFailed: 'Le scan de doublons a échoué.',
+      dedupJobVanished: 'La tâche de déduplication a disparu avant de répondre.',
+      dedupStillRunning: "L'analyse se poursuit sur le serveur — rouvrez le Studio plus tard pour voir son résultat.",
+      dedupJobNotVisible: "La tâche d'analyse n'est jamais devenue visible — réessayez."
     },
     models: {
       title: 'Configurations de modèle',

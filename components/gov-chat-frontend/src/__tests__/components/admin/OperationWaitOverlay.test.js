@@ -105,6 +105,36 @@ describe('OperationWaitOverlay', () => {
     expect(wrapper.find('.op-wait__failure').text()).toContain('validation endpoint unreachable');
   });
 
+  test('an okf.labErrors.* failure message renders its SENTENCE, not the raw key (#2783)', async () => {
+    // The store authors poll-envelope messages as okf.labErrors.* KEYS (it
+    // has no translate context); this overlay is the one rendering the
+    // operation-wait entry, so resolving the key is its job. A raw key on
+    // screen is the exact regression the store convention exists to prevent.
+    const w2 = mount(OperationWaitOverlay, {
+      global: {
+        mocks: {
+          $i18n: {
+            locale: 'en',
+            messages: {
+              en: { okf: { labErrors: { dedupNoJobId: 'The scan did not start.' } } }
+            }
+          }
+        },
+        stubs: {
+          DsButton: true,
+          DsSpinner: true,
+          DsProgress: true
+        }
+      }
+    });
+    const handle = opWait.begin('dedup-analyze', { label: 'Scanning' });
+    handle.fail('okf.labErrors.dedupNoJobId');
+    await w2.vm.$nextTick();
+
+    expect(w2.find('.op-wait__failure').text()).toBe('The scan did not start.');
+    w2.unmount();
+  });
+
   test('a labelKey operation resolves through the REAL translateMixin and $i18n', async () => {
     // The store modules register ops with i18n KEYS (see okf.js header:
     // "the store has no translate context"); the overlay's translateMixin

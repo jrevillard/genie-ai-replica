@@ -1012,3 +1012,67 @@ def test_a_failure_without_an_unreadable_body_keeps_its_plain_message():
         asyncio.run(_collect(transport, lambda t: None))
 
     assert str(exc.value) == "the generation stream ended without a finish reason; the delivery is incomplete"
+
+
+# ---------------------------------------------------------------------
+# The close-time failure (#2751): a transport failure raised while the
+# stream generator is being CLOSED is a transport failure too
+# ---------------------------------------------------------------------
+
+
+class _FailingCloseTransport:
+    """The transport whose teardown fails: the events are served, then the
+    generator's ``aclose`` (httpx closing the pooled response) raises."""
+
+    def __init__(self, events, close_failure):
+        self._events = events
+        self._close_failure = close_failure
+        self.closed = False
+
+    async def post_stream(self, url, headers, payload, timeout_s):
+        try:
+            for event in self._events:
+                yield event
+        finally:
+            self.closed = True
+            raise self._close_failure
+
+
+def test_a_close_time_transport_failure_is_the_typed_transient():
+    """A transport failure raised by the aclose teardown (never by an
+    ``anext`` read) escaped ``complete()`` raw: the port promises every
+    transport failure becomes a ``VllmTransientError``, whatever the
+    delivery path and wherever in the stream's life it is raised (#2751)."""
+    transport = _FailingCloseTransport(
+        _sse([_content_chunk("a", finish_reason="stop"), "[DONE]"]),
+        httpx.ReadError("connection reset while closing"),
+    )
+
+    with pytest.raises(VllmTransientError) as exc:
+        asyncio.run(_collect(transport, lambda t: None))
+
+    assert "ReadError" in str(exc.value)
+    assert isinstance(exc.value.__cause__, httpx.ReadError)
+    assert transport.closed
+
+
+def test_a_close_time_failure_never_replaces_the_sink_abort():
+    """On a sink abort (the caller's ``on_delta`` raises, governance), the
+    teardown failure must not replace the exception the loop was already
+    handling: the caller's abort is the one that propagates (#2751)."""
+
+    class _Abort(Exception):
+        pass
+
+    transport = _FailingCloseTransport(
+        _sse([_content_chunk("first"), _content_chunk("second", finish_reason="stop")]),
+        httpx.ReadError("connection reset while closing"),
+    )
+
+    def on_delta(text):
+        if text == "first":
+            raise _Abort()
+
+    with pytest.raises(_Abort):
+        asyncio.run(_collect(transport, on_delta))
+    assert transport.closed

@@ -19,31 +19,19 @@ const { isArangoConflict, isArangoNotFound } = require('./absence');
 const COLLECTION = 'okf_evaluation_contexts';
 
 function createEvaluationContextStore({ getDb }) {
-  async function ensureCollection(db) {
-    const col = db.collection(COLLECTION);
-    if (!(await col.exists())) {
-      try {
-        await col.create();
-      } catch (err) {
-        // 1207 = duplicate collection: another request created it first, which
-        // is fine — the collection is there either way. Any other failure is
-        // real and propagates.
-        const code = err && (err.errorNum || err.code);
-        if (Number(code) !== 1207) throw err;
-      }
-    }
-    return col;
-  }
-
+  // No runtime DDL (#2457): the migrate tier is the collection's only
+  // creator, and the boot schema gate (db/collections.js) refuses a
+  // misprovisioned deployment by name. The serving credential holds no
+  // DDL rights, so an ensure here would fail at request time instead.
   async function saveDoc(doc) {
     const db = await getDb();
-    const col = await ensureCollection(db);
+    const col = db.collection(COLLECTION);
     await col.save(doc);
   }
 
   async function getDoc(id) {
     const db = await getDb();
-    const col = await ensureCollection(db);
+    const col = db.collection(COLLECTION);
     try {
       return await col.document(id);
     } catch (err) {
@@ -80,7 +68,6 @@ function createEvaluationContextStore({ getDb }) {
 
   async function listDocs() {
     const db = await getDb();
-    await ensureCollection(db);
     // `@@collection` is a COLLECTION-NAME bind parameter: the engine reads its
     // value under the key `@collection` — the sigil stays in the key. The key
     // `collection` leaves the placeholder empty and the engine refuses the

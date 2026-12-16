@@ -147,23 +147,6 @@ describe('GpuTranslateBackend translation', () => {
     });
     afterEach(() => jest.clearAllMocks());
 
-    const serveBody = (body) => {
-      const res = new EventEmitter();
-      res.statusCode = 200;
-      res.setEncoding = () => {};
-      http.request.mockImplementation((opts, cb) => {
-        const req = new EventEmitter();
-        req.write = () => {};
-        req.end = () => {};
-        process.nextTick(() => {
-          cb(res);
-          res.emit('data', JSON.stringify(body));
-          res.emit('end');
-        });
-        return req;
-      });
-    };
-
     it('rejects when the response errors mid-body instead of crashing', async () => {
       // #2782: an unhandled 'error' on the IncomingMessage takes the process
       // down; the request must fail visibly instead.

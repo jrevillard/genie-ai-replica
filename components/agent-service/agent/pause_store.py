@@ -9,9 +9,10 @@ The record's ``blob`` is opaque to the port — the serialized continuation
 the core handed over, whatever at-rest form the adapter keeps. Single-use
 is ``consume``'s conditional flip keyed by the mint nonce: the caller that
 loses the race reads ``False``. ``expires_at`` is the record's lifecycle
-bound — the pause lifetime plus :data:`PAUSE_RECORD_GRACE_S` — and
-``sweep`` erases the records past it: no reaper, the call rides the mint.
-Erasure with the run record (T9) completes when the run-record slice lands.
+bound — the pause lifetime plus :data:`PAUSE_RECORD_GRACE_S` — and the
+erasure of the records past it is the store's own TTL mechanism (ADR-018
+T9: consumed or not, no record outlives it; the copy that does is the
+tool-call audit's, slice 9).
 """
 
 from dataclasses import dataclass
@@ -61,7 +62,7 @@ class PauseCorrupt(RuntimeError):
 @runtime_checkable
 class PauseStore(Protocol):
     """The one owner of the pause state (ADR-017 D3): save at mint, load at
-    resume, consume once, sweep past the grace."""
+    resume, consume once."""
 
     def require_provisioned(self) -> None: ...
 
@@ -70,8 +71,6 @@ class PauseStore(Protocol):
     async def load(self, pause_id: str) -> PauseRecord | None: ...
 
     async def consume(self, pause_id: str, nonce: str) -> bool: ...
-
-    async def sweep(self, now: float) -> None: ...
 
 
 __all__ = [

@@ -20,9 +20,9 @@ from types import SimpleNamespace
 import pytest
 from conftest import (
     CALLER_IDENTITY,
-    PAUSE_SECRET,
     FakeConceptSource,
     FakeMetadataSource,
+    FakePauseStore,
     ScriptedLoopModel,
     document_source_factory,
     fake_port,
@@ -37,8 +37,9 @@ from agent.continuation import (
     serialize_continuation,
 )
 from agent.events import AgentEvent
-from agent.orchestrator import AgentRunRequest, RequestOrchestrator
-from agent.pause import mint_continuation
+from agent.orchestrator import AgentRunRequest, RequestOrchestrator, ResumeRefused
+from agent.pause import mint_continuation, new_pause_id
+from agent.pause_store import PAUSE_RECORD_GRACE_S, PauseRecord
 from agent.registry import ToolDefinition, ToolRegistry
 from agent.runtime import OUTCOME_ANSWERED, OUTCOME_ERROR, OUTCOME_PAUSED
 from agent.sources import McpToolBinding, McpToolSource
@@ -90,7 +91,7 @@ class SchedulerAdapter:
         return {"ok": True}
 
 
-def _errand_orchestrator(model, tmp_path, adapter, lane_name="lane.lock"):
+def _errand_orchestrator(model, tmp_path, adapter, lane_name="lane.lock", pause_store=None):
     """The orchestrator over the errand's declared toolset: the document
     source's search_knowledge (the find step's second tool) and the
     scheduler's three MCP tools — book_slot registered WITH the approval
@@ -120,17 +121,19 @@ def _errand_orchestrator(model, tmp_path, adapter, lane_name="lane.lock"):
         metadata_source=FakeMetadataSource(),
         concept_source=FakeConceptSource(),
         approval={"book_slot": "write"},
+        pause_store=pause_store if pause_store is not None else FakePauseStore(),
         pipelines=DECLARED_PIPELINES,
     )
 
 
 async def _paused_errand(tmp_path, adapter):
     """The pause leg, on its own lane: find answers the slot ids, the
-    book step pauses the segment. Returns (events, continuation raw, the
-    carried idempotency key)."""
+    book step pauses the segment. Returns (events, the pause store the
+    record lives in, the pause_id, the carried idempotency key)."""
     find_turn = ModelTurn(content='["s1", "s2"]', tool_calls=(), prompt_tokens=10, completion_tokens=5)
     model = ScriptedLoopModel((find_turn,))
-    orchestrator = _errand_orchestrator(model, tmp_path, adapter, lane_name="lane-pause.lock")
+    store = FakePauseStore()
+    orchestrator = _errand_orchestrator(model, tmp_path, adapter, lane_name="lane-pause.lock", pause_store=store)
     events: list[AgentEvent] = []
     record = await orchestrator.run(
         AgentRunRequest(
@@ -153,9 +156,11 @@ async def _paused_errand(tmp_path, adapter):
     # output on this step requires SPLITTING it.
     assert model.requests[0]["response_format"] is None
     payload = next(event.payload for event in events if event.kind.value == "pause_requested")
-    continuation = parse_continuation(payload["continuation"], secret=PAUSE_SECRET)
+    pause_id = payload["pause_id"]
+    saved = store.rows[pause_id]
+    continuation = parse_continuation(saved.blob)
     assert continuation is not None
-    return events, payload["continuation"], continuation.pending_calls[0].idempotency_key
+    return events, store, pause_id, continuation.pending_calls[0].idempotency_key
 
 
 # ---------------------------------------------------------------------
@@ -166,7 +171,7 @@ async def _paused_errand(tmp_path, adapter):
 def test_the_errand_pauses_after_find_with_the_found_slots_as_options(tmp_path):
     async def _scenario():
         adapter = SchedulerAdapter()
-        events, _, carried = await _paused_errand(tmp_path, adapter)
+        events, store, pause_id, carried = await _paused_errand(tmp_path, adapter)
 
         # The write never fired before the decision — MUTATION GATE: an
         # eager execution at pause time (the write dispatched during the
@@ -188,7 +193,9 @@ def test_the_errand_pauses_after_find_with_the_found_slots_as_options(tmp_path):
                 "risk": "write",
             }
         ]
-        continuation = parse_continuation(payload["continuation"], secret=PAUSE_SECRET)
+        # D3: the blob rides no event — the store record holds it.
+        assert "continuation" not in payload
+        continuation = parse_continuation(store.rows[pause_id].blob)
         assert continuation is not None
         assert continuation.pipeline == "errand"
         assert continuation.step_index == 1  # the pause step's index
@@ -219,21 +226,24 @@ def test_the_errand_pauses_after_find_with_the_found_slots_as_options(tmp_path):
 def test_the_resume_dispatches_the_write_once_and_confirms_by_reading(tmp_path):
     async def _scenario():
         adapter = SchedulerAdapter()
-        _, raw, carried = await _paused_errand(tmp_path, adapter)
+        _, store, pause_id, carried = await _paused_errand(tmp_path, adapter)
         model = ScriptedLoopModel((ModelTurn(content='{"verdict": "grounded"}'),))
-        orchestrator = _errand_orchestrator(model, tmp_path, adapter, lane_name="lane-resume.lock")
+        orchestrator = _errand_orchestrator(model, tmp_path, adapter, lane_name="lane-resume.lock", pause_store=store)
         events: list[AgentEvent] = []
+        request = AgentRunRequest(
+            question=QUESTION,
+            deadline_ms=30000,
+            context=CONTEXT,
+            bearer="tok-1",
+            plan="errand",
+            resume=ResumeBody(pause_id=pause_id, decisions=(PauseDecision(call_index=0, chosen_option="s2"),)),
+            caller_identity=CALLER_IDENTITY,
+        )
+        resumed = await orchestrator.resume_segment(request)
         record = await orchestrator.run(
-            AgentRunRequest(
-                question=QUESTION,
-                deadline_ms=30000,
-                context=CONTEXT,
-                bearer="tok-1",
-                plan="errand",
-                resume=ResumeBody(continuation=raw, decisions=(PauseDecision(call_index=0, chosen_option="s2"),)),
-                caller_identity=CALLER_IDENTITY,
-            ),
+            request,
             sink=events.append,
+            resumed=resumed,
         )
 
         assert record.outcome == OUTCOME_ANSWERED
@@ -286,34 +296,49 @@ def test_a_refused_booking_settles_as_the_declined_answer_without_a_read(tmp_pat
 
     async def _scenario():
         adapter = SchedulerAdapter()
-        raw = serialize_continuation(
-            mint_continuation(
-                pipeline="errand",
-                step_index=1,  # the book pause step's index
-                pending_calls=(("book_slot", {"slot_id": "s9"}),),
-                question=QUESTION,
-                user_id=CALLER_IDENTITY,
-                run_id="run-orig",
-                lifetime_s=3600,
-                kind="approval",
-                step_outputs=('["s1", "s2"]',),  # find's output, positional
-            ),
-            secret=PAUSE_SECRET,
+        store = FakePauseStore()
+        nonce = "n" * 32
+        continuation = mint_continuation(
+            pipeline="errand",
+            step_index=1,  # the book pause step's index
+            pending_calls=(("book_slot", {"slot_id": "s9"}),),
+            question=QUESTION,
+            user_id=CALLER_IDENTITY,
+            run_id="run-orig",
+            lifetime_s=3600,
+            nonce=nonce,
+            kind="approval",
+            step_outputs=('["s1", "s2"]',),  # find's output, positional
+        )
+        pause_id = new_pause_id()
+        await store.save(
+            PauseRecord(
+                pause_id=pause_id,
+                blob=serialize_continuation(continuation),
+                nonce=nonce,
+                user_binding=CALLER_IDENTITY,
+                minted_at=continuation.minted_at,
+                lifetime_s=continuation.lifetime_s,
+                expires_at=continuation.minted_at + continuation.lifetime_s + PAUSE_RECORD_GRACE_S,
+            )
         )
         model = ScriptedLoopModel((ModelTurn(content='{"verdict": "grounded"}'),))
-        orchestrator = _errand_orchestrator(model, tmp_path, adapter, lane_name="lane-decline.lock")
+        orchestrator = _errand_orchestrator(model, tmp_path, adapter, lane_name="lane-decline.lock", pause_store=store)
         events: list[AgentEvent] = []
+        request = AgentRunRequest(
+            question=QUESTION,
+            deadline_ms=30000,
+            context=CONTEXT,
+            bearer="tok-1",
+            plan="errand",
+            resume=ResumeBody(pause_id=pause_id, decisions=(PauseDecision(call_index=0, approve=False),)),
+            caller_identity=CALLER_IDENTITY,
+        )
+        resumed = await orchestrator.resume_segment(request)
         record = await orchestrator.run(
-            AgentRunRequest(
-                question=QUESTION,
-                deadline_ms=30000,
-                context=CONTEXT,
-                bearer="tok-1",
-                plan="errand",
-                resume=ResumeBody(continuation=raw, decisions=(PauseDecision(call_index=0, approve=False),)),
-                caller_identity=CALLER_IDENTITY,
-            ),
+            request,
             sink=events.append,
+            resumed=resumed,
         )
 
         assert record.outcome == OUTCOME_ANSWERED
@@ -365,32 +390,29 @@ def test_the_confirm_executor_answers_the_declined_fact_without_a_read():
 def test_an_option_outside_the_found_slots_is_refused_before_any_dispatch(tmp_path):
     async def _scenario():
         adapter = SchedulerAdapter()
-        _, raw, _ = await _paused_errand(tmp_path, adapter)
+        _, store, pause_id, _ = await _paused_errand(tmp_path, adapter)
         model = ScriptedLoopModel((ModelTurn(content="never reached"),))
-        orchestrator = _errand_orchestrator(model, tmp_path, adapter, lane_name="lane-refusal.lock")
+        orchestrator = _errand_orchestrator(model, tmp_path, adapter, lane_name="lane-refusal.lock", pause_store=store)
         events: list[AgentEvent] = []
-        record = await orchestrator.run(
-            AgentRunRequest(
-                question=QUESTION,
-                deadline_ms=30000,
-                context=CONTEXT,
-                bearer="tok-1",
-                plan="errand",
-                resume=ResumeBody(continuation=raw, decisions=(PauseDecision(call_index=0, chosen_option="s9"),)),
-                caller_identity=CALLER_IDENTITY,
-            ),
-            sink=events.append,
+        request = AgentRunRequest(
+            question=QUESTION,
+            deadline_ms=30000,
+            context=CONTEXT,
+            bearer="tok-1",
+            plan="errand",
+            resume=ResumeBody(pause_id=pause_id, decisions=(PauseDecision(call_index=0, chosen_option="s9"),)),
+            caller_identity=CALLER_IDENTITY,
         )
+        with pytest.raises(ResumeRefused) as refused:
+            await orchestrator.resume_segment(request)
 
-        assert record.outcome == OUTCOME_ERROR
-        assert "s9" in record.error
-        assert "s1" in record.error and "s2" in record.error  # the option set is named
+        assert refused.value.status == 422
+        assert "s9" in str(refused.value)
+        assert "s1" in str(refused.value) and "s2" in str(refused.value)  # the option set is named
         # MUTATION GATE: widened option validation (an outside value
         # reaching the tool) reds THIS pin — nothing dispatched at all.
         assert adapter.calls == []
-        # A resume refusal carries the distinguishable marker (ADR-017 D3b)
-        # before the run_error terminal it precedes.
-        assert [event.kind.value for event in events] == ["run_started", "resume_refused", "run_error"]
+        assert pause_id not in store.consumed  # a refusal consumes nothing
 
     asyncio.run(_scenario())
 

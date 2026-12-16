@@ -13,6 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 from conftest import (
+    FakePauseStore,
     PAUSE_SECRET,
     FakeConceptSource,
     FakeMetadataSource,
@@ -677,6 +678,7 @@ def test_a_pause_step_pipeline_pauses_through_the_core_home(tmp_path, monkeypatc
     def port_factory(context, bearer):
         return fake_port()
 
+    pause_store = FakePauseStore()
     orchestrator = RequestOrchestrator(
         config=orchestrator_config(),
         lane=LocalLane(1),
@@ -685,6 +687,7 @@ def test_a_pause_step_pipeline_pauses_through_the_core_home(tmp_path, monkeypatc
         metadata_source=FakeMetadataSource(),
         concept_source=FakeConceptSource(),
         approval={},
+        pause_store=pause_store,
     )
     events = []
     context = CallerContext(authorized_graph_names=("GRAPH",))
@@ -716,7 +719,7 @@ def test_a_pause_step_pipeline_pauses_through_the_core_home(tmp_path, monkeypatc
             "argument_summary": '{"slot_id": "{slot}", "patient_name": "Ann"}',
         }
     ]
-    continuation = parse_continuation(payload["continuation"], secret=PAUSE_SECRET)
+    continuation = parse_continuation(pause_store.rows[payload["pause_id"]].blob)
     assert continuation is not None
     assert continuation.pipeline == "pause_probe"
     assert continuation.step_index == 1
@@ -819,6 +822,7 @@ def test_an_agent_step_approval_pause_reaches_the_pause_pair(tmp_path, monkeypat
                 bundle.context, bundle.bearer
             )
 
+        pause_store = FakePauseStore()
         orchestrator = RequestOrchestrator(
             config=orchestrator_config(),
             lane=LocalLane(1),
@@ -827,6 +831,7 @@ def test_an_agent_step_approval_pause_reaches_the_pause_pair(tmp_path, monkeypat
             metadata_source=FakeMetadataSource(),
             concept_source=FakeConceptSource(),
             approval={"book_slot": None},
+            pause_store=pause_store,
         )
         events = []
         context = CallerContext(authorized_graph_names=("GRAPH",))
@@ -853,7 +858,7 @@ def test_an_agent_step_approval_pause_reaches_the_pause_pair(tmp_path, monkeypat
         assert payload["kind"] == "approval"
         [item] = payload["items"]
         assert item["tool"] == "book_slot"
-        continuation = parse_continuation(payload["continuation"], secret=PAUSE_SECRET)
+        continuation = parse_continuation(pause_store.rows[payload["pause_id"]].blob)
         assert continuation is not None  # MINTABLE — the resume has everything
         assert continuation.step_index == 0  # the agent step's index
         [call] = continuation.pending_calls
@@ -959,6 +964,7 @@ def test_a_second_consecutive_pause_step_pauses_again_on_the_resume(tmp_path, mo
         from agent import orchestrator as orchestrator_module
 
         monkeypatch.setattr(orchestrator_module, "resolve_pipeline", lambda plan, registry=None: pipeline)
+        pause_store = FakePauseStore()
         orchestrator = RequestOrchestrator(
             config=orchestrator_config(),
             lane=LocalLane(1),
@@ -967,6 +973,7 @@ def test_a_second_consecutive_pause_step_pauses_again_on_the_resume(tmp_path, mo
             metadata_source=FakeMetadataSource(),
             concept_source=FakeConceptSource(),
             approval={},
+            pause_store=pause_store,
         )
         context = CallerContext(authorized_graph_names=("GRAPH",))
         first_events: list = []
@@ -982,30 +989,29 @@ def test_a_second_consecutive_pause_step_pauses_again_on_the_resume(tmp_path, mo
             sink=first_events.append,
         )
         assert first.outcome == OUTCOME_PAUSED
-        raw = next(e.payload["continuation"] for e in first_events if e.kind.value == "pause_requested")
-        first_continuation = parse_continuation(raw, secret=PAUSE_SECRET)
+        first_pause_id = next(e.payload["pause_id"] for e in first_events if e.kind.value == "pause_requested")
+        first_continuation = parse_continuation(pause_store.rows[first_pause_id].blob)
         assert first_continuation.step_index == 1  # the FIRST pause step
 
-        resume_events: list = []
-        resumed = await orchestrator.run(
-            AgentRunRequest(
-                question="book a slot",
-                deadline_ms=5000,
-                context=context,
-                caller_identity="u-1",
-                bearer="tok-1",
-                plan="two_pause_probe",
-                resume=ResumeBody(continuation=raw, decisions=(PauseDecision(call_index=0, chosen_option="s1"),)),
-            ),
-            sink=resume_events.append,
+        resume_request = AgentRunRequest(
+            question="book a slot",
+            deadline_ms=5000,
+            context=context,
+            caller_identity="u-1",
+            bearer="tok-1",
+            plan="two_pause_probe",
+            resume=ResumeBody(pause_id=first_pause_id, decisions=(PauseDecision(call_index=0, chosen_option="s1"),)),
         )
+        segment = await orchestrator.resume_segment(resume_request)
+        resume_events: list = []
+        resumed = await orchestrator.run(resume_request, sink=resume_events.append, resumed=segment)
         # MUTATION GATE: a resume that advanced past EVERY consecutive
         # pause step would run past the undecided second pause (no steps
         # follow it — the draft is None and the run errors) and red THIS
         # pin. The honest chain: the second pause lands with ITS call.
         assert resumed.outcome == OUTCOME_PAUSED
         payload = next(e.payload for e in resume_events if e.kind.value == "pause_requested")
-        second_continuation = parse_continuation(payload["continuation"], secret=PAUSE_SECRET)
+        second_continuation = parse_continuation(pause_store.rows[payload["pause_id"]].blob)
         assert second_continuation is not None
         assert second_continuation.step_index == 2  # the SECOND pause step
         [call] = second_continuation.pending_calls

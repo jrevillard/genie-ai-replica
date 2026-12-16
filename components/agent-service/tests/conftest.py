@@ -17,6 +17,7 @@ import socket
 import subprocess
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -26,6 +27,7 @@ from agent.budget import RunBudget, RunBudgetMonitor
 from agent.cancellation import CancellationToken
 from agent.config import NoAgentConfig
 from agent.events import EventEmitter
+from agent.pause_store import PauseRecord, PauseUnavailable
 from agent.governance import governed_run
 from agent.loop import AgentLoop
 from agent.orchestrator import OrchestratorConfig
@@ -791,11 +793,54 @@ REQUIRED_KNOBS = (
 home for the suites that pin the fail-closed surface."""
 
 PAUSE_SECRET = "the-tests-pause-signing-secret"
-"""The suites' continuation-signing secret — the value the default
-orchestrator config carries and the suites serialize/parse continuations
-with, so every mint→resume round-trip the suites exercise verifies end to
-end. One home: a suite importing the constant instead of restating the
-string cannot drift from the config it runs under."""
+"""The suites' pause secret — the value the default orchestrator config
+carries and the at-rest key the suites derive the stored blobs with, so
+every mint→resume round-trip the suites exercise verifies end to end. One
+home: a suite importing the constant instead of restating the string
+cannot drift from the config it runs under."""
+
+
+class FakePauseStore:
+    """The ``PauseStore`` double: recorded saves and consumes over an
+    in-memory row set. ``fail_save`` drives the outage pin; the rows are
+    the tests' read surface (the records were saved with)."""
+
+    def __init__(self):
+        self.rows: dict[str, "PauseRecord"] = {}
+        self.consumed: set[str] = set()
+        self.save_calls: list[str] = []
+        self.fail_save = False
+        self.fail_load = False
+        self.lose_consume = False
+
+    def require_provisioned(self) -> None:
+        return None
+
+    async def save(self, record):
+        self.save_calls.append(record.pause_id)
+        if self.fail_save:
+            raise PauseUnavailable("the store is down")
+        self.rows[record.pause_id] = record
+
+    async def load(self, pause_id):
+        if self.fail_load:
+            raise PauseUnavailable("the store is down")
+        record = self.rows.get(pause_id)
+        if record is None:
+            return None
+        return replace(record, consumed=pause_id in self.consumed)
+
+    async def consume(self, pause_id, nonce):
+        record = self.rows.get(pause_id)
+        # ``lose_consume`` drives the race pin: the store answers the
+        # conditional write with nothing matched (another caller consumed
+        # it first) even though the record is live and the nonce is right.
+        if record is None or pause_id in self.consumed or self.lose_consume:
+            return False
+        if record.nonce != nonce:
+            return False
+        self.consumed.add(pause_id)
+        return True
 
 
 def run_budget(**overrides) -> RunBudget:

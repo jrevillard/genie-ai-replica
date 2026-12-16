@@ -757,6 +757,37 @@ describe('ChatBotComponent', () => {
       expect(msg.userFeedback).toBe('up');
     });
 
+    it('derives the interrupted state from the persisted answer_interrupted marker (#2830)', async () => {
+      // A truncated answer persists as a COMPLETE turn whose metadata
+      // carries the backend's honesty marker. The server-history reload
+      // (sidebar selection, deep links) must derive the retry affordance
+      // from it — the same contract the live path and the sessionStorage
+      // rehydrate already follow — or the partial answer renders as a
+      // normal final bubble.
+      const chatHistoryService = require('../../services/chatHistoryService');
+      chatHistoryService.getConversation.mockResolvedValueOnce({
+        messages: [
+          { sender: 'user', content: 'the truncated question' },
+          { sender: 'assistant', content: 'partial ans', queryId: 'q-9', metadata: { answer_interrupted: true } },
+          { sender: 'user', content: 'a later question' },
+          { sender: 'assistant', content: 'a later answer', queryId: 'q-10', metadata: {} }
+        ]
+      });
+      const wrapper = createChatBotWrapper();
+      await flushPromises();
+      await wrapper.vm.loadExistingConversation('conv-1');
+      await flushPromises();
+      const byContent = (content) => wrapper.vm.openMessages.find((m) => m.content === content);
+      const truncated = byContent('partial ans');
+      expect(truncated.isError).toBe(true);
+      expect(truncated.errorKey).toBe('chatbot.streamingError');
+      // the truncated answer's own question is marked — the retry splices both
+      expect(byContent('the truncated question').isError).toBe(true);
+      // an answer WITHOUT the marker stays untouched
+      expect(byContent('a later answer').isError).toBeFalsy();
+      expect(byContent('a later question').isError).toBeFalsy();
+    });
+
     it('restores the answer-translation outcome: the live warning survives the reload', async () => {
       const chatHistoryService = require('../../services/chatHistoryService');
       chatHistoryService.getConversation.mockResolvedValueOnce({

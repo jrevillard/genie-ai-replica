@@ -296,23 +296,6 @@ class ChatHistoryService {
   }
 
   /**
-   * Get the folder containing a conversation
-   * @param {String} conversationId - Conversation ID
-   * @returns {Promise} Folder information or null if not in a folder
-   */
-  async getConversationFolder(conversationId) {
-    try {
-      const response = await apiClient.read(`/chat/conversations/${conversationId}/folder`);
-      return response.data;
-    } catch (error) {
-      if (error.response && error.response.status === 404) {
-        return { inFolder: false, folder: null };
-      }
-      console.error(`Error finding folder for conversation ${conversationId}:`, error);
-      throw error;
-    }
-  }
-
   /**
    * Move a conversation between folders
    * @param {String} conversationId - Conversation ID

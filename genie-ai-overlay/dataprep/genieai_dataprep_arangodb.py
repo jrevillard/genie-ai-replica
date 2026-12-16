@@ -555,6 +555,46 @@ _GRAPH_CALL_ATTEMPT_SECONDS = 600.0  # comps' hardcoded ChatOpenAI timeout
 _GRAPH_CALL_CEILING_SECONDS = _GRAPH_CALL_ATTEMPTS * _GRAPH_CALL_ATTEMPT_SECONDS
 
 
+# The DATAPREP_GRAPH_BATCH_SIZE fallback (unset/empty/non-numeric) — one
+# literal so the two returns and the two warning strings cannot disagree.
+_GRAPH_BATCH_DEFAULT = 10
+
+
+def _graph_batch_size() -> int:
+    """DATAPREP_GRAPH_BATCH_SIZE through ONE tolerant, clamped read (#2813).
+
+    The knob is a divisor and a range step on the phase path (``total_batches
+    = (n + BATCH_SIZE - 1) // BATCH_SIZE``), so a hand-set value must never
+    reach it raw: unset/empty/non-numeric falls back to the default and
+    a value below 1 clamps to 1 (0 schedules no batches, a negative one
+    schedules none either). The derived-budget arithmetic and the phase's own
+    batch split BOTH read this helper — the startup warning can no longer
+    report a batch size the phase then fails to run with. An unusable raw
+    value warns once, naming the knob, so a misconfiguration is visible in
+    the log instead of only in the timings.
+    """
+    raw = os.getenv("DATAPREP_GRAPH_BATCH_SIZE")
+    if raw is None or not raw.strip():
+        return _GRAPH_BATCH_DEFAULT
+    try:
+        value = int(raw)
+    except ValueError:
+        _warn_once(
+            f"graph-batch-size|{raw}",
+            f"DATAPREP_GRAPH_BATCH_SIZE={raw!r} is not a number — running the default "
+            f"({_GRAPH_BATCH_DEFAULT}). Accepted range: >= 1.",
+        )
+        return _GRAPH_BATCH_DEFAULT
+    if value < 1:
+        _warn_once(
+            f"graph-batch-size|{raw}",
+            f"DATAPREP_GRAPH_BATCH_SIZE={raw!r} schedules no batches (it is a divisor and a range "
+            f"step) — running 1. Accepted range: >= 1.",
+        )
+        return 1
+    return value
+
+
 def _graph_reference_arithmetic():
     """The batch/wave count behind one graph phase's worst case, spelled out.
 
@@ -568,7 +608,7 @@ def _graph_reference_arithmetic():
     see ``_GRAPH_CALL_CEILING_SECONDS`` for what it carries and why it is
     mirrored rather than configured.
     """
-    batch_size = max(1, int(os.getenv("DATAPREP_GRAPH_BATCH_SIZE", "10")))
+    batch_size = _graph_batch_size()
     batches = -(-_PHASE_REFERENCE_CHUNKS // batch_size)
     waves = -(-batches // max(1, MAX_CONCURRENT_BATCHES))
     return batch_size, batches, waves, waves * batch_size * _GRAPH_CALL_CEILING_SECONDS
@@ -746,7 +786,7 @@ def _warn_if_phase_ceiling_too_low(
     # large document whose calls each finish inside their own budget, because the
     # waves run back to back and share the one ceiling.
     needed = max(worst, waves * per_call_seconds)
-    _graph_batch_size, _graph_batches, _graph_waves, graph_needed = _graph_reference_arithmetic()
+    ref_batch_size, ref_batches, ref_waves, graph_needed = _graph_reference_arithmetic()
     graph_budget = graph_seconds if graph_seconds is not None else phase_seconds
     # <= not <: a budget equal to the worst case leaves zero margin for the
     # per-wave overhead, so it is not "above" it.
@@ -759,9 +799,9 @@ def _warn_if_phase_ceiling_too_low(
         logger.warning(
             f"DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS ({graph_budget:.0f} s) does not exceed what one graph "
             f"phase needs for the {_PHASE_REFERENCE_CHUNKS}-chunk reference document: "
-            f"{_PHASE_REFERENCE_CHUNKS} chunks / DATAPREP_GRAPH_BATCH_SIZE ({_graph_batch_size}) = "
-            f"{_graph_batches} batches / the batch gate ({MAX_CONCURRENT_BATCHES}) = "
-            f"{_graph_waves} waves x {_graph_batch_size} chunks x the graph call's "
+            f"{_PHASE_REFERENCE_CHUNKS} chunks / DATAPREP_GRAPH_BATCH_SIZE ({ref_batch_size}) = "
+            f"{ref_batches} batches / the batch gate ({MAX_CONCURRENT_BATCHES}) = "
+            f"{ref_waves} waves x {ref_batch_size} chunks x the graph call's "
             f"({_GRAPH_CALL_ATTEMPTS:.0f} attempts x {_GRAPH_CALL_ATTEMPT_SECONDS:.0f} s) = "
             f"{graph_needed:.0f} s. "
             "A graph phase that expires FAILS the ingest and retracts the partial graph (it has "
@@ -878,13 +918,18 @@ DOC_LEVEL_USER_TURN = "Write the document-level context."
 # budget that only fits on hardware nobody runs fails closed; defaulting to
 # the largest window would silently produce prompts the GPU cannot accept.
 DERIVE_FALLBACK_WINDOW = 2048
-# Doc-context budget for the doc_level strategy (ONE call, so it can afford a
-# much larger window than per_chunk). ~4 chars/token. This is a MAXIMUM: the
-# window the endpoint serves caps it, so the 100000-char default cannot
-# overflow a deployment that serves less (a rejected call falls back to raw
-# chunks silently). Set 0 to let the window decide entirely. Docs larger than
-# the budget are truncated — Map-Reduce hierarchical summarization is the
-# future fix for that case.
+# Doc-context budget for the doc_level strategy. ONE call for the whole
+# document, and no per-chunk output reservation to carry (per_chunk reserves
+# DATAPREP_CONTEXTUAL_MAX_TOKENS for EVERY chunk in the batch), which is why
+# a large STATIC default is safe here — not because it is "larger than
+# per_chunk": the per-chunk budget is DERIVED from the served window
+# (≈220k chars at the 65536-token window) and exceeds this 100000-char
+# default on every window big enough to contextualize at all. ~4
+# chars/token. This is a MAXIMUM: the window the endpoint serves caps it, so
+# the default cannot overflow a deployment that serves less (a rejected call
+# falls back to raw chunks silently). Set 0 to let the window decide
+# entirely. Docs larger than the budget are truncated — Map-Reduce
+# hierarchical summarization is the future fix for that case.
 DATAPREP_CONTEXTUAL_DOC_BUDGET_DOC_LEVEL = _env_int("DATAPREP_CONTEXTUAL_DOC_BUDGET_DOC_LEVEL", 100000)
 # Strategy when CONTEXTUAL_RETRIEVAL_ENABLED=true:
 #   "per_chunk" (default) — one LLM call per chunk; each chunk gets a context
@@ -1215,14 +1260,12 @@ def _serving_model_window(endpoint: str) -> tuple[int, bool]:
 # the backend (TEI /info), and DATAPREP_EMBED_MAX_INPUT_LENGTH is the
 # operator's override when the probe cannot answer.
 
-# Reserved for the per-chunk context prefix + tokenizer drift (the issue's
-# "cap − 32" margin): a chunk clamped to cap−32 keeps its prefix inside the
-# served cap even when the tokenizer disagrees with CHARS_PER_TOKEN. Sized
-# for the raw-chunk embed leg (CONTEXTUAL_LABEL_RAW decouples label from
-# embed input when the context is small or absent); the contextual prefix
-# itself is a separate budget (see the follow-up issue — the ~196-token
-# generated context is not bounded by this margin, and a long context on a
-# small window still 422s, now with the classified failure naming the cap).
+# Reserved for tokenizer drift + the per-chunk context prefix the window
+# can still carry (the issue's "cap − 32" margin): a chunk clamped to
+# cap−32 leaves room beside it, and the generated context prefix is BUDGETED
+# against that room at assembly (_cap_embed_prefix — the prefix yields, the
+# chunk content is never cut), so the composite embed input stays inside the
+# served cap without either piece being guessed.
 EMBED_INPUT_MARGIN = 32
 # Below this a "chunk" carries no retrievable content — a window that cannot
 # hold one after the margin is unusable, not clampable.
@@ -1307,6 +1350,25 @@ def embed_window_ceiling(window: int | None) -> int | None:
     chunking garbage. This is the ONE copy of the ceiling math: the gate
     delegates its unusable-window decision here and the ingest entry clamps its
     per-extension chunk size against the returned ceiling.
+
+    THE EMBED-INPUT INVENTORY this ceiling serves (the family invariant
+    "every embed input is bounded by the discovered window" holds through
+    exactly these bound points; a NEW embed consumer must take one of
+    them or extend this list, or it silently bypasses the invariant on a
+    small window):
+
+    1. the CHUNK — clamped at kick (``min(configured, ensure_embed_window_usable())``);
+    2. the CONTEXTUAL PREFIX riding a chunk — budgeted at assembly
+       (_assemble_contextual_texts → _cap_embed_prefix, per_chunk AND doc_level);
+    3. the LABEL VOCABULARY — sliced in _label_with_embedding;
+    4. the GRAPH NODE/EDGE DESCRIPTIONS — truncated at the one insertion
+       funnel (_bound_graph_descriptions in _insert_graph_documents).
+
+    Points 2–4 resolve the window through _current_embed_ceiling and pass
+    through unchanged when it answers None (a mid-pass discovery loss is
+    not a license to guess). Point 1 goes through ensure_embed_window_usable
+    instead, which RAISES on a None (or too-small) window — refusing the
+    kick is the ingest boundary's stricter posture.
     """
     if window is None:
         return None
@@ -1349,6 +1411,116 @@ def ensure_embed_window_usable() -> int:
             "set DATAPREP_EMBED_MAX_INPUT_LENGTH to the cap it actually serves."
         )
     return ceiling
+
+
+def _cap_embed_prefix(ctx: str, chunk: str, ceiling: int | None) -> str:
+    """Trim the context prefix so ``<ctx>\\n\\n<chunk>`` fits the embed ceiling (#2848).
+
+    The chunk clamp at kick bounds the CHUNK, but the contextualized embed
+    input is prefix + chunk: on a small window a long context pushes the
+    composite over the cap even though every piece is inside it. The prefix
+    yields, NEVER the chunk — a chunk-only vector still retrieves its
+    section, a prefix-only vector is document-shaped noise (which is what
+    truncating the composite head-kept would produce: the context LEADS the
+    string). The ceiling is the window-derived CHAR ceiling
+    (embed_window_ceiling); ``None`` (the window cannot be established — the
+    kick gate refuses that posture at ingest) passes the prefix through
+    rather than guess a cap.
+    """
+    if ceiling is None:
+        return ctx
+    keep = ceiling - len(chunk) - 2  # 2 = the "\n\n" separator the assembly adds
+    if keep >= len(ctx):
+        return ctx
+    return ctx[:keep] if keep > 0 else ""
+
+
+def _current_embed_ceiling() -> int | None:
+    """The window-derived CHAR ceiling every embed-input bound enforces, or None.
+
+    ONE composition of the two-call lookup every bound reads — the kick
+    gate, the two contextualization assemblies, the label vocabulary and
+    the graph funnel all resolve the window the same way, through the same
+    TTL cache. ``None`` = the window cannot be established: the bounds pass
+    through (the kick gate refuses that posture at ingest) instead of
+    guessing a cap.
+    """
+    return embed_window_ceiling(resolve_embed_window())
+
+
+def _assemble_contextual_texts(
+    contexts: dict[int, str], chunks: list[str], ceiling: int | None
+) -> tuple[list[str], int, int, int]:
+    """``<context>\\n\\n<chunk>`` with the prefix budgeted against the embed ceiling (#2848).
+
+    ONE copy of the assembly the per_chunk and doc_level strategies share:
+    the prefix yields to the room the chunk left (_cap_embed_prefix), a
+    fully-elided prefix assembles as the bare chunk (the separator rides
+    the prefix budget), and the same facts come back for the single INFO
+    row each strategy writes. Returns (texts, with_context, chars_dropped,
+    prefixes_trimmed) — with_context counts the chunks that carry a
+    non-empty context, the caller's all-or-nothing guard.
+    """
+    texts = []
+    with_context = 0
+    dropped = 0
+    trimmed = 0
+    for i, chunk in enumerate(chunks):
+        ctx = (contexts.get(i, "") or "").strip()
+        if not ctx:
+            texts.append(chunk)
+            continue
+        with_context += 1
+        capped = _cap_embed_prefix(ctx, chunk, ceiling)
+        if capped != ctx:
+            trimmed += 1
+        dropped += len(ctx) - len(capped)
+        texts.append(f"{capped}\n\n{chunk}" if capped else chunk)
+    return texts, with_context, dropped, trimmed
+
+
+def _bound_graph_descriptions(graph_docs, ceiling: int | None) -> int:
+    """Truncate every over-ceiling string property on the graph documents (#2848).
+
+    The graph node/edge DESCRIPTIONS the extraction LLM wrote are embedded
+    verbatim by add_graph_documents and never pass through the chunk clamp;
+    on a small window they 422 mid-drain. The bound lands here — the one
+    funnel both the batch path and the per-doc retry path insert through —
+    and covers every string property over the ceiling (the description is
+    the only one extraction writes at that length; ids and types never
+    reach it). The truncation also bounds what is STORED: a description is
+    extraction output, and a property this long carries no retrievable tail.
+    ``ceiling`` ``None`` (window unestablishable) leaves the documents
+    untouched — same posture as _cap_embed_prefix.
+    """
+    if ceiling is None or not graph_docs:
+        return 0
+    trimmed = 0
+    seen: set[int] = set()
+
+    def _trim_node(node) -> None:
+        if id(node) in seen:
+            return  # an edge's source/target IS a node from the same doc
+        seen.add(id(node))
+        properties = getattr(node, "properties", None)
+        if not isinstance(properties, dict):
+            return
+        for key, value in properties.items():
+            if isinstance(value, str) and len(value) > ceiling:
+                properties[key] = value[:ceiling]
+                nonlocal trimmed
+                trimmed += 1
+
+    for doc in graph_docs:
+        for node in getattr(doc, "nodes", []) or []:
+            _trim_node(node)
+        for edge in getattr(doc, "edges", []) or []:
+            _trim_node(getattr(edge, "source", None))
+            _trim_node(getattr(edge, "target", None))
+            # The edge's OWN properties trim through the same rule; the
+            # seen-guard is inert for it (edges are visited once each).
+            _trim_node(edge)
+    return trimmed
 
 
 # The TEI 422 shape: "Input validation error: `inputs` must have less than 512
@@ -3259,8 +3431,12 @@ class GenieArangoDataprep(OpeaArangoDataprep):
         No-op when CONTEXTUAL_RETRIEVAL_ENABLED is false (returns chunks
         unchanged). When enabled, returns ``(contextualized_texts, reasons)``
         — the texts in the same order and length, of the form
-        ``<context>\\n\\n<chunk>``. Chunks whose context generation fails fall
-        back to the raw chunk so ingestion never blocks.
+        ``<context>\\n\\n<chunk>`` where the context prefix is budgeted
+        against the embed window beside the chunk (_cap_embed_prefix): a
+        prefix that does not fit yields, up to assembling as the bare chunk
+        (the separator rides the prefix budget). Chunks whose context
+        generation fails fall back to the raw chunk so ingestion never
+        blocks.
 
         ``reasons`` lists human-readable causes, empty when the phase completed,
         and it is what stops the document being reported as plainly Ingested. A
@@ -3426,15 +3602,22 @@ class GenieArangoDataprep(OpeaArangoDataprep):
         for partial in partial_contexts:
             contexts.update(partial)
 
-        result = []
-        with_context = 0
-        for i, chunk in indexed:
-            ctx = (contexts.get(i, "") or "").strip()
-            if ctx:
-                with_context += 1
-                result.append(f"{ctx}\n\n{chunk}")
-            else:
-                result.append(chunk)
+        # #2848: the embed input is prefix + chunk — the prefix is budgeted
+        # against the room the clamped chunk left (the chunk yields nothing;
+        # see _cap_embed_prefix). Resolved ONCE per document (the probe is
+        # TTL-cached).
+        prefix_ceiling = _current_embed_ceiling()
+        result, with_context, prefix_dropped, prefixes_trimmed = _assemble_contextual_texts(
+            contexts, chunks, prefix_ceiling
+        )
+        if prefix_dropped:
+            await self._write_ingestion_log(
+                file_id,
+                "INFO",
+                "Contextualization",
+                f"{prefixes_trimmed} context prefix(es) trimmed by {prefix_dropped} chars total to fit the embed "
+                f"window ceiling ({prefix_ceiling} chars) — the chunk content is never cut.",
+            )
 
         if with_context == 0:
             # Silent-degradation guard: a misconfigured DATAPREP_CONTEXTUAL_MODEL
@@ -3651,7 +3834,22 @@ class GenieArangoDataprep(OpeaArangoDataprep):
             )
             return list(chunks), False
         logger.info(f"Contextual Retrieval (doc_level): context generated, prepending to {total} chunks.")
-        return [f"{summary}\n\n{chunk}" for chunk in chunks], True
+        # #2848: same shared assembly as the per_chunk path — the prefix
+        # yields to the clamped chunk, never the reverse. The one summary
+        # rides every chunk, keyed by index like the per_chunk contexts.
+        prefix_ceiling = _current_embed_ceiling()
+        texts, _with_context, prefix_dropped, prefixes_trimmed = _assemble_contextual_texts(
+            {i: summary for i in range(total)}, chunks, prefix_ceiling
+        )
+        if prefix_dropped:
+            await self._write_ingestion_log(
+                file_id,
+                "INFO",
+                "Contextualization",
+                f"doc_level: {prefixes_trimmed} context prefix(es) trimmed by {prefix_dropped} chars total to "
+                f"fit the embed window ceiling ({prefix_ceiling} chars) — the chunk content is never cut.",
+            )
+        return texts, True
 
     async def _context_doc_call(self, client, model, system_prompt, file_id: str) -> str:
         """One LLM call generating a single document-level context (3 retries).
@@ -4338,7 +4536,16 @@ class GenieArangoDataprep(OpeaArangoDataprep):
         if not self.embeddings:
             self._initialize_embeddings()
 
-        label_vecs = self.embeddings.embed_documents(all_labels)
+        # #2848: the label vocabulary rides embed_documents like every other
+        # embed input — the taxonomy is the pool here and carries NO length
+        # bound at fetch (payload file_labels reach only the post-selection
+        # ACL union, never this path), so one over-ceiling entry would 422
+        # the whole file out of a path with no classifier. Bound the EMBED
+        # input only (head-kept; the slice is identity for short labels):
+        # selection still maps the full label text.
+        label_ceiling = _current_embed_ceiling()
+        embed_labels = all_labels if label_ceiling is None else [l[:label_ceiling] for l in all_labels]
+        label_vecs = self.embeddings.embed_documents(embed_labels)
         results = []
         for text in chunks:
             chunk_vec = self.embeddings.embed_query(text)
@@ -4775,6 +4982,17 @@ class GenieArangoDataprep(OpeaArangoDataprep):
         the settle callback would then fire BEFORE the write landed — the
         purge would delete nothing and the rows would survive.
         """
+        # #2848: the extraction LLM's node/edge descriptions are embedded
+        # verbatim and never pass through the chunk clamp — bound them
+        # against the embed window at the ONE funnel both the batch path and
+        # the per-doc retry insert through.
+        desc_ceiling = _current_embed_ceiling()
+        trimmed = _bound_graph_descriptions(graph_docs, desc_ceiling)
+        if trimmed:
+            logger.info(
+                f"[ embed-inputs ] trimmed {trimmed} graph description(s) against the embed window "
+                f"ceiling ({desc_ceiling} chars)."
+            )
         inner = asyncio.ensure_future(
             asyncio.to_thread(
                 self.graph.add_graph_documents,
@@ -4847,14 +5065,20 @@ class GenieArangoDataprep(OpeaArangoDataprep):
                 # The per-batch surface (#2844 requirement 4): an embed-cap
                 # rejection renders classified (class + cap + measured) in the
                 # WARN row, so PARTIAL failures are diagnosable too — not just
-                # the all-batches-failed refusal. Unclassified errors render
-                # verbatim (behavior-preserving passthrough).
+                # the all-batches-failed refusal. The body goes through the
+                # SAME aggregation the per-doc retry path uses
+                # (_overflow_message_from_exc): str() drops openai/httpx
+                # exception bodies, and without it exactly those shapes keep
+                # rendering unclassified here. Unclassified errors render the
+                # aggregated body verbatim (the passthrough classifier
+                # leaves alone).
                 logger.warning(f"Batch {current_batch_num} failed graph extraction: {ve}")
                 await self._write_ingestion_log(
                     input.file_id,
                     "WARN",
                     "Graph",
-                    f"Batch {current_batch_num} skipped due to extraction error: {render_embed_failure(str(ve))}",
+                    f"Batch {current_batch_num} skipped due to extraction error: "
+                    f"{render_embed_failure(_overflow_message_from_exc(ve))}",
                 )
 
                 async def _retry_round(round_label):
@@ -5265,8 +5489,10 @@ class GenieArangoDataprep(OpeaArangoDataprep):
                     # shipped gate of 20 that is ~200 chunks in flight: a smaller
                     # batch buys parallelism while the batches fit under the gate,
                     # and only shortens the tail of the last batch once they
-                    # saturate it.
-                    BATCH_SIZE = int(os.getenv("DATAPREP_GRAPH_BATCH_SIZE", "10"))
+                    # saturate it. Read through the ONE clamped parser
+                    # (_graph_batch_size) the budget arithmetic uses — a raw
+                    # int() here died on a hand-set 0 or typo mid-drain (#2813).
+                    BATCH_SIZE = _graph_batch_size()
                     total_batches = (len(documents_to_process) + BATCH_SIZE - 1) // BATCH_SIZE
 
                     self.graph = ArangoGraph(db=self.db, generate_schema_on_init=False)

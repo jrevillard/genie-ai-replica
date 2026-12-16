@@ -266,10 +266,10 @@ const documentFileService = {
    * @returns {Promise<Object>} The API response containing the crawl job details.
    */
   async getCrawlJob(fileId) {
-    // { silent: true }: a 404 ("no crawl job") is an expected, handled outcome
-    // for crawl-origin files whose job is not (yet) present — it must not
-    // surface a user-facing error toast via the shared HTTP error interceptor.
-    const response = await apiClient.read(`/files/${fileId}/crawl-job`, {}, { silent: true });
+    // #2795 — silence ONLY the expected-absent 404 ("no crawl job" for a
+    // crawl-origin file whose job is not yet present): a 5xx on the probe
+    // stays visible to the interceptor's toast + log.
+    const response = await apiClient.read(`/files/${fileId}/crawl-job`, {}, { silentStatuses: [404] });
     return response.data;
   },
 
@@ -280,9 +280,9 @@ const documentFileService = {
    */
   async getCrawlMetrics(fileId) {
     try {
-      // { silent: true }: metrics may be absent while no crawl is running; avoid
-      // a user-facing toast for this expected-no-data case.
-      const response = await apiClient.read(`/files/${fileId}/crawl-metrics`, {}, { silent: true });
+      // #2795 — silence ONLY the expected-absent 404 (metrics absent while
+      // no crawl is running); a 5xx on the probe stays visible.
+      const response = await apiClient.read(`/files/${fileId}/crawl-metrics`, {}, { silentStatuses: [404] });
       // Expected return: { success: true, data: { ...metrics } }
       return response.data;
     } catch (error) {
@@ -298,9 +298,9 @@ const documentFileService = {
    */
   async getCrawlLogs(fileId) {
     try {
-      // { silent: true }: an empty/missing log set is a normal state, not a
-      // user-facing error.
-      const response = await apiClient.read(`/files/${fileId}/crawl-log`, {}, { silent: true });
+      // #2795 — silence ONLY the expected-absent 404 (an empty/missing log
+      // set is a normal state); a 5xx on the probe stays visible.
+      const response = await apiClient.read(`/files/${fileId}/crawl-log`, {}, { silentStatuses: [404] });
       return response.data;
     } catch (error) {
       console.error(`Error fetching crawl logs for file ${fileId}:`, error);

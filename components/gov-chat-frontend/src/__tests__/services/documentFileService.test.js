@@ -305,7 +305,7 @@ describe('documentFileService', () => {
 
         const result = await documentFileService.getCrawlJob('file-1');
 
-        expect(mockGet).toHaveBeenCalledWith('/files/file-1/crawl-job', {}, { silent: true });
+        expect(mockGet).toHaveBeenCalledWith('/files/file-1/crawl-job', {}, { silentStatuses: [404] });
         expect(result.status).toBe('running');
       });
     });
@@ -318,7 +318,7 @@ describe('documentFileService', () => {
 
         const result = await documentFileService.getCrawlMetrics('file-1');
 
-        expect(mockGet).toHaveBeenCalledWith('/files/file-1/crawl-metrics', {}, { silent: true });
+        expect(mockGet).toHaveBeenCalledWith('/files/file-1/crawl-metrics', {}, { silentStatuses: [404] });
         expect(result.data.pagesCrawled).toBe(100);
       });
     });
@@ -329,7 +329,7 @@ describe('documentFileService', () => {
 
         const result = await documentFileService.getCrawlLogs('file-1');
 
-        expect(mockGet).toHaveBeenCalledWith('/files/file-1/crawl-log', {}, { silent: true });
+        expect(mockGet).toHaveBeenCalledWith('/files/file-1/crawl-log', {}, { silentStatuses: [404] });
         expect(result.logs).toHaveLength(1);
       });
     });

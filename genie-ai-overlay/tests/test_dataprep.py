@@ -1566,6 +1566,65 @@ class TestLabelWithEmbedding:
 
         dp._initialize_embeddings.assert_called_once()
 
+    def test_over_ceiling_labels_truncated_for_the_embed_input_only(self):
+        # #2848: the label vocabulary rides embed_documents like every other
+        # embed input — a payload-supplied file_label over the embed window
+        # ceiling would 422 the whole file out of a path with no classifier.
+        # The EMBED input is truncated head-kept; label SELECTION keeps the
+        # full text.
+        dp = create_dataprep()
+        long_label = "L" * 600 + "TAIL"
+        captured = {}
+
+        embeddings = MagicMock()
+
+        def capture_embed_documents(labels):
+            captured["labels"] = list(labels)
+            return [[1.0, 0.0] for _ in labels]
+
+        embeddings.embed_documents.side_effect = capture_embed_documents
+        embeddings.embed_query.return_value = [0.9, 0.1]
+        dp.embeddings = embeddings
+
+        ceiling = (512 - dp_module.EMBED_INPUT_MARGIN) * dp_module.EMBED_CHARS_PER_TOKEN
+        with (
+            patch.object(dp_module, "resolve_embed_window", return_value=512),
+            patch.object(dp_module, "EMBEDDING_LABEL_THRESHOLD", 0.5),
+            patch.object(dp_module, "dot", return_value=0.95),
+            patch.object(dp_module, "norm", return_value=1.0),
+        ):
+            result = dp._label_with_embedding(["chunk"], [long_label, "Short"])
+
+        assert captured["labels"][0] == "L" * ceiling  # embed input truncated
+        assert captured["labels"][1] == "Short"  # under the ceiling untouched
+        assert long_label in result[0]["labels"]  # selection keeps the FULL text
+
+    def test_labels_pass_through_when_window_unknown(self):
+        # The kick gate refuses unknown windows at ingest; the label path
+        # must not guess a cap on a mid-pass discovery loss.
+        dp = create_dataprep()
+        captured = {}
+
+        embeddings = MagicMock()
+
+        def capture_embed_documents(labels):
+            captured["labels"] = list(labels)
+            return [[1.0, 0.0] for _ in labels]
+
+        embeddings.embed_documents.side_effect = capture_embed_documents
+        embeddings.embed_query.return_value = [0.9, 0.1]
+        dp.embeddings = embeddings
+
+        with (
+            patch.object(dp_module, "resolve_embed_window", return_value=None),
+            patch.object(dp_module, "EMBEDDING_LABEL_THRESHOLD", 0.5),
+            patch.object(dp_module, "dot", return_value=0.95),
+            patch.object(dp_module, "norm", return_value=1.0),
+        ):
+            dp._label_with_embedding(["chunk"], ["L" * 600])
+
+        assert captured["labels"] == ["L" * 600]
+
 
 # ---------------------------------------------------------------------------
 # TestLabelWithBm25

@@ -136,7 +136,7 @@ describeWithDatabase('the dashboard aggregate (against a real ArangoDB)', () => 
     const { dbService } = require('../../shared-lib');
     dbService.getConnection.mockResolvedValue(db);
     analyticsService.db = db;
-    analyticsService.setAnalyticsStore(createAnalyticsStore({ getDb: async () => db }));
+    analyticsService.setAnalyticsStore(createAnalyticsStore({ getDb: () => db }));
     // The aggregate's non-store dependency: the category tree (stubbed to
     // empty above). The stub is swapped in after this module captured the
     // real singleton, so init() is what re-points the field.

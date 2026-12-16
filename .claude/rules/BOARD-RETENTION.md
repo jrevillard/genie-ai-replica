@@ -6,72 +6,73 @@ coordination board (#1216), or changing what the merge gates read from it.
 The board is the append-only, cross-home record of dispatch claims, wave
 notes, merge-GO grants/revokes and waivers. It is shared by every
 orchestrator home on this machine, so a retention scheme is a cross-home
-convention: it is written down here BEFORE anyone prunes.
+convention: it is written down here BEFORE anyone prunes. The marker
+vocabulary is owned by the issue-orchestrator skill
+(`reference/claim-protocol.md`); this file owns only what may leave the board.
 
 ## The rule (decided 2026-12-16, option C of #2723)
 
-A board note may be **archived** (copied verbatim to the archive target,
-then deleted from the board) only when ALL of these hold:
+One invariant: a note is **archivable** (copied verbatim to the archive
+target, then deleted from the board) only when ALL of these hold:
 
 1. It is a **merge-go-family marker** (`merge-go`, `merge-go-grant`,
    `merge-go-head-advance`, `merge-go-amendment`, `merged`,
-   `merge-execution`) or a **wave-note / dispatch-wave** marker.
+   `merge-execution`) or a **wave-note / dispatch-wave** marker. Anything
+   else, including an unknown marker, is kept.
 2. It is **older than 30 days** (by `created_at`).
-3. **Every** MR and issue it names is resolved at archive time: MR
-   `merged` or `closed`, issue `closed` — read live, never cached.
-4. It is **not the newest merge-go marker** of any MR it names. Newest =
-   highest note id (the claim protocol's "highest comment id wins"); a note
-   that is newest by *either* id or `created_at` is kept. The two orders
-   disagree on 3 MRs today (697, 948, 1213), so the check keeps both.
-5. It is **not referenced** by any `supersedes=` / `winner=` / `note <id>`
-   citation in any other note on the board (scan the whole board), and not
-   named by note id in any orchestrator state file either
-   (`~/.claude/state/genie-ai-orchestration.json`: `waves[].go_note`,
-   `landings[].go_note`; `~/.claude/state/triage/<date>/go-<MR>.json`:
-   `board_note`). State is part of the audit trail: a note a state record
-   points at stays.
-6. It is **not inside the newest 100 notes by note id** (the gate's read
-   window, see below). Order by id, not `created_at` — the two disagree.
-   The gate's page is 100 notes *before* the system-note filter, so the
-   by-id window here is the same page, system notes included.
+3. **Every** MR and issue it names is resolved: MR `merged` or `closed`,
+   issue `closed` — read live, never cached.
+4. Nothing can still resolve it **by id**:
+   - it is not the newest merge-go marker of any MR it names, newest by
+     note id OR by `created_at` (the two orders disagree on 3 MRs today:
+     697, 948, 1213, so the check keeps both);
+   - no other board note cites it (`supersedes=` / `winner=` / `note <id>`);
+   - no orchestrator state file mentions its id (`grep` the id over
+     `~/.claude/state/`, not a field list: today the references live in
+     `genie-ai-orchestration.json` `waves[].go_note` / `landings[].go_note`
+     and `triage/<date>/go-<MR>.json` `board_note`, and a new field must
+     not escape the scan);
+   - it is not inside the gate's page, the newest 100 notes by note id
+     (order by id, not `created_at`; the page precedes the system-note
+     filter, see below).
 
-The archive runs in batches of at most 50 notes per pass, and the procedure
-starts with a dry run that only lists and counts the candidates. The board
-is shared and live: each note is re-checked (its named MR/issue state, its
-citations, the newest-grant test) and deleted in the same pass, never a
-batch verified once and deleted later.
+State is part of the audit trail: a note a state record points at stays.
 
-## Never touched (any age)
+The archive runs in batches of at most 50 notes per pass, after a dry run
+that only lists and counts the candidates. The board is shared and live:
+each note is re-checked against the conditions above and deleted in the same
+pass, never a batch verified once and deleted later. Group the live reads:
+resolve each distinct MR/issue once per pass, and build the citation and
+state-reference sets from one board snapshot (re-read only the notes newer
+than that snapshot before each delete).
+
+## Never touched (outside the invariant)
 
 - `dispatch-claim` / `dispatch-retract` / `dispatch-correction` /
-  `dispatch-resume` / `reap-intent` markers: claims resolve by **lowest
-  unretracted comment id**, and a retract names its claim by uuid. Removing
-  either half of the pair re-opens a settled claim.
+  `dispatch-resume` / `reap-intent` markers. Claims resolve by lowest
+  unretracted id (the protocol's rule), and a retract names its claim by
+  uuid: removing either half of the pair re-opens a settled claim.
 - `merge-go-revoke` and any note carrying a `supersedes=` field.
-- The **newest** merge-go marker of each MR (the grant of record).
-- Any marker naming an **open** MR or an **open** issue.
 - Operator notes: rulings, decisions, waivers, freezes, anything authored by
   the operator rather than a machine marker.
 
 ## The archive target
 
-Issue **#2806** (`Coordination board archive (do not reopen)`): created
-closed on purpose, holds archived markers VERBATIM (original id, author,
-timestamp, full body), one note per archived marker. Never edited, never
-deleted. No machine reads it. Restoring a marker = copy its note back to
-#1216, but the restored note gets a NEW id: references held by id (board
-citations, state `go_note`/`board_note`) must be updated by hand. The
-restore posts a board note carrying the old-id → new-id mapping; the
-archive itself stays untouched.
+Issue **#2806** (`Coordination board archive (do not reopen)`), created
+closed on purpose; its description carries the sink contract. What the rule
+adds to it: restoring a marker means copying its note back to #1216, and the
+restored note gets a NEW id, so references held by id (board citations,
+state `go_note`/`board_note`) must be updated by hand. The restore posts a
+board note carrying the old-id → new-id mapping.
 
 ## Why these bounds
 
-Measured on 2026-12-16 (989 notes, board born 2026-11-05, ~18 notes/day
-over the last 30 days, ~940 of them one author's machine markers):
+Measured 2026-12-16 (989 notes, board born 2026-11-05, 41 days old, ~18
+notes/day over the last 30 days, ~940 of them one author's machine markers):
 
 - Under the strict rule as written, **10 notes** qualify today. The scheme
   bounds the future, it does not shrink the board now. The 90-day variant
-  archives nothing (the board is 41 days old).
+  archives nothing.
 - A looser 30-day rule yielded 397 candidates of which many were
   per-MR dispatch tables, triage plans or waivers: readable decisions, not
   markers. They stay.
@@ -86,20 +87,18 @@ over the last 30 days, ~940 of them one author's machine markers):
   posted after that literal, the gate is over-inclusive (it also flags
   notes older than the dispatch), never under-inclusive.
 - The API pages in **descending note id** while the gate filters by
-  `created_at`: on the legacy region ids and dates disagree in 104 places,
-  so the window is the newest 100 *by id*, not by date. Measured 2026-12-16:
-  no note younger than the window's oldest entry was hidden by that
-  inversion, but it is a property nobody checks.
-- At 2026-12-16 traffic those 100 non-system notes span ~5 days, so the
-  30-day retention keeps six times the machine window out of reach.
+  `created_at`: ids and dates disagree in 104 places on the legacy region.
+  Measured 2026-12-16: no note younger than the window's oldest entry was
+  hidden by that inversion, but it is a property nobody checks.
+- The page spans ~5 days at today's traffic, so the 30-day retention keeps
+  six times the machine window out of reach.
 - **The bound**: the single-page window is sound only while fewer than 100
   notes arrive between a dispatch and its merge check. Traffic growth eats
   that margin silently. Pagination in the gate is tracked separately
-  (filed from #2723).
+  (#2807, filed from #2723).
 
 ## The write side (context, not this rule)
 
-The board grows ~18 notes/day, mostly merge-go re-postings (398 MRs, 275
-grant markers). Trimming what gets posted is the cheapest long-term fix,
-but it changes the GO protocol (the issue-orchestrator skill's
-`reference/claim-protocol.md`) and is deliberately out of scope here.
+Most of the volume is merge-go re-postings (398 MRs, 275 grant markers).
+Trimming what gets posted is the cheapest long-term fix, but it changes the
+GO protocol and is deliberately out of scope here.

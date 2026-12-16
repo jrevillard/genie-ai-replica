@@ -31,6 +31,11 @@ if (rawTimeoutMs !== undefined && rawTimeoutMs !== '') {
   }
 }
 
+// Consecutive re-spawns of a worker that keeps dying after initialization,
+// before the backend gives up (the counter resets on a successful init):
+// a crash loop must not reload the model forever (#2739).
+const MAX_RESPAWN_ATTEMPTS = 3;
+
 /**
  * CPU Translation Backend
  *
@@ -55,6 +60,11 @@ class CpuTranslateBackend {
     this.initialized = false;
     this.workerError = null;
     this.languageMap = null;
+    // Consecutive re-spawns since the last successful init: a worker that
+    // keeps dying (a crash loop during model load) must not reload forever.
+    this.respawnAttempts = 0;
+    // Set by terminate(): a shutdown's exit event must never re-spawn.
+    this.shuttingDown = false;
 
     logger.info(`[CPU-BACKEND] Initializing with model: ${this.modelId}`);
     logger.info(`[CPU-BACKEND] Threads: ${this.threads}, Batches: ${this.batches}`);
@@ -86,6 +96,11 @@ class CpuTranslateBackend {
         this.handleWorkerMessage(message);
       });
 
+      // The death handlers below read the worker this spawn created, not
+      // `this.worker` at fire time: a stale handler from a replaced worker
+      // must never drain or re-spawn on behalf of the live one.
+      const spawned = this.worker;
+
       // Handle worker errors
       this.worker.on('error', (error) => {
         logger.error(`[CPU-BACKEND] Worker error: ${error.message}`);
@@ -93,6 +108,9 @@ class CpuTranslateBackend {
         if (!this.workerError) {
           this.workerError = error;
         }
+        // A thread-level error is a death the worker never reported: drain
+        // its in-flight translations with the real cause (#2739).
+        this.drainQueue(error);
       });
 
       // Handle worker exit
@@ -101,7 +119,42 @@ class CpuTranslateBackend {
           logger.error(`[CPU-BACKEND] Worker stopped with exit code ${code}`);
         }
         this.workerReady = false;
-        this.worker = null;
+        if (this.worker === spawned) {
+          this.worker = null;
+        }
+        // A hard death sends no error message: drain the in-flight
+        // translations with the real cause instead of leaving them to the
+        // timeout, which would mislabel them "Translation timed out"
+        // (#2739 facet 1).
+        this.drainQueue(new Error(`[CPU-BACKEND] The translation worker exited (code ${code})`));
+        // No re-spawn on a shutdown, and none before the backend served:
+        // during model load the death fails init() fast instead
+        // (#2739 facet 3).
+        if (this.shuttingDown || !this.initialized) {
+          if (!this.shuttingDown && !this.workerError) {
+            this.workerError = new Error(
+              `[CPU-BACKEND] The translation worker exited during model load (code ${code})`
+            );
+          }
+          return;
+        }
+        // One death used to disable CPU translation for the process's life:
+        // re-spawn, bounded, so a crash loop cannot reload the model forever
+        // (#2739 facet 2).
+        if (this.respawnAttempts >= MAX_RESPAWN_ATTEMPTS) {
+          logger.error(
+            `[CPU-BACKEND] Worker died ${this.respawnAttempts} times in a row; giving up on re-spawning. ` +
+              'CPU translation stays unavailable until the process restarts.'
+          );
+          return;
+        }
+        this.respawnAttempts += 1;
+        logger.warn(`[CPU-BACKEND] Worker died after initialization; re-spawning (attempt ${this.respawnAttempts})`);
+        try {
+          this.spawnWorker();
+        } catch (error) {
+          logger.error(`[CPU-BACKEND] Re-spawn failed: ${error.message}`);
+        }
       });
 
       logger.info('[CPU-BACKEND] Worker thread spawned');
@@ -116,6 +169,18 @@ class CpuTranslateBackend {
   }
 
   /**
+   * Reject every in-flight translation with the worker's real cause, so a
+   * death never leaves callers waiting for the timeout to mislabel it.
+   * @param {Error} cause - What actually happened to the worker.
+   */
+  drainQueue(cause) {
+    for (const [pendingId, pending] of this.messageQueue) {
+      pending.reject(cause);
+      this.messageQueue.delete(pendingId);
+    }
+  }
+
+  /**
    * Handle messages from worker thread
    */
   handleWorkerMessage(message) {
@@ -124,6 +189,7 @@ class CpuTranslateBackend {
     if (type === 'init') {
       if (success) {
         this.workerReady = true;
+        this.respawnAttempts = 0;
         logger.info('[CPU-BACKEND] Worker initialized and ready');
       } else {
         logger.error(`[CPU-BACKEND] Worker initialization failed: ${error}`);
@@ -162,10 +228,7 @@ class CpuTranslateBackend {
       this.workerError = new Error(error || 'Worker thread reported a fatal error');
       this.workerReady = false;
 
-      for (const [pendingId, pending] of this.messageQueue) {
-        pending.reject(this.workerError);
-        this.messageQueue.delete(pendingId);
-      }
+      this.drainQueue(this.workerError);
       return;
     }
 
@@ -393,6 +456,8 @@ class CpuTranslateBackend {
    */
   async terminate(forceTimeout = 5000) {
     if (this.worker) {
+      // The shutdown's exit event must never re-spawn a worker (#2739).
+      this.shuttingDown = true;
       logger.info('[CPU-BACKEND] Terminating worker thread...');
       this.worker.postMessage({ type: 'terminate' });
 

@@ -153,6 +153,82 @@ describe('CpuTranslateBackend', () => {
     });
   });
 
+  describe("the worker's death (#2739)", () => {
+    // The LAST registered handler: a respawn re-registers the events, so the
+    // first-registered handler is stale once the worker was re-spawned.
+    const lastHandler = (event) => mockWorker.on.mock.calls.filter((call) => call[0] === event).pop()[1];
+
+    it('a hard worker death rejects in-flight translations with the real cause', async () => {
+      backend.initialized = true;
+      backend.workerReady = true;
+      const settled = backend.translate(['Hello'], 'en', 'fr').catch((error) => error);
+
+      // A hard death (OOM kill, native crash) sends no error message.
+      lastHandler('exit')(1);
+
+      const error = await settled;
+      expect(error.message).toBe('[CPU-BACKEND] Failed to perform translation.');
+      // The diagnosis the caller never sees: the death, not a timeout.
+      expect(error.cause.message).toMatch(/worker exited/i);
+      expect(backend.messageQueue.size).toBe(0);
+    });
+
+    it('a hard worker death respawns the worker once the backend was initialized', () => {
+      backend.initialized = true;
+      backend.workerReady = true;
+      const { Worker } = require('worker_threads');
+      const spawnsBefore = Worker.mock.calls.length;
+
+      lastHandler('exit')(1);
+
+      expect(Worker.mock.calls.length).toBe(spawnsBefore + 1);
+      expect(backend.worker).not.toBeNull();
+      // The fresh worker gets the init handshake, so it reloads and can serve.
+      expect(mockWorker.postMessage).toHaveBeenLastCalledWith({ type: 'init' });
+    });
+
+    it('a worker that keeps dying is not respawned forever', () => {
+      backend.initialized = true;
+      backend.workerReady = true;
+      const { Worker } = require('worker_threads');
+      const spawnsBefore = Worker.mock.calls.length;
+
+      // Enough deaths to exhaust the bounded attempts (a crashed worker
+      // that dies again during every reload must not loop model loads).
+      for (let i = 0; i < 10; i++) lastHandler('exit')(1);
+
+      expect(Worker.mock.calls.length).toBeLessThan(spawnsBefore + 10);
+    });
+
+    it('a death during model load fails init fast with the real cause', async () => {
+      backend.initialized = false;
+      backend.workerReady = false;
+      const settled = backend.init(60000).catch((error) => error);
+
+      lastHandler('exit')(1);
+
+      const error = await settled;
+      expect(error.message).toMatch(/worker exited/i);
+    });
+
+    it('terminate never respawns', async () => {
+      backend.initialized = true;
+      backend.workerReady = true;
+      const { Worker } = require('worker_threads');
+      const spawnsBefore = Worker.mock.calls.length;
+
+      const terminatePromise = backend.terminate();
+      // The real exit event reaches the 'on' handler AND terminate's 'once'
+      // waiter: a shutdown must not re-spawn what it is shutting down.
+      lastHandler('exit')(0);
+      mockWorker._fireExit(0);
+      await terminatePromise;
+
+      expect(Worker.mock.calls.length).toBe(spawnsBefore);
+      expect(backend.worker).toBeNull();
+    });
+  });
+
   describe('handleWorkerMessage', () => {
     let messageHandler;
 

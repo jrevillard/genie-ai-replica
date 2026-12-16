@@ -610,7 +610,12 @@ async function proxyAgentRun({
       // present a truncated answer as complete, and translating it would
       // spend on partial text. The legacy lane's honesty applies: the
       // interrupted marker, no answer-translation.
-      const truncated = !terminalSeen;
+      // A captured pause is its own terminal-ish fact: the disconnect path
+      // persists it decidable with no run_paused at all (the pause block is
+      // complete at pause_requested), so a stream cut after it is a paused
+      // turn, not a truncated one — the two outcomes must never both be
+      // claimed on one block.
+      const truncated = !terminalSeen && !capturedPause;
       if (truncated) {
         logger.warn('AgentFrameWriter.agent_stream_ended_without_terminal', { queryId });
       }
@@ -678,6 +683,9 @@ async function proxyAgentRun({
         // and an interrupted turn's abstention decision is not final.
         metadata.answer_interrupted = true;
         metadata.abstained = null;
+        // The reason describes an abstention the null flag disowns: a reader
+        // keying on a non-null reason would contradict the flag.
+        delete metadata.abstention_reason;
       }
       // The post-stream whole-answer translation: the AGENTIC LEG owns it on
       // the non-relay terminal (GPU-only keyed on the routing decision,
@@ -746,6 +754,15 @@ async function proxyAgentRun({
       });
     } catch (error) {
       logger.error('AgentFrameWriter.stream_done_failed', { queryId, error: error.message });
+      // With no terminal fact on the wire the finalize carried nothing
+      // honest: the doc must not stay an in-flight run with no outcome.
+      // A terminal fact arrived means the finalize (which precedes the
+      // done write) already recorded its outcome, and a patch here could
+      // only overwrite it. The latch keeps a first fact, so a deadline's
+      // timed_out is never clobbered either way.
+      if (!terminalSeen) {
+        persistRunOutcome(capturedPause ? 'paused' : 'interrupted');
+      }
       // handleStreamDone threw before its final done write + res.end() (those
       // sit outside its inner try blocks): without ending here the SSE socket
       // would hang on keepalive comments until the client's idle timeout, and

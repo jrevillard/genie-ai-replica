@@ -1163,6 +1163,35 @@ describe('POST /api/queries — whole-answer translation (the agentic translatio
     expect(createWholeAnswerTranslator).not.toHaveBeenCalled();
   });
 
+  it('a truncated run whose verdict required abstention drops the reason with the nulled flag', async () => {
+    // applyAbstentionOverlay ran before the truncation block: it set
+    // abstained: true plus abstention_reason. Nulling only the flag would
+    // leave a reason describing a decision the code itself calls not final.
+    axios.post.mockResolvedValue({
+      status: 200,
+      headers: {},
+      data: seamStream([
+        envelope('run_started', { question: 'What is the tax rate?' }, { seq: 0 }),
+        envelope(
+          'verdict',
+          {
+            answer: 'I cannot answer that from the corpus.',
+            insufficient_evidence: { required: true, reasons: ['insufficient_context'] }
+          },
+          { seq: 1 }
+        ),
+        envelope('text_message_content', { text: 'I cannot ans' }, { seq: 2 })
+      ])
+    });
+
+    const response = await postQuery();
+
+    expect(response.status).toBe(201);
+    expect(response.body.metadata.abstained).toBeNull();
+    expect(response.body.metadata.abstention_reason).toBeUndefined();
+    expect(response.body.metadata.answer_interrupted).toBe(true);
+  });
+
   it('a failed leg translation is fail-soft: the English answer stands, translationFailed rides additively', async () => {
     createWholeAnswerTranslator.mockImplementation(() =>
       jest.fn().mockResolvedValue(

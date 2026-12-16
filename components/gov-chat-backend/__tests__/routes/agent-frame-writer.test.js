@@ -1073,6 +1073,71 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     expect(metadata.agent_run.outcome).toBe('interrupted');
   });
 
+  it('a stream cut after pause_requested persists a PAUSE, not a contradictory paused+interrupted block', async () => {
+    // The pause block is complete at pause_requested (the disconnect path
+    // persists it decidable with no run_paused at all). A cut between the
+    // request and run_paused is therefore a paused turn: the outcome and the
+    // honesty marker must never contradict each other on one block.
+    setupAgentQuery();
+    const mockStream = new Readable({ read() {} });
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
+
+    const responsePromise = authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'q' }]
+    });
+    responsePromise.catch(() => {});
+    for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
+      await flush(10);
+    }
+    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
+    mockStream.push(`data: ${JSON.stringify(envelope('run_started', { question: 'q' }, { seq: 0 }))}\n\n`);
+    mockStream.push(
+      `data: ${JSON.stringify(
+        envelope('pause_requested', { pause_id: 'p1', continuation: 'c', lifetime_s: 60 }, { seq: 1 })
+      )}\n\n`
+    );
+    await flush();
+    mockStream.push(null); // 'end' before run_paused
+
+    const response = await responsePromise;
+
+    expect(response.status).toBe(200);
+    expect(queryService.finalizeStreamQuery).toHaveBeenCalledTimes(1);
+    const [, , , metadata] = queryService.finalizeStreamQuery.mock.calls[0];
+    expect(metadata.agent_run.outcome).toBe('paused');
+    expect(metadata.answer_interrupted).toBeUndefined();
+    expect(metadata.agent_run.pause?.pause_id).toBe('p1');
+  });
+
+  it('a finalize that throws with no terminal fact still persists an interrupted outcome', async () => {
+    // handleStreamDone threw before finalizeStreamQuery ran: without the
+    // catch's own write the doc stays an in-flight run with no outcome and
+    // the analytics never count it.
+    setupAgentQuery();
+    const mockStream = new Readable({ read() {} });
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
+
+    const res = fakeRes();
+    const runPromise = directRun(res, {
+      handleStreamDone: jest.fn(async () => {
+        throw new Error('relay flush exploded');
+      })
+    });
+    for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
+      await flush(10);
+    }
+    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
+    mockStream.push(`data: ${JSON.stringify(envelope('run_started', { question: 'q' }, { seq: 0 }))}\n\n`);
+    mockStream.push(`data: ${JSON.stringify(envelope('text_message_content', { text: 'partial' }, { seq: 1 }))}\n\n`);
+    mockStream.push(null);
+    await runPromise;
+    await flush();
+
+    expect(queryService.persistAgentRunOutcome).toHaveBeenCalledWith('q1', 'interrupted');
+    expect(res.writes.some((w) => w.includes('"type":"error"'))).toBe(true);
+  });
+
   it('a run established but silent (no text events) still completes as answered-empty', async () => {
     // The boundary the event-less branch guards: run_started DID arrive, so
     // the run is real — a completed run that delivered no text is the honest
@@ -1917,7 +1982,7 @@ function fakeRes() {
   return res;
 }
 
-function directRun(res, { queryId = 'q1', resume = null, onResumeRefused = null } = {}) {
+function directRun(res, { queryId = 'q1', resume = null, onResumeRefused = null, handleStreamDone } = {}) {
   return proxyAgentRun({
     res,
     queryService,
@@ -1932,10 +1997,12 @@ function directRun(res, { queryId = 'q1', resume = null, onResumeRefused = null 
     // The route's real terminal writer, reduced to its persistence + end
     // contract — the frame-writer suite never asserts the route's own
     // translation/metadata logic (that is the legacy suite's job).
-    handleStreamDone: jest.fn(async (qId, text, start, resArg, metadata) => {
-      await queryService.finalizeStreamQuery(qId, text, Date.now() - start, metadata);
-      resArg.end();
-    })
+    handleStreamDone:
+      handleStreamDone ??
+      jest.fn(async (qId, text, start, resArg, metadata) => {
+        await queryService.finalizeStreamQuery(qId, text, Date.now() - start, metadata);
+        resArg.end();
+      })
   });
 }
 

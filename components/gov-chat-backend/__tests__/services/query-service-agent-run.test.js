@@ -203,6 +203,16 @@ describe('resolveAgentPause', () => {
     expect(resolved.context).toBeNull();
   });
 
+  it('an ARRAY context is not a context: resolves null, never replayed as numeric keys', async () => {
+    // typeof [] === 'object' would let a malformed persisted context
+    // through; normalizeQueryContext would then spread it into numeric
+    // keys and the resumed run would silently lose its narrowing.
+    ownedRow = pauseDoc({ context: ['booking'] });
+
+    const resolved = await queryService.resolveAgentPause('q1', 'user-1', 'pause-123');
+    expect(resolved.context).toBeNull();
+  });
+
   it('answers an empty owned read with the SAME 404 a missing query gets (existence never revealed)', async () => {
     // The read asks the database for the CALLER'S OWN doc: a foreign doc
     // and a missing one both come back empty, so the route cannot tell

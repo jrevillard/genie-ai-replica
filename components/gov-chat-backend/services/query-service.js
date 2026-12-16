@@ -1533,7 +1533,7 @@ class QueryService {
       // into the resume body the same way: the resumed run's CallerContext
       // derives `requested_labels` from it, so the scope the turn was
       // narrowed by survives the pause. null keeps the route's {} fallback.
-      context: doc.context && typeof doc.context === 'object' ? doc.context : null,
+      context: doc.context && typeof doc.context === 'object' && !Array.isArray(doc.context) ? doc.context : null,
       pause
     };
   }

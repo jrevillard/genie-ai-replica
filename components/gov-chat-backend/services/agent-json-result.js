@@ -628,9 +628,12 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
   );
   if (truncated) {
     // The partial-save vocabulary of the streaming lane: an interrupted
-    // turn's abstention decision is not final.
+    // turn's abstention decision is not final. The reason describes an
+    // abstention the null flag disowns: a reader keying on a non-null
+    // reason would contradict the flag.
     metadata.answer_interrupted = true;
     metadata.abstained = null;
+    delete metadata.abstention_reason;
   }
 
   // A paused turn renders the pause and NO answer — the additive keys beside

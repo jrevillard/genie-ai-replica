@@ -3016,12 +3016,16 @@ async function runSuite(repoId, suiteKey, opts = {}) {
       cancelLabel: 'run',
       logPrefix: 'ragas-suite.run',
       // the sidecar's rows-done/rows-total becomes the run's judge-phase
-      // progress (David 2026-10-18: per-phase progress bars)
+      // progress (David 2026-10-18: per-phase progress bars). A tick without
+      // a total — the sidecar's very first scoring tick — falls back to the
+      // judge leg's OWN denominator (the scorable rows it was handed), never
+      // the run's total row count: on a run with dropped rows the envelope
+      // would name more rows than the leg judges (#2779).
       onProgress: (p) =>
         report(opts, {
           phase: 'judge',
           done: Number(p && p.done) || 0,
-          total: Number(p && p.total) || total
+          total: Number(p && p.total) || scorable.length
         })
     });
     const judgeCoverage = evaluation.coverage && typeof evaluation.coverage === 'object' ? evaluation.coverage : null;

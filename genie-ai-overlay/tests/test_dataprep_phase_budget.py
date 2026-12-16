@@ -1305,13 +1305,22 @@ class TestTheEnvReferencePageKeepsEveryFamilyRow:
 
     FAMILY_RE = re.compile(r"PHASE_TIMEOUT|BUDGET|CONCURRENT_BATCHES|PROGRESS_INTERVAL|BATCH_SIZE")
 
-    def _family_knobs_read_by_dataprep(self):
-        """Env names the dataprep module reads through the shared read shapes."""
-        source = (OVERLAY_ROOT / "dataprep" / "genieai_dataprep_arangodb.py").read_text(encoding="utf-8")
+    @staticmethod
+    def _env_read_names(source: str) -> set[str]:
+        """DATAPREP_ env names a module source READS, by every read shape.
+
+        Call-shaped reads (os.getenv / os.environ.get / the ``*_env`` parser
+        family) carry the name in the first positional argument; a subscript
+        read (``os.environ["DATAPREP_X"]``) carries it in the slice. A
+        subscript WRITE is not a read — a knob the module only sets is not a
+        knob the page must document.
+        """
         tree = ast.parse(source)
         read_names = set()
         for node in ast.walk(tree):
             if isinstance(node, ast.Subscript):
+                if not isinstance(node.ctx, ast.Load):
+                    continue
                 # os.environ["DATAPREP_X"] — a subscript read carries the name
                 # in the slice, not in a call argument.
                 value = node.value
@@ -1335,6 +1344,33 @@ class TestTheEnvReferencePageKeepsEveryFamilyRow:
             if called in {"getenv", "get"} or called.endswith("_env") or called.startswith("_env"):
                 read_names.add(env_name)
         return read_names
+
+    def _family_knobs_read_by_dataprep(self) -> set[str]:
+        source = (OVERLAY_ROOT / "dataprep" / "genieai_dataprep_arangodb.py").read_text(encoding="utf-8")
+        return self._env_read_names(source)
+
+    def test_the_read_shape_walk_pins_its_shapes(self):
+        """The env-read walk is pinned by a synthetic module, not by the real file.
+
+        The real dataprep module reads through the call shapes only today, so
+        the subscript branch matches nothing there — deleting it would keep
+        every green test green. This fixture pins each shape the walk claims:
+        the two call shapes, the subscript read, and the two non-reads (a
+        subscript WRITE and a non-os subscript).
+        """
+        synthetic = (
+            "A = os.getenv('DATAPREP_GETENV_SHAPE', 'x')\n"
+            "B = positive_float_env('DATAPREP_PARSER_SHAPE', default=1.0)\n"
+            "C = os.environ['DATAPREP_SUBSCRIPT_SHAPE']\n"
+            "os.environ['DATAPREP_WRITE_ONLY_SHAPE'] = C\n"
+            "D = other_table['DATAPREP_NOT_OS_SHAPE']\n"
+            "E = unrelated('DATAPREP_NOT_A_READ_SHAPE')\n"
+        )
+        assert self._env_read_names(synthetic) == {
+            "DATAPREP_GETENV_SHAPE",
+            "DATAPREP_PARSER_SHAPE",
+            "DATAPREP_SUBSCRIPT_SHAPE",
+        }
 
     def test_every_family_knob_has_a_reference_row(self):
         knobs = self._family_knobs_read_by_dataprep()

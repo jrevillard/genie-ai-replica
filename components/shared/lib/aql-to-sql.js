@@ -370,12 +370,13 @@ class AqlToSqlTranslator {
         continue;
       }
       if (char === '(') {
-        // An empty GROUP in operand position is an empty operand
-        // (`() AND x`); `COUNT()` is an empty argument list instead -
-        // its open parenthesis follows an operand.
         let j = i + 1;
         while (j < text.length && /\s/.test(text[j])) j++;
         if (expectOperand && text[j] === ')') refused();
+        // An argument list whose FIRST argument is missing (`f(, b)`)
+        // is not a complete expression - the argument is silently
+        // dropped by the call translation.
+        if (!expectOperand && text[j] === ',') refused();
         i++;
         continue;
       }
@@ -383,7 +384,11 @@ class AqlToSqlTranslator {
       // `!` of a `!=` comparison is not the prefix negation.
       CONJUNCTION.lastIndex = i;
       const conjunction = CONJUNCTION.exec(text);
-      if (conjunction && !(i > 0 && /[\w.:]/.test(text[i - 1]))) {
+      // The glue rule protects an identifier or attribute that ENDS in a
+      // keyword name (`q.and`, `:and`, `band`) - it applies to the word
+      // spellings only: `&&` and `||` are symbols, never part of a name.
+      const isGlued = conjunction && /^[A-Za-z]/.test(conjunction[0]) && i > 0 && /[\w.:]/.test(text[i - 1]);
+      if (conjunction && !isGlued) {
         const isPrefix = /^(NOT|!)$/i.test(conjunction[0]);
         if (expectOperand && !isPrefix) refused();
         expectOperand = true;

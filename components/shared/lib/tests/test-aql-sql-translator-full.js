@@ -1474,6 +1474,31 @@ const testSuite = [
     expectedErrorCode: 'aql_unsupported_shape'
   },
   {
+    description: '[#2757] a glued && left by the join strip is refused (#2757)',
+    // `&&` is a symbol operator: it cannot be an attribute name, so the
+    // glue rule (which protects `q.and`) must not skip it.
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d.flag&&d._id == q._to RETURN d._id`,
+    expectedError: 'join condition leaves an unreadable filter',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2757] a glued || left by the join strip is refused (#2757)',
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d.flag||d._id == q._to RETURN d._id`,
+    expectedError: 'join condition leaves an unreadable filter',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2757] an empty FIRST argument in a call is refused (#2757)',
+    // The trailing comma is refused; the leading one drops an argument
+    // silently (`CONCAT(, d.a)` becomes `concat(d.a)`).
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d._id == q._to AND CONCAT(, d.a) == 1 RETURN d._id`,
+    expectedError: 'join condition leaves an unreadable filter',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
     description: '[#2581-10] a LET after a LIMIT is hoisted, not refused (#2581)',
     // LET is row-wise: the WITH alias filters nothing, the LIMIT still
     // bounds the FROM stream.

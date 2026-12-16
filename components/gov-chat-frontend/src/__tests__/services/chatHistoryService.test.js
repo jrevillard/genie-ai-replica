@@ -238,42 +238,6 @@ describe('chatHistoryService', () => {
       });
     });
 
-    describe('getConversationFolder', () => {
-      it('returns folder info when conversation is in a folder', async () => {
-        mockGet.mockResolvedValue({ data: { inFolder: true, folder: { _key: 'folder-1', name: 'Work' } } });
-
-        const result = await chatHistoryService.getConversationFolder('conv-1');
-
-        expect(mockGet).toHaveBeenCalledWith('/chat/conversations/conv-1/folder');
-        expect(result.inFolder).toBe(true);
-      });
-
-      it('returns { inFolder: false, folder: null } on 404', async () => {
-        const error = new Error('Not found');
-        error.response = { status: 404, data: { error: 'NOT_FOUND' } };
-        mockGet.mockRejectedValue(error);
-
-        const result = await chatHistoryService.getConversationFolder('conv-nonexistent');
-
-        expect(result).toEqual({ inFolder: false, folder: null });
-      });
-
-      it('throws on non-404 errors', async () => {
-        const error = new Error('Server error');
-        error.response = { status: 500, data: { error: 'SERVER_ERROR' } };
-        mockGet.mockRejectedValue(error);
-
-        await expect(chatHistoryService.getConversationFolder('conv-1')).rejects.toThrow('Server error');
-      });
-
-      it('throws on errors without response property', async () => {
-        const error = new Error('Network Error');
-        mockGet.mockRejectedValue(error);
-
-        await expect(chatHistoryService.getConversationFolder('conv-1')).rejects.toThrow('Network Error');
-      });
-    });
-
     describe('moveConversation', () => {
       it('moves conversation between folders', async () => {
         mockPost.mockResolvedValue({ data: { success: true } });

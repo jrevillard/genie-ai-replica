@@ -540,9 +540,13 @@ export default {
         // is visible in the editor pane immediately (David, 2026-09-09).
         this.$emit('applied', out);
       } catch (e) {
-        this.error = (e && e.response && e.response.data && e.response.data.message) || e.message || 'Action failed';
+        this.error = this.errorMessage(e);
         // A stale-offset 409 means content moved — refresh the findings.
-        if (e && e.response && e.response.status === 409) this.load();
+        // (The rejection's shape is httpService's knowledge, read through
+        // its helpers (#2790) — the axios-shape reads never matched the
+        // envelope, so the server message fell back to a generic one and
+        // this refresh never fired (#2794).)
+        if (httpErrorStatus(e) === 409) this.load();
       } finally {
         this.busy = null;
       }
@@ -593,10 +597,17 @@ export default {
         this.resolutions = Array.isArray(out.resolutions) ? out.resolutions : [];
         this.$emit('applied', out);
       } catch (e) {
-        this.error = (e && e.response && e.response.data && e.response.data.message) || e.message || 'Action failed';
+        this.error = this.errorMessage(e);
       } finally {
         this.busy = null;
       }
+    },
+    // The server's message, whichever rejection shape carries it (httpService
+    // envelope `.data.message` or raw axios `.response.data.message`) — read
+    // through httpService's helpers (#2790/#2794), never re-derived here.
+    errorMessage(e) {
+      const body = httpErrorBody(e);
+      return (body && body.message) || (e && e.message) || 'Action failed';
     },
     excerpt(o) {
       return o && o.excerpt ? o.excerpt : null;

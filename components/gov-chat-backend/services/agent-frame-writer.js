@@ -8,6 +8,7 @@ const { parseAgentSeamLine } = require('./agent-seam-parser');
 const {
   resolveUpstreamTimeoutMs,
   deriveDeadlineMs,
+  RELAY_OUTCOMES,
   assembleAgentMetadata,
   captureRunStart,
   seamRunOutcome,
@@ -179,7 +180,6 @@ async function proxyAgentRun({
   // block. An agent outcome (the seam's own vocabulary) is the agent's
   // authorship — its store record and the verbatim read model carry it;
   // a relay patch would be the fact-laundering channel D5 closes.
-  const RELAY_OUTCOMES = new Set(['timed_out', 'cancelled', 'interrupted']);
   const persistRelayOutcome = (outcome) => {
     if (RELAY_OUTCOMES.has(outcome)) attribution.persistRelayOutcome(outcome);
   };
@@ -280,16 +280,12 @@ async function proxyAgentRun({
       const metadata = assembleMetadata(null);
       metadata.answer_interrupted = true;
       metadata.abstained = null;
-      // Promise.resolve: a finalize that does not return a promise (a
-      // mock, an older service wrapper) must not break the close handler
-      // — the relay patch still fires after the settled save.
-      Promise.resolve(
-        queryService.finalizeStreamQuery(queryId, fullResponseText, Date.now() - streamStartTime, metadata, {
+      queryService
+        .finalizeStreamQuery(queryId, fullResponseText, Date.now() - streamStartTime, metadata, {
           // The agentic answer cannot name routed graphs — the sticky set is
           // left untouched (branch-driven skip).
           skipRoutedGraphs: true
         })
-      )
         .catch((err) => {
           logger.error('QueryService.partial_save_failed', { queryId, error: err.message });
         })

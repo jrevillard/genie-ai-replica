@@ -7,7 +7,7 @@ const { NotFoundError, ValidationError } = require('../middleware/errors');
 const { normalizeRequestedLanguage } = require('./translation/language-request');
 const { isAgentPathEnabled, agentRunUrl } = require('./agent-routing');
 const { runAgentJsonTurn } = require('./agent-json-result');
-const { clientFacingMetadata } = require('./agent-run-contract');
+const { clientFacingMetadata, RELAY_OUTCOMES } = require('./agent-run-contract');
 const api = require('@opentelemetry/api');
 
 // #2081 F5a — hard ceiling on the fan-out carrier (authorized_graph_names /
@@ -1432,7 +1432,7 @@ class QueryService {
     ) {
       patch.execution_versions = block.execution_versions;
     }
-    await this._mergeAgentRunMetadata(queryId, patch);
+    await this._mergeQueryMetadata(queryId, patch);
   }
 
   /**
@@ -1453,7 +1453,6 @@ class QueryService {
    * @returns {Promise<void>}
    */
   async persistRelayOutcome(queryId, relayOutcome) {
-    const RELAY_OUTCOMES = new Set(['timed_out', 'cancelled', 'interrupted']);
     if (!RELAY_OUTCOMES.has(relayOutcome)) {
       throw new Error(
         `${relayOutcome} is not a relay outcome (timed_out | cancelled | interrupted): ` +
@@ -1461,17 +1460,15 @@ class QueryService {
       );
     }
     logger.info('QueryService.relay_outcome_persist', { queryId, relayOutcome });
-    await this.db.query(aql`
-      FOR doc IN queries
-        FILTER doc._key == ${queryId}
-        UPDATE doc WITH {
-          metadata: MERGE(doc.metadata || {}, { relay_outcome: ${relayOutcome}, relay_finished_at: ${new Date().toISOString()} })
-        } IN queries
-    `);
+    await this._mergeQueryMetadata(
+      queryId,
+      { relay_outcome: relayOutcome, relay_finished_at: new Date().toISOString() },
+      null
+    );
   }
 
   /**
-   * The read-merge-write home both attribution writes share: the doc may
+   * The read-merge-write home BOTH attribution writes share: the doc may
    * already carry other metadata, and the block itself may already carry
    * the start write — a patch replaces only the keys it names, never the
    * siblings. The merge runs SERVER-SIDE (one AQL UPDATE over the doc's
@@ -1480,10 +1477,23 @@ class QueryService {
    * pre-finalize metadata over the assembled answer (the client-side
    * read-merge-write had exactly that window).
    * @param {string} queryId - The `queries` doc key.
-   * @param {Object} patch - The `agent_run` keys to merge.
+   * @param {Object} patch - The keys to merge.
+   * @param {string|null} at - The metadata subtree: 'agent_run' (the
+   *   verbatim block) or null (the metadata ROOT — the relay facts' home,
+   *   ADR-017 D5).
    * @returns {Promise<void>}
    */
-  async _mergeAgentRunMetadata(queryId, patch) {
+  async _mergeQueryMetadata(queryId, patch, at = 'agent_run') {
+    if (at === null) {
+      await this.db.query(aql`
+        FOR doc IN queries
+          FILTER doc._key == ${queryId}
+          UPDATE doc WITH {
+            metadata: MERGE(doc.metadata || {}, ${patch})
+          } IN queries
+      `);
+      return;
+    }
     await this.db.query(aql`
       FOR doc IN queries
         FILTER doc._key == ${queryId}

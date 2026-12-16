@@ -191,10 +191,12 @@ const attributionPatch = (callIndex = 0) => {
 const relayPatch = (callIndex = 0) => {
   const arg = queryService.db.query.mock.calls[callIndex][0];
   expect(arg.query).toContain('MERGE(doc.metadata || {}');
-  expect(arg.query).toContain('relay_outcome');
   expect(arg.query).not.toContain('agent_run');
   expect(arg.bindVars.value0).toBe('q1');
-  expect(arg.bindVars.value2).toEqual(expect.any(String));
+  expect(arg.bindVars.value1).toEqual({
+    relay_outcome: expect.any(String),
+    relay_finished_at: expect.any(String)
+  });
   return arg.bindVars.value1;
 };
 let analytics;
@@ -861,7 +863,7 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
     // the latch keeps the fact that actually ended the run (the write is
     // the server-side patch — the tail update never runs).
     expect(collections.update).not.toHaveBeenCalled();
-    expect(relayPatch()).toBe('timed_out');
+    expect(relayPatch().relay_outcome).toBe('timed_out');
   });
 
   it('a deadline that fires after the run completed does not discard the answer', async () => {
@@ -1049,7 +1051,7 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
     // The truncated text never became a complete answer — the doc keeps the
     // deadline's honest outcome only (the server-side patch).
     expect(collections.update).not.toHaveBeenCalled();
-    expect(relayPatch()).toBe('timed_out');
+    expect(relayPatch().relay_outcome).toBe('timed_out');
   });
 
   it('a posture 401 propagates as 401 UNAUTHENTICATED — no run starts', async () => {

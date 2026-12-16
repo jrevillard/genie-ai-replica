@@ -241,9 +241,12 @@ def test_the_audit_key_is_a_required_knob():
     assert "AGENT_AUDIT_KEY" in missing.value.knobs
 
 
-def test_the_audit_key_is_trimmed_and_carried_verbatim():
+def test_the_audit_key_is_required_but_never_carried_on_the_config():
+    """The trim/require refusal is the config's audit-key surface; the key
+    material itself rides to the adapter at assembly, never on the config
+    object."""
     config = OrchestratorConfig.load(env=_full_env(AGENT_AUDIT_KEY="  audit-key-1  "))
-    assert config.audit_key == "audit-key-1"
+    assert not hasattr(config, "audit_key")
 
 
 def test_the_retention_knob_defaults_to_ninety_days():

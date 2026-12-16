@@ -57,6 +57,8 @@ class RunEventTracer:
                 self._tool_of_call[event.call_id] = tool
         elif event.kind is EventKind.TOOL_CALL_FINISHED and event.call_id:
             tool = self._tool_of_call.get(event.call_id)
+        # The dict is written key by key against LINE_KEYS: the closed
+        # model holds by construction, and the suite pins the set.
         line = {
             "message": f"agent run event {event.kind.value}",
             "run_id": self._run_id,
@@ -65,7 +67,6 @@ class RunEventTracer:
             "call_id": event.call_id,
             "tool": tool,
         }
-        assert set(line) <= LINE_KEYS  # the closed model, structurally
         _logger.info(json.dumps(line, separators=(",", ":")))
 
 

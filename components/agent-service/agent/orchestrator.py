@@ -198,7 +198,6 @@ class OrchestratorConfig:
     turns_max_chars: int
     pause_ttl_s: int = 86400
     pause_secret: str = ""
-    audit_key: str = ""
     run_retention_days: int = 90
     memory_recall_limit: int = 10
     memory_block_max_bytes: int = 4096
@@ -251,9 +250,11 @@ class OrchestratorConfig:
         # The audit key is REQUIRED like the budget knobs (ADR-017 D4 as
         # amended by R9): the rows' digest and MAC have no key material
         # without it — an audit-key-less deployment would serve runs whose
-        # exactly-once evidence cannot be written or verified.
-        audit_key = str(source.get("AGENT_AUDIT_KEY", "")).strip()
-        if not audit_key:
+        # exactly-once evidence cannot be written or verified. The field
+        # itself is NOT config: the adapter derives its key material from
+        # it at assembly (build_run_store), so it is consumed where it is
+        # read and never carried on the config object.
+        if not str(source.get("AGENT_AUDIT_KEY", "")).strip():
             failed.append("AGENT_AUDIT_KEY")
         if failed:
             # The knob refusal aggregates FIRST: a deployment with several
@@ -303,7 +304,6 @@ class OrchestratorConfig:
             turns_max_chars=turns_max_chars,
             pause_ttl_s=pause_ttl_s,
             pause_secret=pause_secret,
-            audit_key=audit_key,
             run_retention_days=run_retention_days,
             memory_recall_limit=memory_recall_limit,
             memory_block_max_bytes=memory_block_max_bytes,
@@ -914,7 +914,6 @@ class RequestOrchestrator:
                 await store.record_usage(
                     RunUsageEntry(
                         run_id=run_id,
-                        outcome=usage.outcome,
                         usage=usage.as_dict(),
                         recorded_at=time.time(),
                         expires_at=time.time() + retention_s,

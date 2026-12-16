@@ -380,11 +380,15 @@ processors:
     log_statements:
       - context: log
         statements:
-          - 'set(attributes["run_id"], ParseJSON(body)["run_id"]) where IsString(body) and Substring(body, 0, 1) == "{" and IsString(ParseJSON(body)["run_id"])'
-          - 'set(attributes["seq"], ParseJSON(body)["seq"]) where IsString(body) and Substring(body, 0, 1) == "{" and ParseJSON(body)["seq"] != nil'
-          - 'set(attributes["kind"], ParseJSON(body)["kind"]) where IsString(body) and Substring(body, 0, 1) == "{" and IsString(ParseJSON(body)["kind"])'
-          - 'set(attributes["call_id"], ParseJSON(body)["call_id"]) where IsString(body) and Substring(body, 0, 1) == "{" and IsString(ParseJSON(body)["call_id"])'
-          - 'set(attributes["tool"], ParseJSON(body)["tool"]) where IsString(body) and Substring(body, 0, 1) == "{" and IsString(ParseJSON(body)["tool"])'
+          # One parse per log: `parsed` binds the decoded body (nil where
+          # the parse fails — a non-string or non-object body), the five
+          # extractions read it under their own guards.
+          - 'let parsed = ParseJSON(body)'
+          - 'set(attributes["run_id"], parsed["run_id"]) where parsed != nil and IsString(parsed["run_id"])'
+          - 'set(attributes["seq"], parsed["seq"]) where parsed != nil and parsed["seq"] != nil'
+          - 'set(attributes["kind"], parsed["kind"]) where parsed != nil and IsString(parsed["kind"])'
+          - 'set(attributes["call_id"], parsed["call_id"]) where parsed != nil and IsString(parsed["call_id"])'
+          - 'set(attributes["tool"], parsed["tool"]) where parsed != nil and IsString(parsed["tool"])'
 
   transform/stamp_log_metadata_from_msg:
     error_mode: ignore

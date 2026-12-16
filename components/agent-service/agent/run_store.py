@@ -33,7 +33,13 @@ from typing import Protocol, runtime_checkable
 
 from capabilities.model import ToolCallRequest
 
-from .continuation import canonical_json  # re-exported: the adapter's digest material (L1 keeps the leaf on the port)
+from .continuation import (
+    canonical_json,
+    resolve_carry_key,
+)
+
+# canonical_json + resolve_carry_key are re-exported for the leaf adapter:
+# L1 keeps it on the port's surface, never on the continuation module.
 
 __all__ = [
     "AuditVerdict",
@@ -44,33 +50,32 @@ __all__ = [
     "RunUsageEntry",
     "ToolAuditEntry",
     "canonical_json",
+    "resolve_carry_key",
 ]
 
 
 @dataclass(frozen=True)
 class RunRecord:
-    """One run's at-rest envelope (D2): the id, the versions, the outcome,
-    the completion time, the last emitted ``seq`` and the audit's MAC'd
-    call count (the adapter writes the count and its MAC at finalize)."""
+    """One run's START envelope (D2): the id, the start time, the plan and
+    the retention bound. The terminal facts (the outcome, the completion
+    time, the last ``seq``, the versions, the audit's MAC'd call count)
+    travel as :meth:`RunStore.finish_run` arguments — one write owns
+    them."""
 
     run_id: str
     started_at: float
     pipeline: str | None
     expires_at: float
-    runtime_id: str | None = None
-    execution_versions: dict | None = None
-    outcome: str | None = None
-    finished_at: float | None = None
-    last_seq: int | None = None
 
 
 @dataclass(frozen=True)
 class RunUsageEntry:
     """One run's terminal usage record, persisted by its single writer
-    (D5) — the counters and the truncated error, never answer text."""
+    (D5) — the counters and the truncated error, never answer text. The
+    record's ``run_id`` and ``outcome`` ride INSIDE ``usage``
+    (``RunUsageRecord.as_dict()``): the entry adds no second copy."""
 
     run_id: str
-    outcome: str
     usage: dict
     recorded_at: float
     expires_at: float
@@ -187,8 +192,7 @@ class RunAudit:
         (``agent/sources.py``, #2307), so a resolution taken AFTER the
         dispatch would name the NEXT sibling's key on a multi-sibling
         identity and the row would contradict the executor's ledger."""
-        siblings = self._carry.get(tool, {}).get(canonical_json(arguments))
-        return siblings[0] if siblings else None
+        return resolve_carry_key(self._carry.get(tool, {}), arguments)
 
     async def record_call(
         self,

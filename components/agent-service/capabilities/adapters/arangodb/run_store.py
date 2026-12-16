@@ -37,7 +37,6 @@ dict by keyword (the driver's second positional parameter is ``count``).
 """
 
 import asyncio
-import base64
 import hashlib
 import hmac
 import logging
@@ -54,6 +53,7 @@ from agent.run_store import (
     ToolAuditEntry,
     canonical_json,
 )
+from capabilities.adapters.arangodb.keys import derived_key, fernet_key
 
 logger = logging.getLogger(__name__)
 
@@ -66,16 +66,6 @@ _TTL_FIELD = "expires_at"
 # count. The count MAC is computed by the adapter — the only holder of the
 # key material — and the reader recomputes it.
 _FINISH_AQL = f"FOR d IN {_RUNS} FILTER d._key == @run_id UPDATE d WITH @patch IN {_RUNS} RETURN OLD._key"
-
-# The audit finalize: a COUNT-ONLY patch (the MAC'd call count onto the
-# run record) — never the terminal facts. A store blip between this
-# update and the run's own finish_run must not strand a phantom outcome
-# on the record: the count pair is the only thing this write owns.
-_FINALIZE_AQL = (
-    f"FOR d IN {_RUNS} FILTER d._key == @run_id "
-    f"UPDATE d WITH {{ audit_call_count: @count, audit_call_count_mac: @mac }} IN {_RUNS} "
-    f"RETURN OLD._key"
-)
 
 # The reader's row fetch: the run's rows, ordered by rank — the ordinal
 # sequence the integrity gate judges.
@@ -102,29 +92,9 @@ _ROW_MAC_FIELDS = (
 )
 
 
-def _mac_key(secret: str) -> bytes:
-    """The MAC key material, domain-separated from every other derivation
-    of the same secret (the Fernet key below, the pause store's key)."""
-    return hashlib.sha256(b"agent-audit-mac\0" + secret.encode("utf-8")).digest()
-
-
-def _fernet_key(secret: str) -> str:
-    """The encryption key for the approval rows' arguments — a DIFFERENT
-    domain than the MAC key, so a compromise of one derivation is not a
-    compromise of the other."""
-    return base64.urlsafe_b64encode(hashlib.sha256(b"agent-audit-enc\0" + secret.encode("utf-8")).digest())
-
-
-def _mac(secret: str, domain: bytes, material: bytes) -> str:
-    return hmac.new(_mac_key(secret), domain + material, hashlib.sha256).hexdigest()
-
-
-def _row_mac(secret: str, material: dict) -> str:
-    return _mac(secret, b"row\0", canonical_json(material).encode("utf-8"))
-
-
-def _count_mac(secret: str, run_id: str, count: int) -> str:
-    return _mac(secret, b"count\0", f"{run_id}:{count}".encode())
+def _mac(mac_key: bytes, domain: bytes, material: bytes) -> str:
+    """One HMAC over the adapter's derived MAC key material."""
+    return hmac.new(mac_key, domain + material, hashlib.sha256).hexdigest()
 
 
 class ArangoRunStore:
@@ -141,11 +111,12 @@ class ArangoRunStore:
     ) -> None:
         self._db = db
         self._now = now
-        self._mac_secret = audit_key
-        # An unset audit key keeps the audit path dark at the adapter too,
-        # defensively — the config load refuses first (a required knob),
-        # so a mis-wired assembly can never silently store unkeyed rows.
-        self._fernet = Fernet(_fernet_key(audit_key)) if audit_key else None
+        # The HMAC key material, derived ONCE per instance — the MAC key
+        # and the Fernet key are DIFFERENT domains of the same secret, so
+        # a compromise of one derivation is not a compromise of the other
+        # (and neither shares material with the pause store's key).
+        self._mac_key = derived_key(audit_key, domain=b"agent-audit-mac\0")
+        self._fernet = Fernet(fernet_key(audit_key, domain=b"agent-audit-enc\0")) if audit_key else None
         # The per-run rank counters: one run, one replica, one finalize.
         self._counts: dict[str, int] = {}
 
@@ -194,8 +165,6 @@ class ArangoRunStore:
             "_key": record.run_id,
             "started_at": record.started_at,
             "pipeline": record.pipeline,
-            "runtime_id": record.runtime_id,
-            "execution_versions": record.execution_versions,
             _TTL_FIELD: record.expires_at,
         }
         await self._insert(_RUNS, doc)
@@ -216,7 +185,7 @@ class ArangoRunStore:
             "last_seq": last_seq,
             "execution_versions": execution_versions,
             "audit_call_count": audit_call_count,
-            "audit_call_count_mac": _count_mac(self._mac_secret, run_id, audit_call_count),
+            "audit_call_count_mac": _mac(self._mac_key, b"count\0", f"{run_id}:{audit_call_count}".encode()),
         }
         await self._aql(_FINISH_AQL, {"run_id": run_id, "patch": patch}, "the run record finish")
 
@@ -225,7 +194,7 @@ class ArangoRunStore:
             _USAGE,
             {
                 "_key": entry.run_id,
-                "outcome": entry.outcome,
+                "outcome": entry.usage.get("outcome"),
                 "usage": entry.usage,
                 "recorded_at": entry.recorded_at,
                 _TTL_FIELD: entry.expires_at,
@@ -239,14 +208,13 @@ class ArangoRunStore:
         if self._fernet is None:
             raise RunStoreUnavailable("AGENT_AUDIT_KEY is unset: the audit rows have no key")
         rank = self._counts.get(entry.run_id, 0)
-        args_digest = _mac(self._mac_secret, b"args\0", canonical_json(entry.arguments or {}).encode("utf-8"))[:32]
+        # ONE canonical serialization serves both the digest and the
+        # approval rows' at-rest encryption.
+        args_canonical = canonical_json(entry.arguments or {}).encode("utf-8")
+        args_digest = _mac(self._mac_key, b"args\0", args_canonical)[:32]
         approved = entry.approved_by is not None
-        args_encrypted = (
-            self._fernet.encrypt(canonical_json(entry.arguments or {}).encode("utf-8")).decode("ascii")
-            if approved
-            else None
-        )
-        material = {
+        args_encrypted = self._fernet.encrypt(args_canonical).decode("ascii") if approved else None
+        doc = {
             "run_id": entry.run_id,
             "rank": rank,
             "call_id": entry.call_id,
@@ -262,12 +230,15 @@ class ArangoRunStore:
             "approved_by": entry.approved_by,
             "approved_at": entry.approved_at,
         }
-        doc = dict(material)
         doc["_key"] = f"{entry.run_id}:{rank}"
         doc[_TTL_FIELD] = entry.expires_at
         if args_encrypted is not None:
             doc["args_encrypted"] = args_encrypted
-        doc["row_mac"] = _row_mac(self._mac_secret, material)
+        # The MAC material IS the doc's own fields — the writer and the
+        # reader share ONE key list, so neither can drift apart.
+        doc["row_mac"] = _mac(
+            self._mac_key, b"row\0", canonical_json({k: doc[k] for k in _ROW_MAC_FIELDS}).encode("utf-8")
+        )
         try:
             await asyncio.to_thread(self._db.collection(_AUDIT).insert, doc)
         except Exception as failure:  # noqa: BLE001 - classified to the outage
@@ -276,19 +247,13 @@ class ArangoRunStore:
         return rank
 
     async def finalize_audit(self, run_id: str) -> int:
-        """The run's MAC'd call count: the rows this process wrote, MAC'd
-        onto the run record. A run that never finalized (a crash mid-run)
-        leaves the record without the pair — the reader answers red, the
-        honest answer for a truncated audit. The patch is COUNT-ONLY: the
-        record's outcome, completion time and last seq belong to the
-        run's own finish_run, never to this write."""
-        count = self._counts.pop(run_id, 0)
-        await self._aql(
-            _FINALIZE_AQL,
-            {"run_id": run_id, "count": count, "mac": _count_mac(self._mac_secret, run_id, count)},
-            "the audit finalize",
-        )
-        return count
+        """The run's dispatched-call count: the rows this process wrote,
+        cleared for the run. The MAC'd PAIR is written by
+        :meth:`finish_run` (one run-record write owns the terminal facts
+        AND the count — never two). A run that never finished (a crash
+        mid-run) leaves the record without the pair — the reader answers
+        red, the honest answer for a truncated audit."""
+        return self._counts.pop(run_id, 0)
 
     async def verify_run_audit(self, run_id: str) -> AuditVerdict:
         """The named reader (R9). Red on: a run record without its MAC'd
@@ -318,12 +283,12 @@ class ArangoRunStore:
             expected: int | None = None
         else:
             expected = count
-            if count_mac != _count_mac(self._mac_secret, run_id, count):
+            if count_mac != _mac(self._mac_key, b"count\0", f"{run_id}:{count}".encode()):
                 failures.append("the run record's count MAC does not verify")
         ranks: list[int] = []
         for row in rows:
             material = {name: row.get(name) for name in _ROW_MAC_FIELDS}
-            if row.get("row_mac") != _row_mac(self._mac_secret, material):
+            if row.get("row_mac") != _mac(self._mac_key, b"row\0", canonical_json(material).encode("utf-8")):
                 failures.append(f"row rank={row.get('rank')}: its MAC does not verify (modified or foreign-keyed)")
             ranks.append(row.get("rank"))
         if ranks != list(range(len(rows))):

@@ -32,6 +32,12 @@ const TRANSLATION_RESERVE_MS = 30000; // the GPU translator's own hard timeout
 const FINALIZATION_MARGIN_MS = 5000; // metadata persistence + frame write + SSE teardown
 const DEADLINE_FLOOR_MS = 1000;
 
+// The relay vocabulary (ADR-017 D5, #2409): the BFF's OWN classifications
+// while relaying a run — never the agent's seam outcomes. One definition:
+// the attribution writers filter with it and the persist surface refuses
+// everything outside it.
+const RELAY_OUTCOMES = new Set(['timed_out', 'cancelled', 'interrupted']);
+
 // The below-reserves warning is emitted once per process: the
 // misconfiguration is static (the knob is read fresh at every call, but it
 // cannot change between calls in a running deployment), and the resolver
@@ -561,6 +567,7 @@ module.exports = {
   DEADLINE_FLOOR_MS,
   resolveUpstreamTimeoutMs,
   deriveDeadlineMs,
+  RELAY_OUTCOMES,
   emptyStreamMetadata,
   assembleAgentMetadata,
   agentPauseBlock,

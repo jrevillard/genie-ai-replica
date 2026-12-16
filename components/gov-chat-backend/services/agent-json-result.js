@@ -7,6 +7,7 @@ const { parseAgentSeamLine } = require('./agent-seam-parser');
 const {
   resolveUpstreamTimeoutMs,
   deriveDeadlineMs,
+  RELAY_OUTCOMES,
   assembleAgentMetadata,
   captureRunStart,
   createAgentRunAttribution,
@@ -182,7 +183,6 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
   // classifications write `metadata.relay_outcome` — an agent outcome
   // (the seam's vocabulary) is the agent's authorship, its store record
   // carries it, and the block never hears it from the BFF.
-  const RELAY_OUTCOMES = new Set(['timed_out', 'cancelled', 'interrupted']);
   const persistRelayOutcome = (outcome) => {
     if (RELAY_OUTCOMES.has(outcome)) attribution.persistRelayOutcome(outcome);
   };

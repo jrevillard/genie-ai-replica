@@ -1294,7 +1294,6 @@ class FakeRunStore:
         self.runs[record.run_id] = {
             "started_at": record.started_at,
             "pipeline": record.pipeline,
-            "execution_versions": record.execution_versions,
             "expires_at": record.expires_at,
         }
 
@@ -1315,7 +1314,7 @@ class FakeRunStore:
         self.usage.append(
             {
                 "run_id": entry.run_id,
-                "outcome": entry.outcome,
+                "outcome": entry.usage.get("outcome"),
                 "usage": dict(entry.usage),
                 "expires_at": entry.expires_at,
             }

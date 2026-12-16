@@ -104,11 +104,14 @@ describe('persistRelayOutcome (ADR-017 D5, #2409)', () => {
   const expectRootMerge = (arg) => {
     const statement = arg.strings.join('');
     expect(statement).toContain('MERGE(doc.metadata || {}');
-    expect(statement).toContain('relay_outcome');
-    expect(statement).toContain('relay_finished_at');
     // The block is NOT merged into: no agent_run MERGE in this statement.
     expect(statement).not.toContain('agent_run');
     expect(arg.values[0]).toBe('q1');
+    // The relay keys ride the patch bind object.
+    expect(arg.values[1]).toEqual({
+      relay_outcome: expect.any(String),
+      relay_finished_at: expect.any(String)
+    });
     return arg;
   };
 
@@ -116,8 +119,7 @@ describe('persistRelayOutcome (ADR-017 D5, #2409)', () => {
     await queryService.persistRelayOutcome('q1', 'timed_out');
 
     const arg = expectRootMerge(queryArg());
-    expect(arg.values[1]).toBe('timed_out');
-    expect(arg.values[2]).toEqual(expect.any(String));
+    expect(arg.values[1].relay_outcome).toBe('timed_out');
   });
 
   it('writes the relay vocabulary verbatim (timed_out / cancelled / interrupted)', async () => {
@@ -129,8 +131,7 @@ describe('persistRelayOutcome (ADR-017 D5, #2409)', () => {
       await queryService.persistRelayOutcome('q1', relayOutcome);
 
       const arg = expectRootMerge(queryArg());
-      expect(arg.values[1]).toBe(relayOutcome);
-      expect(arg.values[2]).toEqual(expect.any(String));
+      expect(arg.values[1].relay_outcome).toBe(relayOutcome);
     }
   });
 

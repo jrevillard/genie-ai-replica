@@ -231,19 +231,23 @@ def test_require_provisioned_passes_on_the_provisioned_schema():
 
 def test_start_run_inserts_the_run_record_verbatim():
     db = FakeDb()
-    asyncio.run(_store(db).start_run(_run_record(execution_versions={"runtime": "loop"})))
+    asyncio.run(_store(db).start_run(_run_record()))
     doc = db.docs[RUN_ID]
     assert doc["_key"] == RUN_ID
     assert doc["expires_at"] == 9999.0
-    assert doc["execution_versions"] == {"runtime": "loop"}
+    # The start envelope carries only the start facts; finish_run owns the rest.
+    assert "execution_versions" not in doc
+    assert "outcome" not in doc
 
 
 def test_record_usage_inserts_the_ledger_row():
     db = FakeDb()
-    entry = RunUsageEntry(run_id=RUN_ID, outcome="answered", usage={"steps": 3}, recorded_at=1002.0, expires_at=9999.0)
+    entry = RunUsageEntry(
+        run_id=RUN_ID, usage={"outcome": "answered", "steps": 3}, recorded_at=1002.0, expires_at=9999.0
+    )
     asyncio.run(_store(db).record_usage(entry))
     doc = db.docs[RUN_ID]
-    assert doc["usage"] == {"steps": 3}
+    assert doc["usage"] == {"outcome": "answered", "steps": 3}
     assert doc["outcome"] == "answered"
 
 
@@ -308,16 +312,37 @@ def test_driver_failure_is_the_store_outage():
 # --- finalize + the named reader -------------------------------------------
 
 
-def test_finalize_writes_the_maced_count_onto_the_run_record():
+def test_finalize_returns_the_count_and_writes_nothing():
     db = FakeDb()
     store = _store(db)
     asyncio.run(store.start_run(_run_record()))
     asyncio.run(store.record_tool_call(_audit_entry()))
     count = asyncio.run(store.finalize_audit(RUN_ID))
     assert count == 1
+    # Count-only finalize: the count pair lands via finish_run, not here.
+    assert "audit_call_count" not in db.docs[RUN_ID]
+
+
+def test_finish_run_writes_the_maced_count_onto_the_run_record():
+    db = FakeDb()
+    store = _store(db)
+    asyncio.run(store.start_run(_run_record()))
+    asyncio.run(store.record_tool_call(_audit_entry()))
+    count = asyncio.run(store.finalize_audit(RUN_ID))
+    asyncio.run(
+        store.finish_run(
+            RUN_ID,
+            outcome="answered",
+            finished_at=1010.0,
+            last_seq=4,
+            execution_versions={"runtime": "loop"},
+            audit_call_count=count,
+        )
+    )
     doc = db.docs[RUN_ID]
     assert doc["audit_call_count"] == 1
     assert doc["audit_call_count_mac"] == _count_mac(RUN_ID, 1)
+    assert doc["outcome"] == "answered" and doc["finished_at"] == 1010.0
 
 
 def test_verify_is_green_on_a_clean_run():
@@ -325,7 +350,17 @@ def test_verify_is_green_on_a_clean_run():
     store = _store(db)
     asyncio.run(store.start_run(_run_record()))
     asyncio.run(store.record_tool_call(_audit_entry()))
-    asyncio.run(store.finalize_audit(RUN_ID))
+    count = asyncio.run(store.finalize_audit(RUN_ID))
+    asyncio.run(
+        store.finish_run(
+            RUN_ID,
+            outcome="answered",
+            finished_at=1010.0,
+            last_seq=4,
+            execution_versions={"runtime": "loop"},
+            audit_call_count=count,
+        )
+    )
     verdict = asyncio.run(store.verify_run_audit(RUN_ID))
     assert isinstance(verdict, AuditVerdict)
     assert verdict.ok, verdict.failures

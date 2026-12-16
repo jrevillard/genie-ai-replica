@@ -166,8 +166,8 @@ echo "PASS(green): the run-event row carries its run_id and seq as attributes." 
 # them must lose the attribute — the exact refactor damage this gate
 # guards.
 STRIPPED="${STATE_DIR}/config-stripped.yaml"
-grep -v 'ParseJSON(body)\["run_id"\]' "$CONFIG_FILE" \
-  | grep -v 'ParseJSON(body)\["seq"\]' > "$STRIPPED"
+grep -v 'set(attributes\["run_id"\]' "$CONFIG_FILE" \
+  | grep -v 'set(attributes\["seq"\]' > "$STRIPPED"
 if cmp -s "$CONFIG_FILE" "$STRIPPED"; then
   echo "FAIL: the strip found nothing to remove — the extraction statements are not in the config under test." >&2
   exit 1

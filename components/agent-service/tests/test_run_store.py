@@ -131,5 +131,8 @@ def test_store_refusal_propagates_fail_closed():
 
 
 def test_run_record_shape_carries_the_lifecycle_fields():
+    # The start envelope carries only the start facts: outcome, finished_at
+    # and execution_versions are finish_run's patch, never start state.
     record = RunRecord(run_id="run-1", started_at=1.0, pipeline=None, expires_at=2.0)
-    assert record.outcome is None and record.finished_at is None
+    assert record.run_id == "run-1" and record.started_at == 1.0
+    assert record.pipeline is None and record.expires_at == 2.0

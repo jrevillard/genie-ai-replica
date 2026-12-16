@@ -41,7 +41,12 @@ Usage:
   values-schema-bools-check.py VALUES.yaml VALUES.schema.json
 
 The chart's templates are read from the values file's sibling directory
-(`<chart>/templates`), which is where the helper's call sites live.
+(`<chart>/templates`), which is where the helper's call sites live. A
+LOCAL dependency (`file://` in the chart's own `Chart.yaml` — the
+library chart) has its templates scanned too: Helm compiles a chart and
+its local dependencies into ONE template namespace, so the helper is
+callable from either side, and a library helper reads the PARENT's
+values — the ones this schema types.
 """
 
 import json
@@ -56,17 +61,17 @@ TEMPLATE_SUFFIXES = (".yaml", ".yml", ".tpl")
 # The helper's call sites: `include "genieai-umbrella.boolEnvValue" (dict
 # "value" $root.leaf "default" true)`.
 #
-# The MENTION is matched loosely — any `boolEnvValue"` — so a spelling
-# the scan cannot read is still SEEN. A call site the scan silently does
-# not recognise is a knob the gate does not check, and a knob the gate
-# does not check is a knob the gate does not protect. The mention is
-# then read for the knob: the "value" argument of the dict call that
-# follows it, whatever the dict's other arguments are and in whatever
-# order they come.
+# The MENTION is matched loosely — the helper name followed by EITHER Go
+# string delimiter — so a spelling the scan cannot read is still SEEN. A
+# call site the scan silently does not recognise is a knob the gate does
+# not check, and a knob the gate does not check is a knob the gate does
+# not protect. The mention is then read for the knob: the "value"
+# argument of the dict call that follows it, whatever the dict's other
+# arguments are and in whatever order they come.
 #
 # The lowercase `boolEnvValue` is deliberate: `strictBoolEnvValue` — the
 # helper that REJECTS a non-boolean — must not match.
-BOOL_ENV_MENTION = re.compile(r'boolEnvValue"')
+BOOL_ENV_MENTION = re.compile(r'boolEnvValue["`]')
 # The dict call's arguments: the scan is parenthesis-aware, so an
 # argument that is ITSELF a call — `(index $x "y")` — is read whole. A
 # scan that stopped at the first closing parenthesis read a truncated
@@ -326,13 +331,16 @@ def _is_definition(text, position):
     return "define" in action
 
 
-def served_bool_knobs(templates_dir):
+def served_bool_knobs(templates_dir, label=""):
     """(paths, unresolved) — the values paths the boolEnvValue helper serves.
 
     `unresolved` carries the call sites the scan could not read: a
     spelling it does not know, or a root it cannot resolve to a values
     path. The caller fails on them rather than skipping them: a knob the
-    gate cannot name is a knob the gate cannot check.
+    gate cannot name is a knob the gate cannot check. `label` names the
+    chart the directory belongs to in those messages — the umbrella's
+    own call sites keep the bare relative path; a dependency's carry the
+    dependency's name, so the report points at the right chart.
     """
     paths = set()
     unresolved = []
@@ -340,6 +348,7 @@ def served_bool_knobs(templates_dir):
         if path.suffix not in TEMPLATE_SUFFIXES or not path.is_file():
             continue
         relative = path.relative_to(templates_dir)
+        site = f"{label}/{relative}" if label else str(relative)
         text = strip_go_comments(path.read_text(encoding="utf-8", errors="replace"))
         blocks = _block_ends(text)
         bindings = _bindings(text, blocks)
@@ -350,7 +359,7 @@ def served_bool_knobs(templates_dir):
             args = _dict_call_args(text, mention.end())
             expression = _dict_value(args) if args is not None else None
             if expression is None:
-                unresolved.append(f"{relative}: a boolEnvValue call the scan cannot read")
+                unresolved.append(f"{site}: a boolEnvValue call the scan cannot read")
                 continue
             path = _values_path(
                 expression,
@@ -358,11 +367,42 @@ def served_bool_knobs(templates_dir):
             )
             if path is None:
                 unresolved.append(
-                    f"{relative}: a boolEnvValue call whose value the scan cannot name"
+                    f"{site}: a boolEnvValue call whose value the scan cannot name"
                 )
                 continue
             paths.add(path.lstrip("."))
     return paths, unresolved
+
+
+def local_dependency_templates(chart_dir):
+    """(templates_dir, label) for every LOCAL dependency of the chart.
+
+    Helm compiles a chart's templates and its local dependencies' into
+    ONE template namespace, so the umbrella's helper is callable from a
+    dependency's templates too, and a library helper reads the PARENT's
+    values — the ones this gate's schema types. A dependency pulled from
+    a registry (`oci://`, an https repo) is somebody else's chart: it
+    does not call this chart's helpers, and its templates are not ours
+    to gate — only `file://` siblings are scanned. A dependency without
+    a `templates/` directory (a cargo chart) contributes nothing.
+    """
+    manifest = chart_dir / "Chart.yaml"
+    if not manifest.is_file():
+        return []
+    try:
+        declared = yaml.safe_load(manifest.read_text(encoding="utf-8")) or {}
+    except yaml.YAMLError as error:
+        raise ValueError(f"the gate cannot read {manifest}: {error}") from error
+    found = []
+    for dep in declared.get("dependencies") or []:
+        repository = dep.get("repository") or ""
+        if not repository.startswith("file://"):
+            continue
+        dep_dir = (chart_dir / repository[len("file://") :]).resolve()
+        templates = dep_dir / "templates"
+        if templates.is_dir():
+            found.append((templates, dep.get("name") or dep_dir.name))
+    return found
 
 
 def schema_node(schema, path):
@@ -572,7 +612,17 @@ def main(argv):
     if not templates_dir.is_dir():
         print(f"{templates_dir} is missing — the served-knob check cannot run")
         return 1
+    chart_dir = templates_dir.parent
     served, unresolved = served_bool_knobs(templates_dir)
+    try:
+        dependencies = local_dependency_templates(chart_dir)
+    except ValueError as error:
+        print(error)
+        return 1
+    for dep_templates, label in dependencies:
+        dep_served, dep_unresolved = served_bool_knobs(dep_templates, label)
+        served |= dep_served
+        unresolved += dep_unresolved
     narrowed = []
     refused = []
     untyped = []

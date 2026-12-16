@@ -118,7 +118,13 @@ const RUN_REFUSALS = {
   429: { fallback: 'admission_refused', event: 'AgentJsonResult.admission_refused' },
   503: { fallback: 'budget_configuration_missing', event: 'AgentJsonResult.run_surface_unconfigured' },
   422: { fallback: 'invalid_run_request', event: 'AgentJsonResult.run_request_invalid' },
-  403: { fallback: 'scope_refused', event: 'AgentJsonResult.scope_refused' }
+  403: { fallback: 'scope_refused', event: 'AgentJsonResult.scope_refused' },
+  // The pause gate's own refusals (ADR-017 D3), relayed verbatim — the
+  // agent store's single-use/expiry/not-found answers, no BFF-side record
+  // behind them.
+  404: { fallback: 'resume_refused', event: 'AgentJsonResult.pause_gate_refused' },
+  409: { fallback: 'resume_refused', event: 'AgentJsonResult.pause_gate_refused' },
+  410: { fallback: 'resume_refused', event: 'AgentJsonResult.pause_gate_refused' }
 };
 
 /**
@@ -614,9 +620,10 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
   // client-facing strip lives at query-service's tail (`clientFacingMetadata`,
   // whose projection the pause render re-reads), the same
   // producer-full/consumer-projected split the metadata field already
-  // follows. Nothing of the signed `continuation` or the `decided`
-  // single-use fact may reach a client byte — the tail's strip is what
-  // protects that (pinned by the no-continuation sweeps on both carriers).
+  // follows. A new block carries no `continuation` and no `decided` (both
+  // live in the agent's store now, ADR-017 D3) — the tail's strip is the
+  // LEGACY docs' guard (pinned by the no-continuation sweeps on both
+  // carriers).
   if (capturedPause) {
     return {
       response: '',

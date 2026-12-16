@@ -1448,10 +1448,11 @@ describe('POST /api/queries — the paused turn (the JSON consumer, plan-3 Task 
     expect(JSON.stringify(response.body)).not.toContain('"decided"');
   });
 
-  it('the persisted doc carries the FULL paused block — continuation, decided fact and the segment usage record', async () => {
-    // The block is the truth server-side (AD-12): the decision endpoint
-    // resumes from the STORED continuation, so the persisted metadata must
-    // keep what the client-facing projections strip.
+  it('the persisted doc carries the DISPLAY paused block — no continuation, no decided fact, the segment usage record', async () => {
+    // ADR-017 D3: the payload carries no continuation and no single-use
+    // fact — both live in the agent's store, keyed by the pause_id. The
+    // persisted block is the display projection the client-facing
+    // carriers render.
     axios.post.mockResolvedValue({ status: 200, headers: {}, data: pausedRunStream() });
 
     await postQuery();
@@ -1460,8 +1461,14 @@ describe('POST /api/queries — the paused turn (the JSON consumer, plan-3 Task 
     const updateData = collections.update.mock.calls[0][1];
     expect(updateData.response).toBe('');
     expect(updateData.metadata.agent_run.outcome).toBe('paused');
-    expect(updateData.metadata.agent_run.pause.continuation).toBe(PAUSE_REQUESTED.continuation);
-    expect(updateData.metadata.agent_run.pause.decided).toBe(false);
+    expect(updateData.metadata.agent_run.pause).toEqual({
+      pause_id: PAUSE_REQUESTED.pause_id,
+      kind: PAUSE_REQUESTED.kind,
+      items: PAUSE_REQUESTED.items,
+      options: PAUSE_REQUESTED.options,
+      minted_at: PAUSE_REQUESTED.minted_at,
+      lifetime_s: PAUSE_REQUESTED.lifetime_s
+    });
     expect(updateData.metadata.agent_run.usage_record).toEqual(USAGE_RECORD);
   });
 
@@ -1490,14 +1497,13 @@ describe('POST /api/queries — the paused turn (the JSON consumer, plan-3 Task 
     expect(response.body.metadata.translation_status).toBeUndefined();
   });
 
-  it('the PRODUCER returns the FULL block — the continuation and the decided fact ride its pause (the egress strips)', async () => {
+  it('the PRODUCER returns the DISPLAY block — no continuation, no decided fact (the egress strips)', async () => {
     // One projection per carrier: the producer's return (runAgentJsonTurn)
     // carries the persisted block verbatim — the same producer-full shape
     // its metadata field follows — and the CLIENT-facing strip lives at
-    // query-service's tail (clientFacingMetadata, re-read by the pause render).
-    // The no-continuation sweeps above stay the proof that the egress
-    // protects; this pin is the proof the strip is where the projection
-    // happens, not a second copy inside the producer.
+    // query-service's tail (clientFacingMetadata, re-read by the pause
+    // render). The strip is the LEGACY docs' guard now: a new block never
+    // carries the pair (ADR-017 D3).
     const { runAgentJsonTurn } = require('../../services/agent-json-result');
     axios.post.mockResolvedValue({ status: 200, headers: {}, data: pausedRunStream() });
 
@@ -1517,9 +1523,7 @@ describe('POST /api/queries — the paused turn (the JSON consumer, plan-3 Task 
       items: PAUSE_REQUESTED.items,
       options: PAUSE_REQUESTED.options,
       minted_at: PAUSE_REQUESTED.minted_at,
-      lifetime_s: PAUSE_REQUESTED.lifetime_s,
-      continuation: PAUSE_REQUESTED.continuation,
-      decided: false
+      lifetime_s: PAUSE_REQUESTED.lifetime_s
     });
   });
 });

@@ -6,9 +6,11 @@ coordination board (#1216), or changing what the merge gates read from it.
 The board is the append-only, cross-home record of dispatch claims, wave
 notes, merge-GO grants/revokes and waivers. It is shared by every
 orchestrator home on this machine, so a retention scheme is a cross-home
-convention: it is written down here BEFORE anyone prunes. The marker
-vocabulary is owned by the issue-orchestrator skill
-(`reference/claim-protocol.md`); this file owns only what may leave the board.
+convention: it is written down here BEFORE anyone prunes. The claim and
+merge-GO record formats are owned by the issue-orchestrator skill
+(`reference/claim-protocol.md`); this file owns only what may leave the
+board, and its marker list in condition 1 is the one place that names the
+archivable markers.
 
 ## The rule (decided 2026-12-16, option C of #2723)
 
@@ -27,11 +29,15 @@ target, then deleted from the board) only when ALL of these hold:
      note id OR by `created_at` (the two orders disagree on 3 MRs today:
      697, 948, 1213, so the check keeps both);
    - no other board note cites it (`supersedes=` / `winner=` / `note <id>`);
-   - no orchestrator state file mentions its id (`grep` the id over
-     `~/.claude/state/`, not a field list: today the references live in
-     `genie-ai-orchestration.json` `waves[].go_note` / `landings[].go_note`
-     and `triage/<date>/go-<MR>.json` `board_note`, and a new field must
-     not escape the scan);
+   - no orchestrator state file references its id: grep the id over
+     `~/.claude/state/` EXCLUDING board snapshot caches (a cache carries
+     every note's own `"id": <id>`, which is not a reference), and match
+     reference shapes (`"go_note": <id>`, `"board_note": <id>`) rather than
+     a bare number. Today: `genie-ai-orchestration.json`
+     `waves[].go_note` (when present) / `landings[].go_note`, and
+     `triage/<date>/go-<MR>.json` `board_note`. A new state field must not
+     escape the scan, which is why the scan is by shape over the whole
+     directory, not a field list;
    - it is not inside the gate's page, the newest 100 notes by note id
      (order by id, not `created_at`; the page precedes the system-note
      filter, see below).
@@ -41,12 +47,13 @@ State is part of the audit trail: a note a state record points at stays.
 The archive runs in batches of at most 50 notes per pass, after a dry run
 that only lists and counts the candidates. The board is shared and live:
 each note is re-checked against the conditions above and deleted in the same
-pass, never a batch verified once and deleted later. Group the live reads:
-resolve each distinct MR/issue once per pass, and build the citation and
-state-reference sets from one board snapshot (re-read only the notes newer
-than that snapshot before each delete).
+pass, never a batch verified once and deleted later. Group the live reads
+within a pass: resolve each distinct MR/issue once (never cached ACROSS
+passes), and build the citation and state-reference sets from one board
+snapshot, re-reading only the notes newer than that snapshot before each
+delete.
 
-## Never touched (outside the invariant)
+## Additional never-touch (beyond the invariant)
 
 - `dispatch-claim` / `dispatch-retract` / `dispatch-correction` /
   `dispatch-resume` / `reap-intent` markers. Claims resolve by lowest

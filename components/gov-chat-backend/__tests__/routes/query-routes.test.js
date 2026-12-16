@@ -3159,6 +3159,52 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
     expect(queryService.deleteQuery).toHaveBeenCalledWith('q-resumed');
   });
 
+  it('a streamed (or partially streamed) run keeps its doc — the cleanup never eats a real turn', async () => {
+    // The keep-side of the widened condition: the SSE opened with 200, so
+    // even a mid-stream disconnect (whose close handler partial-saves) is
+    // a REAL turn — the doc stays.
+    setupPauseResolution();
+    queryService.initStreamQuery.mockResolvedValue({
+      queryId: 'q-resumed',
+      opeaUrl: 'http://chatqna:8888/v1/chatqna',
+      opeaPayload: { messages: [] },
+      authHeaders: { authorization: `Bearer ${validToken}` },
+      queryData: { userId: 'user-123', sessionId: 's1', messages: [] }
+    });
+    const stream = new Readable({ read() {} });
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: stream });
+
+    const responsePromise = authDecide('q1', 'pause-123', { decision: DECISION });
+    responsePromise.catch(() => {});
+    for (let i = 0; i < 500 && stream.listenerCount('data') === 0; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    stream.push(`data: ${JSON.stringify(envelope('text_message_content', { text: 'partial' }, { seq: 0 }))}\n\n`);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    stream.push(`data: ${JSON.stringify(envelope('run_error', { code: 'error', message: 'died' }, { seq: 1 }))}\n\n`);
+    await responsePromise;
+
+    expect(queryService.deleteQuery).not.toHaveBeenCalled();
+  });
+
+  it('a throw before any header (the 401 posture) deletes the fresh doc on the way out', async () => {
+    setupPauseResolution();
+    queryService.initStreamQuery.mockResolvedValue({
+      queryId: 'q-resumed',
+      opeaUrl: 'http://chatqna:8888/v1/chatqna',
+      opeaPayload: { messages: [] },
+      authHeaders: { authorization: `Bearer ${validToken}` },
+      queryData: { userId: 'user-123', sessionId: 's1', messages: [] }
+    });
+    queryService.resolveFanoutPosture.mockRejectedValue(Object.assign(new Error('expired'), { statusCode: 401 }));
+
+    const response = await authDecide('q1', 'pause-123', { decision: DECISION });
+
+    expect(response.status).toBe(401);
+    expect(response.body.error).toBe('UNAUTHENTICATED');
+    expect(queryService.deleteQuery).toHaveBeenCalledWith('q-resumed');
+  });
+
   it('refuses a multi-call pause with the honest arity error and records nothing', async () => {
     // The core mints one call per pause today; a pause carrying more pending
     // calls than the one decision this endpoint takes is refused, naming the
@@ -3338,8 +3384,8 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
   // failure THAT NEVER REACHED THE GATE (ECONNREFUSED — the request died
   // on the wire) consumed nothing. A failure that died MID-GATE is the
   // documented residual window instead: consumed with no run, bounded by
-  // the TTL erasure (the wire contract's residual-window note) — the
-  // honest boundary is stated, not feigned.
+  // the TTL erasure (docs/agentic-wire-contract.md, the residual-window
+  // note) — the honest boundary is stated, not feigned.
   it('a 502 from the proxy start consumes nothing — the pause stays decidable', async () => {
     setupPauseResolution();
     queryService.initStreamQuery.mockResolvedValue({

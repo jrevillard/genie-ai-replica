@@ -67,6 +67,7 @@ jest.mock('../../services/query-service', () => ({
   markQueryAsAnswered: jest.fn(),
   updateQueryResponseTime: jest.fn(),
   searchQueries: jest.fn(),
+  deleteQuery: jest.fn(),
   getConversationsForQuery: jest.fn(),
   createConversationFromQuery: jest.fn(),
   linkQueryToMessage: jest.fn()

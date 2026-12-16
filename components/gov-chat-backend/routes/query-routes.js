@@ -868,9 +868,11 @@ module.exports = (queryService) => {
       // NOT the BFF's anymore — the agent's store gate consumes and
       // refuses atomically BEFORE its stream opens (ADR-017 D3), and its
       // 404/409/410/422 answers are relayed verbatim by the writer's
-      // refusal ladder. Nothing is consumed before the run starts, so
-      // there is no start-failure revert to run: a failed start consumed
-      // nothing.
+      // refusal ladder. There is no start-failure revert to run: the BFF
+      // holds no single-use fact to revert. A start failure that never
+      // reached the gate consumed nothing; one that died mid-gate is the
+      // documented residual window (docs/agentic-wire-contract.md, the
+      // residual-window note) — consumed, bounded by the TTL erasure.
       const pauseContext = await queryService.resolveAgentPause(queryId, userId, pauseId);
 
       // The arity honesty: this endpoint records ONE decision, and the core

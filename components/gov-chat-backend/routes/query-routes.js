@@ -886,7 +886,7 @@ module.exports = (queryService) => {
       }
 
       // The resumed turn starts like a normal one: a fresh queries doc (the
-      // paused turn's doc keeps its paused outcome and the decided block),
+      // paused turn's doc keeps its paused outcome and the display block),
       // the ORIGINAL question and the stored plan replayed into the run
       // body, and the SSE relayed back by the same frame machinery — the
       // response IS the resumed run's stream. No language rides the decision
@@ -1031,11 +1031,11 @@ module.exports = (queryService) => {
     // DONE frame below, and the persisted doc carries it too.
     //
     // The frame carries the CLIENT projection of the metadata: the pause
-    // block's server-side pair (the signed continuation, the `decided`
-    // single-use fact) never rides the wire — AD-12. The `metadata` object
-    // itself keeps the full block: finalizeStreamQuery below persists it
-    // (the decision endpoint resumes from the stored continuation), so the
-    // strip must never mutate it.
+    // state's server-side pair (the continuation, keyed by `pause_id`, and
+    // the single-use fact) lives in the agent's own store — never on the
+    // wire, never in the persisted doc (ADR-017 D3). The `metadata` object
+    // itself keeps the display block: finalizeStreamQuery below persists
+    // it, so the strip must never mutate it.
     res.write(`data: ${JSON.stringify({ type: 'metadata', ...clientFacingMetadata(metadata), responseTime })}\n\n`);
 
     if (translateNow) {

@@ -355,9 +355,10 @@ async function proxyAgentRun({
     // core's idempotency derivation replaces the user with this id, so a
     // retried turn carries one identity.
     turn_id: queryId,
-    // The pause-resume body (§6.1): present only on the decision endpoint's
-    // resumed segment — the stored continuation and the one decision,
-    // forwarded verbatim (the BFF never opens the continuation).
+    // The pause-resume body (ADR-017 D3): present only on the decision
+    // endpoint's resumed segment — the `pause_id` naming the agent store's
+    // record and the one decision (the BFF never sees a continuation; the
+    // agent store holds it).
     ...(resume ? { resume } : {})
   };
 
@@ -817,10 +818,10 @@ async function proxyAgentRun({
         // them. The envelope keys are the JS-side camelCase of the payload's
         // display-safe scalars; the items stay the core's snake_case payload
         // VERBATIM (label + bounded argument_summary — never a raw argument,
-        // the BFF never re-derives). The continuation does NOT ride the
-        // frame: it is the signed opaque string the BFF stores on the
-        // persisted block (AD-12), server-side only. The same payload stays
-        // captured above for the end-of-stream finalize.
+        // the BFF never re-derives). No continuation rides the frame and the
+        // persisted block stores none: the continuation lives in the agent's
+        // own store now, keyed by the payload's `pause_id` (ADR-017 D3).
+        // The same payload stays captured above for the end-of-stream finalize.
         capturedPause = event.payload;
         const pauseFrame = {
           type: 'agent_pause',

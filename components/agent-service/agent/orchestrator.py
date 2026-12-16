@@ -534,7 +534,27 @@ async def _resume_segment(request: AgentRunRequest, *, pause_store, secret: str 
     # validation refused nothing, so a refused resume consumes nothing,
     # and its losing a racing pair answers 409 like the already-consumed
     # read above.
-    if not await pause_store.consume(body.pause_id, record.nonce):
+    try:
+        consumed = await pause_store.consume(body.pause_id, record.nonce)
+    except asyncio.CancelledError:
+        # The caller died while the consume was in flight: the write's
+        # outcome is unknown (the driver may have committed before the
+        # cancellation travelled). Re-arm unconditionally — a write that
+        # never committed matches nothing (a harmless False); one that did
+        # leaves the pause DECIDABLE instead of stranded before any run
+        # began. A racing resume whose consume already committed and whose
+        # run already started is bounded by the minted idempotency keys:
+        # the same segment replays the same keys, the dispatch dedupes.
+        try:
+            await pause_store.unconsume(body.pause_id, record.nonce)
+        except Exception as rearm_failure:  # noqa: BLE001 — best-effort, never masks the cancel
+            logger.warning(
+                "the gate's interrupted consume could not re-arm its pause: %s: %s",
+                type(rearm_failure).__name__,
+                rearm_failure,
+            )
+        raise
+    if not consumed:
         raise ResumeRefused("this pause was already decided — single use", status=409)
     return ResumedSegment(
         body=body,
@@ -887,6 +907,19 @@ class RequestOrchestrator:
                 logger.warning("resume refused: %s", refused.server_detail)
             raise
 
+    async def rearm_pause(self, resumed: ResumedSegment) -> bool:
+        """The pause re-arm under a validated segment (ADR-017 D3): flip
+        the consumed record back to decidable, keyed by the segment's own
+        mint nonce. The one call every no-terminal exit path makes — the
+        cancelled run's handler, the gate's interrupted consume, and the
+        stream generator's teardown net — so a pause whose run never
+        delivered an outcome can always be decided again. ``False`` means
+        nothing matched (not consumed, foreign nonce, unknown id): the
+        callers treat it as a no-op, never as an error."""
+        if self._pause_store is None:
+            return False
+        return await asyncio.shield(self._pause_store.unconsume(resumed.body.pause_id, resumed.nonce))
+
     def take_usage_record(self, run_id: str) -> RunUsageRecord | None:
         """Take the usage record of a run that ended without a terminal
         event — the refusal paths (the pause path's unsigned-mint refusal,
@@ -1181,7 +1214,7 @@ class RequestOrchestrator:
                 "agent run cancelled mid-flight; the partial usage record: %s",
                 json.dumps(record(OUTCOME_CANCELLED, error=None).as_dict()),
             )
-            if resumed is not None and self._pause_store is not None:
+            if resumed is not None:
                 # #2419's guarantee, re-homed (ADR-017 D3): the gate
                 # consumed the record BEFORE the stream opened, and a run
                 # that ends with NO terminal (the client's disconnect
@@ -1194,8 +1227,11 @@ class RequestOrchestrator:
                 # the TTL erasure bounds the damage, and a retry answers
                 # the honest 409).
                 try:
-                    await asyncio.shield(self._pause_store.unconsume(resumed.body.pause_id, resumed.nonce))
-                    logger.info("the cancelled resumed run re-armed its pause (the decision stays decidable)")
+                    rearmed = await self.rearm_pause(resumed)
+                    if rearmed:
+                        logger.info("the cancelled resumed run re-armed its pause (the decision stays decidable)")
+                    else:
+                        logger.debug("the cancelled resumed run's re-arm matched nothing (the pause is not consumed)")
                 except Exception as rearm_failure:  # noqa: BLE001 — best-effort, never masks the cancel
                     logger.warning(
                         "the cancelled resumed run could not re-arm its pause: %s: %s",

@@ -842,6 +842,7 @@ async def _run_stream(
     # The run id, read off the envelope: it is the key of the run's usage
     # record (the seam takes it when the run ends on a refusal).
     run_id: str | None = None
+    saw_terminal = False
     try:
         while True:
             done, _ = await asyncio.wait({run_task, getter}, return_when=asyncio.FIRST_COMPLETED)
@@ -850,6 +851,7 @@ async def _run_stream(
                 run_id = event.run_id or run_id
                 yield _sse_frame(event)
                 if event.kind in _TERMINAL_EVENT_KINDS:
+                    saw_terminal = True
                     break
                 getter = asyncio.ensure_future(events.get())
             else:
@@ -899,6 +901,22 @@ async def _run_stream(
         # one-replica service. On a done getter (the normal terminal path)
         # the cancel is a no-op.
         getter.cancel()
+        # The net under the run's own re-arm (ADR-017 D3): a resumed stream
+        # that exits BEFORE any terminal was delivered — the cancel landed
+        # before the run task's first step, so the run's own CancelledError
+        # handler never executed — re-arms the pause here, under the
+        # segment's nonce. A run that already re-armed answers False (the
+        # net is always safe to attempt); a run that DELIVERED a terminal
+        # stands consumed (the decision produced its outcome).
+        if resumed is not None and not saw_terminal:
+            try:
+                await orchestrator.rearm_pause(resumed)
+            except Exception as rearm_failure:  # noqa: BLE001 — best-effort, never masks the exit
+                logger.warning(
+                    "the stream's teardown could not re-arm its pause: %s: %s",
+                    type(rearm_failure).__name__,
+                    rearm_failure,
+                )
         await admit_ctx.__aexit__(None, None, None)
 
 

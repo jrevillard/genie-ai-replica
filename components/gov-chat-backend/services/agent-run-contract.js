@@ -222,8 +222,10 @@ function agentPauseBlock(payload) {
  *   records. Omitted (or null) keeps the base's null.
  * @param {Object|null} [params.pause] - The captured `pause_requested`
  *   payload, on a turn the agent paused. Assembled into
- *   `agent_run.pause` (agentPauseBlock — the payload's fields verbatim +
- *   `decided: false`); the outcome the caller carries names `paused`.
+ *   `agent_run.pause` (agentPauseBlock — the payload's display fields
+ *   verbatim, keyed by `pause_id`; the continuation and the single-use
+ *   fact live in the agent's own store now, ADR-017 D3); the outcome the
+ *   caller carries names `paused`.
  * @returns {Object}
  */
 function assembleAgentMetadata({

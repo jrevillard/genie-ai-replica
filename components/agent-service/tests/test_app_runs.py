@@ -43,7 +43,7 @@ from fastapi.testclient import TestClient
 from fixtures.local_lane import LocalLane
 
 import app as app_module
-from agent.continuation import parse_continuation, serialize_continuation
+from agent.continuation import ResumeBody, parse_continuation, serialize_continuation
 from agent.events import BFF_FRAME_NAMES
 from agent.orchestrator import AdmissionRefused, RequestOrchestrator, RunUsageRecord
 from agent.pause import mint_continuation, new_pause_id
@@ -1015,6 +1015,95 @@ def test_the_shutdown_drains_the_pending_persists(monkeypatch):
 
     asyncio.run(scenario())
     assert drained == ["drained"]
+
+
+def test_a_stream_closed_before_any_terminal_re_arms_the_pause(tmp_path, monkeypatch):
+    """The net under the run's own re-arm: a resumed stream that exits
+    BEFORE the run delivered any terminal — a client disconnect whose
+    cancel lands before the run task's first step, so the run's own
+    CancelledError handler never executes — leaves the pause DECIDABLE:
+    the generator's teardown re-arms it under the segment's nonce."""
+    model = ScriptedLoopModel((ModelTurn(content="never reached"),))
+    store = FakePauseStore()
+    orchestrator = _runtime(model, tmp_path, pause_store=store)
+    pause_id = _stored_pause(store)
+    request = app_module.AgentRunRequest(
+        question="q",
+        deadline_ms=5000,
+        context=DERIVED_CONTEXT,
+        caller_identity=CALLER_IDENTITY,
+        bearer=None,
+        resume=ResumeBody.model_validate({"pause_id": pause_id, "decisions": [{"call_index": 0, "approve": True}]}),
+    )
+
+    async def scenario():
+        resumed = await orchestrator.resume_segment(request)
+        assert pause_id in store.consumed  # the gate consumed, as always
+
+        # The run itself never gets to execute: stuck at its first step,
+        # with no handler of its own to re-arm. (A coroutine replaced on
+        # the instance isolates exactly the generator-level net.)
+        async def stuck(*args, **kwargs):
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(orchestrator, "run", stuck)
+        admit_ctx = orchestrator.admit()
+        await admit_ctx.__aenter__()
+        gen = app_module._run_stream(orchestrator, request, admit_ctx, resumed=resumed)
+        task = asyncio.ensure_future(drain(gen, []))
+        # Starlette always steps the generator at least once before any
+        # disconnect can close it: step once (the run task is created and
+        # stuck), THEN cancel — the close lands mid-iteration, before any
+        # terminal.
+        await asyncio.sleep(0.05)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await asyncio.sleep(0.05)
+        async with orchestrator.admit():
+            pass  # the slot was released too
+
+    asyncio.run(scenario())
+    assert pause_id not in store.consumed  # the net re-armed it
+
+
+def test_a_cancel_landing_inside_the_gate_re_arms_the_pause(tmp_path, monkeypatch):
+    """The window the consume opens INSIDE the gate: the record is
+    consumed before the gate returns its segment. A cancellation landing
+    in that stretch (the endpoint dies between the consume and the
+    stream object) must re-arm — the pause can never strand between the
+    consume and a run that never started."""
+    model = ScriptedLoopModel((ModelTurn(content="never reached"),))
+    store = FakePauseStore()
+    orchestrator = _runtime(model, tmp_path, pause_store=store)
+    pause_id = _stored_pause(store)
+    request = app_module.AgentRunRequest(
+        question="q",
+        deadline_ms=5000,
+        context=DERIVED_CONTEXT,
+        caller_identity=CALLER_IDENTITY,
+        bearer=None,
+        resume=ResumeBody.model_validate({"pause_id": pause_id, "decisions": [{"call_index": 0, "approve": True}]}),
+    )
+    real_consume = store.consume
+
+    async def consume_then_die(pause_id_arg, nonce_arg):
+        consumed = await real_consume(pause_id_arg, nonce_arg)
+        asyncio.current_task().cancel()
+        # The real adapter's consume suspends (asyncio.to_thread): the
+        # pending cancellation DELIVERS at that suspension, after the
+        # write committed. The fake must reproduce the suspension, or the
+        # whole gate completes inline and the cancel only surfaces in the
+        # caller — a different window (the stream's net owns that one).
+        await asyncio.sleep(0)
+        return consumed  # pragma: no cover — the delivery never gets here
+
+    monkeypatch.setattr(store, "consume", consume_then_die)
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(orchestrator.resume_segment(request))
+
+    assert pause_id not in store.consumed  # the gate's own guard re-armed it
 
 
 def test_a_disconnected_client_cancels_the_run_and_releases_the_slot(tmp_path, monkeypatch):

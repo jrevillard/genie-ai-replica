@@ -137,6 +137,56 @@ def _vllm_timeout_is_a_client_timeout(module) -> bool:
     return any(_carries_vllm_timeout(n) for n in ast.walk(tree) if isinstance(n, ast.Call))
 
 
+def _bindings_of(source: str, name: str) -> list[tuple[str, ast.expr | None]]:
+    """Every binding of *name* in *source*: (kind, value) per occurrence.
+
+    Every shape that can change the effective value, not only ``X = ...``:
+    a plain or annotated assignment (``X = v`` / ``X: t = v``, the latter with
+    ``None`` for a value-less annotation), an augmented one (``X *= 1.5``), a
+    loop target, a ``with ... as X``, a walrus, and an unpacking target
+    (``A, X = ...``) all rebind the name, and a scan that collects only
+    ``ast.Assign`` certifies the first literal while the module runs at another
+    value. Nested scopes are walked too: a binding under a module-level
+    ``if``/``try`` is still executed at import.
+    """
+    found: list[tuple[str, ast.expr | None]] = []
+    for node in ast.walk(ast.parse(source)):
+        kind = type(node).__name__
+        if isinstance(node, ast.Assign):
+            targets, value = node.targets, node.value
+        elif isinstance(node, (ast.AnnAssign, ast.AugAssign, ast.NamedExpr)):
+            targets, value = [node.target], node.value
+        elif isinstance(node, (ast.For, ast.AsyncFor)):
+            targets, value = [node.target], None
+        elif isinstance(node, ast.withitem):
+            targets, value = [node.optional_vars] if node.optional_vars is not None else [], None
+        else:
+            continue
+        if name in _target_names(targets):
+            found.append((kind, value))
+    return found
+
+
+def _only_binding(source: str, name: str):
+    """The value of *name*'s single plain ``X = <value>`` binding, or a marker.
+
+    Exactly one binding of any shape must exist, and it must be a plain
+    ``ast.Assign``: the effective value is the LAST executed binding, and a
+    source scan cannot order conditional ones, so anything else is reported
+    rather than certified.
+    """
+    bindings = _bindings_of(source, name)
+    if len(bindings) != 1:
+        shapes = ", ".join(kind for kind, _ in bindings) or "none"
+        return f"<{len(bindings)} binding(s) of {name} ({shapes}), expected exactly one plain assignment>"
+    kind, value = bindings[0]
+    if kind != "Assign":
+        return f"<{name} bound by {kind}, not a plain assignment>"
+    if value is None:
+        return f"<unreadable assignment: {name} annotated with no value>"
+    return value
+
+
 def _vendored_vllm_timeout_default(source: str):
     """The literal default comps' ``VLLM_TIMEOUT`` binding carries, or a marker.
 
@@ -144,33 +194,18 @@ def _vendored_vllm_timeout_default(source: str):
     the graph phase runs at when the deployment sets nothing, and the number the
     worst-case derivation in ``genieai_dataprep_arangodb`` mirrors as
     ``_GRAPH_CALL_ATTEMPT_SECONDS``. A non-literal default (a name, an
-    expression), a value-less annotation, or ANY other assignment shape comes
+    expression), a value-less annotation, or ANY other binding shape comes
     back as an ``<unreadable ...>`` marker, and the assertion consuming this
     FAILS on a marker: the derivation can only be tied to a number the source
     states.
 
-    More than one assignment is a marker too, not the first one: the effective
+    More than one binding is a marker too, not the first one: the effective
     value is the LAST executed, and a source scan cannot order conditional
-    re-assignments — returning the first would pin a value the client may never
-    use.
+    re-bindings.
     """
-    assignments = []
-    for node in ast.walk(ast.parse(source)):
-        if not isinstance(node, (ast.Assign, ast.AnnAssign)):
-            continue
-        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-        if any(isinstance(t, ast.Name) and t.id == "VLLM_TIMEOUT" for t in targets):
-            assignments.append(node)
-    if not assignments:
-        return "<no VLLM_TIMEOUT assignment found>"
-    if len(assignments) > 1:
-        return (
-            f"<{len(assignments)} VLLM_TIMEOUT assignments: the effective value is the last "
-            "executed, which a source scan cannot order>"
-        )
-    value = assignments[0].value
-    if value is None:
-        return "<unreadable assignment: an annotation with no value>"
+    value = _only_binding(source, "VLLM_TIMEOUT")
+    if not isinstance(value, ast.expr):
+        return value
     if (
         isinstance(value, ast.Call)
         and _callee_names(value.func) & {"getenv"}
@@ -189,18 +224,13 @@ def _overlay_graph_call_attempt_seconds(source: str):
     exist when the assignment's leading literal is only part of an expression
     (``600.0 * 1.5`` captures 600.0 while the derivation runs at 900 s), and it
     can read a line quoted inside a docstring above the real assignment. A
-    non-literal value or anything but ONE module-level assignment comes back as
-    an ``<unreadable ...>`` marker.
+    non-literal value, or any binding shape but one plain assignment, comes back
+    as an ``<unreadable ...>`` marker (see ``_only_binding``).
     """
-    assignments = [
-        node
-        for node in ast.parse(source).body
-        if isinstance(node, ast.Assign)
-        and any(isinstance(t, ast.Name) and t.id == "_GRAPH_CALL_ATTEMPT_SECONDS" for t in node.targets)
-    ]
-    if len(assignments) != 1:
-        return f"<{len(assignments)} module-level _GRAPH_CALL_ATTEMPT_SECONDS assignments, expected exactly 1>"
-    return _literal_value(assignments[0].value)
+    value = _only_binding(source, "_GRAPH_CALL_ATTEMPT_SECONDS")
+    if not isinstance(value, ast.expr):
+        return value
+    return _literal_value(value)
 
 
 def test_the_vendored_graph_transformer_reads_vllm_timeout(comps):

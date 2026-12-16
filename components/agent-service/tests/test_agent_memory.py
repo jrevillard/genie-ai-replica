@@ -19,6 +19,7 @@ from conftest import (
     FakeConceptSource,
     FakeMemoryStore,
     FakeMetadataSource,
+    FakePauseStore,
     ScriptedLoopModel,
     document_source_factory,
     fake_port,
@@ -66,6 +67,7 @@ def _memory_orchestrator(model, *, store=None, config=None, lane_dir, approval=N
         concept_source=FakeConceptSource(),
         approval=approval,
         memory_store=store,
+        pause_store=FakePauseStore(),
         legacy_graph_name=legacy_graph_name,
     )
 

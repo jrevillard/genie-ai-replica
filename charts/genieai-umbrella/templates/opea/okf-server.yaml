@@ -105,6 +105,7 @@ it. */ -}}
     (dict "name" "OKF_DELETE_GRACE_HOURS" "value" "168")
     (dict "name" "OKF_BUNDLE_STORE_TIMEOUT_MS" "value" "300000")
     (dict "name" "OKF_AUDIENCE" "value" "")
+    (dict "name" "OKF_AUTHZ_RATE_LIMIT_MAX" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $okfServer.authzRateLimitMax "default" "20000")))
     (dict "name" "OKF_SCOPE_MODE" "value" "open")
     (dict "name" "KC_OKF_SERVER_CLIENT_ID" "value" "okf-server")
     (dict "name" "KC_OKF_ACCESS_CLIENT_ID" "value" "genie-proxy-client")

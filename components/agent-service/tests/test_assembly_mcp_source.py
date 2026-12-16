@@ -21,6 +21,7 @@ import socket
 import pytest
 from conftest import (
     REQUIRED_KNOBS,
+    FakePauseStore,
     ScriptedLoopModel,
     adapters_stub,
 )
@@ -107,6 +108,7 @@ def _assembled(monkeypatch, tmp_path, tools):
     monkeypatch.delenv("AGENT_MCP_SERVER_SCHEDULER_URL", raising=False)
     monkeypatch.setattr(app_module, "_RUNTIME", None)
     monkeypatch.setattr(app_module, "build_admission_lane", lambda env=None: LocalLane(1))
+    monkeypatch.setattr(app_module, "build_pause_store", lambda env=None: FakePauseStore())
     monkeypatch.setattr(app_module, "_MCP_DISCOVERY", {})
 
     model = ScriptedLoopModel(

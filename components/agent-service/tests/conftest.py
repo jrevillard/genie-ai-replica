@@ -17,6 +17,7 @@ import socket
 import subprocess
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -25,10 +26,13 @@ from langdetect import DetectorFactory
 from agent.budget import RunBudget, RunBudgetMonitor
 from agent.cancellation import CancellationToken
 from agent.config import NoAgentConfig
+from agent.continuation import serialize_continuation
 from agent.events import EventEmitter
 from agent.governance import governed_run
 from agent.loop import AgentLoop
 from agent.orchestrator import OrchestratorConfig
+from agent.pause import mint_continuation, new_pause_id
+from agent.pause_store import PAUSE_RECORD_GRACE_S, PauseCorrupt, PauseRecord, PauseUnavailable
 from agent.registry import build_registry
 from agent.runtime import build_run_inputs
 from agent.scope import DerivedScope, ScopeMode
@@ -273,6 +277,45 @@ GOVERNED_CONTEXT = CallerContext(authorized_graph_names=("GRAPH",))
 """The one caller context the governed-answer-path suites share."""
 
 CALLER_IDENTITY = "u-1"
+
+
+def stored_pause(store, **overrides) -> str:
+    """Mint one "simple" approval continuation over the book_slot call and
+    SAVE it into the test's store — the resume body's handle is the
+    pause_id it answers (ADR-017 D3: the request names the pause, never
+    the blob). ``minted_at`` shifts the stored record's clock (the expiry
+    pin); ``user_binding``/``user_id`` rebinds it (the binding pin);
+    ``question``, ``pipeline`` and ``step_outputs`` shape the mint."""
+    values = {
+        "pipeline": "simple",
+        "step_index": 0,
+        "pending_calls": (("book_slot", {"slot_id": "s9"}),),
+        "question": "book the slot",
+        "user_id": CALLER_IDENTITY,
+        "lifetime_s": 3600,
+    }
+    values.update(overrides)
+    binding = values.get("user_binding", values["user_id"])
+    values.pop("user_binding", None)
+    minted_at = values.pop("minted_at", None)
+    nonce = values.pop("nonce", "n" * 32)
+    continuation = mint_continuation(**values, nonce=nonce)
+    if minted_at is not None:
+        continuation = continuation.model_copy(update={"minted_at": minted_at})
+    pause_id = new_pause_id()
+    record = PauseRecord(
+        pause_id=pause_id,
+        blob=serialize_continuation(continuation),
+        nonce=nonce,
+        user_binding=binding,
+        minted_at=continuation.minted_at,
+        lifetime_s=continuation.lifetime_s,
+        expires_at=continuation.minted_at + continuation.lifetime_s + PAUSE_RECORD_GRACE_S,
+    )
+    asyncio.run(store.save(record))
+    return pause_id
+
+
 """The stand-in for the identity field the ingress derives (#2502); the
 orchestrator-level suites carry it on their requests, and the
 request-level suites mint the real iss#sub composite from the auth
@@ -790,12 +833,67 @@ REQUIRED_KNOBS = (
 """The REQUIRED run-budget knobs the orchestrator reads fail-closed — one
 home for the suites that pin the fail-closed surface."""
 
-PAUSE_SECRET = "the-tests-pause-signing-secret"
-"""The suites' continuation-signing secret — the value the default
-orchestrator config carries and the suites serialize/parse continuations
-with, so every mint→resume round-trip the suites exercise verifies end to
-end. One home: a suite importing the constant instead of restating the
-string cannot drift from the config it runs under."""
+PAUSE_SECRET = "the-tests-pause-at-rest-secret"
+"""The suites' pause secret — the value the default orchestrator config
+carries and the at-rest key the suites derive the stored blobs with, so
+every mint→resume round-trip the suites exercise verifies end to end. One
+home: a suite importing the constant instead of restating the string
+cannot drift from the config it runs under."""
+
+
+class FakePauseStore:
+    """The ``PauseStore`` double: recorded saves and consumes over an
+    in-memory row set. ``fail_save`` drives the outage pin; the rows are
+    the tests' read surface (the records were saved with)."""
+
+    def __init__(self):
+        self.rows: dict[str, PauseRecord] = {}
+        self.consumed: set[str] = set()
+        self.save_calls: list[str] = []
+        self.fail_save = False
+        self.fail_load = False
+        self.corrupt_load = False
+        self.lose_consume = False
+
+    def require_provisioned(self) -> None:
+        return None
+
+    async def save(self, record):
+        self.save_calls.append(record.pause_id)
+        if self.fail_save:
+            raise PauseUnavailable("the store is down")
+        self.rows[record.pause_id] = record
+
+    async def load(self, pause_id):
+        if self.fail_load:
+            raise PauseUnavailable("the store is down")
+        if self.corrupt_load:
+            raise PauseCorrupt("the stored blob does not decrypt")
+        record = self.rows.get(pause_id)
+        if record is None:
+            return None
+        return replace(record, consumed=pause_id in self.consumed)
+
+    async def consume(self, pause_id, nonce):
+        record = self.rows.get(pause_id)
+        # ``lose_consume`` drives the race pin: the store answers the
+        # conditional write with nothing matched (another caller consumed
+        # it first) even though the record is live and the nonce is right.
+        if record is None or pause_id in self.consumed or self.lose_consume:
+            return False
+        if record.nonce != nonce:
+            return False
+        self.consumed.add(pause_id)
+        return True
+
+    async def unconsume(self, pause_id, nonce):
+        # The cancellation re-arm: only the mint's own nonce re-arms a
+        # consumed pause (the same conditional shape as ``consume``).
+        record = self.rows.get(pause_id)
+        if record is None or record.nonce != nonce or pause_id not in self.consumed:
+            return False
+        self.consumed.discard(pause_id)
+        return True
 
 
 def run_budget(**overrides) -> RunBudget:
@@ -826,8 +924,8 @@ def orchestrator_config(**overrides) -> OrchestratorConfig:
         judge_timeout_ms=5000,
         turns_max_messages=8,
         turns_max_chars=12000,
-        # The suites' signing secret: every mint→resume round-trip the
-        # suites exercise verifies against the SAME value the suites
+        # The suites' at-rest secret: every mint→resume round-trip the
+        # suites exercise encrypts against the SAME value the suites
         # serialize with (tests/test_continuation.py carries the same
         # constant). The unset-secret refusals override it with "".
         pause_secret=PAUSE_SECRET,

@@ -288,7 +288,16 @@ class AqlToSqlTranslator {
             filterParts.push(segment.content);
           }
         }
-        const extraFilters = filterParts.map((f) => this._translateExpression(f));
+        // A filter that is only parentheses and whitespace is what a
+        // parenthesized join leaves behind (however deeply nested): it
+        // carries no predicate, exactly like the unparenthesized join,
+        // which leaves nothing at all.
+        const extraFilters = filterParts
+          .filter((f) => !/^[\s()]*$/.test(f))
+          .map((f) => {
+            this._requireReadableFilter(f);
+            return this._translateExpression(f);
+          });
         // Every filter the traversal ANDs - the outer FILTER first - is
         // joined parenthesized: a bare join would let an OR inside one
         // filter leak into the next (AND binds tighter) and select
@@ -303,6 +312,162 @@ class AqlToSqlTranslator {
     }
     logger.warn(`[AQL_TRANSLATE_NESTED_FOR] No matching pattern for: ${sql}`);
     return this._translateCoreForLoop(sql, params);
+  }
+
+  /**
+   * Refuse a filter text that is no longer a readable expression. The
+   * join strip removes the join text from the inner FILTER wherever it
+   * sits: as ONE OPERAND of a conjunction it leaves the conjunction
+   * behind (`a == 1 OR`, `OR a == 1`, `a == 1 OR OR b == 2`, `()`), and
+   * that remainder flowed verbatim into the WHERE - invalid SQL the
+   * database refuses at query time (#2757). Re-deriving the expression
+   * would be a rewrite; refusing is the honest, smallest change.
+   *
+   * The scan is the file's literal-aware convention: a keyword inside a
+   * string literal is content, and a keyword glued to surrounding text
+   * (`q.and` an attribute, `:and` a bind variable) is not a keyword. It
+   * tracks operand position only - the shapes the strip leaves are a
+   * conjunction without an operand on either side of it, and an empty
+   * group. Balanced brackets and closed literals are NOT checked here:
+   * the nested-FOR match itself can hand this a text cut mid-subquery
+   * (a RETURN inside a LET value ends the match), and a real service
+   * query relies on the translation of that text today.
+   *
+   * @param {string} text - the filter remainder after the join strip
+   */
+  _requireReadableFilter(text) {
+    const refused = () => {
+      throw new AqlUnsupportedShapeError(
+        `A nested-FOR join condition leaves an unreadable filter ('${text.trim()}'): ` +
+          'the remainder is not a complete expression.'
+      );
+    };
+    const spans = this._literalSpans(text);
+    // An unterminated literal swallows the tail: scanning stops at the
+    // first quote after the last complete literal, and the end check is
+    // skipped (the tail is literal content, whatever it holds).
+    const tailStart = spans.length ? spans[spans.length - 1][1] : 0;
+    const tailQuote = text.slice(tailStart).search(/['"]/);
+    const limit = tailQuote === -1 ? text.length : tailStart + tailQuote;
+    // Sticky patterns anchored at the scan position: no substring copy per
+    // character. XOR is absent from the conjunctions: AQL has no infix
+    // XOR, it is only a function, so `XOR(a, b)` is an operand.
+    const CONJUNCTION = /(?:&&|\|\||!(?!=)|\b(AND|OR|NOT)\b)/iy;
+    // Comparison operators close an operand and open one (`a IN [1, 2]`):
+    // the join strip can leave one without either side. `NOT IN` and
+    // `NOT LIKE` are one operator, not a prefix NOT plus another.
+    const COMPARISON = /(?:==|!=|<=|>=|<>|=~|=|<|>|\bNOT\s+(?:IN|LIKE)\b|\b(?:IN|LIKE)\b)/iy;
+    let spanIndex = 0;
+    let expectOperand = true;
+    // The bracket depth of each unresolved `?`: its `:` only resolves at
+    // the depth the `?` was seen at.
+    const ternaryDepths = [];
+    let bracketDepth = 0;
+    let i = 0;
+    while (i < limit) {
+      while (spanIndex < spans.length && spans[spanIndex][1] <= i) spanIndex++;
+      if (spanIndex < spans.length && spans[spanIndex][0] <= i) {
+        // A complete literal is an operand.
+        expectOperand = false;
+        i = spans[spanIndex][1];
+        continue;
+      }
+      const char = text[i];
+      if (/\s/.test(char)) {
+        i++;
+        continue;
+      }
+      // An opener is followed by an operand. `[` and `{` open array and
+      // object literals whose elements are operands too: `[, 2]` (a join
+      // stripped out of one element) silently loses the first element,
+      // exactly like `f(, b)`.
+      if (char === '(' || char === '[' || char === '{') {
+        const closer = { '(': ')', '[': ']', '{': '}' }[char];
+        let j = i + 1;
+        while (j < text.length && /\s/.test(text[j])) j++;
+        if (text[j] === ',') refused();
+        if (text[j] === closer) {
+          // An empty array/object literal and an empty argument list
+          // (COUNT()) are operands; an empty parenthesized group in
+          // operand position is not (a parenthesized join leaves it).
+          if (char === '(' && expectOperand) refused();
+          expectOperand = false;
+          i = j + 1;
+          continue;
+        }
+        bracketDepth++;
+        expectOperand = true;
+        i++;
+        continue;
+      }
+      // A keyword operator is a whole word, and a keyword glued to an
+      // identifier or attribute that ENDS in its name (`q.and`, `band`) is
+      // no operator. A keyword that names a FUNCTION (`LIKE(a, b)`,
+      // `LIKE (a, b)`) is a call in operand position, not the infix
+      // operator.
+      COMPARISON.lastIndex = i;
+      let operator = COMPARISON.exec(text);
+      if (operator && /^[A-Za-z]/.test(operator[0]) && i > 0 && /[\w.:]/.test(text[i - 1])) operator = null;
+      if (operator && expectOperand && text.slice(i + operator[0].length).match(/^\s*\(/)) operator = null;
+      // A conjunction is a whole word, and NOT / ! open an operand. The
+      // `!` of a `!=` comparison is not the prefix negation, and `&&` and
+      // `||` are symbols, never part of a name.
+      CONJUNCTION.lastIndex = i;
+      const conjunction = operator ? null : CONJUNCTION.exec(text);
+      const isGlued = conjunction && /^[A-Za-z]/.test(conjunction[0]) && i > 0 && /[\w.:]/.test(text[i - 1]);
+      if (operator) {
+        if (expectOperand) refused();
+        expectOperand = true;
+        i += operator[0].length;
+        continue;
+      }
+      if (conjunction && !isGlued) {
+        const isPrefix = /^(NOT|!)$/i.test(conjunction[0]);
+        if (expectOperand && !isPrefix) refused();
+        expectOperand = true;
+        i += conjunction[0].length;
+        continue;
+      }
+      // A `?` opens a ternary branch, and only a `:` at the SAME bracket
+      // depth resolves it: a join stripped out of a branch leaves it bare
+      // (`? d.y :` / `?  : d.y`), which is not a complete expression. A `:`
+      // with no open ternary is not a separator - a bind-variable `:`
+      // (`:and`), an array slice bound (`a[1:]`, `a[:2]`) and an object key
+      // (`{ a: 1 }`) all carry one, and a bind variable never is a
+      // separator. Depth matters: the `:` of `[1:]` or `{ k: 1 }` inside a
+      // branch closes nothing.
+      if (char === '?') {
+        if (expectOperand) refused();
+        ternaryDepths.push(bracketDepth);
+        expectOperand = true;
+        i++;
+        continue;
+      }
+      if (char === ':' && ternaryDepths.length > 0 && ternaryDepths[ternaryDepths.length - 1] === bracketDepth) {
+        // In operand position a `:` starts a bind variable (`? :x : d.y`):
+        // its name is the operand. Anywhere else it is the separator.
+        if (expectOperand && /\w/.test(text[i + 1] || '')) {
+          i++;
+          continue;
+        }
+        if (expectOperand) refused();
+        ternaryDepths.pop();
+        expectOperand = true;
+        i++;
+        continue;
+      }
+      if (char === ')' || char === ']' || char === '}' || char === ',') {
+        if (expectOperand) refused();
+        if (char !== ',' && bracketDepth > 0) bracketDepth--;
+        // A comma opens the next argument or element, an operand of its own.
+        expectOperand = char === ',';
+        i++;
+        continue;
+      }
+      expectOperand = false;
+      i++;
+    }
+    if (tailQuote === -1 && (expectOperand || ternaryDepths.length > 0)) refused();
   }
 
   /**
@@ -782,9 +947,11 @@ class AqlToSqlTranslator {
       const coll = match[2];
       // The loop variable's prefix is stripped from the filter; the
       // strip's rules (a literal keeps what it holds, the strip is
-      // word-bounded) live on the helper. The case-insensitive flag
-      // predates the helper (#2756 owns unifying the case axis).
-      const filters = this._stripVarPrefix(this._translateExpression(match[3]), varName, 'gi');
+      // word-bounded) live on the helper. AQL identifiers are
+      // case-sensitive, so the strip is too (#2756): `U.` is not the
+      // loop variable `u.`, and stripping it drops a prefix the AQL
+      // never meant as the loop variable.
+      const filters = this._stripVarPrefix(this._translateExpression(match[3]), varName);
       let finalSql = `DELETE FROM ${coll} WHERE ${filters}`;
       if (match[4] === 'OLD') {
         finalSql += ' RETURN BEFORE';
@@ -1095,7 +1262,7 @@ class AqlToSqlTranslator {
           const removeColl = match[2];
           finalSql = `DELETE FROM ${removeColl}` + finalSql.replace(` FROM ${coll} LET ${varName} = @this`, '');
           // The same prefix strip as the UPDATE branch (#2668).
-          finalSql = this._stripVarPrefix(finalSql, varName, 'g');
+          finalSql = this._stripVarPrefix(finalSql, varName);
           type = 'delete';
         }
       }
@@ -1115,8 +1282,7 @@ class AqlToSqlTranslator {
       const allFilters = updateParts.filters.concat(updateReturnPlan.extraFilters);
       finalSql = this._stripVarPrefix(
         `UPDATE ${updateParts.collection} SET ${updateParts.setSql}${this._whereSql(allFilters)}${updateParts.tail}${updateReturnPlan.returnSql}`,
-        varName,
-        'g'
+        varName
       );
       logger.debug(`[AQL_TRANSLATE_CORE_FOR_LOOP] Translated to: ${finalSql}`);
       return { sql: finalSql, params, type };
@@ -1432,18 +1598,17 @@ class AqlToSqlTranslator {
    * prefix inside a literal is a VALUE, and rewriting it would make the
    * statement match the wrong rows.
    *
+   * The match is case-SENSITIVE, like AQL identifiers: `U.` is not the
+   * loop variable `u.` (#2756).
+   *
    * @param {string} text - the statement or filter to rewrite
    * @param {string} varName - the loop variable's name
-   * @param {string} flags - the regex flags; one site strips
-   *   case-insensitively ('gi') where the flag predates this helper
-   *   (#2756 owns unifying the case axis), the write paths strip
-   *   case-sensitively ('g')
    * @returns {string} the rewritten text
    */
-  _stripVarPrefix(text, varName, flags) {
+  _stripVarPrefix(text, varName) {
     return this._replaceOutsideLiterals(
       text,
-      new RegExp(`(?<![\\w.])${escapeRegExp(varName)}\\.`, flags), // nosemgrep: eslint.detect-non-literal-regexp
+      new RegExp(`(?<![\\w.])${escapeRegExp(varName)}\\.`, 'g'), // nosemgrep: eslint.detect-non-literal-regexp
       () => ''
     );
   }

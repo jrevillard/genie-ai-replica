@@ -77,6 +77,9 @@ keeps the continuation.**
    by the evidence budget. It is bound to the user and to the originating run and refused
    on mismatch. Its lifetime is a deployment knob (proposed default: 24 hours). It is
    single use, guaranteed by the BFF through the turn's state.
+   *(Amended 2026-12-16, ADR agentic-017 D3, landed #2408: single use is guaranteed by
+   the AGENT — one conditional consume keyed by the mint nonce, in the agent's own run
+   store where the continuation lives, encrypted at rest.)*
 5. **The resume request** carries the continuation and one decision per pending call. An
    approved call is executed through the same dispatcher, never through a direct path. A
    refused call is not executed; the model is told as data; the pipeline continues or ends
@@ -86,6 +89,9 @@ keeps the continuation.**
    The write happens exactly once. The pause records the pending call and the arguments it
    will be given; the resumed segment's execute step IS that call, dispatched through the
    dispatcher. No step calls a write tool by itself.
+   *(Amended 2026-12-16, ADR agentic-017 D3, landed #2408: the resume request carries the
+   `pause_id` and the decisions — the agent loads the stored continuation by it; the blob
+   never travels.)*
 6. **Budgets.** Each segment has one monitor, the source of every counter. A pipeline
    declares a wall-clock share and a model-call cap per step, whose sum fits the segment's
    deadline minus the verification reserve. Segments are linked by a `pipeline_id` on
@@ -97,6 +103,11 @@ keeps the continuation.**
    lifetime. The endpoint is keyed by the turn (`queryId`): a pause lives on the per-turn
    `queries` record, which joins a conversation only at save. Frame and endpoint names are
    fixed by the BFF contract test.
+   *(Amended 2026-12-16, ADR agentic-017 D3, landed #2408: the endpoint checks OWNERSHIP
+   — session authentication and the doc-ownership 404s; single use and the lifetime are
+   the agent store's, answered before the resumed stream opens and relayed verbatim. The
+   per-turn `queries` record carries the DISPLAY projection; the pause state lives in the
+   agent's run store.)*
 8. **First pipelines.** Extended research — plan the queries (optional), search in a
    fan-out with `web_search` and `search_knowledge`, synthesize, verify — delivered in two
    increments: first `web_search` as a tool of the simple run, then the pipeline. Errand —

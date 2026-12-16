@@ -3,20 +3,23 @@
 """The pause's ONE mint and emit home (ADR agentic-006 §3).
 
 A paused segment ends with two events the CORE emits — ``pause_requested``
-then ``run_paused`` — carrying the pending calls for display and the
-serialized continuation the BFF stores (AD-12: no persistence here; the
-events ARE the transport). Every trigger routes through this module: the
-approval interception mints through :func:`mint_continuation` and the
-orchestrator emits through :func:`emit_pause`, and a pipeline's declared
-pause step reuses the same two functions — there is no second mint or
-emit site for a pause.
+then ``run_paused`` — carrying the pause_id and the display-safe fields
+only (ADR-017 D3: the serialized continuation rides NO event; it is the
+store record's payload, encrypted at rest, keyed by the pause_id). Every
+trigger routes through this module: the approval interception mints
+through :func:`mint_continuation` and the orchestrator emits through
+:func:`emit_pause`, and a pipeline's declared pause step reuses the same
+two functions — there is no second mint or emit site for a pause.
 
 The module reads no knob: the lifetime arrives with the call (the
 orchestrator reads the deployment's TTL and passes it in), so the mint
-stays a pure assembly over the values its caller owns. The display fields
-are deliberately bounded — a label and a truncated argument summary, never
-a raw dump that could carry a secret-sized payload (§7: the display frame
-carries no raw argument).
+stays a pure assembly over the values its caller owns — including the
+MINT NONCE, now a parameter: the orchestrator draws it once and shares it
+with the store record, whose conditional consume is keyed by it (the
+idempotency keys derive from the same nonce, so one draw serves both).
+The display fields are deliberately bounded — a label and a truncated
+argument summary, never a raw dump that could carry a secret-sized
+payload (§7: the display frame carries no raw argument).
 """
 
 import json
@@ -46,8 +49,8 @@ def mint_continuation(
     pending_calls: tuple[tuple[str, dict], ...],
     question: str,
     user_id: str,
-    run_id: str,
     lifetime_s: int,
+    nonce: str,
     step_outputs: tuple[str, ...] = (),
     kind: Literal["approval", "input"] = "approval",
     risks: tuple[Literal["read", "write"] | None, ...] | None = None,
@@ -61,9 +64,11 @@ def mint_continuation(
 
     ``pending_calls`` is the (tool, arguments) pairs the runtime recorded;
     each becomes a :class:`PendingCall` whose idempotency key is DERIVED
-    here from the turn, the call, THIS mint's nonce — a fresh uuid4 hex
-    drawn once below, shared by every pending call of the pause — and the
-    call's PENDING INDEX. The nonce makes two distinct pauses over the
+    here from the turn, the call, ``nonce`` — the mint's per-pause
+    uniqueness fact, DRAWN BY THE CALLER (the orchestrator draws it once,
+    shares it with the store record whose consume is keyed by it, and
+    every pending call of the pause derives from it) — and the call's
+    PENDING INDEX. The nonce makes two distinct pauses over the
     same turn derive DIFFERENT keys (the pause arguments are the constant
     template plus the same question text — a shared key would make a
     conforming server replay the first booking); the index separates
@@ -97,7 +102,6 @@ def mint_continuation(
             f"risks has {len(risks)} entries for {len(pending_calls)} pending calls: "
             "the risk facts are parallel to the pending calls"
         )
-    nonce = uuid.uuid4().hex
     calls = tuple(
         PendingCall(
             tool=name,
@@ -120,8 +124,6 @@ def mint_continuation(
         step_index=step_index,
         pending_calls=calls,
         step_outputs=step_outputs,
-        user_id=user_id,
-        run_id=run_id,
         minted_at=time.time(),
         lifetime_s=lifetime_s,
     )
@@ -133,21 +135,22 @@ def emit_pause(
     pause_id: str,
     kind: str,
     pending_calls: tuple[PendingCall, ...],
-    continuation_raw: str,
     minted_at: float,
     lifetime_s: int,
 ) -> None:
     """Emit the pause pair on the run's own emitter, in the pinned order:
-    ``pause_requested`` (the pause for display: the bounded items, the
-    serialized continuation, the declared options when there are any)
-    then ``run_paused`` — the terminal event of the paused segment, the
-    same rank as ``run_finished``/``run_error``.
+    ``pause_requested`` (the pause for display: the bounded items and the
+    declared options when there are any — ADR-017 D3: NO continuation
+    rides the event; the store record keyed by the pause_id IS the
+    payload) then ``run_paused`` — the terminal event of the paused
+    segment, the same rank as ``run_finished``/``run_error``.
 
     ``minted_at``/``lifetime_s`` are the minted continuation's own fields,
     passed in by the caller (they are in scope at the mint site) and
     repeated TOP-LEVEL beside ``pause_id``/``kind`` as display-safe
-    scalars: a consumer bounds the pause by them WITHOUT opening the
-    opaque continuation (AD-12).
+    scalars: a consumer bounds the pause by them without holding the
+    record, and the minted_at/lifetime_s mirror the store record's own
+    numbers (minted from the same mint call, never re-derived).
 
     The options derive from what the pause HOLDS — the first pending
     call's declared set (options are a PER-PAUSE fact: every call of the
@@ -174,7 +177,6 @@ def emit_pause(
         "minted_at": minted_at,
         "lifetime_s": lifetime_s,
         "items": items,
-        "continuation": continuation_raw,
     }
     if options:
         requested["options"] = list(options)

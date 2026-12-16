@@ -47,8 +47,10 @@ from agent.orchestrator import (
     MissingKnobsError,
     OrchestratorConfig,
     RequestOrchestrator,
+    ResumeRefused,
     build_preparer_factory,
 )
+from agent.pause_store import PauseUnavailable
 from agent.registry import ToolDefinition
 from agent.runtime import run_build_off_loop
 from agent.runtimes import runtime_factory_from_env
@@ -65,6 +67,7 @@ from agent.version_record import IMPLEMENTATION_VERSION
 from assembly import (
     build_admission_lane,
     build_mcp_server_adapter,
+    build_pause_store,
     build_stateless_adapters,
     build_web_search_port,
     mcp_server_url_knob,
@@ -146,13 +149,12 @@ class RunRequestBody(BaseModel):
     means a simple run — today's behavior; an unknown or empty plan ends
     with ``run_error`` through the build-failure path — ONE terminal for
     every bad plan, no 422 side door (the wire contract states no bounds;
-    none is invented here). ``resume`` is the pause-resume body (§6.1,
-    verbatim shape — the opaque continuation and one decision per pending
+    none is invented here). ``resume`` is the pause-resume body (the
+    ``pause_id`` naming the stored pause plus one decision per pending
     call), present only on a resumed segment: the core validates it — the
-    ordered refusals answer a PRE-STREAM 422 (ADR-017 D3b: a refusal must
-    never strand the caller's recorded decision behind an opened SSE 200;
-    an in-stream slip rides the ``resume_refused`` marker beside the
-    ``run_error`` terminal) — and the models
+    ordered refusals answer a PRE-STREAM JSON status (404/409/410/422,
+    ADR-017 D3b: a refusal must never strand the caller's recorded
+    decision behind an opened SSE 200) — and the models
     of its shape live in ``agent.continuation`` — the core owns them, the
     surface only carries them. ``turn_id`` is the run's turn identity
     (optional, the BFF's queryId): it reaches the pause mint's idempotency
@@ -234,6 +236,11 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
     # collection is DEMANDED at build (fail-closed 503 naming the
     # migrations tier, the same posture the memory store's demand has).
     lane = build_admission_lane(env)
+    # The pause store (ADR-017 D3): built beside the lane — the RUN
+    # surface's own wiring, like the lane's (the measurement surfaces
+    # assemble the read ports without it, and no probe demands a pause).
+    # The collection is DEMANDED at build; the SECRET keeps the path dark.
+    pause_store = build_pause_store(env)
     # The preparation wiring (the preparation module): one per-run
     # preparer over the run's budget monitor; the discovery caches are
     # process-wide.
@@ -471,6 +478,10 @@ def _build_orchestrator(env=None) -> RequestOrchestrator:
         metadata_source=adapters.docrepo,
         concept_source=adapters.okf,
         memory_store=adapters.memory_store,
+        # The pause store (ADR-017 D3): the at-rest home the mint saves
+        # into and the resume gate loads/consumes from — built beside the
+        # lane above, the run surface's own wiring.
+        pause_store=pause_store,
         legacy_graph_name=adapters.legacy_graph_name,
         # The scope resolver (ADR agentic-017 D9): the mode's authority,
         # built by the assembly with the same posture read ONCE.
@@ -811,7 +822,7 @@ def _usage_frame(record) -> str:
 
 
 async def _run_stream(
-    orchestrator: RequestOrchestrator, request: AgentRunRequest, admit_ctx, lease=None
+    orchestrator: RequestOrchestrator, request: AgentRunRequest, admit_ctx, lease=None, resumed=None
 ) -> AsyncIterator[str]:
     """The SEAM stream: every envelope event as it is emitted, then the
     terminal usage record.
@@ -822,21 +833,31 @@ async def _run_stream(
     cancels the run task, the cancellation reaches the in-flight model
     call through the loop's cancellation hooks, no terminal event is
     emitted, and the ``CancelledError`` propagates untouched.
+    ``resumed`` is the pre-stream gate's validated segment (ADR-017 D3) —
+    the run executes it without re-validating.
     """
     events: asyncio.Queue[AgentEvent] = asyncio.Queue()
-    run_task = asyncio.ensure_future(orchestrator.run(request, sink=events.put_nowait, lease=lease))
+    run_task = asyncio.ensure_future(orchestrator.run(request, sink=events.put_nowait, lease=lease, resumed=resumed))
     getter = asyncio.ensure_future(events.get())
     # The run id, read off the envelope: it is the key of the run's usage
     # record (the seam takes it when the run ends on a refusal).
     run_id: str | None = None
+    saw_terminal = False
     try:
         while True:
             done, _ = await asyncio.wait({run_task, getter}, return_when=asyncio.FIRST_COMPLETED)
             if getter in done:
                 event = getter.result()
                 run_id = event.run_id or run_id
+                # Mark BEFORE the yield: the handoff to the transport is
+                # the delivery — a disconnect processed while the
+                # generator is suspended AT this yield must not re-arm
+                # (the decision produced its outcome).
+                delivered_terminal = event.kind in _TERMINAL_EVENT_KINDS
+                if delivered_terminal:
+                    saw_terminal = True
                 yield _sse_frame(event)
-                if event.kind in _TERMINAL_EVENT_KINDS:
+                if delivered_terminal:
                     break
                 getter = asyncio.ensure_future(events.get())
             else:
@@ -886,6 +907,22 @@ async def _run_stream(
         # one-replica service. On a done getter (the normal terminal path)
         # the cancel is a no-op.
         getter.cancel()
+        # The net under the run's own re-arm (ADR-017 D3): a resumed stream
+        # that exits BEFORE any terminal was delivered — the cancel landed
+        # before the run task's first step, so the run's own CancelledError
+        # handler never executed — re-arms the pause here, under the
+        # segment's nonce. A run that already re-armed answers False (the
+        # net is always safe to attempt); a run that DELIVERED a terminal
+        # stands consumed (the decision produced its outcome).
+        if resumed is not None and not saw_terminal:
+            try:
+                await orchestrator.rearm_pause(resumed)
+            except Exception as rearm_failure:  # noqa: BLE001 — best-effort, never masks the exit
+                logger.warning(
+                    "the stream's teardown could not re-arm its pause: %s: %s",
+                    type(rearm_failure).__name__,
+                    rearm_failure,
+                )
         await admit_ctx.__aexit__(None, None, None)
 
 
@@ -1012,30 +1049,53 @@ async def runs(body: RunRequestBody):
             resume=body.resume,
             turn_id=body.turn_id,
         )
-        # The pre-stream resume gate (ADR-017 D3b): a resumed run's
-        # validation runs BEFORE the stream opens, so a refusal is a 4xx
-        # JSON answer — never a 200 whose SSE body refuses. The BFF maps
-        # the 4xx to its pause-decision revert (the decision it recorded
-        # before this call is decidable again); a refusal that slips past
-        # this gate (the expiry race) announces the distinguishable
-        # `resume_refused` seam event from inside the run instead.
-        refusal = runtime.resume_refusal(request)
+        # The pre-stream resume gate (ADR-017 D3): a resumed run is loaded
+        # from the agent's store, validated against the record and
+        # ATOMICALLY CONSUMED before the stream opens — a refusal is a JSON
+        # answer with the refusal's own status (404/409/410/422), never a
+        # 200 whose SSE body refuses. The BFF relays those bodies verbatim
+        # (there is no BFF-side decision record to revert anymore — the
+        # gate consumed nothing on a refusal, and the winner of a racing
+        # pair owns the pause). Every no-outcome exit re-arms the consumed
+        # pause EXCEPT one: a caller vanishing in the instant between the
+        # consume committing and the stream's first byte leaves no live
+        # handler to re-arm — the same bounded-not-covered class as a
+        # process crash, recorded on the wire contract's residual-window
+        # note (the TTL erasure bounds it; a retry answers the honest 409
+        # until it).
+        resumed = await runtime.resume_segment(request)
+    except ResumeRefused as refused:
+        # The refusal branch sits OUTSIDE the try, with its own release: an
+        # asynccontextmanager cannot be exited twice, so this branch must
+        # not re-enter the except's release. The status/body mapping is the
+        # one home of the wire answers the clients already pin.
+        logger.info("run refused at the pre-stream resume gate: %s", refused)
+        await admit_ctx.__aexit__(None, None, None)
+        error_by_status = {
+            404: "PAUSE_NOT_FOUND",
+            409: "PAUSE_ALREADY_DECIDED",
+            410: "PAUSE_EXPIRED",
+        }
+        return JSONResponse(
+            {"error": error_by_status.get(refused.status, "resume_refused"), "message": str(refused)},
+            status_code=refused.status,
+        )
+    except PauseUnavailable as unavailable:
+        # The store did not answer: the honest 503, never a 4xx that would
+        # read as a consumed or expired pause. A 502-class upstream failure
+        # keeps the pause decidable (nothing was consumed).
+        logger.warning("run refused: the pause store is unavailable: %s", unavailable)
+        await admit_ctx.__aexit__(None, None, None)
+        return JSONResponse({"error": "pause_store_unavailable", "message": str(unavailable)}, status_code=503)
     except BaseException:
         # Between the claim and the stream start no generator owns the
         # release yet — a failure here (request assembly, the gate) must
         # release the slot itself, never leak it.
         await admit_ctx.__aexit__(None, None, None)
         raise
-    if refusal is not None:
-        # The refusal branch sits OUTSIDE the try, with its own release: an
-        # asynccontextmanager cannot be exited twice, so this branch must
-        # not re-enter the except's release.
-        logger.info("run refused at the pre-stream resume gate: %s", refusal)
-        await admit_ctx.__aexit__(None, None, None)
-        return JSONResponse({"error": "resume_refused", "message": refusal}, status_code=422)
     # Construction only builds the generator object — the release from here
     # on is _run_stream's own (its finally).
     return StreamingResponse(
-        _run_stream(runtime, request, admit_ctx, lease),
+        _run_stream(runtime, request, admit_ctx, lease, resumed),
         media_type="text/event-stream",
     )

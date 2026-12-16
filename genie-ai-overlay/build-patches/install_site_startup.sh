@@ -11,7 +11,7 @@
 # layouts. After installing, every hook is import-verified at build time so a
 # broken hook can never ship silently.
 #
-# OVERRIDE build-patches.install_site_startup | disposition: re-graft-to-new-API | reason: .pth-based startup install replaces hardcoded sitecustomize.py overwrite | test: build-time import guard (install_site_startup.sh fails the build if a hook import errors)  # noqa: E501
+# OVERRIDE build-patches.install_site_startup | disposition: re-graft-to-new-API | reason: .pth-based startup install replaces hardcoded sitecustomize.py overwrite | test: tests/test_pth_load.py (mirrors the build-time import guard the script runs)  # noqa: E501
 set -eu
 
 # Guard: the service will run under `python`, so the hooks must be installed for

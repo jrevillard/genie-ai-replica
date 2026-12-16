@@ -1375,30 +1375,33 @@ const testSuite = [
     // The join strip leaves `d.a == 1 OR` behind, which flowed verbatim
     // into the WHERE: invalid SQL the database refuses at query time.
     aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d.a == 1 OR d._id == q._to RETURN d._id`,
-    expectedError: 'join condition leaves an unreadable filter',
+    expectedError: 'top-level OR',
     expectedErrorStatus: 400,
     expectedErrorCode: 'aql_unsupported_shape'
   },
   {
     description: '[#2757] a join leading an OR operand leaves a leading OR: refused too (#2757)',
     aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d._id == q._to OR d.a == 1 RETURN d._id`,
-    expectedError: 'join condition leaves an unreadable filter',
+    expectedError: 'top-level OR',
     expectedErrorStatus: 400,
     expectedErrorCode: 'aql_unsupported_shape'
   },
   {
     description: '[#2757] the join between two operands leaves a doubled OR: refused (#2757)',
     aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d.a == 1 OR d._id == q._to OR d.b == 2 RETURN d._id`,
-    expectedError: 'join condition leaves an unreadable filter',
+    expectedError: 'top-level OR',
     expectedErrorStatus: 400,
     expectedErrorCode: 'aql_unsupported_shape'
   },
   {
-    description: '[#2757] a join inside parentheses leaves an empty group: refused (#2757)',
+    description:
+      '[#2827] a parenthesized join conjunct translates: the strip removes the whole conjunct (#2757, #2827)',
+    // The old strip removed the join TEXT wherever it sat: the parenthesized
+    // join left `() AND d.a == 1` and the guard refused it. The strip now
+    // removes the whole conjunct, parentheses included - a parenthesized
+    // join is the same conjunct, so the query translates.
     aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER (d._id == q._to) AND d.a == 1 RETURN d._id`,
-    expectedError: 'join condition leaves an unreadable filter',
-    expectedErrorStatus: 400,
-    expectedErrorCode: 'aql_unsupported_shape'
+    expectedSql: `SELECT d._id FROM queries AS q JOIN documents AS d ON d._id = q._to WHERE (q.x == 1) AND (d.a == 1)`
   },
   {
     description: '[#2757] the join strip never refuses a readable remainder (#2757)',
@@ -1410,7 +1413,7 @@ const testSuite = [
   {
     description: '[#2757] a join left operand of && is refused too (#2757)',
     aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d._id == q._to && d.a == 1 RETURN d._id`,
-    expectedError: 'join condition leaves an unreadable filter',
+    expectedError: 'whole top-level conjunct of the inner FILTER',
     expectedErrorStatus: 400,
     expectedErrorCode: 'aql_unsupported_shape'
   },
@@ -1462,7 +1465,7 @@ const testSuite = [
   {
     description: '[#2757] a comparison left by the join strip is refused (#2757)',
     aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d._id == q._to == 1 RETURN d._id`,
-    expectedError: 'join condition leaves an unreadable filter',
+    expectedError: 'whole top-level conjunct of the inner FILTER',
     expectedErrorStatus: 400,
     expectedErrorCode: 'aql_unsupported_shape'
   },
@@ -1478,14 +1481,14 @@ const testSuite = [
     // `&&` is a symbol operator: it cannot be an attribute name, so the
     // glue rule (which protects `q.and`) must not skip it.
     aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d.flag&&d._id == q._to RETURN d._id`,
-    expectedError: 'join condition leaves an unreadable filter',
+    expectedError: 'whole top-level conjunct of the inner FILTER',
     expectedErrorStatus: 400,
     expectedErrorCode: 'aql_unsupported_shape'
   },
   {
     description: '[#2757] a glued || left by the join strip is refused (#2757)',
     aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d.flag||d._id == q._to RETURN d._id`,
-    expectedError: 'join condition leaves an unreadable filter',
+    expectedError: 'whole top-level conjunct of the inner FILTER',
     expectedErrorStatus: 400,
     expectedErrorCode: 'aql_unsupported_shape'
   },
@@ -1510,7 +1513,7 @@ const testSuite = [
     // `join IN [1, 2]`: the join is the LEFT operand of IN, so the strip
     // leaves a leading IN.
     aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d.a == 1 AND d._id == q._to IN [1, 2] RETURN d._id`,
-    expectedError: 'join condition leaves an unreadable filter',
+    expectedError: 'whole top-level conjunct of the inner FILTER',
     expectedErrorStatus: 400,
     expectedErrorCode: 'aql_unsupported_shape'
   },
@@ -1536,14 +1539,14 @@ const testSuite = [
     // `:` in operand position is a separator without its other branch -
     // the emitted WHERE would be invalid SQL.
     aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d.x == 1 ? d.y : d._id == q._to RETURN d._id`,
-    expectedError: 'join condition leaves an unreadable filter',
+    expectedError: 'whole top-level conjunct of the inner FILTER',
     expectedErrorStatus: 400,
     expectedErrorCode: 'aql_unsupported_shape'
   },
   {
     description: '[#2757] a join inside the other ternary branch is refused too (#2757)',
     aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d.x == 1 ? d._id == q._to : d.y RETURN d._id`,
-    expectedError: 'join condition leaves an unreadable filter',
+    expectedError: 'whole top-level conjunct of the inner FILTER',
     expectedErrorStatus: 400,
     expectedErrorCode: 'aql_unsupported_shape'
   },
@@ -1579,7 +1582,7 @@ const testSuite = [
     // The key colon of `{ k: 1 }` must not resolve the `?` - the else
     // branch is left empty by the join strip.
     aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d.x ? { k: 1 } : d._id == q._to RETURN d._id`,
-    expectedError: 'join condition leaves an unreadable filter',
+    expectedError: 'whole top-level conjunct of the inner FILTER',
     expectedErrorStatus: 400,
     expectedErrorCode: 'aql_unsupported_shape'
   },
@@ -1587,7 +1590,7 @@ const testSuite = [
     description: '[#2757] a join leaving a ternary branch inside an array index is refused (#2757)',
     // The `:` resolves the `?` and leaves the else-branch empty.
     aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d.items[d.x == 1 ? d.y : d._id == q._to] == 1 RETURN d._id`,
-    expectedError: 'join condition leaves an unreadable filter',
+    expectedError: 'whole top-level conjunct of the inner FILTER',
     expectedErrorStatus: 400,
     expectedErrorCode: 'aql_unsupported_shape'
   },
@@ -1601,7 +1604,7 @@ const testSuite = [
     // A comma inside brackets is an element separator too: `[, 2]`
     // silently loses the first element.
     aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d.a IN [d._id == q._to, 2] RETURN d._id`,
-    expectedError: 'join condition leaves an unreadable filter',
+    expectedError: 'whole top-level conjunct of the inner FILTER',
     expectedErrorStatus: 400,
     expectedErrorCode: 'aql_unsupported_shape'
   },
@@ -1625,6 +1628,216 @@ const testSuite = [
     expectedError: 'OPTIONS clause follows a WHERE',
     expectedErrorStatus: 400,
     expectedErrorCode: 'aql_unsupported_shape'
+  },
+
+  // --- #2822 MERGE ---
+  {
+    description: '[#2822-1] a two-argument MERGE becomes a nested map.merge (#2822)',
+    // The old handler joined the arguments with ', ' — the translated
+    // UPDATE carried "metadata = a, b", invalid SQL. ArcadeDB's map.merge
+    // keeps the AQL semantics (the later map's entries override), and `||`
+    // is array concatenation there, never a merge.
+    aql: `FOR doc IN queries FILTER doc._key == :queryId UPDATE doc WITH { metadata: MERGE(doc.metadata || {}, { agent_run: MERGE(doc.metadata.agent_run || {}, :patch) }) } IN queries`,
+    expectedSql: `UPDATE queries SET metadata = map.merge(metadata || {}, { agent_run: map.merge(metadata.agent_run || {}, :patch) }) WHERE _key == :queryId`
+  },
+  {
+    description: '[#2822-2] a three-argument MERGE nests left to right (#2822)',
+    aql: `RETURN MERGE(a, b, c)`,
+    expectedSql: `SELECT map.merge(a, map.merge(b, c))`
+  },
+  {
+    description: '[#2822-3] a single-argument MERGE passes its argument through (#2822)',
+    aql: `RETURN MERGE(msg)`,
+    expectedSql: `SELECT msg`
+  },
+  {
+    description: '[#2822-4] a MERGE with no argument passes through unchanged (#2822)',
+    // Wrong arity is invalid AQL: the call passes through like every
+    // degenerate call (#2534), the database rejects it.
+    aql: `RETURN MERGE()`,
+    expectedSql: `SELECT MERGE()`
+  },
+
+  // --- #2823 COLLECT ---
+  {
+    description: '[#2823-1] a COLLECT group expression holding a multi-argument call survives whole (#2823)',
+    // The old `[^ ]+` cut the group expression at its first space: the
+    // SELECT alias and the GROUP BY were both truncated mid-call.
+    aql: `FOR u IN users COLLECT g = DATE_FORMAT(u.ts, "%Y") INTO gs RETURN g`,
+    expectedSql: `SELECT format_date(u.ts, "%Y") FROM users LET u = @this GROUP BY format_date(u.ts, "%Y")`
+  },
+  {
+    description: '[#2823-2] a COLLECT group expression without INTO keeps the groups default (#2823)',
+    aql: `FOR u IN users COLLECT g = DATE_FORMAT(u.ts, "%Y") RETURN g`,
+    expectedSql: `SELECT format_date(u.ts, "%Y") FROM users LET u = @this GROUP BY format_date(u.ts, "%Y")`
+  },
+
+  // --- #2827 the join strip ---
+  {
+    description: '[#2827-1] a literal holding the join text keeps its content (#2827)',
+    // The strip was a plain String.replace over the whole remainder: the
+    // literal's content was emptied and the REAL join stayed.
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d.note == 'd._id == q._to' AND d._id == q._to RETURN d._id`,
+    expectedSql: `SELECT d._id FROM queries AS q JOIN documents AS d ON d._id = q._to WHERE (q.x == 1) AND (d.note == 'd._id == q._to')`
+  },
+  {
+    description: '[#2827-2] a SORT carrying the join text is not emptied by the strip (#2827)',
+    // The strip ran over the raw remainder BEFORE the clause split, so it
+    // also rewrote SORT content ("ORDER BY " with no operand). Splitting
+    // first scopes the strip to the join's own FILTER segment; a SORT
+    // whose content happens to match the join pattern is a boolean sort
+    // expression and stays whole.
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d._id == q._to AND d.a == 1 SORT d._id == q._to LIMIT 5 RETURN d._id`,
+    expectedSql: `SELECT d._id FROM queries AS q JOIN documents AS d ON d._id = q._to WHERE (q.x == 1) AND (d.a == 1) ORDER BY d._id == q._to LIMIT 5`
+  },
+  {
+    description: '[#2827-3] an attribute starting with the join attribute is not half-consumed (#2827)',
+    // The join regex had no word boundary: `q._tox` matched as `q._to`
+    // and the filter kept only "x". The shape is join-less (the attribute
+    // is not the join key), so it belongs to the #2561 join-less family.
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d._id == q._tox RETURN d._id`,
+    expectedError: 'nested FOR without a join condition',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape',
+    knownIssue: '#2561'
+  },
+  {
+    description: '[#2827-4] an attribute extending the join attribute keeps the filter whole (#2827)',
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d.a == 1 AND d._id == q._total RETURN d._id`,
+    expectedError: 'nested FOR without a join condition',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape',
+    knownIssue: '#2561'
+  },
+  {
+    description: '[#2827-5] a join as a whole call argument is refused, not silently dropped (#2827)',
+    // Stripping the join left `f()` — indistinguishable from a legitimate
+    // empty call, and the predicate was lost. The join is not a whole
+    // conjunct of the filter: refused.
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER f(d._id == q._to) RETURN d._id`,
+    expectedError: 'whole top-level conjunct of the inner FILTER',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2827-8] a join in the middle of a conjunction is stripped with its seam (#2827)',
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d.a == 1 AND d._id == q._to AND d.b == 2 RETURN d._id`,
+    expectedSql: `SELECT d._id FROM queries AS q JOIN documents AS d ON d._id = q._to WHERE (q.x == 1) AND (d.a == 1 AND d.b == 2)`
+  },
+  {
+    description: '[#2827-9] a SORT-only join text leaves the join-less family (#2827)',
+    // The join pattern appears only in the SORT: no FILTER carries it, so
+    // the shape is join-less (#2561's family) - the old strip emptied the
+    // ORDER BY instead.
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d.a == 1 SORT d._id == q._to LIMIT 5 RETURN d._id`,
+    expectedError: 'nested FOR without a join condition',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape',
+    knownIssue: '#2561'
+  },
+
+  // --- #2828 the readability guard ---
+  {
+    description: '[#2828-1] a strip remainder with a stray closing bracket is refused (#2828)',
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d._id == q._to AND (d.a == 1)) RETURN d._id`,
+    expectedError: 'unreadable filter',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2828-2] a strip remainder with an unterminated literal is refused (#2828)',
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d._id == q._to AND d.a == 'unterminated RETURN d._id`,
+    expectedError: 'unreadable filter',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2828-3] a trailing arithmetic operator cannot pass the end check (#2828)',
+    // The old scan consumed `+` as operand text, so the end check saw a
+    // complete expression and the WHERE carried "d.a +" — invalid SQL.
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d._id == q._to AND d.a + RETURN d._id`,
+    expectedError: 'unreadable filter',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2828-4] an arithmetic expression between operands stays readable (#2828)',
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d._id == q._to AND d.a + d.b - 2 == 1 RETURN d._id`,
+    expectedSql: `SELECT d._id FROM queries AS q JOIN documents AS d ON d._id = q._to WHERE (q.x == 1) AND (d.a + d.b - 2 == 1)`
+  },
+  {
+    description: '[#2828-5] an object value emptied by the strip is refused (#2828)',
+    // The key colon opened no operand position: the closing brace accepted
+    // "{ k:  }" — invalid SQL.
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d._id == q._to AND { k: } RETURN d._id`,
+    expectedError: 'unreadable filter',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2828-6] a COUNT(*) in a nested-FOR filter stays readable (#2828)',
+    // The star argument must not be read as a dangling operator.
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d._id == q._to AND COUNT(*) == 1 RETURN d._id`,
+    expectedSql: `SELECT d._id FROM queries AS q JOIN documents AS d ON d._id = q._to WHERE (q.x == 1) AND (COUNT(*) == 1)`
+  },
+  {
+    description: '[#2828-7] a unary minus in a nested-FOR filter stays readable (#2828)',
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d._id == q._to AND d.at >= -5 RETURN d._id`,
+    expectedSql: `SELECT d._id FROM queries AS q JOIN documents AS d ON d._id = q._to WHERE (q.x == 1) AND (d.at >= -5)`
+  },
+
+  // --- #2839 the join semantics ---
+  {
+    description: '[#2839-1] a join inside an OR branch is refused (#2839)',
+    // AQL filters the cross product; the INNER JOIN only the joined rows.
+    // A q with no matching edge but b == 2 is an AQL row the SQL drops.
+    aql: `FOR e IN edges FILTER true FOR q IN queries FILTER (q._id == e._from AND q.a == 1) OR q.b == 2 RETURN q`,
+    expectedError: 'top-level OR',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2839-2] a top-level OR sharing scope with the join is refused (#2839)',
+    // AND binds tighter in AQL: "join AND a OR b" reads (join AND a) OR b.
+    // Moving the join into the ON clause would change the rows.
+    aql: `FOR e IN edges FILTER true FOR q IN queries FILTER q._id == e._from AND q.a == 1 OR q.b == 2 RETURN q`,
+    expectedError: 'top-level OR',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2839-3] an OR inside one conjunct keeps the INNER JOIN equivalent (#2839)',
+    aql: `FOR e IN edges FILTER true FOR q IN queries FILTER q._id == e._from AND (q.a == 1 OR q.b == 2) RETURN q`,
+    expectedSql: `SELECT q FROM edges AS e JOIN queries AS q ON q._id = e._from WHERE (true) AND ((q.a == 1 OR q.b == 2))`
+  },
+
+  // --- #2840 the remainder clauses ---
+  {
+    description: '[#2840-1] a LET after the join is hoisted into the WITH clause (#2840)',
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d._id == q._to LET z = d.a RETURN z`,
+    expectedSql: `WITH z = d.a SELECT z FROM queries AS q JOIN documents AS d ON d._id = q._to WHERE q.x == 1`
+  },
+  {
+    description: '[#2840-3] a COLLECT after the join is refused (#2840)',
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d._id == q._to COLLECT c = d.a RETURN c`,
+    expectedError: 'COLLECT clause after a nested-FOR join',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2840-4] an OPTIONS after the join is refused (#2840)',
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d._id == q._to AND d.y == 2 OPTIONS { indexHint: "x" } RETURN d`,
+    expectedError: 'OPTIONS clause after a nested-FOR join',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2840-5] a valid join written in a second FILTER clause translates (#2840)',
+    // The strip ran over the raw remainder, so a join in a SECOND FILTER
+    // left a dangling "AND" the guard refused. Splitting first recognizes
+    // the join's own clause wherever it is written.
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d.a == 1 FILTER d._id == q._to AND d.b == 2 RETURN d.a`,
+    expectedSql: `SELECT d.a FROM queries AS q JOIN documents AS d ON d._id = q._to WHERE (q.x == 1) AND (d.a == 1) AND (d.b == 2)`
   }
 ];
 

@@ -180,9 +180,10 @@ def _only_binding(source: str, name: str):
         return f"<{len(bindings)} binding(s) of {name} ({shapes}), expected exactly one plain assignment>"
     node_class, value = bindings[0]
     if node_class is not ast.Assign:
-        return f"<{name} bound by {node_class.__name__}, not a plain assignment>"
-    if value is None:
-        return f"<unreadable assignment: {name} annotated with no value>"
+        # Only a non-Assign shape can carry no value (a value-less annotation),
+        # so this one refusal covers both: the class is the whole test.
+        shape = ast.unparse(value) if value else "no value"
+        return f"<{name} bound by {node_class.__name__} ({shape}), not a plain assignment>"
     return value
 
 
@@ -755,6 +756,65 @@ def test_the_composed_graph_call_retry_ladder_is_the_sdk_default():
         "— the graph phase's worst-case ceiling no longer describes the phase, and neither number "
         "is wrong on its own: re-derive them together"
     )
+
+
+def test_the_binding_reader_refuses_every_shape_it_cannot_order():
+    """The mutation gate for the readers that tie the vendored default to the mirror.
+
+    Against the real sources each reader sees exactly ONE plain assignment, so
+    a branch that stopped returning a marker would leave every in-image
+    assertion green: the pin would certify the first literal while the module
+    runs at another value. The synthetic sources here are the mutation cases,
+    one per shape that can rebind the name or hide an expression behind a
+    leading literal, and each must come back as a marker, never a number.
+    """
+    plain = "_X = 600.0\n"
+    # (label, source, expected) for `_only_binding`: `None` means a marker
+    # instead of a value. A single plain binding returns its expression as
+    # written (refusing a non-literal is the CONSUMER's check, downstream).
+    shapes = [
+        ("the plain assignment", plain, "600.0"),
+        ("no assignment at all", "pass\n", None),
+        ("annotated, no value", "_X: float\n", None),
+        ("annotated re-assignment", plain + "_X: float = 900.0\n", None),
+        ("a single annotated binding", "_X: float = 900.0\n", None),
+        ("a single augmented binding", "_X *= 1.5\n", None),
+        ("nested in a module-level if", plain + "if True:\n    _X = 900.0\n", None),
+        ("for-loop target", plain + "for _X in [900.0]:\n    pass\n", None),
+        ("walrus", plain + "if (_X := 900.0):\n    pass\n", None),
+        ("with ... as", plain + "with open(__file__) as _X:\n    pass\n", None),
+        ("unpacking target", plain + "_A, _X = 1, 900.0\n", None),
+        ("an expression, still one plain binding", "_X = 600.0 * 1.5\n", "600.0 * 1.5"),
+    ]
+    for label, source, expected in shapes:
+        value = _only_binding(source, "_X")
+        if expected is None:
+            assert value is not None and not isinstance(value, ast.expr), (
+                f"_only_binding certified {ast.unparse(value)} for '{label}' — "
+                "a shape it cannot order must come back as a marker"
+            )
+        else:
+            assert ast.unparse(value) == expected, f"_only_binding read {ast.unparse(value)} for '{label}'"
+    # `_vendored_vllm_timeout_default` shares that reader and then demands the
+    # getenv shape: the same refusals, plus a plain binding that is not a
+    # getenv call, and the readable default taken from the SECOND argument.
+    default = 'VLLM_TIMEOUT = os.getenv("VLLM_TIMEOUT", 600)\n'
+    cases = [
+        (label, default + source.replace("_X", "VLLM_TIMEOUT"), False)
+        for label, source, expected in shapes
+        if expected is None and "_X" in source
+    ]
+    cases.append(("the getenv default", default, 600))
+    cases.append(("a plain binding that is not a getenv call", "VLLM_TIMEOUT = 600\n", False))
+    cases.append(("another variable's getenv", 'VLLM_TIMEOUT = os.getenv("OTHER", 600)\n', False))
+    for label, source, expected in cases:
+        value = _vendored_vllm_timeout_default(source)
+        if expected is False:
+            assert not isinstance(value, (int, float)), (
+                f"_vendored_vllm_timeout_default certified {value} for '{label}'"
+            )
+        else:
+            assert value == expected, f"_vendored_vllm_timeout_default read {value} for '{label}'"
 
 
 def test_the_retry_ladder_scan_reads_the_spread_forms_too():

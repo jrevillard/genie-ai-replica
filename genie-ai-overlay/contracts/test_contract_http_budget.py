@@ -785,6 +785,10 @@ def test_the_binding_reader_refuses_every_shape_it_cannot_order():
         ("with ... as", plain + "with open(__file__) as _X:\n    pass\n", None),
         ("unpacking target", plain + "_A, _X = 1, 900.0\n", None),
         ("an expression, still one plain binding", "_X = 600.0 * 1.5\n", "600.0 * 1.5"),
+        # An attribute target binds the name too (`_target_names` reads it,
+        # consistent with `_referenced_names`), so a READABLE row gates that
+        # branch from both sides.
+        ("an attribute target", "obj._X = 600.0\n", "600.0"),
     ]
     for label, source, expected in shapes:
         value = _only_binding(source, "_X")
@@ -807,6 +811,11 @@ def test_the_binding_reader_refuses_every_shape_it_cannot_order():
     cases.append(("the getenv default", default, 600))
     cases.append(("a plain binding that is not a getenv call", "VLLM_TIMEOUT = 600\n", False))
     cases.append(("another variable's getenv", 'VLLM_TIMEOUT = os.getenv("OTHER", 600)\n', False))
+    # Each getenv-shape guard, one row: the callee, the two-argument arity, the
+    # literal key first argument.
+    cases.append(("not the getenv callee", 'VLLM_TIMEOUT = os.environ.get("VLLM_TIMEOUT", 600)\n', False))
+    cases.append(("one argument only", 'VLLM_TIMEOUT = os.getenv("VLLM_TIMEOUT")\n', False))
+    cases.append(("a non-literal key", "VLLM_TIMEOUT = os.getenv(KEY, 600)\n", False))
     for label, source, expected in cases:
         value = _vendored_vllm_timeout_default(source)
         if expected is False:

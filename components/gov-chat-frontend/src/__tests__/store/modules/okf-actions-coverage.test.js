@@ -612,6 +612,17 @@ describe('PII actions', () => {
     });
     repoOkfService.startRepoPiiScan.mockResolvedValueOnce({ scan_key: 's1', status: 'running' });
     expect(await store.dispatch('okf/startRepoPiiScan', { repoId: 'r1' })).toMatchObject({ ok: true });
+    // #2794 — the error CODE is read from whichever shape the rejection
+    // carries: a raw axios error (the 401-retry path re-throws one) carries
+    // the body under `.response.data`, not `.data`.
+    repoOkfService.startRepoPiiScan.mockRejectedValueOnce({
+      response: { status: 409, data: { error: 'REPO_DRAINING' } }
+    });
+    expect(await store.dispatch('okf/startRepoPiiScan', { repoId: 'r1' })).toMatchObject({
+      ok: false,
+      code: 'REPO_DRAINING',
+      status: 409
+    });
     repoOkfService.getRepoPiiScan.mockResolvedValueOnce({ status: 'done' });
     expect(await store.dispatch('okf/getRepoPiiScan', { repoId: 'r1', scanKey: 's1' })).toMatchObject({ ok: true });
     const err = new Error('scan down');

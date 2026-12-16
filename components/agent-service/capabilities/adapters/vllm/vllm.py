@@ -619,8 +619,17 @@ class VllmModelClient:
         # connection, not a deterministic close). The close runs in the
         # `finally` below so its failure is CLASSIFIED like every other
         # transport failure (#2751) instead of escaping `complete()` raw.
-        stream = self._transport.post_stream(url, headers, payload, self._config.llm_timeout_seconds)
+        stream = None
         try:
+            # The factory call sits inside the try like the reads: a
+            # transport whose post_stream raises before returning its
+            # iterator is a transport failure like any other (#2751).
+            try:
+                stream = self._transport.post_stream(url, headers, payload, self._config.llm_timeout_seconds)
+            except Exception as failure:  # noqa: BLE001 — every transport failure is transient
+                raise VllmTransientError(
+                    f"the generation call failed: {type(failure).__name__}: {str(failure)[:200]}"
+                ) from failure
             while True:
                 try:
                     data = await anext(stream)
@@ -654,20 +663,23 @@ class VllmModelClient:
             # must never swallow. A close that raises while nothing else
             # does becomes the typed transient the port promises.
             in_flight = sys.exc_info()[1]
-            try:
-                await stream.aclose()
-            except Exception as close_failure:  # noqa: BLE001 — every transport failure is transient
-                if in_flight is not None:
-                    logger.warning(
-                        "the generation stream's close failed under an in-flight %s: %s",
-                        type(in_flight).__name__,
-                        str(close_failure)[:200],
-                    )
-                else:
-                    raise VllmTransientError(
-                        f"{_unread_note(unread_events)}the generation call failed closing the stream: "
-                        f"{type(close_failure).__name__}: {str(close_failure)[:200]}"
-                    ) from close_failure
+            # Nothing to close when the factory itself failed (stream is
+            # still None) — that failure already propagates classified.
+            if stream is not None:
+                try:
+                    await stream.aclose()
+                except Exception as close_failure:  # noqa: BLE001 — every transport failure is transient
+                    if in_flight is not None:
+                        logger.warning(
+                            "the generation stream's close failed under an in-flight %s: %s",
+                            type(in_flight).__name__,
+                            str(close_failure)[:200],
+                        )
+                    else:
+                        raise VllmTransientError(
+                            f"{_unread_note(unread_events)}the generation call failed closing the stream: "
+                            f"{type(close_failure).__name__}: {str(close_failure)[:200]}"
+                        ) from close_failure
             if unread_events:
                 # One line per stream, and the COUNT only: a body can
                 # carry personal data, and a per-body line would flood the

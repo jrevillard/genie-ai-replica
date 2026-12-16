@@ -104,6 +104,11 @@ class CpuTranslateBackend {
       // Handle worker errors
       this.worker.on('error', (error) => {
         logger.error(`[CPU-BACKEND] Worker error: ${error.message}`);
+        // A stale handler from a replaced worker must not touch the live
+        // one's state (the capture's contract, above).
+        if (this.worker !== spawned) {
+          return;
+        }
         this.workerReady = false;
         if (!this.workerError) {
           this.workerError = error;
@@ -115,13 +120,16 @@ class CpuTranslateBackend {
 
       // Handle worker exit
       this.worker.on('exit', (code) => {
+        // A stale exit from a replaced worker: the live one already took
+        // over the state, so this event must not drain or re-spawn.
+        if (this.worker !== spawned) {
+          return;
+        }
         if (code !== 0) {
           logger.error(`[CPU-BACKEND] Worker stopped with exit code ${code}`);
         }
         this.workerReady = false;
-        if (this.worker === spawned) {
-          this.worker = null;
-        }
+        this.worker = null;
         // A hard death sends no error message: drain the in-flight
         // translations with the real cause instead of leaving them to the
         // timeout, which would mislabel them "Translation timed out"
@@ -189,7 +197,7 @@ class CpuTranslateBackend {
     if (type === 'init') {
       if (success) {
         this.workerReady = true;
-        this.respawnAttempts = 0;
+        this.workerError = null;
         logger.info('[CPU-BACKEND] Worker initialized and ready');
       } else {
         logger.error(`[CPU-BACKEND] Worker initialization failed: ${error}`);
@@ -207,6 +215,12 @@ class CpuTranslateBackend {
         this.messageQueue.delete(responseMessageId);
 
         if (success) {
+          // A translation the worker actually completed proves it serves:
+          // the crash-loop counter restarts here and nowhere else. An
+          // init success does NOT reset it — a worker that dies during
+          // inference re-loads the model, reports a clean init and dies
+          // again, and that loop must still hit the bound (#2739).
+          this.respawnAttempts = 0;
           resolve(data.translations);
         } else {
           reject(new Error(error || 'Translation failed'));

@@ -22,28 +22,33 @@ jest.mock(
 );
 
 jest.mock('worker_threads', () => {
-  const mockWorkerCallbacks = {};
-  let exitResolve = null;
-  const mockWorker = {
-    on: jest.fn(),
-    postMessage: jest.fn(),
-    terminate: jest.fn(),
-    once: jest.fn((event, cb) => {
-      if (event === 'exit') {
-        exitResolve = cb;
+  // One FRESH object per construction: the backend's death handlers
+  // compare the spawned worker against `this.worker` by identity, so a
+  // re-spawned worker must be a distinct object for that guard (and its
+  // stale handlers) to be testable.
+  let current = null;
+  const makeWorker = () => {
+    let exitResolve = null;
+    return {
+      on: jest.fn(),
+      postMessage: jest.fn(),
+      terminate: jest.fn(),
+      once: jest.fn((event, cb) => {
+        if (event === 'exit') {
+          exitResolve = cb;
+        }
+      }),
+      _fireExit: (code) => {
+        if (exitResolve) {
+          exitResolve(code);
+          exitResolve = null;
+        }
       }
-    }),
-    _getCallbacks: () => mockWorkerCallbacks,
-    _fireExit: (code) => {
-      if (exitResolve) {
-        exitResolve(code);
-        exitResolve = null;
-      }
-    }
+    };
   };
-
   return {
-    Worker: jest.fn(() => mockWorker)
+    Worker: jest.fn(() => (current = makeWorker())),
+    __currentWorker: () => current
   };
 });
 
@@ -53,19 +58,20 @@ const { TRANSLATION_TIMEOUT_MS } = CpuTranslateBackend._internals;
 describe('CpuTranslateBackend', () => {
   let backend;
   let mockWorker;
-  const { Worker } = require('worker_threads');
+  const { Worker, __currentWorker } = require('worker_threads');
 
   beforeEach(() => {
     jest.clearAllMocks();
-    mockWorker = new Worker();
     backend = new CpuTranslateBackend();
+    // The backend's own worker: the object its handlers are registered on.
+    mockWorker = __currentWorker();
   });
 
   afterEach(async () => {
     if (backend) {
       const terminatePromise = backend.terminate();
       // Fire exit handler so terminate() resolves without 5s timeout
-      mockWorker._fireExit(0);
+      if (backend.worker) backend.worker._fireExit(0);
       await terminatePromise;
     }
   });
@@ -154,9 +160,13 @@ describe('CpuTranslateBackend', () => {
   });
 
   describe("the worker's death (#2739)", () => {
-    // The LAST registered handler: a respawn re-registers the events, so the
-    // first-registered handler is stale once the worker was re-spawned.
-    const lastHandler = (event) => mockWorker.on.mock.calls.filter((call) => call[0] === event).pop()[1];
+    // The LIVE worker's LAST registered handler: a respawn creates a new
+    // worker with its own handlers, so the first worker's handler is stale
+    // once the worker was re-spawned.
+    const lastHandler = (event) =>
+      __currentWorker()
+        .on.mock.calls.filter((call) => call[0] === event)
+        .pop()[1];
 
     it('a hard worker death rejects in-flight translations with the real cause', async () => {
       backend.initialized = true;
@@ -184,10 +194,10 @@ describe('CpuTranslateBackend', () => {
       expect(Worker.mock.calls.length).toBe(spawnsBefore + 1);
       expect(backend.worker).not.toBeNull();
       // The fresh worker gets the init handshake, so it reloads and can serve.
-      expect(mockWorker.postMessage).toHaveBeenLastCalledWith({ type: 'init' });
+      expect(backend.worker.postMessage).toHaveBeenLastCalledWith({ type: 'init' });
     });
 
-    it('a worker that keeps dying is not respawned forever', () => {
+    it('a worker that keeps dying is respawned exactly MAX_RESPAWN_ATTEMPTS times', () => {
       backend.initialized = true;
       backend.workerReady = true;
       const { Worker } = require('worker_threads');
@@ -197,7 +207,81 @@ describe('CpuTranslateBackend', () => {
       // that dies again during every reload must not loop model loads).
       for (let i = 0; i < 10; i++) lastHandler('exit')(1);
 
-      expect(Worker.mock.calls.length).toBeLessThan(spawnsBefore + 10);
+      // The EXACT bound: a drift of the constant must fail this test.
+      expect(Worker.mock.calls.length).toBe(spawnsBefore + 3);
+      expect(backend.worker).toBeNull();
+    });
+
+    it('an init success between deaths does not reset the respawn bound', () => {
+      backend.initialized = true;
+      backend.workerReady = true;
+      const { Worker } = require('worker_threads');
+      const spawnsBefore = Worker.mock.calls.length;
+      const messageHandler = lastHandler('message');
+
+      // The inference-OOM loop: every reload loads cleanly (init success)
+      // and dies again at the first request. An init success must not
+      // restart the count — only a completed translation does.
+      for (let i = 0; i < 4; i++) {
+        lastHandler('exit')(1);
+        messageHandler({ type: 'init', success: true });
+      }
+
+      expect(Worker.mock.calls.length).toBe(spawnsBefore + 3);
+    });
+
+    it('a completed translation resets the respawn bound', async () => {
+      backend.initialized = true;
+      backend.workerReady = true;
+      const { Worker } = require('worker_threads');
+      const spawnsBefore = Worker.mock.calls.length;
+      const messageHandler = lastHandler('message');
+
+      // One death, then a worker that loads, serves one translation, and
+      // dies again: the served translation proves the worker was healthy,
+      // so the count restarts and three more deaths are absorbable.
+      lastHandler('exit')(1);
+      messageHandler({ type: 'init', success: true });
+      const settled = backend.translate(['Hello'], 'en', 'fr').then(() => 'done');
+      messageHandler({
+        type: 'translate',
+        success: true,
+        data: { messageId: backend.messageId, translations: ['Bonjour'] }
+      });
+      await settled;
+
+      for (let i = 0; i < 3; i++) lastHandler('exit')(1);
+
+      expect(Worker.mock.calls.length).toBe(spawnsBefore + 4);
+    });
+
+    it('a stale death handler from a replaced worker does not drain or respawn', async () => {
+      backend.initialized = true;
+      backend.workerReady = true;
+      const { Worker } = require('worker_threads');
+      const spawnsBefore = Worker.mock.calls.length;
+
+      // Capture the dying worker's handler, let the death be handled (the
+      // worker is replaced), then hand the LIVE worker a translation and
+      // fire the stale handler late: it must not drain the live queue or
+      // spend a respawn on it.
+      const staleExit = lastHandler('exit');
+      staleExit(1);
+      // The fresh worker finished loading: the backend serves again.
+      backend.workerReady = true;
+      const liveTranslation = backend.translate(['Hello'], 'en', 'fr').catch((error) => error);
+      staleExit(1);
+
+      expect(Worker.mock.calls.length).toBe(spawnsBefore + 1);
+      expect(backend.messageQueue.size).toBe(1);
+
+      // Cleanup: settle the pending translation the live worker holds.
+      lastHandler('message')({
+        type: 'translate',
+        success: true,
+        data: { messageId: backend.messageId, translations: ['Bonjour'] }
+      });
+      await liveTranslation;
     });
 
     it('a death during model load fails init fast with the real cause', async () => {
@@ -209,6 +293,17 @@ describe('CpuTranslateBackend', () => {
 
       const error = await settled;
       expect(error.message).toMatch(/worker exited/i);
+    });
+
+    it('a fresh worker clearing init erases the stale death from workerError', () => {
+      backend.initialized = true;
+      backend.workerReady = true;
+      const messageHandler = lastHandler('message');
+
+      lastHandler('exit')(1); // death, worker replaced
+      messageHandler({ type: 'init', success: true });
+
+      expect(backend.workerError).toBeNull();
     });
 
     it('terminate never respawns', async () => {
@@ -519,7 +614,8 @@ describe('CpuTranslateBackend', () => {
           delete process.env.TRANSLATION_TIMEOUT_MS;
           if (fresh) {
             const terminatePromise = fresh.terminate();
-            mockWorker._fireExit(0);
+            // fresh's OWN worker: each construction gets a fresh mock.
+            fresh.worker._fireExit(0);
             await terminatePromise;
           }
         }

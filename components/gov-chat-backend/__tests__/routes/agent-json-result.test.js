@@ -1190,6 +1190,12 @@ describe('POST /api/queries — whole-answer translation (the agentic translatio
     expect(response.body.metadata.abstained).toBeNull();
     expect(response.body.metadata.abstention_reason).toBeUndefined();
     expect(response.body.metadata.answer_interrupted).toBe(true);
+    // The truncated turn is not a COMPLETE one: the persisted boolean must
+    // agree with the marker, or analytics counts partial text as answered.
+    expect(collections.update).toHaveBeenCalledWith(
+      'q1',
+      expect.objectContaining({ isAnswered: false, response: 'I cannot ans' })
+    );
   });
 
   it('a failed leg translation is fail-soft: the English answer stands, translationFailed rides additively', async () => {

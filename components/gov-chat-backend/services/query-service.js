@@ -1384,8 +1384,12 @@ class QueryService {
       // A paused turn is not an answered one: the metadata's pause block is
       // the truth (the outcome 'paused' rides beside it), and the boolean
       // must agree — response '' + isAnswered true would read as an empty
-      // answered turn.
-      isAnswered: !(metadata && metadata.agent_run && metadata.agent_run.pause),
+      // answered turn. An INTERRUPTED turn is not answered either: the
+      // marker says the text was partial (a truncated agent stream, a
+      // client disconnect), and analytics filtering on isAnswered must not
+      // count it as complete.
+      isAnswered:
+        !(metadata && metadata.agent_run && metadata.agent_run.pause) && !(metadata && metadata.answer_interrupted),
       metadata
     };
     // Persist the routed set (empty persists too: it RESETS stickiness).
@@ -1915,8 +1919,11 @@ class QueryService {
         response: opeaResponseContent,
         responseTime: opeaResponseTime,
         // The finalize's rule (the stream lane's twin): a paused turn is not
-        // an answered one — the metadata's pause block decides the boolean.
-        isAnswered: !(opeaMetadata && opeaMetadata.agent_run && opeaMetadata.agent_run.pause),
+        // an answered one, and neither is an interrupted one (partial text,
+        // `answer_interrupted`) — the metadata decides the boolean.
+        isAnswered:
+          !(opeaMetadata && opeaMetadata.agent_run && opeaMetadata.agent_run.pause) &&
+          !(opeaMetadata && opeaMetadata.answer_interrupted),
         metadata: opeaMetadata
       };
       // Sticky persistence (empty persists too: RESETS stickiness).

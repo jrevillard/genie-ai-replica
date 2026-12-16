@@ -1355,12 +1355,14 @@ class TestTheEnvReferencePageKeepsEveryFamilyRow:
         The real dataprep module reads through the call shapes only today, so
         the subscript branch matches nothing there — deleting it would keep
         every green test green. This fixture pins each shape the walk claims:
-        the two call shapes, the subscript read, and the two non-reads (a
-        subscript WRITE and a non-os subscript).
+        the three call shapes (os.getenv, an ``os.environ.get`` attribute
+        call, a ``*_env`` parser), the subscript read, and the two non-reads
+        (a subscript WRITE and a non-os subscript).
         """
         synthetic = (
             "A = os.getenv('DATAPREP_GETENV_SHAPE', 'x')\n"
             "B = positive_float_env('DATAPREP_PARSER_SHAPE', default=1.0)\n"
+            "B2 = os.environ.get('DATAPREP_ENVGET_SHAPE')\n"
             "C = os.environ['DATAPREP_SUBSCRIPT_SHAPE']\n"
             "os.environ['DATAPREP_WRITE_ONLY_SHAPE'] = C\n"
             "D = other_table['DATAPREP_NOT_OS_SHAPE']\n"
@@ -1369,6 +1371,7 @@ class TestTheEnvReferencePageKeepsEveryFamilyRow:
         assert self._env_read_names(synthetic) == {
             "DATAPREP_GETENV_SHAPE",
             "DATAPREP_PARSER_SHAPE",
+            "DATAPREP_ENVGET_SHAPE",
             "DATAPREP_SUBSCRIPT_SHAPE",
         }
 

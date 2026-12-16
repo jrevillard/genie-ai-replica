@@ -5427,6 +5427,10 @@ test:python:
       changes:
         - "genie-ai-overlay/**/*.py"
         - "genie-ai-overlay/pyproject.toml"
+        # The env-vars reference page carries the dataprep knob-row pin
+        # (test_dataprep_phase_budget.py): a docs-only MR that deletes a row
+        # must run the suite holding the pin, or the pin is decorative.
+        - "site/content/en/docs/reference/env-vars.md"
         - ".gitlab-ci.yml"
       when: on_success
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
@@ -5955,6 +5959,19 @@ chart:lint:
       python3 - <<'PY'
       import json, re, sys
 
+      # The kind vocabulary is READ from the loader's own type, never copied:
+      # a kind added to or removed from ToolKind would otherwise leave this
+      # pin green while the loader refuses the catalog WHOLE (every run 503s).
+      # A copy that can drift is the one defect a second declaration exists
+      # to prevent — the definition file is the one reading that cannot.
+      kinds_source = open('components/agent-service/agent/kernel_contracts.py').read()
+      kinds_match = re.search(r'ToolKind\s*=\s*Literal\[(.*?)\]', kinds_source, re.S)
+      if not kinds_match:
+          sys.exit('cannot read the ToolKind vocabulary from '
+                   'components/agent-service/agent/kernel_contracts.py — the pin '
+                   'cannot hold the catalog to a vocabulary it cannot see')
+      TOOL_KINDS = tuple(re.findall(r"['\"]([^'\"]+)['\"]", kinds_match.group(1)))
+
       catalog = json.load(open('charts/genieai-assets/files/agent-tool-catalog.json'))
       bad = []
       if catalog.get('version') != 2:
@@ -5990,9 +6007,10 @@ chart:lint:
               bad.append(f"static entry {name!r} declares kind {entry['kind']!r}")
           if discovered and not has_kind:
               bad.append(f"discovered entry {name!r} (server {server!r}, tool {tool!r}) declares no kind")
-          if has_kind and entry['kind'] not in ('retrieval', 'fact', 'scratch'):
-              # The loader types the kind (agent/registry.py: ToolKind);
-              # a kind it does not know refuses the catalog WHOLE.
+          if has_kind and entry['kind'] not in TOOL_KINDS:
+              # The loader types the kind (agent/kernel_contracts.py: ToolKind,
+              # read above from the definition itself); a kind it does not
+              # know refuses the catalog WHOLE.
               bad.append(f"entry {name!r} declares the unknown kind {entry['kind']!r}")
           has_text = entry.get('text_fields') is not None
           if not discovered and has_text:
@@ -6592,6 +6610,10 @@ chart:lint:
         - scripts/**/*
         - configs/keycloak/**/*
         - configs/grafana/**/*
+        # The tool-catalog pin reads the kind vocabulary from the loader's
+        # own type: a ToolKind change must rerun the gate that holds the
+        # catalog to it, or the drift it exists to catch ships silently.
+        - components/agent-service/agent/kernel_contracts.py
         - configs/agent/**/*
         - .gitlab-ci.yml
     - if: '$CI_COMMIT_BRANCH'
@@ -6601,6 +6623,7 @@ chart:lint:
         - configs/keycloak/**/*
         - configs/grafana/**/*
         - configs/agent/**/*
+        - components/agent-service/agent/kernel_contracts.py
         - .gitlab-ci.yml
 
 # Chart contract gate — proves the CHART-RENDERED observability config,

@@ -158,6 +158,16 @@ const mutations = {
     // collapsed — the chip is the headline, the sources are diagnostics
     // one click away, never a basis claim beside the warning.
     last.sourcesOpen = Boolean(sources.length) && metadata.grounding_status !== 'ungrounded';
+    // #2830 — a truncated agent answer still arrives as a COMPLETE turn on
+    // the done frame; its metadata frame honestly carries the marker. Derive
+    // the interrupted state here — the same way the reload path
+    // (markEntryInterrupted) does — so the partial answer renders the
+    // existing retry affordance instead of reading as final.
+    if (metadata && metadata.answer_interrupted) {
+      last.isError = true;
+      last.errorKey = 'chatbot.streamingError';
+      markTriggeringQuestion(entry);
+    }
   },
   setTranslation(st, text) {
     const entry = st.conversations[st.openId];

@@ -12,7 +12,14 @@ jest.mock('@/services/httpService', () => ({
   post: (...args) => mockPost(...args),
   put: (...args) => mockPut(...args),
   delete: (...args) => mockDelete(...args),
-  patch: (...args) => mockPatch(...args)
+  patch: (...args) => mockPatch(...args),
+  // The dual-shape status read the service consumes (#2790) — same contract
+  // as the real helper: envelope `.status` or raw axios `.response.status`.
+  httpErrorStatus: (err) => {
+    if (!err || typeof err !== 'object') return null;
+    const status = err.status ?? err.response?.status;
+    return typeof status === 'number' ? status : null;
+  }
 }));
 
 const chatHistoryService = require('@/services/chatHistoryService').default;
@@ -252,6 +259,17 @@ describe('chatHistoryService', () => {
         const error = new Error('Not found');
         error.response = { status: 404, data: { error: 'NOT_FOUND' } };
         mockGet.mockRejectedValue(error);
+
+        const result = await chatHistoryService.getConversationFolder('conv-nonexistent');
+
+        expect(result).toEqual({ inFolder: false, folder: null });
+      });
+
+      it('returns { inFolder: false, folder: null } on the httpService envelope 404 (#2794)', async () => {
+        // httpService's interceptor rejects with its OWN envelope
+        // {status, data, message} — NO `.response` on it. Reading only the
+        // axios shape makes the real 404 take the throw path.
+        mockGet.mockRejectedValue({ status: 404, data: { error: 'NOT_FOUND' }, message: 'Not found' });
 
         const result = await chatHistoryService.getConversationFolder('conv-nonexistent');
 

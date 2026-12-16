@@ -1,4 +1,4 @@
-import httpService from './httpService';
+import httpService, { httpErrorStatus } from './httpService';
 
 /**
  * Service for managing chat history and conversations.
@@ -302,7 +302,11 @@ class ChatHistoryService {
       const response = await httpService.get(`/chat/conversations/${conversationId}/folder`);
       return response.data;
     } catch (error) {
-      if (error.response && error.response.status === 404) {
+      // The rejection's shape (httpService envelope or raw axios error) is
+      // httpService's knowledge, read through its one helper (#2790) — the
+      // envelope carries NO `.response`, so a raw-shape read never matched
+      // the real 404 (#2794).
+      if (httpErrorStatus(error) === 404) {
         return { inFolder: false, folder: null };
       }
       console.error(`Error finding folder for conversation ${conversationId}:`, error);

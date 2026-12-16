@@ -85,14 +85,14 @@ describe('documentFileService — crawler surface', () => {
     expect(httpService.post).toHaveBeenCalledWith('/files/crawl/schedule', { url: 'https://x', depth: 3 });
   });
 
-  it('the silent reads: crawl-job, crawl-metrics, crawl-log', async () => {
+  it('the probes silence ONLY their expected-absent 404 (#2795): crawl-job, crawl-metrics, crawl-log', async () => {
     httpService.get.mockResolvedValue(ok({ data: {} }));
     await documentFileService.getCrawlJob('f1');
-    expect(httpService.get).toHaveBeenCalledWith('/files/f1/crawl-job', {}, { silent: true });
+    expect(httpService.get).toHaveBeenCalledWith('/files/f1/crawl-job', {}, { silentStatuses: [404] });
     await documentFileService.getCrawlMetrics('f1');
-    expect(httpService.get).toHaveBeenLastCalledWith('/files/f1/crawl-metrics', {}, { silent: true });
+    expect(httpService.get).toHaveBeenLastCalledWith('/files/f1/crawl-metrics', {}, { silentStatuses: [404] });
     await documentFileService.getCrawlLogs('f1');
-    expect(httpService.get).toHaveBeenLastCalledWith('/files/f1/crawl-log', {}, { silent: true });
+    expect(httpService.get).toHaveBeenLastCalledWith('/files/f1/crawl-log', {}, { silentStatuses: [404] });
   });
 
   it('killCrawl / killIngestion post the stop signals', async () => {

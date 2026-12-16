@@ -287,6 +287,36 @@ describe('OkfStepValidate — the bulk de-duplication control (#2258)', () => {
     expect(w.vm.dedupScanned).toBe(false);
   });
 
+  it('a stale scan never clears the scanning flag of the newer scan (#2834)', async () => {
+    // Scan A on r1 is in flight when the draft switches to r2 and a scan B
+    // starts there. The watch has already lowered the flag for the switch;
+    // when A's response lands it must NOT clear the flag B owns — a cleared
+    // flag un-arms the re-entrancy guard and a third scan dispatches over
+    // B's in-flight one.
+    const releases = [];
+    const { w } = mountStep({
+      'okf/dedupAnalyze': () => new Promise((r) => releases.push(r)).then(() => ENVELOPE)
+    });
+    await settle(w);
+    const scanA = w.vm.onBulkDedupScan();
+    await w.vm.$nextTick();
+    expect(w.vm.dedupScanning).toBe(true);
+    await w.setProps({ draft: { repo_id: 'r2', concept_count: 5 } });
+    await settle(w);
+    const scanB = w.vm.onBulkDedupScan();
+    await w.vm.$nextTick();
+    expect(w.vm.dedupScanning).toBe(true);
+    releases[0]();
+    await scanA;
+    await settle(w);
+    // A is stale — B still owns the flag.
+    expect(w.vm.dedupScanning).toBe(true);
+    releases[1]();
+    await scanB;
+    await settle(w);
+    expect(w.vm.dedupScanning).toBe(false);
+  });
+
   it('a scan that lands after a switch does not repopulate the panel', async () => {
     let releaseScan;
     const gatedScan = new Promise((r) => (releaseScan = r));

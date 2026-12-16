@@ -704,6 +704,41 @@ describe('conversation misc mutations', () => {
     store.commit('conversation/setContextItems', [{ service: 'A', category: 1 }]);
     expect(store.getters['conversation/openConversation'].selectedContextItems.length).toBe(1);
   });
+
+  it('setLastBotMetadata surfaces a truncated answer through the retry affordance (#2830)', () => {
+    // The backend stamps a truncated agent stream `answer_interrupted: true`
+    // on the metadata frame. The live path must derive the interrupted
+    // state from it — the same way the reload path does — instead of
+    // presenting the partial answer as final.
+    const store = freshStore();
+    store.commit('conversation/appendUserMessage', { sender: 'user', content: 'q', timestamp: 1 });
+    store.commit('conversation/appendBotMessage', { sender: 'bot', content: 'partial ans', isStreaming: true });
+    store.commit('conversation/setLastBotMetadata', {
+      metadata: { answer_interrupted: true, confidence_score: 0.5 },
+      sources: []
+    });
+    const open = store.getters['conversation/openConversation'];
+    const last = open.messages.at(-1);
+    expect(last.isError).toBe(true);
+    expect(last.errorKey).toBe('chatbot.streamingError');
+    // the triggering question is marked too — the retry splices both
+    expect(open.messages[0].isError).toBe(true);
+  });
+
+  it('setLastBotMetadata leaves a complete answer untouched (#2830)', () => {
+    const store = freshStore();
+    store.commit('conversation/appendUserMessage', { sender: 'user', content: 'q', timestamp: 1 });
+    store.commit('conversation/appendBotMessage', { sender: 'bot', content: 'full answer', isStreaming: true });
+    store.commit('conversation/setLastBotMetadata', {
+      metadata: { confidence_score: 0.9, is_grounded: true },
+      sources: []
+    });
+    const open = store.getters['conversation/openConversation'];
+    const last = open.messages.at(-1);
+    expect(last.isError).toBeFalsy();
+    expect(last.errorKey).toBeFalsy();
+    expect(open.messages[0].isError).toBeFalsy();
+  });
 });
 
 // ===========================================================================

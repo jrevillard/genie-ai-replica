@@ -540,9 +540,15 @@ export default {
         // is visible in the editor pane immediately (David, 2026-09-09).
         this.$emit('applied', out);
       } catch (e) {
-        this.error = (e && e.response && e.response.data && e.response.data.message) || e.message || 'Action failed';
+        // The rejection's shape (httpService envelope or raw axios error) is
+        // httpService's knowledge, read through its one helper (#2790) — the
+        // axios-shape reads never matched the envelope, so the server
+        // message fell back to a generic one and the stale-offset refresh
+        // below never fired (#2794).
+        const body = httpErrorBody(e);
+        this.error = (body && body.message) || (e && e.message) || 'Action failed';
         // A stale-offset 409 means content moved — refresh the findings.
-        if (e && e.response && e.response.status === 409) this.load();
+        if (httpErrorStatus(e) === 409) this.load();
       } finally {
         this.busy = null;
       }
@@ -593,7 +599,10 @@ export default {
         this.resolutions = Array.isArray(out.resolutions) ? out.resolutions : [];
         this.$emit('applied', out);
       } catch (e) {
-        this.error = (e && e.response && e.response.data && e.response.data.message) || e.message || 'Action failed';
+        // Same shape rule as apply()'s catch (#2790/#2794): the envelope
+        // carries the body under `.data`, not `.response.data`.
+        const body = httpErrorBody(e);
+        this.error = (body && body.message) || (e && e.message) || 'Action failed';
       } finally {
         this.busy = null;
       }

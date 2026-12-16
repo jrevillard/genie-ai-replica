@@ -62,13 +62,16 @@ describe('conceptService', () => {
     it('GETs /okf/repos/:id/concepts/:conceptId (no /api prefix), silent (probe-style)', async () => {
       mockGet.mockResolvedValue({ data: { id: 'c-1' } });
       await conceptService.get('r-1', 'c-1');
-      // silent: true — every caller maps a non-success to a handled state
-      // (fetchOkfConcept's honest unavailable arm; the editor catch paths),
-      // so the interceptor's global error toast stays off.
-      // The OPTIONS slot carries `silent` — httpService reads it from
-      // there; a `silent` key in the PARAMS bag is a query parameter, so
-      // the interceptor never saw it and the global toast still fired.
-      expect(mockGet).toHaveBeenCalledWith('/okf/repos/r-1/concepts/c-1', { params: {} }, { silent: true });
+      // silentStatuses [404, 501] — the refusals every caller maps to a
+      // handled state (fetchOkfConcept's honest unavailable arm; the editor
+      // catch paths). An unexpected 5xx stays VISIBLE: the interceptor
+      // toasts it. The OPTIONS slot carries the flag — httpService reads it
+      // from there; a key in the PARAMS bag is a query parameter.
+      expect(mockGet).toHaveBeenCalledWith(
+        '/okf/repos/r-1/concepts/c-1',
+        { params: {} },
+        { silentStatuses: [404, 501] }
+      );
       expect(mockGet.mock.calls[0][0].startsWith('/api/')).toBe(false);
     });
 
@@ -80,18 +83,26 @@ describe('conceptService', () => {
       expect(mockGet).toHaveBeenCalledWith(
         '/okf/repos/r-1/concepts/c-1',
         { params: { bundle_version: 'bv-3' } },
-        { silent: true }
+        { silentStatuses: [404, 501] }
       );
       // No pin carried: the config carries NO params key (the shipped shape).
       mockGet.mockClear();
       mockGet.mockResolvedValue({ data: { id: 'c-1' } });
       await conceptService.get('r-1', 'c-1');
-      expect(mockGet).toHaveBeenCalledWith('/okf/repos/r-1/concepts/c-1', { params: {} }, { silent: true });
+      expect(mockGet).toHaveBeenCalledWith(
+        '/okf/repos/r-1/concepts/c-1',
+        { params: {} },
+        { silentStatuses: [404, 501] }
+      );
       // A null/empty version is NOT a pin (the citation never carried one).
       mockGet.mockClear();
       mockGet.mockResolvedValue({ data: { id: 'c-1' } });
       await conceptService.get('r-1', 'c-1', { bundleVersion: null });
-      expect(mockGet).toHaveBeenCalledWith('/okf/repos/r-1/concepts/c-1', { params: {} }, { silent: true });
+      expect(mockGet).toHaveBeenCalledWith(
+        '/okf/repos/r-1/concepts/c-1',
+        { params: {} },
+        { silentStatuses: [404, 501] }
+      );
     });
   });
 
@@ -99,13 +110,13 @@ describe('conceptService', () => {
   // the 404 refusal is an EXPECTED outcome, so the interceptor's global
   // error toast must stay off — the surfaces own their own answers.
   describe('resolveRepo', () => {
-    it('asks the interceptor for silence, with the concept id as the query param', async () => {
+    it('asks the interceptor for a scoped silence, with the concept id as the query param', async () => {
       mockGet.mockResolvedValue({ data: { repo_id: 'r-1' } });
       await conceptService.resolveRepo('c-1');
       expect(mockGet).toHaveBeenCalledWith(
         '/okf/concepts/resolve-repo',
         { params: { concept_id: 'c-1' } },
-        { silent: true }
+        { silentStatuses: [404, 501] }
       );
     });
   });

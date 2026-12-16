@@ -42,24 +42,19 @@ const conceptService = {
   },
 
   async get(repoId, conceptId, { bundleVersion } = {}) {
-    // silent: true (review r0) — every caller treats a non-success as an
-    // expected, handled outcome (fetchOkfConcept maps 403/404/501 to the
-    // honest "unavailable" arm; the editor paths catch and render their own
-    // states), so the interceptor's global error toast must stay off (the
-    // interceptor's own rule: silent for probe-style lookups).
+    // #2795 — the silenced statuses are EXACTLY the refusals the catch below
+    // handles (404 anti-enumeration, 501 endpoint absent): one named set
+    // consumed by BOTH the options and the catch, so the two cannot drift.
+    // An unexpected 5xx stays visible to the interceptor's toast + log.
     // A carried bundleVersion (#2113) pins the read: the route flags a
     // mismatch additively, and a null/empty version is NOT a pin (the
     // citation never carried one).
-    // `silent` rides the OPTIONS slot: httpService reads it from there, and
-    // a `silent` key in the PARAMS bag is a query parameter the interceptor
-    // never sees — the global error toast would fire on every expected
-    // refusal, answering the user twice.
     const params = bundleVersion ? { bundle_version: bundleVersion } : {};
     try {
       const res = await httpService.get(
         `/okf/repos/${encodeURIComponent(repoId)}/concepts/${encodeURIComponent(conceptId)}`,
         { params },
-        { silent: true }
+        { silentStatuses: [404, 501] }
       );
       return res && res.data ? res.data : null;
     } catch (err) {
@@ -130,12 +125,12 @@ const conceptService = {
   async resolveRepo(conceptId) {
     if (!conceptId) return null;
     try {
-      // silent: true — the 404 refusal is an expected, handled outcome (the
-      // restored row renders "unavailable"), never a global error toast.
+      // #2795 — silenced statuses = the refusals the catch handles; a 5xx
+      // on the probe stays visible to the interceptor.
       const res = await httpService.get(
         '/okf/concepts/resolve-repo',
         { params: { concept_id: conceptId } },
-        { silent: true }
+        { silentStatuses: [404, 501] }
       );
       return res && res.data ? res.data : null;
     } catch (err) {

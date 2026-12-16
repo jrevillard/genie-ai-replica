@@ -1875,8 +1875,10 @@ const actions = {
     } catch (err) {
       return {
         ok: false,
-        code: (err && (err.code || (err.data && err.data.error))) || 'RESCAN_FAILED',
-        status: err && err.status,
+        // The body rides whichever shape the rejection carries (httpService
+        // envelope `.data` or raw axios `.response.data`) — read both (#2794).
+        code: (err && (err.code || (httpErrorBody(err) || {}).error)) || 'RESCAN_FAILED',
+        status: httpErrorStatus(err) ?? (err && err.status),
         error: err && err.message
       };
     }
@@ -1898,8 +1900,10 @@ const actions = {
     } catch (err) {
       return {
         ok: false,
-        code: (err && (err.code || (err.data && err.data.error))) || 'RESCAN_FAILED',
-        status: err && err.status,
+        // The body rides whichever shape the rejection carries (httpService
+        // envelope `.data` or raw axios `.response.data`) — read both (#2794).
+        code: (err && (err.code || (httpErrorBody(err) || {}).error)) || 'RESCAN_FAILED',
+        status: httpErrorStatus(err) ?? (err && err.status),
         error: err && err.message
       };
     }
@@ -1914,8 +1918,10 @@ const actions = {
     } catch (err) {
       return {
         ok: false,
-        code: (err && (err.code || (err.data && err.data.error))) || 'RESCAN_FAILED',
-        status: err && err.status,
+        // The body rides whichever shape the rejection carries (httpService
+        // envelope `.data` or raw axios `.response.data`) — read both (#2794).
+        code: (err && (err.code || (httpErrorBody(err) || {}).error)) || 'RESCAN_FAILED',
+        status: httpErrorStatus(err) ?? (err && err.status),
         error: err && err.message
       };
     }

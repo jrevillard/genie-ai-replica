@@ -945,7 +945,7 @@ def test_the_usage_frame_precedes_the_persist(tmp_path):
         assert order == ["frame"]
         assert store.written == []
         gate.set()
-        await orchestrator.drain_memory_persists()
+        await orchestrator.drain_background_persists()
         return frames
 
     asyncio.run(scenario())
@@ -961,7 +961,7 @@ def test_the_shutdown_drains_the_pending_persists(monkeypatch):
     drained: list[str] = []
 
     class _DrainingRuntime:
-        async def drain_memory_persists(self):
+        async def drain_background_persists(self):
             drained.append("drained")
 
     monkeypatch.setattr(app_module, "_RUNTIME", _DrainingRuntime())

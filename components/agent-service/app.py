@@ -766,7 +766,7 @@ async def lifespan(app: fastapi.FastAPI):
         # never served a run has nothing to drain.
         runtime = _RUNTIME
         if runtime is not None:
-            await runtime.drain_memory_persists()
+            await runtime.drain_background_persists()
             # The SIGTERM belt (ADR-018): the lane's leases release at run
             # end; a claim the process still holds at shutdown (a release
             # write that failed transiently) gets this second chance,

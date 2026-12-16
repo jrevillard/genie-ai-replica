@@ -363,7 +363,7 @@ def _exotic_alias_bindings(tree: ast.Module, aliases: set[str]) -> list[str]:
                 else:
                     prefix = "async " if isinstance(node, ast.AsyncFunctionDef) else ""
                     markers.append(f"{prefix}def {node.name}(...): a parameter default binds the constructor")
-        elif isinstance(node, ast.NamedExpr) and (_callee_names(node.value) & aliases):
+        elif isinstance(node, ast.NamedExpr) and (_referenced_names(node.value) & aliases):
             markers.append(f"{ast.unparse(node.target)} := ... binds the constructor")
         elif isinstance(node, (ast.For, ast.AsyncFor)) and (_referenced_names(node.iter) & aliases):
             prefix = "async " if isinstance(node, ast.AsyncFor) else ""
@@ -621,16 +621,21 @@ def _is_none_literal(node) -> bool:
     return isinstance(node, ast.Constant) and node.value is None
 
 
-def _wraps_fresh_construction(func, aliases) -> bool:
-    """True if *func* is a method call ON a construction the walk already scanned.
+def _spread_hides_retry(value) -> bool:
+    """True if a ``**`` spread can hide a retry kwarg from this scan.
 
-    ``ChatOpenAI(...).with_config(...)`` — the alias Call inside the callee
-    expression means the client was built and scanned right there; the
-    method only re-wraps it. A class-level accessor on the alias itself
-    (``ChatOpenAI.model_validate(...)``) carries NO alias Call — the alias
-    builds through it, and the unfollowed-construction arm must see it.
+    A DICT LITERAL is read like the followed path reads one: a spread whose
+    every key is a literal string outside the retry vocabulary carries
+    nothing the scan could miss, so it stays clean; a spread carrying a
+    retry-relevant key — or one the scan cannot read at all (a name, a
+    call, a non-literal key, a nested spread) — hides.
     """
-    return any(isinstance(n, ast.Call) and bool(_callee_names(n.func) & aliases) for n in ast.walk(func))
+    if not isinstance(value, ast.Dict):
+        return True
+    return any(
+        not (isinstance(key, ast.Constant) and isinstance(key.value, str)) or key.value in _RETRY_FIELD_NAMES
+        for key in value.keys
+    )
 
 
 def _carries_unreadable_retry_kwargs(keywords) -> bool:
@@ -638,11 +643,12 @@ def _carries_unreadable_retry_kwargs(keywords) -> bool:
 
     One named keyword from the retry vocabulary — a ``None`` prebuilt client
     is langchain's own default and stays clean, mirrored from the followed
-    path — or any ``**`` spread, the same unreadable kwargs one spelling
-    apart.
+    path — or a ``**`` spread that hides one, the same unreadable kwargs one
+    spelling apart.
     """
     return any(
         kw.arg is None
+        and _spread_hides_retry(kw.value)
         or (kw.arg in _RETRY_FIELD_NAMES and not (kw.arg in _PREBUILT_CLIENT_KWARGS and _is_none_literal(kw.value)))
         for kw in keywords
     )
@@ -710,19 +716,16 @@ def _chatopenai_retry_ladder(source: str) -> _RetryLadder:
             # a clean-kwargs construction, stays outside one file's reach
             # (only the graph construction's own disappearance, via
             # ``graph_constructions == 0``, is loud for the move itself).
-            # A call ON a fresh construction — ``ChatOpenAI(...).bind(...)``
-            # — is a method of a client the walk already scanned, so an
-            # alias Call inside the callee expression excludes it; a
+            # The exclusion is the documented re-wrap methods on an
+            # Attribute callee, and nothing else — one vocabulary for both
+            # spellings, so ``ChatOpenAI(...).invoke(**cfg)`` and its
+            # two-line sibling ``llm.invoke(**cfg)`` read the same, and a
             # class-level accessor (``ChatOpenAI.model_validate(...)``) is
-            # NOT such a call — the alias itself builds there, and the arm
-            # must catch it. The documented re-wrap methods are excluded
-            # too, on an Attribute callee only (a bare function named
-            # ``bind`` still reports).
-            elif (
-                not _wraps_fresh_construction(node.func, aliases)
-                and not (isinstance(node.func, ast.Attribute) and node.func.attr in _CLEAN_REWRAP_METHODS)
-                and _carries_unreadable_retry_kwargs(node.keywords)
-            ):
+            # NOT excluded: the alias itself builds there, and the arm must
+            # catch it. A bare function named ``bind`` still reports.
+            elif not (
+                isinstance(node.func, ast.Attribute) and node.func.attr in _CLEAN_REWRAP_METHODS
+            ) and _carries_unreadable_retry_kwargs(node.keywords):
                 opaque.append(UNFOLLOWED_CONSTRUCTION.format(callee=ast.unparse(node.func)))
             continue
         if _carries_vllm_timeout(node):
@@ -750,12 +753,21 @@ def _chatopenai_retry_ladder(source: str) -> _RetryLadder:
                 mapping_values, mapping_opaque = _mapping_retry_values(kw.value, f"{kw.arg}=")
                 values.extend(mapping_values)
                 opaque.extend(mapping_opaque)
-    # Identical markers collapse: two lambdas with the same default, or two
-    # call sites the scan reads the same way, are one movement to look at.
-    # Identical markers collapse on both lists: two constructions the scan
-    # reads the same way — same marker text, same literal ladder — are one
-    # movement to look at.
-    return _RetryLadder(list(dict.fromkeys(values)), list(dict.fromkeys(opaque)), graph_constructions)
+    # Identical entries collapse on both lists: two lambdas with the same
+    # default, two call sites the scan reads the same way, two constructions
+    # with the same literal ladder — one movement, one report. The dedup is
+    # equality-based, not hash-based: ``_literal_value`` can return a list
+    # or dict (``max_retries=[1, 2]`` is a readable but degenerate ladder),
+    # and ``dict.fromkeys`` would crash the whole scan on it instead of
+    # reporting.
+    deduped: list = []
+    for group in (values, opaque):
+        unique: list = []
+        for item in group:
+            if item not in unique:
+                unique.append(item)
+        deduped.append(unique)
+    return _RetryLadder(deduped[0], deduped[1], graph_constructions)
 
 
 def test_the_vendored_chatopenai_carries_no_explicit_retry_ladder(comps):
@@ -1147,6 +1159,30 @@ def test_the_retry_ladder_scan_reads_the_spread_forms_too():
             "ChatOpenAI.model_validate(**{'max_retries': 5})",
             [],
             [UNFOLLOWED_CONSTRUCTION.format(callee="ChatOpenAI.model_validate")],
+        ),
+        (
+            "a chained call whose method is not a documented re-wrap",
+            "ChatOpenAI(model='m').invoke(**cfg)",
+            [],
+            [UNFOLLOWED_CONSTRUCTION.format(callee="ChatOpenAI(model='m').invoke")],
+        ),
+        (
+            "a readable dict-literal spread with no retry key through an unfollowed name",
+            "GraphLLM(**{'model': 'm'})",
+            [],
+            [],
+        ),
+        (
+            "an unhashable literal ladder",
+            "ChatOpenAI(**{'max_retries': [1, 2]})",
+            [[1, 2]],
+            [],
+        ),
+        (
+            "a container literal bound by a walrus",
+            "if (FACTORY := [ChatOpenAI]):\n    pass",
+            [],
+            ["FACTORY := ... binds the constructor"],
         ),
         (
             "a mixed chained assignment resolves each target independently",

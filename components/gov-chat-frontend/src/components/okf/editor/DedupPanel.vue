@@ -33,17 +33,9 @@
             )
           }}
         </p>
-        <!-- #2694 — the load's own evidence grade (the validation report's
-          load_complete, rendered the same way): the scan read fewer rows than
-          the repository holds, so a duplicate it never saw is not proven absent. -->
-        <p v-if="!loadComplete" data-test-id="okf-dedup-load-partial" class="okf-dedup__partial">
-          {{
-            translate(
-              'okf.editor.dedup.loadPartial',
-              'The scan did not cover every row of the repository — some rows were never checked.'
-            )
-          }}
-        </p>
+        <!-- #2694 — the load's own evidence grade, rendered by the shared
+          notice (the Validate step renders the same component). -->
+        <DedupLoadNotice :load-complete="loadComplete" />
         <p v-if="!groups.length && loadComplete" data-test-id="okf-dedup-empty" class="okf-dedup__empty">
           {{ translate('okf.editor.dedup.empty', 'No duplicate groups found.') }}
         </p>
@@ -108,6 +100,7 @@
 
 <script>
 import translateMixin from '../../../mixins/translateMixin';
+import DedupLoadNotice from '../DedupLoadNotice.vue';
 import DsDialog from '../../ds/Dialog.vue';
 import DsPill from '../../ds/Pill.vue';
 import DsSpinner from '../../ds/Spinner.vue';
@@ -115,6 +108,7 @@ import DsSpinner from '../../ds/Spinner.vue';
 export default {
   name: 'OkfDedupPanel',
   components: { DsDialog, DsPill, DsSpinner },
+  components: { DedupLoadNotice },
   mixins: [translateMixin],
   props: {
     visible: { type: Boolean, default: false },

@@ -11,10 +11,11 @@ jest.mock('../shared-lib/db-connection-service', () => {
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
 jest.mock('../services/concept-meta-service', () => ({
-  // The real ELIGIBLE_ROW text — the shared pager composes the filter from
-  // it; a mock without it would build queries reading `FILTER undefined`,
-  // and every shape assertion would stay green over a dead query.
-  ELIGIBLE_ROW: 'm.repo_id == @r AND m.index_status != "rejected"',
+  // The real ELIGIBLE_ROW text, read from its leaf module (never re-spelled
+  // here): the shared pager composes the filter from it, and a mock without
+  // it would build queries reading `FILTER undefined` while every shape
+  // assertion stayed green over a dead query.
+  ELIGIBLE_ROW: require('../lib/eligible-row').ELIGIBLE_ROW,
   listEligibleIds: jest.fn(async () => []),
   patchConceptFields: jest.fn(async () => ({}))
 }));

@@ -32,7 +32,7 @@
  */
 const nodeCrypto = require('node:crypto');
 const { createJobRegistry } = require('./job-registry');
-const { findNearDuplicateGroupsDetailed, listEligibleIds } = require('./validation-service');
+const { findNearDuplicateGroupsDetailed, listEligibleIds, gradeLoad } = require('./validation-service');
 const { ELIGIBLE_ROW } = require('./concept-meta-service');
 const auditService = require('./audit-service');
 const ingestService = require('./ingest-service');
@@ -92,12 +92,14 @@ async function groupDuplicates(rows, opts = {}) {
   // one concept_id (an id-integrity violation the report flags as partial)
   // must not overwrite each other's hash.
   const idOf = rows.map((r) => norm(r.concept_id));
-  const hashOf = rows.map((r) => bodyHash(r.body));
-  // hashByRow is keyed by ROW IDENTITY: the group signal below looks its
-  // members up in the SAME array the caller passed. A caller that clones
-  // rows between passes would look up a copy and read `undefined` — the
-  // exact signal would then be silently wrong. Pass the same elements.
-  const hashByRow = new Map(rows.map((r, i) => [r, hashOf[i]]));
+  // hashByRow is keyed by ROW IDENTITY: the exact pass below and the group
+  // signal both look rows up in the SAME array the caller passed. A caller
+  // that clones rows between passes would look up a copy and read
+  // `undefined` — the exact signal would then be silently wrong. Pass the
+  // same elements. (Keyed by ROW, not by id: two rows sharing one
+  // concept_id — an id-integrity violation the report flags as partial —
+  // must not overwrite each other's hash.)
+  const hashByRow = new Map(rows.map((r) => [r, bodyHash(r.body)]));
   const near = await findNearDuplicateGroupsDetailed(
     rows.map((r, i) => ({
       concept_id: idOf[i],
@@ -123,10 +125,10 @@ async function groupDuplicates(rows, opts = {}) {
   };
 
   const byHash = new Map();
-  for (let i = 0; i < rows.length; i += 1) {
-    const h = hashOf[i];
+  for (const r of rows) {
+    const h = hashByRow.get(r);
     if (!byHash.has(h)) byHash.set(h, []);
-    byHash.get(h).push(idOf[i]);
+    byHash.get(h).push(norm(r.concept_id));
   }
   for (const [, ids] of byHash) {
     for (let i = 1; i < ids.length; i += 1) union(ids[0], ids[i]);
@@ -146,12 +148,6 @@ async function groupDuplicates(rows, opts = {}) {
   const groups = [];
   for (const members of byRoot.values()) {
     if (members.length < 2) continue;
-    // The row-identity contract, ENFORCED: a member not in hashByRow means
-    // the caller handed us cloned rows between passes, and the exact signal
-    // would be silently wrong (every hash would read undefined).
-    if (members.some((m) => !hashByRow.has(m))) {
-      throw new Error('groupDuplicates: a group member is not one of the rows hashed — pass the same row objects');
-    }
     const hashes = new Set(members.map((m) => hashByRow.get(m)));
     const exactShared = members.length !== hashes.size;
     const sorted = [...members].sort((a, b) => {
@@ -234,31 +230,13 @@ async function runAnalysis(job, repo_id) {
     const rows = await loadDedupRows(repo_id, (done) => {
       job.progress = { phase: 'load', done, total: null };
     });
-    // #2694 — the load's evidence grade, the same conjunct the validation
-    // report publishes: the ids the repository holds NOW (read AFTER the
-    // walk), compared with the ones the walk read. The keyset cannot read a
-    // row whose concept_id is missing (NULL never satisfies the comparison)
-    // and drops a second row sharing one id across a page boundary, so
-    // concept_count alone can be one lower than the corpus and the panel
-    // would render it as a whole-corpus result. A count alone cannot tell a
-    // MISSED row from one removed mid-walk; the ids can.
-    const eligibleIds = await listEligibleIds(repo_id);
-    const readIds = new Set(rows.map((r) => r.concept_id));
-    const missed = eligibleIds.filter((id) => !readIds.has(id));
-    const loadComplete = missed.length === 0 && rows.length >= eligibleIds.length;
-    const loadPartialReason = loadComplete ? null : missed.length > 0 ? 'rows_missing' : 'duplicate_ids';
-    if (!loadComplete) {
-      // A WARN, like the validation report's: under an active import the
-      // corpus moves under every walk, and an ERROR per analysis would be
-      // the log noise that report's own comment exists to avoid.
-      logger.warn('OKF dedup load: the analysis did not cover every row of the repository — it is partial', {
-        repo_id,
-        loaded: rows.length,
-        eligible: eligibleIds.length,
-        missed: missed.length,
-        reason: loadPartialReason
-      });
-    }
+    // #2694 — the load's evidence grade is the SHARED grader
+    // (validation-service's gradeLoad): the analysis and the report must
+    // publish the same conjunct and the same reasons. The id read starts
+    // ALONGSIDE the grouping, not before it: the walk ordering the grader
+    // needs (ids read AFTER the rows) is kept, while the DB wait overlaps
+    // the CPU-bound pass instead of preceding it.
+    const eligibleIdsPromise = listEligibleIds(repo_id);
     job.progress = { phase: 'analyze', done: rows.length, total: rows.length };
     await yieldNow();
     // AWAIT the wrapper: withSpan (which wraps an async fn) returns a promise —
@@ -266,6 +244,20 @@ async function runAnalysis(job, repo_id) {
     // done-log threw "Cannot read properties of undefined (reading 'length')":
     // every uncached analysis died (live finding 2026-12-02, #2263).
     const analysis = await withSpan('okf.dedup.analyze', async () => groupDuplicates(rows));
+    const eligibleIds = await eligibleIdsPromise;
+    const grade = gradeLoad(rows, eligibleIds);
+    if (!grade.load_complete) {
+      // A WARN, like the validation report's: under an active import the
+      // corpus moves under every walk, and an ERROR per analysis would be
+      // the log noise that report's own comment exists to avoid.
+      logger.warn('OKF dedup load: the analysis did not cover every row of the repository — it is partial', {
+        repo_id,
+        loaded: rows.length,
+        eligible: eligibleIds.length,
+        missed: grade.missed,
+        reason: grade.load_partial_reason
+      });
+    }
     const result = {
       repo_id,
       version,
@@ -278,8 +270,8 @@ async function runAnalysis(job, repo_id) {
       // #2694 — false when the walk did not cover every eligible row; the
       // reason names which half of the gap ('rows_missing' = an eligible id
       // the walk did not read, 'duplicate_ids' = every id read but fewer rows).
-      load_complete: loadComplete,
-      load_partial_reason: loadPartialReason
+      load_complete: grade.load_complete,
+      load_partial_reason: grade.load_partial_reason
     };
     resultCache.set(repo_id, { version, result });
     job.progress = { phase: 'done', done: 1, total: 1 };

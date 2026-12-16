@@ -310,6 +310,11 @@ describe('the dedup load walks the concept_id keyset, not an offset (#2579)', ()
   // the next page must start after the last id of the previous one.
   test('the second page starts after the last id of the first', async () => {
     const { getConnection } = require('../shared-lib/db-connection-service');
+    // the loader's own pages (the version stamp reads the same collection)
+    const walkCalls = () =>
+      calls.filter(
+        (c) => c.text.includes('okf_concepts_meta') && !c.text.startsWith('LET n') && !c.text.includes('eligible_id')
+      );
     const page1 = Array.from({ length: 400 }, (_, i) => ({
       concept_id: `c${String(i).padStart(4, '0')}`,
       title: 'T',
@@ -330,10 +335,7 @@ describe('the dedup load walks the concept_id keyset, not an offset (#2579)', ()
         return { all: async () => [...page1, ...page2].map((r) => ({ eligible_id: r.concept_id })) };
       }
       // the loader's own pages (the version stamp reads the same collection)
-      const pages = calls.filter(
-        (c) => c.text.includes('okf_concepts_meta') && !c.text.startsWith('LET n') && !c.text.includes('eligible_id')
-      );
-      return { all: async () => (pages.length === 1 ? page1 : page2) };
+      return { all: async () => (walkCalls().length === 1 ? page1 : page2) };
     });
     getConnection.mockResolvedValue({ query: q });
 
@@ -345,9 +347,7 @@ describe('the dedup load walks the concept_id keyset, not an offset (#2579)', ()
     }
     expect(snap.status).toBe('done');
 
-    const pages = calls.filter(
-      (c) => c.text.includes('okf_concepts_meta') && !c.text.startsWith('LET n') && !c.text.includes('eligible_id')
-    );
+    const pages = walkCalls();
     expect(pages.length).toBe(2);
     // the guarantee: the next page starts AFTER the last id of the previous
     // one — the predicate, the cursor it carries, and the ABSENCE of an

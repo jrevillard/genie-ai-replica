@@ -81,14 +81,7 @@
             )
           }}
         </p>
-        <p v-if="!dedupLoadComplete" data-test-id="okf-dedup-load-partial" class="okf-step-validate__dedup-partial">
-          {{
-            translate(
-              'okf.editor.dedup.loadPartial',
-              'The scan did not cover every row of the repository — some rows were never checked.'
-            )
-          }}
-        </p>
+        <DedupLoadNotice :load-complete="dedupLoadComplete" />
         <p v-if="!dedupGroups.length && dedupLoadComplete" class="okf-step-validate__dedup-empty">
           {{ translate('okf.editor.dedup.empty', 'No duplicate groups found.') }}
         </p>
@@ -529,6 +522,7 @@ import OkfPiiOccurrences from '../editor/PiiOccurrences.vue';
 // control (editor/PiiRepoRescan.vue) — one constant, one 15-minute answer.
 import { PII_RESCAN_MAX_MS } from '../piiReview';
 import translateMixin from '../../../mixins/translateMixin';
+import DedupLoadNotice from '../DedupLoadNotice.vue';
 
 // #1039 near-duplicate preview: how much of each member's body to render.
 const PREVIEW_CHARS = 1500;
@@ -556,6 +550,7 @@ const TYPE_TIPS = {
 export default {
   name: 'OkfStepValidate',
   components: { DsHealthRing, DsInfoTip, DsButton, DsStatusTag, DsSpinner, DsProgress, OkfPiiOccurrences },
+  components: { DedupLoadNotice },
   mixins: [translateMixin],
   props: { draft: { type: Object, default: null }, expert: { type: Boolean, default: false } },
   emits: ['gate'],

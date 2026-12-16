@@ -50,29 +50,9 @@
 'use strict';
 
 const dbService = require('../shared-lib/db-connection-service');
-
-// The eligible-row predicate lives in the services layer (#2698's owner),
-// and this file is a lib leaf: the require is taken INSIDE the walk, at
-// call time — the house style for the lib->services edge (a top-level
-// require here would drag concept-meta-service's whole graph into every
-// loader consumer and make the cycle structurally possible the day that
-// hub reaches back for a shared read helper).
-// The memo is assumed immutable for the process lifetime: ELIGIBLE_ROW is a
-// frozen literal in concept-meta-service, not configuration, so a later swap
-// of the export (a test mocking after a first walk) is not observed here.
-let eligibleRow = null;
-const ELIGIBLE_ROW = () => {
-  if (eligibleRow === null) {
-    const seen = require('../services/concept-meta-service').ELIGIBLE_ROW;
-    if (typeof seen !== 'string' || seen.length === 0) {
-      // Nothing is memoized on the failure path: a later call re-derives
-      // (and re-throws) instead of composing `FILTER undefined` forever.
-      throw new Error('concept-meta-service exported no ELIGIBLE_ROW — the pager cannot compose its filter');
-    }
-    eligibleRow = seen;
-  }
-  return eligibleRow;
-};
+// The predicate is a LEAF constant (#2698): both this pager and
+// concept-meta-service (its public owner) import the same string.
+const { ELIGIBLE_ROW } = require('./eligible-row');
 
 const PAGE = 400; // rows per load pass
 // The body prefix the near-dup scan reads — the CONSUMERS' bound (the loader
@@ -137,7 +117,7 @@ async function loadConceptMeta(repo_id, columns, { onPage } = {}) {
   for (;;) {
     const page = await (
       await db.query(
-        `FOR m IN okf_concepts_meta FILTER ${ELIGIBLE_ROW()} ` +
+        `FOR m IN okf_concepts_meta FILTER ${ELIGIBLE_ROW} ` +
           'AND m.concept_id > @last SORT m.concept_id LIMIT @page RETURN { ' +
           projection +
           ' }',

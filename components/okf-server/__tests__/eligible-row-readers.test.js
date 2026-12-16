@@ -19,6 +19,11 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
+// The predicate's DECLARATION site: a leaf constant in lib/ so the pager can
+// import it without reaching the services layer. concept-meta-service is the
+// predicate's public owner (it re-exports the same string), so it counts as a
+// carrier too — but never as a second literal.
+const DECLARATION = path.join('lib', 'eligible-row.js');
 const OWNER = path.join('services', 'concept-meta-service.js');
 
 /**
@@ -27,7 +32,14 @@ const OWNER = path.join('services', 'concept-meta-service.js');
  * browse surface) is not listed: it does not read this row set at all.
  */
 const ALLOWED = new Map([
-  [OWNER, "the predicate's owner: ELIGIBLE_ROW is declared here, beside the collection it filters"],
+  [
+    DECLARATION,
+    "the predicate's declaration: ELIGIBLE_ROW is declared here as a leaf constant (imported by the pager, re-exported by its services-layer owner)"
+  ],
+  [
+    OWNER,
+    "the predicate's public owner: re-exports lib/eligible-row.js's ELIGIBLE_ROW beside the collection it filters"
+  ],
   [
     path.join('lib', 'concept-meta-loader.js'),
     'the ONE pager: walks the eligible rows in bounded keyset pages (validation, dedup, the #2695 whole-corpus readers)'
@@ -102,21 +114,22 @@ const REPO_HALF = /repo_id\s*==\s*@\w+/;
 const REJECTED_HALF = /index_status\s*!=\s*["']rejected["']/;
 const BY_REFERENCE = /\bELIGIBLE_ROW\b/;
 
-function carriesEligibleRowPredicate(src) {
-  const code = stripComments(src);
+function carriesEligibleRowPredicate(code) {
   return (REPO_HALF.test(code) && REJECTED_HALF.test(code)) || BY_REFERENCE.test(code);
 }
 
 describe('#2698 — the eligible-row readers are a pinned census', () => {
   const files = harvestJsFiles(ROOT);
-  const sources = new Map(files.map((f) => [f, fs.readFileSync(f, 'utf8')]));
+  // Stripped ONCE per file: the carrier census and the literal-carrier check
+  // must agree on what counts as code, so they read the same text.
+  const codeByFile = new Map(files.map((f) => [f, stripComments(fs.readFileSync(f, 'utf8'))]));
   const carriers = files
-    .filter((f) => carriesEligibleRowPredicate(sources.get(f)))
+    .filter((f) => carriesEligibleRowPredicate(codeByFile.get(f)))
     .map((f) => path.relative(ROOT, f))
     .sort();
 
-  test('the sweep is not vacuous — the pager and the owner are seen', () => {
-    expect(carriers).toContain(OWNER);
+  test('the sweep is not vacuous — the pager and the declaration are seen', () => {
+    expect(carriers).toContain(DECLARATION);
     expect(carriers).toContain(path.join('lib', 'concept-meta-loader.js'));
   });
 
@@ -136,11 +149,11 @@ describe('#2698 — the eligible-row readers are a pinned census', () => {
     // it. A deliberate one-off read must change this rule, not sneak past it.
     const literalCarriers = files
       .filter((f) => {
-        const code = stripComments(sources.get(f));
+        const code = codeByFile.get(f);
         return REPO_HALF.test(code) && REJECTED_HALF.test(code);
       })
       .map((f) => path.relative(ROOT, f))
       .sort();
-    expect(literalCarriers).toEqual([OWNER]);
+    expect(literalCarriers).toEqual([DECLARATION]);
   });
 });

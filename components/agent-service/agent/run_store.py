@@ -39,9 +39,10 @@ from .continuation import (
 )
 
 # canonical_json is re-exported for the leaf adapter (L1 keeps it on the
-# port's surface, never on the continuation module); resolve_carry_key
-# rides the same port for its core consumers (the audit collaborator and
-# the executor).
+# port's surface, never on the continuation module). resolve_carry_key is
+# imported for THIS module's own collaborator (RunAudit below); its other
+# core consumer, the MCP executor, imports it from agent.continuation
+# directly.
 
 __all__ = [
     "AuditVerdict",
@@ -52,7 +53,6 @@ __all__ = [
     "RunUsageEntry",
     "ToolAuditEntry",
     "canonical_json",
-    "resolve_carry_key",
 ]
 
 

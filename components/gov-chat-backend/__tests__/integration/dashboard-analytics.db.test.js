@@ -133,9 +133,20 @@ describeWithDatabase('the dashboard aggregate (against a real ArangoDB)', () => 
     // ArangoDB; the test hands it THIS database instead - and the store,
     // which the hexagon takes by injection (its AQL reads the same db).
     const { createAnalyticsStore } = require('../../src/adapters/arangodb/analytics-store');
+    const { dbService } = require('../../shared-lib');
+    dbService.getConnection.mockResolvedValue(db);
     analyticsService.db = db;
     analyticsService.setAnalyticsStore(createAnalyticsStore({ getDb: async () => db }));
-    analyticsService.initialized = true;
+    // The aggregate's non-store dependency: the category tree (stubbed to
+    // empty above). Its init() is what the real composition root runs.
+    await analyticsService.serviceCategoryService.init();
+    // initialized stays FALSE: init() is the only place the store's db is
+    // bound (getDb reads the configured ArangoDB), and a flag set by hand
+    // skips it - the aggregate then reads through an unbound store and
+    // answers its empty shape. init() here dials the real dbService (the
+    // shared-lib mock hands it THIS database) and finds the store already
+    // injected, so its remaining steps are the ones the root runs.
+    await analyticsService.init();
     // ONE evaluation, three assertions: the aggregate reads a fixed
     // corpus, and each evaluation costs a probe query plus the
     // aggregate's own scans of the collection.

@@ -120,6 +120,15 @@ describeWithDatabase('the provisioning lookups (against a real ArangoDB)', () =>
     // closed.
     const { Database } = require('arangojs');
     userProvisioningService = require('../../src/host/identity/user-provisioning-service');
+    // The composition root injects the connector factories; the suite injects
+    // the real adapters against the database it opened (the unit suite's
+    // shape).
+    userProvisioningService.setAdapterFactories({
+      createRedisCacheClient: require('../../src/adapters/redis/cache-client').createRedisCacheClient,
+      createUserDeletionStore: require('../../src/adapters/arangodb/user-deletion-store').createUserDeletionStore,
+      createUserProvisioningStore: require('../../src/adapters/arangodb/user-provisioning-store')
+        .createUserProvisioningStore
+    });
     // The database is created over the HTTP API (arangojs 8's Database
     // binds to an existing one) and dropped in afterAll: a database
     // left behind by an interrupted run is dropped first, both halves

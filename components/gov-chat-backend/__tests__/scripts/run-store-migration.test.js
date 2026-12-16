@@ -239,6 +239,18 @@ describe('run-store migration (ADR-017 D2)', () => {
     jest.restoreAllMocks();
   });
 
+  test('fails loudly on a manifest without ttlCollections', async () => {
+    // The same drift rule for the pause records' erasure list (#2408): a
+    // copy missing it would silently skip the pause collection's ttl
+    // index, and expired pause records would never retire.
+    const db = new FakeSystemDb();
+    const broken = JSON.parse(JSON.stringify(MANIFEST));
+    delete broken.ttlCollections;
+    jest.spyOn(fs, 'readFileSync').mockReturnValue(JSON.stringify(broken));
+    await expect(withEnv(ENV, () => migration.up(db))).rejects.toThrow(/ttlCollections/);
+    jest.restoreAllMocks();
+  });
+
   test("creates the agent's collections and the indexes the store demands", async () => {
     // The agent never creates schema (ADR-017 D2): it DEMANDS the
     // collection, a ttl index on expires_at and a persistent index on
@@ -249,6 +261,9 @@ describe('run-store migration (ADR-017 D2)', () => {
     for (const collection of MANIFEST.agentCollections) {
       expect(db.calls).toContain(`createCollection:${collection}`);
     }
+    // The pause store's collection is provisioned (#2408, ADR-017 D3): the
+    // paused segment's continuation at rest.
+    expect(MANIFEST.agentCollections).toContain('agentPauses');
     // The MEMORY collections carry the two indexes the memory store
     // demands at assembly (a ttl on expires_at, a persistent on
     // (scope.user_id, created_at)).
@@ -256,13 +271,20 @@ describe('run-store migration (ADR-017 D2)', () => {
       expect(db.calls).toContain(`ensureIndex:${collection}:ttl`);
       expect(db.calls).toContain(`ensureIndex:${collection}:persistent`);
     }
+    // The TTL collections (the pause records, #2408) carry the ttl index
+    // that IS their erasure (ADR-018 T9): the server retires every record
+    // past expires_at — the pause lifetime plus the bounded grace.
+    for (const collection of MANIFEST.ttlCollections) {
+      expect(db.calls).toContain(`ensureIndex:${collection}:ttl`);
+    }
     // The ADMISSION LANE's collection (#2406, ADR-017 D7) carries NO
     // index: claims are _key conditional writes, and a ttl index would
     // delete expired claim docs behind the TTL monitor's timing — the
     // lazy reclaim is the claim's own conditional write instead,
     // deterministic. The schema the store demands is created here and
     // nowhere else.
-    for (const collection of MANIFEST.agentCollections.filter((c) => !MANIFEST.memoryCollections.includes(c))) {
+    const indexed = [...MANIFEST.memoryCollections, ...MANIFEST.ttlCollections];
+    for (const collection of MANIFEST.agentCollections.filter((c) => !indexed.includes(c))) {
       expect(db.calls.filter((call) => call.startsWith(`ensureIndex:${collection}:`))).toEqual([]);
     }
     // Idempotent: a second run on the SAME state (the schema now exists)

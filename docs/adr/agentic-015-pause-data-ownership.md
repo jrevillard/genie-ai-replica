@@ -138,6 +138,10 @@ client door to a pause.
    reasons about. The decision endpoint keeps exactly today's auth claims: session
    authentication, doc-ownership refusal, single-use, minted-lifetime. No new client
    credential exists; nothing about the external contract changes.
+   *(Amended 2026-12-16, ADR agentic-017 D3, landed #2408: single-use and the
+   minted-lifetime gate move to the agent's own store — the endpoint keeps session
+   authentication and the doc-ownership 404s, and the single-use/expiry answers are
+   the agent's, relayed verbatim.)*
 
 2. **Agent runs are private — addressed by run id, authenticated as the USER who owns
    them (revised 2026-12-07).** The `/v1/runs` leg carries the CALLER'S OWN Keycloak
@@ -171,6 +175,10 @@ client door to a pause.
    service-to-service resume body. Today this is enforced by the strip's discipline; this
    record promotes it from hygiene to contract: the continuation is a BFF↔agent-service
    artifact whose audience is the service leg, not a token any client could ever hold.
+   *(Amended 2026-12-16, ADR agentic-017 D3, landed #2408: the continuation now exists in
+   exactly ONE place — the agent's run store, keyed by `pause_id`, encrypted at rest
+   (ADR agentic-018 T9); it rides no event and no resume body. The strip remains as the
+   legacy persisted blocks' guard.)*
 
 4. **The pause secret stays internal to the agent service.** It signs continuations and
    nothing else; it never leaves the service; no deployment surface reads it but the
@@ -180,6 +188,11 @@ client door to a pause.
    now cross-checked against the bearer's `sub` at resume, so the binding is
    token-grounded on both ends. The boundary is the session on the client leg and the
    caller's own user bearer on the service leg.
+   *(Amended 2026-12-16, ADR agentic-017 D3, landed #2408: the secret is now the
+   continuation's AT-REST encryption key (Fernet, derived) in the agent's store — the
+   blob no longer travels, so there is nothing to sign; the fail-closed dark path is
+   unchanged, and the store record's user binding is minted from the validated bearer's
+   `iss#sub` composite, never a body field.)*
 
 ### What this record does NOT settle
 

@@ -82,17 +82,11 @@ const { createWholeAnswerTranslator } = require('./translation/agentic-translati
  *   (metadata frame → optional translation → finalize → done + end), REUSED
  *   verbatim so the terminal order is preserved by construction.
  * @param {Object|null} [params.resume] - The pause-resume body
- *   (`{continuation, decisions}`, §6.1) — present only on the decision
+ *   (`{pause_id, decisions}`, ADR-017 D3) — present only on the decision
  *   endpoint's resumed segment. Forwarded VERBATIM into the run body: the
- *   continuation is the opaque signed string the BFF stored and never
- *   opens (AD-12); absent on an ordinary run.
- * @param {Function|null} [params.onResumeRefused] - The revert hook for a
- *   resumed run the agent refused IN-STREAM (ADR-017 D3b): the
- *   `resume_refused` seam event fires it once, so the decision the route
- *   recorded before the run is un-consumed even though the SSE 200
- *   already opened. Absent on an ordinary run; a refusal that answers
- *   BEFORE the stream (the pre-stream 422) needs no hook — the route's
- *   start-failure revert covers it.
+ *   agent loads the record from its own store by the pause_id (the blob
+ *   never travels), and the gate's single-use/expiry answers are the
+ *   relayed refusal statuses (404/409/410); absent on an ordinary run.
  */
 async function proxyAgentRun({
   res,
@@ -104,8 +98,7 @@ async function proxyAgentRun({
   translator,
   streamStartTime,
   handleStreamDone,
-  resume = null,
-  onResumeRefused = null
+  resume = null
 }) {
   // The EFFECTIVE timeout — resolved once here, so the deadline derivation
   // and the wire-level timeout (and the stream wall-clock bound below) all
@@ -161,36 +154,6 @@ async function proxyAgentRun({
   // the terminal usage record). The event-less end below reads it: a stream
   // that spoke never took the error contract, whatever it carried.
   let seamContentSeen = false;
-  // The in-stream resume refusal's revert (ADR-017 D3b): latched — the
-  // marker event (or the close-path safety net below) fires the hook once
-  // per stream, never once per marker.
-  let resumeRevertFired = false;
-  // Whether a resume is in flight on this stream (a body was actually sent).
-  // The close path consults it: a resumed run whose stream dies before any
-  // terminal, with no refusal marker seen, leaves the decision consumed with
-  // nobody to un-consume it (issue #2419 half a).
-  const resumeInFlight = Boolean(resume);
-  // The refusal marker, captured when the `resume_refused` seam event
-  // arrives: the run_error right behind it is the refusal's terminal, and
-  // the clients need it distinguishable from an ordinary run failure
-  // (#2419 half b). The marker is tracked separately from its text: a
-  // marker with no message still marks the terminal (the code is what the
-  // clients map on). Null until a marker arrives.
-  let resumeRefusalReason = null;
-  let resumeRefusedSeen = false;
-  // The one revert dispatcher: fire-and-forget, logged, never thrown over
-  // the terminal that follows (the route's documented best-effort contract).
-  const fireResumeRevert = (reason) => {
-    if (typeof onResumeRefused !== 'function' || resumeRevertFired) return;
-    resumeRevertFired = true;
-    Promise.resolve(onResumeRefused()).catch((revertError) => {
-      logger.error('AgentFrameWriter.resume_refused_revert_failed', {
-        queryId,
-        reason,
-        error: revertError?.message
-      });
-    });
-  };
   // The attribution state. `runStart` is what the
   // `run_started` payload carried (persisted AT START, so a run whose final
   // frame never arrives keeps its versions); the writer pair below owns the
@@ -280,17 +243,6 @@ async function proxyAgentRun({
     clearStreamDeadline();
     if (streamFinished) return;
     streamFinished = true;
-    // The resume-revert safety net (#2419 half a): this close reaches here
-    // only with NO terminal run (a terminal sets streamFinished first), so
-    // a resumed run dying now never announces its refusal marker to the
-    // switch below. The decision the route recorded is consumed, and the
-    // pause must stay decidable: revert it exactly as the marker would have.
-    // Scoped to an OPENED SSE 200 (headers sent) like the route's own
-    // start-failure predicate: before that, the route reverts, and a second
-    // revert would only log an absent-pause warning.
-    if (resumeInFlight && res.headersSent) {
-      fireResumeRevert('client_disconnect');
-    }
     if (!controller.signal.aborted) {
       controller.abort();
       logger.info('QueryService.stream_client_disconnected', { queryId });
@@ -403,9 +355,10 @@ async function proxyAgentRun({
     // core's idempotency derivation replaces the user with this id, so a
     // retried turn carries one identity.
     turn_id: queryId,
-    // The pause-resume body (§6.1): present only on the decision endpoint's
-    // resumed segment — the stored continuation and the one decision,
-    // forwarded verbatim (the BFF never opens the continuation).
+    // The pause-resume body (ADR-017 D3): present only on the decision
+    // endpoint's resumed segment — the `pause_id` naming the agent store's
+    // record and the one decision (the BFF never sees a continuation; the
+    // agent store holds it).
     ...(resume ? { resume } : {})
   };
 
@@ -523,6 +476,25 @@ async function proxyAgentRun({
     logger.warn('AgentFrameWriter.run_request_invalid', { queryId, body: parsed });
     streamFinished = true;
     return res.status(422).json(passthroughBody(parsed) || { error: 'invalid_run_request' });
+  }
+  if (resume && (status === 404 || status === 409 || status === 410)) {
+    // The pause gate's own refusals (ADR-017 D3): not-found, single-use
+    // and expiry are the AGENT STORE's answers now, relayed VERBATIM —
+    // the status and the body are the contract the clients already pin
+    // (`PAUSE_ALREADY_DECIDED` / `PAUSE_EXPIRED` / `PAUSE_NOT_FOUND`).
+    // There is no BFF-side decision record behind them anymore: nothing
+    // to revert, the refusal IS the single-use fact. GATED on the resume:
+    // an ORDINARY run cannot refuse at the pause gate — its 404 is a
+    // routing fault, and the catch-all below classifies it honestly
+    // instead of borrowing the gate's client-facing meaning (the same
+    // split agent-json-result.js makes).
+    const parsed = await readRefusalBody(status);
+    if (parsed === CLIENT_GONE) {
+      return;
+    }
+    logger.warn('AgentFrameWriter.pause_gate_refused', { queryId, status, body: parsed });
+    streamFinished = true;
+    return res.status(status).json(passthroughBody(parsed) || { error: 'resume_refused' });
   }
   if (status !== 200 || !response.data) {
     const parsed = await readRefusalBody(status);
@@ -850,10 +822,10 @@ async function proxyAgentRun({
         // them. The envelope keys are the JS-side camelCase of the payload's
         // display-safe scalars; the items stay the core's snake_case payload
         // VERBATIM (label + bounded argument_summary — never a raw argument,
-        // the BFF never re-derives). The continuation does NOT ride the
-        // frame: it is the signed opaque string the BFF stores on the
-        // persisted block (AD-12), server-side only. The same payload stays
-        // captured above for the end-of-stream finalize.
+        // the BFF never re-derives). No continuation rides the frame and the
+        // persisted block stores none: the continuation lives in the agent's
+        // own store now, keyed by the payload's `pause_id` (ADR-017 D3).
+        // The same payload stays captured above for the end-of-stream finalize.
         capturedPause = event.payload;
         const pauseFrame = {
           type: 'agent_pause',
@@ -879,23 +851,6 @@ async function proxyAgentRun({
         // end-of-stream terminal (doAgentTerminal), which reads the captured
         // pause payload.
         break;
-      case 'resume_refused': {
-        // ADR-017 D3b: the agent refused THIS resumed run mid-stream (the
-        // pre-stream gate missed it — the expiry race). The decision the
-        // route recorded is consumed behind an OPENED 200, where the
-        // route's start-failure revert cannot fire — the marker event is
-        // what un-consumes it, so the pause is decidable again. One fire
-        // per stream (a second marker would be a duplicate); best-effort,
-        // logged — the run_error that follows still ends the stream with
-        // the legacy error contract, and a revert failure must not mask
-        // it. The reason is captured for the error frame below: the
-        // clients map that code to "pause re-opened" (#2419 half b).
-        resumeRefusedSeen = true;
-        resumeRefusalReason =
-          typeof event.payload?.message === 'string' && event.payload.message ? event.payload.message : null;
-        fireResumeRevert('resume_refused');
-        break;
-      }
       case 'run_error': {
         // The legacy error contract: error frame then end — no metadata, no
         // done, nothing fabricated. The outcome is the agent's own verdict:
@@ -903,22 +858,15 @@ async function proxyAgentRun({
         // to the usage record's outcome that follows on the stream — so the
         // doc reads `error` / `budget_exhausted` verbatim. The usage record
         // itself is not persisted here (the run failed; the doc stays
-        // unanswered — today's contract).
-        //
-        // The ONE exception to the opaque code: a run_error that follows a
-        // `resume_refused` marker is the refusal's own terminal, and the
-        // clients need to tell it from an ordinary failure to re-open the
-        // pause card (#2419 half b) — the code names it, the message is the
-        // marker's reason (never the generic run failure text; a marker
-        // without text still names the refusal, the code carries the
-        // re-decide signal).
+        // unanswered — today's contract). The resume refusals never reach
+        // this switch: the gate consumes and refuses BEFORE the stream
+        // opens (ADR-017 D3), so a refusal is the relayed pre-stream JSON
+        // answer, never an in-stream marker.
         finishWithErrorFrame(
-          resumeRefusedSeen
-            ? (resumeRefusalReason ?? 'the resume was refused')
-            : typeof event.payload?.message === 'string' && event.payload.message
-              ? event.payload.message
-              : 'the agent run failed',
-          resumeRefusedSeen ? 'AGENT_RESUME_REFUSED' : 'AGENT_RUN_ERROR',
+          typeof event.payload?.message === 'string' && event.payload.message
+            ? event.payload.message
+            : 'the agent run failed',
+          'AGENT_RUN_ERROR',
           seamRunOutcome(event, usageRecord)
         );
         break;

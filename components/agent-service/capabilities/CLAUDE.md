@@ -39,7 +39,7 @@ One directory per TECHNOLOGY (the fleet convention — the BFF's
 
 | Directory | Modules | Technology |
 |---|---|---|
-| `adapters/arangodb/` | `lane.py` (the admission lane over the store), `memory.py` (memory store) | ArangoDB |
+| `adapters/arangodb/` | `lane.py` (the admission lane over the store), `pause.py` (the pause store over `agentPauses` — Fernet-encrypted blobs, the TTL index as the erasure, the conditional consume/unconsume), `memory.py` (memory store) | ArangoDB |
 | `adapters/okf/` | `okf.py` (OKF), `okf_scope.py` (scope resolution) | okf-server |
 | `adapters/vllm/` | `vllm.py` (model endpoint) | vLLM |
 | `adapters/docrepo/` | `docrepo.py` (document repository) | document-repository |

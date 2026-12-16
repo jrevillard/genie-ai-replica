@@ -143,8 +143,9 @@ class SseAgentActivityEvent extends SseEvent {
 /// VERBATIM (`tool`, `label`, `argument_summary`, `risk?`) — the BFF
 /// forwards it without re-deriving, so the renderer reads
 /// `item['argument_summary']` under that exact key. [options] rides only
-/// on an input pause (the declared choices); the opaque continuation is
-/// server-side only and never rides the frame.
+/// on an input pause (the declared choices); the continuation lives in
+/// the agent's own store, keyed by [pauseId] — no field of it ever rides
+/// the frame.
 class SseAgentPauseEvent extends SseEvent {
   final String? pauseId;
   final String? kind;

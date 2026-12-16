@@ -345,19 +345,24 @@ def _binding_checks(targets, value) -> list[tuple[str, ast.expr]]:
 def _exotic_alias_bindings(tree: ast.Module, aliases: set[str]) -> list[str]:
     """Markers for binding shapes the alias follower cannot turn into names.
 
-    A parameter default (``def build(cls=ChatOpenAI): ...``), a walrus, a
-    ``for`` target and a subscript container all bind the constructor under a
-    name this scan cannot follow — but a construction through such a binding
-    is exactly the movement the guard exists to catch, so each shape is
-    reported instead of silently certified.
+    A parameter default on a ``def``, an ``async def`` or a ``lambda``
+    (``def build(cls=ChatOpenAI): ...``, ``f = lambda cls=ChatOpenAI: ...``), a
+    walrus, a ``for`` target, a subscript container and a container literal
+    (``FACTORY = [ChatOpenAI]``) all bind the constructor under a name this
+    scan cannot follow — but a construction through such a binding is exactly
+    the movement the guard exists to catch, so each shape is reported instead
+    of silently certified.
     """
     markers: list[str] = []
     for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
             defaults = list(node.args.defaults) + [d for d in node.args.kw_defaults if d is not None]
             if any(_callee_names(default) & aliases for default in defaults):
-                prefix = "async " if isinstance(node, ast.AsyncFunctionDef) else ""
-                markers.append(f"{prefix}def {node.name}(...): a parameter default binds the constructor")
+                if isinstance(node, ast.Lambda):
+                    markers.append("lambda: a parameter default binds the constructor")
+                else:
+                    prefix = "async " if isinstance(node, ast.AsyncFunctionDef) else ""
+                    markers.append(f"{prefix}def {node.name}(...): a parameter default binds the constructor")
         elif isinstance(node, ast.NamedExpr) and (_callee_names(node.value) & aliases):
             markers.append(f"{ast.unparse(node.target)} := ... binds the constructor")
         elif isinstance(node, (ast.For, ast.AsyncFor)) and (_referenced_names(node.iter) & aliases):
@@ -366,6 +371,17 @@ def _exotic_alias_bindings(tree: ast.Module, aliases: set[str]) -> list[str]:
         elif isinstance(node, ast.Assign) and any(isinstance(t, ast.Subscript) for t in node.targets):
             if _referenced_names(node.value) & aliases:
                 markers.append(f"{ast.unparse(node.targets[0])} = ... binds the constructor")
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            value = node.value
+            if (
+                value is not None
+                and isinstance(value, (ast.List, ast.Tuple, ast.Set, ast.Dict))
+                and len(targets) == 1
+                and isinstance(targets[0], (ast.Name, ast.Attribute))
+                and _referenced_names(value) & aliases
+            ):
+                markers.append(f"{ast.unparse(targets[0])} = ... binds the constructor inside a container literal")
     return markers
 
 
@@ -515,6 +531,12 @@ _RETRY_WRAPPER_METHODS = {"with_retry", "with_fallbacks"}
 # Fields a ChatOpenAI subclass can set that give its constructions a ladder
 # the call site never mentions.
 _RETRY_FIELD_NAMES = ("max_retries", "model_kwargs") + _PREBUILT_CLIENT_KWARGS
+# The marker for a construction through a name the scan does not follow,
+# carrying one of those kwargs (#2798): the callee is not a recognised alias
+# — a subclass imported from a sibling vendored module is the live case — and
+# a kwarg that holds a ladder on a followed constructor holds one here too.
+# A template shared by the scan and the table below so the two cannot drift.
+UNFOLLOWED_CONSTRUCTION = "{callee}(...) builds with a retry-relevant kwarg through a name this scan does not follow"
 
 
 class _RetryLadder(NamedTuple):
@@ -583,6 +605,15 @@ def _chatopenai_retry_ladder(source: str) -> _RetryLadder:
             # the call, so they stay clean.
             elif methods & _RETRY_WRAPPER_METHODS and _referenced_names(node.func) & aliases:
                 opaque.append(f"{ast.unparse(node.func)}(...) wraps the construction in a retry ladder")
+            # A construction through a name this scan does not follow,
+            # carrying one of the kwargs that hold a ladder on a followed
+            # constructor (#2798): a ChatOpenAI subclass imported from a
+            # sibling vendored module — ``from helpers import GraphLLM`` — is
+            # neither an alias here nor followable from this one file, and
+            # its construction with ``max_retries=`` reads as "no ladder"
+            # while carrying one. Reported, never certified.
+            elif any(kw.arg in _RETRY_FIELD_NAMES for kw in node.keywords):
+                opaque.append(UNFOLLOWED_CONSTRUCTION.format(callee=ast.unparse(node.func)))
             continue
         if _carries_vllm_timeout(node):
             graph_constructions += 1
@@ -918,25 +949,37 @@ def test_the_retry_ladder_scan_reads_the_spread_forms_too():
             "a prebuilt client",
             "ChatOpenAI(client=openai.OpenAI(max_retries=5))",
             [],
-            ["client=openai.OpenAI(max_retries=5)"],
+            [
+                "client=openai.OpenAI(max_retries=5)",
+                UNFOLLOWED_CONSTRUCTION.format(callee="openai.OpenAI"),
+            ],
         ),
         (
             "a prebuilt root_client",
             "ChatOpenAI(root_client=openai.OpenAI(max_retries=5))",
             [],
-            ["root_client=openai.OpenAI(max_retries=5)"],
+            [
+                "root_client=openai.OpenAI(max_retries=5)",
+                UNFOLLOWED_CONSTRUCTION.format(callee="openai.OpenAI"),
+            ],
         ),
         (
             "a prebuilt async_client",
             "ChatOpenAI(async_client=openai.AsyncOpenAI(max_retries=5))",
             [],
-            ["async_client=openai.AsyncOpenAI(max_retries=5)"],
+            [
+                "async_client=openai.AsyncOpenAI(max_retries=5)",
+                UNFOLLOWED_CONSTRUCTION.format(callee="openai.AsyncOpenAI"),
+            ],
         ),
         (
             "a prebuilt root_async_client",
             "ChatOpenAI(root_async_client=openai.AsyncOpenAI(max_retries=5))",
             [],
-            ["root_async_client=openai.AsyncOpenAI(max_retries=5)"],
+            [
+                "root_async_client=openai.AsyncOpenAI(max_retries=5)",
+                UNFOLLOWED_CONSTRUCTION.format(callee="openai.AsyncOpenAI"),
+            ],
         ),
         ("a client=None default", "ChatOpenAI(client=None)", [], []),
         (
@@ -967,13 +1010,22 @@ def test_the_retry_ladder_scan_reads_the_spread_forms_too():
             "a prebuilt client nested in model_kwargs",
             "ChatOpenAI(model_kwargs={'client': openai.OpenAI(max_retries=5)})",
             [],
-            ["model_kwargs=client=openai.OpenAI(max_retries=5)"],
+            [
+                "model_kwargs=client=openai.OpenAI(max_retries=5)",
+                UNFOLLOWED_CONSTRUCTION.format(callee="openai.OpenAI"),
+            ],
         ),
         (
             "a subclass carrying its own retry state",
             "class GraphChat(ChatOpenAI):\n    max_retries: int = 5\nGraphChat(model='m')",
             [],
             ["GraphChat: a ChatOpenAI subclass carrying its own retry state"],
+        ),
+        (
+            "a construction through a name imported from another module",
+            "from helpers import GraphLLM\nGraphLLM(model='m', max_retries=5)",
+            [],
+            [UNFOLLOWED_CONSTRUCTION.format(callee="GraphLLM")],
         ),
         (
             "a constructor bound to an attribute",
@@ -1003,13 +1055,37 @@ def test_the_retry_ladder_scan_reads_the_spread_forms_too():
             "a constructor bound as a parameter default",
             "def build(cls=ChatOpenAI):\n    return cls(max_retries=5)",
             [],
-            ["def build(...): a parameter default binds the constructor"],
+            [
+                "def build(...): a parameter default binds the constructor",
+                UNFOLLOWED_CONSTRUCTION.format(callee="cls"),
+            ],
         ),
         (
             "a constructor bound as an async function's parameter default",
             "async def build(cls=ChatOpenAI):\n    return cls(max_retries=5)",
             [],
-            ["async def build(...): a parameter default binds the constructor"],
+            [
+                "async def build(...): a parameter default binds the constructor",
+                UNFOLLOWED_CONSTRUCTION.format(callee="cls"),
+            ],
+        ),
+        (
+            "a constructor bound as a lambda parameter default",
+            "f = lambda cls=ChatOpenAI: cls(max_retries=5)",
+            [],
+            [
+                "lambda: a parameter default binds the constructor",
+                UNFOLLOWED_CONSTRUCTION.format(callee="cls"),
+            ],
+        ),
+        (
+            "a constructor inside a container literal",
+            "FACTORY = [ChatOpenAI]\nFACTORY[0](model='m', max_retries=5)",
+            [],
+            [
+                "FACTORY = ... binds the constructor inside a container literal",
+                UNFOLLOWED_CONSTRUCTION.format(callee="FACTORY[0]"),
+            ],
         ),
         (
             "a constructor bound by an async for target",

@@ -212,3 +212,113 @@ def test_a_dispatched_call_counts_itself():
     )
     asyncio.run(dispatcher.dispatch(ToolCallRequest(call_id="c1", name=TOOL.name, arguments={})))
     assert monitor.tool_calls == 1
+
+
+# ---------------------------------------------------------------------
+# The audit row rides the measured dispatch (ADR-017 D4, #2409)
+# ---------------------------------------------------------------------
+
+
+from capabilities.contract import AuthorizationError
+from capabilities.model import ToolCallRequest as _ToolCallRequest
+
+
+class _RecordingAudit:
+    """The RunAudit double: records the rows the dispatch measured."""
+
+    def __init__(self, failure: Exception | None = None) -> None:
+        self.rows = []
+        self._failure = failure
+
+    async def record_call(self, request, result_payload, *, duration_ms, bytes):
+        if self._failure is not None:
+            raise self._failure
+        self.rows.append((request, dict(result_payload), duration_ms, bytes))
+
+
+def _audited_dispatcher(audit=None, **registry_kwargs):
+    registry = ToolRegistry()
+    registry.register(TOOL, async_success, **registry_kwargs)
+    return ToolDispatcher(
+        registry=registry,
+        monitor=_monitor(),
+        token=CancellationToken(),
+        emitter=EventEmitter(run_id="run-audited"),
+        audit=audit,
+    )
+
+
+def test_a_dispatch_without_an_audit_touches_no_store():
+    """The dark posture (tests, the probe): no audit collaborator, no row
+    written — the dispatch measures and moves on."""
+    from agent.dispatcher import dispatch_measured
+
+    dispatcher = _audited_dispatcher()
+    result_json = asyncio.run(dispatch_measured(dispatcher, dispatcher._monitor, _ToolCallRequest(call_id="c1", name=TOOL.name, arguments={})))
+    assert "success" in result_json
+
+
+def test_a_measured_dispatch_writes_one_row_with_the_measured_facts():
+    from agent.dispatcher import dispatch_measured
+
+    audit = _RecordingAudit()
+    dispatcher = _audited_dispatcher(audit)
+    request = _ToolCallRequest(call_id="c1", name=TOOL.name, arguments={})
+    result_json = asyncio.run(dispatch_measured(dispatcher, dispatcher._monitor, request))
+    assert len(audit.rows) == 1
+    row_request, payload, duration_ms, audit_bytes = audit.rows[0]
+    assert row_request is request
+    assert payload == {"result": {"outcome": "success"}}
+    assert duration_ms >= 0.0
+    # ONE serialization home: the audit's bytes are the reported bytes.
+    assert audit_bytes == len(result_json.encode("utf-8"))
+
+
+def test_a_declared_error_maps_to_the_error_row():
+    """The declared-error surface flows back as data — the audit row
+    records THAT outcome (the dispute record), never a fabricated ok."""
+    class _FailingRegistry(ToolRegistry):
+        def dispatch(self, name, arguments):
+            raise AuthorizationError("the tool refused")
+
+    audit = _RecordingAudit()
+    dispatcher = ToolDispatcher(
+        registry=_FailingRegistry(),
+        monitor=_monitor(),
+        token=CancellationToken(),
+        emitter=EventEmitter(run_id="run-audited-error"),
+        audit=audit,
+    )
+    from agent.dispatcher import dispatch_measured
+
+    asyncio.run(dispatch_measured(dispatcher, dispatcher._monitor, _ToolCallRequest(call_id="c1", name=TOOL.name, arguments={})))
+    row_request, payload, _duration, _bytes = audit.rows[0]
+    assert payload["error"]["code"] == "authorization_failure"
+
+
+def test_an_audit_refusal_fails_the_dispatch_fail_closed():
+    """A store outage on the audit path is NOT tool data: the row is the
+    exactly-once evidence, and a dispatch whose evidence cannot be written
+    propagates the refusal (the loop hands it to the governed run's error
+    terminal) — never a result the model reads while the row is missing."""
+    from agent.dispatcher import dispatch_measured
+    from agent.run_store import RunStoreUnavailable
+
+    audit = _RecordingAudit(failure=RunStoreUnavailable("the store did not answer"))
+    dispatcher = _audited_dispatcher(audit)
+    with pytest.raises(RunStoreUnavailable):
+        asyncio.run(dispatch_measured(dispatcher, dispatcher._monitor, _ToolCallRequest(call_id="c1", name=TOOL.name, arguments={})))
+    assert audit.rows == []
+
+
+def test_an_intercepted_call_writes_no_row():
+    """The interception happens BEFORE the dispatch: the pending call the
+    pause carries is the record of it (its row is the RESUMED dispatch's,
+    with the approval facts)."""
+    from agent.dispatcher import dispatch_measured
+
+    audit = _RecordingAudit()
+    dispatcher = _audited_dispatcher(audit, approval=True)
+    with pytest.raises(ApprovalRequired):
+        asyncio.run(dispatch_measured(dispatcher, dispatcher._monitor, _ToolCallRequest(call_id="c1", name=TOOL.name, arguments={})))
+    assert audit.rows == []

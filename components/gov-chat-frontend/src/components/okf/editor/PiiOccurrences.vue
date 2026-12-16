@@ -540,14 +540,12 @@ export default {
         // is visible in the editor pane immediately (David, 2026-09-09).
         this.$emit('applied', out);
       } catch (e) {
-        // The rejection's shape (httpService envelope or raw axios error) is
-        // httpService's knowledge, read through its one helper (#2790) — the
-        // axios-shape reads never matched the envelope, so the server
-        // message fell back to a generic one and the stale-offset refresh
-        // below never fired (#2794).
-        const body = httpErrorBody(e);
-        this.error = (body && body.message) || (e && e.message) || 'Action failed';
+        this.error = this.errorMessage(e);
         // A stale-offset 409 means content moved — refresh the findings.
+        // (The rejection's shape is httpService's knowledge, read through
+        // its helpers (#2790) — the axios-shape reads never matched the
+        // envelope, so the server message fell back to a generic one and
+        // this refresh never fired (#2794).)
         if (httpErrorStatus(e) === 409) this.load();
       } finally {
         this.busy = null;
@@ -599,13 +597,17 @@ export default {
         this.resolutions = Array.isArray(out.resolutions) ? out.resolutions : [];
         this.$emit('applied', out);
       } catch (e) {
-        // Same shape rule as apply()'s catch (#2790/#2794): the envelope
-        // carries the body under `.data`, not `.response.data`.
-        const body = httpErrorBody(e);
-        this.error = (body && body.message) || (e && e.message) || 'Action failed';
+        this.error = this.errorMessage(e);
       } finally {
         this.busy = null;
       }
+    },
+    // The server's message, whichever rejection shape carries it (httpService
+    // envelope `.data.message` or raw axios `.response.data.message`) — read
+    // through httpService's helpers (#2790/#2794), never re-derived here.
+    errorMessage(e) {
+      const body = httpErrorBody(e);
+      return (body && body.message) || (e && e.message) || 'Action failed';
     },
     excerpt(o) {
       return o && o.excerpt ? o.excerpt : null;

@@ -5,7 +5,7 @@
  * 4.2b ship. listForRepo + get work against the existing meta-row API.
  */
 
-import httpService from './httpService';
+import httpService, { httpErrorStatus } from './httpService';
 
 function notReady(reason) {
   const err = new Error('NOT_READY');
@@ -46,9 +46,9 @@ const conceptService = {
     // chain maps to a handled state: 404 anti-enumeration and 501 endpoint
     // absent in the catch below, 403 the closed-mode scope gate's authz
     // refusal that fetchOkfConcept (document-opener) maps to the same
-    // honest "unavailable" arm. One named set consumed by BOTH the options
-    // and the handlers, so the two cannot drift; an unexpected 5xx stays
-    // visible to the interceptor's toast + log.
+    // honest "unavailable" arm. The silence set is WIDER than the catch's
+    // mapping ON PURPOSE — 403 must keep travelling up to its handler —
+    // and an unexpected 5xx stays visible to the interceptor's toast + log.
     // A carried bundleVersion (#2113) pins the read: the route flags a
     // mismatch additively, and a null/empty version is NOT a pin (the
     // citation never carried one).
@@ -61,7 +61,11 @@ const conceptService = {
       );
       return res && res.data ? res.data : null;
     } catch (err) {
-      if (err && (err.status === 404 || err.status === 501)) return null;
+      // #2794 — the status is read through the dual-shape helper: the
+      // 401-retry path re-throws a RAW axios error, whose `.response.status`
+      // an envelope-only read never sees.
+      const status = httpErrorStatus(err);
+      if (status === 404 || status === 501) return null;
       throw err;
     }
   },
@@ -137,7 +141,9 @@ const conceptService = {
       );
       return res && res.data ? res.data : null;
     } catch (err) {
-      if (err && (err.status === 404 || err.status === 501)) return null;
+      // #2794 — dual-shape read, same rule as get()'s catch above.
+      const status = httpErrorStatus(err);
+      if (status === 404 || status === 501) return null;
       throw err;
     }
   },

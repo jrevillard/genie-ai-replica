@@ -20,7 +20,14 @@ jest.mock('@/services/httpService', () => ({
   post: (...args) => mockPost(...args),
   put: (...args) => mockPut(...args),
   delete: (...args) => mockDelete(...args),
-  patch: (...args) => mockPatch(...args)
+  patch: (...args) => mockPatch(...args),
+  // The dual-shape status read the service consumes (#2790) — same contract
+  // as the real helper: envelope `.status` or raw axios `.response.status`.
+  httpErrorStatus: (err) => {
+    if (!err || typeof err !== 'object') return null;
+    const status = err.status ?? err.response?.status;
+    return typeof status === 'number' ? status : null;
+  }
 }));
 
 const conceptService = require('@/services/conceptService').default;
@@ -73,6 +80,16 @@ describe('conceptService', () => {
         { silentStatuses: [403, 404, 501] }
       );
       expect(mockGet.mock.calls[0][0].startsWith('/api/')).toBe(false);
+    });
+
+    it('maps a raw-axios-shaped 404 to the honest null like the envelope one (#2794)', async () => {
+      // The 401-retry path re-throws a RAW axios error (httpService.js:238) —
+      // the rejection can arrive in either shape. The catch must read the
+      // status through the dual-shape helper, not off the envelope field.
+      mockGet.mockRejectedValue({ response: { status: 404, data: { error: 'NOT_FOUND' } } });
+      await expect(conceptService.get('r-1', 'c-1')).resolves.toBeNull();
+      mockGet.mockRejectedValue({ response: { status: 501, data: { error: 'NOT_IMPLEMENTED' } } });
+      await expect(conceptService.get('r-1', 'c-1')).resolves.toBeNull();
     });
 
     it('a carried bundleVersion pins the read (?bundle_version=) — absent carries nothing (#2113)', async () => {

@@ -33,15 +33,14 @@ function emptyConversation() {
   };
 }
 
-// Shared by the abort path and rehydration: close the streaming turn
-// and surface the retry affordance through isError. The question that
-// triggered the dead answer is marked too — the failed exchange leaves
-// the transcript as a unit (the retry splices both), so no half of it
-// can leak into a later request's context.
-function markTriggeringQuestion(entry) {
-  for (let i = entry.messages.length - 2; i >= 0; i--) {
-    if (entry.messages[i].sender === 'user') {
-      entry.messages[i].isError = true;
+// Marks the question that triggered the dead answer sitting at
+// `fromExclusiveEnd` (exclusive): the nearest user message before it. The
+// failed exchange leaves the transcript as a unit (the retry splices both),
+// so no half of it can leak into a later request's context.
+function markTriggeringQuestion(messages, fromExclusiveEnd) {
+  for (let i = fromExclusiveEnd - 1; i >= 0; i--) {
+    if (messages[i].sender === 'user') {
+      messages[i].isError = true;
       break;
     }
   }
@@ -55,7 +54,7 @@ function markEntryInterrupted(entry) {
   if (last && last.sender === 'bot' && last.isStreaming) {
     last.isStreaming = false;
     last.isError = true;
-    markTriggeringQuestion(entry);
+    markTriggeringQuestion(entry.messages, entry.messages.length - 1);
   }
 }
 
@@ -75,12 +74,7 @@ export function markPersistedInterruptions(messages) {
     if (!m || m.sender !== 'bot' || !m.metadata || !m.metadata.answer_interrupted) continue;
     m.isError = true;
     m.errorKey = 'chatbot.streamingError';
-    for (let q = i - 1; q >= 0; q--) {
-      if (list[q] && list[q].sender === 'user') {
-        list[q].isError = true;
-        break;
-      }
-    }
+    markTriggeringQuestion(list, i);
   }
 }
 
@@ -190,8 +184,7 @@ const mutations = {
     // drift — the partial answer renders the existing retry affordance
     // instead of reading as final.
     if (metadata && metadata.answer_interrupted) {
-      markPersistedInterruptions([last]);
-      markTriggeringQuestion(entry);
+      markPersistedInterruptions(entry.messages);
     }
   },
   setTranslation(st, text) {
@@ -222,7 +215,7 @@ const mutations = {
       // the notification in its own translation context; null when the
       // reason is prose the server wrote.
       last.errorKey = errorKey || null;
-      markTriggeringQuestion(entry);
+      markTriggeringQuestion(entry.messages, entry.messages.length - 1);
     }
     st.agentActivity = freshAgentActivity();
   },

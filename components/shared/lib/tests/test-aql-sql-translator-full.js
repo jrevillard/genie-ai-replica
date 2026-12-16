@@ -1448,6 +1448,18 @@ const testSuite = [
     expectedSql: `SELECT d._id FROM queries AS q JOIN documents AS d ON d._id = q._to WHERE q.x == 1`
   },
   {
+    description: '[#2757] a doubly parenthesized join is dropped too (#2757)',
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER ((d._id == q._to)) RETURN d._id`,
+    expectedSql: `SELECT d._id FROM queries AS q JOIN documents AS d ON d._id = q._to WHERE q.x == 1`
+  },
+  {
+    description: '[#2757] a spaced != comparison is not read as a prefix ! (#2757)',
+    // The conjunction branch matched the `!` of `!=` first, so the `=`
+    // then hit the comparison branch in operand position and refused.
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d._id == q._to AND d.x != 1 RETURN d._id`,
+    expectedSql: `SELECT d._id FROM queries AS q JOIN documents AS d ON d._id = q._to WHERE (q.x == 1) AND (d.x != 1)`
+  },
+  {
     description: '[#2757] a comparison left by the join strip is refused (#2757)',
     aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d._id == q._to == 1 RETURN d._id`,
     expectedError: 'join condition leaves an unreadable filter',

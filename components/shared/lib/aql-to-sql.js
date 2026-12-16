@@ -289,10 +289,11 @@ class AqlToSqlTranslator {
           }
         }
         const extraFilters = filterParts.flatMap((f) => {
-          // A filter that is only empty groups is what a parenthesized
-          // join leaves behind: it carries no predicate, exactly like the
-          // unparenthesized join, which leaves nothing at all.
-          if (/^(\(\s*\)\s*)+$/.test(f.trim())) return [];
+          // A filter that is only parentheses and whitespace is what a
+          // parenthesized join leaves behind (however deeply nested): it
+          // carries no predicate, exactly like the unparenthesized join,
+          // which leaves nothing at all.
+          if (/^[\s()]*$/.test(f)) return [];
           this._requireReadableFilter(f);
           return [this._translateExpression(f)];
         });
@@ -374,8 +375,9 @@ class AqlToSqlTranslator {
         i++;
         continue;
       }
-      // A conjunction is a whole word, and NOT / ! open an operand.
-      const conjunction = text.slice(i).match(/^(&&|\|\||!|\b(AND|OR|NOT|XOR)\b)/i);
+      // A conjunction is a whole word, and NOT / ! open an operand. The
+      // `!` of a `!=` comparison is not the prefix negation.
+      const conjunction = text.slice(i).match(/^(&&|\|\||!(?!=)|\b(AND|OR|NOT|XOR)\b)/i);
       if (conjunction && !(i > 0 && /[\w.:]/.test(text[i - 1]))) {
         const isPrefix = /^(NOT|!)$/i.test(conjunction[0]);
         if (expectOperand && !isPrefix) refused();

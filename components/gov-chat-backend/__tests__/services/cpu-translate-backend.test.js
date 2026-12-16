@@ -298,10 +298,14 @@ describe('CpuTranslateBackend', () => {
     it('a fresh worker clearing init erases the stale death from workerError', () => {
       backend.initialized = true;
       backend.workerReady = true;
-      const messageHandler = lastHandler('message');
 
-      lastHandler('exit')(1); // death, worker replaced
-      messageHandler({ type: 'init', success: true });
+      // The death is recorded first: a thread-level error latches it.
+      lastHandler('error')(new Error('thread-level failure'));
+      expect(backend.workerError).toBeInstanceOf(Error);
+
+      // The replacement worker loads: the stale death is no longer the
+      // backend's current state.
+      lastHandler('message')({ type: 'init', success: true });
 
       expect(backend.workerError).toBeNull();
     });

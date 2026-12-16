@@ -438,6 +438,23 @@ def test_streamed_transport_failures_classify_like_the_whole_body_path(failure):
     assert streamed.value.__cause__ is failure
 
 
+def test_a_synchronous_factory_raise_is_classified_too():
+    """The parity above proves the failure raised at the FIRST read; a plain
+    ``post_stream`` that raises before returning its iterator is the other
+    half of the same promise ('every transport failure is transient') and
+    used to escape raw (#2751)."""
+
+    class _FactoryRaisingTransport:
+        def post_stream(self, url, headers, payload, timeout_s):
+            raise httpx.ConnectError("connection refused")
+
+    with pytest.raises(VllmTransientError) as streamed:
+        asyncio.run(_collect(_FactoryRaisingTransport(), lambda t: None))
+
+    assert "ConnectError" in str(streamed.value)
+    assert isinstance(streamed.value.__cause__, httpx.ConnectError)
+
+
 # ---------------------------------------------------------------------
 # The stream's tolerance of a non-conformant framing (issues #2394,
 # #2395)

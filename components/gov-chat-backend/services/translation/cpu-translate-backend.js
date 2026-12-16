@@ -32,8 +32,9 @@ if (rawTimeoutMs !== undefined && rawTimeoutMs !== '') {
 }
 
 // Consecutive re-spawns of a worker that keeps dying after initialization,
-// before the backend gives up (the counter resets on a successful init):
-// a crash loop must not reload the model forever (#2739).
+// before the backend gives up (the counter resets only on a COMPLETED
+// translation, never on an init success): a crash loop must not reload the
+// model forever (#2739).
 const MAX_RESPAWN_ATTEMPTS = 3;
 
 /**
@@ -60,8 +61,9 @@ class CpuTranslateBackend {
     this.initialized = false;
     this.workerError = null;
     this.languageMap = null;
-    // Consecutive re-spawns since the last successful init: a worker that
-    // keeps dying (a crash loop during model load) must not reload forever.
+    // Consecutive re-spawns since the last COMPLETED translation (an init
+    // success does not reset it): a worker that keeps dying must not
+    // reload the model forever.
     this.respawnAttempts = 0;
     // Set by terminate(): a shutdown's exit event must never re-spawn.
     this.shuttingDown = false;
@@ -121,15 +123,19 @@ class CpuTranslateBackend {
       // Handle worker exit
       this.worker.on('exit', (code) => {
         // A stale exit from a replaced worker: the live one already took
-        // over the state, so this event must not drain or re-spawn.
-        if (this.worker !== spawned) {
+        // over the state, so this event must not drain or re-spawn. The
+        // one exception is a shutdown's late exit after terminate() already
+        // nulled the worker: nothing can serve the queue, so it drains.
+        if (this.worker !== spawned && !this.shuttingDown) {
           return;
         }
         if (code !== 0) {
           logger.error(`[CPU-BACKEND] Worker stopped with exit code ${code}`);
         }
         this.workerReady = false;
-        this.worker = null;
+        if (this.worker === spawned) {
+          this.worker = null;
+        }
         // A hard death sends no error message: drain the in-flight
         // translations with the real cause instead of leaving them to the
         // timeout, which would mislabel them "Translation timed out"

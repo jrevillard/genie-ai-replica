@@ -1559,6 +1559,16 @@ const testSuite = [
     expectedSql: `SELECT d._id FROM queries AS q JOIN documents AS d ON d._id = q._to WHERE (q.x == 1) AND (d.items[1:] != [])`
   },
   {
+    description: '[#2757] a ternary else branch with no space after the colon stays readable (#2757)',
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d._id == q._to AND (d.x ? d.a :d.b) RETURN d._id`,
+    expectedSql: `SELECT d._id FROM queries AS q JOIN documents AS d ON d._id = q._to WHERE (q.x == 1) AND ((d.x ? d.a :d.b))`
+  },
+  {
+    description: '[#2757] a ternary then branch that is a bind variable stays readable (#2757)',
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d._id == q._to AND (d.x ? @x : d.y) RETURN d._id`,
+    expectedSql: `SELECT d._id FROM queries AS q JOIN documents AS d ON d._id = q._to WHERE (q.x == 1) AND ((d.x ? :x : d.y))`
+  },
+  {
     description: '[#2757] a slice inside a ternary branch is not the ternary separator (#2757)',
     // The `:` of `d.items[1:]` sits inside brackets: it closes no ternary.
     aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d._id == q._to AND (d.x ? d.items[1:] : d.y) != [] RETURN d._id`,

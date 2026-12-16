@@ -443,12 +443,13 @@ class AqlToSqlTranslator {
         i++;
         continue;
       }
-      if (
-        char === ':' &&
-        ternaryDepths.length > 0 &&
-        ternaryDepths[ternaryDepths.length - 1] === bracketDepth &&
-        !/\w/.test(text[i + 1] || ' ')
-      ) {
+      if (char === ':' && ternaryDepths.length > 0 && ternaryDepths[ternaryDepths.length - 1] === bracketDepth) {
+        // In operand position a `:` starts a bind variable (`? :x : d.y`):
+        // its name is the operand. Anywhere else it is the separator.
+        if (expectOperand && /\w/.test(text[i + 1] || '')) {
+          i++;
+          continue;
+        }
         if (expectOperand) refused();
         ternaryDepths.pop();
         expectOperand = true;

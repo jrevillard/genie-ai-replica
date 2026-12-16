@@ -258,7 +258,7 @@ function createConceptDedup(deps) {
     } finally {
       // #2481: the terminal mirror is awaited so any replica's poll reads the
       // final state (the lease would otherwise read it as failed later).
-      job.finished_at = new Date().toISOString();
+      job.finished_at = clockNow().toISOString();
       // A failed terminal mirror leaves a running doc until the registry's
       // retries land (or give up): say so at the worker, the only place that
       // knows the job itself succeeded.

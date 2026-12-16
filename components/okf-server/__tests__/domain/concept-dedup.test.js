@@ -111,17 +111,35 @@ describe('concept-dedup factory — the paged load loop', () => {
 });
 
 describe('concept-dedup factory — the terminal mirror', () => {
-  test('a finished analysis SETTLES the registry: the shared doc carries the final state (#2481)', async () => {
-    const deps = makeDeps();
-    const settleSpy = jest.spyOn(deps.jobs, 'settle');
+  test('a finished analysis AWAITS the registry settle and warns when the mirror did not land (#2481)', async () => {
+    // A settle that answers false (the write did not land): the worker must
+    // have awaited it and said so. A fire-and-forget settle would let the
+    // warn escape the test.
+    const settled = [];
+    const settleStub = jest.fn(async (job) => {
+      settled.push(job.status);
+      return false;
+    });
+    const deps = makeDeps({ jobs: { create: createJobRegistry({ prefix: 'dd' }).create, get: async (id) => null, settle: settleStub } });
     const svc = createConceptDedup(deps);
-    const snap = await settle(svc, svc.startAnalysis('r-1'));
-    expect(snap.status).toBe('done');
+    svc.startAnalysis('r-1');
+    await new Promise((r) => setTimeout(r, 20));
     // Without the terminal settle the doc keeps its initial 'running'
     // snapshot and a cross-replica poll past the lease window rewrites a
     // SUCCESSFUL job to failed.
-    expect(settleSpy).toHaveBeenCalledWith(expect.objectContaining({ status: 'done' }), { immediate: true });
-    expect(snap.finished_at).toEqual(expect.any(String));
+    expect(settleStub).toHaveBeenCalledWith(expect.objectContaining({ status: 'done' }), { immediate: true });
+    expect(settled).toEqual(['done']);
+    expect(deps.logger.warn).toHaveBeenCalledWith(
+      'OKF dedup analysis: terminal state not yet mirrored to the shared doc',
+      expect.objectContaining({ job_id: expect.any(String) })
+    );
+  });
+
+  test('the finished_at stamp comes from the injected clock', async () => {
+    const deps = makeDeps();
+    const svc = createConceptDedup(deps);
+    const snap = await settle(svc, svc.startAnalysis('r-1'));
+    expect(snap.finished_at).toBe('2026-12-15T00:00:00.000Z');
   });
 });
 

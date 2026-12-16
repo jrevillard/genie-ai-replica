@@ -7,7 +7,6 @@ change requires manual action from deployers.
 ---
 
 ## Unreleased
-## Unreleased
 
 ### A deployment that serves the agent must provision the audit key
 

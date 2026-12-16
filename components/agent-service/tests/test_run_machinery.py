@@ -224,16 +224,26 @@ from capabilities.model import ToolCallRequest as _ToolCallRequest
 
 
 class _RecordingAudit:
-    """The RunAudit double: records the rows the dispatch measured."""
+    """The RunAudit double: records the rows the dispatch measured — and
+    the moment the resolution was asked for, relative to the dispatch."""
 
     def __init__(self, failure: Exception | None = None) -> None:
         self.rows = []
         self._failure = failure
+        self.resolved_before_dispatch = None
+        self._dispatching = False
 
-    async def record_call(self, request, result_payload, *, duration_ms, bytes):
+    def resolve_idempotency_key(self, tool, arguments):
+        # The production contract: the resolution happens BEFORE the
+        # dispatch awaits (the executor consumes the carry's head on
+        # success, #2307) — record the flag the dispatch flips.
+        self.resolved_before_dispatch = not self._dispatching
+        return "resolved-key"
+
+    async def record_call(self, request, result_payload, *, duration_ms, bytes, idempotency_key):
         if self._failure is not None:
             raise self._failure
-        self.rows.append((request, dict(result_payload), duration_ms, bytes))
+        self.rows.append((request, dict(result_payload), duration_ms, bytes, idempotency_key))
 
 
 def _audited_dispatcher(audit=None, **registry_kwargs):
@@ -268,12 +278,17 @@ def test_a_measured_dispatch_writes_one_row_with_the_measured_facts():
     request = _ToolCallRequest(call_id="c1", name=TOOL.name, arguments={})
     result_json = asyncio.run(dispatch_measured(dispatcher, dispatcher._monitor, request))
     assert len(audit.rows) == 1
-    row_request, payload, duration_ms, audit_bytes = audit.rows[0]
+    row_request, payload, duration_ms, audit_bytes, key = audit.rows[0]
     assert row_request is request
     assert payload == {"result": {"outcome": "success"}}
     assert duration_ms >= 0.0
     # ONE serialization home: the audit's bytes are the reported bytes.
     assert audit_bytes == len(result_json.encode("utf-8"))
+    # The key resolution happened BEFORE the dispatch awaited, and the
+    # row records the resolved value (never a post-dispatch re-read of
+    # the carry — the executor consumes its head on success, #2307).
+    assert audit.resolved_before_dispatch is True
+    assert key == "resolved-key"
 
 
 def test_a_declared_error_maps_to_the_error_row():
@@ -297,7 +312,7 @@ def test_a_declared_error_maps_to_the_error_row():
     asyncio.run(
         dispatch_measured(dispatcher, dispatcher._monitor, _ToolCallRequest(call_id="c1", name=TOOL.name, arguments={}))
     )
-    row_request, payload, _duration, _bytes = audit.rows[0]
+    row_request, payload, _duration, _bytes, _key = audit.rows[0]
     assert payload["error"]["code"] == "authorization_failure"
 
 

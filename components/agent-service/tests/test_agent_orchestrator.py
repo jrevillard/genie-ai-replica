@@ -52,7 +52,7 @@ from agent.continuation import (
     parse_continuation,
     serialize_continuation,
 )
-from agent.events import BFF_FRAME_NAMES, AgentEvent, EventKind
+from agent.events import BFF_FRAME_NAMES, AgentEvent
 from agent.orchestrator import (
     AdmissionRefused,
     AgentRunRequest,
@@ -2308,8 +2308,9 @@ def test_a_cancelled_run_finalizes_cancelled(tmp_path):
     honest: the outcome the usage record carries, the partial spend."""
     import asyncio as _asyncio
 
-    from agent.runtime import OUTCOME_CANCELLED as CANCELLED
     from conftest import FakeRunStore
+
+    from agent.runtime import OUTCOME_CANCELLED as CANCELLED
 
     class _HangingModel:
         async def complete(self, messages, tool_definitions, *, max_output_tokens, response_format=None, on_delta=None):
@@ -2334,8 +2335,9 @@ def test_a_store_outage_at_start_refuses_the_run(tmp_path):
     """Fail-closed at the door: a run whose record cannot start is a run
     whose evidence cannot be written — the refusal propagates before any
     stream byte (the surface maps it to the honest 503 family)."""
-    from agent.run_store import RunStoreUnavailable
     from conftest import FakeRunStore
+
+    from agent.run_store import RunStoreUnavailable
 
     store = FakeRunStore(fail_start=RunStoreUnavailable("the store did not answer"))
     orchestrator, _, _ = _orchestrator(ScriptedLoopModel(multihop_turns()), fake_port(), tmp_path, run_store=store)
@@ -2347,8 +2349,9 @@ def test_a_store_failure_at_finish_never_fails_the_delivered_answer(tmp_path):
     """The evidence for a DELIVERED answer is the audit rows — already
     written fail-closed during the run. The terminal write is fail-soft:
     a store that answers too late logs, never fails the stream tail."""
-    from agent.run_store import RunStoreUnavailable
     from conftest import FakeRunStore
+
+    from agent.run_store import RunStoreUnavailable
 
     store = FakeRunStore(fail_finish=RunStoreUnavailable("the store answered too late"))
     orchestrator, _, _ = _orchestrator(
@@ -2366,19 +2369,40 @@ def test_a_dark_run_store_touches_nothing(tmp_path):
     assert record.outcome == OUTCOME_ANSWERED
 
 
-def test_the_trace_rides_beside_the_stream_sink(tmp_path, caplog):
+def test_the_trace_rides_beside_the_stream_sink(tmp_path):
     """The tracer sees every event except the per-chunk one — the emitter
-    tees to both sinks (R2). The REAL tracer runs: the caplog reads the
-    trace logger's records."""
+    tees to both sinks (R2). The REAL tracer runs: the capture rides the
+    trace logger DIRECTLY (the wiring sets propagate=False, so a root
+    handler — caplog's — sees nothing once any earlier test wired the
+    logger; a direct handler is order-independent)."""
+    import logging as _logging
+
     from agent.trace import LOGGER_NAME
 
-    turns = tuple(
-        replace(turn, prompt_tokens=10, completion_tokens=5)
-        for turn in multihop_turns(judge_reply='{"verdict": "grounded"}')
-    )
-    orchestrator, _, _ = _orchestrator(ScriptedLoopModel(turns), fake_port(), tmp_path)
-    with caplog.at_level(logging.INFO, logger=LOGGER_NAME):
+    records: list[_logging.LogRecord] = []
+
+    class _Capture(_logging.Handler):
+        def emit(self, record):
+            records.append(record)
+
+    logger = _logging.getLogger(LOGGER_NAME)
+    # The production wiring (idempotent) — it sets the level the trace
+    # emits at (INFO); without it a NOTSET logger inherits WARNING and
+    # drops the records before any handler.
+    from agent.trace import wire_run_event_logging
+
+    wire_run_event_logging()
+    capture = _Capture()
+    logger.addHandler(capture)
+    try:
+        turns = tuple(
+            replace(turn, prompt_tokens=10, completion_tokens=5)
+            for turn in multihop_turns(judge_reply='{"verdict": "grounded"}')
+        )
+        orchestrator, _, _ = _orchestrator(ScriptedLoopModel(turns), fake_port(), tmp_path)
         asyncio.run(orchestrator.run(_request()))
-    kinds = [record.getMessage() for record in caplog.records if record.name == LOGGER_NAME]
-    assert any("run_started" in message for message in kinds)
-    assert not any("text_message_content" in message for message in kinds)
+    finally:
+        logger.removeHandler(capture)
+    messages = [record.getMessage() for record in records]
+    assert any("run_started" in message for message in messages)
+    assert not any("text_message_content" in message for message in messages)

@@ -67,6 +67,16 @@ _TTL_FIELD = "expires_at"
 # key material — and the reader recomputes it.
 _FINISH_AQL = f"FOR d IN {_RUNS} FILTER d._key == @run_id UPDATE d WITH @patch IN {_RUNS} RETURN OLD._key"
 
+# The audit finalize: a COUNT-ONLY patch (the MAC'd call count onto the
+# run record) — never the terminal facts. A store blip between this
+# update and the run's own finish_run must not strand a phantom outcome
+# on the record: the count pair is the only thing this write owns.
+_FINALIZE_AQL = (
+    f"FOR d IN {_RUNS} FILTER d._key == @run_id "
+    f"UPDATE d WITH {{ audit_call_count: @count, audit_call_count_mac: @mac }} IN {_RUNS} "
+    f"RETURN OLD._key"
+)
+
 # The reader's row fetch: the run's rows, ordered by rank — the ordinal
 # sequence the integrity gate judges.
 _ROWS_AQL = f"FOR d IN {_AUDIT} FILTER d.run_id == @run_id SORT d.rank ASC RETURN d"
@@ -269,15 +279,14 @@ class ArangoRunStore:
         """The run's MAC'd call count: the rows this process wrote, MAC'd
         onto the run record. A run that never finalized (a crash mid-run)
         leaves the record without the pair — the reader answers red, the
-        honest answer for a truncated audit."""
+        honest answer for a truncated audit. The patch is COUNT-ONLY: the
+        record's outcome, completion time and last seq belong to the
+        run's own finish_run, never to this write."""
         count = self._counts.pop(run_id, 0)
-        await self.finish_run(
-            run_id,
-            outcome="audited",
-            finished_at=self._now(),
-            last_seq=None,
-            execution_versions=None,
-            audit_call_count=count,
+        await self._aql(
+            _FINALIZE_AQL,
+            {"run_id": run_id, "count": count, "mac": _count_mac(self._mac_secret, run_id, count)},
+            "the audit finalize",
         )
         return count
 

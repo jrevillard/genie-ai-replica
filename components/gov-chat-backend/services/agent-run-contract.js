@@ -424,16 +424,15 @@ function seamRunOutcome(event, usageRecord) {
  * @param {string} params.queryId - The `queries` doc key.
  * @param {string} params.logPrefix - The log-event prefix (the consumer's name).
  * @param {Function} params.gate - () => boolean, the write-honesty gate.
- * @returns {{persistRunStart: Function, persistRelayOutcome: Function, latchedOutcome: Function}}
+ * @returns {{persistRunStart: Function, persistRelayOutcome: Function}}
  */
 function createAgentRunAttribution({ queryService, queryId, logPrefix, gate }) {
   let outcomePersisted = false;
-  // The latched RELAY fact (the first one wins). No longer read by the
-  // metadata assembly (ADR-017 D5, #2409): a relay classification is not
-  // a block fact — the block's outcome is the agent's, verbatim from the
-  // seam. The latch now only keeps ONE relay write honest (a deadline
-  // fire's `timed_out` is never re-written by the teardown it caused).
-  let latchedOutcome = null;
+  // ONE relay write per run (the first fact wins) — a deadline fire's
+  // `timed_out` is never re-written by the teardown it caused. No reader
+  // exposes the latched value: a relay classification is not a block
+  // fact (ADR-017 D5, #2409), and the metadata assembly never consults
+  // it.
   const fireAndForget = (write, event) => {
     Promise.resolve(write()).catch((err) =>
       logger.error(`${logPrefix}.attribution_persist_failed`, { queryId, event, error: err.message })
@@ -446,16 +445,7 @@ function createAgentRunAttribution({ queryService, queryId, logPrefix, gate }) {
     persistRelayOutcome(relayOutcome) {
       if (outcomePersisted || !relayOutcome || !gate()) return;
       outcomePersisted = true;
-      latchedOutcome = relayOutcome;
       fireAndForget(() => queryService.persistRelayOutcome(queryId, relayOutcome), 'relay_outcome');
-    },
-    /**
-     * The terminal outcome already latched (null when none was recorded).
-     *
-     * @returns {string|null}
-     */
-    latchedOutcome() {
-      return latchedOutcome;
     }
   };
 }

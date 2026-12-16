@@ -65,8 +65,8 @@ def test_record_call_builds_the_row_and_escalates_the_rank():
     request = ToolCallRequest(call_id="c1", name="search_knowledge", arguments={"q": "x"})
 
     async def scenario():
-        await audit.record_call(request, {"result": {"rows": []}}, duration_ms=12.5, bytes=42)
-        await audit.record_call(request, {"result": {"rows": []}}, duration_ms=3.0, bytes=7)
+        await audit.record_call(request, {"result": {"rows": []}}, duration_ms=12.5, bytes=42, idempotency_key=None)
+        await audit.record_call(request, {"result": {"rows": []}}, duration_ms=3.0, bytes=7, idempotency_key=None)
 
     asyncio.run(scenario())
     assert [row.call_id for row in store.rows] == ["c1", "c1"]
@@ -80,16 +80,24 @@ def test_error_envelope_maps_to_the_error_outcome_and_its_code():
     audit = _collaborator(store)
     request = ToolCallRequest(call_id="c2", name="search_knowledge", arguments={"q": "x"})
     payload = {"error": {"code": "unauthorized", "operation": None, "message": "no"}}
-    asyncio.run(audit.record_call(request, payload, duration_ms=1.0, bytes=3))
+    asyncio.run(audit.record_call(request, payload, duration_ms=1.0, bytes=3, idempotency_key=None))
     assert store.rows[0].outcome == "error"
     assert store.rows[0].error_code == "unauthorized"
 
 
-def test_idempotency_key_resolves_readonly_from_the_carry():
+def test_the_resolved_key_is_recorded_as_given():
+    """The caller resolves BEFORE the dispatch and hands the value in:
+    the executor consumes the carry's head on success (#2307), so the row
+    must record the key the dispatch actually rode — the audit never
+    re-resolves (a post-dispatch resolution would name the NEXT
+    sibling's key)."""
     store = FakeStore()
     audit = _collaborator(store, carry=CARRY)
     request = ToolCallRequest(call_id="c3", name="book_slot", arguments={"slot": "am", "date": "2027-01-02"})
-    asyncio.run(audit.record_call(request, {"result": {"booked": True}}, duration_ms=5.0, bytes=10))
+    resolved = audit.resolve_idempotency_key(request.name, request.arguments)
+    asyncio.run(
+        audit.record_call(request, {"result": {"booked": True}}, duration_ms=5.0, bytes=10, idempotency_key=resolved)
+    )
     row = store.rows[0]
     assert row.idempotency_key == "idem-key-1"
     # The approval facts ride exactly when a key resolved (an approval-gated
@@ -103,7 +111,7 @@ def test_no_key_means_no_approval_facts():
     store = FakeStore()
     audit = _collaborator(store, carry=CARRY)
     request = ToolCallRequest(call_id="c4", name="search_knowledge", arguments={"q": "x"})
-    asyncio.run(audit.record_call(request, {"result": {}}, duration_ms=1.0, bytes=2))
+    asyncio.run(audit.record_call(request, {"result": {}}, duration_ms=1.0, bytes=2, idempotency_key=None))
     row = store.rows[0]
     assert row.idempotency_key is None
     assert row.approved_by is None and row.approved_at is None
@@ -114,7 +122,7 @@ def test_store_refusal_propagates_fail_closed():
     audit = _collaborator(store)
     request = ToolCallRequest(call_id="c5", name="search_knowledge", arguments={"q": "x"})
     with pytest.raises(RunStoreUnavailable):
-        asyncio.run(audit.record_call(request, {"result": {}}, duration_ms=1.0, bytes=2))
+        asyncio.run(audit.record_call(request, {"result": {}}, duration_ms=1.0, bytes=2, idempotency_key=None))
 
 
 def test_run_record_shape_carries_the_lifecycle_fields():

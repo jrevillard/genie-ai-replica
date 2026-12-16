@@ -181,18 +181,33 @@ class RunAudit:
         self._now = now
 
     def resolve_idempotency_key(self, tool: str, arguments: dict) -> str | None:
-        """The carried key for THIS call, read-only — the executor consumes
-        the head; the audit resolves the same head without consuming."""
+        """The carried key for THIS call, read-only. The caller resolves
+        BEFORE the dispatch and hands the value back to :meth:`record_call`
+        — the MCP executor consumes the carry's head ON SUCCESS
+        (``agent/sources.py``, #2307), so a resolution taken AFTER the
+        dispatch would name the NEXT sibling's key on a multi-sibling
+        identity and the row would contradict the executor's ledger."""
         siblings = self._carry.get(tool, {}).get(canonical_json(arguments))
         return siblings[0] if siblings else None
 
     async def record_call(
-        self, request: ToolCallRequest, result_payload: dict, *, duration_ms: float, bytes: int
+        self,
+        request: ToolCallRequest,
+        result_payload: dict,
+        *,
+        duration_ms: float,
+        bytes: int,
+        idempotency_key: str | None,
     ) -> None:
+        """The dispatched call's row. ``idempotency_key`` is the value
+        resolved BEFORE the dispatch (see :meth:`resolve_idempotency_key`)
+        — never re-resolved here. One clock instant for the row's three
+        timestamps: dispatched_at, approved_at and the expiry base are the
+        SAME instant (the row documents one dispatch)."""
         error = result_payload.get("error") if isinstance(result_payload, dict) else None
         outcome = "error" if error is not None else "ok"
         error_code = error.get("code") if isinstance(error, dict) else None
-        idempotency_key = self.resolve_idempotency_key(request.name, request.arguments)
+        now = self._now()
         approved = idempotency_key is not None
         await self._store.record_tool_call(
             ToolAuditEntry(
@@ -203,11 +218,11 @@ class RunAudit:
                 error_code=error_code,
                 duration_ms=duration_ms,
                 bytes=bytes,
-                dispatched_at=self._now(),
-                expires_at=self._now() + self._retention_s,
+                dispatched_at=now,
+                expires_at=now + self._retention_s,
                 arguments=dict(request.arguments),
                 idempotency_key=idempotency_key,
                 approved_by=self._caller_identity if approved else None,
-                approved_at=self._now() if approved else None,
+                approved_at=now if approved else None,
             )
         )

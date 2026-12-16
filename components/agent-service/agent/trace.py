@@ -51,7 +51,7 @@ class RunEventTracer:
             return
         tool: str | None = None
         if event.kind is EventKind.TOOL_CALL_STARTED:
-            name = event.payload.get("name")
+            name = (event.payload or {}).get("name")
             tool = name if isinstance(name, str) else None
             if event.call_id and tool is not None:
                 self._tool_of_call[event.call_id] = tool

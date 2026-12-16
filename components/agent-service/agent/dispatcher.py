@@ -208,6 +208,15 @@ async def dispatch_measured(dispatcher: ToolDispatcher, monitor: RunBudgetMonito
     duration and the ONE serialization's bytes. A store refusal on the row
     propagates — fail-closed: the model never reads a result whose
     evidence did not land."""
+    # The carried key resolves BEFORE the dispatch: the executor consumes
+    # the carry's head on success (#2307), so a post-dispatch resolution
+    # would name the NEXT sibling's key on a multi-sibling identity — the
+    # row must record the key the dispatch actually rode.
+    resolved_key = (
+        dispatcher.audit.resolve_idempotency_key(request.name, request.arguments)
+        if dispatcher.audit is not None
+        else None
+    )
     started = time.perf_counter()
     result = await dispatcher.dispatch(request)
     duration_ms = (time.perf_counter() - started) * 1000
@@ -215,5 +224,7 @@ async def dispatch_measured(dispatcher: ToolDispatcher, monitor: RunBudgetMonito
     result_bytes = len(result_json.encode("utf-8"))
     monitor.record_evidence(result_bytes)
     if dispatcher.audit is not None:
-        await dispatcher.audit.record_call(request, result, duration_ms=duration_ms, bytes=result_bytes)
+        await dispatcher.audit.record_call(
+            request, result, duration_ms=duration_ms, bytes=result_bytes, idempotency_key=resolved_key
+        )
     return result_json

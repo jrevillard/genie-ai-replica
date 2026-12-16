@@ -267,15 +267,9 @@ async function proxyAgentRun({
     // (the verdict was never terminaled; the `false` rationale covers
     // COMPLETED turns only, and `answer_interrupted` already distinguishes
     // interrupted-ness). A disconnect before any text chunk leaves the
-    // at-start doc unanswered — nothing is fabricated. The `cancelled`
-    // outcome rides exactly ONE write: with partial text, the
-    // partial save's assembled metadata carries it (merging the run-start
-    // block instead of clobbering it) and the standalone patch stays
-    // latched OFF — a fire-and-forget patch racing the save would be a
-    // second read-merge-write whose stale metadata could overwrite the
-    // save's assembled block (losing `answer_interrupted`); the patch fires
-    // only as the save's failure fallback. Without partial text, the patch
-    // is the one write.
+    // at-start doc unanswered — nothing is fabricated. `cancelled` is a
+    // RELAY fact (ADR-017 D5): the block carries no outcome and the root
+    // patch lands after the save settles.
     if (fullResponseText) {
       // The block assembles WITHOUT an outcome: `cancelled` is a relay
       // classification, not a seam fact (ADR-017 D5, #2409) — the agent's

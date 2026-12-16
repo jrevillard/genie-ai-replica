@@ -56,8 +56,9 @@
 // listConceptsMetaPage(repoId, offset, limit)
 
 /** Ensure a persistent index exists on [fields]; never throws. Answers
- * true when the index is (now) present — the DOMAIN caches on true only
- * (a failure retries on the next call). */
+ * true when the index is (now) present, else the failure message — the
+ * DOMAIN caches on true only (a failure retries on the next call) and
+ * warns with the message. */
 // ensureTreeIndex(collection, fields)
 
 /** .exists() BARE — an absent collection answers false, a transient DB

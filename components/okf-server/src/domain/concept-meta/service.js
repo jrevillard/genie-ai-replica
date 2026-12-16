@@ -616,12 +616,13 @@ function createConceptMetaService(deps) {
   async function ensureTreeIndex(_db, collection, fields) {
     const key = `${collection}:${fields.join(',')}`;
     if (treeIndexReady.has(key)) return;
-    // the ensure/never-throw rule rides the store adapter; cached on true only
-    if (await store.ensureTreeIndex(collection, fields)) {
-      logger.info(`okf.tree index ensured (large-repo read path)`, { collection, fields });
+    // the ensure/never-throw rule rides the store adapter (the error message
+    // rides the answer); cached on success only — a failure retries next call
+    const ensured = await store.ensureTreeIndex(collection, fields);
+    if (ensured === true) {
       treeIndexReady.add(key);
     } else {
-      logger.warn(`okf.tree index check failed (non-fatal)`, { collection, fields });
+      logger.warn(`okf.tree index check failed (non-fatal)`, { collection, fields, error: ensured });
     }
   }
 

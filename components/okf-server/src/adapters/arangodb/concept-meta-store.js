@@ -148,13 +148,13 @@ function createConceptMetaStore({ getDb, aql }) {
       const existing = await col.indexes();
       if (!existing.some((i) => i.type === 'persistent' && (i.fields || []).join(',') === fields.join(','))) {
         await col.ensureIndex({ type: 'persistent', fields });
-        return true;
       }
       return true;
-    } catch {
-      // Non-fatal by design (the batched IN-join full scan still serves);
-      // false = NOT cached — the next call retries.
-      return false;
+    } catch (err) {
+      // Non-fatal by design (the batched IN-join full scan still serves); the
+      // ERROR MESSAGE rides the answer so the domain warn keeps the legacy
+      // diagnosability. false-ish answer = NOT cached — the next call retries.
+      return err.message;
     }
   }
 

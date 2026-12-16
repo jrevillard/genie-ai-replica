@@ -1537,6 +1537,51 @@ describe('POST /api/queries — the paused turn (the JSON consumer, plan-3 Task 
     expect(updateData.metadata.agent_run.usage_record).toEqual(USAGE_RECORD);
   });
 
+  it('a paused turn clears the abstention overlay a pre-pause verdict set (the streaming lane parity)', async () => {
+    // A verdict captured before the pause certifies nothing the paused block
+    // can claim: the flag and its reason move together (the disconnect
+    // path's precedent), never a decision beside a turn with no answer.
+    axios.post.mockResolvedValue({
+      status: 200,
+      headers: {},
+      data: seamStream([
+        envelope('run_started', { question: 'Book a slot' }, { seq: 0 }),
+        envelope('verdict', INSUFFICIENCY_VERDICT, { seq: 1 }),
+        envelope('pause_requested', PAUSE_REQUESTED, { seq: 2 }),
+        envelope('run_paused', { pause_id: PAUSE_REQUESTED.pause_id, kind: PAUSE_REQUESTED.kind }, { seq: 3 }),
+        { usage_record: USAGE_RECORD }
+      ])
+    });
+
+    await postQuery();
+
+    const updateData = collections.update.mock.calls[0][1];
+    expect(updateData.metadata.abstained).toBeNull();
+    expect(updateData.metadata.abstention_reason).toBeUndefined();
+  });
+
+  it('a cut after pause_requested (no run_paused) is persisted as paused, never as a contradictory interrupted block', async () => {
+    // The pause block is complete at pause_requested (the disconnect path
+    // persists it decidable with no run_paused): the truncation rule must
+    // exclude a captured pause, exactly as the streaming lane does.
+    axios.post.mockResolvedValue({
+      status: 200,
+      headers: {},
+      data: seamStream([
+        envelope('run_started', { question: 'Book a slot' }, { seq: 0 }),
+        envelope('pause_requested', PAUSE_REQUESTED, { seq: 1 })
+      ])
+    });
+
+    await postQuery();
+
+    const updateData = collections.update.mock.calls[0][1];
+    expect(updateData.metadata.agent_run.outcome).toBe('paused');
+    expect(updateData.metadata.answer_interrupted).toBeUndefined();
+    expect(updateData.metadata.agent_run.pause.pause_id).toBe(PAUSE_REQUESTED.pause_id);
+    expect(updateData.isAnswered).toBe(false);
+  });
+
   it('a paused turn runs NO translation — the partial pre-pause text is not an answer to translate', async () => {
     // Production bug flipped red: the pre-pause partial text hit the
     // whole-answer translation leg (a GPU spend) whose result was then

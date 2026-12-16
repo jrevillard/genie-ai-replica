@@ -166,6 +166,17 @@ function agentRunTurns(messages) {
   return buildConversationTurns(messages, turnsBounds());
 }
 
+// The answered-ness rule BOTH persistence tails share (the streaming
+// finalize and the JSON createQuery tail): a paused turn is not answered
+// (the metadata's pause block is the truth — response '' + isAnswered true
+// would read as an empty answered turn), and neither is an interrupted one
+// (the marker says the text was partial — a truncated agent stream, a
+// client disconnect — and analytics filtering on isAnswered must not count
+// it as complete). ONE home so the two tails cannot drift.
+function isAnsweredMetadata(metadata) {
+  return !(metadata && metadata.agent_run && metadata.agent_run.pause) && !(metadata && metadata.answer_interrupted);
+}
+
 // The typed refusal an agent-pause endpoint answers with: the route's
 // catch reads statusCode + code and renders the machine-readable body —
 // the same typed-error contract the streaming entry maps.
@@ -1381,15 +1392,9 @@ class QueryService {
     const updateData = {
       response: responseText,
       responseTime,
-      // A paused turn is not an answered one: the metadata's pause block is
-      // the truth (the outcome 'paused' rides beside it), and the boolean
-      // must agree — response '' + isAnswered true would read as an empty
-      // answered turn. An INTERRUPTED turn is not answered either: the
-      // marker says the text was partial (a truncated agent stream, a
-      // client disconnect), and analytics filtering on isAnswered must not
-      // count it as complete.
-      isAnswered:
-        !(metadata && metadata.agent_run && metadata.agent_run.pause) && !(metadata && metadata.answer_interrupted),
+      // A paused turn is not an answered one, and neither is an interrupted
+      // one (see isAnsweredMetadata).
+      isAnswered: isAnsweredMetadata(metadata),
       metadata
     };
     // Persist the routed set (empty persists too: it RESETS stickiness).
@@ -1919,11 +1924,9 @@ class QueryService {
         response: opeaResponseContent,
         responseTime: opeaResponseTime,
         // The finalize's rule (the stream lane's twin): a paused turn is not
-        // an answered one, and neither is an interrupted one (partial text,
-        // `answer_interrupted`) — the metadata decides the boolean.
-        isAnswered:
-          !(opeaMetadata && opeaMetadata.agent_run && opeaMetadata.agent_run.pause) &&
-          !(opeaMetadata && opeaMetadata.answer_interrupted),
+        // an answered one, and neither is an interrupted one (see
+        // isAnsweredMetadata).
+        isAnswered: isAnsweredMetadata(opeaMetadata),
         metadata: opeaMetadata
       };
       // Sticky persistence (empty persists too: RESETS stickiness).

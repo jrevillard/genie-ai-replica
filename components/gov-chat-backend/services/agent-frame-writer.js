@@ -677,22 +677,16 @@ async function proxyAgentRun({
         assembleMetadata(capturedPause ? 'paused' : truncated ? 'interrupted' : 'answered'),
         capturedVerdict
       );
-      if (truncated) {
-        // The partial-save vocabulary of the disconnect path: a truncated
-        // answer must never persist indistinguishable from a complete one,
-        // and an interrupted turn's abstention decision is not final.
-        metadata.answer_interrupted = true;
-        metadata.abstained = null;
-        // The reason describes an abstention the null flag disowns: a reader
-        // keying on a non-null reason would contradict the flag.
-        delete metadata.abstention_reason;
-      }
-      if (capturedPause) {
-        // A paused turn has no answer, so a verdict captured before the
-        // pause certifies nothing this block can claim: the disconnect
-        // path's precedent (abstained null, decision never final).
+      // Neither a truncated turn nor a paused one has an answer, so a
+      // verdict captured before the cut certifies nothing this block can
+      // claim: the abstention overlay is invalidated (flag AND reason move
+      // together), and a truncated answer additionally carries the
+      // partial-save marker of the disconnect path so it never persists
+      // indistinguishable from a complete one.
+      if (truncated || capturedPause) {
         metadata.abstained = null;
         delete metadata.abstention_reason;
+        if (truncated) metadata.answer_interrupted = true;
       }
       // The post-stream whole-answer translation: the AGENTIC LEG owns it on
       // the non-relay terminal (GPU-only keyed on the routing decision,

@@ -47,6 +47,20 @@ function markTriggeringQuestion(entry) {
   }
 }
 
+// The message HOLDING a pending pause: the last bot message carrying the
+// pause card. NEVER "the last message" — the send flow pushes the user
+// message and the new bot placeholder before the pause is abandoned, so the
+// holder is then not last, and a last-only write lands on the wrong bubble.
+// One home for the identity rule (beginAgentResume, agentPauseRefused and
+// abandonAgentPause all read it).
+function pauseHolder(messages) {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m && m.sender === 'bot' && m.agentPause) return m;
+  }
+  return null;
+}
+
 // Closes the streaming turn and surfaces the retry affordance through
 // isError.
 function markEntryInterrupted(entry) {
@@ -296,14 +310,7 @@ const mutations = {
   // expiry race, #2419), and `reopenAgentPause` is what puts it back.
   beginAgentResume(st) {
     const entry = st.conversations[st.openId];
-    let target = null;
-    for (let i = entry.messages.length - 1; i >= 0; i--) {
-      const m = entry.messages[i];
-      if (m && m.sender === 'bot' && m.agentPause) {
-        target = m;
-        break;
-      }
-    }
+    const target = pauseHolder(entry.messages);
     if (target) {
       // The partial answer is set aside WITH the pause: a refusal must
       // give back what the user had already read, not just the card.
@@ -345,13 +352,8 @@ const mutations = {
   // Same identity rule as beginAgentResume: the card the user tapped.
   agentPauseRefused(st, message) {
     const entry = st.conversations[st.openId];
-    for (let i = entry.messages.length - 1; i >= 0; i--) {
-      const m = entry.messages[i];
-      if (m && m.sender === 'bot' && m.agentPause) {
-        m.agentPause.refusal = message;
-        break;
-      }
-    }
+    const holder = pauseHolder(entry.messages);
+    if (holder) holder.agentPause.refusal = message;
   },
   setAgentPauseDeciding(st, value) {
     st.agentPauseDeciding = Boolean(value);
@@ -371,13 +373,8 @@ const mutations = {
     // pending pause the holder is never last — a last-only delete leaves the
     // stale card decidable, and deciding it writes the resumed answer into
     // the newer turn's placeholder.
-    for (let i = entry.messages.length - 1; i >= 0; i--) {
-      const m = entry.messages[i];
-      if (m && m.sender === 'bot' && m.agentPause) {
-        delete m.agentPause;
-        return;
-      }
-    }
+    const holder = pauseHolder(entry.messages);
+    if (holder) delete holder.agentPause;
   }
 };
 

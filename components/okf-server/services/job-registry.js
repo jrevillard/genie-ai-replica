@@ -165,6 +165,10 @@ function createJobRegistry({ prefix, cap = 100, db = null }) {
         continue;
       }
       const ok = left > 0 && (await writeDoc(job));
+      // Superseded while the write was queued (a terminal settle deleted or
+      // reset the entry): this beat's stale count must not overwrite it, or a
+      // settled job gets its retry resurrected and the heartbeat never ends.
+      if (unmirrored.get(id) !== left) continue;
       if (ok) unmirrored.delete(id);
       else unmirrored.set(id, Math.max(0, left - 1));
     }

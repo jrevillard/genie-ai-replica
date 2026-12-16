@@ -473,6 +473,58 @@ describe('#2481 — the doc-backed job registry', () => {
     }
   });
 
+  test('a beat in flight during the settle cannot resurrect the retry (fix-review)', async () => {
+    jest.useFakeTimers();
+    try {
+      const db = fakeDb();
+      db._state.saveFails = true;
+      const registry = createJobRegistry({ prefix: 'dd', db });
+      const job = registry.create({ repo_id: 'r1' });
+      await jest.advanceTimersByTimeAsync(0); // the create write fails: Infinity arms
+      db._state.saveFails = false;
+      // Park the NEXT save (the terminal write): it lands for real, then waits,
+      // so the settle's continuation and a beat's retry overlap.
+      const realCollection = db.collection.bind(db);
+      let release;
+      const gate = new Promise((r) => {
+        release = r;
+      });
+      let parked = false;
+      db.collection = (name) => {
+        const real = realCollection(name);
+        return {
+          ...real,
+          save: async (...a) => {
+            const result = await real.save(...a);
+            if (!parked) {
+              parked = true;
+              await gate;
+            }
+            return result;
+          }
+        };
+      };
+      job.status = 'done';
+      const terminal = registry.settle(job, { immediate: true }); // its write parks
+      // The beat reads Infinity while the settle is parked and queues its retry.
+      await jest.advanceTimersByTimeAsync(LEASE_HEARTBEAT_MS);
+      db._state.saveFails = true; // ...and that queued retry will fail
+      release();
+      await terminal;
+      await jest.advanceTimersByTimeAsync(0); // the beat's retry runs and fails
+      const real = realCollection('okf_async_jobs');
+      // A new running job re-arms the heartbeat; the settled job must never be
+      // written again (a stale beat resurrecting its retry would do exactly that).
+      registry.create({ repo_id: 'r2' });
+      const calls = real.save.mock.calls.length;
+      await jest.advanceTimersByTimeAsync(3 * LEASE_HEARTBEAT_MS);
+      const after = real.save.mock.calls.slice(calls).filter(([doc]) => doc._key === job.job_id);
+      expect(after).toEqual([]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   test('a rejecting db RESOLVER on the read is an outage too, not "job absent" (#2787)', async () => {
     let fails = false;
     const db = fakeDb();

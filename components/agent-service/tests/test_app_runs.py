@@ -1119,6 +1119,35 @@ def test_a_cancel_landing_inside_the_gate_re_arms_the_pause(tmp_path, monkeypatc
     assert pause_id not in store.consumed  # the gate's own guard re-armed it
 
 
+def test_a_cancel_at_the_gate_await_after_the_consume_re_arms(tmp_path, monkeypatch):
+    """The sibling window: the consume has ALREADY completed when the
+    caller's cancellation delivers at the gate's await — the outcome is
+    in hand, so the guard re-arms without waiting for any worker."""
+    model = ScriptedLoopModel((ModelTurn(content="never reached"),))
+    store = FakePauseStore()
+    orchestrator = _runtime(model, tmp_path, pause_store=store)
+    pause_id = stored_pause(store, user_id=CALLER_IDENTITY)
+    request = app_module.AgentRunRequest(
+        question="q",
+        deadline_ms=5000,
+        context=DERIVED_CONTEXT,
+        caller_identity=CALLER_IDENTITY,
+        bearer=None,
+        resume=ResumeBody.model_validate({"pause_id": pause_id, "decisions": [{"call_index": 0, "approve": True}]}),
+    )
+
+    async def scenario():
+        task = asyncio.ensure_future(orchestrator.resume_segment(request))
+        await asyncio.sleep(0)  # the gate consumes (inline fake) and reaches its await
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(scenario())
+
+    assert pause_id not in store.consumed  # the completed outcome re-armed it
+
+
 def test_the_rearm_waits_for_the_inflight_consume_before_flipping(tmp_path, monkeypatch):
     """The race the guard must not lose: the cancellation delivers while
     the consume's write is STILL IN FLIGHT (the to_thread worker keeps

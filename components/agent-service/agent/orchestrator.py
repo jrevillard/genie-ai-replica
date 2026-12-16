@@ -540,13 +540,17 @@ async def _resume_segment(request: AgentRunRequest, *, pause_store, secret: str 
     except asyncio.CancelledError:
         # The caller died while the consume was in flight: the to_thread
         # worker keeps running and the write may still commit. WAIT for
-        # the outcome (shielded from a second cancellation) BEFORE
-        # re-arming — an unconsume issued against an uncommitted write
-        # matches nothing, and the delayed commit would strand the record
-        # consumed with no run (the exact stranding this guard prevents).
-        # A racing resume whose consume already committed and whose run
-        # already started is bounded by the minted idempotency keys: the
-        # same segment replays the same keys, the dispatch dedupes.
+        # the outcome (shielded) BEFORE re-arming — an unconsume issued
+        # against an uncommitted write matches nothing, and the delayed
+        # commit would strand the record consumed with no run (the exact
+        # stranding this guard prevents). A racing resume whose consume
+        # already committed and whose run already started is bounded by
+        # the minted idempotency keys: the same segment replays the same
+        # keys, the dispatch dedupes.
+        # RESIDUAL: a SECOND cancellation aborts this outcome wait — the
+        # wait dies, the re-arm is skipped, and the surviving consume may
+        # still commit and strand until the TTL erasure. A razor window
+        # inside the documented no-live-loop class, not a covered one.
         try:
             outcome = await asyncio.shield(consume_task)
         except (Exception, asyncio.CancelledError):  # noqa: BLE001 — the write failed, never committed, or died cancelled: nothing to undo

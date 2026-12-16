@@ -211,10 +211,11 @@ function agentPauseBlock(payload) {
  *   success finalize COMPLETES the start write instead of clobbering it:
  *   a finalize that never arrives leaves the start write intact, which IS
  *   the cancelled-run guarantee.
- * @param {string|null} [params.outcome] - The honest terminal outcome.
- *   Carried with `finished_at` on the assembled
- *   block; the BFF-terminal paths write theirs through the outcome patch
- *   instead (query-service persistAgentRunOutcome).
+ * @param {string|null} [params.outcome] - The AGENT's honest terminal
+ *   outcome, verbatim from the seam (the terminal usage record's word).
+ *   The BFF-terminal relay facts are NOT block facts: `relay_outcome` /
+ *   `relay_finished_at` live at the metadata root (query-service
+ *   persistRelayOutcome, ADR-017 D5).
  * @param {string[]|null} [params.filterLabels] - The scope the run applied
  *   (`requested_labels` — the request's own narrowing). Recorded so the doc
  *   states the scope instead of the base's "not recorded" null; an empty
@@ -300,8 +301,12 @@ function assembleAgentMetadata({
     metadata.agent_run.pause = agentPauseBlock(pause);
   }
   if (outcome) {
+    // The outcome is the AGENT's (the seam's terminal fact, verbatim).
+    // The BFF-minted `finished_at` no longer rides the block: the
+    // terminal-arrival timestamp is a RELAY fact (ADR-017 D5, #2409) and
+    // lives beside `relay_outcome`, at the metadata root — the block is
+    // the read model of the seam events, never of the relay's clock.
     metadata.agent_run.outcome = outcome;
-    metadata.agent_run.finished_at = new Date().toISOString();
   }
   return metadata;
 }
@@ -415,19 +420,19 @@ function seamRunOutcome(event, usageRecord) {
  * established 200 leg on the JSON entry): before it, the pre-stream
  * refusals and an upstream-wait disconnect wrote nothing and still don't.
  * @param {Object} params
- * @param {Object} params.queryService - The query service (persistAgentRunStart / persistAgentRunOutcome).
+ * @param {Object} params.queryService - The query service (persistAgentRunStart / persistRelayOutcome).
  * @param {string} params.queryId - The `queries` doc key.
  * @param {string} params.logPrefix - The log-event prefix (the consumer's name).
  * @param {Function} params.gate - () => boolean, the write-honesty gate.
- * @returns {{persistRunStart: Function, persistRunOutcome: Function}}
+ * @returns {{persistRunStart: Function, persistRelayOutcome: Function, latchedOutcome: Function}}
  */
 function createAgentRunAttribution({ queryService, queryId, logPrefix, gate }) {
   let outcomePersisted = false;
-  // The latched terminal fact (the first one wins). Exposed so a terminal
-  // that assembles its own metadata block can HONOR the latch instead of
-  // overwriting it: the success finalize replaces the whole `metadata`
-  // field, so a block assembled as `answered` would clobber a `timed_out`
-  // the deadline already declared.
+  // The latched RELAY fact (the first one wins). No longer read by the
+  // metadata assembly (ADR-017 D5, #2409): a relay classification is not
+  // a block fact — the block's outcome is the agent's, verbatim from the
+  // seam. The latch now only keeps ONE relay write honest (a deadline
+  // fire's `timed_out` is never re-written by the teardown it caused).
   let latchedOutcome = null;
   const fireAndForget = (write, event) => {
     Promise.resolve(write()).catch((err) =>
@@ -438,11 +443,11 @@ function createAgentRunAttribution({ queryService, queryId, logPrefix, gate }) {
     persistRunStart(runStart) {
       fireAndForget(() => queryService.persistAgentRunStart(queryId, runStart), 'run_start');
     },
-    persistRunOutcome(outcome) {
-      if (outcomePersisted || !outcome || !gate()) return;
+    persistRelayOutcome(relayOutcome) {
+      if (outcomePersisted || !relayOutcome || !gate()) return;
       outcomePersisted = true;
-      latchedOutcome = outcome;
-      fireAndForget(() => queryService.persistAgentRunOutcome(queryId, outcome), 'run_outcome');
+      latchedOutcome = relayOutcome;
+      fireAndForget(() => queryService.persistRelayOutcome(queryId, relayOutcome), 'relay_outcome');
     },
     /**
      * The terminal outcome already latched (null when none was recorded).

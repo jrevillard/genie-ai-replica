@@ -1436,20 +1436,38 @@ class QueryService {
   }
 
   /**
-   * Persist the honest terminal outcome:
-   * `metadata.agent_run.outcome` + `finished_at`. Merges into the existing
-   * block without clobbering the versions the start write persisted (the
-   * success finalize carries its outcome inside the assembled metadata
-   * instead — this patch is the failure/terminal paths' write).
+   * Persist a RELAY fact: `metadata.relay_outcome` + `relay_finished_at`,
+   * at the METADATA ROOT, beside the agent_run block (ADR-017 D5, #2409).
+   *
+   * The relay facts are the BFF's OWN authorship — the disconnect, cancel
+   * and deadline classifications the stream surface made while relaying a
+   * run (`timed_out | cancelled | interrupted`). The agent_run block is
+   * the verbatim read model of the seam events, and the BFF never authors
+   * into it: the run's outcome has ONE author (the agent, in its own
+   * store record), so a write carrying an agent outcome is the authorship
+   * violation D5 closes and is refused by name here.
    *
    * @param {string} queryId - The `queries` doc key.
-   * @param {string} outcome - The outcome vocabulary (answered | error |
-   *   budget_exhausted | cancelled | timed_out | interrupted).
+   * @param {string} relayOutcome - The relay vocabulary (timed_out |
+   *   cancelled | interrupted).
    * @returns {Promise<void>}
    */
-  async persistAgentRunOutcome(queryId, outcome) {
-    logger.info('QueryService.agent_run_outcome_persist', { queryId, outcome });
-    await this._mergeAgentRunMetadata(queryId, { outcome, finished_at: new Date().toISOString() });
+  async persistRelayOutcome(queryId, relayOutcome) {
+    const RELAY_OUTCOMES = new Set(['timed_out', 'cancelled', 'interrupted']);
+    if (!RELAY_OUTCOMES.has(relayOutcome)) {
+      throw new Error(
+        `${relayOutcome} is not a relay outcome (timed_out | cancelled | interrupted): ` +
+          'the run outcome has one author - the agent - and the BFF never writes it into the read model'
+      );
+    }
+    logger.info('QueryService.relay_outcome_persist', { queryId, relayOutcome });
+    await this.db.query(aql`
+      FOR doc IN queries
+        FILTER doc._key == ${queryId}
+        UPDATE doc WITH {
+          metadata: MERGE(doc.metadata || {}, { relay_outcome: ${relayOutcome}, relay_finished_at: ${new Date().toISOString()} })
+        } IN queries
+    `);
   }
 
   /**

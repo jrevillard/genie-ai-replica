@@ -36,7 +36,7 @@
         <!-- #2694 — the load's own evidence grade, rendered by the shared
           notice (the Validate step renders the same component). -->
         <DedupLoadNotice :load-complete="loadComplete" />
-        <p v-if="!groups.length && loadComplete" data-test-id="okf-dedup-empty" class="okf-dedup__empty">
+        <p v-if="!groups.length && loadComplete && !error" data-test-id="okf-dedup-empty" class="okf-dedup__empty">
           {{ translate('okf.editor.dedup.empty', 'No duplicate groups found.') }}
         </p>
 

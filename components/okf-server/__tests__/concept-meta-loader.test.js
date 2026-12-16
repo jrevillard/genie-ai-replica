@@ -139,6 +139,11 @@ describe('loadConceptMeta — the ONE paged reader of okf_concepts_meta with thi
     const bad = rows(PAGE);
     bad[PAGE - 1].concept_id = null;
     await expect(read('r1', COLUMNS, [bad])).rejects.toThrow(/concept_id/);
+    // A WHITESPACE-only id is a string (the keyset orders it) that every
+    // consumer trims to '' — two of them would merge under one empty key.
+    const blank = rows(2);
+    blank[1].concept_id = '   ';
+    await expect(read('r1', COLUMNS, [blank])).rejects.toThrow(/concept_id/);
   });
 
   test('onPage reports the rows read so far', async () => {

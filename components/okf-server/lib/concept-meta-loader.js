@@ -125,11 +125,14 @@ async function loadConceptMeta(repo_id, columns, { onPage } = {}) {
       )
     ).all();
     for (const row of page) {
-      if (typeof row.concept_id !== 'string' || row.concept_id === '') {
+      if (typeof row.concept_id !== 'string' || row.concept_id.trim() === '') {
         // The FILTER cannot return such a row (NULL never satisfies
         // `concept_id > @last`), but a row whose id is not a string has no
         // place in a walk keyed by that id — the callers key their groups by
-        // it. Say so instead of carrying it.
+        // it. A WHITESPACE-only id is the same defect one step later: it is a
+        // string (so the keyset orders it) but the consumers trim it to '',
+        // and every such row would merge under one empty key. Say so instead
+        // of carrying it.
         throw new Error(
           'the meta walk read a row whose concept_id is not a string — the corpus holds a row the keyset cannot order'
         );

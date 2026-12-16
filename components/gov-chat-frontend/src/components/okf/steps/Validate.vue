@@ -82,7 +82,7 @@
           }}
         </p>
         <DedupLoadNotice :load-complete="dedupLoadComplete" />
-        <p v-if="!dedupGroups.length && dedupLoadComplete" class="okf-step-validate__dedup-empty">
+        <p v-if="!dedupGroups.length && dedupLoadComplete && !dedupError" class="okf-step-validate__dedup-empty">
           {{ translate('okf.editor.dedup.empty', 'No duplicate groups found.') }}
         </p>
         <template v-else-if="dedupGroups.length">

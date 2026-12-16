@@ -99,12 +99,8 @@ class FakeAql:
             doc = self._db.docs.get(bind_vars["run_id"])
             if doc is None:
                 return []
-            if "audit_call_count" in query:
-                # The finalize's object literal maps @count/@mac onto the
-                # record's audit_call_count/audit_call_count_mac fields.
-                patch = {"audit_call_count": bind_vars["count"], "audit_call_count_mac": bind_vars["mac"]}
-            else:
-                patch = bind_vars.get("patch") or {k: v for k, v in bind_vars.items() if k != "run_id"}
+            # finish_run's patch bind object is applied verbatim.
+            patch = bind_vars.get("patch") or {k: v for k, v in bind_vars.items() if k != "run_id"}
             doc.update(patch)
             return [doc["_key"]]
         if "FILTER" in query and "agentToolAudit" in query:

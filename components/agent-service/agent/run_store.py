@@ -38,8 +38,10 @@ from .continuation import (
     resolve_carry_key,
 )
 
-# canonical_json + resolve_carry_key are re-exported for the leaf adapter:
-# L1 keeps it on the port's surface, never on the continuation module.
+# canonical_json is re-exported for the leaf adapter (L1 keeps it on the
+# port's surface, never on the continuation module); resolve_carry_key
+# rides the same port for its core consumers (the audit collaborator and
+# the executor).
 
 __all__ = [
     "AuditVerdict",
@@ -134,8 +136,8 @@ class RunStore(Protocol):
     """The agent's per-run evidence store (D2): the run record, the usage
     ledger, the insert-only tool audit. ``record_tool_call`` returns the
     rank the adapter assigned (the per-run ordinal the integrity gate
-    reads); ``finalize_audit`` writes the MAC'd call count onto the run
-    record and returns the count."""
+    reads); ``finalize_audit`` returns the run's dispatched-call count
+    (the MAC'd pair lands on the run record through ``finish_run``)."""
 
     def require_provisioned(self) -> None: ...
 

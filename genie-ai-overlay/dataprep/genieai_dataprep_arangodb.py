@@ -3365,8 +3365,12 @@ class GenieArangoDataprep(OpeaArangoDataprep):
         No-op when CONTEXTUAL_RETRIEVAL_ENABLED is false (returns chunks
         unchanged). When enabled, returns ``(contextualized_texts, reasons)``
         — the texts in the same order and length, of the form
-        ``<context>\\n\\n<chunk>``. Chunks whose context generation fails fall
-        back to the raw chunk so ingestion never blocks.
+        ``<context>\\n\\n<chunk>`` where the context prefix is budgeted
+        against the embed window beside the chunk (_cap_embed_prefix): a
+        prefix that does not fit yields, up to assembling as the bare chunk
+        (the separator rides the prefix budget). Chunks whose context
+        generation fails fall back to the raw chunk so ingestion never
+        blocks.
 
         ``reasons`` lists human-readable causes, empty when the phase completed,
         and it is what stops the document being reported as plainly Ingested. A
@@ -3540,11 +3544,14 @@ class GenieArangoDataprep(OpeaArangoDataprep):
         result = []
         with_context = 0
         prefix_dropped = 0
+        prefixes_trimmed = 0
         for i, chunk in indexed:
             ctx = (contexts.get(i, "") or "").strip()
             if ctx:
                 with_context += 1
                 capped = _cap_embed_prefix(ctx, chunk, prefix_ceiling)
+                if capped != ctx:
+                    prefixes_trimmed += 1
                 prefix_dropped += len(ctx) - len(capped)
                 # A fully-elided prefix assembles as the bare chunk — the
                 # separator rides the prefix budget, never past it.
@@ -3556,7 +3563,7 @@ class GenieArangoDataprep(OpeaArangoDataprep):
                 file_id,
                 "INFO",
                 "Contextualization",
-                f"{with_context} context prefix(es) trimmed by {prefix_dropped} chars total to fit the embed "
+                f"{prefixes_trimmed} context prefix(es) trimmed by {prefix_dropped} chars total to fit the embed "
                 f"window ceiling ({prefix_ceiling} chars) — the chunk content is never cut.",
             )
 
@@ -4479,7 +4486,18 @@ class GenieArangoDataprep(OpeaArangoDataprep):
         if not self.embeddings:
             self._initialize_embeddings()
 
-        label_vecs = self.embeddings.embed_documents(all_labels)
+        # #2848: the label vocabulary rides embed_documents like every other
+        # embed input — the taxonomy labels are short by construction, but a
+        # payload-supplied file_label over the window ceiling would 422 the
+        # whole file out of a path with no classifier. Bound the EMBED input
+        # only (head-kept): selection still maps the full label text.
+        label_ceiling = embed_window_ceiling(resolve_embed_window())
+        embed_labels = (
+            all_labels
+            if label_ceiling is None
+            else [l if len(l) <= label_ceiling else l[:label_ceiling] for l in all_labels]
+        )
+        label_vecs = self.embeddings.embed_documents(embed_labels)
         results = []
         for text in chunks:
             chunk_vec = self.embeddings.embed_query(text)
@@ -4920,11 +4938,12 @@ class GenieArangoDataprep(OpeaArangoDataprep):
         # verbatim and never pass through the chunk clamp — bound them
         # against the embed window at the ONE funnel both the batch path and
         # the per-doc retry insert through.
-        trimmed = _bound_graph_descriptions(graph_docs, embed_window_ceiling(resolve_embed_window()))
+        desc_ceiling = embed_window_ceiling(resolve_embed_window())
+        trimmed = _bound_graph_descriptions(graph_docs, desc_ceiling)
         if trimmed:
             logger.info(
                 f"[ embed-inputs ] trimmed {trimmed} graph description(s) against the embed window "
-                f"ceiling ({embed_window_ceiling(resolve_embed_window())} chars)."
+                f"ceiling ({desc_ceiling} chars)."
             )
         inner = asyncio.ensure_future(
             asyncio.to_thread(
@@ -5002,8 +5021,9 @@ class GenieArangoDataprep(OpeaArangoDataprep):
                 # SAME aggregation the per-doc retry path uses
                 # (_overflow_message_from_exc): str() drops openai/httpx
                 # exception bodies, and without it exactly those shapes keep
-                # rendering unclassified here. Unclassified errors render
-                # verbatim (behavior-preserving passthrough).
+                # rendering unclassified here. Unclassified errors render the
+                # aggregated body verbatim (the passthrough classifier
+                # leaves alone).
                 logger.warning(f"Batch {current_batch_num} failed graph extraction: {ve}")
                 await self._write_ingestion_log(
                     input.file_id,

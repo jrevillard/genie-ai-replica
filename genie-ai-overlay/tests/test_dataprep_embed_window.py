@@ -210,6 +210,22 @@ class TestEmbedFailureClassification:
     def test_unrelated_failure_answers_none(self):
         assert dp_module.classify_embed_failure("connection reset by peer") == (None, None, None)
 
+    def test_batch_warn_row_classifies_through_the_aggregation(self):
+        # The per-batch WARN row routes the exception through the SAME
+        # aggregation the per-doc retry uses before the classifier — str()
+        # drops openai/httpx bodies, so without it a PARTIAL batch failure
+        # renders unclassified for exactly those shapes (#2844 requirement 4).
+        class _FakeResponse:
+            text = "This model's maximum context length is 4096 tokens. However, you requested 5000 tokens"
+
+        exc = TypeError("Error code: 400")  # str() alone carries no body
+        exc.response = _FakeResponse()
+        rendered = dp_module.render_embed_failure(dp_module._overflow_message_from_exc(exc))
+        assert "embed_input_too_long" in rendered
+        assert "4096" in rendered and "5000" in rendered
+        # The regression pin: the UN-aggregated form does not classify.
+        assert dp_module.classify_embed_failure(str(exc))[0] is None
+
     def test_the_empty_graph_refusal_names_the_class_and_the_numbers(self):
         # The per-concept surface: the refusal message the meta row carries
         # must name the class, the cap and the measured length — not just the

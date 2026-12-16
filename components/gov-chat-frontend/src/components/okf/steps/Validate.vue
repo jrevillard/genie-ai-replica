@@ -522,6 +522,7 @@ import OkfPiiOccurrences from '../editor/PiiOccurrences.vue';
 // control (editor/PiiRepoRescan.vue) — one constant, one 15-minute answer.
 import { PII_RESCAN_MAX_MS } from '../piiReview';
 import translateMixin from '../../../mixins/translateMixin';
+import { translateLabError } from '../../../services/okfRepoOps';
 import DedupLoadNotice from '../DedupLoadNotice.vue';
 
 // #1039 near-duplicate preview: how much of each member's body to render.
@@ -1091,6 +1092,7 @@ export default {
     this._stopPiiRescanPolling();
   },
   methods: {
+    translateLabError,
     conceptTitle(cid) {
       const row = (this._conceptRows || []).find((r) => r.concept_id === cid);
       return (row && (row.title || row.concept_id)) || cid;
@@ -1230,8 +1232,11 @@ export default {
       this.dedupScanning = false;
       if (repoGeneration !== this.repoEpoch) return;
       if (!res || !res.ok) {
+        // The store authors its messages as okf.labErrors.* KEYS; a server
+        // message passes through translateLabError verbatim.
         this.dedupError =
-          (res && res.message) || this.translate('okf.editor.dedup.failed', 'The scan failed — try again.');
+          translateLabError(res && res.message, this.translate) ||
+          this.translate('okf.editor.dedup.failed', 'The scan failed — try again.');
         this.dedupGroups = [];
         return;
       }

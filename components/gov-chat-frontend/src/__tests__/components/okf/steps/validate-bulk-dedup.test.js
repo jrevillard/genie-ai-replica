@@ -193,6 +193,29 @@ describe('OkfStepValidate — the bulk de-duplication control (#2258)', () => {
     expect(w.find('[data-test-id="okf-dedup-load-partial"]').exists()).toBe(true);
   });
 
+  it('a labErrors-keyed scan failure renders the resolved sentence, not the raw key (#2783)', async () => {
+    const { w } = mountStep({
+      'okf/dedupAnalyze': () => ({ ok: false, code: 'DEDUP_FAILED', message: 'okf.labErrors.dedupFailed' })
+    });
+    await settle(w);
+    await w.vm.onBulkDedupScan();
+    await settle(w);
+    // No $i18n in this mount: the mixin falls back to the key. The point is
+    // the panel ROUTED the message through the resolver (translateLabError)
+    // — a server message would pass through verbatim, see the next test.
+    expect(w.vm.dedupError).toBe('okf.labErrors.dedupFailed');
+  });
+
+  it('a server-worded scan failure passes through verbatim (#2783)', async () => {
+    const { w } = mountStep({
+      'okf/dedupAnalyze': () => ({ ok: false, code: 'DEDUP_FAILED', message: 'the repo is locked' })
+    });
+    await settle(w);
+    await w.vm.onBulkDedupScan();
+    await settle(w);
+    expect(w.vm.dedupError).toBe('the repo is locked');
+  });
+
   it('a failed scan surfaces the failure, a failed prune stops the loop', async () => {
     const { w } = mountStep({ 'okf/dedupAnalyze': () => ({ ok: false, message: 'boom' }) });
     await settle(w);

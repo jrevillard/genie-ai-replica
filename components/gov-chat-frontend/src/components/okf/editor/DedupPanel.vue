@@ -100,6 +100,7 @@
 
 <script>
 import translateMixin from '../../../mixins/translateMixin';
+import { translateLabError } from '../../../services/okfRepoOps';
 import DedupLoadNotice from '../DedupLoadNotice.vue';
 import DsDialog from '../../ds/Dialog.vue';
 import DsPill from '../../ds/Pill.vue';
@@ -164,6 +165,7 @@ export default {
     if (this.visible) this.start();
   },
   methods: {
+    translateLabError,
     onClose() {
       if (!this.pruning) this.$emit('close');
     },
@@ -183,7 +185,11 @@ export default {
       const res = await this.$store.dispatch('okf/dedupAnalyze', { repoId: this.repoId });
       this.loading = false;
       if (!res.ok) {
-        this.error = res.message || this.translate('okf.editor.dedup.failed', 'The scan failed — try again.');
+        // The store authors its messages as okf.labErrors.* KEYS; a server
+        // message passes through translateLabError verbatim.
+        this.error =
+          translateLabError(res.message, this.translate) ||
+          this.translate('okf.editor.dedup.failed', 'The scan failed — try again.');
         return;
       }
       this.groups = res.groups || [];

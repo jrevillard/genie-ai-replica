@@ -1,13 +1,13 @@
 ---
 title: 'Sizing for large OKF repositories'
-description: 'The measured waits on a large corpus and the deployment knobs that remove them — the whole-corpus topic-link pass, the gateway proxy buffers, and the recall knobs the pass reads.'
+description: 'The measured waits on a large corpus and the deployment knobs that remove them — the whole-corpus topic-link pass, the gateway proxy buffers, the recall knobs the pass reads, and the ingest embed window.'
 weight: 9
 section: 'operate'
 mode: how-to
 persona: deployer
 audience: deployer, operator
 owner: 'docs-stewards'
-last_reviewed: 2026-11-28
+last_reviewed: 2026-12-16
 aliases:
   - /docs/operations/okf-large-repositories/
 ---
@@ -74,6 +74,7 @@ full-graph fetch is the one that costs a multi-megabyte transfer.
 | `KONG_NGINX_HTTP_PROXY_BUFFER_SIZE`        | unset (nginx's default) | `1m` — keeps a multi-megabyte response in memory instead of on disk.                                                                         |
 | `KONG_NGINX_HTTP_PROXY_BUFFERS`            | unset (nginx's default) | `8 1m` — a 3.5 MB response needs about four buffers.                                                                                         |
 | `KONG_NGINX_HTTP_PROXY_MAX_TEMP_FILE_SIZE` | unset (nginx's default) | `0` — disables the temp-file spool entirely; the response streams.                                                                           |
+| `DATAPREP_EMBED_MAX_INPUT_LENGTH`          | unset (0 — derived)     | Override only when the embedding endpoint's `/info` does not answer — see [the embed window](#lever-5-the-embed-window).                     |
 
 All of them are ordinary environment variables: set them in `.env` (Compose)
 or as the matching Ansible group var (cloud deploy). The Kong knobs are
@@ -184,6 +185,42 @@ fast it runs. Raising them widens the candidate set (and the prompt); lowering
 them starves it. They are documented here so an operator can find them, not
 so they can be raised on a hunch — change one, re-run a small corpus, and
 compare the links.
+
+## Lever 5 — the embed window {#lever-5-the-embed-window}
+
+The ingest path has its own ceiling, and it is not one you set: the
+**embedding endpoint's** `max_input_length` (the TEI default image serves
+**512** tokens). A chunk plus its contextual prefix must fit under it — a
+500-token chunk with a ~16-token prefix is **516**, the endpoint answers
+**422**, and before the fail-fast landed the drain silently retracted the
+concept and settled the repository "serving partial".
+
+Dataprep now derives the window from the **active embedding backend** at arm
+time (TEI answers `GET /info` with `max_input_length`; the vLLM pooling
+backend on the ROCm profile answers `/v1/models` with `max_model_len` — both
+TTL-cached 60 s) and **clamps the chunk size** to `window − 32` tokens.
+Chunk sizes are characters, and the clamp converts at **1:1 — every
+character is treated as a token**, the only assumption that holds for every
+content class (English prose is ~4 chars/token, so the clamp is
+deliberately conservative for it; the DEV failure measured a 500-character
+chunk as ~500 tokens). A refused kick never reaches the corpus:
+
+- **Override** `DATAPREP_EMBED_MAX_INPUT_LENGTH` — an operator pin that wins
+  over discovery. Set it only when the backend's discovery route does not
+  answer (`/info` for TEI, `/v1/models` for vLLM); a value copied from a
+  bigger endpoint re-breaks ingestion exactly the way the doc-context budget
+  does.
+- **Fail fast** — when discovery fails with no override, or the window
+  cannot hold a minimum chunk, the ingest **refuses at kick time** with an
+  explicit 422 naming the knob and the probed endpoint, before any work is
+  done.
+- **Per-chunk surface** — an embedding call that still fails is classified
+  (`embed_input_too_long`) in the ingestion log with the measured length
+  against the cap, instead of a bare upstream error.
+
+Never copy a window between deployments — it is the same rule as the
+document-context budget: a value sized for a large endpoint overflows a
+small one, and the failures land mid-drain, on real documents.
 
 ## Verify your sizing
 

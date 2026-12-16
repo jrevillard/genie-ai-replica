@@ -545,8 +545,10 @@ async def _resume_segment(request: AgentRunRequest, *, pause_store, secret: str 
         # began. A racing resume whose consume already committed and whose
         # run already started is bounded by the minted idempotency keys:
         # the same segment replays the same keys, the dispatch dedupes.
+        # SHIELDED: a second cancellation must not kill the re-arm's own
+        # write mid-flight (BaseException would skip the warning below).
         try:
-            await pause_store.unconsume(body.pause_id, record.nonce)
+            await asyncio.shield(pause_store.unconsume(body.pause_id, record.nonce))
         except Exception as rearm_failure:  # noqa: BLE001 — best-effort, never masks the cancel
             logger.warning(
                 "the gate's interrupted consume could not re-arm its pause: %s: %s",
@@ -910,12 +912,14 @@ class RequestOrchestrator:
     async def rearm_pause(self, resumed: ResumedSegment) -> bool:
         """The pause re-arm under a validated segment (ADR-017 D3): flip
         the consumed record back to decidable, keyed by the segment's own
-        mint nonce. The one call every no-terminal exit path makes — the
-        cancelled run's handler, the gate's interrupted consume, and the
-        stream generator's teardown net — so a pause whose run never
-        delivered an outcome can always be decided again. ``False`` means
-        nothing matched (not consumed, foreign nonce, unknown id): the
-        callers treat it as a no-op, never as an error."""
+        mint nonce. SHIELDED: callers invoke it while an unwind is in
+        flight (the cancelled run's handler and the stream generator's
+        teardown net — the two run-side no-terminal exits; the gate's own
+        interrupted-consume guard re-arms inline in
+        :func:`_resume_segment`). A pause whose run never delivered an
+        outcome can always be decided again. ``False`` means nothing
+        matched (not consumed, foreign nonce, unknown id): the callers
+        treat it as a no-op, never as an error."""
         if self._pause_store is None:
             return False
         return await asyncio.shield(self._pause_store.unconsume(resumed.body.pause_id, resumed.nonce))

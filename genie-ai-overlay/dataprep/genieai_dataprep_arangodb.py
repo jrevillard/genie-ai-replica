@@ -555,6 +555,40 @@ _GRAPH_CALL_ATTEMPT_SECONDS = 600.0  # comps' hardcoded ChatOpenAI timeout
 _GRAPH_CALL_CEILING_SECONDS = _GRAPH_CALL_ATTEMPTS * _GRAPH_CALL_ATTEMPT_SECONDS
 
 
+def _graph_batch_size() -> int:
+    """DATAPREP_GRAPH_BATCH_SIZE through ONE tolerant, clamped read (#2813).
+
+    The knob is a divisor and a range step on the phase path (``total_batches
+    = (n + BATCH_SIZE - 1) // BATCH_SIZE``), so a hand-set value must never
+    reach it raw: unset/empty/non-numeric falls back to the default (10) and
+    a value below 1 clamps to 1 (0 schedules no batches, a negative one
+    schedules none either). The derived-budget arithmetic and the phase's own
+    batch split BOTH read this helper — the startup warning can no longer
+    report a batch size the phase then fails to run with. An unusable raw
+    value warns once, naming the knob, so a misconfiguration is visible in
+    the log instead of only in the timings.
+    """
+    raw = os.getenv("DATAPREP_GRAPH_BATCH_SIZE")
+    if raw is None or not raw.strip():
+        return 10
+    try:
+        value = int(raw)
+    except ValueError:
+        _warn_once(
+            f"graph-batch-size|{raw}",
+            f"DATAPREP_GRAPH_BATCH_SIZE={raw!r} is not a number — running the default (10). Accepted range: >= 1.",
+        )
+        return 10
+    if value < 1:
+        _warn_once(
+            f"graph-batch-size|{raw}",
+            f"DATAPREP_GRAPH_BATCH_SIZE={raw!r} schedules no batches (it is a divisor and a range "
+            f"step) — running 1. Accepted range: >= 1.",
+        )
+        return 1
+    return value
+
+
 def _graph_reference_arithmetic():
     """The batch/wave count behind one graph phase's worst case, spelled out.
 
@@ -568,7 +602,7 @@ def _graph_reference_arithmetic():
     see ``_GRAPH_CALL_CEILING_SECONDS`` for what it carries and why it is
     mirrored rather than configured.
     """
-    batch_size = max(1, int(os.getenv("DATAPREP_GRAPH_BATCH_SIZE", "10")))
+    batch_size = _graph_batch_size()
     batches = -(-_PHASE_REFERENCE_CHUNKS // batch_size)
     waves = -(-batches // max(1, MAX_CONCURRENT_BATCHES))
     return batch_size, batches, waves, waves * batch_size * _GRAPH_CALL_CEILING_SECONDS
@@ -746,7 +780,7 @@ def _warn_if_phase_ceiling_too_low(
     # large document whose calls each finish inside their own budget, because the
     # waves run back to back and share the one ceiling.
     needed = max(worst, waves * per_call_seconds)
-    _graph_batch_size, _graph_batches, _graph_waves, graph_needed = _graph_reference_arithmetic()
+    ref_batch_size, ref_batches, ref_waves, graph_needed = _graph_reference_arithmetic()
     graph_budget = graph_seconds if graph_seconds is not None else phase_seconds
     # <= not <: a budget equal to the worst case leaves zero margin for the
     # per-wave overhead, so it is not "above" it.
@@ -759,9 +793,9 @@ def _warn_if_phase_ceiling_too_low(
         logger.warning(
             f"DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS ({graph_budget:.0f} s) does not exceed what one graph "
             f"phase needs for the {_PHASE_REFERENCE_CHUNKS}-chunk reference document: "
-            f"{_PHASE_REFERENCE_CHUNKS} chunks / DATAPREP_GRAPH_BATCH_SIZE ({_graph_batch_size}) = "
-            f"{_graph_batches} batches / the batch gate ({MAX_CONCURRENT_BATCHES}) = "
-            f"{_graph_waves} waves x {_graph_batch_size} chunks x the graph call's "
+            f"{_PHASE_REFERENCE_CHUNKS} chunks / DATAPREP_GRAPH_BATCH_SIZE ({ref_batch_size}) = "
+            f"{ref_batches} batches / the batch gate ({MAX_CONCURRENT_BATCHES}) = "
+            f"{ref_waves} waves x {ref_batch_size} chunks x the graph call's "
             f"({_GRAPH_CALL_ATTEMPTS:.0f} attempts x {_GRAPH_CALL_ATTEMPT_SECONDS:.0f} s) = "
             f"{graph_needed:.0f} s. "
             "A graph phase that expires FAILS the ingest and retracts the partial graph (it has "
@@ -878,13 +912,18 @@ DOC_LEVEL_USER_TURN = "Write the document-level context."
 # budget that only fits on hardware nobody runs fails closed; defaulting to
 # the largest window would silently produce prompts the GPU cannot accept.
 DERIVE_FALLBACK_WINDOW = 2048
-# Doc-context budget for the doc_level strategy (ONE call, so it can afford a
-# much larger window than per_chunk). ~4 chars/token. This is a MAXIMUM: the
-# window the endpoint serves caps it, so the 100000-char default cannot
-# overflow a deployment that serves less (a rejected call falls back to raw
-# chunks silently). Set 0 to let the window decide entirely. Docs larger than
-# the budget are truncated — Map-Reduce hierarchical summarization is the
-# future fix for that case.
+# Doc-context budget for the doc_level strategy. ONE call for the whole
+# document, and no per-chunk output reservation to carry (per_chunk reserves
+# DATAPREP_CONTEXTUAL_MAX_TOKENS for EVERY chunk in the batch), which is why
+# a large STATIC default is safe here — not because it is "larger than
+# per_chunk": the per-chunk budget is DERIVED from the served window
+# (≈220k chars at the 65536-token window) and exceeds this 100000-char
+# default on every window big enough to contextualize at all. ~4
+# chars/token. This is a MAXIMUM: the window the endpoint serves caps it, so
+# the default cannot overflow a deployment that serves less (a rejected call
+# falls back to raw chunks silently). Set 0 to let the window decide
+# entirely. Docs larger than the budget are truncated — Map-Reduce
+# hierarchical summarization is the future fix for that case.
 DATAPREP_CONTEXTUAL_DOC_BUDGET_DOC_LEVEL = _env_int("DATAPREP_CONTEXTUAL_DOC_BUDGET_DOC_LEVEL", 100000)
 # Strategy when CONTEXTUAL_RETRIEVAL_ENABLED=true:
 #   "per_chunk" (default) — one LLM call per chunk; each chunk gets a context
@@ -1349,6 +1388,76 @@ def ensure_embed_window_usable() -> int:
             "set DATAPREP_EMBED_MAX_INPUT_LENGTH to the cap it actually serves."
         )
     return ceiling
+
+
+class EmbedInputCapper:
+    """Every embed input is bounded against the discovered window (#2848).
+
+    The chunk leg is clamped at kick (CHUNK_SIZE <= the window ceiling), but
+    two embed inputs escape that clamp and can still 422 mid-drain on a small
+    window (TEI 512): the contextual prefix CONTEXTUAL_RETRIEVAL prepends to
+    the chunk text before embedding (a long context + a clamped chunk exceeds
+    the cap), and the graph node/edge DESCRIPTIONS the extraction LLM wrote —
+    add_graph_documents embeds them verbatim, never bounded by
+    DATAPREP_CHUNK_SIZE. Both ride through the ONE embeddings client, so the
+    client is the seam: strings longer than the window ceiling are truncated
+    to it before the HTTP call, and the classified embed_input_too_long
+    surface stays for anything a window that moved under a running pass
+    still rejects. Head-kept truncation: the document context LEADS the
+    contextualized string and a description is content in full, so the cut
+    drops the string's tail.
+
+    The window is resolved per call through the ONE resolve_embed_window (the
+    same two-tier read the kick gate and the chunk clamp use — the probe is
+    TTL-cached, so the steady state pays a dict hit, not a round trip). When
+    the window cannot be established the inputs pass through unchanged with
+    one warning: the kick gate already refused unknown windows at ingest, so
+    guessing a cap here would only truncate good content on a transient
+    discovery loss.
+    """
+
+    def __init__(self, inner):
+        self._inner = inner
+
+    def _cap(self, texts: list[str]) -> list[str]:
+        ceiling = embed_window_ceiling(resolve_embed_window())
+        if ceiling is None:
+            _warn_once(
+                "embed-capper|no-window",
+                "[ embed-inputs ] the embed window cannot be established — inputs are NOT truncated "
+                "against it (the kick gate refuses unknown windows at ingest; a mid-pass discovery loss "
+                "passes through and the classified 422 surface catches an over-cap input).",
+            )
+            return texts
+        capped = [t if len(t) <= ceiling else t[:ceiling] for t in texts]
+        trimmed = sum(len(t) - len(c) for t, c in zip(texts, capped, strict=True))
+        if trimmed:
+            over = sum(1 for t, c in zip(texts, capped, strict=True) if len(t) != len(c))
+            logger.warning(
+                f"[ embed-inputs ] truncated {over} embed input(s) by {trimmed} chars against the "
+                f"discovered window ceiling ({ceiling} chars)."
+            )
+        return capped
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        return self._inner.embed_documents(self._cap(list(texts)))
+
+    def embed_query(self, text: str) -> list[float]:
+        return self._inner.embed_query(self._cap([text])[0])
+
+    async def aembed_documents(self, texts: list[str]) -> list[list[float]]:
+        return await self._inner.aembed_documents(self._cap(list(texts)))
+
+    async def aembed_query(self, text: str) -> list[float]:
+        return await self._inner.aembed_query(self._cap([text])[0])
+
+    def __getattr__(self, name: str):
+        # Delegation for the rest of the client surface (the attributes
+        # harden_hub_embed_clients bound, the langchain internals readers).
+        inner = self.__dict__.get("_inner")
+        if inner is None:
+            raise AttributeError(name)
+        return getattr(inner, name)
 
 
 # The TEI 422 shape: "Input validation error: `inputs` must have less than 512
@@ -2269,6 +2378,17 @@ class GenieArangoDataprep(OpeaArangoDataprep):
             logger.info(
                 f"[ embed-backend ] dataprep embeddings → vLLM "
                 f"({EMBEDDING_VLLM_ENDPOINT}, model {resolved_embed_model('BAAI/bge-large-en-v1.5')})"
+            )
+        # #2848: every embed input is bounded against the discovered window —
+        # the chunk clamp at kick cannot see the contextual prefix or the
+        # graph node/edge descriptions, and both ride through this one
+        # client. Wrapped LAST so it caps whichever backend the branches
+        # above selected.
+        if self.embeddings is not None:
+            self.embeddings = EmbedInputCapper(self.embeddings)
+            logger.info(
+                "[ embed-inputs ] dataprep embed client wrapped: inputs over the discovered window "
+                "ceiling are truncated (#2848)"
             )
         # FIX: Increased Semaphore from 5 to 100 to restore ingestion speed.
         # The backend rate limit is now disabled, so we can send logs much faster.
@@ -4337,6 +4457,10 @@ class GenieArangoDataprep(OpeaArangoDataprep):
         """Spec 5.4: Cosine Similarity Labeling."""
         if not self.embeddings:
             self._initialize_embeddings()
+            # Same #2848 bound as the __init__ wrap: a lazily built client
+            # must not bypass the input cap.
+            if self.embeddings is not None:
+                self.embeddings = EmbedInputCapper(self.embeddings)
 
         label_vecs = self.embeddings.embed_documents(all_labels)
         results = []
@@ -5265,8 +5389,10 @@ class GenieArangoDataprep(OpeaArangoDataprep):
                     # shipped gate of 20 that is ~200 chunks in flight: a smaller
                     # batch buys parallelism while the batches fit under the gate,
                     # and only shortens the tail of the last batch once they
-                    # saturate it.
-                    BATCH_SIZE = int(os.getenv("DATAPREP_GRAPH_BATCH_SIZE", "10"))
+                    # saturate it. Read through the ONE clamped parser
+                    # (_graph_batch_size) the budget arithmetic uses — a raw
+                    # int() here died on a hand-set 0 or typo mid-drain (#2813).
+                    BATCH_SIZE = _graph_batch_size()
                     total_batches = (len(documents_to_process) + BATCH_SIZE - 1) // BATCH_SIZE
 
                     self.graph = ArangoGraph(db=self.db, generate_schema_on_init=False)

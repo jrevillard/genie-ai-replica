@@ -65,6 +65,15 @@ class FakeReranker:
         ]
 
 
+class _TooLongReranker:
+    """The named refusal: the candidate texts exceed the reranker window."""
+
+    async def rerank(self, query, texts, chunk_embeddings=None, query_embedding=None, strategy=None):
+        from retrieval_service.adapters.tei.tei_reranking import RerankerInputTooLongError
+
+        raise RerankerInputTooLongError("candidates exceed the reranker window")
+
+
 class FakeDb:
     pass
 
@@ -221,7 +230,8 @@ def test_retrieve_degradation_reported_per_graph(client):
 
 def test_degraded_channel_increments_metric(client, monkeypatch):
     """A degraded channel is counted — one increment per channel per request,
-    named by the ``channel`` attribute; a clean retrieval emits nothing."""
+    named by the ``channel`` attribute; a clean retrieval emits nothing; a
+    rerank refusal (422) delivers no degradation report and counts none."""
     import app as app_module
 
     added = []
@@ -240,6 +250,15 @@ def test_degraded_channel_increments_metric(client, monkeypatch):
     corpus.set_retrieval([], degraded={})
     client.post("/v1/retrieve", json={"query": "q", "graph_names": ["g1"]})
     assert added == []
+
+    added.clear()
+    corpus.set_retrieval([RetrievedChunk(key="a", text="t", score=0.9, graph_name="g1")], degraded={"bm25": True})
+    too_long_assembly = _assembly(corpus=corpus, reranker=_TooLongReranker())
+    with TestClient(create_app(assembly=too_long_assembly)) as refused:
+        response = refused.post("/v1/retrieve", json={"query": "q", "graph_names": ["g1"], "rerank": True})
+    assert response.status_code == 422
+    assert "degraded" not in response.json()
+    assert added == []  # the refusal never delivered the report
 
 
 def test_retrieve_422_on_extra_field(client):

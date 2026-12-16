@@ -267,9 +267,6 @@ sys.modules.setdefault("opea_dataprep_microservice", _opea_dp_base)
 # Dataprep loader mock
 sys.modules.setdefault("genieai_dataprep_loader", MagicMock())
 
-# Dataprep microservice importlib.import_module("integrations.genieai_dataprep_arangodb")
-sys.modules.setdefault("integrations.genieai_dataprep_arangodb", MagicMock())
-
 # genieai_dataprep_utils heavy import-time dependencies (cv2, easyocr, docling).
 # pypdf (the PDF extractor since #2241) is lightweight pure Python and a real
 # test extra — it is imported for real, never mocked.
@@ -295,6 +292,19 @@ from dataprep.genieai_dataprep_utils import DOCLING_SUPPORTED_EXTENSIONS as _rea
 sys.modules.setdefault(
     "comps.dataprep.src.genieai_dataprep_utils", MagicMock()
 ).DOCLING_SUPPORTED_EXTENSIONS = _real_docling_extensions
+
+# Dataprep microservice importlib.import_module("integrations.genieai_dataprep_arangodb")
+# The REAL module under its deployed Docker identity (the reranker pattern
+# above): the microservice's embed-window gate (#2844) resolves its symbols
+# from THIS identity at kick time, so a MagicMock would make
+# `except EmbedWindowUnusableError:` a TypeError rather than a class match.
+# Aliasing the dev-tree module object means a patch on `dataprep.
+# genieai_dataprep_arangodb` reaches the gate too — one object, both names.
+# Sits BELOW the utils stub: the module binds DOCLING_SUPPORTED_EXTENSIONS
+# at import time and must see the real value, not the stub.
+import dataprep.genieai_dataprep_arangodb as _real_dp_arango  # noqa: E402
+
+sys.modules.setdefault("integrations.genieai_dataprep_arangodb", _real_dp_arango)
 
 
 # ---------------------------------------------------------------------------

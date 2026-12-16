@@ -1348,6 +1348,80 @@ describe('OkfStepValidate — a repository switch under the step (#2733)', () =>
     expect(w.text()).not.toContain('Created the Sources page');
   });
 
+  it('a switch under an in-flight delete re-arms the new repository rows (#2796)', async () => {
+    // The delete flag belongs to the repository the delete was asked on: the
+    // watch reset must clear it on a switch, so the NEW repository's same-id
+    // row never renders disabled under a stale delete.
+    let releaseDelete;
+    const gatedDelete = new Promise((r) => (releaseDelete = r));
+    const dupIssue = (members) => ({
+      type: 'near_duplicate',
+      severity: 'warning',
+      concept_id: null,
+      title: 'near-identical pages',
+      members,
+      message: 'near-identical content',
+      remedy: 'Keep one copy and delete the others.'
+    });
+    const { w } = mountValidate({
+      'okf/fetchValidation': (repoId) => ({
+        ok: true,
+        report: reportWith([dupIssue(repoId === 'r2' ? ['dup-1', 'dup-9'] : ['dup-1', 'dup-2'])])
+      }),
+      'okf/deleteConcept': () => gatedDelete.then(() => ({ ok: true }))
+    });
+    await settle(w);
+    const staleDelete = w.vm.onDeleteConcept('dup-1');
+    await w.vm.$nextTick();
+    expect(w.vm.deleting).toBe('dup-1');
+    await w.setProps({ draft: { repo_id: 'r2', concept_count: 10 } });
+    await w.vm.$nextTick();
+    expect(w.vm.deleting).toBe(null);
+    releaseDelete();
+    await staleDelete;
+    await settle(w);
+    expect(w.vm.deleting).toBe(null);
+    // the new repository's row is clickable again
+    const deleteBtns = w.findAll('button').filter((b) => !b.attributes('disabled'));
+    expect(deleteBtns.some((b) => b.text() === 'Delete')).toBe(true);
+  });
+
+  it('a stale delete resolving after the switch does not clear the new delete flag (#2796)', async () => {
+    // r1's delete resolves while r2's same-id delete is in flight: the stale
+    // finally must not lower r2's flag — the double-click guard survives.
+    const releases = {};
+    const dupIssue = {
+      type: 'near_duplicate',
+      severity: 'warning',
+      concept_id: null,
+      title: 'dups',
+      members: ['dup-1', 'dup-2'],
+      message: '',
+      remedy: ''
+    };
+    const { w } = mountValidate({
+      'okf/fetchValidation': () => ({ ok: true, report: reportWith([dupIssue]) }),
+      'okf/deleteConcept': (p) => new Promise((r) => (releases[p.repoId] = r)).then(() => ({ ok: true }))
+    });
+    await settle(w);
+    const staleDelete = w.vm.onDeleteConcept('dup-1');
+    await w.vm.$nextTick();
+    await w.setProps({ draft: { repo_id: 'r2', concept_count: 10 } });
+    await w.vm.$nextTick();
+    const liveDelete = w.vm.onDeleteConcept('dup-1');
+    await w.vm.$nextTick();
+    expect(w.vm.deleting).toBe('dup-1');
+    releases.r1();
+    await staleDelete;
+    await w.vm.$nextTick();
+    // the stale delete's finally must not clear the LIVE delete's flag
+    expect(w.vm.deleting).toBe('dup-1');
+    releases.r2();
+    await liveDelete;
+    await settle(w);
+    expect(w.vm.deleting).toBe(null);
+  });
+
   it('a preview that loads after a switch never renders another repository pages', async () => {
     // The narrow race: the old repository's preview load is still in flight,
     // the curator switches, and opens the new repository's own preview — the

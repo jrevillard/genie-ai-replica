@@ -18,7 +18,6 @@ import asyncio
 import contextlib
 import gc
 import json
-import os
 import sys
 import time
 from pathlib import Path
@@ -1156,7 +1155,10 @@ class TestThePhaseCeilingMustOutliveTheRetryLadder:
         MODEL_LLM budgets do not reach it (OVERRIDES.yaml).
         """
         batch_size, batches, waves, total = dataprep._graph_reference_arithmetic()
-        assert batch_size == max(1, int(os.getenv("DATAPREP_GRAPH_BATCH_SIZE", "10")))
+        # The arithmetic reads the ONE tolerant parser (#2813) — the coupling
+        # property, not a re-derivation of the formula (the parser's own
+        # tolerance table lives in test_dataprep_embed_window.py).
+        assert batch_size == dataprep._graph_batch_size()
         assert batches == -(-dataprep._PHASE_REFERENCE_CHUNKS // batch_size)
         assert waves == -(-batches // max(1, dataprep.MAX_CONCURRENT_BATCHES))
         per_chunk_ladder = dataprep._GRAPH_CALL_CEILING_SECONDS

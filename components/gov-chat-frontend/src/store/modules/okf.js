@@ -35,6 +35,16 @@ const { isPiiScanRunLive } = require('@/components/okf/piiReview');
 // manufactures the envelope); resolved once, like the other pure helpers.
 const { httpErrorStatus, httpErrorBody } = require('@/services/httpService');
 
+// The PII scan actions share one failure envelope (#2794): the error CODE
+// rides whichever shape the rejection carries (httpService envelope `.data`
+// or raw axios `.response.data`) — read both, through the helpers above.
+const piiScanFailure = (err) => ({
+  ok: false,
+  code: (err && (err.code || (httpErrorBody(err) || {}).error)) || 'RESCAN_FAILED',
+  status: httpErrorStatus(err),
+  error: err && err.message
+});
+
 const initialState = () => ({
   drafts: {},
   // Flips true when the studio-drafts endpoint proves genuinely ABSENT on
@@ -1873,12 +1883,7 @@ const actions = {
       });
       return { ok: true, result };
     } catch (err) {
-      return {
-        ok: false,
-        code: (err && (err.code || (err.data && err.data.error))) || 'RESCAN_FAILED',
-        status: err && err.status,
-        error: err && err.message
-      };
+      return piiScanFailure(err);
     }
   },
 
@@ -1896,12 +1901,7 @@ const actions = {
       ctx.commit('repoPiiScanArmed', { repoId, scanKey: result && result.scan_key });
       return { ok: true, result };
     } catch (err) {
-      return {
-        ok: false,
-        code: (err && (err.code || (err.data && err.data.error))) || 'RESCAN_FAILED',
-        status: err && err.status,
-        error: err && err.message
-      };
+      return piiScanFailure(err);
     }
   },
 
@@ -1912,12 +1912,7 @@ const actions = {
       const result = await repoOkfService.getRepoPiiScan(repoId, scanKey);
       return { ok: true, result };
     } catch (err) {
-      return {
-        ok: false,
-        code: (err && (err.code || (err.data && err.data.error))) || 'RESCAN_FAILED',
-        status: err && err.status,
-        error: err && err.message
-      };
+      return piiScanFailure(err);
     }
   },
 

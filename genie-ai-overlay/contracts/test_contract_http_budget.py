@@ -137,6 +137,102 @@ def _vllm_timeout_is_a_client_timeout(module) -> bool:
     return any(_carries_vllm_timeout(n) for n in ast.walk(tree) if isinstance(n, ast.Call))
 
 
+def _bindings_of(source: str, name: str) -> list[tuple[type, ast.expr | None]]:
+    """Every binding of *name* in *source*: (node class, value) per occurrence.
+
+    Every shape that can change the effective value, not only ``X = ...``:
+    a plain or annotated assignment (``X = v`` / ``X: t = v``, the latter with
+    ``None`` for a value-less annotation), an augmented one (``X *= 1.5``), a
+    loop target, a ``with ... as X``, a walrus, and an unpacking target
+    (``A, X = ...``) all rebind the name, and a scan that collects only
+    ``ast.Assign`` certifies the first literal while the module runs at another
+    value. Nested scopes are walked too: a binding under a module-level
+    ``if``/``try`` is still executed at import.
+    """
+    found: list[tuple[type, ast.expr | None]] = []
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.Assign):
+            targets, value = node.targets, node.value
+        elif isinstance(node, (ast.AnnAssign, ast.AugAssign, ast.NamedExpr)):
+            targets, value = [node.target], node.value
+        elif isinstance(node, (ast.For, ast.AsyncFor)):
+            targets, value = [node.target], None
+        elif isinstance(node, ast.withitem):
+            targets, value = [node.optional_vars] if node.optional_vars is not None else [], None
+        else:
+            continue
+        if name in _target_names(targets):
+            found.append((type(node), value))
+    return found
+
+
+def _only_binding(source: str, name: str):
+    """The value of *name*'s single plain ``X = <value>`` binding, or a marker.
+
+    Exactly one binding of any shape must exist, and it must be a plain
+    ``ast.Assign``: the effective value is the LAST executed binding, and a
+    source scan cannot order conditional ones, so anything else is reported
+    rather than certified.
+    """
+    bindings = _bindings_of(source, name)
+    if len(bindings) != 1:
+        shapes = ", ".join(node_class.__name__ for node_class, _ in bindings) or "none"
+        return f"<{len(bindings)} binding(s) of {name} ({shapes}), expected exactly one plain assignment>"
+    node_class, value = bindings[0]
+    if node_class is not ast.Assign:
+        # Only a non-Assign shape can carry no value (a value-less annotation),
+        # so this one refusal covers both: the class is the whole test.
+        shape = ast.unparse(value) if value else "no value"
+        return f"<{name} bound by {node_class.__name__} ({shape}), not a plain assignment>"
+    return value
+
+
+def _vendored_vllm_timeout_default(source: str):
+    """The literal default comps' ``VLLM_TIMEOUT`` binding carries, or a marker.
+
+    The SECOND ``os.getenv`` argument, read out of the assignment AST: the value
+    the graph phase runs at when the deployment sets nothing, and the number the
+    worst-case derivation in ``genieai_dataprep_arangodb`` mirrors as
+    ``_GRAPH_CALL_ATTEMPT_SECONDS``. A non-literal default (a name, an
+    expression), a value-less annotation, or ANY other binding shape comes
+    back as an ``<unreadable ...>`` marker, and the assertion consuming this
+    FAILS on a marker: the derivation can only be tied to a number the source
+    states.
+
+    More than one binding is a marker too, not the first one: the effective
+    value is the LAST executed, and a source scan cannot order conditional
+    re-bindings.
+    """
+    value = _only_binding(source, "VLLM_TIMEOUT")
+    if not isinstance(value, ast.expr):
+        return value
+    if (
+        isinstance(value, ast.Call)
+        and _callee_names(value.func) & {"getenv"}
+        and len(value.args) == 2
+        and isinstance(value.args[0], ast.Constant)
+        and value.args[0].value == "VLLM_TIMEOUT"
+    ):
+        return _literal_value(value.args[1])
+    return f"<unreadable assignment: {ast.unparse(value)}>"
+
+
+def _overlay_graph_call_attempt_seconds(source: str):
+    """The literal ``_GRAPH_CALL_ATTEMPT_SECONDS`` the dataprep entry point assigns.
+
+    Parsed, not regex-matched: a prefix pattern certifies a mirror that does not
+    exist when the assignment's leading literal is only part of an expression
+    (``600.0 * 1.5`` captures 600.0 while the derivation runs at 900 s), and it
+    can read a line quoted inside a docstring above the real assignment. A
+    non-literal value, or any binding shape but one plain assignment, comes back
+    as an ``<unreadable ...>`` marker (see ``_only_binding``).
+    """
+    value = _only_binding(source, "_GRAPH_CALL_ATTEMPT_SECONDS")
+    if not isinstance(value, ast.expr):
+        return value
+    return _literal_value(value)
+
+
 def test_the_vendored_graph_transformer_reads_vllm_timeout(comps):
     """The reader still exists, so the debt record's "needs a patch" is accurate.
 
@@ -148,6 +244,16 @@ def test_the_vendored_graph_transformer_reads_vllm_timeout(comps):
     its binding survive in the vendored source, so "closing this needs a patch
     to comps" describes a real change rather than a variable an OPEA bump has
     since renamed away — which would make OVERRIDES.yaml's prescription stale.
+
+    It also pins the VALUE the binding defaults to against the derivation that
+    mirrors it (#2778): the graph phase's worst case is
+    ``(1 + DEFAULT_MAX_RETRIES) x VLLM_TIMEOUT`` with the default read from the
+    vendored assignment — a comps bump that changes the literal leaves every
+    other pin here green (``hasattr``, the timeout binding, the retry count)
+    while one dead graph call costs the NEW default x the ladder against a
+    ceiling derived for the old number. So the literal default is compared with
+    ``_GRAPH_CALL_ATTEMPT_SECONDS`` in the dataprep entry point, read the same
+    way the composed-ladder test reads ``_GRAPH_CALL_RETRIES``.
     """
     module = importlib.import_module("comps.dataprep.src.integrations.arangodb")
     assert hasattr(module, "VLLM_TIMEOUT"), (
@@ -159,6 +265,30 @@ def test_the_vendored_graph_transformer_reads_vllm_timeout(comps):
         "VLLM_TIMEOUT exists in the vendored dataprep but is no longer passed to any client's "
         "timeout= — defining it is not the same as honouring it, and the binding is what makes "
         "OVERRIDES.yaml's 'patch comps to coerce the env string' a route rather than a guess"
+    )
+    default = _vendored_vllm_timeout_default(inspect.getsource(module))
+    assert isinstance(default, (int, float)), (
+        f"the vendored VLLM_TIMEOUT default is no longer a literal number ({default}) — the "
+        "graph phase's worst-case derivation mirrors the hardcoded per-attempt seconds "
+        "(_GRAPH_CALL_ATTEMPT_SECONDS in genieai_dataprep_arangodb.py), and a default the "
+        "source does not state as a number cannot be tied to it: read what the assignment "
+        "now resolves to and re-derive the derivation against it"
+    )
+    source = _overlay_dataprep_source()
+    mirrored = _overlay_graph_call_attempt_seconds(source) if source else "<not mounted>"
+    assert isinstance(mirrored, (int, float)), (
+        "the dataprep entry point is not readable in this venue, or its "
+        f"_GRAPH_CALL_ATTEMPT_SECONDS is not one literal assignment ({mirrored}) — the vendored "
+        "default can be read but not compared with the derivation that mirrors it, which is the "
+        "comparison that catches the ceiling drifting away from what comps actually runs at"
+    )
+    assert float(default) == float(mirrored), (
+        f"comps' VLLM_TIMEOUT default moved to {default} s but the graph phase's worst-case "
+        f"derivation still mirrors {mirrored} s per attempt (_GRAPH_CALL_ATTEMPT_SECONDS "
+        "in genieai_dataprep_arangodb.py) — every other pin stays green while one dead graph call "
+        f"costs (1 + 2) x {default} s against a ceiling derived for the old number, and the "
+        "derived DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS budget rides on that ceiling: re-derive "
+        "the attempt seconds and everything derived from them together"
     )
 
 
@@ -626,6 +756,74 @@ def test_the_composed_graph_call_retry_ladder_is_the_sdk_default():
         "— the graph phase's worst-case ceiling no longer describes the phase, and neither number "
         "is wrong on its own: re-derive them together"
     )
+
+
+def test_the_binding_reader_refuses_every_shape_it_cannot_order():
+    """The mutation gate for the readers that tie the vendored default to the mirror.
+
+    Against the real sources each reader sees exactly ONE plain assignment, so
+    a branch that stopped returning a marker would leave every in-image
+    assertion green: the pin would certify the first literal while the module
+    runs at another value. The synthetic sources here are the mutation cases,
+    one per shape that can rebind the name or hide an expression behind a
+    leading literal, and each must come back as a marker, never a number.
+    """
+    plain = "_X = 600.0\n"
+    # (label, source, expected) for `_only_binding`: `None` means a marker
+    # instead of a value. A single plain binding returns its expression as
+    # written (refusing a non-literal is the CONSUMER's check, downstream).
+    shapes = [
+        ("the plain assignment", plain, "600.0"),
+        ("no assignment at all", "pass\n", None),
+        ("annotated, no value", "_X: float\n", None),
+        ("annotated re-assignment", plain + "_X: float = 900.0\n", None),
+        ("a single annotated binding", "_X: float = 900.0\n", None),
+        ("a single augmented binding", "_X *= 1.5\n", None),
+        ("nested in a module-level if", plain + "if True:\n    _X = 900.0\n", None),
+        ("for-loop target", plain + "for _X in [900.0]:\n    pass\n", None),
+        ("walrus", plain + "if (_X := 900.0):\n    pass\n", None),
+        ("with ... as", plain + "with open(__file__) as _X:\n    pass\n", None),
+        ("unpacking target", plain + "_A, _X = 1, 900.0\n", None),
+        ("an expression, still one plain binding", "_X = 600.0 * 1.5\n", "600.0 * 1.5"),
+        # An attribute target binds the name too (`_target_names` reads it,
+        # consistent with `_referenced_names`), so a READABLE row gates that
+        # branch from both sides.
+        ("an attribute target", "obj._X = 600.0\n", "600.0"),
+    ]
+    for label, source, expected in shapes:
+        value = _only_binding(source, "_X")
+        if expected is None:
+            assert value is not None and not isinstance(value, ast.expr), (
+                f"_only_binding certified {ast.unparse(value)} for '{label}' — "
+                "a shape it cannot order must come back as a marker"
+            )
+        else:
+            assert ast.unparse(value) == expected, f"_only_binding read {ast.unparse(value)} for '{label}'"
+    # `_vendored_vllm_timeout_default` shares that reader and then demands the
+    # getenv shape: the same refusals, plus a plain binding that is not a
+    # getenv call, and the readable default taken from the SECOND argument.
+    default = 'VLLM_TIMEOUT = os.getenv("VLLM_TIMEOUT", 600)\n'
+    cases = [
+        (label, default + source.replace("_X", "VLLM_TIMEOUT"), False)
+        for label, source, expected in shapes
+        if expected is None and "_X" in source
+    ]
+    cases.append(("the getenv default", default, 600))
+    cases.append(("a plain binding that is not a getenv call", "VLLM_TIMEOUT = 600\n", False))
+    cases.append(("another variable's getenv", 'VLLM_TIMEOUT = os.getenv("OTHER", 600)\n', False))
+    # Each getenv-shape guard, one row: the callee, the two-argument arity, the
+    # literal key first argument.
+    cases.append(("not the getenv callee", 'VLLM_TIMEOUT = os.environ.get("VLLM_TIMEOUT", 600)\n', False))
+    cases.append(("one argument only", 'VLLM_TIMEOUT = os.getenv("VLLM_TIMEOUT")\n', False))
+    cases.append(("a non-literal key", "VLLM_TIMEOUT = os.getenv(KEY, 600)\n", False))
+    for label, source, expected in cases:
+        value = _vendored_vllm_timeout_default(source)
+        if expected is False:
+            assert not isinstance(value, (int, float)), (
+                f"_vendored_vllm_timeout_default certified {value} for '{label}'"
+            )
+        else:
+            assert value == expected, f"_vendored_vllm_timeout_default read {value} for '{label}'"
 
 
 def test_the_retry_ladder_scan_reads_the_spread_forms_too():

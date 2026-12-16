@@ -69,19 +69,27 @@ function inDegreeMap(rows) {
  * Pure grouping over {concept_id, title, links, body, updated_at} rows.
  * Returns { groups, near_dup_complete, comparisons, cap } — groups carry
  * members (+title/body_len), the suggested keeper and the signal
- * ('exact' | 'near'). Empty/duplicate ids are the caller's problem.
+ * ('exact' | 'near'). Empty ids never reach here (the pager skips them);
+ * DUPLICATE ids do - the union-find is id-keyed, so they collapse into one
+ * group whose signal may say 'exact' although the bodies differ; the caller
+ * surfaces that corpus as load_partial_reason 'duplicate_ids' (#2694).
  * The sha256 hasher and the near-duplicate finder arrive injected (C3:
  * the domain imports nothing but the port check).
  */
 async function groupDuplicates(sha256Hex, nearDupFinder, rows, opts = {}) {
   const bodyHash = (text) => sha256Hex(normalizeBody(text));
   const nearCap = opts.nearCap || undefined;
+  // #2699 - each body is hashed ONCE: the exact pass and the group signal
+  // read the same hashes, keyed by ROW identity (two rows sharing one
+  // concept_id must not overwrite each other's hash).
+  const idOf = rows.map((r) => norm(r.concept_id));
+  const hashByRow = new Map(rows.map((r) => [r, bodyHash(r.body)]));
   // AWAIT the finder: it is async (it breathes on the event loop while it
   // scans) - reading .groups off it un-awaited built the envelope from
   // undefined and every analysis died (live finding 2026-12-02, #2263).
   const near = await nearDupFinder(
-    rows.map((r) => ({
-      concept_id: norm(r.concept_id),
+    rows.map((r, i) => ({
+      concept_id: idOf[i],
       body_len: String(r.body || '').length,
       body_head: String(r.body || '').slice(0, HEAD_CHARS)
     })),
@@ -89,7 +97,7 @@ async function groupDuplicates(sha256Hex, nearDupFinder, rows, opts = {}) {
   );
 
   // Union-find over the two passes' groups.
-  const parent = new Map(rows.map((r) => [norm(r.concept_id), norm(r.concept_id)]));
+  const parent = new Map(idOf.map((id) => [id, id]));
   const find = (x) => {
     while (parent.get(x) !== x) {
       parent.set(x, parent.get(parent.get(x)));
@@ -105,10 +113,9 @@ async function groupDuplicates(sha256Hex, nearDupFinder, rows, opts = {}) {
 
   const byHash = new Map();
   for (const r of rows) {
-    const id = norm(r.concept_id);
-    const h = bodyHash(r.body);
+    const h = hashByRow.get(r);
     if (!byHash.has(h)) byHash.set(h, []);
-    byHash.get(h).push(id);
+    byHash.get(h).push(norm(r.concept_id));
   }
   for (const [, ids] of byHash) {
     for (let i = 1; i < ids.length; i += 1) union(ids[0], ids[i]);
@@ -118,11 +125,8 @@ async function groupDuplicates(sha256Hex, nearDupFinder, rows, opts = {}) {
   }
 
   const byRoot = new Map();
-  const hashOf = new Map();
   for (const r of rows) {
-    const id = norm(r.concept_id);
-    hashOf.set(id, bodyHash(r.body));
-    const root = find(id);
+    const root = find(norm(r.concept_id));
     if (!byRoot.has(root)) byRoot.set(root, []);
     byRoot.get(root).push(r);
   }
@@ -131,7 +135,7 @@ async function groupDuplicates(sha256Hex, nearDupFinder, rows, opts = {}) {
   const groups = [];
   for (const members of byRoot.values()) {
     if (members.length < 2) continue;
-    const hashes = new Set(members.map((m) => hashOf.get(norm(m.concept_id))));
+    const hashes = new Set(members.map((m) => hashByRow.get(m)));
     const exactShared = members.length !== hashes.size;
     const sorted = [...members].sort((a, b) => {
       const da = inc.get(norm(a.concept_id)) || 0;
@@ -169,6 +173,15 @@ function createConceptDedup(deps) {
     store,
     jobs,
     nearDupFinder,
+    // The corpus evidence pair (#2694) - both injected, one home each:
+    // listEligibleIds reads the eligible corpus, gradeLoad is
+    // validation-service's SHARED grader (the report and the analysis must
+    // publish the same conjunct and the same reasons).
+    listEligibleIds,
+    gradeLoad,
+    // The eligible-row AQL fragment, from its one home through the host:
+    // the domain states the policy, the store carries it.
+    eligibleRow,
     deleteConcept,
     audit,
     logger,
@@ -183,7 +196,7 @@ function createConceptDedup(deps) {
   const resultCache = new Map();
 
   async function repoVersion(repo_id) {
-    const v = await store.repoVersionStamp(repo_id);
+    const v = await store.repoVersionStamp(repo_id, { eligibleRow });
     return (v.count || 0) + ':' + String(v.stamp || 'none');
   }
 
@@ -199,7 +212,7 @@ function createConceptDedup(deps) {
     const out = [];
     let lastId = '';
     for (;;) {
-      const page = await store.loadDedupPage(repo_id, lastId, PAGE);
+      const page = await store.loadDedupPage(repo_id, lastId, PAGE, { eligibleRow });
       out.push(...page);
       if (onProgress) onProgress(out.length);
       await yieldNow(); // the event loop breathes between pages
@@ -224,6 +237,12 @@ function createConceptDedup(deps) {
       const rows = await loadDedupRows(repo_id, (done) => {
         job.progress = { phase: 'load', done, total: null };
       });
+      // #2694 - the id read starts ALONGSIDE the grouping: the walk ordering
+      // the grader needs (ids read AFTER the rows) is kept, while the DB wait
+      // overlaps the CPU-bound pass. The no-op catch keeps a grouping failure
+      // from leaving an UNHANDLED rejection; the await below still rethrows.
+      const eligibleIdsPromise = listEligibleIds(repo_id);
+      eligibleIdsPromise.catch(() => {});
       job.progress = { phase: 'analyze', done: rows.length, total: rows.length };
       await yieldNow();
       // AWAIT the wrapper: withSpan (which wraps an async fn) returns a promise —
@@ -231,6 +250,20 @@ function createConceptDedup(deps) {
       // done-log threw "Cannot read properties of undefined (reading 'length')":
       // every uncached analysis died (live finding 2026-12-02, #2263).
       const analysis = await withSpan('okf.dedup.analyze', async () => groupDuplicates(sha256Hex, nearDupFinder, rows));
+      const eligibleIds = await eligibleIdsPromise;
+      const grade = gradeLoad(rows, eligibleIds);
+      if (!grade.load_complete) {
+        // A WARN, like the validation report's: under an active import the
+        // corpus moves under every walk, and an ERROR per analysis would be
+        // the noise that report's own comment exists to avoid.
+        logger.warn('OKF dedup load: the analysis did not cover every row of the repository - it is partial', {
+          repo_id,
+          loaded: rows.length,
+          eligible: eligibleIds.length,
+          missed: grade.missed,
+          reason: grade.load_partial_reason
+        });
+      }
       const result = {
         repo_id,
         version,
@@ -239,7 +272,13 @@ function createConceptDedup(deps) {
         groups: analysis.groups,
         near_dup_complete: analysis.near_dup_complete,
         comparisons: analysis.comparisons,
-        cap: analysis.cap
+        cap: analysis.cap,
+        // #2694 - false when the walk did not cover every eligible row; the
+        // reason names which half of the gap ('rows_missing' = an eligible
+        // id the walk did not read, 'duplicate_ids' = every id read but
+        // fewer rows).
+        load_complete: grade.load_complete,
+        load_partial_reason: grade.load_partial_reason
       };
       resultCache.set(repo_id, { version, result });
       job.progress = { phase: 'done', done: 1, total: 1 };

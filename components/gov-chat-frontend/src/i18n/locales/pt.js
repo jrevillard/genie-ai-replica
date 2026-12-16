@@ -2146,6 +2146,8 @@ export default {
         scanning: 'A percorrer o repositório à procura de duplicados…',
         empty: 'Nenhum grupo de duplicados encontrado.',
         partial: 'A análise de semelhança atingiu o limite de comparações — estes grupos podem ser parciais.',
+        loadPartial:
+          'A verificação de duplicados não cobriu todas as linhas do repositório — algumas linhas nunca foram verificadas.',
         exact: 'Duplicado exato',
         near: 'Duplicado próximo',
         keeper: 'Mantido',

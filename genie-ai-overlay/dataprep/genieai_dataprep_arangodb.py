@@ -577,8 +577,9 @@ def _graph_phase_worst_case_seconds() -> float:
     Unlike labelling, the graph phase has NO degradation path: an expiry fails
     the ingest and retracts the partial graph. The gate bounds BATCHES, not
     chunks: each batch thread makes one vLLM call per chunk SEQUENTIALLY, so one
-    wave of batches costs a full batch's worth of chunk calls (batch size x
-    per-chunk ladder), and the waves are the batch count over the gate.
+    wave's WALL CLOCK is one batch's worth of sequential calls (the batches run
+    concurrently; the wave's call count is the gate x the batch size), and the
+    waves are the batch count over the gate.
     """
     return _graph_reference_arithmetic()[3]
 

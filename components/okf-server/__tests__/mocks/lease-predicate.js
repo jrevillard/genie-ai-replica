@@ -72,6 +72,62 @@ function opensRegex(text, i) {
 }
 
 /**
+ * The text with every regular-expression metacharacter escaped: the value
+ * interpolated into a pattern matches itself only. ONE spelling of the
+ * escape, so a metacharacter added to one caller cannot go stale in another.
+ *
+ * @param {string} value the value
+ * @returns {string} the escaped value
+ */
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * The first position at or after `from` that is not whitespace and not a
+ * block comment (`/* ... *\/`). A line comment (`// ...`) is not read: the
+ * clause text is already whitespace-flattened, so a line has no end left to
+ * stop at.
+ *
+ * @param {string} text the scanned text
+ * @param {number} from the position to read from
+ * @returns {number} the first meaningful position
+ */
+function skipTrivia(text, from) {
+  let i = from;
+  for (;;) {
+    while (i < text.length && /\s/.test(text[i])) i += 1;
+    if (!text.startsWith('/*', i)) return i;
+    const end = text.indexOf('*/', i + 2);
+    i = end < 0 ? text.length : end + 2;
+  }
+}
+
+/**
+ * Does the region opened at `from` have a scope of its own? A region is a
+ * nested delimiter pair. A parenthesised region has its own scope when it
+ * opens a STATEMENT (a subquery: `(FOR m IN y FILTER ...)` or
+ * `(WITH y FOR m IN y ...)`), not when it is a mere group; a bracketed
+ * region has one when it opens a subquery (`[FOR m IN y ...]`) or an AQL
+ * inline filter (`[* FILTER ...]`, `[** FILTER ...]`, `[? FILTER ...]`,
+ * `[FILTER ...]`); a brace region is an object literal and never has one.
+ * A mere group states the same scope as the text around it, and a leading
+ * comment states nothing. The keywords are case-insensitive like the rest
+ * of AQL, and a keyword must be a whole word: `FOR_each` is a field.
+ *
+ * @param {string} text the scanned text
+ * @param {string} opener the opening delimiter ('(', '[' or '{')
+ * @param {number} from the position just after the opener
+ * @returns {boolean} true when the region has a scope of its own
+ */
+function opensOwnScope(text, opener, from) {
+  const rest = text.slice(skipTrivia(text, from));
+  if (opener === '(') return /^(FOR|LET|RETURN|COLLECT|WITH)\b/i.test(rest);
+  if (opener === '[') return /^(?:\*{1,2}|\?)?\s*(FILTER|FOR|LET|RETURN|COLLECT|WITH)\b/i.test(rest);
+  return false;
+}
+
+/**
  * Does an expression state an AQL ternary (`a ? b : c`)? The ternary binds
  * looser than the boolean operators, so its operands are neither conjuncts
  * nor disjuncts: splitting the text at `&&` or `||` would reorder terms
@@ -165,11 +221,14 @@ function canonicalConjuncts(text) {
     const body = groupBody(part);
     const term = body === null ? part : body;
     if (statesTernary(term)) {
-      conjuncts.push(`(${term.trim()})`);
+      // A ternary is kept as the expression it spells, but its literals are
+      // still read by VALUE: the canonical form rewrites quoted runs only,
+      // so the condition and the branches are not reordered.
+      conjuncts.push(`(${canonicalLiteral(term.trim())})`);
       continue;
     }
     if (body === null) {
-      const atom = part.trim();
+      const atom = canonicalLiteral(part.trim());
       if (atom) conjuncts.push(atom);
       continue;
     }
@@ -180,6 +239,88 @@ function canonicalConjuncts(text) {
     conjuncts.push(...canonicalConjuncts(body));
   }
   return conjuncts;
+}
+
+/** The escapes that name a character, so `\n` and `\\n` stay two values. */
+const NAMED_ESCAPES = { n: '\n', t: '\t', r: '\r', b: '\b', f: '\f' };
+
+/** The characters re-emitted as the escape AQL spells them with. */
+const ESCAPED_CHARS = { '\\': '\\\\', "'": "\\'", '\n': '\\n', '\t': '\\t', '\r': '\\r', '\b': '\\b', '\f': '\\f' };
+
+/**
+ * The canonical form of an atom's TEXT: every string literal re-emitted in
+ * ONE spelling, so a literal is compared by the VALUE it states and not by
+ * the delimiter it is spelled with. `"x"` and `'x'` state the same value,
+ * and so do `'it\'s'` and `"it's"`; a comparison of their text would call
+ * them different predicates.
+ *
+ * The one spelling is the single quote, with a single quote escaped inside
+ * it and a backslash escaped. The text outside a literal, and a
+ * backtick-quoted identifier (a NAME, not a value), are kept verbatim.
+ *
+ * The escape is read as the VALUE it states: `\\` is one backslash, a
+ * backslash before EITHER quote is that quote, and `\n`, `\t`, `\r`, `\b`,
+ * `\f`, `\uXXXX` are the characters they name, so `"it\'s"` and `'it\'s'`
+ * state one value while `"a\nb"` and `"a\\nb"` stay two. Any other escape is
+ * kept as spelled. The form is idempotent: canonicalLiteral of it states
+ * the same value.
+ *
+ * A backtick-quoted name and a regex literal are skipped whole: inside
+ * them a quote is text, and re-emitting it would append a stray delimiter.
+ *
+ * @param {string} text the atom
+ * @returns {string} the atom with its literals in one spelling
+ */
+function canonicalLiteral(text) {
+  let out = '';
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === '`') {
+      // A name may carry an ESCAPED backtick: it closes on an unescaped one.
+      let j = i + 1;
+      while (j < text.length && text[j] !== '`') j += text[j] === '\\' ? 2 : 1;
+      const end = Math.min(j + 1, text.length);
+      out += text.slice(i, end);
+      i = end;
+      continue;
+    }
+    if (ch === '/' && opensRegex(text, i)) {
+      let j = i + 1;
+      while (j < text.length && text[j] !== '/') j += text[j] === '\\' ? 2 : 1;
+      out += text.slice(i, Math.min(j + 1, text.length));
+      i = j + 1;
+      continue;
+    }
+    if (ch !== "'" && ch !== '"') {
+      out += ch;
+      i += 1;
+      continue;
+    }
+    const quote = ch;
+    let value = '';
+    i += 1;
+    while (i < text.length && text[i] !== quote) {
+      if (text[i] === '\\' && i + 1 < text.length) {
+        const next = text[i + 1];
+        const hex = next === 'u' ? /^[0-9a-fA-F]{4}/.exec(text.slice(i + 2)) : null;
+        if (next === '\\' || next === "'" || next === '"') value += next;
+        else if (NAMED_ESCAPES[next]) value += NAMED_ESCAPES[next];
+        else if (hex) {
+          value += String.fromCharCode(parseInt(hex[0], 16));
+          i += 6;
+          continue;
+        } else value += text[i] + next;
+        i += 2;
+        continue;
+      }
+      value += text[i];
+      i += 1;
+    }
+    i += 1;
+    out += `'${value.replace(/[\\'\n\t\r\b\f]/g, (escaped) => ESCAPED_CHARS[escaped])}'`;
+  }
+  return out;
 }
 
 /**
@@ -291,13 +432,19 @@ function topOperator(text) {
 
 /**
  * Split a clause list on an operator, OUTSIDE a quoted literal and OUTSIDE
- * a parenthesised group: inside a literal the word is text, not an operator
- * (`d.note == 'a || b'` is ONE clause), and inside a group the operator
- * belongs to the group, not to the clause list (`a && (b || c)` is ONE
- * conjunction). A split that ignores the quotes or the parentheses
- * canonicalises a clause set the production statement does not state — and
- * the contract check would then pass a different statement than the one in
- * the code.
+ * a nested region: inside a literal the word is text, not an operator
+ * (`d.note == 'a || b'` is ONE clause), and inside a region the operator
+ * belongs to the region, not to the clause list (`a && (b || c)` is ONE
+ * conjunction, and so is `a && b[c || d]`). A split that ignores the
+ * quotes or the nesting canonicalises a clause set the production
+ * statement does not state — and the contract check would then pass a
+ * different statement than the one in the code.
+ *
+ * The regions are every delimiter an AQL expression nests with: the
+ * parentheses of a group or a subquery, and the brackets and braces of an
+ * array or an object literal. The input is assumed WELL-FORMED (the server
+ * validates a statement before it reaches a test), so a crossed delimiter
+ * pair is not tracked: any closer closes the innermost region.
  *
  * @param {string} text the clause list
  * @param {string} operator the operator to split on ('||' or '&&')
@@ -342,8 +489,8 @@ function splitClauses(text, operator) {
       current += ch;
       continue;
     }
-    if (ch === '(') depth += 1;
-    if (ch === ')' && depth > 0) depth -= 1;
+    if (ch === '(' || ch === '[' || ch === '{') depth += 1;
+    if ((ch === ')' || ch === ']' || ch === '}') && depth > 0) depth -= 1;
     if (depth === 0 && text.startsWith(operator, i)) {
       parts.push(current);
       current = '';
@@ -357,32 +504,57 @@ function splitClauses(text, operator) {
 }
 
 /**
- * The AQL keywords that END a FILTER clause: the clause runs until the
- * next clause keyword. A statement that puts a LET (or a SORT, a LIMIT,
- * a COLLECT) between two FILTER clauses states the SAME predicate — the
- * intervening clause is not part of either filter — so the clause text
- * must stop there instead of carrying the neighbour's text.
- *
- * @param {string} flat the whitespace-normalised statement
- * @param {number} i the position to test
- * @returns {boolean} true when a clause keyword starts at i
+ * The AQL clause keywords, in ONE place. AQL is case-insensitive, so every
+ * reader matches them in any case and as WHOLE words: `filtered` is a field,
+ * not a FILTER, and `MY_UPDATE` is a name, not the UPDATE keyword.
  */
-function endsClause(flat, i) {
-  const keywords = [
-    'UPDATE ',
-    'UPSERT ',
-    'INSERT ',
-    'REMOVE ',
-    'REPLACE ',
-    'RETURN ',
-    'LET ',
-    'SORT ',
-    'LIMIT ',
-    'COLLECT '
-  ];
-  if (!keywords.some((keyword) => flat.startsWith(keyword, i))) return false;
-  // A whole identifier: `MY_UPDATE ` is a field, not the UPDATE keyword.
-  return i === 0 || !/[A-Za-z0-9_]/.test(flat[i - 1]);
+const CLAUSE_KEYWORDS = [
+  'FOR',
+  'FILTER',
+  'UPDATE',
+  'UPSERT',
+  'INSERT',
+  'REMOVE',
+  'REPLACE',
+  'RETURN',
+  'LET',
+  'SORT',
+  'LIMIT',
+  'COLLECT',
+  'WINDOW',
+  'SEARCH',
+  'OPTIONS'
+];
+
+/**
+ * The clause keyword that starts at a position, in any case, or null when
+ * no keyword starts there. The keyword must be a whole word: it stands at
+ * the start of the text or after a character that is not part of a name,
+ * and is followed by the end of the text or a non-identifier character.
+ *
+ * A `.` before it means a FIELD: `d.options`, `d.window` are fields named
+ * like a clause keyword, and reading one as the keyword would cut the
+ * clause in half and make two different filters compare equal. The same
+ * holds for a NAME that is not a clause: `@options` is a bind parameter,
+ * `{ options: 1 }` an object key, `{ and: 1 }` a key of the word the
+ * operator normaliser reads - after `@`, or before `:` or `=`, the word is
+ * a name and the clause must keep going.
+ *
+ * @param {string} text the text to read
+ * @param {number} i the position to test
+ * @returns {string|null} the keyword as spelled in the table, or null
+ */
+function clauseKeywordAt(text, i) {
+  if (i > 0 && /[A-Za-z0-9_.@]/.test(text[i - 1])) return null;
+  for (const keyword of CLAUSE_KEYWORDS) {
+    if (text.slice(i, i + keyword.length).toUpperCase() !== keyword) continue;
+    // A whole word: the character right after it is not part of a name.
+    if (/[A-Za-z0-9_]/.test(text[i + keyword.length] || '')) continue;
+    // A NAME, not a clause: `{ options: 1 }` is a key, `{ and : 1 }` too.
+    if (/[:=]/.test(text.slice(i + keyword.length).replace(/^\s+/, '')[0] || '')) continue;
+    return keyword;
+  }
+  return null;
 }
 
 /**
@@ -433,24 +605,25 @@ function filterClauses(text) {
       quote = ch;
       continue;
     }
-    if (ch === '(') {
+    if (ch === '(' || ch === '[' || ch === '{') {
       depth += 1;
       continue;
     }
-    if (ch === ')') {
+    if (ch === ')' || ch === ']' || ch === '}') {
       if (depth > 0) depth -= 1;
       continue;
     }
-    if (depth === 0 && flat.startsWith('FILTER ', i) && (i === 0 || !/[A-Za-z0-9_]/.test(flat[i - 1]))) {
+    const keyword = depth === 0 ? clauseKeywordAt(flat, i) : null;
+    if (keyword === 'FILTER') {
       if (start >= 0) clauses.push(flat.slice(start, i).trim());
       start = i;
-      i += 'FILTER '.length - 1;
+      i += 'FILTER'.length - 1;
       continue;
     }
-    if (depth === 0 && endsClause(flat, i)) {
-      // The clause ENDS here — and the scan continues: a LET between two
-      // FILTER clauses states the same predicate, so the FILTER after it
-      // is a clause of its own.
+    if (keyword) {
+      // The clause ENDS here on any other clause keyword — and the scan
+      // continues: a LET between two FILTER clauses states the same
+      // predicate, so the FILTER after it is a clause of its own.
       if (start >= 0) {
         clauses.push(flat.slice(start, i).trim());
         start = -1;
@@ -481,7 +654,11 @@ function filterClauses(text) {
  * @returns {{test: (text: string) => boolean}} the locator
  */
 function legLocator(kind) {
-  const kindClause = new RegExp(`d\\.kind\\s*==\\s*['"]${kind}['"]`);
+  // The kind is a VALUE: escaped, so a metacharacter in it matches itself
+  // only. Unescaped, the locator is looser than the comparator it must
+  // agree with, and it points the read at another leg's statement.
+  const escapedKind = escapeRegExp(kind);
+  const kindClause = new RegExp(`d\\.kind\\s*==\\s*['"]${escapedKind}['"]`);
   const runningClause = /d\.status\s*==\s*['"]running['"]/;
   return {
     test: (text) => {
@@ -573,9 +750,7 @@ function canonicalClauseSet(clauses) {
   const list = Array.isArray(clauses) ? clauses : [clauses];
   const atoms = [];
   for (const clause of list) {
-    const text = normaliseOperators(String(clause))
-      .trim()
-      .replace(/^FILTER\s+/, '');
+    const text = clauseBody(clause);
     const disjuncts = canonicalDisjuncts(text);
     if (disjuncts.length > 1) {
       atoms.push(`(${disjuncts.sort().join(' || ')})`);
@@ -587,36 +762,109 @@ function canonicalClauseSet(clauses) {
 }
 
 /**
- * The LEASE clauses a statement states: the top-level FILTER clauses that
- * name the lease field. Every clause naming it belongs to the lease
- * predicate — an ADDED one is a different predicate, and the contract
- * check must refuse it.
+ * The GUARD CONJUNCTS of a statement: each top-level FILTER clause read as
+ * its conjunction guards, the FILTER keyword dropped. A clause states a
+ * conjunction, and each conjunct is one guard: a clause stating the
+ * candidate guard AND the lease guard holds BOTH, and routing the clause as
+ * a whole would attribute each guard to the other's bucket.
+ *
+ * The guards are read from the boolean TREE, the same one the canonical form
+ * reads: a group holding no disjunction is a conjunction like any other, so
+ * `(A && B)` yields A and B, while a group holding a DISJUNCTION stays one
+ * guard. `&&` binds tighter than `||`, so the conjunctions of a disjunction
+ * are operands of disjuncts, not independent guards (`A && B || C` does not
+ * state A on the C branch). The AND/OR keywords are read as the operators
+ * they spell.
+ *
+ * @param {string} text the AQL statement
+ * @returns {string[]} the guard texts
+ */
+function guardConjuncts(text) {
+  return filterClauses(text)
+    .flatMap((clause) => conjunctGuards(clauseBody(clause)))
+    .filter(Boolean);
+}
+
+/**
+ * The guards of one clause body: its conjuncts, descending into a group.
+ * A group holding a disjunction descends too: the recursion reads it as the
+ * disjunction it is and returns it whole, and the canonical form re-groups
+ * it, so the parentheses carry no meaning there. A group that opens a
+ * SUBQUERY keeps its parentheses: its scope is the subquery's, and a guard
+ * read from its body would attribute the subquery's mentions to the clause.
+ *
+ * @param {string} text the clause body
+ * @returns {string[]} the guard texts
+ */
+function conjunctGuards(text) {
+  const body = text.trim();
+  if (!body || topOperator(body) === '||') return [body];
+  return splitClauses(body, '&&').flatMap((part) => {
+    const current = part.trim();
+    // A group is a whole parenthesised text; `enclosed` reads one layer of one.
+    if (!current.startsWith('(')) return [current];
+    const inner = enclosed(current);
+    if (inner === null) return [current];
+    // ONE group layer per frame: a subquery keeps its own layer, however
+    // many redundant ones wrap it.
+    if (opensOwnScope(current, '(', 1)) return [current];
+    return conjunctGuards(inner.trim());
+  });
+}
+
+/**
+ * The body of a clause: the FILTER keyword dropped, the AND/OR keywords read
+ * as the operators they spell, trimmed. ONE spelling of the rule, so the
+ * guard router and the canonical form cannot drift.
+ *
+ * @param {string} clause the clause text
+ * @returns {string} its body
+ */
+function clauseBody(clause) {
+  return (
+    normaliseOperators(String(clause))
+      .trim()
+      // FILTER is a WORD: FILTERED is a name, and FILTER( needs no space.
+      .replace(/^FILTER(?![\w])\s*/i, '')
+  );
+}
+
+/**
+ * The LEASE clauses a statement states: the guard conjuncts that name the
+ * lease field. Every one naming it belongs to the lease predicate — an
+ * ADDED one is a different predicate, and the contract check must refuse
+ * it.
  *
  * @param {string} text the AQL statement
  * @param {string} field the lease field the predicate names (e.g. 'd.liveness')
  * @returns {string[]} the lease clauses
  */
 function leaseClauses(text, field) {
-  return filterClauses(text).filter((clause) => namesField(clause, field));
+  return guardConjuncts(text).filter((guard) => namesField(guard, field));
 }
 
 /**
- * Does a clause NAME a field? The field must be a WHOLE identifier: 'liveness'
- * does not name 'lease_liveness', and 'd.liveness' does not name
- * 'd.liveness_owner'. A raw substring would route a clause that merely
- * STARTS with the field's name into the wrong bucket — and a clause routed
- * into the lease bucket is not verified as the candidate the statement
- * states.
+ * Does a clause NAME a field at its own scope? The field must be a WHOLE
+ * identifier: 'liveness' does not name 'lease_liveness', and 'd.liveness'
+ * does not name 'd.liveness_owner'. A raw substring would route a clause
+ * that merely STARTS with the field's name into the wrong bucket.
+ *
+ * A mention inside a SUBQUERY belongs to the subquery's scope: the clause
+ * carries the subquery, it does not name the field itself. A mere GROUP
+ * states the same scope as the text around it, so a mention inside one
+ * still counts.
  *
  * @param {string} clause the clause text
  * @param {string} field the field name
- * @returns {boolean} true when the clause names the field
+ * @returns {boolean} true when the clause names the field at its own scope
  */
 function namesField(clause, field) {
   let quote = null;
   let regex = false;
   let backtick = false;
   let backtickStart = -1;
+  const scopes = [];
+  const inOwnScope = () => !scopes.some(Boolean);
   for (let i = 0; i < clause.length; i += 1) {
     const ch = clause[i];
     if (quote) {
@@ -642,7 +890,7 @@ function namesField(clause, field) {
       }
       if (ch === '`') {
         backtick = false;
-        if (clause.slice(backtickStart, i).trim() === field) return true;
+        if (clause.slice(backtickStart, i).trim() === field && inOwnScope()) return true;
       }
       continue;
     }
@@ -660,10 +908,18 @@ function namesField(clause, field) {
       quote = ch;
       continue;
     }
+    if (ch === '(' || ch === '[' || ch === '{') {
+      scopes.push(opensOwnScope(clause, ch, i + 1));
+      continue;
+    }
+    if (ch === ')' || ch === ']' || ch === '}') {
+      if (scopes.length) scopes.pop();
+      continue;
+    }
     if (!clause.startsWith(field, i)) continue;
     const before = i === 0 ? '' : clause[i - 1];
     const after = clause[i + field.length] || '';
-    if (!/[A-Za-z0-9_]/.test(before) && !/[A-Za-z0-9_]/.test(after)) return true;
+    if (inOwnScope() && !/[A-Za-z0-9_]/.test(before) && !/[A-Za-z0-9_]/.test(after)) return true;
     i += field.length - 1;
   }
   return false;
@@ -704,13 +960,41 @@ function leasePredicate(text, field) {
 /**
  * The UPDATE a statement performs, as one normalized string.
  *
+ * The UPDATE keyword is located the way the clause scanner finds it:
+ * OUTSIDE any quoted literal, as a whole word in any case. A literal may
+ * hold the word ` UPDATE `, and a search of the raw text reads it as the
+ * statement's UPDATE.
+ *
  * @param {string} text the AQL statement
  * @returns {string} the normalized UPDATE clause, or '' when there is none
  */
 function statementUpdate(text) {
-  const flat = String(text).replace(/\s+/g, ' ');
-  const at = flat.startsWith('UPDATE ') ? 0 : flat.indexOf(' UPDATE ');
-  return at < 0 ? '' : flat.slice(at);
+  const flat = normaliseSpaces(text);
+  let quote = null;
+  let regex = false;
+  for (let i = 0; i < flat.length; i += 1) {
+    const ch = flat[i];
+    if (quote) {
+      if (ch === '\\') i += 1;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (regex) {
+      if (ch === '\\') i += 1;
+      else if (ch === '/') regex = false;
+      continue;
+    }
+    if (ch === '/' && opensRegex(flat, i)) {
+      regex = true;
+      continue;
+    }
+    if (isQuote(ch)) {
+      quote = ch;
+      continue;
+    }
+    if (clauseKeywordAt(flat, i) === 'UPDATE') return flat.slice(i);
+  }
+  return '';
 }
 
 /**
@@ -728,12 +1012,19 @@ function statementUpdate(text) {
  *   states none
  */
 function scannedCollection(text) {
-  const flat = String(text).replace(/\s+/g, ' ');
-  const at = /FOR\s+\S+\s+IN\s+/.exec(flat);
+  const flat = normaliseSpaces(text);
+  const at = /FOR\s+\S+\s+IN\s+/i.exec(flat);
   if (!at) return null;
   const rest = flat.slice(at.index + at[0].length);
-  const end = rest.search(/ (FILTER|UPDATE|RETURN|LET|INSERT|REMOVE) /);
-  const name = (end < 0 ? rest : rest.slice(0, end)).trim();
+  // The name ends at the next clause keyword, whatever it is.
+  let end = rest.length;
+  for (let i = 0; i < rest.length; i += 1) {
+    if (clauseKeywordAt(rest, i)) {
+      end = i;
+      break;
+    }
+  }
+  const name = rest.slice(0, end).trim();
   return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : null;
 }
 
@@ -775,9 +1066,16 @@ function updatedCollection(text) {
       depth -= 1;
       continue;
     }
-    if (depth !== 0 || !update.startsWith(' IN ', i)) continue;
+    // IN is read here and nowhere else: it is not a clause TERMINATOR, so it
+    // stays out of CLAUSE_KEYWORDS (a FILTER that states `d.a IN [1, 2]` must
+    // keep its clause whole). The word is read with the same rule, both sides.
+    const inKeyword =
+      update[i] === ' ' &&
+      update.slice(i + 1, i + 3).toUpperCase() === 'IN' &&
+      !/[A-Za-z0-9_]/.test(update[i + 3] || '');
+    if (depth !== 0 || !inKeyword) continue;
     const rest = update.slice(i + ' IN '.length);
-    const end = rest.search(/ (RETURN|LET|FILTER|WITH) /);
+    const end = rest.search(/ (RETURN|LET|FILTER|WITH) /i);
     const name = (end < 0 ? rest : rest.slice(0, end)).trim();
     return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : null;
   }
@@ -832,11 +1130,19 @@ function normaliseOperators(text) {
       quote = ch;
       continue;
     }
-    const keyword = /\s/.test(ch) ? /^(\s+)(AND|OR)(\s+)/.exec(text.slice(i)) : null;
+    // The keywords are case-insensitive like the rest of AQL, and each must
+    // be a whole word: `d.ANDroid` and `d.ORder` are fields.
+    const keyword = /\s/.test(ch) ? /^(\s+)(AND|OR)\b/i.exec(text.slice(i)) : null;
     if (keyword) {
-      out += `${keyword[1]}${keyword[2] === 'AND' ? '&&' : '||'}${keyword[3]}`;
-      i += keyword[0].length - 1;
-      continue;
+      // A KEY of an object literal is a name, not the operator:
+      // `{ and : 1 }` after `{`/`(`/`,`, or before `:`/`=`.
+      const before = text.slice(0, i).replace(/\s+$/, '').slice(-1);
+      const after = text.slice(i + keyword[0].length).replace(/^\s+/, '')[0] || '';
+      if (!/[{(,]/.test(before) && !/[:=]/.test(after)) {
+        out += `${keyword[1]}${keyword[2].toUpperCase() === 'AND' ? '&&' : '||'}`;
+        i += keyword[0].length - 1;
+        continue;
+      }
     }
     out += ch;
   }
@@ -871,7 +1177,7 @@ function canonicalValue(value) {
  *   absent
  */
 function payloadValue(text, key) {
-  const escaped = key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const escaped = escapeRegExp(key);
   const match = new RegExp(`(?:^|[{,])\\s*${escaped}\\s*:\\s*(\\{[^}]*\\}|[^,}]*)`).exec(text);
   return match ? canonicalValue(match[1]) : null;
 }
@@ -908,12 +1214,13 @@ function requireCandidateFilter(text, expected, what, leaseField) {
       `mock: the ${what} cannot be checked for a candidate filter without the lease field: name it, so the lease clause can be excluded`
     );
   }
-  // The CANDIDATE clauses: the top-level FILTER clauses that do NOT name the
-  // lease field. The lease clause is identified by the field it names, never
-  // by its position — and the lease field is REQUIRED here, because without
-  // it there is nothing to exclude and the candidate would BE the whole
-  // filter (which wholeFilter states).
-  const clauses = filterClauses(text).filter((clause) => !namesField(clause, leaseField));
+  // The CANDIDATE guards: the guard conjuncts that do NOT name the lease
+  // field. A guard is identified by the field it names, never by its
+  // position, and a clause that states both guards contributes only its
+  // candidate guard here — the lease guard is the lease predicate's. The
+  // lease field is REQUIRED, because without it there is nothing to exclude
+  // and the candidate would BE the whole filter (which wholeFilter states).
+  const clauses = guardConjuncts(text).filter((guard) => !namesField(guard, leaseField));
   const actual = clauses.length ? canonicalClauseSet(clauses) : null;
   const wanted = canonicalModelled(expected);
   if (actual !== wanted) {

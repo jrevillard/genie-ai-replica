@@ -2156,6 +2156,8 @@ export default {
         scanning: 'Analyse du dépôt à la recherche de doublons…',
         empty: 'Aucun groupe de doublons trouvé.',
         partial: "L'analyse de similarité a atteint sa limite de comparaisons — ces groupes peuvent être partiels.",
+        loadPartial:
+          "L'analyse des doublons n'a pas couvert chaque ligne du dépôt — certaines lignes n'ont jamais été vérifiées.",
         exact: 'Doublon exact',
         near: 'Doublon proche',
         keeper: 'Conservé',

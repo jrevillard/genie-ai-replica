@@ -22,12 +22,16 @@ function rows(n, prefix = 'c') {
   }));
 }
 
-/** Serve `pages` in order; record every query the pager issued. */
-async function read(repo_id, columns, pages, opts = {}) {
+/**
+ * Serve `pages` in order; record every query the pager issued.
+ * `onQuery` runs after each query with its 1-based index.
+ */
+async function read(repo_id, columns, pages, opts = {}, onQuery) {
   const calls = [];
   dbService.getConnection.mockResolvedValue({
     query: jest.fn(async (text, binds) => {
       calls.push({ text: String(text), binds });
+      if (onQuery) onQuery(calls.length);
       return { all: async () => pages[calls.length - 1] || [] };
     })
   });
@@ -135,11 +139,41 @@ describe('loadConceptMeta — the ONE paged reader of okf_concepts_meta with thi
     const bad = rows(PAGE);
     bad[PAGE - 1].concept_id = null;
     await expect(read('r1', COLUMNS, [bad])).rejects.toThrow(/concept_id/);
+    // A WHITESPACE-only id is a string (the keyset orders it) that every
+    // consumer trims to '' — two of them would merge under one empty key.
+    const blank = rows(2);
+    blank[1].concept_id = '   ';
+    await expect(read('r1', COLUMNS, [blank])).rejects.toThrow(/concept_id/);
   });
 
   test('onPage reports the rows read so far', async () => {
     const totals = [];
     await read('r1', COLUMNS, [rows(PAGE), rows(2), []], { onPage: (total) => totals.push(total) });
     expect(totals).toEqual([PAGE, PAGE + 2]);
+  });
+
+  // #2559 — the docstring's guarantee as BEHAVIOUR: PAGED, but ACCUMULATED
+  // and returned whole. The analysis downstream is whole-corpus by
+  // construction, so a rewrite into a streaming loader must fail here and
+  // move the docstring with it.
+  test('the rows of every page are ACCUMULATED and returned in order', async () => {
+    const page1 = rows(PAGE, 'a');
+    const page2 = rows(2, 'b');
+    const { out } = await read('r1', COLUMNS, [page1, page2, []]);
+    expect(out).toEqual([...page1, ...page2]);
+  });
+
+  // #2559 / #2203 — the event loop breathes BETWEEN pages: the turn the pager
+  // yields on runs before the next page is asked for. A corpus shorter than a
+  // page has no second page to breathe before, so only this shape
+  // discriminates a real yield from none (a microtask-only await fails too:
+  // the queued tick is a macrotask).
+  test('the event loop turn runs between two pages, before the next query', async () => {
+    const events = [];
+    await read('r1', COLUMNS, [rows(PAGE, 'a'), rows(2, 'b'), []], {}, (n) => {
+      events.push('query');
+      if (n === 1) setImmediate(() => events.push('tick')); // queued during page 1
+    });
+    expect(events).toEqual(['query', 'tick', 'query']);
   });
 });

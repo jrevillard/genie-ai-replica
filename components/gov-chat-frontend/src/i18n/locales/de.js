@@ -2154,6 +2154,7 @@ export default {
         empty: 'Keine Dublettengruppen gefunden.',
         partial:
           'Der Ähnlichkeitsvergleich hat das Vergleichslimit erreicht — diese Gruppen können unvollständig sein.',
+        loadPartial: 'Der Scan hat nicht jede Zeile des Repositories abgedeckt — einige Zeilen wurden nie geprüft.',
         exact: 'Exakte Dublette',
         near: 'Nahe Dublette',
         keeper: 'Behalten',
@@ -3233,7 +3234,7 @@ export default {
         notReady: 'Validierungsanbindung folgt in einer späteren Story.'
       },
       piiTitle: 'Personenbezogene Daten — prüfen Sie jedes markierte Konzept',
-      loading: 'Checking the repository…',
+      loading: 'Repository wird geprüft…',
       loadFailed: 'Der Validierungsbericht konnte nicht geladen werden.',
       loadPartial:
         'Der Validierungsbericht hat nicht jede Zeile des Repositorys abgedeckt — einige Zeilen wurden nie geprüft.',
@@ -3308,7 +3309,7 @@ export default {
       wireCreated: 'Quellen-Seite erstellt und {n} Seite(n) verlinkt.',
       mergedPages: '{n} pages',
       preview: {
-        loading: 'Loading page contents…',
+        loading: 'Seiteninhalt wird geladen…',
         truncated: 'Erste {n} Zeichen — öffnen Sie den Editor für die vollständige Seite.'
       },
       tip: {

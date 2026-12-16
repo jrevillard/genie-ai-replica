@@ -20,8 +20,9 @@
  *    that predates the lease, or by a replica that died before its first
  *    renewal) reports it as failed ("the replica that ran this job is gone")
  *    instead of running forever. A read that fails for any other reason (the
- *    database unreachable) falls back to the local Map rather than reading as
- *    "job absent".
+ *    database unreachable) answers from the local Map when this replica ran
+ *    the job, and otherwise rejects with JOB_STORE_UNAVAILABLE (status 503)
+ *    rather than reading as "job absent" (#2787).
  *  - a registry created WITHOUT a db handle keeps the original in-memory
  *    behavior (tests, and any caller that has no store): settle() is a no-op
  *    and get() is synchronous-fast through the Map.
@@ -32,7 +33,7 @@
 const nodeCrypto = require('node:crypto');
 const os = require('node:os');
 
-const { isArangoNotFound } = require('./arango-errors');
+const { isExpectedAbsence } = require('../shared-lib/arango-absence');
 
 const JOBS_COLLECTION = 'okf_async_jobs';
 // The lease pair, the head-suite shape: a heartbeat/refresh every 10 s and a
@@ -69,7 +70,7 @@ function createJobRegistry({ prefix, cap = 100, db = null }) {
   const jobs = new Map();
   const dbHandle = async () => (typeof db === 'function' ? db() : db);
   const timers = new Map(); // job_id -> pending debounce timeout
-  const unmirrored = new Map(); // job_id -> retry attempts left for a failed terminal write
+  const unmirrored = new Map(); // job_id -> retry attempts left for a failed create/terminal write
   // Per job, the tail of its write chain. Writes are whole snapshots and the
   // driver does not preserve issue order (a slow create write landing after
   // the terminal one would revert it), so one job's writes run one at a time
@@ -108,18 +109,22 @@ function createJobRegistry({ prefix, cap = 100, db = null }) {
     return next;
   };
 
-  // How many beats a failed terminal mirror is retried for: enough to outlive
-  // the lease window (derived, so raising the window cannot silently outgrow
-  // the retries), past which the stale-lease verdict is the honest one.
+  // How many beats a failed create/terminal mirror is retried for: enough to
+  // outlive the lease window (derived, so raising the window cannot silently
+  // outgrow the retries), past which the stale-lease verdict is the honest one.
   const TERMINAL_MIRROR_RETRIES = Math.ceil(LEASE_FRESH_MS / LEASE_HEARTBEAT_MS);
 
   const renewLeases = async () => {
-    const running = [...jobs.values()].filter((j) => j.status === 'running');
-    // The heartbeat stays armed while a terminal mirror is still owed: a job
-    // that finished during an outage must keep its lease alive until the doc
-    // says it ended, or the stale-lease verdict fires for a job that succeeded.
+    // Every job this replica still owns renews, not only the running ones: a
+    // finished job whose terminal mirror is still owed keeps a 'running' doc,
+    // and its lease must stay fresh until that doc says it ended or the
+    // stale-lease verdict reports a succeeded job as failed. The AQL's
+    // owner.instance guard keeps the renewal safe for the rest.
+    const owed = () => [...unmirrored.values()].some((left) => left > 0);
+    const owned = [...jobs.values()].filter((j) => j.status === 'running' || (unmirrored.get(j.job_id) || 0) > 0);
+    // The heartbeat stays armed while a terminal mirror is still owed.
     // Disarmed only when neither is left, and re-armed by the next create.
-    if (!running.length && !unmirrored.size) {
+    if (!owned.length && !owed()) {
       if (heartbeat) {
         clearInterval(heartbeat);
         heartbeat = null;
@@ -137,7 +142,7 @@ function createJobRegistry({ prefix, cap = 100, db = null }) {
       // Independent renewals, one round trip each: in parallel, a slow query
       // delays no sibling's renewal toward the stale window.
       await Promise.all(
-        running.map((job) =>
+        owned.map((job) =>
           handle.query(LEASE_RENEW_AQL, { key: job.job_id, instance: OWNER_INSTANCE, at: nowIso() }).catch(() => {})
         )
       );
@@ -147,14 +152,28 @@ function createJobRegistry({ prefix, cap = 100, db = null }) {
     // stale-lease verdict would report a successfully finished job as failed.
     // A retry counts as a beat spent whatever this beat's outcome: the bound is
     // on ATTEMPTS, so a run of failures cannot extend the lease past it.
+    // Infinity (a create's bound, see create()) never runs out.
     for (const [id, left] of unmirrored) {
       const job = jobs.get(id);
-      const ok = job && left > 0 && (await writeDoc(job));
+      // The cap pruned the job: nothing is left to mirror, and an entry kept
+      // here would hold the heartbeat armed for the process lifetime. The
+      // trade: a pruned job's doc never lands, so other replicas 404 it for
+      // good (the same outcome as before the retry existed) — the local Map
+      // is all that pod has, and healing it is not worth an eternal beat.
+      if (!job) {
+        unmirrored.delete(id);
+        continue;
+      }
+      const ok = left > 0 && (await writeDoc(job));
+      // Superseded while the write was queued (a terminal settle deleted or
+      // reset the entry): this beat's stale count must not overwrite it, or a
+      // settled job gets its retry resurrected and the heartbeat never ends.
+      if (unmirrored.get(id) !== left) continue;
       if (ok) unmirrored.delete(id);
       else unmirrored.set(id, Math.max(0, left - 1));
     }
     // The last retry was just spent: disarm rather than beat on an empty set.
-    if (!running.length && ![...unmirrored.values()].some((left) => left > 0)) {
+    if (![...jobs.values()].some((j) => j.status === 'running') && !owed()) {
       unmirrored.clear();
       if (heartbeat) {
         clearInterval(heartbeat);
@@ -187,7 +206,22 @@ function createJobRegistry({ prefix, cap = 100, db = null }) {
           if (v.status !== 'running') jobs.delete(k);
         }
       }
-      writeDoc(job);
+      // The first mirror write is the one that makes the job visible to the
+      // OTHER replicas: a lost one is retried on the heartbeat's beats (the
+      // same machinery the terminal write uses), or a poll on another replica
+      // reads "no such job" for the whole run (#2789). Unbounded while the
+      // job runs: with no doc there is no lease whose expiry could justify
+      // giving up, and the terminal settle's own write ends the retry.
+      writeDoc(job)
+        .then((ok) => {
+          if (!ok && db) {
+            unmirrored.set(id, Infinity);
+            // The write may resolve after a beat found nothing to do and
+            // disarmed the interval: re-arm, or the retry sits dark.
+            armHeartbeat();
+          }
+        })
+        .catch(() => {});
       armHeartbeat();
       return job;
     },
@@ -203,7 +237,14 @@ function createJobRegistry({ prefix, cap = 100, db = null }) {
         if (job.status !== 'running') {
           done
             .then((ok) => {
+              // The write landed: whatever retry was armed (a create's
+              // Infinity included) has nothing left to mirror. Without the
+              // delete, a create-armed entry survives the successful settle
+              // and beats forever once the store goes down again. Ordering is
+              // safe: this write is chained behind the create's, whose arm
+              // runs first.
               if (!ok) unmirrored.set(job.job_id, TERMINAL_MIRROR_RETRIES);
+              else unmirrored.delete(job.job_id);
               return renewLeases();
             })
             .catch(() => {});
@@ -221,11 +262,32 @@ function createJobRegistry({ prefix, cap = 100, db = null }) {
     },
     /** Snapshot copy, or null for an unknown id. Reads the shared doc first
      * (the second replica answers from it), the local Map in the ms window
-     * before the first mirror write landed and when the read fails. A running
-     * doc whose owner lease is stale or absent reads as failed. */
+     * before the first mirror write landed. A running doc whose owner lease
+     * is stale or absent reads as failed. A store outage rejects with
+     * JOB_STORE_UNAVAILABLE instead of answering null, so a caller can never
+     * read "the store is down" as "no such job" (#2787). */
     async get(id) {
       const local = jobs.get(id);
-      const handle = await dbHandle().catch(() => null);
+      // The store unavailable is one answer however it surfaces: the resolver
+      // rejects during an Arango outage (it retries, then gives up) exactly as
+      // a read on an acquired handle does, and neither may read as "absent".
+      const unavailable = (err) => {
+        // Fixed message: the error handler echoes it to the caller, and the
+        // driver's own text can carry internal hosts and ports. The cause
+        // rides along for the server-side log.
+        const e = new Error('the job store is unreachable');
+        e.cause = err;
+        e.code = 'JOB_STORE_UNAVAILABLE';
+        e.status = 503;
+        return e;
+      };
+      let handle;
+      try {
+        handle = await dbHandle();
+      } catch (err) {
+        if (local) return { ...local };
+        throw unavailable(err);
+      }
       if (!handle) return local ? { ...local } : null;
       let doc = null;
       try {
@@ -233,7 +295,15 @@ function createJobRegistry({ prefix, cap = 100, db = null }) {
       } catch (err) {
         // A genuine miss falls through to the local Map; an outage must NOT
         // read as "job absent" (the poll would answer 404 for a running job).
-        if (!isArangoNotFound(err)) return local ? { ...local } : null;
+        // The replica that ran the job still answers from its Map; any other
+        // replica has nothing to answer from, and says the store is down.
+        // Strict here: only the driver's own absence (errorNum 1202/1204, or
+        // the server's 'no match') counts. A bare status 404 with no errorNum
+        // is a gateway/proxy answer, i.e. a fault on the way to the store.
+        if (!isExpectedAbsence(err)) {
+          if (local) return { ...local };
+          throw unavailable(err);
+        }
       }
       if (!doc) return local ? { ...local } : null;
       // The doc trails the live object between mirror beats: the local entry

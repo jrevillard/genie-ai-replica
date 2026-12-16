@@ -922,6 +922,63 @@ describe('run', () => {
     expect(doc.progress.force).toBeUndefined();
   });
 
+  // #2779: the sidecar's VERY FIRST scoring tick (`progress("scoring")`)
+  // carries no done/total. The run's judge phase must not fall back to the
+  // RUN's total row count on such a tick — the judge leg was handed only the
+  // scorable rows, and a run with dropped rows (here: one abstention of two)
+  // would report a denominator larger than its own. The fallback is the
+  // leg's OWN denominator.
+  it('the judge leg with dropped rows reports its OWN denominator on a total-less sidecar tick', async () => {
+    const sk = await makeSuite();
+    // One of the two rows abstains, so the judge leg is handed ONE row.
+    frontmatterService.vllmChatCompletions.mockImplementation((messages) => {
+      const q = messages[1].content;
+      if (q.includes('Compare tomato and legal aid eligibility')) {
+        return Promise.resolve(llmResponse({ answer: '', abstained: true }));
+      }
+      return Promise.resolve(llmResponse({ answer: 'A grounded answer.', abstained: false }));
+    });
+    const baseFetch = global.fetch;
+    let polls = 0;
+    global.fetch = jest.fn((url) => {
+      const u = String(url);
+      if (u.includes('/evaluate')) return Promise.resolve(okJson({ job_id: 'j2779', status: 'queued' }));
+      if (u.includes('/jobs/j2779')) {
+        polls += 1;
+        // First poll: RUNNING with the sidecar's opening, total-less scoring
+        // tick. Second: done, with NO progress on the terminal answer — so
+        // the total-less tick is the last report the run ever carries.
+        if (polls === 1) {
+          return Promise.resolve(
+            okJson({ job_id: 'j2779', kind: 'evaluate', status: 'running', progress: { phase: 'scoring' } })
+          );
+        }
+        return Promise.resolve(
+          okJson({
+            job_id: 'j2779',
+            kind: 'evaluate',
+            status: 'done',
+            result: {
+              aggregate: { faithfulness: 1.0 },
+              per_query: [{ faithfulness: 1.0, context_precision: 0.5, context_recall: 0.5, answer_relevancy: 1.0 }],
+              model: 'm',
+              n: 1
+            }
+          })
+        );
+      }
+      return baseFetch(url);
+    });
+
+    const begun = await svc.beginRunSuite('me', sk, { mode: 'whatif' }, {});
+    await begun.done;
+    const doc = await svc.getRunSuite('me', sk, begun.run_key);
+    expect(doc.status).toBe('done');
+    // The total-less tick reports the judge leg's own denominator (the ONE
+    // scorable row), never the run's total row count (2).
+    expect(doc.progress).toMatchObject({ phase: 'judge', done: 0, total: 1 });
+  });
+
   it('respects an extended metric selection (default four always included)', async () => {
     const sk = await makeSuite();
     const begun = await svc.beginRunSuite('me', sk, { mode: 'whatif', metrics: ['factual_correctness'] }, {});

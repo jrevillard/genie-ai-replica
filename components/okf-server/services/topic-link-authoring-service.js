@@ -80,6 +80,7 @@ const { withSpan } = require('../shared-lib/tracing');
 // four legacy duplicates the pool module's header names, and migrating it here
 // is what gives the batch INDEX the resume cursor needs.
 const { runPool } = require('./run-pool');
+const { loadConceptMeta } = require('../lib/concept-meta-loader');
 // The in-process reservation gate (the repo's ONE async-job gate). This
 // file's own Set was a fresh copy of the check-then-set pattern the gate
 // module's header names — and the gate re-checks SYNCHRONOUSLY after the
@@ -676,17 +677,21 @@ function advanceCursor(cursor, keyByIndex) {
 }
 
 /** Load the authoring surface for a repo: ids, titles, summaries, bodies and
- * the CURRENT links[] (the idempotency + dangling authority). */
+ * the CURRENT links[] (the idempotency + dangling authority).
+ *
+ * Through the shared pager (#2695): the whole eligible corpus in bounded
+ * passes, the event loop breathing between them, instead of one unbounded
+ * query. */
 async function loadConcepts(repoId) {
-  const db = await dbService.getConnection('default');
-  return (
-    await db.query(
-      'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" SORT m.concept_id ' +
-        'RETURN { concept_id: m.concept_id, title: m.title, summary: m.summary, labels: m.labels, ' +
-        'tags: m.tags, links: m.links, is_index: m.is_index, body: m.body }',
-      { r: repoId }
-    )
-  ).all();
+  return loadConceptMeta(repoId, {
+    title: 'm.title',
+    summary: 'm.summary',
+    labels: 'm.labels',
+    tags: 'm.tags',
+    links: 'm.links',
+    is_index: 'm.is_index',
+    body: 'm.body'
+  });
 }
 
 /**

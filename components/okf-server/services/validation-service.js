@@ -37,6 +37,7 @@ const { withSpan } = require('../shared-lib/tracing');
 const dbService = require('../shared-lib/db-connection-service');
 const { logger } = require('../shared-lib/logger');
 const { loadConceptMeta, yieldNow, BODY_HEAD_CHARS } = require('../lib/concept-meta-loader');
+const { ELIGIBLE_ROW } = require('./concept-meta-service');
 
 const norm = (id) => String(id || '').replace(/^concepts\//, '');
 
@@ -423,8 +424,7 @@ async function listEligibleIds(repo_id) {
   const db = await dbService.getConnection('default');
   const rows = await (
     await db.query(
-      'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" ' +
-        'RETURN { eligible_id: m.concept_id }',
+      `FOR m IN okf_concepts_meta FILTER ${ELIGIBLE_ROW} RETURN { eligible_id: m.concept_id }`,
       { r: repo_id },
       // An explicit batch size, so the transfer is deliberate rather than
       // a driver default (the default cursor batch is 1000). The arango
@@ -436,6 +436,43 @@ async function listEligibleIds(repo_id) {
   // A row whose concept_id is MISSING comes back as null — that is the
   // row the walk can never read, and it must stay visible here.
   return rows.map((r) => (r && r.eligible_id !== undefined ? r.eligible_id : null));
+}
+
+/**
+ * Grade a corpus walk against the repository's eligible ids: did the read
+ * cover every row?
+ *
+ * ONE implementation because TWO surfaces publish the verdict (the
+ * validation report and the bulk-dedup analysis) and render the SAME
+ * partial-load notice: a taxonomy that drifts between them would make the two
+ * disagree about why a scan is partial.
+ *
+ * - `missed` is id-based: every eligible id the walk did NOT read is a row it
+ *   does not cover — including the rows whose concept_id is missing (the walk
+ *   can never read those: null never satisfies the keyset comparison).
+ * - the COUNT conjunct catches what the ids alone cannot: TWO eligible rows
+ *   sharing one concept_id, where the pair STRADDLES a page boundary. The
+ *   keyset is strict (`concept_id > @last`), so the copy that would fall on
+ *   the next page is dropped — the row is missed, while the shared id is in
+ *   readIds either way. (Both copies landing in ONE page are both read:
+ *   'complete' is then honest; the unique index on (repo_id, concept_id) is
+ *   the guard against the duplicate itself.)
+ * - when BOTH causes apply, the unread id wins: the reason names one cause,
+ *   and the id gap is the one a consumer can act on first.
+ *
+ * @param {object[]} rows the rows the walk read (their `concept_id` is read)
+ * @param {Array<string|null>} eligibleIds from listEligibleIds
+ * @returns {{ load_complete: boolean, load_partial_reason: string|null, missed: number }}
+ */
+function gradeLoad(rows, eligibleIds) {
+  const readIds = new Set(rows.map((r) => r.concept_id));
+  const missed = eligibleIds.filter((id) => !readIds.has(id));
+  const loadComplete = missed.length === 0 && rows.length >= eligibleIds.length;
+  return {
+    load_complete: loadComplete,
+    load_partial_reason: loadComplete ? null : missed.length > 0 ? 'rows_missing' : 'duplicate_ids',
+    missed: missed.length
+  };
 }
 
 /** GET /repos/:repo_id/validation — the Step-7 issue list. */
@@ -450,43 +487,19 @@ async function getValidationReport(repo_id) {
     // while the ids can — every eligible id the walk did not read is a row
     // the report does not cover.
     const eligibleIds = await listEligibleIds(repo_id);
-    const readIds = new Set(rows.map((r) => r.concept_id));
-    // Every eligible id the walk did NOT read is a row the report does
-    // not cover — including the rows whose concept_id is missing (the
-    // walk can never read those: null never satisfies the keyset
-    // comparison, so it is never in readIds).
-    const missed = eligibleIds.filter((id) => !readIds.has(id));
-    // The count conjunct catches what the ids alone cannot: TWO eligible
-    // rows sharing one concept_id, where the pair STRADDLES a page
-    // boundary. The keyset is strict (`concept_id > @last`), so the copy
-    // that would fall on the next page is dropped — the row is missed,
-    // while the shared id is in readIds either way, so the id comparison
-    // sees nothing.
-    // (Both copies landing in ONE page are both read: the report then
-    // covers every row, and 'complete' is the honest verdict — the
-    // duplicate itself is what the unique index on
-    // (repo_id, concept_id) guards: it is provisioned by the deployment's
-    // migrate tier and demanded at boot, so a running server holds it,
-    // and only a row that predates it can be a duplicate. This is the
-    // belt to its braces.)
-    const loadComplete = missed.length === 0 && rows.length >= eligibleIds.length;
-    // WHY the report is partial, when it is: an id the walk did not read
-    // (a row it cannot read, or one that appeared mid-report), or the
-    // duplicate case above, where every id was read but fewer rows than
-    // the repository holds. When BOTH apply, the unread id wins — the
-    // reason names one cause, and the id gap is the one a consumer can
-    // act on first.
-    const loadPartialReason = loadComplete ? null : missed.length > 0 ? 'rows_missing' : 'duplicate_ids';
-    if (!loadComplete) {
-      // A WARN, like the near-dup partial: under an active import the
-      // corpus moves under every report, and an ERROR per report would be
-      // the log noise this MR exists to remove.
+    // The verdict is the SHARED grader (gradeLoad): the report and the
+    // dedup analysis must publish the same conjunct and the same reasons.
+    // A WARN, like the near-dup partial: under an active import the corpus
+    // moves under every report, and an ERROR per report would be the log
+    // noise this MR exists to remove.
+    const grade = gradeLoad(rows, eligibleIds);
+    if (!grade.load_complete) {
       logger.warn('OKF validation load: the report did not cover every row of the repository — it is partial', {
         repo_id,
         loaded: rows.length,
         eligible: eligibleIds.length,
-        missed: missed.length,
-        reason: loadPartialReason
+        missed: grade.missed,
+        reason: grade.load_partial_reason
       });
     }
     span.setAttribute('okf.concepts', rows.length);
@@ -504,7 +517,7 @@ async function getValidationReport(repo_id) {
       // The load's own evidence grade — a DIFFERENT fact from
       // near_dup_complete (that one is the scan's comparison cap): false
       // when the report does not cover every row the repository holds.
-      load_complete: loadComplete,
+      load_complete: grade.load_complete,
       // WHY the report is partial, so a consumer can act:
       // 'rows_missing' — the walk did not read every eligible id (a row it
       // cannot read, or one that appeared mid-report);
@@ -513,7 +526,7 @@ async function getValidationReport(repo_id) {
       // concept_id whose pair straddles a page boundary: the strict keyset
       // drops the copy that would fall on the next page). Here rows_missed
       // is 0 — the gap is in rows, not in ids.
-      load_partial_reason: loadPartialReason,
+      load_partial_reason: grade.load_partial_reason,
       rows_loaded: rows.length,
       // How many eligible rows the repository holds NOW. It can be SMALLER
       // than rows_loaded: a row deleted after the walk read it leaves the
@@ -524,7 +537,7 @@ async function getValidationReport(repo_id) {
       // verdict rests on (rows_loaded and rows_eligible alone cannot tell
       // a covered row from a superseded one). Zero in the 'duplicate_ids'
       // case: the gap is in rows, not in ids.
-      rows_missed: missed.length
+      rows_missed: grade.missed
     };
   });
 }
@@ -552,15 +565,17 @@ async function wireCitationHub(repo_id, { hub_concept_id, actor } = {}) {
       throw err;
     }
 
-    const db = await dbService.getConnection('default');
-    const rows = await (
-      await db.query(
-        'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" SORT m.concept_id ' +
-          'RETURN { concept_id: m.concept_id, title: m.title, is_index: m.is_index, links: m.links, ' +
-          'sources: m.frontmatter.sources, fm_links: m.frontmatter.links }',
-        { r: repo_id }
-      )
-    ).all();
+    // The wire reads every eligible row (it needs all of them to decide the
+    // hub) through the shared pager instead of one unbounded query (#2695):
+    // the read is bounded page by page and the event loop breathes between
+    // them. The WRITES below stay where they are; only the READ is paged.
+    const rows = await loadConceptMeta(repo_id, {
+      title: 'm.title',
+      is_index: 'm.is_index',
+      links: 'm.links',
+      sources: 'm.frontmatter.sources',
+      fm_links: 'm.frontmatter.links'
+    });
 
     const cit = citationState(rows);
     let hubId = hub_concept_id ? norm(hub_concept_id) : cit.hub_concept_id;
@@ -657,6 +672,10 @@ async function wireCitationHub(repo_id, { hub_concept_id, actor } = {}) {
 module.exports = {
   getValidationReport,
   wireCitationHub,
+  // The eligible-id read the dedup envelope's completeness conjunct reuses
+  // (#2694) — one definition of "which rows does the repository hold NOW".
+  listEligibleIds,
+  gradeLoad,
   // pure, exported for tests
   computeReport,
   findOrphans,

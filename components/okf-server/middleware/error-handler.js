@@ -14,6 +14,23 @@ const PAIRING_REASONS = {
   PAIRING_BLOCKED: 'blocked'
 };
 
+// A cause may be an Error, a plain details object ({code}) or anything else a
+// driver hands over. It never throws for driver-shaped causes (Errors, plain
+// objects, primitives): this runs in the LAST middleware, so a coercion error
+// would replace the real error and lose the response. A bare concatenation
+// throws on a null-prototype object or a Symbol; String() still throws on the
+// null-prototype one. A cause with hostile own getters is out of scope.
+function describeCause(cause) {
+  if (!cause) return '';
+  const detail = cause.stack || cause.message || cause.code;
+  if (detail) return String(detail);
+  try {
+    return String(cause);
+  } catch {
+    return Object.prototype.toString.call(cause);
+  }
+}
+
 function errorHandler(err, req, res, next) {
   if (err && err.name === 'EvalContextError' && PAIRING_REASONS[err.code]) {
     const reason = PAIRING_REASONS[err.code];
@@ -52,6 +69,9 @@ function errorHandler(err, req, res, next) {
     logger.error(
       'Unhandled OKF error: ' +
         (err && err.stack ? err.stack : String(err)) +
+        // A typed wrapper's own stack stops at the wrapper: the driver detail
+        // lives on `cause`, and Node's stack does not include it.
+        (err && err.cause ? ' cause=' + describeCause(err.cause) : '') +
         ' path=' +
         req.path +
         ' method=' +

@@ -2069,6 +2069,7 @@ export default {
         scanning: '正在扫描知识库中的重复项…',
         empty: '未发现重复组。',
         partial: '相似度扫描已达到比较上限 —— 这些组可能不完整。',
+        loadPartial: '重复扫描未覆盖仓库中的全部条目——部分条目从未被检查。',
         exact: '完全重复',
         near: '近似重复',
         keeper: '保留',
@@ -3064,7 +3065,7 @@ export default {
       healthAria: '健康度：{pct}%，{n} 个问题',
       healthAriaPartial: '健康度：{pct}%，{n} 个问题 —— {clause}',
       healthPartial: '健康度：未确定 —— {clause}',
-      frozen: '内容已冻结于 {v} — 仅供只读预览。如需更改，请先对 serving 版本执行 retract。',
+      frozen: '内容已冻结于 {v} —— 仅供只读预览。如需更改，请先对 serving 版本执行 retract。',
       none: '无',
       expertHint: '切换至专家模式可查看原始校验 JSON、按严重级别过滤并覆盖检查项。',
       headline: {

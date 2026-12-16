@@ -10,11 +10,12 @@
 // The sha256 hasher is THIS shim's job (node:crypto may not enter src/).
 
 const nodeCrypto = require('node:crypto');
+const { findNearDuplicateGroupsDetailed, listEligibleIds, gradeLoad } = require('./validation-service');
+const { ELIGIBLE_ROW } = require('./concept-meta-service');
 const dbService = require('../shared-lib/db-connection-service');
 const { logger } = require('../shared-lib/logger');
 const { withSpan } = require('../shared-lib/tracing');
 const { createJobRegistry } = require('./job-registry');
-const { findNearDuplicateGroupsDetailed } = require('./validation-service');
 
 const { createConceptDedup } = require('../src/domain/concept-dedup/service');
 const STATICS = new Set();
@@ -24,11 +25,17 @@ function build() {
   if (_svc) return _svc;
   const { createConceptDedupStore } = require('../src/adapters/arangodb/concept-dedup-store');
   _svc = createConceptDedup({
-    store: createConceptDedupStore({ getDb: () => dbService.getConnection('default') }),
+    store: createConceptDedupStore({
+      getDb: () => dbService.getConnection('default'),
+      eligibleRow: ELIGIBLE_ROW
+    }),
     // The shared doc-backed registry (the okf tier runs 2 replicas): a poll
     // lands on any replica and must read the job's mirrored state.
     jobs: createJobRegistry({ prefix: 'dd', db: () => dbService.getConnection('default') }),
     nearDupFinder: findNearDuplicateGroupsDetailed,
+    listEligibleIds,
+    gradeLoad,
+    eligibleRow: ELIGIBLE_ROW,
     deleteConcept: (...args) => require('./ingest-service').deleteConcept(...args),
     audit: require('./audit-service'),
     logger,

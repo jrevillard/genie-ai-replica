@@ -180,6 +180,19 @@ describe('OkfStepValidate — the bulk de-duplication control (#2258)', () => {
     expect(w.text()).toContain('comparison cap');
   });
 
+  it('#2694 says when the scan did not cover every row of the repository', async () => {
+    const { w } = mountStep({
+      'okf/dedupAnalyze': () => ({ ...ENVELOPE, load_complete: false, load_partial_reason: 'rows_missing' })
+    });
+    await settle(w);
+    await w.vm.onBulkDedupScan();
+    await settle(w);
+    expect(w.vm.dedupLoadComplete).toBe(false);
+    // The same notice the editor's DedupPanel renders — both surfaces of
+    // the ONE scan say partial, never a clean bill over rows never read.
+    expect(w.find('[data-test-id="okf-dedup-load-partial"]').exists()).toBe(true);
+  });
+
   it('a failed scan surfaces the failure, a failed prune stops the loop', async () => {
     const { w } = mountStep({ 'okf/dedupAnalyze': () => ({ ok: false, message: 'boom' }) });
     await settle(w);

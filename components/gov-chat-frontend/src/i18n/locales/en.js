@@ -3435,6 +3435,7 @@ export default {
         scanning: 'Scanning the repository for duplicates…',
         empty: 'No duplicate groups found.',
         partial: 'The near-duplicate scan hit its comparison cap — these groups may be partial.',
+        loadPartial: 'The scan did not cover every row of the repository — some rows were never checked.',
         exact: 'Exact duplicate',
         near: 'Near duplicate',
         keeper: 'Keeper',

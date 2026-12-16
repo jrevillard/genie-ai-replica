@@ -2130,6 +2130,7 @@ export default {
         empty: 'Hakuna makundi ya nakala yaliyopatikana.',
         partial:
           'Uchambuzi wa ufanano umefikia kikomo cha magingizo — makundi haya yanaweza kuwa yamekamilika kwa sehemu.',
+        loadPartial: 'Uchanganuzi wa nakala haukujumuisha kila safu ya hazina — baadhi ya safu hazikukaguliwa kamwe.',
         exact: 'Nakala kamili',
         near: 'Nakala inayofanana',
         keeper: 'Iliyohifadhiwa',

@@ -1254,14 +1254,12 @@ def _serving_model_window(endpoint: str) -> tuple[int, bool]:
 # the backend (TEI /info), and DATAPREP_EMBED_MAX_INPUT_LENGTH is the
 # operator's override when the probe cannot answer.
 
-# Reserved for the per-chunk context prefix + tokenizer drift (the issue's
-# "cap − 32" margin): a chunk clamped to cap−32 keeps its prefix inside the
-# served cap even when the tokenizer disagrees with CHARS_PER_TOKEN. Sized
-# for the raw-chunk embed leg (CONTEXTUAL_LABEL_RAW decouples label from
-# embed input when the context is small or absent); the contextual prefix
-# itself is a separate budget (see the follow-up issue — the ~196-token
-# generated context is not bounded by this margin, and a long context on a
-# small window still 422s, now with the classified failure naming the cap).
+# Reserved for tokenizer drift + the per-chunk context prefix the window
+# can still carry (the issue's "cap − 32" margin): a chunk clamped to
+# cap−32 leaves room beside it, and the generated context prefix is BUDGETED
+# against that room at assembly (_cap_embed_prefix — the prefix yields, the
+# chunk content is never cut), so the composite embed input stays inside the
+# served cap without either piece being guessed.
 EMBED_INPUT_MARGIN = 32
 # Below this a "chunk" carries no retrievable content — a window that cannot
 # hold one after the margin is unusable, not clampable.
@@ -1390,74 +1388,73 @@ def ensure_embed_window_usable() -> int:
     return ceiling
 
 
-class EmbedInputCapper:
-    """Every embed input is bounded against the discovered window (#2848).
+def _cap_embed_prefix(ctx: str, chunk: str, ceiling: int | None) -> str:
+    """Trim the context prefix so ``<ctx>\\n\\n<chunk>`` fits the embed ceiling (#2848).
 
-    The chunk leg is clamped at kick (CHUNK_SIZE <= the window ceiling), but
-    two embed inputs escape that clamp and can still 422 mid-drain on a small
-    window (TEI 512): the contextual prefix CONTEXTUAL_RETRIEVAL prepends to
-    the chunk text before embedding (a long context + a clamped chunk exceeds
-    the cap), and the graph node/edge DESCRIPTIONS the extraction LLM wrote —
-    add_graph_documents embeds them verbatim, never bounded by
-    DATAPREP_CHUNK_SIZE. Both ride through the ONE embeddings client, so the
-    client is the seam: strings longer than the window ceiling are truncated
-    to it before the HTTP call, and the classified embed_input_too_long
-    surface stays for anything a window that moved under a running pass
-    still rejects. Head-kept truncation: the document context LEADS the
-    contextualized string and a description is content in full, so the cut
-    drops the string's tail.
-
-    The window is resolved per call through the ONE resolve_embed_window (the
-    same two-tier read the kick gate and the chunk clamp use — the probe is
-    TTL-cached, so the steady state pays a dict hit, not a round trip). When
-    the window cannot be established the inputs pass through unchanged with
-    one warning: the kick gate already refused unknown windows at ingest, so
-    guessing a cap here would only truncate good content on a transient
-    discovery loss.
+    The chunk clamp at kick bounds the CHUNK, but the contextualized embed
+    input is prefix + chunk: on a small window a long context pushes the
+    composite over the cap even though every piece is inside it. The prefix
+    yields, NEVER the chunk — a chunk-only vector still retrieves its
+    section, a prefix-only vector is document-shaped noise (which is what
+    truncating the composite head-kept would produce: the context LEADS the
+    string). The ceiling is the window-derived CHAR ceiling
+    (embed_window_ceiling); ``None`` (the window cannot be established — the
+    kick gate refuses that posture at ingest) passes the prefix through
+    rather than guess a cap.
     """
+    if ceiling is None:
+        return ctx
+    keep = ceiling - len(chunk) - 2  # 2 = the "\n\n" separator the assembly adds
+    if keep >= len(ctx):
+        return ctx
+    return ctx[:keep] if keep > 0 else ""
 
-    def __init__(self, inner):
-        self._inner = inner
 
-    def _cap(self, texts: list[str]) -> list[str]:
-        ceiling = embed_window_ceiling(resolve_embed_window())
-        if ceiling is None:
-            _warn_once(
-                "embed-capper|no-window",
-                "[ embed-inputs ] the embed window cannot be established — inputs are NOT truncated "
-                "against it (the kick gate refuses unknown windows at ingest; a mid-pass discovery loss "
-                "passes through and the classified 422 surface catches an over-cap input).",
-            )
-            return texts
-        capped = [t if len(t) <= ceiling else t[:ceiling] for t in texts]
-        trimmed = sum(len(t) - len(c) for t, c in zip(texts, capped, strict=True))
-        if trimmed:
-            over = sum(1 for t, c in zip(texts, capped, strict=True) if len(t) != len(c))
-            logger.warning(
-                f"[ embed-inputs ] truncated {over} embed input(s) by {trimmed} chars against the "
-                f"discovered window ceiling ({ceiling} chars)."
-            )
-        return capped
+def _bound_graph_descriptions(graph_docs, ceiling: int | None) -> int:
+    """Truncate every over-ceiling string property on the graph documents (#2848).
 
-    def embed_documents(self, texts: list[str]) -> list[list[float]]:
-        return self._inner.embed_documents(self._cap(list(texts)))
+    The graph node/edge DESCRIPTIONS the extraction LLM wrote are embedded
+    verbatim by add_graph_documents and never pass through the chunk clamp;
+    on a small window they 422 mid-drain. The bound lands here — the one
+    funnel both the batch path and the per-doc retry path insert through —
+    and covers every string property over the ceiling (the description is
+    the only one extraction writes at that length; ids and types never
+    reach it). The truncation also bounds what is STORED: a description is
+    extraction output, and a property this long carries no retrievable tail.
+    ``ceiling`` ``None`` (window unestablishable) leaves the documents
+    untouched — same posture as _cap_embed_prefix.
+    """
+    if ceiling is None or not graph_docs:
+        return 0
+    trimmed = 0
+    seen: set[int] = set()
 
-    def embed_query(self, text: str) -> list[float]:
-        return self._inner.embed_query(self._cap([text])[0])
+    def _trim_node(node) -> None:
+        if id(node) in seen:
+            return  # an edge's source/target IS a node from the same doc
+        seen.add(id(node))
+        properties = getattr(node, "properties", None)
+        if not isinstance(properties, dict):
+            return
+        for key, value in properties.items():
+            if isinstance(value, str) and len(value) > ceiling:
+                properties[key] = value[:ceiling]
+                nonlocal trimmed
+                trimmed += 1
 
-    async def aembed_documents(self, texts: list[str]) -> list[list[float]]:
-        return await self._inner.aembed_documents(self._cap(list(texts)))
-
-    async def aembed_query(self, text: str) -> list[float]:
-        return await self._inner.aembed_query(self._cap([text])[0])
-
-    def __getattr__(self, name: str):
-        # Delegation for the rest of the client surface (the attributes
-        # harden_hub_embed_clients bound, the langchain internals readers).
-        inner = self.__dict__.get("_inner")
-        if inner is None:
-            raise AttributeError(name)
-        return getattr(inner, name)
+    for doc in graph_docs:
+        for node in getattr(doc, "nodes", []) or []:
+            _trim_node(node)
+        for edge in getattr(doc, "edges", []) or []:
+            _trim_node(getattr(edge, "source", None))
+            _trim_node(getattr(edge, "target", None))
+            properties = getattr(edge, "properties", None)
+            if isinstance(properties, dict):
+                for key, value in properties.items():
+                    if isinstance(value, str) and len(value) > ceiling:
+                        edge.properties[key] = value[:ceiling]
+                        trimmed += 1
+    return trimmed
 
 
 # The TEI 422 shape: "Input validation error: `inputs` must have less than 512
@@ -2378,17 +2375,6 @@ class GenieArangoDataprep(OpeaArangoDataprep):
             logger.info(
                 f"[ embed-backend ] dataprep embeddings → vLLM "
                 f"({EMBEDDING_VLLM_ENDPOINT}, model {resolved_embed_model('BAAI/bge-large-en-v1.5')})"
-            )
-        # #2848: every embed input is bounded against the discovered window —
-        # the chunk clamp at kick cannot see the contextual prefix or the
-        # graph node/edge descriptions, and both ride through this one
-        # client. Wrapped LAST so it caps whichever backend the branches
-        # above selected.
-        if self.embeddings is not None:
-            self.embeddings = EmbedInputCapper(self.embeddings)
-            logger.info(
-                "[ embed-inputs ] dataprep embed client wrapped: inputs over the discovered window "
-                "ceiling are truncated (#2848)"
             )
         # FIX: Increased Semaphore from 5 to 100 to restore ingestion speed.
         # The backend rate limit is now disabled, so we can send logs much faster.
@@ -3546,15 +3532,33 @@ class GenieArangoDataprep(OpeaArangoDataprep):
         for partial in partial_contexts:
             contexts.update(partial)
 
+        # #2848: the embed input is prefix + chunk — the prefix is budgeted
+        # against the room the clamped chunk left (the chunk yields nothing;
+        # see _cap_embed_prefix). Resolved ONCE per document (the probe is
+        # TTL-cached).
+        prefix_ceiling = embed_window_ceiling(resolve_embed_window())
         result = []
         with_context = 0
+        prefix_dropped = 0
         for i, chunk in indexed:
             ctx = (contexts.get(i, "") or "").strip()
             if ctx:
                 with_context += 1
-                result.append(f"{ctx}\n\n{chunk}")
+                capped = _cap_embed_prefix(ctx, chunk, prefix_ceiling)
+                prefix_dropped += len(ctx) - len(capped)
+                # A fully-elided prefix assembles as the bare chunk — the
+                # separator rides the prefix budget, never past it.
+                result.append(f"{capped}\n\n{chunk}" if capped else chunk)
             else:
                 result.append(chunk)
+        if prefix_dropped:
+            await self._write_ingestion_log(
+                file_id,
+                "INFO",
+                "Contextualization",
+                f"{with_context} context prefix(es) trimmed by {prefix_dropped} chars total to fit the embed "
+                f"window ceiling ({prefix_ceiling} chars) — the chunk content is never cut.",
+            )
 
         if with_context == 0:
             # Silent-degradation guard: a misconfigured DATAPREP_CONTEXTUAL_MODEL
@@ -3771,7 +3775,24 @@ class GenieArangoDataprep(OpeaArangoDataprep):
             )
             return list(chunks), False
         logger.info(f"Contextual Retrieval (doc_level): context generated, prepending to {total} chunks.")
-        return [f"{summary}\n\n{chunk}" for chunk in chunks], True
+        # #2848: same prefix budget as the per_chunk assembly — the prefix
+        # yields to the clamped chunk, never the reverse.
+        prefix_ceiling = embed_window_ceiling(resolve_embed_window())
+        texts = []
+        prefix_dropped = 0
+        for chunk in chunks:
+            capped = _cap_embed_prefix(summary, chunk, prefix_ceiling)
+            prefix_dropped += len(summary) - len(capped)
+            texts.append(f"{capped}\n\n{chunk}" if capped else chunk)
+        if prefix_dropped:
+            await self._write_ingestion_log(
+                file_id,
+                "INFO",
+                "Contextualization",
+                f"doc_level context prefix trimmed by {prefix_dropped} chars total to fit the embed window "
+                f"ceiling ({prefix_ceiling} chars) — the chunk content is never cut.",
+            )
+        return texts, True
 
     async def _context_doc_call(self, client, model, system_prompt, file_id: str) -> str:
         """One LLM call generating a single document-level context (3 retries).
@@ -4457,10 +4478,6 @@ class GenieArangoDataprep(OpeaArangoDataprep):
         """Spec 5.4: Cosine Similarity Labeling."""
         if not self.embeddings:
             self._initialize_embeddings()
-            # Same #2848 bound as the __init__ wrap: a lazily built client
-            # must not bypass the input cap.
-            if self.embeddings is not None:
-                self.embeddings = EmbedInputCapper(self.embeddings)
 
         label_vecs = self.embeddings.embed_documents(all_labels)
         results = []
@@ -4899,6 +4916,16 @@ class GenieArangoDataprep(OpeaArangoDataprep):
         the settle callback would then fire BEFORE the write landed — the
         purge would delete nothing and the rows would survive.
         """
+        # #2848: the extraction LLM's node/edge descriptions are embedded
+        # verbatim and never pass through the chunk clamp — bound them
+        # against the embed window at the ONE funnel both the batch path and
+        # the per-doc retry insert through.
+        trimmed = _bound_graph_descriptions(graph_docs, embed_window_ceiling(resolve_embed_window()))
+        if trimmed:
+            logger.info(
+                f"[ embed-inputs ] trimmed {trimmed} graph description(s) against the embed window "
+                f"ceiling ({embed_window_ceiling(resolve_embed_window())} chars)."
+            )
         inner = asyncio.ensure_future(
             asyncio.to_thread(
                 self.graph.add_graph_documents,
@@ -4971,14 +4998,19 @@ class GenieArangoDataprep(OpeaArangoDataprep):
                 # The per-batch surface (#2844 requirement 4): an embed-cap
                 # rejection renders classified (class + cap + measured) in the
                 # WARN row, so PARTIAL failures are diagnosable too — not just
-                # the all-batches-failed refusal. Unclassified errors render
+                # the all-batches-failed refusal. The body goes through the
+                # SAME aggregation the per-doc retry path uses
+                # (_overflow_message_from_exc): str() drops openai/httpx
+                # exception bodies, and without it exactly those shapes keep
+                # rendering unclassified here. Unclassified errors render
                 # verbatim (behavior-preserving passthrough).
                 logger.warning(f"Batch {current_batch_num} failed graph extraction: {ve}")
                 await self._write_ingestion_log(
                     input.file_id,
                     "WARN",
                     "Graph",
-                    f"Batch {current_batch_num} skipped due to extraction error: {render_embed_failure(str(ve))}",
+                    f"Batch {current_batch_num} skipped due to extraction error: "
+                    f"{render_embed_failure(_overflow_message_from_exc(ve))}",
                 )
 
                 async def _retry_round(round_label):

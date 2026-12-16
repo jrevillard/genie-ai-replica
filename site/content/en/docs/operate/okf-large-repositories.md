@@ -218,11 +218,12 @@ chunk as ~500 tokens). A refused kick never reaches the corpus:
   (`embed_input_too_long`) in the ingestion log with the measured length
   against the cap, instead of a bare upstream error.
 - **Every embed input is bounded, not just the chunk** — the contextual
-  prefix riding a chunk and the graph node/edge descriptions the extraction
-  LLM wrote reach the endpoint through the one embeddings client, which
-  truncates any input over the same ceiling (head kept). On realistic
-  windows the truncation never fires; on a 512-token window it is what
-  keeps a long context from re-breaking a clamped chunk.
+  prefix riding a chunk is budgeted against the room the clamped chunk left
+  (the prefix yields, the chunk content is never cut), and the graph
+  node/edge descriptions the extraction LLM wrote are truncated against the
+  same ceiling at insertion. On realistic windows neither cut fires; on a
+  512-token window it is what keeps a long context from re-breaking a
+  clamped chunk.
 
 Never copy a window between deployments — it is the same rule as the
 document-context budget: a value sized for a large endpoint overflows a

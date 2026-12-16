@@ -229,119 +229,83 @@ def _fresh_warn_once_keys():
     dp_module._WINDOW_WARNED.clear()
 
 
-class _RecordingEmbeddings:
-    """A stand-in for the comps/langchain embed client: records every input
-    it is handed, on the sync and the async surfaces."""
-
-    def __init__(self):
-        self.docs = None
-        self.query = None
-        self.async_docs = None
-        self.async_query = None
-
-    def embed_documents(self, texts):
-        self.docs = list(texts)
-        return [[len(t)] for t in texts]
-
-    def embed_query(self, text):
-        self.query = text
-        return [len(text)]
-
-    async def aembed_documents(self, texts):
-        self.async_docs = list(texts)
-        return [[len(t)] for t in texts]
-
-    async def aembed_query(self, text):
-        self.async_query = text
-        return [len(text)]
-
-
-class TestEmbedInputCapper:
+class TestEmbedInputBounds:
     """The non-chunk embed inputs are bounded against the discovered window
-    (#2848). The chunk leg is clamped at kick, but the contextual prefix
-    riding a chunk and the graph node/edge descriptions the extraction LLM
-    wrote both reach the endpoint unbounded — every embed input rides through
-    the ONE embeddings client, so the capper at that client is the bound:
-    strings over the window ceiling are truncated before the HTTP call."""
+    (#2848) at their assembly/insertion points: the contextual prefix yields
+    to the clamped chunk (the chunk content is never cut — truncating the
+    composite head-kept would leave prefix-only vectors, which is noise),
+    and the graph node/edge descriptions are truncated at the one insertion
+    funnel."""
 
     CEILING = (512 - dp_module.EMBED_INPUT_MARGIN) * dp_module.EMBED_CHARS_PER_TOKEN
 
-    def test_documents_over_the_ceiling_are_truncated_head_kept(self):
-        # Leg 2 shape: add_graph_documents embeds each node/edge description
-        # verbatim — the extraction LLM's output is never bounded by
-        # DATAPREP_CHUNK_SIZE. The capper truncates to the ceiling, keeping
-        # the head (the description is content in full).
-        inner = _RecordingEmbeddings()
-        capper = dp_module.EmbedInputCapper(inner)
-        with patch.object(dp_module, "resolve_embed_window", return_value=512):
-            out = capper.embed_documents(["d" * 600, "short"])
-        assert out == [[self.CEILING], [5]]
-        assert inner.docs[0] == "d" * self.CEILING
-        assert inner.docs[1] == "short"
+    def test_prefix_yields_to_the_chunk(self):
+        # The DEV shape: a ~800-char generated context + a clamped 470-char
+        # chunk. The assembled composite fits the ceiling exactly (the
+        # separator rides the prefix budget), chunk intact.
+        ctx = "context " * 100
+        chunk = "c" * 470
+        capped = dp_module._cap_embed_prefix(ctx, chunk, self.CEILING)
+        composite = f"{capped}\n\n{chunk}"
+        assert len(composite) == self.CEILING
+        assert composite.endswith(chunk)
+        assert capped  # a prefix survives; only its tail yields
 
-    def test_query_over_the_ceiling_is_truncated(self):
-        # Leg 1 shape: the contextualized text (<context>\n\n<chunk>) rides
-        # embed_query/embed_documents with the prefix LEADING the string; a
-        # long context plus a clamped chunk exceeds the cap the chunk clamp
-        # alone cannot see.
-        inner = _RecordingEmbeddings()
-        capper = dp_module.EmbedInputCapper(inner)
-        contextualized = ("context. " * 80) + "chunk body"
-        with patch.object(dp_module, "resolve_embed_window", return_value=512):
-            out = capper.embed_query(contextualized)
-        assert out == [self.CEILING]
-        assert inner.query == contextualized[: self.CEILING]
-        assert len(inner.query) == self.CEILING
+    def test_short_prefix_passes_byte_identical(self):
+        ctx, chunk = "short context", "c" * 100
+        assert dp_module._cap_embed_prefix(ctx, chunk, self.CEILING) == ctx
 
-    def test_inputs_at_or_under_the_ceiling_pass_byte_identical(self):
-        inner = _RecordingEmbeddings()
-        capper = dp_module.EmbedInputCapper(inner)
-        with patch.object(dp_module, "resolve_embed_window", return_value=512):
-            capper.embed_documents(["a" * self.CEILING, "tiny"])
-        assert inner.docs == ["a" * self.CEILING, "tiny"]
+    def test_prefix_fully_elided_when_chunk_fills_the_ceiling(self):
+        # No room beside a max-clamped chunk: the prefix yields entirely —
+        # a chunk-only vector still retrieves its section.
+        assert dp_module._cap_embed_prefix("x" * 50, "c" * self.CEILING, self.CEILING) == ""
 
-    def test_async_surfaces_cap_too(self):
-        # langchain's async methods are first-class on the OpenAIEmbeddings
-        # backend (the ROCm profile) — the capper covers them, not just the
-        # sync surface the TEI path uses.
-        inner = _RecordingEmbeddings()
-        capper = dp_module.EmbedInputCapper(inner)
-        with patch.object(dp_module, "resolve_embed_window", return_value=512):
-            import asyncio
+    def test_unknown_window_passes_through(self):
+        # The kick gate refuses unknown windows at ingest; a mid-pass
+        # discovery loss must not guess a cap here.
+        ctx = "x" * 100000
+        assert dp_module._cap_embed_prefix(ctx, "chunk", None) == ctx
 
-            out_docs = asyncio.run(capper.aembed_documents(["z" * 600]))
-            out_query = asyncio.run(capper.aembed_query("q" * 600))
-        assert out_docs == [[self.CEILING]]
-        assert inner.async_docs[0] == "z" * self.CEILING
-        assert out_query == [self.CEILING]
-        assert inner.async_query == "q" * self.CEILING
+    def test_prefix_not_negative_when_chunk_over_ceiling(self):
+        # A per-extension override larger than the ceiling (the clamp at
+        # kick folds it, but the helper must not regress on its own): keep
+        # <= 0 yields "" never a negative slice.
+        assert dp_module._cap_embed_prefix("x" * 10, "c" * 5000, 480) == ""
 
-    def test_unknown_window_passes_through_with_one_warning(self):
-        # The kick gate already refused unknown windows at ingest; a mid-pass
-        # discovery loss must NOT guess a cap (it would truncate good
-        # content) — pass through, warn once, and the classified 422 surface
-        # still catches an over-cap input.
-        inner = _RecordingEmbeddings()
-        capper = dp_module.EmbedInputCapper(inner)
-        with patch.object(dp_module, "resolve_embed_window", return_value=None):
-            out = capper.embed_documents(["x" * 100000])
-            capper.embed_documents(["y" * 100000])
-        assert out == [[100000]]  # passed through untruncated, both calls
-        assert inner.docs[0] == "y" * 100000
-        assert len([k for k in dp_module._WINDOW_WARNED if k.startswith("embed-capper|")]) == 1
+    def test_graph_descriptions_bounded_at_insertion(self):
+        class _N:
+            def __init__(self, **props):
+                self.properties = props
 
-    def test_operator_override_caps_when_discovery_fails(self):
-        # DATAPREP_EMBED_MAX_INPUT_LENGTH wins over a failed probe (the same
-        # two-tier resolution the chunk clamp reads) — the capper uses the
-        # ONE resolve_embed_window, never its own probe.
-        inner = _RecordingEmbeddings()
-        capper = dp_module.EmbedInputCapper(inner)
-        with (
-            patch.object(dp_module, "DATAPREP_EMBED_MAX_INPUT_LENGTH", 512),
-            patch.object(dp_module, "_probe_active_embed_window", return_value=None),
-        ):
-            out = capper.embed_documents(["x" * 600])
-        assert out == [[self.CEILING]]
+        class _E:
+            def __init__(self, source, target, **props):
+                self.source, self.target, self.properties = source, target, props
+
+        class _D:
+            def __init__(self, nodes, edges):
+                self.nodes, self.edges = nodes, edges
+
+        long = "d" * 600
+        n1, n2, n3 = _N(description=long, id="short"), _N(description=long), _N(description="fine")
+        edge = _E(n1, n2, description=long)
+        trimmed = dp_module._bound_graph_descriptions([_D([n1, n2, n3], [edge])], self.CEILING)
+        # n1, n2 and the edge property trim; the edge's source/target ARE
+        # n1/n2 (already counted — no double count) and n3 stays intact.
+        assert trimmed == 3
+        assert n1.properties["description"] == "d" * self.CEILING
+        assert n1.properties["id"] == "short"  # short / non-description props untouched
+        assert n3.properties["description"] == "fine"
+        assert edge.properties["description"] == "d" * self.CEILING
+
+    def test_descriptions_untouched_when_window_unknown(self):
+        class _N:
+            def __init__(self, **props):
+                self.properties = props
+
+        node = _N(description="d" * 600)
+        assert dp_module._bound_graph_descriptions([[node]], None) == 0
+        assert node.properties["description"] == "d" * 600
+        assert dp_module._bound_graph_descriptions([], 480) == 0
 
 
 class TestGraphBatchSizeRead:

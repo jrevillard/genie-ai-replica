@@ -45,4 +45,3 @@
 // queryRetiredFrontmatterRows(repoId, collection)
 
 module.exports = {};
-

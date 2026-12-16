@@ -95,4 +95,3 @@ function createFrontmatterStore({ getDb }) {
 }
 
 module.exports = { createFrontmatterStore };
-

@@ -28,4 +28,3 @@ function createTeiEmbed({ axiosImpl }) {
 }
 
 module.exports = { createTeiEmbed };
-

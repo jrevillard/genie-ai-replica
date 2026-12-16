@@ -99,7 +99,14 @@ const GROUPS = [
     label: 'Health',
     total: 12,
     sample: [
-      { concept_id: 'c1', title: 'Diabetes care', type: 'topic', tags: ['diabetes'], labels: ['Health'], summary: 'NCD care' },
+      {
+        concept_id: 'c1',
+        title: 'Diabetes care',
+        type: 'topic',
+        tags: ['diabetes'],
+        labels: ['Health'],
+        summary: 'NCD care'
+      },
       { concept_id: 'c2', title: 'BP screening', type: 'topic', tags: ['hypertension'], labels: [], summary: 'BP' }
     ]
   },
@@ -107,7 +114,14 @@ const GROUPS = [
     label: 'Politics',
     total: 5,
     sample: [
-      { concept_id: 'c3', title: 'Health policy', type: 'topic', tags: ['policy'], labels: ['Politics'], summary: 'Policy' }
+      {
+        concept_id: 'c3',
+        title: 'Health policy',
+        type: 'topic',
+        tags: ['policy'],
+        labels: ['Politics'],
+        summary: 'Policy'
+      }
     ]
   }
 ];
@@ -209,7 +223,10 @@ describe('the pure helpers', () => {
       { label: 'Kingdoms', count: 1 }
     ];
     // 'Kingdoms' sits below MIN_FORBIDDEN_LABEL_COUNT — not demonstrable corpus presence.
-    const { kept, rejected } = screenForbiddenAgainstCorpus(['modern-politics', 'bali-beach-tourism', 'Kingdoms'], histogram);
+    const { kept, rejected } = screenForbiddenAgainstCorpus(
+      ['modern-politics', 'bali-beach-tourism', 'Kingdoms'],
+      histogram
+    );
     expect(kept).toEqual(['bali-beach-tourism', 'Kingdoms']);
     expect(rejected).toEqual([{ value: 'modern-politics', label: 'Politics', label_count: 133 }]);
   });
@@ -288,19 +305,36 @@ describe('suggestTags', () => {
 
   test('a length-cut answer is salvaged and the truncation is logged, not fatal', async () => {
     const logger = fakeLogger();
-    const content = JSON.stringify({ topic: ['health'], entity: [], scope: 'health', forbidden: [], summary: 's', keyword: [] }).slice(0, -2);
+    const content = JSON.stringify({
+      topic: ['health'],
+      entity: [],
+      scope: 'health',
+      forbidden: [],
+      summary: 's',
+      keyword: []
+    }).slice(0, -2);
     const svc = createFrontmatterService(
       makeDeps({ store: seededStore(), adaptiveChatCompletion: async () => cannedChat(content, 'length'), logger })
     );
     const out = await svc.suggestTags('repo-ncd');
     expect(out.topic).toEqual(['health']);
-    expect(logger.warn).toHaveBeenCalledWith('frontmatter.suggest.truncated', expect.objectContaining({ repo_id: 'repo-ncd' }));
+    expect(logger.warn).toHaveBeenCalledWith(
+      'frontmatter.suggest.truncated',
+      expect.objectContaining({ repo_id: 'repo-ncd' })
+    );
   });
 
   test('over-ceiling suggestions are capped with the dropped values reported', async () => {
     const store = seededStore();
     const many = Array.from({ length: 10 }, (_, i) => 'topic-' + i);
-    const content = JSON.stringify({ topic: many, entity: [], scope: 'health', forbidden: [], summary: 's', keyword: [] });
+    const content = JSON.stringify({
+      topic: many,
+      entity: [],
+      scope: 'health',
+      forbidden: [],
+      summary: 's',
+      keyword: []
+    });
     const svc = createFrontmatterService(makeDeps({ store, adaptiveChatCompletion: async () => cannedChat(content) }));
     const out = await svc.suggestTags('repo-ncd');
     expect(out.topic).toHaveLength(8);
@@ -424,7 +458,14 @@ describe('teiEmbed', () => {
     const mk = (env, teiEmbedHost) => {
       const seen = [];
       const svc = createFrontmatterService(
-        makeDeps({ env, teiEmbedHost, postEmbed: async (url, body, opts) => { seen.push(opts.headers); return { data: { data: [[1, 0, 0, 0]] } }; } })
+        makeDeps({
+          env,
+          teiEmbedHost,
+          postEmbed: async (url, body, opts) => {
+            seen.push(opts.headers);
+            return { data: { data: [[1, 0, 0, 0]] } };
+          }
+        })
       );
       return { seen, run: () => svc.teiEmbed(['x']) };
     };
@@ -520,8 +561,16 @@ describe('the adapters', () => {
   test('the tei adapter posts to /embed and returns the response', async () => {
     const axiosImpl = { post: jest.fn(async () => ({ data: { data: [[1]] } })) };
     const tei = createTeiEmbed({ axiosImpl });
-    const resp = await tei.postEmbed('http://tei:80/embed', { inputs: ['x'], truncate: true }, { headers: {}, timeout: 30000 });
-    expect(axiosImpl.post).toHaveBeenCalledWith('http://tei:80/embed', { inputs: ['x'], truncate: true }, { headers: {}, timeout: 30000 });
+    const resp = await tei.postEmbed(
+      'http://tei:80/embed',
+      { inputs: ['x'], truncate: true },
+      { headers: {}, timeout: 30000 }
+    );
+    expect(axiosImpl.post).toHaveBeenCalledWith(
+      'http://tei:80/embed',
+      { inputs: ['x'], truncate: true },
+      { headers: {}, timeout: 30000 }
+    );
     expect(resp.data.data).toEqual([[1]]);
   });
 });

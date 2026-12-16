@@ -30,7 +30,7 @@ const PORT_MEMBERS = [
   'sampleConceptsByLabel',
   'updateRepoField',
   'readRepoFrontmatter',
-  'queryRetiredFrontmatterRows',
+  'queryRetiredFrontmatterRows'
 ];
 
 // ---------- Constants ----------
@@ -626,933 +626,939 @@ function createFrontmatterService(deps) {
     sampleN,
     promptChars,
     validateSamplePct,
-    inconsistencyThreshold,
+    inconsistencyThreshold
   } = deps;
   assertPort(store, 'frontmatter-store', PORT_MEMBERS);
 
   // ---------- Retry (factory-scope: the logger and the transient-error
   // classifier arrive injected; sleep/MIN_ATTEMPT_BUDGET_MS are module-level).
-async function withUpstreamRetry(label, fn, ctx, opts = {}) {
-  // Binary exponential backoff (David, 2026-10-23): 1s, 2s, 4s, 8s — four
-  // attempts. The server's own Retry-After wins when it sends one (a rate
-  // limiter that says "come back in 3s" knows better than our ladder), but
-  // capped at 60s — "come back in an hour" must not park the caller an hour.
-  const base = 1000;
-  const max = 8000;
-  // #1816 — the phase deadline. When the caller grants a phase budget, the
-  // ABSOLUTE deadline is fixed ONCE here at entry; every attempt invokes
-  // fn(remainingMs) so the closure passes the REMAINING time down as the
-  // per-call budget. Before this, each retry re-granted the full budget:
-  // a flaky shared-GPU endpoint could hold the phase ~4x the grant plus
-  // backoff (a 5-minute grant held ~20 minutes). No phaseBudgetMs (TEI,
-  // legacy callers): fn(null), loop unchanged.
-  const deadline = Number.isFinite(opts.phaseBudgetMs) ? Date.now() + Math.max(0, opts.phaseBudgetMs) : null;
-  let lastErr;
-  for (let attempt = 0; attempt < 4; attempt += 1) {
-    const remaining = deadline === null ? null : Math.max(0, deadline - Date.now());
-    // A retry only fires when the phase can still fund a usable attempt.
-    if (deadline !== null && attempt > 0 && remaining < MIN_ATTEMPT_BUDGET_MS) break;
-    try {
-      return await fn(remaining);
-    } catch (err) {
-      lastErr = err;
-      if (!isRetriableUpstreamError(err) || attempt === 3) break;
-      const retryAfter = Number(err.response && err.response.headers && err.response.headers['retry-after']);
-      const delay =
-        (Number.isFinite(retryAfter) && retryAfter > 0
-          ? Math.min(60000, retryAfter * 1000)
-          : Math.min(max, base * Math.pow(2, attempt))) + Math.floor(Math.random() * 250);
-      // The sleep never eats the phase's last usable time: a delay that
-      // would leave nothing for the attempt ends the loop now (#1816).
-      if (deadline !== null && deadline - Date.now() - delay < MIN_ATTEMPT_BUDGET_MS) break;
-      logger.warn(`frontmatter.${label}.retry`, {
-        ...ctx,
-        attempt: attempt + 1,
-        status: (err.response && err.response.status) || null,
-        code: err.code || null,
-        delay_ms: delay,
-        err: err.message
-      });
-      await sleep(delay);
-    }
-  }
-  throw lastErr;
-}
-
-const withVllmRetry = (fn, ctx, opts) => withUpstreamRetry('vllm', fn, ctx, opts);
-const withTeiRetry = (fn, ctx, opts) => withUpstreamRetry('tei', fn, ctx, opts);
-
-/** 8-7 model configs: an ACTIVE configuration checked for opts.service
- * (default 'okf_tagging' — this one client fronts every
- * frontmatter/topic/head-test-explain LLM call; the RAGAS benchmark answer
- * leg passes 'ragas_answers') takes precedence over the env consts.
- * Openai-wire provider only. Resolution failure falls back to env silently.
- *
- * Model-agnostic adaptivity (David 2026-10-20: "work within reason for any
- * selected model", "not a tactical fix for one model"): override-routed
- * calls ask for thinking-disabled (the emerging wire convention) and every
- * call retries with a raised budget when the answer was starved — see
- * services/adaptive-llm-call.js. Env-path calls behave exactly as before
- * unless they starve, in which case they too get the budget retry. */
-async function vllmChatCompletions(systemAndUserMessages, opts = {}) {
-  let host = modelCache.deploymentVllmBase();
-  let model = null; // resolved below — explicit pick > pin > discovery (!631)
-  let viaOverride = false;
-  // The endpoint's OWN credential, when the call names one (the judge's
-  // RAGAS_JUDGE_API_KEY, a named config's api_key); undefined = let the
-  // resolver apply the credential rule (deployment key on the deployment
-  // endpoint, nothing elsewhere).
-  let ownKey;
-  // The ENV JUDGE is the .env RAGAS_JUDGE_* pair — the same variables the
-  // sidecar's default judge and the OKF panel's "system default" label name.
-  // An explicit `config: null` asks for exactly that judge, so it must read
-  // exactly those variables. It used to fall through to the VLLM_* pair,
-  // which held the same values in this deployment but was tied to nothing:
-  // changing RAGAS_JUDGE_* would have left the advisor calling a DIFFERENT
-  // model than the one it names.
-  if (opts.config === null) {
-    // A judge base is FOREIGN to the deployment pin: with RAGAS_JUDGE_MODEL
-    // unset the served model is discovered from the judge base itself —
-    // the deployment pin never names a model on another endpoint.
-    if (env.RAGAS_JUDGE_BASE_URL) {
-      host = process.env.RAGAS_JUDGE_BASE_URL;
-    }
-    const judgeModel = (env.RAGAS_JUDGE_MODEL || '').trim();
-    if (judgeModel) model = judgeModel;
-    ownKey = env.RAGAS_JUDGE_API_KEY;
-  }
-  try {
-    // opts.config === null → the caller explicitly wants the ENV judge (the
-    // .env RAGAS_JUDGE_* / VLLM_* pair), bypassing the active model config.
-    // opts.config = {base_url, model, api_key, provider} → an explicit
-    // override the caller already resolved (the advisor rides the RUN's
-    // judge, so its advice comes from the model that produced the scores).
-    const ovr =
-      opts.config === null
-        ? null
-        : opts.config ||
-          (await resolveModelOverride({
-            service: opts.service || 'okf_tagging'
-          }));
-    if (ovr && ovr.provider === 'openai') {
-      // Version segment (…/v1, …/paas/v4) stays — openAiChatUrl appends only
-      // /chat/completions to it (2026-10-21: force-appending /v1/chat/… to a
-      // …/paas/v4 base 404'd every benchmark answer row).
-      host = ovr.base_url.replace(/\/+$/, '');
-      if (ovr.model) model = ovr.model;
-      ownKey = ovr.api_key;
-      viaOverride = true;
-    }
-  } catch {
-    /* env fallback — see docblock */
-  }
-  // Model-id + credential resolution, !631 policy (services/vllm-model-cache.js)
-  // — one home for the credential rule, the deployment-vs-foreign
-  // classification and the precedence: the explicit picks above (env judge /
-  // named config) win; a named-config base resolves its OWN served model (the
-  // deployment pin never names a foreign endpoint); everything else is pin ->
-  // /v1/models discovery -> loud ModelDiscoveryError. Never a hardcoded
-  // fallback name (#1181). Resolution inside the call budget (the helper
-  // keeps what is left for the chat call — never less than a usable minimum).
-  const {
-    model: resolvedModel,
-    apiKey,
-    remainingMs: chatTimeoutMs
-  } = await modelCache.resolveCallModel({
-    baseUrl: host,
-    ownKey,
-    model,
-    budgetMs: opts.timeoutMs
-  });
-  model = resolvedModel;
-  const headers = { 'Content-Type': 'application/json' };
-  if (apiKey) headers['Authorization'] = 'Bearer ' + apiKey;
-  const body = {
-    model,
-    messages: systemAndUserMessages,
-    max_tokens: opts.maxTokens || 800,
-    temperature: opts.temperature || 0.0,
-    response_format: { type: 'json_object' }
-  };
-  const url = openAiChatUrl(host);
-  const fn = (remainingMs) =>
-    adaptiveChatCompletion({
-      url,
-      headers,
-      body,
-      timeoutMs: chatTimeoutMs,
-      // THIS SINGLE CALL may not hold the wire past the budget it was
-      // granted (#1725). #1816: the phase deadline now lives in
-      // withVllmRetry — the closure receives the REMAINING phase budget
-      // per attempt and passes it down, so a flaky endpoint holds the
-      // phase at most ONE chatTimeoutMs total, never the old 4x re-grant.
-      // No deadline (null): fall back to the full grant, as before.
-      budgetMs: Number.isFinite(remainingMs) ? remainingMs : chatTimeoutMs,
-      disableThinking: viaOverride
-    });
-  const resp = await withVllmRetry(fn, { endpoint: url }, { phaseBudgetMs: chatTimeoutMs });
-  // The SERVED model rides the response (the server names what it ran — a
-  // gateway may alias the requested id), so callers can log provenance
-  // without a second probe (a minutes-long thinking-model call can outlive
-  // the discovery TTL — re-probing could then name a DIFFERENT model).
-  resp.model = (resp.data && resp.data.model) || model;
-  // The base the request was ADDRESSED to, for the same reason: the start
-  // log names the deployment base, but the call may have gone to a named
-  // config. (A gateway can answer from another upstream — this is the
-  // address, not the upstream that served it.)
-  resp.host = host;
-  return resp;
-}
-
-// ---------- TEI (factory-scope: the modelCache + the postEmbed wire arrive
-// injected; TEI_EMBED_CHUNK is module-level).
-/** True when `host` sits on the deployment's OWN host (scheme+host+port of
- * deploymentVllmBase()) — the shared-gateway topology where one GPU host
- * serves the LLM and the TEI embed endpoints. Origin-only on purpose: the
- * LLM legs' sameEndpoint rule is path-aware (a /vN version prefix names the
- * same server), but the embed leg's credential decision must not care which
- * PATH on the gateway the TEI lives at. Malformed input → false (no
- * credential: the consequence is a 401, never a leak). */
-function sameOriginWithDeployment(host) {
-  try {
-    const a = new URL(String(host || ''));
-    const b = new URL(modelCache.deploymentVllmBase());
-    return a.protocol === b.protocol && a.host === b.host;
-  } catch {
-    return false;
-  }
-}
-
-async function teiEmbed(inputs) {
-  const list = Array.isArray(inputs) ? inputs : [inputs];
-  if (!list.length) return [];
-  // David 2026-10-08: the remote TEI is HF-gated (same 401 path the
-  // OPEA TEI wrapper services have always used). Send Authorization
-  // Bearer with the same VLLM_API_KEY the local build propagates as
-  // HF_TOKEN into the OPEA embed service env (docker-compose.yaml:1215,
-  // 1293, 1524) — one credential, two header names (the okf-server
-  // service didn't have HF_TOKEN propagated before this fix because
-  // it owns the vLLM client, not the TEI one). Back-compat with any
-  // future HF_TOKEN-only env (the HUGGINGFACEHUB_API_TOKEN form the
-  // reranker uses at line 1432).
-  const headers = { 'Content-Type': 'application/json' };
-  // Credential scoping (#1201): explicit TEI credentials (HF_TOKEN /
-  // HUGGINGFACEHUB_API_TOKEN) go to ANY TEI host — that is what they name.
-  // The DEPLOYMENT bearer applies only when the TEI host is the deployment's
-  // OWN host (scheme+host+port of deploymentVllmBase(): the shared-gateway
-  // topology, where one GPU host serves /llm AND /embed — the bearer was
-  // accepted there because the VALUE matched, a coincidence of the local
-  // build, not a contract). A third-party TEI gets NO Authorization header,
-  // so the GPU key can never leave the deployment by accident of a fallback
-  // chain. NOTE: deliberately NOT credentialForBase — its sameEndpoint rule
-  // is path-aware (/embed vs /llm are different paths on the SAME gateway
-  // host), which is right for model-name scoping and wrong for credential
-  // scoping on the embed leg.
-  const teiKey = env.HF_TOKEN || env.HUGGINGFACEHUB_API_TOKEN || '';
-  let bearer = teiKey;
-  if (!bearer) {
-    const depKey = modelCache.deploymentKey();
-    if (depKey && sameOriginWithDeployment(teiEmbedHost)) bearer = depKey;
-  }
-  if (bearer) headers.Authorization = 'Bearer ' + bearer;
-  const decode = (resp) => {
-    // TEI returns either {data: [[...], ...]} (batched) or [...] depending on shape
-    const out = resp.data && (resp.data.data || resp.data.embeddings || resp.data);
-    if (Array.isArray(out) && Array.isArray(out[0])) return out;
-    if (Array.isArray(out) && out.length && Array.isArray(out[0])) return out;
-    if (Array.isArray(out) && out.length && typeof out[0] === 'number') return [out];
-    throw new FrontmatterError('EMBED_BAD_SHAPE', 'TEI embed returned an unexpected shape', 502);
-  };
-  const vectors = [];
-  for (let i = 0; i < list.length; i += TEI_EMBED_CHUNK) {
-    const chunk = list.slice(i, i + TEI_EMBED_CHUNK);
-    const body = { inputs: chunk, truncate: true };
-    const fn = () => postEmbed(`${teiEmbedHost}/embed`, body, { headers, timeout: 30000 });
-    const resp = await withTeiRetry(fn, {
-      endpoint: '/embed',
-      batch_size: list.length,
-      chunk_size: chunk.length,
-      chunk_index: i / TEI_EMBED_CHUNK
-    });
-    vectors.push(...decode(resp));
-  }
-  return vectors;
-}
-
-// ---------- Collections ensure (factory-scope: the sentinel lives per
-// factory instance; the raw ops cross the store port).
-// Cached "both frontmatter collections + indexes are present" sentinel.
-// Resets to false on any create/index operation so a single cold start
-// re-runs listCollections, then all subsequent GETs are no-ops. Necessary
-// because the publish path also calls ensureCollections (cheap when cached)
-// and we need a single source of truth for "are we ready to query?".
-let _frontmatterEnsured = false;
-
-async function ensureCollections() {
-  if (_frontmatterEnsured) return;
-  const collections = await store.listCollectionNames();
-  const existing = new Set(collections.map((c) => c.name));
-  if (!existing.has(FRONTMATTER_COLLECTION)) {
-    await store.createCollection(FRONTMATTER_COLLECTION);
-    logger.info('frontmatter.collection_created', { name: FRONTMATTER_COLLECTION });
-  }
-  if (!existing.has(FRONTMATTER_SUMMARY_COLLECTION)) {
-    await store.createCollection(FRONTMATTER_SUMMARY_COLLECTION);
-    logger.info('frontmatter.summary_collection_created', { name: FRONTMATTER_SUMMARY_COLLECTION });
-  }
-  // Indexes
-  const fmIdx = (await store.collectionIndexes(FRONTMATTER_COLLECTION)).map((i) => i.name);
-  if (!fmIdx.includes('idx_repo_id')) {
-    await store.ensureIndex(FRONTMATTER_COLLECTION, { type: 'persistent', fields: ['repo_id'] });
-  }
-  if (!fmIdx.includes('idx_repo_field')) {
-    await store.ensureIndex(FRONTMATTER_COLLECTION, { type: 'persistent', fields: ['repo_id', 'field'] });
-  }
-  _frontmatterEnsured = true;
-}
-
-async function sampleConceptsFromRepo(repoId) {
-  // Per David 2026-10-08: per-repo frontmatter tags originate ONLY from
-  // concept-meta rows. Chunks are NOT a permitted source — at the moment
-  // suggestTags runs (inside the publish hook, BEFORE the lifecycle ingest
-  // transition that creates the working graph), the graph either doesn't
-  // exist yet or holds stale data from a previous retract/republish cycle.
-  // The authoritative "what is this repo about" signal is the curator's
-  // per-concept tags + labels + summary + type in okf_concepts_meta (set in
-  // the editor's right rail during the publish gate; survives retract +
-  // republish unchanged). The forbidden list in particular must be
-  // derived from the curator's stated scope vs. adjacent topics the
-  // curator DIDN'T include — not from chunk text that may not exist yet.
-  //
-  // LIGHTWEIGHT sampling (David 2026-10-08: "we cannot pass all the concept
-  // files in the repo to the LLM — this must be lightweight"). We do NOT
-  // load full concept bodies; only the small per-row signal the LLM needs
-  // to derive a topic set (title + tags + labels + summary + type). The
-  // AQL reads just those fields — no body text, no chunk embeddings.
-  //
-  // 1-8g-m (David 2026-10-11: "the tags on the repo head suggested are a
-  // very good base for routing queries, whether the repo is large or
-  // small"): the legacy `SORT m._key LIMIT n` took the FIRST n concepts by
-  // auto-generated key — an alphabetical slice, not a representative one.
-  // Live on Indonesia History (999 concepts): the 20 sampled rows carried
-  // only History(14)+Prehistory(5) while the real label surface was
-  // History 513 / Politics 133 / Culture 99 / Economics 68 / Religion 29.
-  // Four subject areas were invisible to the LLM, and it then FORBIDDENED
-  // modern-politics + contemporary-culture — domains the corpus has in
-  // abundance (a live veto trap). Two things now happen in ONE query:
-  //   - the COMPLETE per-label distribution (a COLLECT over every concept,
-  //     so it is accurate at ANY repo size), and
-  //   - a LABEL-STRATIFIED sample (a few rows per label, round-robin by
-  //     label size) so every subject area is represented in the prompt.
-  // (the AQL — FOR r IN okf_repositories FILTER r._key == @rid LIMIT 1 —
-  // rides the store adapter verbatim)
-  const list = await store.getRepoById(repoId);
-  const repo = list && list[0];
-  if (!repo) throw new FrontmatterError('REPO_NOT_FOUND', `repo ${repoId} not found`, 404);
-  // Group every concept by its PRIMARY (first) label; return both the group
-  // size (the histogram) and a bounded deterministic sample per group. One
-  // pass, no full-corpus fetch.
-  //
-  // 1-8g-m2 (live 500, David 2026-10-11 11:40Z): this query shipped broken
-  // and the jest suite could not see it — the arango mock returns canned rows
-  // regardless of AQL text. Two AQL rules were violated:
-  //   (1) `LET lab = ...` followed by `COLLECT lab = lab` assigns the SAME
-  //       variable twice — ArangoDB rejects the whole query
-  //       ("variable 'lab' is assigned multiple times"). Fixed by naming the
-  //       LET result `primary` and collecting into `label`.
-  //   (2) a nested `FOR x IN (subquery) RETURN …` did not parse. Fixed by a
-  //       single subquery carrying the LIMIT itself.
-  // Verified against the live database before this fix (Indonesia History:
-  // 8 groups, 999 concepts — History 513 / (unlabeled) 147 / Politics 133 /
-  // Culture 99 / Economics 68 / Religion 29 / Prehistory 9 / Kingdoms 1).
-  // (the grouped COLLECT AQL rides the store adapter verbatim — the AQL
-  // text is the contract the legacy comment above documents)
-  const groups = await store.sampleConceptsByLabel(repoId, Math.max(1, Math.min(suggestPerLabelRows, sampleN)));
-  return { repo, groups };
-}
-
-// ---------- suggest jobs (factory-scope: the shared registry arrives
-// injected)
-// ---------- Public methods ----------
-
-// ---------- suggest jobs (async; David 2026-10-20: "let the fucking thing ---
-// think, if it is a thinking model and do the processing async if needed")
-//
-// A reasoning-required model (live: MiniMax M3.1-Flash burned 5,999 of
-// 6,000 tokens thinking over 104 seconds and wrote zero answer chars —
-// and the gateway cut the browser off before our own clock expired) can
-// never fit inside a synchronous browser request, whatever the axios
-// timeout: gateway, proxy and browser each impose their own shorter
-// clock. Suggest therefore runs as the Lab's standard 202+poll job: the
-// route starts the job, the UI polls, and the model gets minutes, not
-// seconds. Jobs live in the SHARED in-memory registry (job-registry.js —
-// single-replica service; the bulk-PII job uses the same one).
-const suggestJobs = createJobRegistry({ prefix: 'sg' });
-const SUGGEST_LLM_TIMEOUT_MS = 300000; // 5 min — thinking models get room
-
-function startSuggestTags(repoId, opts = {}) {
-  const job = suggestJobs.create({ repo_id: repoId });
-  // fire-and-forget worker; every outcome lands ON the job
-  (async () => {
-    try {
-      const suggested = await suggestTags(repoId, { ...opts, llmTimeoutMs: SUGGEST_LLM_TIMEOUT_MS });
-      let validation = { validated: true, inconsistencies: [] };
+  async function withUpstreamRetry(label, fn, ctx, opts = {}) {
+    // Binary exponential backoff (David, 2026-10-23): 1s, 2s, 4s, 8s — four
+    // attempts. The server's own Retry-After wins when it sends one (a rate
+    // limiter that says "come back in 3s" knows better than our ladder), but
+    // capped at 60s — "come back in an hour" must not park the caller an hour.
+    const base = 1000;
+    const max = 8000;
+    // #1816 — the phase deadline. When the caller grants a phase budget, the
+    // ABSOLUTE deadline is fixed ONCE here at entry; every attempt invokes
+    // fn(remainingMs) so the closure passes the REMAINING time down as the
+    // per-call budget. Before this, each retry re-granted the full budget:
+    // a flaky shared-GPU endpoint could hold the phase ~4x the grant plus
+    // backoff (a 5-minute grant held ~20 minutes). No phaseBudgetMs (TEI,
+    // legacy callers): fn(null), loop unchanged.
+    const deadline = Number.isFinite(opts.phaseBudgetMs) ? Date.now() + Math.max(0, opts.phaseBudgetMs) : null;
+    let lastErr;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const remaining = deadline === null ? null : Math.max(0, deadline - Date.now());
+      // A retry only fires when the phase can still fund a usable attempt.
+      if (deadline !== null && attempt > 0 && remaining < MIN_ATTEMPT_BUDGET_MS) break;
       try {
-        validation = await validateFrontmatter(repoId, suggested);
-      } catch (e) {
-        validation = { validated: false, inconsistencies: [{ reason: 'validation_error', message: e.message }] };
+        return await fn(remaining);
+      } catch (err) {
+        lastErr = err;
+        if (!isRetriableUpstreamError(err) || attempt === 3) break;
+        const retryAfter = Number(err.response && err.response.headers && err.response.headers['retry-after']);
+        const delay =
+          (Number.isFinite(retryAfter) && retryAfter > 0
+            ? Math.min(60000, retryAfter * 1000)
+            : Math.min(max, base * Math.pow(2, attempt))) + Math.floor(Math.random() * 250);
+        // The sleep never eats the phase's last usable time: a delay that
+        // would leave nothing for the attempt ends the loop now (#1816).
+        if (deadline !== null && deadline - Date.now() - delay < MIN_ATTEMPT_BUDGET_MS) break;
+        logger.warn(`frontmatter.${label}.retry`, {
+          ...ctx,
+          attempt: attempt + 1,
+          status: (err.response && err.response.status) || null,
+          code: err.code || null,
+          delay_ms: delay,
+          err: err.message
+        });
+        await sleep(delay);
       }
-      job.suggested = suggested;
-      job.validation = validation;
-      job.status = 'done';
-    } catch (e) {
-      job.status = 'failed';
-      job.error = e.message || String(e);
-    } finally {
-      job.finished_at = new Date().toISOString();
     }
-  })();
-  return { ...job };
-}
+    throw lastErr;
+  }
 
-function getSuggestJob(id) {
-  return suggestJobs.get(id);
-}
+  const withVllmRetry = (fn, ctx, opts) => withUpstreamRetry('vllm', fn, ctx, opts);
+  const withTeiRetry = (fn, ctx, opts) => withUpstreamRetry('tei', fn, ctx, opts);
 
-async function suggestTags(repoId, _opts = {}) {
-  return withSpan('okf.frontmatter.suggest', async (span) => {
-    span.setAttribute('okf.repo_id', repoId);
-    const { groups } = await sampleConceptsFromRepo(repoId);
-    // 1-8g-n: the builder's second arg is the PROMPT BUDGET (chars), not a
-    // row count — the row count is now derived from the label surface and
-    // this budget, per David's "can we make it dynamic".
-    const { concepts, histogram, coverage } = buildSuggestContext(groups, promptChars, suggestPerLabelRows);
-    if (!concepts.length) {
-      // 400 with a clear directive: per-repo tags require at least one
-      // concept (curator's authoring). Chunks are NOT a fallback — the
-      // spec (2026-10-08) is explicit that tags originate from concept-meta.
-      throw new FrontmatterError('NO_CONCEPTS', 'Add at least one concept before requesting tag suggestions.', 400);
-    }
-    span.setAttribute('okf.sample_size', concepts.length);
-    span.setAttribute('okf.concepts_total', coverage.concepts_total);
-    span.setAttribute('okf.label_count', coverage.label_count);
-    // 1-8g-m: the histogram IS the corpus's real subject surface — hand it
-    // to the LLM (bounded to the top 24 labels) so the tag set covers what
-    // the corpus actually contains, not what an alphabetical slice showed.
-    const distributionText = histogram.length
-      ? histogram
-          .slice(0, 24)
-          .map((h) => `  - ${h.label}: ${h.count} concept${h.count === 1 ? '' : 's'}`)
-          .join('\n') + (histogram.length > 24 ? `\n  - (+${histogram.length - 24} further labels)` : '')
-      : '';
-    const conceptsText = formatConceptsForPrompt(concepts).slice(0, promptChars);
-    const prompt = TAG_PROMPT(concepts.length, conceptsText, distributionText);
-    logger.info('frontmatter.suggest.start', {
-      repo_id: repoId,
-      sample_size: concepts.length,
-      concepts_total: coverage.concepts_total,
-      label_count: coverage.label_count,
-      labels_represented: coverage.labels_represented,
-      // The DEPLOYMENT base — the call may have gone to a named model
-      // config instead; the base the call was addressed to is logged by
-      // frontmatter.suggest.done.
-      deployment_vllm_host: modelCache.deploymentVllmBase(),
-      // The PIN (null when the model is discovered) — the model that
-      // actually answered is logged by frontmatter.suggest.done. Its own
-      // key: under `model` the start line read "model:null" on the common
-      // (discovered) path, which reads like "no model was configured".
-      model_pin: modelCache.envPin(),
-      prompt_chars: prompt.length
-    });
-    // maxTokens 1000 was NOT headroom, it was a live failure: on a 586-concept
-    // corpus the model looped, spent all 1000 tokens and still returned no
-    // closing brace (finish_reason "length"). The prompt now caps each array
-    // and forbids repeats; this is the second line of defence for corpora
-    // legitimately wider than the ranges above.
-    const resp = await vllmChatCompletions([{ role: 'user', content: prompt }], {
-      maxTokens: 1500,
-      // The async suggest job gives thinking models minutes; every other
-      // caller of this shared primitive keeps the default 60s.
-      timeoutMs: _opts.llmTimeoutMs
-    });
-    const content =
-      resp.data &&
-      resp.data.choices &&
-      resp.data.choices[0] &&
-      resp.data.choices[0].message &&
-      resp.data.choices[0].message.content;
-    const finishReason =
-      (resp.data && resp.data.choices && resp.data.choices[0] && resp.data.choices[0].finish_reason) || null;
-    // DEBUG (David 2026-10-08: "read the fucking logs and figure out what
-    // happened" — suggest returned 0 tags, the log only shows counts, we
-    // need the raw LLM content + finish_reason to know whether the model
-    // returned empty by design, hit a token cap, or failed silently).
-    logger.info('frontmatter.suggest.llm_response', {
-      repo_id: repoId,
-      content_preview: (content || '').slice(0, 600),
-      content_length: (content || '').length,
-      finish_reason: finishReason,
-      usage: (resp.data && resp.data.usage) || null
-    });
-    // finish_reason "length" = the model was cut off mid-object. Salvage the
-    // values it did finish instead of 502-ing the whole call away.
-    const parsed = extractJson(content, { repair: finishReason === 'length' });
-    if (!parsed) {
-      logger.error('frontmatter.suggest.parse_failed', {
-        repo_id: repoId,
-        finish_reason: finishReason,
-        content_preview: (content || '').slice(0, 200)
-      });
-      throw new FrontmatterError('LLM_PARSE', 'LLM returned unparseable JSON', 502);
-    }
-    if (finishReason === 'length') {
-      // Honest about the degradation: the surviving fields are valid but the
-      // last one written was cut mid-value and dropped.
-      logger.warn('frontmatter.suggest.truncated', {
-        repo_id: repoId,
-        content_length: (content || '').length,
-        recovered_fields: Object.keys(parsed),
-        note: 'model hit max_tokens mid-object; salvaged the complete values, dropped the partial one'
-      });
-    }
-    // Normalize shape. Per David 2026-10-08: the LLM is intelligent enough
-    // to recognize the task but used semantically-similar but not identical
-    // field names on the first live call (e.g. 'repo_level_topics' instead
-    // of 'topic', 'named_entities' instead of 'entity'). The defensive
-    // alias map accepts the common variants; the prompt below (and the
-    // change in this commit) also demands the canonical names explicitly.
-    const arr = (...keys) => {
-      for (const k of keys) {
-        const v = parsed[k];
-        if (Array.isArray(v) && v.length) return v;
-        if (Array.isArray(v)) return v; // empty array still accepted
+  /** 8-7 model configs: an ACTIVE configuration checked for opts.service
+   * (default 'okf_tagging' — this one client fronts every
+   * frontmatter/topic/head-test-explain LLM call; the RAGAS benchmark answer
+   * leg passes 'ragas_answers') takes precedence over the env consts.
+   * Openai-wire provider only. Resolution failure falls back to env silently.
+   *
+   * Model-agnostic adaptivity (David 2026-10-20: "work within reason for any
+   * selected model", "not a tactical fix for one model"): override-routed
+   * calls ask for thinking-disabled (the emerging wire convention) and every
+   * call retries with a raised budget when the answer was starved — see
+   * services/adaptive-llm-call.js. Env-path calls behave exactly as before
+   * unless they starve, in which case they too get the budget retry. */
+  async function vllmChatCompletions(systemAndUserMessages, opts = {}) {
+    let host = modelCache.deploymentVllmBase();
+    let model = null; // resolved below — explicit pick > pin > discovery (!631)
+    let viaOverride = false;
+    // The endpoint's OWN credential, when the call names one (the judge's
+    // RAGAS_JUDGE_API_KEY, a named config's api_key); undefined = let the
+    // resolver apply the credential rule (deployment key on the deployment
+    // endpoint, nothing elsewhere).
+    let ownKey;
+    // The ENV JUDGE is the .env RAGAS_JUDGE_* pair — the same variables the
+    // sidecar's default judge and the OKF panel's "system default" label name.
+    // An explicit `config: null` asks for exactly that judge, so it must read
+    // exactly those variables. It used to fall through to the VLLM_* pair,
+    // which held the same values in this deployment but was tied to nothing:
+    // changing RAGAS_JUDGE_* would have left the advisor calling a DIFFERENT
+    // model than the one it names.
+    if (opts.config === null) {
+      // A judge base is FOREIGN to the deployment pin: with RAGAS_JUDGE_MODEL
+      // unset the served model is discovered from the judge base itself —
+      // the deployment pin never names a model on another endpoint.
+      if (env.RAGAS_JUDGE_BASE_URL) {
+        host = process.env.RAGAS_JUDGE_BASE_URL;
       }
-      return [];
+      const judgeModel = (env.RAGAS_JUDGE_MODEL || '').trim();
+      if (judgeModel) model = judgeModel;
+      ownKey = env.RAGAS_JUDGE_API_KEY;
+    }
+    try {
+      // opts.config === null → the caller explicitly wants the ENV judge (the
+      // .env RAGAS_JUDGE_* / VLLM_* pair), bypassing the active model config.
+      // opts.config = {base_url, model, api_key, provider} → an explicit
+      // override the caller already resolved (the advisor rides the RUN's
+      // judge, so its advice comes from the model that produced the scores).
+      const ovr =
+        opts.config === null
+          ? null
+          : opts.config ||
+            (await resolveModelOverride({
+              service: opts.service || 'okf_tagging'
+            }));
+      if (ovr && ovr.provider === 'openai') {
+        // Version segment (…/v1, …/paas/v4) stays — openAiChatUrl appends only
+        // /chat/completions to it (2026-10-21: force-appending /v1/chat/… to a
+        // …/paas/v4 base 404'd every benchmark answer row).
+        host = ovr.base_url.replace(/\/+$/, '');
+        if (ovr.model) model = ovr.model;
+        ownKey = ovr.api_key;
+        viaOverride = true;
+      }
+    } catch {
+      /* env fallback — see docblock */
+    }
+    // Model-id + credential resolution, !631 policy (services/vllm-model-cache.js)
+    // — one home for the credential rule, the deployment-vs-foreign
+    // classification and the precedence: the explicit picks above (env judge /
+    // named config) win; a named-config base resolves its OWN served model (the
+    // deployment pin never names a foreign endpoint); everything else is pin ->
+    // /v1/models discovery -> loud ModelDiscoveryError. Never a hardcoded
+    // fallback name (#1181). Resolution inside the call budget (the helper
+    // keeps what is left for the chat call — never less than a usable minimum).
+    const {
+      model: resolvedModel,
+      apiKey,
+      remainingMs: chatTimeoutMs
+    } = await modelCache.resolveCallModel({
+      baseUrl: host,
+      ownKey,
+      model,
+      budgetMs: opts.timeoutMs
+    });
+    model = resolvedModel;
+    const headers = { 'Content-Type': 'application/json' };
+    if (apiKey) headers['Authorization'] = 'Bearer ' + apiKey;
+    const body = {
+      model,
+      messages: systemAndUserMessages,
+      max_tokens: opts.maxTokens || 800,
+      temperature: opts.temperature || 0.0,
+      response_format: { type: 'json_object' }
     };
-    // LLMs repeat values (observed 2026-10-09: granite emitted
-    // "mental-health" 5x inside ONE forbidden array; the duplicates rode
-    // straight through to the stored frontmatter). normalizeTag has already
-    // lowercased everything, so first-occurrence Set dedup is exact.
-    const uniqTags = (list) => [...new Set(list)];
-    const forbiddenRaw = uniqTags(
-      arr('forbidden', 'forbidden_topics', 'exclusions', 'not_about').map(normalizeTag).filter(Boolean)
-    );
-    // 1-8g-m: drop forbidden tags the corpus demonstrably CONTAINS. This is
-    // mechanical (zero LLM, no embedding) and runs BEFORE anything is
-    // stored, so a poisoned veto can never reach the routing gate.
-    const screened = screenForbiddenAgainstCorpus(forbiddenRaw, histogram);
-    if (screened.rejected.length) {
-      logger.warn('frontmatter.suggest.forbidden_rejected', {
-        repo_id: repoId,
-        rejected: screened.rejected.map((r) => ({ value: r.value, corpus_label: r.label, label_count: r.label_count })),
-        kept: screened.kept
+    const url = openAiChatUrl(host);
+    const fn = (remainingMs) =>
+      adaptiveChatCompletion({
+        url,
+        headers,
+        body,
+        timeoutMs: chatTimeoutMs,
+        // THIS SINGLE CALL may not hold the wire past the budget it was
+        // granted (#1725). #1816: the phase deadline now lives in
+        // withVllmRetry — the closure receives the REMAINING phase budget
+        // per attempt and passes it down, so a flaky endpoint holds the
+        // phase at most ONE chatTimeoutMs total, never the old 4x re-grant.
+        // No deadline (null): fall back to the full grant, as before.
+        budgetMs: Number.isFinite(remainingMs) ? remainingMs : chatTimeoutMs,
+        disableThinking: viaOverride
       });
+    const resp = await withVllmRetry(fn, { endpoint: url }, { phaseBudgetMs: chatTimeoutMs });
+    // The SERVED model rides the response (the server names what it ran — a
+    // gateway may alias the requested id), so callers can log provenance
+    // without a second probe (a minutes-long thinking-model call can outlive
+    // the discovery TTL — re-probing could then name a DIFFERENT model).
+    resp.model = (resp.data && resp.data.model) || model;
+    // The base the request was ADDRESSED to, for the same reason: the start
+    // log names the deployment base, but the call may have gone to a named
+    // config. (A gateway can answer from another upstream — this is the
+    // address, not the upstream that served it.)
+    resp.host = host;
+    return resp;
+  }
+
+  // ---------- TEI (factory-scope: the modelCache + the postEmbed wire arrive
+  // injected; TEI_EMBED_CHUNK is module-level).
+  /** True when `host` sits on the deployment's OWN host (scheme+host+port of
+   * deploymentVllmBase()) — the shared-gateway topology where one GPU host
+   * serves the LLM and the TEI embed endpoints. Origin-only on purpose: the
+   * LLM legs' sameEndpoint rule is path-aware (a /vN version prefix names the
+   * same server), but the embed leg's credential decision must not care which
+   * PATH on the gateway the TEI lives at. Malformed input → false (no
+   * credential: the consequence is a 401, never a leak). */
+  function sameOriginWithDeployment(host) {
+    try {
+      const a = new URL(String(host || ''));
+      const b = new URL(modelCache.deploymentVllmBase());
+      return a.protocol === b.protocol && a.host === b.host;
+    } catch {
+      return false;
     }
-    span.setAttribute('okf.forbidden_rejected', screened.rejected.length);
-    // Ceilings are the WRITE path's (validators/repository-validator.js
-    // TAG_LIMITS). The suggester must respect the same bounds, or it returns
-    // payloads the API rejects — and because Joi rejects the whole body, a
-    // curator accepting a 22-entity suggestion against a 20 ceiling loses the
-    // topics and every accepted entity too. Measured on Bali 2026-10-15.
+  }
+
+  async function teiEmbed(inputs) {
+    const list = Array.isArray(inputs) ? inputs : [inputs];
+    if (!list.length) return [];
+    // David 2026-10-08: the remote TEI is HF-gated (same 401 path the
+    // OPEA TEI wrapper services have always used). Send Authorization
+    // Bearer with the same VLLM_API_KEY the local build propagates as
+    // HF_TOKEN into the OPEA embed service env (docker-compose.yaml:1215,
+    // 1293, 1524) — one credential, two header names (the okf-server
+    // service didn't have HF_TOKEN propagated before this fix because
+    // it owns the vLLM client, not the TEI one). Back-compat with any
+    // future HF_TOKEN-only env (the HUGGINGFACEHUB_API_TOKEN form the
+    // reranker uses at line 1432).
+    const headers = { 'Content-Type': 'application/json' };
+    // Credential scoping (#1201): explicit TEI credentials (HF_TOKEN /
+    // HUGGINGFACEHUB_API_TOKEN) go to ANY TEI host — that is what they name.
+    // The DEPLOYMENT bearer applies only when the TEI host is the deployment's
+    // OWN host (scheme+host+port of deploymentVllmBase(): the shared-gateway
+    // topology, where one GPU host serves /llm AND /embed — the bearer was
+    // accepted there because the VALUE matched, a coincidence of the local
+    // build, not a contract). A third-party TEI gets NO Authorization header,
+    // so the GPU key can never leave the deployment by accident of a fallback
+    // chain. NOTE: deliberately NOT credentialForBase — its sameEndpoint rule
+    // is path-aware (/embed vs /llm are different paths on the SAME gateway
+    // host), which is right for model-name scoping and wrong for credential
+    // scoping on the embed leg.
+    const teiKey = env.HF_TOKEN || env.HUGGINGFACEHUB_API_TOKEN || '';
+    let bearer = teiKey;
+    if (!bearer) {
+      const depKey = modelCache.deploymentKey();
+      if (depKey && sameOriginWithDeployment(teiEmbedHost)) bearer = depKey;
+    }
+    if (bearer) headers.Authorization = 'Bearer ' + bearer;
+    const decode = (resp) => {
+      // TEI returns either {data: [[...], ...]} (batched) or [...] depending on shape
+      const out = resp.data && (resp.data.data || resp.data.embeddings || resp.data);
+      if (Array.isArray(out) && Array.isArray(out[0])) return out;
+      if (Array.isArray(out) && out.length && Array.isArray(out[0])) return out;
+      if (Array.isArray(out) && out.length && typeof out[0] === 'number') return [out];
+      throw new FrontmatterError('EMBED_BAD_SHAPE', 'TEI embed returned an unexpected shape', 502);
+    };
+    const vectors = [];
+    for (let i = 0; i < list.length; i += TEI_EMBED_CHUNK) {
+      const chunk = list.slice(i, i + TEI_EMBED_CHUNK);
+      const body = { inputs: chunk, truncate: true };
+      const fn = () => postEmbed(`${teiEmbedHost}/embed`, body, { headers, timeout: 30000 });
+      const resp = await withTeiRetry(fn, {
+        endpoint: '/embed',
+        batch_size: list.length,
+        chunk_size: chunk.length,
+        chunk_index: i / TEI_EMBED_CHUNK
+      });
+      vectors.push(...decode(resp));
+    }
+    return vectors;
+  }
+
+  // ---------- Collections ensure (factory-scope: the sentinel lives per
+  // factory instance; the raw ops cross the store port).
+  // Cached "both frontmatter collections + indexes are present" sentinel.
+  // Resets to false on any create/index operation so a single cold start
+  // re-runs listCollections, then all subsequent GETs are no-ops. Necessary
+  // because the publish path also calls ensureCollections (cheap when cached)
+  // and we need a single source of truth for "are we ready to query?".
+  let _frontmatterEnsured = false;
+
+  async function ensureCollections() {
+    if (_frontmatterEnsured) return;
+    const collections = await store.listCollectionNames();
+    const existing = new Set(collections.map((c) => c.name));
+    if (!existing.has(FRONTMATTER_COLLECTION)) {
+      await store.createCollection(FRONTMATTER_COLLECTION);
+      logger.info('frontmatter.collection_created', { name: FRONTMATTER_COLLECTION });
+    }
+    if (!existing.has(FRONTMATTER_SUMMARY_COLLECTION)) {
+      await store.createCollection(FRONTMATTER_SUMMARY_COLLECTION);
+      logger.info('frontmatter.summary_collection_created', { name: FRONTMATTER_SUMMARY_COLLECTION });
+    }
+    // Indexes
+    const fmIdx = (await store.collectionIndexes(FRONTMATTER_COLLECTION)).map((i) => i.name);
+    if (!fmIdx.includes('idx_repo_id')) {
+      await store.ensureIndex(FRONTMATTER_COLLECTION, { type: 'persistent', fields: ['repo_id'] });
+    }
+    if (!fmIdx.includes('idx_repo_field')) {
+      await store.ensureIndex(FRONTMATTER_COLLECTION, { type: 'persistent', fields: ['repo_id', 'field'] });
+    }
+    _frontmatterEnsured = true;
+  }
+
+  async function sampleConceptsFromRepo(repoId) {
+    // Per David 2026-10-08: per-repo frontmatter tags originate ONLY from
+    // concept-meta rows. Chunks are NOT a permitted source — at the moment
+    // suggestTags runs (inside the publish hook, BEFORE the lifecycle ingest
+    // transition that creates the working graph), the graph either doesn't
+    // exist yet or holds stale data from a previous retract/republish cycle.
+    // The authoritative "what is this repo about" signal is the curator's
+    // per-concept tags + labels + summary + type in okf_concepts_meta (set in
+    // the editor's right rail during the publish gate; survives retract +
+    // republish unchanged). The forbidden list in particular must be
+    // derived from the curator's stated scope vs. adjacent topics the
+    // curator DIDN'T include — not from chunk text that may not exist yet.
     //
-    // Truncation is NEVER silent: anything dropped is reported in
-    // `over_ceiling` with the field, the limit and the values, so the curator
-    // can re-add a dropped tag deliberately rather than discover it missing.
-    const dropped = [];
-    const cap = (list, field) => {
-      const limit = TAG_LIMITS[field];
-      if (list.length <= limit) return list;
-      const kept = list.slice(0, limit);
-      dropped.push({ field, limit, kept: kept.length, dropped: list.length - limit, values: list.slice(limit) });
-      return kept;
-    };
-    const clean = (list) => list.filter((t) => t.length <= TAG_LIMITS.tagLength);
+    // LIGHTWEIGHT sampling (David 2026-10-08: "we cannot pass all the concept
+    // files in the repo to the LLM — this must be lightweight"). We do NOT
+    // load full concept bodies; only the small per-row signal the LLM needs
+    // to derive a topic set (title + tags + labels + summary + type). The
+    // AQL reads just those fields — no body text, no chunk embeddings.
+    //
+    // 1-8g-m (David 2026-10-11: "the tags on the repo head suggested are a
+    // very good base for routing queries, whether the repo is large or
+    // small"): the legacy `SORT m._key LIMIT n` took the FIRST n concepts by
+    // auto-generated key — an alphabetical slice, not a representative one.
+    // Live on Indonesia History (999 concepts): the 20 sampled rows carried
+    // only History(14)+Prehistory(5) while the real label surface was
+    // History 513 / Politics 133 / Culture 99 / Economics 68 / Religion 29.
+    // Four subject areas were invisible to the LLM, and it then FORBIDDENED
+    // modern-politics + contemporary-culture — domains the corpus has in
+    // abundance (a live veto trap). Two things now happen in ONE query:
+    //   - the COMPLETE per-label distribution (a COLLECT over every concept,
+    //     so it is accurate at ANY repo size), and
+    //   - a LABEL-STRATIFIED sample (a few rows per label, round-robin by
+    //     label size) so every subject area is represented in the prompt.
+    // (the AQL — FOR r IN okf_repositories FILTER r._key == @rid LIMIT 1 —
+    // rides the store adapter verbatim)
+    const list = await store.getRepoById(repoId);
+    const repo = list && list[0];
+    if (!repo) throw new FrontmatterError('REPO_NOT_FOUND', `repo ${repoId} not found`, 404);
+    // Group every concept by its PRIMARY (first) label; return both the group
+    // size (the histogram) and a bounded deterministic sample per group. One
+    // pass, no full-corpus fetch.
+    //
+    // 1-8g-m2 (live 500, David 2026-10-11 11:40Z): this query shipped broken
+    // and the jest suite could not see it — the arango mock returns canned rows
+    // regardless of AQL text. Two AQL rules were violated:
+    //   (1) `LET lab = ...` followed by `COLLECT lab = lab` assigns the SAME
+    //       variable twice — ArangoDB rejects the whole query
+    //       ("variable 'lab' is assigned multiple times"). Fixed by naming the
+    //       LET result `primary` and collecting into `label`.
+    //   (2) a nested `FOR x IN (subquery) RETURN …` did not parse. Fixed by a
+    //       single subquery carrying the LIMIT itself.
+    // Verified against the live database before this fix (Indonesia History:
+    // 8 groups, 999 concepts — History 513 / (unlabeled) 147 / Politics 133 /
+    // Culture 99 / Economics 68 / Religion 29 / Prehistory 9 / Kingdoms 1).
+    // (the grouped COLLECT AQL rides the store adapter verbatim — the AQL
+    // text is the contract the legacy comment above documents)
+    const groups = await store.sampleConceptsByLabel(repoId, Math.max(1, Math.min(suggestPerLabelRows, sampleN)));
+    return { repo, groups };
+  }
 
-    const out = {
-      topic: cap(
-        clean(
-          uniqTags(
-            arr('topic', 'topics', 'repo_level_topics', 'topic_set', 'subjects').map(normalizeTag).filter(Boolean)
-          )
-        ),
-        'topic'
-      ),
-      entity: cap(
-        clean(
-          uniqTags(
-            arr('entity', 'entities', 'named_entities', 'people_products_places').map(normalizeTag).filter(Boolean)
-          )
-        ),
-        'entity'
-      ),
-      scope: normalizeTag(parsed.scope || parsed.scope_label || parsed.scope_word || parsed.scope_kind),
-      forbidden: cap(clean(screened.kept), 'forbidden'),
-      summary:
-        typeof parsed.summary === 'string'
-          ? parsed.summary.slice(0, 512)
-          : typeof parsed.description === 'string'
-            ? parsed.description.slice(0, 512)
-            : null,
-      keyword: cap(
-        clean(
-          uniqTags(arr('keyword', 'keywords', 'specific_terms', 'low_coverage_terms').map(normalizeTag).filter(Boolean))
-        ),
-        'keyword'
-      )
-    };
-    if (dropped.length) {
-      logger.warn('frontmatter.suggest.over_ceiling', {
-        repo_id: repoId,
-        dropped: dropped.map((d) => ({ field: d.field, limit: d.limit, kept: d.kept, dropped: d.dropped }))
-      });
-    }
-    out.over_ceiling = dropped;
-    // Routing-gate contract (2026-10-09): the proposed forbidden set is
-    // ALSO returned flagged as suggestions — [{value, suggested: true}] —
-    // so the curator UI renders accept/dismiss chips and the routing
-    // boundary is born declared (the 1-8b per-tag veto only has power
-    // over domains the curator actually declared). Additive + read-only:
-    // `forbidden` stays the plain string array every existing consumer
-    // reads (the publish-hook auto-apply loop and writeFrontmatterToRepoDoc
-    // both ignore unknown keys), and nothing here writes — the curator
-    // confirms via the existing chip flow. Fidelity is untouched: forbidden
-    // tags are excluded from the head vector average; they only power the
-    // gate.
-    out.forbidden_suggestions = out.forbidden.map((value) => ({ value, suggested: true }));
-    // 1-8g-m: honesty + transparency the curator needs. Coverage says what
-    // the sample was drawn from (so "derived from 21 of 999 concepts" is
-    // visible, not implied); forbidden_rejected says which suggestions were
-    // dropped and WHY, so a silently-removed tag can be re-added on purpose.
-    out.coverage = coverage;
-    out.forbidden_rejected = screened.rejected.map((r) => ({
-      value: r.value,
-      reason: `the corpus contains ${r.label_count} "${r.label}" concepts — forbidding this would veto valid queries`,
-      corpus_label: r.label,
-      corpus_label_count: r.label_count
-    }));
-    span.setAttribute('okf.suggested.topic_count', out.topic.length);
-    span.setAttribute('okf.suggested.forbidden_count', out.forbidden.length);
-    // The model this run actually tagged under — stamped on the response by
-    // vllmChatCompletions (no second probe; see the stamp there).
-    const taggedWith = resp.model || null;
-    logger.info('frontmatter.suggest.done', {
-      repo_id: repoId,
-      model: taggedWith,
-      // The base the call was addressed to (the start line names the
-      // deployment base, which is NOT where the call went when a named
-      // model config is active).
-      vllm_host: resp.host || modelCache.deploymentVllmBase(),
-      topic: out.topic.length,
-      entity: out.entity.length,
-      forbidden: out.forbidden.length,
-      forbidden_rejected: screened.rejected.length,
-      concepts_sampled: coverage.concepts_sampled,
-      concepts_total: coverage.concepts_total
-    });
-    return out;
-  });
-}
+  // ---------- suggest jobs (factory-scope: the shared registry arrives
+  // injected)
+  // ---------- Public methods ----------
 
-async function validateFrontmatter(repoId, frontmatter, _opts = {}) {
-  return withSpan('okf.frontmatter.validate', async (span) => {
-    // TODO (post-Story 1.6): switch the consistency-check source to
-    // concept-meta too, for symmetry with suggestTags. Today this still
-    // samples chunks from the working graph — at publish time those may be
-    // stale or absent, so this check is best-effort. The hard publish
-    // gate is the concept-meta existence check above; the validate stage
-    // is a quality signal only.
-    // (sampleChunksFromRepo was removed 2026-10-08 along with the chunk-based
-    // suggest path. The validate stage is a separate scope change.)
-    const chunks = [];
-    if (!chunks.length) return { validated: true, inconsistencies: [] };
-    const sampleSize = Math.max(1, Math.ceil(chunks.length * validateSamplePct));
-    const sample = chunks.slice(0, sampleSize);
-    const sampleText = sample.join('\n\n---\n\n').slice(0, 6000);
-    const allTags = [
-      ...(frontmatter.topic || []),
-      ...(frontmatter.entity || []),
-      ...(frontmatter.keyword || []),
-      ...(frontmatter.forbidden || [])
-    ].filter(Boolean);
-    const inconsistencies = [];
-    let cursor = 0;
-    while (cursor < allTags.length) {
-      const slice = allTags.slice(cursor, cursor + validateBatchSize);
-      cursor += slice.length;
-      const results = await Promise.all(
-        slice.map(async (tag) => {
-          const resp = await vllmChatCompletions([{ role: 'user', content: VALIDATE_PROMPT(tag, sampleText) }], {
-            maxTokens: 600
-          });
-          const content =
-            resp.data &&
-            resp.data.choices &&
-            resp.data.choices[0] &&
-            resp.data.choices[0].message &&
-            resp.data.choices[0].message.content;
-          const parsed = extractJson(content, {
-            repair:
-              (resp.data && resp.data.choices && resp.data.choices[0] && resp.data.choices[0].finish_reason) ===
-              'length'
-          });
-          const results = parsed && parsed.results;
-          if (!Array.isArray(results)) return { tag, inconsistent: false, match_ratio: 0, reason: 'parse_failed' };
-          const yes = results.filter((r) => r.match === 'yes').length;
-          const match_ratio = results.length ? yes / results.length : 0;
-          return { tag, inconsistent: match_ratio < 1 - inconsistencyThreshold, match_ratio };
-        })
-      );
-      for (const r of results) {
-        if (r.inconsistent) inconsistencies.push(r);
-      }
-    }
-    span.setAttribute('okf.inconsistencies', inconsistencies.length);
-    logger.info('frontmatter.validate.done', { repo_id: repoId, inconsistencies: inconsistencies.length });
-    return { validated: inconsistencies.length === 0, inconsistencies };
-  });
-}
+  // ---------- suggest jobs (async; David 2026-10-20: "let the fucking thing ---
+  // think, if it is a thinking model and do the processing async if needed")
+  //
+  // A reasoning-required model (live: MiniMax M3.1-Flash burned 5,999 of
+  // 6,000 tokens thinking over 104 seconds and wrote zero answer chars —
+  // and the gateway cut the browser off before our own clock expired) can
+  // never fit inside a synchronous browser request, whatever the axios
+  // timeout: gateway, proxy and browser each impose their own shorter
+  // clock. Suggest therefore runs as the Lab's standard 202+poll job: the
+  // route starts the job, the UI polls, and the model gets minutes, not
+  // seconds. Jobs live in the SHARED in-memory registry (job-registry.js —
+  // single-replica service; the bulk-PII job uses the same one).
+  const suggestJobs = createJobRegistry({ prefix: 'sg' });
+  const SUGGEST_LLM_TIMEOUT_MS = 300000; // 5 min — thinking models get room
 
-async function embedAllTags(frontmatter) {
-  return withSpan('okf.frontmatter.embed', async (span) => {
-    // Build flat list of values: each topic/entity/keyword/scope/forbidden value gets one vector;
-    // summary gets one vector (whole sentence). Returns {field: [{value, vector}], ...}.
-    const valuesByField = {};
-    for (const field of VALID_FIELDS) {
-      const arr = frontmatter[field];
-      const list = Array.isArray(arr) ? arr : arr ? [arr] : [];
-      if (list.length === 0) {
-        valuesByField[field] = [];
-        continue;
-      }
-      const flat = list.map((v) => (typeof v === 'string' ? v : String(v)));
-      const resp = await teiEmbed(flat);
-      valuesByField[field] = flat.map((v, i) => ({ value: v, vector: resp[i] }));
-    }
-    // Sanity: all vectors match the expected dim
-    let totalTags = 0;
-    for (const field of VALID_FIELDS) {
-      for (const { vector } of valuesByField[field]) {
-        if (!vector || vector.length !== embeddingDim) {
-          throw new FrontmatterError(
-            'EMBED_DIM_MISMATCH',
-              `expected ${embeddingDim}-dim vector from TEI; got ${vector ? vector.length : 'null'}`,
-            502
-          );
+  function startSuggestTags(repoId, opts = {}) {
+    const job = suggestJobs.create({ repo_id: repoId });
+    // fire-and-forget worker; every outcome lands ON the job
+    (async () => {
+      try {
+        const suggested = await suggestTags(repoId, { ...opts, llmTimeoutMs: SUGGEST_LLM_TIMEOUT_MS });
+        let validation = { validated: true, inconsistencies: [] };
+        try {
+          validation = await validateFrontmatter(repoId, suggested);
+        } catch (e) {
+          validation = { validated: false, inconsistencies: [{ reason: 'validation_error', message: e.message }] };
         }
-        totalTags += 1;
+        job.suggested = suggested;
+        job.validation = validation;
+        job.status = 'done';
+      } catch (e) {
+        job.status = 'failed';
+        job.error = e.message || String(e);
+      } finally {
+        job.finished_at = new Date().toISOString();
       }
-    }
-    span.setAttribute('okf.embedded_tags', totalTags);
-    return valuesByField;
-  });
-}
+    })();
+    return { ...job };
+  }
 
-// ---------- Story 1.7 / 1.7a — frontmatter + the vectorized head on the
-// repo doc (factory-scope: the writes cross the store port).
-// ---------- Story 1.7 — frontmatter on the repo doc ----------
+  function getSuggestJob(id) {
+    return suggestJobs.get(id);
+  }
 
-// Write the per-repo frontmatter to `okf_repositories.frontmatter`
-// (the canonical store). The lifecycle publish hook calls this on
-// every publish; the wizard/editor's "Save tags" CTA calls this via
-// the existing repo PATCH (which writes the same field). The
-// index.md YAML is the curator-facing projection; this function
-// is the source of truth.
-//
-// `payload` shape (matches validators/repository-validator.js
-// frontmatterSchema):
-//   { topic:[], entity:[], scope:'', forbidden:[], summary:'',
-//     keyword:[], _approved:[{field,value,approved_at,approved_by}],
-//     updated_at?, updated_by? }
-async function writeFrontmatterToRepoDoc(repoId, payload, opts = {}) {
-  const version = parseInt((opts && opts.version) || Date.now(), 10);
-  const actor = (opts && opts.actor) || { user_id: 'auto-publish' };
-  const updated_at = new Date().toISOString();
-  const updated_by = actor && actor.user_id ? actor.user_id : 'auto-publish';
-  const frontmatter = {
-    topic: Array.isArray(payload.topic) ? payload.topic : [],
-    entity: Array.isArray(payload.entity) ? payload.entity : [],
-    scope: typeof payload.scope === 'string' ? payload.scope : '',
-    forbidden: Array.isArray(payload.forbidden) ? payload.forbidden : [],
-    summary: typeof payload.summary === 'string' ? payload.summary : '',
-    keyword: Array.isArray(payload.keyword) ? payload.keyword : [],
-    _approved: Array.isArray(payload._approved) ? payload._approved : [],
-    version,
-    updated_at,
-    updated_by
-  };
-    await store.updateRepoField(repoId, 'frontmatter', frontmatter);
-  logger.info('frontmatter.write_to_repo_doc', {
-    repo_id: repoId,
-    topic: frontmatter.topic.length,
-    entity: frontmatter.entity.length,
-    forbidden: frontmatter.forbidden.length,
-    approved: frontmatter._approved.length,
-    version
-  });
-  return frontmatter;
-}
+  async function suggestTags(repoId, _opts = {}) {
+    return withSpan('okf.frontmatter.suggest', async (span) => {
+      span.setAttribute('okf.repo_id', repoId);
+      const { groups } = await sampleConceptsFromRepo(repoId);
+      // 1-8g-n: the builder's second arg is the PROMPT BUDGET (chars), not a
+      // row count — the row count is now derived from the label surface and
+      // this budget, per David's "can we make it dynamic".
+      const { concepts, histogram, coverage } = buildSuggestContext(groups, promptChars, suggestPerLabelRows);
+      if (!concepts.length) {
+        // 400 with a clear directive: per-repo tags require at least one
+        // concept (curator's authoring). Chunks are NOT a fallback — the
+        // spec (2026-10-08) is explicit that tags originate from concept-meta.
+        throw new FrontmatterError('NO_CONCEPTS', 'Add at least one concept before requesting tag suggestions.', 400);
+      }
+      span.setAttribute('okf.sample_size', concepts.length);
+      span.setAttribute('okf.concepts_total', coverage.concepts_total);
+      span.setAttribute('okf.label_count', coverage.label_count);
+      // 1-8g-m: the histogram IS the corpus's real subject surface — hand it
+      // to the LLM (bounded to the top 24 labels) so the tag set covers what
+      // the corpus actually contains, not what an alphabetical slice showed.
+      const distributionText = histogram.length
+        ? histogram
+            .slice(0, 24)
+            .map((h) => `  - ${h.label}: ${h.count} concept${h.count === 1 ? '' : 's'}`)
+            .join('\n') + (histogram.length > 24 ? `\n  - (+${histogram.length - 24} further labels)` : '')
+        : '';
+      const conceptsText = formatConceptsForPrompt(concepts).slice(0, promptChars);
+      const prompt = TAG_PROMPT(concepts.length, conceptsText, distributionText);
+      logger.info('frontmatter.suggest.start', {
+        repo_id: repoId,
+        sample_size: concepts.length,
+        concepts_total: coverage.concepts_total,
+        label_count: coverage.label_count,
+        labels_represented: coverage.labels_represented,
+        // The DEPLOYMENT base — the call may have gone to a named model
+        // config instead; the base the call was addressed to is logged by
+        // frontmatter.suggest.done.
+        deployment_vllm_host: modelCache.deploymentVllmBase(),
+        // The PIN (null when the model is discovered) — the model that
+        // actually answered is logged by frontmatter.suggest.done. Its own
+        // key: under `model` the start line read "model:null" on the common
+        // (discovered) path, which reads like "no model was configured".
+        model_pin: modelCache.envPin(),
+        prompt_chars: prompt.length
+      });
+      // maxTokens 1000 was NOT headroom, it was a live failure: on a 586-concept
+      // corpus the model looped, spent all 1000 tokens and still returned no
+      // closing brace (finish_reason "length"). The prompt now caps each array
+      // and forbids repeats; this is the second line of defence for corpora
+      // legitimately wider than the ranges above.
+      const resp = await vllmChatCompletions([{ role: 'user', content: prompt }], {
+        maxTokens: 1500,
+        // The async suggest job gives thinking models minutes; every other
+        // caller of this shared primitive keeps the default 60s.
+        timeoutMs: _opts.llmTimeoutMs
+      });
+      const content =
+        resp.data &&
+        resp.data.choices &&
+        resp.data.choices[0] &&
+        resp.data.choices[0].message &&
+        resp.data.choices[0].message.content;
+      const finishReason =
+        (resp.data && resp.data.choices && resp.data.choices[0] && resp.data.choices[0].finish_reason) || null;
+      // DEBUG (David 2026-10-08: "read the fucking logs and figure out what
+      // happened" — suggest returned 0 tags, the log only shows counts, we
+      // need the raw LLM content + finish_reason to know whether the model
+      // returned empty by design, hit a token cap, or failed silently).
+      logger.info('frontmatter.suggest.llm_response', {
+        repo_id: repoId,
+        content_preview: (content || '').slice(0, 600),
+        content_length: (content || '').length,
+        finish_reason: finishReason,
+        usage: (resp.data && resp.data.usage) || null
+      });
+      // finish_reason "length" = the model was cut off mid-object. Salvage the
+      // values it did finish instead of 502-ing the whole call away.
+      const parsed = extractJson(content, { repair: finishReason === 'length' });
+      if (!parsed) {
+        logger.error('frontmatter.suggest.parse_failed', {
+          repo_id: repoId,
+          finish_reason: finishReason,
+          content_preview: (content || '').slice(0, 200)
+        });
+        throw new FrontmatterError('LLM_PARSE', 'LLM returned unparseable JSON', 502);
+      }
+      if (finishReason === 'length') {
+        // Honest about the degradation: the surviving fields are valid but the
+        // last one written was cut mid-value and dropped.
+        logger.warn('frontmatter.suggest.truncated', {
+          repo_id: repoId,
+          content_length: (content || '').length,
+          recovered_fields: Object.keys(parsed),
+          note: 'model hit max_tokens mid-object; salvaged the complete values, dropped the partial one'
+        });
+      }
+      // Normalize shape. Per David 2026-10-08: the LLM is intelligent enough
+      // to recognize the task but used semantically-similar but not identical
+      // field names on the first live call (e.g. 'repo_level_topics' instead
+      // of 'topic', 'named_entities' instead of 'entity'). The defensive
+      // alias map accepts the common variants; the prompt below (and the
+      // change in this commit) also demands the canonical names explicitly.
+      const arr = (...keys) => {
+        for (const k of keys) {
+          const v = parsed[k];
+          if (Array.isArray(v) && v.length) return v;
+          if (Array.isArray(v)) return v; // empty array still accepted
+        }
+        return [];
+      };
+      // LLMs repeat values (observed 2026-10-09: granite emitted
+      // "mental-health" 5x inside ONE forbidden array; the duplicates rode
+      // straight through to the stored frontmatter). normalizeTag has already
+      // lowercased everything, so first-occurrence Set dedup is exact.
+      const uniqTags = (list) => [...new Set(list)];
+      const forbiddenRaw = uniqTags(
+        arr('forbidden', 'forbidden_topics', 'exclusions', 'not_about').map(normalizeTag).filter(Boolean)
+      );
+      // 1-8g-m: drop forbidden tags the corpus demonstrably CONTAINS. This is
+      // mechanical (zero LLM, no embedding) and runs BEFORE anything is
+      // stored, so a poisoned veto can never reach the routing gate.
+      const screened = screenForbiddenAgainstCorpus(forbiddenRaw, histogram);
+      if (screened.rejected.length) {
+        logger.warn('frontmatter.suggest.forbidden_rejected', {
+          repo_id: repoId,
+          rejected: screened.rejected.map((r) => ({
+            value: r.value,
+            corpus_label: r.label,
+            label_count: r.label_count
+          })),
+          kept: screened.kept
+        });
+      }
+      span.setAttribute('okf.forbidden_rejected', screened.rejected.length);
+      // Ceilings are the WRITE path's (validators/repository-validator.js
+      // TAG_LIMITS). The suggester must respect the same bounds, or it returns
+      // payloads the API rejects — and because Joi rejects the whole body, a
+      // curator accepting a 22-entity suggestion against a 20 ceiling loses the
+      // topics and every accepted entity too. Measured on Bali 2026-10-15.
+      //
+      // Truncation is NEVER silent: anything dropped is reported in
+      // `over_ceiling` with the field, the limit and the values, so the curator
+      // can re-add a dropped tag deliberately rather than discover it missing.
+      const dropped = [];
+      const cap = (list, field) => {
+        const limit = TAG_LIMITS[field];
+        if (list.length <= limit) return list;
+        const kept = list.slice(0, limit);
+        dropped.push({ field, limit, kept: kept.length, dropped: list.length - limit, values: list.slice(limit) });
+        return kept;
+      };
+      const clean = (list) => list.filter((t) => t.length <= TAG_LIMITS.tagLength);
 
-// ---------- Story 1.7a — vectorized head on the repo doc ----------
-//
-// The "vectorized head" is the bundle-level embedding the retriever
-// uses to route a user query to the right OKF bundle. It's derived
-// from the per-repo frontmatter tags at publish time:
-//   1. Embed each tag value via the shared TEI service
-//      (TEI_EMBED_HOST — same env the OPEA retriever uses).
-//   2. Average the per-field embeddings into per-field combined
-//      vectors (weighted by FIELD_RANGES — topic 1.0, entity 0.7,
-//      keyword 0.5, summary 0.5, scope 0.3; forbidden is a penalty
-//      and is NOT averaged into the head).
-//   3. Average the per-field combined vectors into a single
-//      bundle-level "head" vector.
-//   4. Build a synthetic head text the curator can read in the UI.
-//   5. Store the head on okf_repositories.head (additive doc field):
-//      { text, vector, per_field, dim, model, computed_at, computed_by }.
-//
-// The retriever reads okf_repositories.head.vector for routing
-// (additive — doesn't break the existing query-affinity routing
-// from Story 1.3). The publish path calls this on every publish
-// AFTER the frontmatter gate passes, so the head always reflects
-// the published tag set.
-//
-// Storage cost: a single 1024-dim float vector (~4 KB at 32-bit
-// floats, or ~8 KB as JSON) per repo. Trivial compared to the
-// per-chunk embeddings in the existing concept ingest path.
-async function buildVectorizedHead(repoId, frontmatter, opts = {}) {
-  return withSpan('okf.frontmatter.build_head', async (span) => {
-    span.setAttribute('okf.repo_id', repoId);
-    if (!frontmatter || typeof frontmatter !== 'object') {
-      throw new FrontmatterError('EMPTY', 'frontmatter is empty — cannot build head', 400);
-    }
-    // 1. embed each tag value
-    const valuesByField = await embedAllTags(frontmatter);
-    // 2. per-field combined vectors (weighted average)
-    const perField = {
-      topic: averageVectors(valuesByField.topic, FIELD_RANGES.topic.default_weight),
-      entity: averageVectors(valuesByField.entity, FIELD_RANGES.entity.default_weight),
-      keyword: averageVectors(valuesByField.keyword, FIELD_RANGES.keyword.default_weight),
-      summary: averageVectors(valuesByField.summary, FIELD_RANGES.summary.default_weight),
-      scope: averageVectors(valuesByField.scope, FIELD_RANGES.scope.default_weight),
-      // forbidden is NOT averaged into the head — it's a penalty for
-      // routing, not a positive signal of what the repo is about.
-      // Story 1-8 (2026-10-08): the centroid IS persisted now (weight
-      // 1.0 for the average itself) — the previous weight-0 call made
-      // averageVectors return null (totalW === 0), so per_field.forbidden
-      // was ALWAYS null and the head-tester's misroute/penalty scoring
-      // had no forbidden vector to work with. Still excluded from the
-      // head average below (the `present` list).
-      forbidden: averageVectors(valuesByField.forbidden, 1.0)
-    };
-    // 3. single head vector: average the non-null per-field vectors
-    //    with each field's weight. Empty result → no head (the
-    //    publish gate already requires topic>=3 + forbidden>=1 so
-    //    this case is unreachable in practice, but we guard).
-    if (!['topic', 'entity', 'keyword', 'summary', 'scope'].some((f) => Array.isArray(perField[f]))) {
-      throw new FrontmatterError('VALIDATION', 'no per-field vectors after embedding — cannot build head', 400);
-    }
-    // the combine step is the ONE arithmetic — shared with the removal
-    // guard's simulation (combinePerFieldVectors above)
-    const vector = combinePerFieldVectors(perField);
-    if (!vector) {
-      throw new FrontmatterError('VALIDATION', 'all per-field weights are zero — cannot build head', 400);
-    }
-    const dim = vector.length;
-    // 4. synthetic head text — the human-readable form of the
-    //    frontmatter. The retriever ignores it; the UI shows it
-    //    in the editor so the curator can see what the head
-    //    summarizes.
-    const text = frontmatterToHeadText(frontmatter);
-    // 5. atomic write to okf_repositories.head (additive; doesn't
-    //    touch the frontmatter or any other doc field)
-    const now = new Date().toISOString();
-    const actor = (opts && opts.actor && opts.actor.user_id) || 'auto-publish';
+      const out = {
+        topic: cap(
+          clean(
+            uniqTags(
+              arr('topic', 'topics', 'repo_level_topics', 'topic_set', 'subjects').map(normalizeTag).filter(Boolean)
+            )
+          ),
+          'topic'
+        ),
+        entity: cap(
+          clean(
+            uniqTags(
+              arr('entity', 'entities', 'named_entities', 'people_products_places').map(normalizeTag).filter(Boolean)
+            )
+          ),
+          'entity'
+        ),
+        scope: normalizeTag(parsed.scope || parsed.scope_label || parsed.scope_word || parsed.scope_kind),
+        forbidden: cap(clean(screened.kept), 'forbidden'),
+        summary:
+          typeof parsed.summary === 'string'
+            ? parsed.summary.slice(0, 512)
+            : typeof parsed.description === 'string'
+              ? parsed.description.slice(0, 512)
+              : null,
+        keyword: cap(
+          clean(
+            uniqTags(
+              arr('keyword', 'keywords', 'specific_terms', 'low_coverage_terms').map(normalizeTag).filter(Boolean)
+            )
+          ),
+          'keyword'
+        )
+      };
+      if (dropped.length) {
+        logger.warn('frontmatter.suggest.over_ceiling', {
+          repo_id: repoId,
+          dropped: dropped.map((d) => ({ field: d.field, limit: d.limit, kept: d.kept, dropped: d.dropped }))
+        });
+      }
+      out.over_ceiling = dropped;
+      // Routing-gate contract (2026-10-09): the proposed forbidden set is
+      // ALSO returned flagged as suggestions — [{value, suggested: true}] —
+      // so the curator UI renders accept/dismiss chips and the routing
+      // boundary is born declared (the 1-8b per-tag veto only has power
+      // over domains the curator actually declared). Additive + read-only:
+      // `forbidden` stays the plain string array every existing consumer
+      // reads (the publish-hook auto-apply loop and writeFrontmatterToRepoDoc
+      // both ignore unknown keys), and nothing here writes — the curator
+      // confirms via the existing chip flow. Fidelity is untouched: forbidden
+      // tags are excluded from the head vector average; they only power the
+      // gate.
+      out.forbidden_suggestions = out.forbidden.map((value) => ({ value, suggested: true }));
+      // 1-8g-m: honesty + transparency the curator needs. Coverage says what
+      // the sample was drawn from (so "derived from 21 of 999 concepts" is
+      // visible, not implied); forbidden_rejected says which suggestions were
+      // dropped and WHY, so a silently-removed tag can be re-added on purpose.
+      out.coverage = coverage;
+      out.forbidden_rejected = screened.rejected.map((r) => ({
+        value: r.value,
+        reason: `the corpus contains ${r.label_count} "${r.label}" concepts — forbidding this would veto valid queries`,
+        corpus_label: r.label,
+        corpus_label_count: r.label_count
+      }));
+      span.setAttribute('okf.suggested.topic_count', out.topic.length);
+      span.setAttribute('okf.suggested.forbidden_count', out.forbidden.length);
+      // The model this run actually tagged under — stamped on the response by
+      // vllmChatCompletions (no second probe; see the stamp there).
+      const taggedWith = resp.model || null;
+      logger.info('frontmatter.suggest.done', {
+        repo_id: repoId,
+        model: taggedWith,
+        // The base the call was addressed to (the start line names the
+        // deployment base, which is NOT where the call went when a named
+        // model config is active).
+        vllm_host: resp.host || modelCache.deploymentVllmBase(),
+        topic: out.topic.length,
+        entity: out.entity.length,
+        forbidden: out.forbidden.length,
+        forbidden_rejected: screened.rejected.length,
+        concepts_sampled: coverage.concepts_sampled,
+        concepts_total: coverage.concepts_total
+      });
+      return out;
+    });
+  }
+
+  async function validateFrontmatter(repoId, frontmatter, _opts = {}) {
+    return withSpan('okf.frontmatter.validate', async (span) => {
+      // TODO (post-Story 1.6): switch the consistency-check source to
+      // concept-meta too, for symmetry with suggestTags. Today this still
+      // samples chunks from the working graph — at publish time those may be
+      // stale or absent, so this check is best-effort. The hard publish
+      // gate is the concept-meta existence check above; the validate stage
+      // is a quality signal only.
+      // (sampleChunksFromRepo was removed 2026-10-08 along with the chunk-based
+      // suggest path. The validate stage is a separate scope change.)
+      const chunks = [];
+      if (!chunks.length) return { validated: true, inconsistencies: [] };
+      const sampleSize = Math.max(1, Math.ceil(chunks.length * validateSamplePct));
+      const sample = chunks.slice(0, sampleSize);
+      const sampleText = sample.join('\n\n---\n\n').slice(0, 6000);
+      const allTags = [
+        ...(frontmatter.topic || []),
+        ...(frontmatter.entity || []),
+        ...(frontmatter.keyword || []),
+        ...(frontmatter.forbidden || [])
+      ].filter(Boolean);
+      const inconsistencies = [];
+      let cursor = 0;
+      while (cursor < allTags.length) {
+        const slice = allTags.slice(cursor, cursor + validateBatchSize);
+        cursor += slice.length;
+        const results = await Promise.all(
+          slice.map(async (tag) => {
+            const resp = await vllmChatCompletions([{ role: 'user', content: VALIDATE_PROMPT(tag, sampleText) }], {
+              maxTokens: 600
+            });
+            const content =
+              resp.data &&
+              resp.data.choices &&
+              resp.data.choices[0] &&
+              resp.data.choices[0].message &&
+              resp.data.choices[0].message.content;
+            const parsed = extractJson(content, {
+              repair:
+                (resp.data && resp.data.choices && resp.data.choices[0] && resp.data.choices[0].finish_reason) ===
+                'length'
+            });
+            const results = parsed && parsed.results;
+            if (!Array.isArray(results)) return { tag, inconsistent: false, match_ratio: 0, reason: 'parse_failed' };
+            const yes = results.filter((r) => r.match === 'yes').length;
+            const match_ratio = results.length ? yes / results.length : 0;
+            return { tag, inconsistent: match_ratio < 1 - inconsistencyThreshold, match_ratio };
+          })
+        );
+        for (const r of results) {
+          if (r.inconsistent) inconsistencies.push(r);
+        }
+      }
+      span.setAttribute('okf.inconsistencies', inconsistencies.length);
+      logger.info('frontmatter.validate.done', { repo_id: repoId, inconsistencies: inconsistencies.length });
+      return { validated: inconsistencies.length === 0, inconsistencies };
+    });
+  }
+
+  async function embedAllTags(frontmatter) {
+    return withSpan('okf.frontmatter.embed', async (span) => {
+      // Build flat list of values: each topic/entity/keyword/scope/forbidden value gets one vector;
+      // summary gets one vector (whole sentence). Returns {field: [{value, vector}], ...}.
+      const valuesByField = {};
+      for (const field of VALID_FIELDS) {
+        const arr = frontmatter[field];
+        const list = Array.isArray(arr) ? arr : arr ? [arr] : [];
+        if (list.length === 0) {
+          valuesByField[field] = [];
+          continue;
+        }
+        const flat = list.map((v) => (typeof v === 'string' ? v : String(v)));
+        const resp = await teiEmbed(flat);
+        valuesByField[field] = flat.map((v, i) => ({ value: v, vector: resp[i] }));
+      }
+      // Sanity: all vectors match the expected dim
+      let totalTags = 0;
+      for (const field of VALID_FIELDS) {
+        for (const { vector } of valuesByField[field]) {
+          if (!vector || vector.length !== embeddingDim) {
+            throw new FrontmatterError(
+              'EMBED_DIM_MISMATCH',
+              `expected ${embeddingDim}-dim vector from TEI; got ${vector ? vector.length : 'null'}`,
+              502
+            );
+          }
+          totalTags += 1;
+        }
+      }
+      span.setAttribute('okf.embedded_tags', totalTags);
+      return valuesByField;
+    });
+  }
+
+  // ---------- Story 1.7 / 1.7a — frontmatter + the vectorized head on the
+  // repo doc (factory-scope: the writes cross the store port).
+  // ---------- Story 1.7 — frontmatter on the repo doc ----------
+
+  // Write the per-repo frontmatter to `okf_repositories.frontmatter`
+  // (the canonical store). The lifecycle publish hook calls this on
+  // every publish; the wizard/editor's "Save tags" CTA calls this via
+  // the existing repo PATCH (which writes the same field). The
+  // index.md YAML is the curator-facing projection; this function
+  // is the source of truth.
+  //
+  // `payload` shape (matches validators/repository-validator.js
+  // frontmatterSchema):
+  //   { topic:[], entity:[], scope:'', forbidden:[], summary:'',
+  //     keyword:[], _approved:[{field,value,approved_at,approved_by}],
+  //     updated_at?, updated_by? }
+  async function writeFrontmatterToRepoDoc(repoId, payload, opts = {}) {
     const version = parseInt((opts && opts.version) || Date.now(), 10);
-    const head = {
-      text,
-      vector,
-      per_field: {
-        topic: perField.topic,
-        entity: perField.entity,
-        keyword: perField.keyword,
-        summary: perField.summary,
-        scope: perField.scope,
-        forbidden: perField.forbidden,
-        // Story 1-8b — per-tag forbidden vectors for the hard veto gate
-        // ("forbidden is forbidden"). The averaged centroid stays for the
-        // margin rule; the per-tag vectors let the gate veto a query when
-        // ANY single forbidden tag matches it at/above the tag bar.
-        forbidden_vectors: (valuesByField.forbidden || []).map(({ value, vector }) => ({
-          tag: value,
-          vector
-        }))
-      },
-      dim,
-      model: env.EMBEDDING_MODEL_ID || 'tei-embed',
+    const actor = (opts && opts.actor) || { user_id: 'auto-publish' };
+    const updated_at = new Date().toISOString();
+    const updated_by = actor && actor.user_id ? actor.user_id : 'auto-publish';
+    const frontmatter = {
+      topic: Array.isArray(payload.topic) ? payload.topic : [],
+      entity: Array.isArray(payload.entity) ? payload.entity : [],
+      scope: typeof payload.scope === 'string' ? payload.scope : '',
+      forbidden: Array.isArray(payload.forbidden) ? payload.forbidden : [],
+      summary: typeof payload.summary === 'string' ? payload.summary : '',
+      keyword: Array.isArray(payload.keyword) ? payload.keyword : [],
+      _approved: Array.isArray(payload._approved) ? payload._approved : [],
       version,
-      computed_at: now,
-      computed_by: actor
+      updated_at,
+      updated_by
     };
-      await store.updateRepoField(repoId, 'head', head);
-    span.setAttribute('okf.head.dim', dim);
-    span.setAttribute('okf.head.text_chars', text.length);
-    logger.info('frontmatter.head.built', {
+    await store.updateRepoField(repoId, 'frontmatter', frontmatter);
+    logger.info('frontmatter.write_to_repo_doc', {
       repo_id: repoId,
-      dim,
-      topic: Array.isArray(frontmatter.topic) ? frontmatter.topic.length : 0,
-      entity: Array.isArray(frontmatter.entity) ? frontmatter.entity.length : 0,
-      keyword: Array.isArray(frontmatter.keyword) ? frontmatter.keyword.length : 0,
-      forbidden: Array.isArray(frontmatter.forbidden) ? frontmatter.forbidden.length : 0,
+      topic: frontmatter.topic.length,
+      entity: frontmatter.entity.length,
+      forbidden: frontmatter.forbidden.length,
+      approved: frontmatter._approved.length,
       version
     });
-    return head;
-  });
-}
-
-// Read the per-repo frontmatter from the canonical store. Returns
-// null if the field is absent (the repo has never had frontmatter
-// set). The retriever, the publish gate, and the UI all call this.
-async function readFrontmatterFromRepoDoc(repoId) {
-  // AWAIT-BUGFIX (2026-10-08, caught by the Story 1-8 live smoke): the
-  // outer await was missing — `rows` was the PROMISE from cursor.all(),
-  // `rows[0]` was always undefined, and this reader returned null for
-  // EVERY repo (publish read the same field through this shape and
-  // silently skipped the frontmatter gate; head/rebuild 409'd with
-  // NO_FRONTMATTER while the doc demonstrably had frontmatter).
-  // (the AQL rides the store adapter verbatim; the AWAIT-BUGFIX note below
-  // is the contract this seam carries)
-  const rows = await store.readRepoFrontmatter(repoId);
-  return (rows && rows[0]) || null;
-}
-
-// Story 1.7 migration window: the curator-facing GET reads the new
-// doc field by default; falls through to the old collection only
-// for the one-shot migration (which lifts the rows into the new
-// field). After the migration, the fall-through path is dead.
-async function getFrontmatter(repoId) {
-  // Read from the new doc field. Return the rows in the same shape
-  // the old collection used (one row per (field, value)) so the
-  // editor's existing per-row UI works during the migration window.
-  const fm = await readFrontmatterFromRepoDoc(repoId);
-  if (fm) {
-    return expandFrontmatterToRows(fm);
+    return frontmatter;
   }
-  // Migration-window fall-through: read from the old collection if
-  // the new field is empty. The migration script lifts these rows
-  // into the new field; once the migration is complete, this branch
-  // is unreachable.
-  if (IS_FRONTMATTER_COLLECTION_RETIRED) {
-    await ensureCollections();
-    const rows = await store.queryRetiredFrontmatterRows(repoId, FRONTMATTER_COLLECTION);
-    if (rows.length) {
-      logger.warn('frontmatter.read.legacy_collection', {
+
+  // ---------- Story 1.7a — vectorized head on the repo doc ----------
+  //
+  // The "vectorized head" is the bundle-level embedding the retriever
+  // uses to route a user query to the right OKF bundle. It's derived
+  // from the per-repo frontmatter tags at publish time:
+  //   1. Embed each tag value via the shared TEI service
+  //      (TEI_EMBED_HOST — same env the OPEA retriever uses).
+  //   2. Average the per-field embeddings into per-field combined
+  //      vectors (weighted by FIELD_RANGES — topic 1.0, entity 0.7,
+  //      keyword 0.5, summary 0.5, scope 0.3; forbidden is a penalty
+  //      and is NOT averaged into the head).
+  //   3. Average the per-field combined vectors into a single
+  //      bundle-level "head" vector.
+  //   4. Build a synthetic head text the curator can read in the UI.
+  //   5. Store the head on okf_repositories.head (additive doc field):
+  //      { text, vector, per_field, dim, model, computed_at, computed_by }.
+  //
+  // The retriever reads okf_repositories.head.vector for routing
+  // (additive — doesn't break the existing query-affinity routing
+  // from Story 1.3). The publish path calls this on every publish
+  // AFTER the frontmatter gate passes, so the head always reflects
+  // the published tag set.
+  //
+  // Storage cost: a single 1024-dim float vector (~4 KB at 32-bit
+  // floats, or ~8 KB as JSON) per repo. Trivial compared to the
+  // per-chunk embeddings in the existing concept ingest path.
+  async function buildVectorizedHead(repoId, frontmatter, opts = {}) {
+    return withSpan('okf.frontmatter.build_head', async (span) => {
+      span.setAttribute('okf.repo_id', repoId);
+      if (!frontmatter || typeof frontmatter !== 'object') {
+        throw new FrontmatterError('EMPTY', 'frontmatter is empty — cannot build head', 400);
+      }
+      // 1. embed each tag value
+      const valuesByField = await embedAllTags(frontmatter);
+      // 2. per-field combined vectors (weighted average)
+      const perField = {
+        topic: averageVectors(valuesByField.topic, FIELD_RANGES.topic.default_weight),
+        entity: averageVectors(valuesByField.entity, FIELD_RANGES.entity.default_weight),
+        keyword: averageVectors(valuesByField.keyword, FIELD_RANGES.keyword.default_weight),
+        summary: averageVectors(valuesByField.summary, FIELD_RANGES.summary.default_weight),
+        scope: averageVectors(valuesByField.scope, FIELD_RANGES.scope.default_weight),
+        // forbidden is NOT averaged into the head — it's a penalty for
+        // routing, not a positive signal of what the repo is about.
+        // Story 1-8 (2026-10-08): the centroid IS persisted now (weight
+        // 1.0 for the average itself) — the previous weight-0 call made
+        // averageVectors return null (totalW === 0), so per_field.forbidden
+        // was ALWAYS null and the head-tester's misroute/penalty scoring
+        // had no forbidden vector to work with. Still excluded from the
+        // head average below (the `present` list).
+        forbidden: averageVectors(valuesByField.forbidden, 1.0)
+      };
+      // 3. single head vector: average the non-null per-field vectors
+      //    with each field's weight. Empty result → no head (the
+      //    publish gate already requires topic>=3 + forbidden>=1 so
+      //    this case is unreachable in practice, but we guard).
+      if (!['topic', 'entity', 'keyword', 'summary', 'scope'].some((f) => Array.isArray(perField[f]))) {
+        throw new FrontmatterError('VALIDATION', 'no per-field vectors after embedding — cannot build head', 400);
+      }
+      // the combine step is the ONE arithmetic — shared with the removal
+      // guard's simulation (combinePerFieldVectors above)
+      const vector = combinePerFieldVectors(perField);
+      if (!vector) {
+        throw new FrontmatterError('VALIDATION', 'all per-field weights are zero — cannot build head', 400);
+      }
+      const dim = vector.length;
+      // 4. synthetic head text — the human-readable form of the
+      //    frontmatter. The retriever ignores it; the UI shows it
+      //    in the editor so the curator can see what the head
+      //    summarizes.
+      const text = frontmatterToHeadText(frontmatter);
+      // 5. atomic write to okf_repositories.head (additive; doesn't
+      //    touch the frontmatter or any other doc field)
+      const now = new Date().toISOString();
+      const actor = (opts && opts.actor && opts.actor.user_id) || 'auto-publish';
+      const version = parseInt((opts && opts.version) || Date.now(), 10);
+      const head = {
+        text,
+        vector,
+        per_field: {
+          topic: perField.topic,
+          entity: perField.entity,
+          keyword: perField.keyword,
+          summary: perField.summary,
+          scope: perField.scope,
+          forbidden: perField.forbidden,
+          // Story 1-8b — per-tag forbidden vectors for the hard veto gate
+          // ("forbidden is forbidden"). The averaged centroid stays for the
+          // margin rule; the per-tag vectors let the gate veto a query when
+          // ANY single forbidden tag matches it at/above the tag bar.
+          forbidden_vectors: (valuesByField.forbidden || []).map(({ value, vector }) => ({
+            tag: value,
+            vector
+          }))
+        },
+        dim,
+        model: env.EMBEDDING_MODEL_ID || 'tei-embed',
+        version,
+        computed_at: now,
+        computed_by: actor
+      };
+      await store.updateRepoField(repoId, 'head', head);
+      span.setAttribute('okf.head.dim', dim);
+      span.setAttribute('okf.head.text_chars', text.length);
+      logger.info('frontmatter.head.built', {
         repo_id: repoId,
-        row_count: rows.length
+        dim,
+        topic: Array.isArray(frontmatter.topic) ? frontmatter.topic.length : 0,
+        entity: Array.isArray(frontmatter.entity) ? frontmatter.entity.length : 0,
+        keyword: Array.isArray(frontmatter.keyword) ? frontmatter.keyword.length : 0,
+        forbidden: Array.isArray(frontmatter.forbidden) ? frontmatter.forbidden.length : 0,
+        version
       });
-    }
-    return rows;
+      return head;
+    });
   }
-  return [];
-}
+
+  // Read the per-repo frontmatter from the canonical store. Returns
+  // null if the field is absent (the repo has never had frontmatter
+  // set). The retriever, the publish gate, and the UI all call this.
+  async function readFrontmatterFromRepoDoc(repoId) {
+    // AWAIT-BUGFIX (2026-10-08, caught by the Story 1-8 live smoke): the
+    // outer await was missing — `rows` was the PROMISE from cursor.all(),
+    // `rows[0]` was always undefined, and this reader returned null for
+    // EVERY repo (publish read the same field through this shape and
+    // silently skipped the frontmatter gate; head/rebuild 409'd with
+    // NO_FRONTMATTER while the doc demonstrably had frontmatter).
+    // (the AQL rides the store adapter verbatim; the AWAIT-BUGFIX note below
+    // is the contract this seam carries)
+    const rows = await store.readRepoFrontmatter(repoId);
+    return (rows && rows[0]) || null;
+  }
+
+  // Story 1.7 migration window: the curator-facing GET reads the new
+  // doc field by default; falls through to the old collection only
+  // for the one-shot migration (which lifts the rows into the new
+  // field). After the migration, the fall-through path is dead.
+  async function getFrontmatter(repoId) {
+    // Read from the new doc field. Return the rows in the same shape
+    // the old collection used (one row per (field, value)) so the
+    // editor's existing per-row UI works during the migration window.
+    const fm = await readFrontmatterFromRepoDoc(repoId);
+    if (fm) {
+      return expandFrontmatterToRows(fm);
+    }
+    // Migration-window fall-through: read from the old collection if
+    // the new field is empty. The migration script lifts these rows
+    // into the new field; once the migration is complete, this branch
+    // is unreachable.
+    if (IS_FRONTMATTER_COLLECTION_RETIRED) {
+      await ensureCollections();
+      const rows = await store.queryRetiredFrontmatterRows(repoId, FRONTMATTER_COLLECTION);
+      if (rows.length) {
+        logger.warn('frontmatter.read.legacy_collection', {
+          repo_id: repoId,
+          row_count: rows.length
+        });
+      }
+      return rows;
+    }
+    return [];
+  }
 
   const port = {
     // writer

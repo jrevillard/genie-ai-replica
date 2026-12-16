@@ -120,7 +120,7 @@ const STATICS = new Set([
   'FRONTMATTER_COLLECTION',
   'FRONTMATTER_SUMMARY_COLLECTION',
   'FIELD_RANGES',
-  '_internals',
+  '_internals'
 ]);
 
 // One MUTABLE store backing every static — jest.spyOn installs through
@@ -141,7 +141,7 @@ const STATIC_VALUES = {
   FRONTMATTER_COLLECTION,
   FRONTMATTER_SUMMARY_COLLECTION,
   FIELD_RANGES,
-  _internals,
+  _internals
 };
 
 let _svc = null;

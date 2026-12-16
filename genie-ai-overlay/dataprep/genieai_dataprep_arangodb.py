@@ -427,9 +427,10 @@ _BACKGROUND_TASKS: set = set()
 # capable models validated for batched JSON (e.g. granite-4.1-8b). Batches that
 # fail to parse fall back to per-chunk labeling, so output is always correct.
 LABEL_LLM_BATCH_SIZE = max(1, int(os.getenv("DATAPREP_LLM_LABEL_BATCH_SIZE", "4")))
-# Sampling temperature for LLM labeling. 0.0 = greedy → deterministic, maximal
-# format adherence (clean JSON) for a classification task; correct default for
-# every instruction model. Tunable per model if ever needed.
+# Sampling temperature for LLM labeling and context generation (both phase
+# call sites read it). 0.0 = greedy → deterministic, maximal format adherence
+# (clean JSON) for a classification task; correct default for every
+# instruction model. Tunable per model if ever needed.
 LLM_LABEL_TEMPERATURE = float(os.getenv("DATAPREP_LLM_TEMPERATURE", "0.0"))
 
 # OKF ACL label prefixes — access-control tokens (t:<tenant>, r:<repo_id>,

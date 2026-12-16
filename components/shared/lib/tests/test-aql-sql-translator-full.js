@@ -1499,6 +1499,34 @@ const testSuite = [
     expectedErrorCode: 'aql_unsupported_shape'
   },
   {
+    description: '[#2757] the XOR() function is an operand, not an infix operator (#2757)',
+    // AQL has no infix XOR - XOR is only a function - so a call in
+    // operand position is readable.
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d._id == q._to AND XOR(d.a, d.b) RETURN d._id`,
+    expectedSql: `SELECT d._id FROM queries AS q JOIN documents AS d ON d._id = q._to WHERE (q.x == 1) AND (XOR(d.a, d.b))`
+  },
+  {
+    description: '[#2757] a keyword operator left without its left operand is refused (#2757)',
+    // `join IN [1, 2]`: the join is the LEFT operand of IN, so the strip
+    // leaves a leading IN.
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d.a == 1 AND d._id == q._to IN [1, 2] RETURN d._id`,
+    expectedError: 'join condition leaves an unreadable filter',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2757] a trailing keyword operator is refused (#2757)',
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d._id == q._to AND d.a IN RETURN d._id`,
+    expectedError: 'join condition leaves an unreadable filter',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2757] NOT IN, LIKE and BETWEEN stay readable (#2757)',
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d._id == q._to AND d.a NOT IN [1, 2] AND d.b LIKE 'x%' AND d.c BETWEEN 1 AND 5 RETURN d._id`,
+    expectedSql: `SELECT d._id FROM queries AS q JOIN documents AS d ON d._id = q._to WHERE (q.x == 1) AND (d.a NOT IN [1, 2] AND d.b LIKE 'x%' AND d.c BETWEEN 1 AND 5)`
+  },
+  {
     description: '[#2581-10] a LET after a LIMIT is hoisted, not refused (#2581)',
     // LET is row-wise: the WITH alias filters nothing, the LIMIT still
     // bounds the FROM stream.

@@ -350,9 +350,13 @@ class AqlToSqlTranslator {
     const tailQuote = text.slice(tailStart).search(/['"]/);
     const limit = tailQuote === -1 ? text.length : tailStart + tailQuote;
     // Sticky patterns anchored at the scan position: no substring copy per
-    // character.
-    const CONJUNCTION = /(?:&&|\|\||!(?!=)|\b(AND|OR|NOT|XOR)\b)/iy;
-    const COMPARISON = /(?:==|!=|<=|>=|<>|=|<|>)/y;
+    // character. XOR is absent from the conjunctions: AQL has no infix
+    // XOR, it is only a function, so `XOR(a, b)` is an operand.
+    const CONJUNCTION = /(?:&&|\|\||!(?!=)|\b(AND|OR|NOT)\b)/iy;
+    // Comparison operators close an operand and open one (`a IN [1, 2]`):
+    // the join strip can leave one without either side. `NOT IN` and
+    // `NOT LIKE` are one operator, not a prefix NOT plus another.
+    const COMPARISON = /(?:==|!=|<=|>=|<>|=~|=|<|>|\bNOT\s+(?:IN|LIKE)\b|\b(?:IN|LIKE)\b)/iy;
     let spanIndex = 0;
     let expectOperand = true;
     let i = 0;
@@ -380,29 +384,31 @@ class AqlToSqlTranslator {
         i++;
         continue;
       }
+      // A keyword operator is a whole word, and a keyword glued to an
+      // identifier or attribute that ENDS in its name (`q.and`, `band`) is
+      // no operator. A keyword that names a FUNCTION (`LIKE(a, b)`) is a
+      // call in operand position, not the infix operator.
+      COMPARISON.lastIndex = i;
+      let operator = COMPARISON.exec(text);
+      if (operator && /^[A-Za-z]/.test(operator[0]) && i > 0 && /[\w.:]/.test(text[i - 1])) operator = null;
+      if (operator && expectOperand && text[i + operator[0].length] === '(') operator = null;
       // A conjunction is a whole word, and NOT / ! open an operand. The
-      // `!` of a `!=` comparison is not the prefix negation.
+      // `!` of a `!=` comparison is not the prefix negation, and `&&` and
+      // `||` are symbols, never part of a name.
       CONJUNCTION.lastIndex = i;
-      const conjunction = CONJUNCTION.exec(text);
-      // The glue rule protects an identifier or attribute that ENDS in a
-      // keyword name (`q.and`, `:and`, `band`) - it applies to the word
-      // spellings only: `&&` and `||` are symbols, never part of a name.
+      const conjunction = operator ? null : CONJUNCTION.exec(text);
       const isGlued = conjunction && /^[A-Za-z]/.test(conjunction[0]) && i > 0 && /[\w.:]/.test(text[i - 1]);
+      if (operator) {
+        if (expectOperand) refused();
+        expectOperand = true;
+        i += operator[0].length;
+        continue;
+      }
       if (conjunction && !isGlued) {
         const isPrefix = /^(NOT|!)$/i.test(conjunction[0]);
         if (expectOperand && !isPrefix) refused();
         expectOperand = true;
         i += conjunction[0].length;
-        continue;
-      }
-      // A comparison operator is infix: it closes an operand and opens
-      // one (`a == 1 == 1` stays readable; a leading `== 1` does not).
-      COMPARISON.lastIndex = i;
-      const comparison = COMPARISON.exec(text);
-      if (comparison) {
-        if (expectOperand) refused();
-        expectOperand = true;
-        i += comparison[0].length;
         continue;
       }
       if (char === ')' || char === ',') {

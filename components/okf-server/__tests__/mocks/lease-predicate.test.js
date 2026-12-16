@@ -18,6 +18,8 @@ const {
   legLocator,
   leasePredicate,
   requireCandidateFilter,
+  statementUpdate,
+  updatedCollection,
   wholeFilter
 } = require('./lease-predicate');
 
@@ -174,6 +176,145 @@ describe('the canonical form of a lease-bearing clause set', () => {
     expect(leasePredicate("FILTER r.`a'b` == 1 && d.liveness == null", 'd.liveness')).not.toBe(null);
     expect(leasePredicate('FILTER r.`foo-d.liveness` == null', 'd.liveness')).toBe(null);
     expect(leasePredicate('FILTER r.`x\\`y` == 1 && d.liveness == null', 'd.liveness')).not.toBe(null);
+    // A name with an escaped backtick does not swallow the literal after it.
+    expect(canonicalClauseSet('FILTER d.`x\\`y` == "q"')).toBe(canonicalClauseSet("FILTER d.`x\\`y` == 'q'"));
+  });
+
+  test('a literal compares by its value, not by the quote style it is spelled with', () => {
+    expect(canonicalClauseSet('FILTER d.kind == "ragas_run"')).toBe(canonicalClauseSet("FILTER d.kind == 'ragas_run'"));
+    expect(canonicalClauseSet('FILTER d.kind == "ragas_run"')).toBe("d.kind == 'ragas_run'");
+    // A double-quoted literal holding a single quote re-emits escaped.
+    expect(canonicalClauseSet(`FILTER d.note == "it's"`)).toBe(canonicalClauseSet("FILTER d.note == 'it\\'s'"));
+    // The value is still the value: different text stays different.
+    expect(canonicalClauseSet('FILTER d.kind == "ragas_run"')).not.toBe(
+      canonicalClauseSet("FILTER d.kind == 'ragas_run '")
+    );
+    expect(canonicalClauseSet("FILTER d.note == 'a  b'")).not.toBe(canonicalClauseSet("FILTER d.note == 'a b'"));
+  });
+
+  test('the AQL keywords are read as words, case-insensitively', () => {
+    expect(wholeFilter('filter d.a == 1')).toBe('d.a == 1');
+    expect(wholeFilter('Filter d.a == 1')).toBe('d.a == 1');
+    expect(canonicalClauseSet('FILTER d.a == 1 and d.b == 2')).toBe(canonicalClauseSet('FILTER d.a == 1 && d.b == 2'));
+    expect(canonicalClauseSet('FILTER d.a == 1 or d.b == 2')).toBe(canonicalClauseSet('FILTER d.a == 1 || d.b == 2'));
+  });
+
+  test('a clause ends on every clause keyword, in any case', () => {
+    expect(wholeFilter('FOR d IN c FILTER d.a == 1 FOR x IN y RETURN x')).toBe('d.a == 1');
+    expect(wholeFilter('FOR d IN c FILTER d.a == 1 window { t: 1 } RETURN x')).toBe('d.a == 1');
+    expect(wholeFilter('FOR d IN c FILTER d.a == 1 OPTIONS { waitForSync: true }')).toBe('d.a == 1');
+    expect(wholeFilter('FOR d IN c FILTER d.a == 1 limit 10 RETURN d')).toBe('d.a == 1');
+  });
+
+  test('the UPDATE clause is found outside a literal, as the clause scanner finds it', () => {
+    const text = "FOR d IN c FILTER d.note == ' UPDATE x' UPDATE d WITH { at: 1 } IN c";
+    expect(statementUpdate(text)).toBe('UPDATE d WITH { at: 1 } IN c');
+    expect(updatedCollection(text)).toBe('c');
+    expect(statementUpdate("FOR d IN c FILTER d.note == 'update x' UPDATE d WITH { at: 1 } IN c")).toBe(
+      'UPDATE d WITH { at: 1 } IN c'
+    );
+    // A regex literal holding UPDATE is text too.
+    expect(statementUpdate('FOR d IN c FILTER d.name =~ / UPDATE / UPDATE d WITH { x: 1 } IN c')).toBe(
+      'UPDATE d WITH { x: 1 } IN c'
+    );
+    // The UPDATE ... IN clause reads its keywords in any case.
+    const lower = 'for d in c filter d.a == 1 update d with { at: 1 } in c';
+    expect(statementUpdate(lower)).toBe('update d with { at: 1 } in c');
+    expect(updatedCollection(lower)).toBe('c');
+  });
+
+  test('a field named like a clause keyword is a field, not a keyword', () => {
+    for (const field of ['options', 'window', 'search', 'for', 'limit', 'sort', 'update']) {
+      expect(wholeFilter(`FILTER d.${field} == 1 && d.x == 2`)).toBe(`d.${field} == 1 && d.x == 2`);
+    }
+    // The conflation the truncation caused: two different filters, one form.
+    expect(wholeFilter('FILTER d.options == 1 && d.x == 2')).not.toBe(wholeFilter('FILTER d.options == 1 && d.y == 3'));
+  });
+
+  test('a bind parameter or object key named like a keyword is a name, not a keyword', () => {
+    // A key named like the AND/OR operator stays a key (the operator regex
+    // needs whitespace around the word, so the key is written with it).
+    expect(canonicalClauseSet('FILTER d.m == { and : 1 }')).toBe('d.m == { and : 1 }');
+    expect(canonicalClauseSet('FILTER d.m == { or : 1 }')).toBe('d.m == { or : 1 }');
+    expect(wholeFilter('FILTER d.x IN @options')).toBe('d.x IN @options');
+    expect(wholeFilter('FILTER @filter == 1')).toBe('@filter == 1');
+    expect(wholeFilter('FILTER d.meta == { options: 1 } && d.status == "running"')).toBe(
+      "d.meta == { options: 1 } && d.status == 'running'"
+    );
+    // The conflation the truncation caused.
+    expect(wholeFilter('FILTER d.meta == { options: 1 } && d.status == "running"')).not.toBe(
+      wholeFilter('FILTER d.meta == { options: 2 } && d.status == "failed"')
+    );
+    // A lowercase identifier is not the UPDATE keyword either.
+    expect(statementUpdate('LET update = 1 RETURN d')).toBe('');
+    expect(statementUpdate('FILTER @update == 1 RETURN d')).toBe('');
+  });
+
+  test('a literal in a ternary term is read by value too', () => {
+    expect(canonicalClauseSet('FILTER (d.a ? d.b == "x" : d.c)')).toBe(
+      canonicalClauseSet("FILTER (d.a ? d.b == 'x' : d.c)")
+    );
+  });
+
+  test('an escaped quote states one value whatever its spelling', () => {
+    expect(canonicalClauseSet('FILTER d.n == "it\\\'s"')).toBe(canonicalClauseSet("FILTER d.n == 'it\\'s'"));
+    expect(canonicalClauseSet('FILTER d.n == "a\\\\b"')).toBe(canonicalClauseSet("FILTER d.n == 'a\\\\b'"));
+    // An escape that NAMES a character is not the backslash spelling of it.
+    expect(canonicalClauseSet('FILTER d.n == "a\\nb"')).not.toBe(canonicalClauseSet('FILTER d.n == "a\\\\nb"'));
+    // The form is idempotent: one spelling means re-reading it changes nothing.
+    for (const text of ["FILTER d.n == 'it\\'s'", 'FILTER d.n == "a\\nb"', 'FILTER d.n == "a\\\\nb"']) {
+      const one = canonicalClauseSet(text);
+      expect(canonicalClauseSet(one)).toBe(one);
+    }
+    // A quote inside a backtick name or a regex is text, not a delimiter.
+    expect(canonicalClauseSet("FILTER (d.`a'b` == 1 ? d.x : d.y)")).toBe("(d.`a'b` == 1 ? d.x : d.y)");
+    expect(canonicalClauseSet("FILTER (d.name =~ /x'y/ ? d.x : d.y)")).toBe("(d.name =~ /x'y/ ? d.x : d.y)");
+  });
+
+  test('every named escape states its character, not its spelling', () => {
+    // [named escape, backslash spelling, the character it names, the exact form]
+    for (const [named, spelled, character, form] of [
+      ['\\n', '\\\\n', '\n', "d.n == 'a\\nb'"],
+      ['\\t', '\\\\t', '\t', "d.n == 'a\\tb'"],
+      ['\\r', '\\\\r', '\r', "d.n == 'a\\rb'"],
+      ['\\b', '\\\\b', '\b', "d.n == 'a\\bb'"],
+      ['\\f', '\\\\f', '\f', "d.n == 'a\\fb'"],
+      ['\\u0041', '\\\\u0041', 'A', "d.n == 'aAb'"]
+    ]) {
+      const a = canonicalClauseSet(`FILTER d.n == "a${named}b"`);
+      const b = canonicalClauseSet(`FILTER d.n == "a${spelled}b"`);
+      expect(a).not.toBe(b);
+      // The exact form: each character keeps its own escaped spelling.
+      expect(a).toBe(form);
+      // The escape names exactly its character: the literal character agrees.
+      expect(a).toBe(canonicalClauseSet(`FILTER d.n == "a${character}b"`));
+      // The same VALUE in the other quote style states the same form.
+      expect(canonicalClauseSet(`FILTER d.n == 'a${named}b'`)).toBe(a);
+      // A literal holding a real backslash round-trips: the re-emit table
+      // and the parse table agree on every escape they share.
+      const escaped = canonicalClauseSet(`FILTER d.n == "x\\\\${named}"`);
+      expect(canonicalClauseSet(escaped)).toBe(escaped);
+      // And the form is idempotent.
+      expect(canonicalClauseSet(a)).toBe(a);
+      expect(canonicalClauseSet(b)).toBe(b);
+    }
+  });
+
+  test('a FILTER keyword needs no whitespace before its clause', () => {
+    expect(canonicalClauseSet('FILTER(d.a == 1)')).toBe(canonicalClauseSet('FILTER d.a == 1'));
+    // …but it is a WORD: FILTERED is a name, not a FILTER.
+    expect(canonicalClauseSet('FILTERED(d.a)')).toBe('FILTERED(d.a)');
+  });
+
+  test('IN inside a FILTER is part of the clause, not a clause boundary', () => {
+    expect(wholeFilter('FOR d IN c FILTER d.a IN [1, 2] RETURN d')).toBe('d.a IN [1, 2]');
+    expect(wholeFilter('FILTER d.a NOT IN [1] RETURN d')).toBe('d.a NOT IN [1]');
+    expect(wholeFilter("FILTER d.repo_id IN @ids FILTER d.status == 'running'")).not.toBe(
+      wholeFilter("FILTER d.repo_id IN @other FILTER d.status == 'running'")
+    );
+    expect(leasePredicate('FILTER d.liveness IN [1] && d.liveness != null', 'd.liveness')).toBe(
+      canonicalClauseSet('FILTER d.liveness IN [1] && d.liveness != null')
+    );
   });
 
   // #2764: the lease guard is routed per GUARD OCCURRENCE, not per clause.

@@ -221,11 +221,14 @@ function canonicalConjuncts(text) {
     const body = groupBody(part);
     const term = body === null ? part : body;
     if (statesTernary(term)) {
-      conjuncts.push(`(${term.trim()})`);
+      // A ternary is kept as the expression it spells, but its literals are
+      // still read by VALUE: the canonical form rewrites quoted runs only,
+      // so the condition and the branches are not reordered.
+      conjuncts.push(`(${canonicalLiteral(term.trim())})`);
       continue;
     }
     if (body === null) {
-      const atom = part.trim();
+      const atom = canonicalLiteral(part.trim());
       if (atom) conjuncts.push(atom);
       continue;
     }
@@ -236,6 +239,88 @@ function canonicalConjuncts(text) {
     conjuncts.push(...canonicalConjuncts(body));
   }
   return conjuncts;
+}
+
+/** The escapes that name a character, so `\n` and `\\n` stay two values. */
+const NAMED_ESCAPES = { n: '\n', t: '\t', r: '\r', b: '\b', f: '\f' };
+
+/** The characters re-emitted as the escape AQL spells them with. */
+const ESCAPED_CHARS = { '\\': '\\\\', "'": "\\'", '\n': '\\n', '\t': '\\t', '\r': '\\r', '\b': '\\b', '\f': '\\f' };
+
+/**
+ * The canonical form of an atom's TEXT: every string literal re-emitted in
+ * ONE spelling, so a literal is compared by the VALUE it states and not by
+ * the delimiter it is spelled with. `"x"` and `'x'` state the same value,
+ * and so do `'it\'s'` and `"it's"`; a comparison of their text would call
+ * them different predicates.
+ *
+ * The one spelling is the single quote, with a single quote escaped inside
+ * it and a backslash escaped. The text outside a literal, and a
+ * backtick-quoted identifier (a NAME, not a value), are kept verbatim.
+ *
+ * The escape is read as the VALUE it states: `\\` is one backslash, a
+ * backslash before EITHER quote is that quote, and `\n`, `\t`, `\r`, `\b`,
+ * `\f`, `\uXXXX` are the characters they name, so `"it\'s"` and `'it\'s'`
+ * state one value while `"a\nb"` and `"a\\nb"` stay two. Any other escape is
+ * kept as spelled. The form is idempotent: canonicalLiteral of it states
+ * the same value.
+ *
+ * A backtick-quoted name and a regex literal are skipped whole: inside
+ * them a quote is text, and re-emitting it would append a stray delimiter.
+ *
+ * @param {string} text the atom
+ * @returns {string} the atom with its literals in one spelling
+ */
+function canonicalLiteral(text) {
+  let out = '';
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === '`') {
+      // A name may carry an ESCAPED backtick: it closes on an unescaped one.
+      let j = i + 1;
+      while (j < text.length && text[j] !== '`') j += text[j] === '\\' ? 2 : 1;
+      const end = Math.min(j + 1, text.length);
+      out += text.slice(i, end);
+      i = end;
+      continue;
+    }
+    if (ch === '/' && opensRegex(text, i)) {
+      let j = i + 1;
+      while (j < text.length && text[j] !== '/') j += text[j] === '\\' ? 2 : 1;
+      out += text.slice(i, Math.min(j + 1, text.length));
+      i = j + 1;
+      continue;
+    }
+    if (ch !== "'" && ch !== '"') {
+      out += ch;
+      i += 1;
+      continue;
+    }
+    const quote = ch;
+    let value = '';
+    i += 1;
+    while (i < text.length && text[i] !== quote) {
+      if (text[i] === '\\' && i + 1 < text.length) {
+        const next = text[i + 1];
+        const hex = next === 'u' ? /^[0-9a-fA-F]{4}/.exec(text.slice(i + 2)) : null;
+        if (next === '\\' || next === "'" || next === '"') value += next;
+        else if (NAMED_ESCAPES[next]) value += NAMED_ESCAPES[next];
+        else if (hex) {
+          value += String.fromCharCode(parseInt(hex[0], 16));
+          i += 6;
+          continue;
+        } else value += text[i] + next;
+        i += 2;
+        continue;
+      }
+      value += text[i];
+      i += 1;
+    }
+    i += 1;
+    out += `'${value.replace(/[\\'\n\t\r\b\f]/g, (escaped) => ESCAPED_CHARS[escaped])}'`;
+  }
+  return out;
 }
 
 /**
@@ -419,32 +504,57 @@ function splitClauses(text, operator) {
 }
 
 /**
- * The AQL keywords that END a FILTER clause: the clause runs until the
- * next clause keyword. A statement that puts a LET (or a SORT, a LIMIT,
- * a COLLECT) between two FILTER clauses states the SAME predicate — the
- * intervening clause is not part of either filter — so the clause text
- * must stop there instead of carrying the neighbour's text.
- *
- * @param {string} flat the whitespace-normalised statement
- * @param {number} i the position to test
- * @returns {boolean} true when a clause keyword starts at i
+ * The AQL clause keywords, in ONE place. AQL is case-insensitive, so every
+ * reader matches them in any case and as WHOLE words: `filtered` is a field,
+ * not a FILTER, and `MY_UPDATE` is a name, not the UPDATE keyword.
  */
-function endsClause(flat, i) {
-  const keywords = [
-    'UPDATE ',
-    'UPSERT ',
-    'INSERT ',
-    'REMOVE ',
-    'REPLACE ',
-    'RETURN ',
-    'LET ',
-    'SORT ',
-    'LIMIT ',
-    'COLLECT '
-  ];
-  if (!keywords.some((keyword) => flat.startsWith(keyword, i))) return false;
-  // A whole identifier: `MY_UPDATE ` is a field, not the UPDATE keyword.
-  return i === 0 || !/[A-Za-z0-9_]/.test(flat[i - 1]);
+const CLAUSE_KEYWORDS = [
+  'FOR',
+  'FILTER',
+  'UPDATE',
+  'UPSERT',
+  'INSERT',
+  'REMOVE',
+  'REPLACE',
+  'RETURN',
+  'LET',
+  'SORT',
+  'LIMIT',
+  'COLLECT',
+  'WINDOW',
+  'SEARCH',
+  'OPTIONS'
+];
+
+/**
+ * The clause keyword that starts at a position, in any case, or null when
+ * no keyword starts there. The keyword must be a whole word: it stands at
+ * the start of the text or after a character that is not part of a name,
+ * and is followed by the end of the text or a non-identifier character.
+ *
+ * A `.` before it means a FIELD: `d.options`, `d.window` are fields named
+ * like a clause keyword, and reading one as the keyword would cut the
+ * clause in half and make two different filters compare equal. The same
+ * holds for a NAME that is not a clause: `@options` is a bind parameter,
+ * `{ options: 1 }` an object key, `{ and: 1 }` a key of the word the
+ * operator normaliser reads - after `@`, or before `:` or `=`, the word is
+ * a name and the clause must keep going.
+ *
+ * @param {string} text the text to read
+ * @param {number} i the position to test
+ * @returns {string|null} the keyword as spelled in the table, or null
+ */
+function clauseKeywordAt(text, i) {
+  if (i > 0 && /[A-Za-z0-9_.@]/.test(text[i - 1])) return null;
+  for (const keyword of CLAUSE_KEYWORDS) {
+    if (text.slice(i, i + keyword.length).toUpperCase() !== keyword) continue;
+    // A whole word: the character right after it is not part of a name.
+    if (/[A-Za-z0-9_]/.test(text[i + keyword.length] || '')) continue;
+    // A NAME, not a clause: `{ options: 1 }` is a key, `{ and : 1 }` too.
+    if (/[:=]/.test(text.slice(i + keyword.length).replace(/^\s+/, '')[0] || '')) continue;
+    return keyword;
+  }
+  return null;
 }
 
 /**
@@ -503,16 +613,17 @@ function filterClauses(text) {
       if (depth > 0) depth -= 1;
       continue;
     }
-    if (depth === 0 && flat.startsWith('FILTER ', i) && (i === 0 || !/[A-Za-z0-9_]/.test(flat[i - 1]))) {
+    const keyword = depth === 0 ? clauseKeywordAt(flat, i) : null;
+    if (keyword === 'FILTER') {
       if (start >= 0) clauses.push(flat.slice(start, i).trim());
       start = i;
-      i += 'FILTER '.length - 1;
+      i += 'FILTER'.length - 1;
       continue;
     }
-    if (depth === 0 && endsClause(flat, i)) {
-      // The clause ENDS here — and the scan continues: a LET between two
-      // FILTER clauses states the same predicate, so the FILTER after it
-      // is a clause of its own.
+    if (keyword) {
+      // The clause ENDS here on any other clause keyword — and the scan
+      // continues: a LET between two FILTER clauses states the same
+      // predicate, so the FILTER after it is a clause of its own.
       if (start >= 0) {
         clauses.push(flat.slice(start, i).trim());
         start = -1;
@@ -710,9 +821,12 @@ function conjunctGuards(text) {
  * @returns {string} its body
  */
 function clauseBody(clause) {
-  return normaliseOperators(String(clause))
-    .trim()
-    .replace(/^FILTER\s+/, '');
+  return (
+    normaliseOperators(String(clause))
+      .trim()
+      // FILTER is a WORD: FILTERED is a name, and FILTER( needs no space.
+      .replace(/^FILTER(?![\w])\s*/i, '')
+  );
 }
 
 /**
@@ -846,13 +960,41 @@ function leasePredicate(text, field) {
 /**
  * The UPDATE a statement performs, as one normalized string.
  *
+ * The UPDATE keyword is located the way the clause scanner finds it:
+ * OUTSIDE any quoted literal, as a whole word in any case. A literal may
+ * hold the word ` UPDATE `, and a search of the raw text reads it as the
+ * statement's UPDATE.
+ *
  * @param {string} text the AQL statement
  * @returns {string} the normalized UPDATE clause, or '' when there is none
  */
 function statementUpdate(text) {
-  const flat = String(text).replace(/\s+/g, ' ');
-  const at = flat.startsWith('UPDATE ') ? 0 : flat.indexOf(' UPDATE ');
-  return at < 0 ? '' : flat.slice(at);
+  const flat = normaliseSpaces(text);
+  let quote = null;
+  let regex = false;
+  for (let i = 0; i < flat.length; i += 1) {
+    const ch = flat[i];
+    if (quote) {
+      if (ch === '\\') i += 1;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (regex) {
+      if (ch === '\\') i += 1;
+      else if (ch === '/') regex = false;
+      continue;
+    }
+    if (ch === '/' && opensRegex(flat, i)) {
+      regex = true;
+      continue;
+    }
+    if (isQuote(ch)) {
+      quote = ch;
+      continue;
+    }
+    if (clauseKeywordAt(flat, i) === 'UPDATE') return flat.slice(i);
+  }
+  return '';
 }
 
 /**
@@ -870,12 +1012,19 @@ function statementUpdate(text) {
  *   states none
  */
 function scannedCollection(text) {
-  const flat = String(text).replace(/\s+/g, ' ');
-  const at = /FOR\s+\S+\s+IN\s+/.exec(flat);
+  const flat = normaliseSpaces(text);
+  const at = /FOR\s+\S+\s+IN\s+/i.exec(flat);
   if (!at) return null;
   const rest = flat.slice(at.index + at[0].length);
-  const end = rest.search(/ (FILTER|UPDATE|RETURN|LET|INSERT|REMOVE) /);
-  const name = (end < 0 ? rest : rest.slice(0, end)).trim();
+  // The name ends at the next clause keyword, whatever it is.
+  let end = rest.length;
+  for (let i = 0; i < rest.length; i += 1) {
+    if (clauseKeywordAt(rest, i)) {
+      end = i;
+      break;
+    }
+  }
+  const name = rest.slice(0, end).trim();
   return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : null;
 }
 
@@ -917,9 +1066,16 @@ function updatedCollection(text) {
       depth -= 1;
       continue;
     }
-    if (depth !== 0 || !update.startsWith(' IN ', i)) continue;
+    // IN is read here and nowhere else: it is not a clause TERMINATOR, so it
+    // stays out of CLAUSE_KEYWORDS (a FILTER that states `d.a IN [1, 2]` must
+    // keep its clause whole). The word is read with the same rule, both sides.
+    const inKeyword =
+      update[i] === ' ' &&
+      update.slice(i + 1, i + 3).toUpperCase() === 'IN' &&
+      !/[A-Za-z0-9_]/.test(update[i + 3] || '');
+    if (depth !== 0 || !inKeyword) continue;
     const rest = update.slice(i + ' IN '.length);
-    const end = rest.search(/ (RETURN|LET|FILTER|WITH) /);
+    const end = rest.search(/ (RETURN|LET|FILTER|WITH) /i);
     const name = (end < 0 ? rest : rest.slice(0, end)).trim();
     return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : null;
   }
@@ -978,9 +1134,15 @@ function normaliseOperators(text) {
     // be a whole word: `d.ANDroid` and `d.ORder` are fields.
     const keyword = /\s/.test(ch) ? /^(\s+)(AND|OR)\b/i.exec(text.slice(i)) : null;
     if (keyword) {
-      out += `${keyword[1]}${keyword[2].toUpperCase() === 'AND' ? '&&' : '||'}`;
-      i += keyword[0].length - 1;
-      continue;
+      // A KEY of an object literal is a name, not the operator:
+      // `{ and : 1 }` after `{`/`(`/`,`, or before `:`/`=`.
+      const before = text.slice(0, i).replace(/\s+$/, '').slice(-1);
+      const after = text.slice(i + keyword[0].length).replace(/^\s+/, '')[0] || '';
+      if (!/[{(,]/.test(before) && !/[:=]/.test(after)) {
+        out += `${keyword[1]}${keyword[2].toUpperCase() === 'AND' ? '&&' : '||'}`;
+        i += keyword[0].length - 1;
+        continue;
+      }
     }
     out += ch;
   }

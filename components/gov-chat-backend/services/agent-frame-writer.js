@@ -734,8 +734,11 @@ async function proxyAgentRun({
         // text, not the answer's translation, and the turn has no answer.
         // A claimed 'ok' there would persist onto a 'paused' outcome and a
         // restored conversation would read "translated" on a turn that has
-        // nothing to read.
-        skipPostStreamTranslation: Boolean(streamRelay) || Boolean(capturedPause),
+        // nothing to read. A truncated turn skips it for the same reason:
+        // the text that arrived is partial (the gate above only suppresses
+        // the GPU leg's construction; the request-resolved translator would
+        // still run here).
+        skipPostStreamTranslation: Boolean(streamRelay) || Boolean(capturedPause) || truncated,
         streamingUnitsDelivered: Boolean(streamRelay) && !capturedPause,
         // The failure latch is the answer-translation outcome's twin (the
         // route's 'failed' branch reads it first): gated on the pause

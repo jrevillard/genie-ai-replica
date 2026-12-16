@@ -3297,6 +3297,43 @@ describe('POST /api/queries/stream — the pause projection (plan-3 Task 1)', ()
     expect(finalizeArg.query_translation_status).toBeUndefined();
   });
 
+  it('a truncated turn translates NOTHING either — the partial text never reaches the request-resolved translator', async () => {
+    // The construction gate suppresses only the GPU leg; the fallback
+    // translateWholeAnswer(translator, ...) runs whenever
+    // skipPostStreamTranslation is false. A cut stream's text is partial:
+    // translating it spends on text that is not the answer and would claim
+    // translation_status 'ok' on an interrupted turn.
+    setupAgentQuery();
+    const mockStream = new Readable({ read() {} });
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
+
+    const responsePromise = authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'q' }],
+      context: { language: 'DE' }
+    });
+    responsePromise.catch(() => {});
+    for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
+      await flush(10);
+    }
+    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
+    mockStream.push(`data: ${JSON.stringify(envelope('run_started', { question: 'q' }, { seq: 0 }))}\n\n`);
+    mockStream.push(
+      `data: ${JSON.stringify(envelope('text_message_content', { text: 'Teilantwort' }, { seq: 1 }))}\n\n`
+    );
+    await flush();
+    mockStream.push(null); // cut: no terminal
+
+    const response = await responsePromise;
+
+    expect(response.status).toBe(200);
+    expect(translationService.translateMarkdown).not.toHaveBeenCalled();
+    const frames = parseSSEEvents(response.text);
+    expect(frames.some((f) => f.type === 'translation')).toBe(false);
+    const finalizeArg = queryService.finalizeStreamQuery.mock.calls[0][3];
+    expect(finalizeArg.translation_status).toBeUndefined();
+  });
+
   it('a RELAYED-then-paused stream persists NO translation_status — the pre-pause units are not the answer', async () => {
     // Production bug flipped red: the delivered fact keyed on the relay
     // alone, so a turn whose chunks streamed (and relayed translated

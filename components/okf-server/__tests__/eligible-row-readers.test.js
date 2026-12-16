@@ -56,24 +56,62 @@ function harvestJsFiles(dir, acc = []) {
   return acc;
 }
 
-// A reader carries the predicate either LITERALLY (both halves on the file's
-// text: `repo_id == @r` AND `index_status != "rejected"`, either quote) or by
-// REFERENCE to the one definition. The check is order- and layout-insensitive
-// (a query split across concatenated lines still matches) and blind to
-// comments by design: a file that only MENTIONS the predicate is still a file
-// whose census must be deliberate.
-const REPO_HALF = /repo_id\s*==\s*@r\b/;
+// COMMENTS are stripped before the scan: a comment that MENTIONS the
+// predicate (or the constant's name) is not a reader. String literals are
+// KEPT — the AQL lives inside them, so their text is exactly what the scan
+// must see.
+function stripComments(src) {
+  let out = '';
+  let i = 0;
+  const n = src.length;
+  let quote = null;
+  while (i < n) {
+    const c = src[i];
+    const d = src[i + 1];
+    if (quote) {
+      out += c;
+      if (c === '\\') {
+        out += d || '';
+        i += 2;
+        continue;
+      }
+      if (c === quote) quote = null;
+      i += 1;
+    } else if (c === '/' && d === '/') {
+      while (i < n && src[i] !== '\n') i += 1;
+    } else if (c === '/' && d === '*') {
+      i += 2;
+      while (i < n && !(src[i] === '*' && src[i + 1] === '/')) i += 1;
+      i += 2;
+    } else {
+      if (c === "'" || c === '"' || c === '`') quote = c;
+      out += c;
+      i += 1;
+    }
+  }
+  return out;
+}
+
+// A reader carries the predicate either LITERALLY (both halves in the file's
+// text: `repo_id == <bind>` AND `index_status != "rejected"`; the bind is any
+// variable name, so the `@rid` spelling counts like `@r`) or by
+// REFERENCE to the one definition (`ELIGIBLE_ROW` as code, never in a
+// comment). The check is order- and layout-insensitive (a query split across
+// concatenated lines still matches).
+const REPO_HALF = /repo_id\s*==\s*@\w+/;
 const REJECTED_HALF = /index_status\s*!=\s*["']rejected["']/;
 const BY_REFERENCE = /\bELIGIBLE_ROW\b/;
 
 function carriesEligibleRowPredicate(src) {
-  return (REPO_HALF.test(src) && REJECTED_HALF.test(src)) || BY_REFERENCE.test(src);
+  const code = stripComments(src);
+  return (REPO_HALF.test(code) && REJECTED_HALF.test(code)) || BY_REFERENCE.test(code);
 }
 
 describe('#2698 — the eligible-row readers are a pinned census', () => {
   const files = harvestJsFiles(ROOT);
+  const sources = new Map(files.map((f) => [f, fs.readFileSync(f, 'utf8')]));
   const carriers = files
-    .filter((f) => carriesEligibleRowPredicate(fs.readFileSync(f, 'utf8')))
+    .filter((f) => carriesEligibleRowPredicate(sources.get(f)))
     .map((f) => path.relative(ROOT, f))
     .sort();
 
@@ -98,8 +136,8 @@ describe('#2698 — the eligible-row readers are a pinned census', () => {
     // it. A deliberate one-off read must change this rule, not sneak past it.
     const literalCarriers = files
       .filter((f) => {
-        const src = fs.readFileSync(f, 'utf8');
-        return REPO_HALF.test(src) && REJECTED_HALF.test(src);
+        const code = stripComments(sources.get(f));
+        return REPO_HALF.test(code) && REJECTED_HALF.test(code);
       })
       .map((f) => path.relative(ROOT, f))
       .sort();

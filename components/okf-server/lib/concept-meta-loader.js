@@ -60,10 +60,13 @@ const dbService = require('../shared-lib/db-connection-service');
 let eligibleRow = null;
 const ELIGIBLE_ROW = () => {
   if (eligibleRow === null) {
-    ({ ELIGIBLE_ROW: eligibleRow } = require('../services/concept-meta-service'));
-    if (typeof eligibleRow !== 'string' || eligibleRow.length === 0) {
+    const seen = require('../services/concept-meta-service').ELIGIBLE_ROW;
+    if (typeof seen !== 'string' || seen.length === 0) {
+      // Nothing is memoized on the failure path: a later call re-derives
+      // (and re-throws) instead of composing `FILTER undefined` forever.
       throw new Error('concept-meta-service exported no ELIGIBLE_ROW — the pager cannot compose its filter');
     }
+    eligibleRow = seen;
   }
   return eligibleRow;
 };

@@ -282,6 +282,25 @@ describe('groupDuplicates hashes each body ONCE (#2699)', () => {
       spy.mockRestore();
     }
   });
+
+  test('two rows sharing one concept_id keep their OWN hashes', async () => {
+    // A duplicate id is an id-integrity violation the report flags as
+    // partial (#2694) — but the analysis must not be corrupted by it: a
+    // per-id hash map would let the second row overwrite the first's, so
+    // solo's exact twin is lost and two DIFFERENT bodies group as exact.
+    const rows = [
+      row('dup', 'alpha body'),
+      row('dup', 'beta body'),
+      row('solo', 'alpha body')
+    ];
+    const res = await service.groupDuplicates(rows);
+    const exact = res.groups.filter((g) => g.signal === 'exact');
+    // solo pairs with the FIRST dup row (same body); the second dup is apart.
+    const withSolo = exact.find((g) => g.members.some((m) => m.concept_id === 'solo'));
+    expect(withSolo).toBeTruthy();
+    const bodies = withSolo.members.map((m) => m.body);
+    expect(new Set(bodies).size).toBe(1); // an exact group never mixes bodies
+  });
 });
 
 describe('the dedup load walks the concept_id keyset, not an offset (#2579)', () => {

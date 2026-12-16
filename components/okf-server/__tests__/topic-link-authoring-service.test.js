@@ -27,6 +27,7 @@ jest.mock('../services/concept-meta-service', () => ({
   // it; a mock without it would build queries reading `FILTER undefined`,
   // and every shape assertion would stay green over a dead query.
   ELIGIBLE_ROW: 'm.repo_id == @r AND m.index_status != "rejected"',
+  listEligibleIds: jest.fn(async () => []),
   getConceptMeta: jest.fn(),
   patchConceptFields: jest.fn()
 }));

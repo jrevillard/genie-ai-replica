@@ -1218,6 +1218,11 @@ export default {
       this.dedupScanned = true;
       this.dedupError = '';
       this.dedupArmed = false;
+      // The flags describe the scan about to run, never the previous one:
+      // a failed re-scan must not keep a stale notice (or a stale "complete")
+      // beside the new error.
+      this.dedupComplete = true;
+      this.dedupLoadComplete = true;
       const res = await this.$store.dispatch('okf/dedupAnalyze', { repoId: this.repoId });
       this.dedupScanning = false;
       if (repoGeneration !== this.repoEpoch) return;

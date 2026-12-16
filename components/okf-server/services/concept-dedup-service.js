@@ -84,10 +84,12 @@ async function groupDuplicates(rows, opts = {}) {
   const nearCap = opts.nearCap || undefined;
   // The exact-duplicate key of each row, computed once: the pair below (which
   // groups by it) and the group signal (which asks whether a group's members
-  // share one) read the same map.
+  // share one) read the same hashes. Keyed by ROW, not by id: two rows sharing
+  // one concept_id (an id-integrity violation the report flags as partial)
+  // must not overwrite each other's hash.
   const idOf = rows.map((r) => norm(r.concept_id));
-  const hashOf = new Map();
-  for (let i = 0; i < rows.length; i += 1) hashOf.set(idOf[i], bodyHash(rows[i].body));
+  const hashOf = rows.map((r) => bodyHash(r.body));
+  const hashByRow = new Map(rows.map((r, i) => [r, hashOf[i]]));
   const near = await findNearDuplicateGroupsDetailed(
     rows.map((r, i) => ({
       concept_id: idOf[i],
@@ -113,10 +115,10 @@ async function groupDuplicates(rows, opts = {}) {
   };
 
   const byHash = new Map();
-  for (const id of idOf) {
-    const h = hashOf.get(id);
+  for (let i = 0; i < rows.length; i += 1) {
+    const h = hashOf[i];
     if (!byHash.has(h)) byHash.set(h, []);
-    byHash.get(h).push(id);
+    byHash.get(h).push(idOf[i]);
   }
   for (const [, ids] of byHash) {
     for (let i = 1; i < ids.length; i += 1) union(ids[0], ids[i]);
@@ -136,7 +138,7 @@ async function groupDuplicates(rows, opts = {}) {
   const groups = [];
   for (const members of byRoot.values()) {
     if (members.length < 2) continue;
-    const hashes = new Set(members.map((m) => hashOf.get(norm(m.concept_id))));
+    const hashes = new Set(members.map((m) => hashByRow.get(m)));
     const exactShared = members.length !== hashes.size;
     const sorted = [...members].sort((a, b) => {
       const da = inc.get(norm(a.concept_id)) || 0;

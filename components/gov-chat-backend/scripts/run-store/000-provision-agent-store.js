@@ -100,7 +100,7 @@ async function ensureUser(systemDb, user, password) {
 }
 
 /** The agent's collections and the indexes the memory store demands
- * (components/agent-service/capabilities/adapters/memory.py,
+ * (components/agent-service/capabilities/adapters/arangodb/memory.py,
  * require_provisioned): every entry of `collections` is created; the two
  * memory indexes (the TTL index retires expired docs, the compound index
  * keeps the recall and the prune bounded to one user's compartment) are

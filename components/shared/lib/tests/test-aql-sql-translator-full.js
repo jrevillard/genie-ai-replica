@@ -1532,6 +1532,36 @@ const testSuite = [
     expectedSql: `SELECT d._id FROM queries AS q JOIN documents AS d ON d._id = q._to WHERE (q.x == 1) AND (like(d.b, 'x%'))`
   },
   {
+    description: '[#2757] a join inside a ternary leaves a bare separator: refused (#2757)',
+    // `:` in operand position is a separator without its other branch -
+    // the emitted WHERE would be invalid SQL.
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d.x == 1 ? d.y : d._id == q._to RETURN d._id`,
+    expectedError: 'join condition leaves an unreadable filter',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2757] a join inside the other ternary branch is refused too (#2757)',
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d.x == 1 ? d._id == q._to : d.y RETURN d._id`,
+    expectedError: 'join condition leaves an unreadable filter',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2757] a complete ternary stays readable (#2757)',
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d._id == q._to AND (d.x == 1 ? d.y : d.z) RETURN d._id`,
+    expectedSql: `SELECT d._id FROM queries AS q JOIN documents AS d ON d._id = q._to WHERE (q.x == 1) AND ((d.x == 1 ? d.y : d.z))`
+  },
+  {
+    description: '[#2757] a join as one array element leaves an empty element: refused (#2757)',
+    // A comma inside brackets is an element separator too: `[, 2]`
+    // silently loses the first element.
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d.a IN [d._id == q._to, 2] RETURN d._id`,
+    expectedError: 'join condition leaves an unreadable filter',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
     description: '[#2581-10] a LET after a LIMIT is hoisted, not refused (#2581)',
     // LET is row-wise: the WITH alias filters nothing, the LIMIT still
     // bounds the FROM stream.

@@ -373,14 +373,25 @@ class AqlToSqlTranslator {
         i++;
         continue;
       }
-      if (char === '(') {
+      // An opener is followed by an operand. `[` and `{` open array and
+      // object literals whose elements are operands too: `[, 2]` (a join
+      // stripped out of one element) silently loses the first element,
+      // exactly like `f(, b)`.
+      if (char === '(' || char === '[' || char === '{') {
+        const closer = { '(': ')', '[': ']', '{': '}' }[char];
         let j = i + 1;
         while (j < text.length && /\s/.test(text[j])) j++;
-        if (expectOperand && text[j] === ')') refused();
-        // An argument list whose FIRST argument is missing (`f(, b)`)
-        // is not a complete expression - the argument is silently
-        // dropped by the call translation.
-        if (!expectOperand && text[j] === ',') refused();
+        if (text[j] === ',') refused();
+        if (text[j] === closer) {
+          // An empty array/object literal and an empty argument list
+          // (COUNT()) are operands; an empty parenthesized group in
+          // operand position is not (a parenthesized join leaves it).
+          if (char === '(' && expectOperand) refused();
+          expectOperand = false;
+          i = j + 1;
+          continue;
+        }
+        expectOperand = true;
         i++;
         continue;
       }
@@ -412,9 +423,19 @@ class AqlToSqlTranslator {
         i += conjunction[0].length;
         continue;
       }
-      if (char === ')' || char === ',') {
+      // The ternary separator closes a branch and opens the next one, like
+      // a comparison: a join stripped out of one branch leaves it bare
+      // (`? d.y :` / `?  : d.y`), which is not a complete expression. A
+      // bind-variable `:` (`:and`) is part of its name, not a separator.
+      if (char === '?' || (char === ':' && !/\w/.test(text[i + 1] || ' '))) {
         if (expectOperand) refused();
-        // A comma opens the next argument, an operand of its own.
+        expectOperand = true;
+        i++;
+        continue;
+      }
+      if (char === ')' || char === ']' || char === '}' || char === ',') {
+        if (expectOperand) refused();
+        // A comma opens the next argument or element, an operand of its own.
         expectOperand = char === ',';
         i++;
         continue;

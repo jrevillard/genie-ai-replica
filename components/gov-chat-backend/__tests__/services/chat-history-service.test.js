@@ -1210,9 +1210,7 @@ describe('ChatHistoryService', () => {
       });
       // owner lookup, then the category-name resolution the conversation
       // creation performs when the query names a category.
-      mockDb.query
-        .mockResolvedValueOnce(createMockCursor(['user-1']))
-        .mockResolvedValue(createMockCursor([]));
+      mockDb.query.mockResolvedValueOnce(createMockCursor(['user-1'])).mockResolvedValue(createMockCursor([]));
       const findQuery = jest.spyOn(chatHistoryService.conversationStore, 'findQuery');
       const result = await chatHistoryService.createConversationFromQuery('query-1', 'user-1', { userKey: 'user-1' });
       // The read goes through the port, never the db directly.

@@ -746,7 +746,8 @@ class _ConceptBrowserScreenState extends ConsumerState<ConceptBrowserScreen> {
     // re-opens the repository fresh (#2595) and the SAME conceptId now
     // carries a different body — keying on the id alone would render the
     // old locale's cached chunks under the new locale's title.
-    final chunkKey = '${card.conceptId}:${I18nService().currentLocale.languageCode}';
+    final chunkKey =
+        '${card.conceptId}:${I18nService().currentLocale.languageCode}';
     if (_chunksFor != chunkKey) {
       _chunksFor = chunkKey;
       final preview = _boundedPreview(card.body ?? '');

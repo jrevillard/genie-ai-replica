@@ -361,7 +361,10 @@ function createCrawlConversionService(deps) {
     if (leasedRepoIds().includes(repoId)) return; // a sibling run still holds the slot
     queueLeaseWrite(repoId, () =>
       store
-        .leaseRelease(repoId, CONVERSION_LEASE_FIELD, { aql: runLease.leaseDocReleaseAql, instance: runLease.LEASE_INSTANCE })
+        .leaseRelease(repoId, CONVERSION_LEASE_FIELD, {
+          aql: runLease.leaseDocReleaseAql,
+          instance: runLease.LEASE_INSTANCE
+        })
         .catch((err) =>
           logger.warn('Conversion lease release failed (non-fatal)', { repo_id: repoId, error: err.message })
         )

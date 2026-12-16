@@ -251,7 +251,6 @@ export default {
   submitQueryStream(queryData, callbacks) {
     const controller = new AbortController();
     const baseUrl = apiClient.urlFor('');
-    const token = keycloakAuthService.getAccessToken();
     const url = `${baseUrl}/queries/stream`;
 
     // A silent stream never recovers on its own: when the assistant is

@@ -290,9 +290,9 @@ describe('recordAgentPauseDecision', () => {
     dbQuery = jest.fn().mockResolvedValue({ all: jest.fn().mockResolvedValue([]) });
     queryService.db = { query: dbQuery };
     queryService.queryStore = {
-      findQuery: jest.fn().mockResolvedValue(
-        pauseDoc({ metadata: { agent_run: { pause: { ...PAUSE_BLOCK, decided: true } } } })
-      )
+      findQuery: jest
+        .fn()
+        .mockResolvedValue(pauseDoc({ metadata: { agent_run: { pause: { ...PAUSE_BLOCK, decided: true } } } }))
     };
 
     const result = await queryService.recordAgentPauseDecision('q1', 'pause-123', { call_index: 0, approve: true });
@@ -305,9 +305,11 @@ describe('recordAgentPauseDecision', () => {
     queryService.db = { query: dbQuery };
     // minted_at 1000s epoch + 3600s lifetime is decades in the past.
     queryService.queryStore = {
-      findQuery: jest.fn().mockResolvedValue(
-        pauseDoc({ metadata: { agent_run: { pause: { ...PAUSE_BLOCK, minted_at: 1000, lifetime_s: 3600 } } } })
-      )
+      findQuery: jest
+        .fn()
+        .mockResolvedValue(
+          pauseDoc({ metadata: { agent_run: { pause: { ...PAUSE_BLOCK, minted_at: 1000, lifetime_s: 3600 } } } })
+        )
     };
 
     const result = await queryService.recordAgentPauseDecision('q1', 'pause-123', { call_index: 0, approve: true });

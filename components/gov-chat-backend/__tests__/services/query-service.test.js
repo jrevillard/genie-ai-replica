@@ -1376,8 +1376,9 @@ describe('QueryService', () => {
       });
       expect(mockQueriesCollection.update).toHaveBeenCalledWith(
         'q1',
-        expect.objectContaining({ response: '', isAnswered: false })
-      , { returnNew: true });
+        expect.objectContaining({ response: '', isAnswered: false }),
+        { returnNew: true }
+      );
     });
 
     it('a turn without a pause block keeps the answered flag (the legacy shape unchanged)', async () => {
@@ -1386,8 +1387,9 @@ describe('QueryService', () => {
       });
       expect(mockQueriesCollection.update).toHaveBeenCalledWith(
         'q1',
-        expect.objectContaining({ response: 'text', isAnswered: true })
-      , { returnNew: true });
+        expect.objectContaining({ response: 'text', isAnswered: true }),
+        { returnNew: true }
+      );
     });
 
     it('an agentic answer leaves the session sticky set untouched (no okfRoutedGraphs on the update)', async () => {
@@ -1410,8 +1412,9 @@ describe('QueryService', () => {
       );
       expect(mockQueriesCollection.update).toHaveBeenCalledWith(
         'q1',
-        expect.objectContaining({ response: 'answer', isAnswered: true })
-      , { returnNew: true });
+        expect.objectContaining({ response: 'answer', isAnswered: true }),
+        { returnNew: true }
+      );
       expect(mockQueriesCollection.update.mock.calls[0][1]).not.toHaveProperty('okfRoutedGraphs');
     });
   });
@@ -1631,7 +1634,9 @@ describe('QueryService', () => {
     it('should create conversation from query and forward the CALLER id to the gate', async () => {
       // The ownership-filtered read: the database answers with the caller's
       // OWN doc, or with nothing (#2423).
-      mockDb.query.mockResolvedValueOnce(createMockCursor([{ _key: 'query-1', text: 'test query', userId: 'caller-1' }]));
+      mockDb.query.mockResolvedValueOnce(
+        createMockCursor([{ _key: 'query-1', text: 'test query', userId: 'caller-1' }])
+      );
       const result = await queryService.createConversationFromQuery(
         'query-1',
         {
@@ -1654,7 +1659,9 @@ describe('QueryService', () => {
     });
 
     it('should use query text as default title', async () => {
-      mockDb.query.mockResolvedValueOnce(createMockCursor([{ _key: 'query-1', text: 'test query', userId: 'caller-1' }]));
+      mockDb.query.mockResolvedValueOnce(
+        createMockCursor([{ _key: 'query-1', text: 'test query', userId: 'caller-1' }])
+      );
       await queryService.createConversationFromQuery('query-1', {}, 'caller-1');
       expect(queryService.chatHistoryService.createConversationFromQuery).toHaveBeenCalledWith(
         'query-1',
@@ -2527,8 +2534,9 @@ describe('query routing — one flag, both entries', () => {
         isAnswered: true,
         response: 'legacy answer',
         okfRoutedGraphs: []
-      })
-    , { returnNew: true });
+      }),
+      { returnNew: true }
+    );
     expect(mockAnalyticsService.recordQuery).toHaveBeenCalledTimes(1);
   });
 
@@ -2584,8 +2592,9 @@ describe('query routing — one flag, both entries', () => {
       expect(mockQueriesCollection.save).toHaveBeenCalled();
       expect(mockQueriesCollection.update).toHaveBeenCalledWith(
         'query-1',
-        expect.objectContaining({ isAnswered: true, response: 'Hello world.' })
-      , { returnNew: true });
+        expect.objectContaining({ isAnswered: true, response: 'Hello world.' }),
+        { returnNew: true }
+      );
     } finally {
       workerSpy.mockRestore();
     }
@@ -2602,7 +2611,11 @@ describe('query routing — one flag, both entries', () => {
       expect(result.response).toContain('mock response');
       expect(axios.post).not.toHaveBeenCalled();
     });
-    expect(mockQueriesCollection.update).toHaveBeenCalledWith('query-1', expect.objectContaining({ isAnswered: true }), { returnNew: true });
+    expect(mockQueriesCollection.update).toHaveBeenCalledWith(
+      'query-1',
+      expect.objectContaining({ isAnswered: true }),
+      { returnNew: true }
+    );
   });
 });
 // ============================================================

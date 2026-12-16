@@ -1505,8 +1505,10 @@ class QueryService {
    *   `pause` is the persisted block (`agentPauseBlock`'s shape, `decided`
    *   still false for a live pause) INCLUDING the signed `continuation`:
    *   SERVER-SIDE ONLY — the route resumes the run from it, and must
-   *   never log the context (the continuation is the single-use gate's
-   *   credential, AD-12); `plan` is undefined on a simple run; `messages`
+   *   never log the CONTINUATION (the single-use gate's credential,
+   *   AD-12). `context` is the request's narrowing, not a credential: the
+   *   route replays it into the resumed run body. `plan` is undefined on
+   *   a simple run; `messages`
    *   is the ORIGINAL request's dialogue (basicQueryDoc.messages — the
    *   prior turns plus the current question, what the run body's `turns`
    *   pre-trim reads) or null when the doc predates the persisted

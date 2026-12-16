@@ -1077,8 +1077,9 @@ async function proxyAgentRun({
     // an answer"), the doc stays unanswered — because a terminal here would
     // persist an ANSWERED turn whose answer is the empty string. The done
     // frame only ever rides a stream that actually spoke: a run established
-    // but silent (run_started captured, no text) stays the completed
-    // terminal's answered-empty turn, the JSON consumer's pinned contract.
+    // but silent (run_started captured, no text) goes to doAgentTerminal,
+    // which persists it `interrupted` (no terminal fact = truncated), not an
+    // answered-empty turn.
     if (!seamContentSeen) {
       logger.error('AgentFrameWriter.agent_stream_ended_without_answer', { queryId });
       finishWithErrorFrame('the upstream stream ended without an answer', 'AGENT_STREAM_ERROR', 'interrupted');

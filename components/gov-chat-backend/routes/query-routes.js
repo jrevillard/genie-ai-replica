@@ -824,7 +824,7 @@ module.exports = (queryService) => {
    *       409:
    *         description: The pause was already decided (single use).
    *       410:
-   *         description: The pause's minted lifetime has passed.
+   *         description: The pause's minted lifetime has passed, or its turn no longer exists.
    *       422:
    *         description: |
    *           Two shapes. `PAUSE_ARITY_UNSUPPORTED`: the pause does not carry

@@ -346,6 +346,11 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
   let capturedPause = null;
   let usageRecord = null;
   let failure = null;
+  // Whether the stream delivered ANY parsed seam content (a seam event or
+  // the terminal usage record). The event-less end below reads it: a stream
+  // that spoke never took the error contract, whatever it carried (the
+  // frame writer's same flag, #2570/#2732).
+  let seamContentSeen = false;
 
   stream.setEncoding('utf8');
 
@@ -355,6 +360,7 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
   const handleSeamDataLine = (dataContent) => {
     const parsed = parseAgentSeamLine(dataContent);
     if (parsed.type === 'event') {
+      seamContentSeen = true;
       const event = parsed.event;
       runId = event.run_id;
       switch (event.kind) {
@@ -436,6 +442,7 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
           logger.debug('AgentJsonResult.seam_kind_unrecognized', { queryId, kind: event.kind, seq: event.seq });
       }
     } else if (parsed.type === 'usage_record') {
+      seamContentSeen = true;
       usageRecord = parsed.record;
       // The terminal record: the run is complete. The deadline is cleared
       // here — the answer is in hand, and a deadline that fires in the end
@@ -537,6 +544,22 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     throw new AgentJsonTurnError(504, {
       error: 'AGENT_SERVICE_UNAVAILABLE',
       message: 'Agent service unavailable or timed out'
+    });
+  }
+  if (!seamContentSeen) {
+    // An event-less stream — not one byte of seam content arrived — means
+    // the agent service crashed after the 200 headers, or a proxy
+    // returned 200 with an empty body. The legacy lane's contract applies
+    // (#2570's pinned wording): the turn fails honestly and the doc stays
+    // unanswered, because a terminal here would persist an ANSWERED turn
+    // whose answer is the empty string. A run established but silent
+    // (lifecycle events seen, no text) stays the answered-empty turn
+    // below: the stream SPOKE, so it is a completed run, not a crash.
+    logger.error('AgentJsonResult.agent_stream_ended_without_answer', { queryId });
+    persistRunOutcome('interrupted');
+    throw new AgentJsonTurnError(504, {
+      error: 'AGENT_SERVICE_UNAVAILABLE',
+      message: 'the upstream stream ended without an answer'
     });
   }
 

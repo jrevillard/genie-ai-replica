@@ -450,6 +450,33 @@ describe('POST /api/queries — the agentic success contract', () => {
     expect(response.body.metadata.agent_run.usage_record).toEqual(USAGE_RECORD);
   });
 
+  it('an event-less stream answers the error contract, never an answered-empty turn', async () => {
+    // The agent service crashed after the 200 headers (or a proxy answered
+    // 200 with an empty body): not one byte of seam content arrived. The
+    // legacy lane's contract applies (#2570's pinned wording, the streaming
+    // sibling's boundary test): the turn fails honestly and the doc stays
+    // unanswered — a terminal here would persist an ANSWERED turn whose
+    // answer is the empty string (#2732).
+    axios.post.mockImplementation(() => {
+      const emptyStream = new Readable({ read() {} });
+      emptyStream.push(null);
+      return Promise.resolve({ status: 200, headers: {}, data: emptyStream });
+    });
+
+    const response = await postQuery();
+
+    expect(response.status).toBe(504);
+    expect(response.body).toEqual({
+      error: 'AGENT_SERVICE_UNAVAILABLE',
+      message: 'the upstream stream ended without an answer'
+    });
+    // An empty answer is nothing to finalize: the doc keeps its minted
+    // state plus the honest outcome patch.
+    expect(collections.update).not.toHaveBeenCalled();
+    expect(analytics.recordQuery).not.toHaveBeenCalled();
+    expect(attributionPatch()).toEqual({ outcome: 'interrupted', finished_at: expect.any(String) });
+  });
+
   it('a run finishing with zero text events answers 201 with the empty response, doc answered', async () => {
     // Mirrors the streaming contract: lifecycle frames and the terminal
     // usage record without a single text_message_content — an honest empty

@@ -93,7 +93,7 @@ describe('okf.labErrors.* message contract (G1 — the store keys have a mutatio
     // number DELIBERATELY when a new labErrors key is authored (or delete
     // one here in the same change as its last emission site); the per-key
     // assertions below print the whole set when it drifts.
-    expect(usedKeys.length).toBe(21);
+    expect(usedKeys.length).toBe(26);
   });
 
   test.each(usedKeys)('%s exists in the shipped en catalogue as a non-empty string', (key) => {

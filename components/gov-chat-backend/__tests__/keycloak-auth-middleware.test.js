@@ -26,6 +26,14 @@ jest.mock('../src/adapters/keycloak/token-verifier', () => ({
   })
 }));
 
+// Mock keycloak-auth-service (the signature-verified marker's key is its own
+// export; the real module pulls the ESM-only jose into this suite)
+jest.mock(
+  '../shared-lib/keycloak-auth-service',
+  () => ({ SIGNATURE_VERIFIED_DETAIL: 'signatureVerified' }),
+  { virtual: true }
+);
+
 // Mock user-provisioning-service
 const mockProvisionUser = jest.fn();
 const mockMarkUserAsDeleted = jest.fn();

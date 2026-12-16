@@ -24,7 +24,10 @@ const PAGE = 400;
 function makeDeps(overrides = {}) {
   const store = {
     repoVersionStamp: jest.fn(async () => ({ count: 2, stamp: '2026-11-01T00:00:00.000Z' })),
-    loadDedupPage: jest.fn(async (_repo, offset, _page) => (offset === 0 ? [ROW('a'), ROW('b')] : []))
+    // Keyset cursor: the first page asks with lastId '', the short page ends
+    // the walk. Keying on the cursor (not an offset) keeps the default mock
+    // exercising real rows instead of a vacuous empty analysis.
+    loadDedupPage: jest.fn(async (_repo, lastId, _page) => (lastId === '' ? [ROW('a'), ROW('b')] : []))
   };
   const deps = {
     store,

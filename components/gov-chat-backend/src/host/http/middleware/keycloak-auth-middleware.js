@@ -3,6 +3,10 @@
 const { assertPort } = require('../../../domain/port-check');
 const userProvisioningService = require('../../identity/user-provisioning-service');
 const { logger } = require('../../../../shared-lib');
+// The marker's key is the verifier's OWN export (shared service): a bare
+// string here left both suites green while a rename silently stopped the
+// expiry probe (#1766).
+const { SIGNATURE_VERIFIED_DETAIL } = require('../../../../shared-lib/keycloak-auth-service');
 
 // The token-verifier port's members. A connector that misses one is a wiring
 // defect and must surface at construction, never at the first request.
@@ -198,7 +202,7 @@ const keycloakAuthMiddleware = {
             token &&
             tokenIssuer &&
             tokenPayload &&
-            err.details?.['signatureVerified'] === true &&
+            err.details?.[SIGNATURE_VERIFIED_DETAIL] === true &&
             tokenVerifier.acceptedIssuers().includes(tokenIssuer)
           ) {
             const statusResult = await tokenVerifier.checkAccountStatus(token, tokenIssuer);

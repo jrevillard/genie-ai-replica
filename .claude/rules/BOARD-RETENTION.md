@@ -26,9 +26,10 @@ then deleted from the board) only when ALL of these hold:
 5. It is **not referenced** by any `supersedes=` / `winner=` / `note <id>`
    citation in any other note on the board (scan the whole board), and not
    named by note id in any orchestrator state file either
-   (`~/.claude/state/*.json`: `waves[].go_note`, `landings[].go_note`,
-   `go-<MR>.json` `board_note`). State is part of the audit trail: a note a
-   state record points at stays.
+   (`~/.claude/state/genie-ai-orchestration.json`: `waves[].go_note`,
+   `landings[].go_note`; `~/.claude/state/triage/<date>/go-<MR>.json`:
+   `board_note`). State is part of the audit trail: a note a state record
+   points at stays.
 6. It is **not inside the newest 100 notes by note id** (the gate's read
    window, see below). Order by id, not `created_at` — the two disagree.
    The gate's page is 100 notes *before* the system-note filter, so the
@@ -59,8 +60,9 @@ closed on purpose, holds archived markers VERBATIM (original id, author,
 timestamp, full body), one note per archived marker. Never edited, never
 deleted. No machine reads it. Restoring a marker = copy its note back to
 #1216, but the restored note gets a NEW id: references held by id (board
-citations, state `go_note`/`board_note`) must be updated by hand, or the
-archive note records the old-id → new-id mapping while that happens.
+citations, state `go_note`/`board_note`) must be updated by hand. The
+restore posts a board note carrying the old-id → new-id mapping; the
+archive itself stays untouched.
 
 ## Why these bounds
 

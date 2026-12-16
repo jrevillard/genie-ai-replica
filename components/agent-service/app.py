@@ -149,13 +149,12 @@ class RunRequestBody(BaseModel):
     means a simple run — today's behavior; an unknown or empty plan ends
     with ``run_error`` through the build-failure path — ONE terminal for
     every bad plan, no 422 side door (the wire contract states no bounds;
-    none is invented here). ``resume`` is the pause-resume body (§6.1,
-    verbatim shape — the opaque continuation and one decision per pending
+    none is invented here). ``resume`` is the pause-resume body (the
+    ``pause_id`` naming the stored pause plus one decision per pending
     call), present only on a resumed segment: the core validates it — the
-    ordered refusals answer a PRE-STREAM 422 (ADR-017 D3b: a refusal must
-    never strand the caller's recorded decision behind an opened SSE 200;
-    an in-stream slip rides the ``resume_refused`` marker beside the
-    ``run_error`` terminal) — and the models
+    ordered refusals answer a PRE-STREAM JSON status (404/409/410/422,
+    ADR-017 D3b: a refusal must never strand the caller's recorded
+    decision behind an opened SSE 200) — and the models
     of its shape live in ``agent.continuation`` — the core owns them, the
     surface only carries them. ``turn_id`` is the run's turn identity
     (optional, the BFF's queryId): it reaches the pause mint's idempotency

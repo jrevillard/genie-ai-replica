@@ -38,9 +38,9 @@ def _fernet(secret: str = SECRET) -> Fernet:
 
 class FakeAql:
     """The aql double, faithful to the driver's execute signature: it
-    records (query, bind_vars) and answers the consume's conditional
-    UPDATE against the db's doc store — the one query shape the adapter
-    runs."""
+    records (query, bind_vars) and answers BOTH conditional UPDATEs
+    (consume, unconsume) against the db's doc store — the query shapes the
+    adapter runs."""
 
     def __init__(self, db):
         self._db = db
@@ -52,10 +52,16 @@ class FakeAql:
             raise self._db._driver_error
         if "UPDATE" in query:
             doc = self._db.docs.get(bind_vars["pause_id"])
-            if doc is None or doc.get("consumed") or doc.get("nonce") != bind_vars["nonce"]:
+            consume = "consumed: true" in query
+            unconsume = "consumed: false" in query
+            if doc is None or doc.get("nonce") != bind_vars["nonce"]:
                 return []
-            doc["consumed"] = True
-            doc["consumed_at"] = bind_vars["now"]
+            if consume and doc.get("consumed"):
+                return []
+            if unconsume and not doc.get("consumed"):
+                return []
+            doc["consumed"] = consume
+            doc["consumed_at"] = bind_vars["now"] if consume else None
             return [doc["_key"]]
         raise AssertionError(f"unexpected aql query: {query}")
 
@@ -119,14 +125,17 @@ def _record(**overrides) -> PauseRecord:
         user_binding=BINDING,
         minted_at=1000.0,
         lifetime_s=3600,
-        expires_at=1000.0 + 3600 + 3600,
+        # Deliberately NOT minted+lifetime+grace: the adapter stores the
+        # record's own expires_at verbatim (the grace arithmetic is the
+        # MINT's, the adapter re-derives nothing).
+        expires_at=9999.0,
     )
     defaults.update(overrides)
     return PauseRecord(**defaults)
 
 
 def _store(db, **overrides):
-    defaults = dict(secret=SECRET, grace_s=3600, now=lambda: 5000.0)
+    defaults = dict(secret=SECRET, now=lambda: 5000.0)
     defaults.update(overrides)
     return ArangoPauseStore(db, **defaults)
 
@@ -170,7 +179,7 @@ def test_save_stores_an_encrypted_blob_with_the_record_envelope():
     assert doc["user_binding"] == BINDING
     assert doc["minted_at"] == 1000.0
     assert doc["lifetime_s"] == 3600
-    assert doc["expires_at"] == 1000.0 + 3600 + 3600
+    assert doc["expires_at"] == 9999.0  # verbatim — no re-derivation
     assert doc["consumed"] is False
     assert doc["consumed_at"] is None
     # The stored blob is NOT the plaintext: it decrypts to it under the
@@ -232,6 +241,22 @@ def test_load_under_a_foreign_secret_is_corrupt():
         asyncio.run(_store(other, secret="another-secret").load(PAUSE_ID))
 
 
+def test_load_of_a_corrupt_envelope_is_corrupt_never_a_crash():
+    """The DECRYPT guards the blob; the ENVELOPE has its own guard: a doc
+    whose fields are missing or mistyped (a hand-edited or half-migrated
+    row) is :class:`PauseCorrupt` — the invalid-payload refusal — never a
+    KeyError that reads as a 500."""
+    db = FakeDb()
+    asyncio.run(_store(db).save(_record()))
+    db.docs[PAUSE_ID].pop("nonce")
+    with pytest.raises(PauseCorrupt):
+        asyncio.run(_store(db).load(PAUSE_ID))
+    db.docs[PAUSE_ID]["nonce"] = NONCE
+    db.docs[PAUSE_ID]["minted_at"] = "not-a-number"
+    with pytest.raises(PauseCorrupt):
+        asyncio.run(_store(db).load(PAUSE_ID))
+
+
 # ---------------------------------------------------------------------
 # consume: the conditional single-use flip (ADR-017 D3)
 # ---------------------------------------------------------------------
@@ -263,6 +288,42 @@ def test_a_driver_failure_at_consume_is_the_store_outage():
     db = FakeDb(driver_error=_DriverFailure("no route"))
     with pytest.raises(PauseUnavailable):
         asyncio.run(_store(db).consume(PAUSE_ID, NONCE))
+
+
+# ---------------------------------------------------------------------
+# unconsume: the cancellation re-arm (ADR-017 D3, one conditional flip)
+# ---------------------------------------------------------------------
+
+
+def test_unconsume_re_arms_the_consumed_record_under_its_own_nonce():
+    """The re-arm behind the cancellation handler: a run cancelled after
+    the gate consumed its pause leaves the pause DECIDABLE — the user can
+    still answer it. The flip is conditional on the SAME mint nonce (only
+    the holder of the nonce can re-arm) and answers ``False`` when nothing
+    matched (already re-armed, foreign nonce, unknown id)."""
+    db = FakeDb()
+    store = _store(db)
+    asyncio.run(store.save(_record()))
+    assert asyncio.run(store.consume(PAUSE_ID, NONCE)) is True
+    assert asyncio.run(store.unconsume(PAUSE_ID, "other")) is False
+    assert db.docs[PAUSE_ID]["consumed"] is True  # the foreign try changed nothing
+    assert asyncio.run(store.unconsume(PAUSE_ID, NONCE)) is True
+    assert db.docs[PAUSE_ID]["consumed"] is False
+    assert db.docs[PAUSE_ID]["consumed_at"] is None
+    assert asyncio.run(store.unconsume(PAUSE_ID, NONCE)) is False
+    loaded = asyncio.run(store.load(PAUSE_ID))
+    assert loaded.consumed is False
+
+
+def test_unconsume_of_unknown_pause_answers_false():
+    db = FakeDb()
+    assert asyncio.run(_store(db).unconsume("missing", NONCE)) is False
+
+
+def test_a_driver_failure_at_unconsume_is_the_store_outage():
+    db = FakeDb(driver_error=_DriverFailure("no route"))
+    with pytest.raises(PauseUnavailable):
+        asyncio.run(_store(db).unconsume(PAUSE_ID, NONCE))
 
 
 # ---------------------------------------------------------------------

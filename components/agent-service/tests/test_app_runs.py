@@ -426,8 +426,9 @@ def test_a_valid_resume_passes_the_gate_and_opens_the_stream(tmp_path, monkeypat
 def test_a_pause_bound_to_another_user_answers_422_before_any_stream_byte(tmp_path, monkeypatch):
     """The record's user binding compares against the identity the ingress
     DERIVED (the bearer's iss#sub), never a body field — there is none. A
-    pause minted for another user refuses pre-stream with a clean
-    client-facing message: never a hang, never a silent failure."""
+    pause minted for another user refuses pre-stream: the CLIENT text is
+    generic (no identity travels the wire — the pre-existing finding); the
+    identities ride the server log only."""
     model = ScriptedLoopModel((ModelTurn(content="never reached"),))
     store = FakePauseStore()
     _runtime_with_store(model, tmp_path, monkeypatch, store)
@@ -440,8 +441,9 @@ def test_a_pause_bound_to_another_user_answers_422_before_any_stream_byte(tmp_pa
     assert response.status_code == 422
     refusal = response.json()
     assert refusal["error"] == "resume_refused"
-    assert "someone-else" in refusal["message"]
-    assert CALLER_IDENTITY in refusal["message"]
+    assert refusal["message"] == "this pause is bound to another caller: refusing the resume"
+    assert "someone-else" not in response.text
+    assert CALLER_IDENTITY not in response.text
     # No stream byte: the refusal preceded the SSE 200.
     assert response.text.find("data: ") == -1
 

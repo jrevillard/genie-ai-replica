@@ -30,7 +30,7 @@ from agent.events import EventEmitter
 from agent.governance import governed_run
 from agent.loop import AgentLoop
 from agent.orchestrator import OrchestratorConfig
-from agent.pause_store import PauseRecord, PauseUnavailable
+from agent.pause_store import PauseCorrupt, PauseRecord, PauseUnavailable
 from agent.registry import build_registry
 from agent.runtime import build_run_inputs
 from agent.scope import DerivedScope, ScopeMode
@@ -811,7 +811,9 @@ class FakePauseStore:
         self.save_calls: list[str] = []
         self.fail_save = False
         self.fail_load = False
+        self.corrupt_load = False
         self.lose_consume = False
+        self.unconsumed: list[tuple[str, str]] = []
 
     def require_provisioned(self) -> None:
         return None
@@ -825,6 +827,8 @@ class FakePauseStore:
     async def load(self, pause_id):
         if self.fail_load:
             raise PauseUnavailable("the store is down")
+        if self.corrupt_load:
+            raise PauseCorrupt("the stored blob does not decrypt")
         record = self.rows.get(pause_id)
         if record is None:
             return None
@@ -840,6 +844,16 @@ class FakePauseStore:
         if record.nonce != nonce:
             return False
         self.consumed.add(pause_id)
+        return True
+
+    async def unconsume(self, pause_id, nonce):
+        # The cancellation re-arm: only the mint's own nonce re-arms a
+        # consumed pause (the same conditional shape as ``consume``).
+        record = self.rows.get(pause_id)
+        if record is None or record.nonce != nonce or pause_id not in self.consumed:
+            return False
+        self.unconsumed.append((pause_id, nonce))
+        self.consumed.discard(pause_id)
         return True
 
 

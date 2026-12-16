@@ -51,6 +51,21 @@ def test_consume_refuses_a_foreign_nonce():
     assert PAUSE_ID not in store.consumed
 
 
+def test_unconsume_re_arms_the_consumed_pause_under_its_own_nonce():
+    """The cancellation re-arm (global-review fix): a run cancelled after
+    the gate consumed its pause leaves the pause DECIDABLE — the re-arm
+    flips ``consumed`` back, keyed by the mint nonce, so the user can still
+    decide. A foreign nonce cannot re-arm."""
+    store = FakePauseStore()
+    asyncio.run(store.save(_record()))
+    assert asyncio.run(store.consume(PAUSE_ID, NONCE)) is True
+    assert asyncio.run(store.unconsume(PAUSE_ID, "other")) is False
+    assert PAUSE_ID in store.consumed
+    assert asyncio.run(store.unconsume(PAUSE_ID, NONCE)) is True
+    assert PAUSE_ID not in store.consumed
+    assert asyncio.run(store.load(PAUSE_ID)).consumed is False
+
+
 def test_load_of_unknown_pause_answers_none():
     store = FakePauseStore()
     assert asyncio.run(store.load("missing")) is None

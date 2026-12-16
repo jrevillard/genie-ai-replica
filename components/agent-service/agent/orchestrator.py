@@ -374,6 +374,10 @@ class ResumedSegment:
     continuation: Continuation
     executing_names: frozenset[str]
     idempotency_keys: dict[str, dict[str, list[str]]]
+    # The mint nonce the gate consumed the record with — the re-arm on a
+    # cancelled resumed run addresses the SAME conditional write reversed
+    # (never a blanket un-consume of whatever the id names now).
+    nonce: str
 
 
 class ResumeRefused(RuntimeError):
@@ -453,7 +457,16 @@ async def _resume_segment(request: AgentRunRequest, *, pause_store, secret: str 
             server_detail="the pause store is not wired: the assembly builds none",
         )
     body = request.resume
-    record = await pause_store.load(body.pause_id)
+    try:
+        record = await pause_store.load(body.pause_id)
+    except PauseCorrupt as corrupt:
+        # The record did not decrypt (a tampered row, or every stored pause
+        # after an AGENT_PAUSE_SECRET rotation): the invalid-payload 422 —
+        # never an unhandled 500 (the wire contract's refusal row).
+        raise ResumeRefused(
+            "the stored pause is not a valid continuation: refusing the resume",
+            server_detail=str(corrupt),
+        ) from corrupt
     if record is None:
         raise ResumeRefused(
             "no pending agent pause under that id",
@@ -468,12 +481,12 @@ async def _resume_segment(request: AgentRunRequest, *, pause_store, secret: str 
         )
     if record.user_binding != request.caller_identity:
         raise ResumeRefused(
-            f"the pause is bound to user {record.user_binding!r}, refusing user {request.caller_identity!r}",
+            "this pause is bound to another caller: refusing the resume",
+            server_detail=(
+                f"the pause is bound to user {record.user_binding!r}, refusing user {request.caller_identity!r}"
+            ),
         )
-    try:
-        continuation = parse_continuation(record.blob)
-    except PauseCorrupt:
-        continuation = None
+    continuation = parse_continuation(record.blob)
     if continuation is None:
         raise ResumeRefused("the stored pause is not a valid continuation: refusing the resume")
     expected = request.plan or PAUSE_PIPELINE_SIMPLE
@@ -528,6 +541,7 @@ async def _resume_segment(request: AgentRunRequest, *, pause_store, secret: str 
         continuation=continuation,
         executing_names=frozenset(call.tool for call in executing),
         idempotency_keys=carry,
+        nonce=record.nonce,
     )
 
 
@@ -907,9 +921,14 @@ class RequestOrchestrator:
         `resume_segment` — ADR-017 D3): the VALIDATED, already-consumed
         segment a resumed run executes. The run never re-validates — the
         consume decided ownership at the gate, and there is no second
-        reader left to race; a caller that bypasses the gate and passes
-        ``resumed`` of its own making is a mis-wire the store's absence
-        of a consumed record exposes on the next resume.
+        reader left to race. A request that carries a resume body without
+        the gate's segment is a mis-wire and raises: silently executing an
+        ordinary run would drop the caller's decision on the floor (the
+        store never hears it, the user sees an answer that ignored it).
+        When a resumed run ends with NO terminal — cancelled mid-flight,
+        the client's disconnect — the consumption is RE-ARMED (#2419's
+        guarantee, re-homed): a decision whose run never delivered
+        anything stays decidable.
 
         The monitor, token and emitter are built HERE, so a cancellation
         leaves the monitor's partial counts readable: the ``CancelledError``
@@ -917,6 +936,15 @@ class RequestOrchestrator:
         keeps) and re-raised untouched — no terminal event, no fabricated
         terminal state, exactly the loop's existing contract.
         """
+        # The loud mis-wire: a resume body without the gate's segment would
+        # silently execute as an ordinary run — the caller's decision never
+        # reaches the store and the answer ignores it. The run surface's
+        # only legitimate shape is gate-then-segment.
+        if request.resume is not None and resumed is None:
+            raise RuntimeError(
+                "the request carries a resume but no validated segment: "
+                "run the resume gate (resume_segment) before the run"
+            )
         run_id = f"run-{uuid.uuid4().hex}"
         budget = self._config.budget_for(request.deadline_ms)
         monitor = RunBudgetMonitor(budget)
@@ -1153,6 +1181,27 @@ class RequestOrchestrator:
                 "agent run cancelled mid-flight; the partial usage record: %s",
                 json.dumps(record(OUTCOME_CANCELLED, error=None).as_dict()),
             )
+            if resumed is not None and self._pause_store is not None:
+                # #2419's guarantee, re-homed (ADR-017 D3): the gate
+                # consumed the record BEFORE the stream opened, and a run
+                # that ends with NO terminal (the client's disconnect
+                # cancelled it mid-flight) must not strand the decision —
+                # the re-arm makes the pause decidable again, exactly what
+                # the old BFF-side revert served. SHIELDED: the outer
+                # cancellation has been consumed by this raise; a store
+                # write racing the unwind must still complete (a failed or
+                # cancelled re-arm logs and leaves the record consumed —
+                # the TTL erasure bounds the damage, and a retry answers
+                # the honest 409).
+                try:
+                    await asyncio.shield(self._pause_store.unconsume(resumed.body.pause_id, resumed.nonce))
+                    logger.info("the cancelled resumed run re-armed its pause (the decision stays decidable)")
+                except Exception as rearm_failure:  # noqa: BLE001 — best-effort, never masks the cancel
+                    logger.warning(
+                        "the cancelled resumed run could not re-arm its pause: %s: %s",
+                        type(rearm_failure).__name__,
+                        rearm_failure,
+                    )
             raise
         except Exception as failed:  # noqa: BLE001 — a pre-loop build failure still gets its terminal
             message = f"{type(failed).__name__}: {str(failed)[:MESSAGE_TRUNCATION]}"

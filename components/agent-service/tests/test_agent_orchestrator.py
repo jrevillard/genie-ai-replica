@@ -1710,22 +1710,26 @@ def test_the_consume_race_loser_is_refused_409(tmp_path):
     assert adapter.calls == []
 
 
-def test_a_foreign_binding_is_refused_naming_the_caller(tmp_path):
+def test_a_foreign_binding_is_refused_naming_the_caller(tmp_path, caplog):
     """The record's user binding is minted from the VALIDATED bearer's
     iss#sub at pause time (D3); the gate compares it against the caller's
-    own derived composite — never a body field. A mismatch refuses 422
-    naming the refusing caller."""
+    own derived composite — never a body field. A mismatch refuses 422:
+    the CLIENT text is generic (no identity travels the wire — the
+    pre-existing finding), the identities live in server_detail and the
+    operator log."""
     model = ScriptedLoopModel((ModelTurn(content="never reached"),))
     store = FakePauseStore()
     orchestrator, adapter = _resume_orchestrator(model, tmp_path, pause_store=store)
     pause_id = _stored_pause(store, user_id="u-owner")
 
-    with pytest.raises(ResumeRefused) as refused:
+    with caplog.at_level(logging.WARNING, logger="agent.orchestrator"), pytest.raises(ResumeRefused) as refused:
         _gate(orchestrator, pause_id)
 
     assert refused.value.status == 422
-    assert "u-owner" in str(refused.value)
-    assert CALLER_IDENTITY in str(refused.value)
+    assert str(refused.value) == "this pause is bound to another caller: refusing the resume"
+    assert "u-owner" in refused.value.server_detail
+    assert CALLER_IDENTITY in refused.value.server_detail
+    assert any("u-owner" in record.getMessage() for record in caplog.records)
     assert adapter.calls == []
     assert pause_id not in store.consumed
 
@@ -1831,6 +1835,71 @@ def test_a_corrupt_stored_blob_is_refused_as_the_invalid_payload(tmp_path):
 
     assert refused.value.status == 422
     assert "not a valid continuation" in str(refused.value)
+    assert adapter.calls == []
+
+
+def test_a_corrupt_record_at_load_is_refused_422_never_a_500(tmp_path):
+    """The adapter's decrypt raises :class:`PauseCorrupt` (a tampered row,
+    or every stored pause after an AGENT_PAUSE_SECRET rotation): the gate
+    classifies it as the invalid-payload 422 — never an unhandled 500
+    (the wire contract promises the refusal row)."""
+    model = ScriptedLoopModel((ModelTurn(content="never reached"),))
+    store = FakePauseStore()
+    orchestrator, adapter = _resume_orchestrator(model, tmp_path, pause_store=store)
+    pause_id = _stored_pause(store)
+    store.corrupt_load = True
+
+    with pytest.raises(ResumeRefused) as refused:
+        _gate(orchestrator, pause_id)
+
+    assert refused.value.status == 422
+    assert "not a valid continuation" in str(refused.value)
+    assert adapter.calls == []
+    assert pause_id not in store.consumed
+
+
+def test_a_cancelled_resumed_run_leaves_the_pause_decidable(tmp_path):
+    """#2419's guarantee, re-homed (ADR-017 D3): the gate consumed the
+    pause BEFORE the stream opened, so a resumed run that ends with NO
+    terminal — the client disconnected mid-stream, the run cancelled —
+    must re-arm the record, or every retry answers 409 on a decision
+    whose run never delivered anything. MUTATION GATE: dropping the
+    cancellation-path re-arm reds THIS pin."""
+    recorder: dict = {}
+    store = FakePauseStore()
+    orchestrator, _ = _resume_orchestrator(HangingLoopModel(recorder), tmp_path, pause_store=store)
+    pause_id = _stored_pause(store)
+    request = _resume(pause_id, [{"call_index": 0, "approve": True}])
+    resumed = asyncio.run(orchestrator.resume_segment(request))
+    assert pause_id in store.consumed
+
+    async def scenario():
+        task = asyncio.ensure_future(orchestrator.run(request, sink=lambda _e: None, resumed=resumed))
+        while "started" not in recorder:
+            await asyncio.sleep(0.01)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(scenario())
+
+    assert pause_id not in store.consumed  # re-armed: the pause is decidable again
+
+
+def test_a_gate_bypassing_run_call_is_the_loud_miswire(tmp_path):
+    """A caller that passes a resume body WITHOUT the gate's segment (the
+    second run surface, a future test) is a mis-wire: the run REFUSES
+    loudly instead of silently executing an ordinary run whose decision
+    never reached the store."""
+    model = ScriptedLoopModel((ModelTurn(content="never reached"),))
+    store = FakePauseStore()
+    orchestrator, adapter = _resume_orchestrator(model, tmp_path, pause_store=store)
+    pause_id = _stored_pause(store)
+    request = _resume(pause_id, [{"call_index": 0, "approve": True}])
+
+    with pytest.raises(RuntimeError, match="the resume gate"):
+        asyncio.run(orchestrator.run(request, sink=lambda _e: None))
+
     assert adapter.calls == []
 
 

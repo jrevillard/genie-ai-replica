@@ -641,6 +641,27 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
     });
   });
 
+  it('a pause-gate status (409) is a MISROUTE on the JSON entry \u2014 the catch-all 502, not the pause gate\u2019s meaning', async () => {
+    // The JSON entry never resumes: its run body carries no `resume`, so a
+    // 404/409/410 here cannot be a pause-gate refusal. The table carries no
+    // rows for them (agent-json-result.js), so the catch-all upstream
+    // failure reports the misroute honestly instead of lending these
+    // statuses the decision endpoint's client-facing meaning.
+    axios.post.mockResolvedValue({
+      status: 409,
+      headers: {},
+      data: dataStream('{"error":"resume_refused","message":"this pause was already decided \u2014 single use"}')
+    });
+
+    const response = await postQuery();
+
+    expect(response.status).toBe(502);
+    expect(response.body.error).toBe('AGENT_SERVICE_UNAVAILABLE');
+    // The upstream's own message rides the catch-all (readUpstreamBody's
+    // parsed body) — the status itself never becomes `resume_refused`.
+    expect(response.body.message).toBe('this pause was already decided — single use');
+  });
+
   it('an unconfigured surface (503) passes the upstream body through verbatim', async () => {
     axios.post.mockResolvedValue({
       status: 503,

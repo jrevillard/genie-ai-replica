@@ -21,9 +21,10 @@ from typing import Protocol, runtime_checkable
 PAUSE_RECORD_GRACE_S = 3600
 """The bounded margin the stored pause outlives its own lifetime by
 (ADR-018 T9: the record's TTL is the pause lifetime plus a bounded grace).
-Past ``minted_at + lifetime_s + grace`` a record is erasable by the sweep;
-before it, a resume is judged on the record's ``minted_at``/``lifetime_s``
-alone — the grace only decides erasure, never validity."""
+Past ``minted_at + lifetime_s + grace`` (the record's ``expires_at``, stored
+verbatim at mint) the store's TTL index erases it; before it, a resume is
+judged on the record's ``minted_at``/``lifetime_s`` alone — the grace only
+decides erasure, never validity."""
 
 
 @dataclass(frozen=True)
@@ -62,7 +63,9 @@ class PauseCorrupt(RuntimeError):
 @runtime_checkable
 class PauseStore(Protocol):
     """The one owner of the pause state (ADR-017 D3): save at mint, load at
-    resume, consume once."""
+    resume, consume once. ``unconsume`` is the cancellation re-arm — the
+    one way a consumed pause becomes decidable again, keyed by the same
+    mint nonce (a caller that never held the nonce cannot re-arm)."""
 
     def require_provisioned(self) -> None: ...
 
@@ -71,6 +74,8 @@ class PauseStore(Protocol):
     async def load(self, pause_id: str) -> PauseRecord | None: ...
 
     async def consume(self, pause_id: str, nonce: str) -> bool: ...
+
+    async def unconsume(self, pause_id: str, nonce: str) -> bool: ...
 
 
 __all__ = [

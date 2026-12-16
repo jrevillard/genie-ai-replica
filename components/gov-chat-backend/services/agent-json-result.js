@@ -118,13 +118,12 @@ const RUN_REFUSALS = {
   429: { fallback: 'admission_refused', event: 'AgentJsonResult.admission_refused' },
   503: { fallback: 'budget_configuration_missing', event: 'AgentJsonResult.run_surface_unconfigured' },
   422: { fallback: 'invalid_run_request', event: 'AgentJsonResult.run_request_invalid' },
-  403: { fallback: 'scope_refused', event: 'AgentJsonResult.scope_refused' },
-  // The pause gate's own refusals (ADR-017 D3), relayed verbatim — the
-  // agent store's single-use/expiry/not-found answers, no BFF-side record
-  // behind them.
-  404: { fallback: 'resume_refused', event: 'AgentJsonResult.pause_gate_refused' },
-  409: { fallback: 'resume_refused', event: 'AgentJsonResult.pause_gate_refused' },
-  410: { fallback: 'resume_refused', event: 'AgentJsonResult.pause_gate_refused' }
+  403: { fallback: 'scope_refused', event: 'AgentJsonResult.scope_refused' }
+  // NO 404/409/410 rows: the pause gate's refusals (ADR-017 D3) answer the
+  // DECISION endpoint's resume, and the JSON entry never resumes — its run
+  // body carries no `resume`. One of those statuses here is a misrouted
+  // request, and the catch-all upstream failure reports it honestly (502)
+  // instead of lending it the pause-gate's client-facing meaning.
 };
 
 /**

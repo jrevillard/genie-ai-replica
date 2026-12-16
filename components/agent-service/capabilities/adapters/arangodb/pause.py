@@ -16,7 +16,10 @@ or not (the copy that outlives it is the tool-call audit's, slice 9).
 
 Single-use is one conditional UPDATE keyed on the mint nonce: a doc this
 nonce has not consumed yet flips ``consumed``, and the matched count IS
-the answer — the racing resume that matched nothing reads ``False``.
+the answer — the racing resume that matched nothing reads ``False``. The
+same conditional shape, flipped back under the same nonce
+(``unconsume``), is the cancellation re-arm: a run cancelled after its
+gate consumed the pause leaves the pause DECIDABLE.
 Expiry is never judged here: the gate reads the record's own
 ``minted_at``/``lifetime_s``; the adapter only stores and erases.
 
@@ -35,7 +38,6 @@ from collections.abc import Callable
 from cryptography.fernet import Fernet, InvalidToken
 
 from agent.pause_store import (
-    PAUSE_RECORD_GRACE_S,
     PauseCorrupt,
     PauseRecord,
     PauseUnavailable,
@@ -53,6 +55,15 @@ _CONSUME_AQL = (
     "FOR d IN agentPauses "
     "FILTER d._key == @pause_id AND d.nonce == @nonce AND d.consumed != true "
     "UPDATE d WITH { consumed: true, consumed_at: @now } IN agentPauses "
+    "RETURN OLD._key"
+)
+
+# The re-arm: the same conditional shape, flipped back — only the mint
+# nonce's holder can make a consumed pause decidable again.
+_UNCONSUME_AQL = (
+    "FOR d IN agentPauses "
+    "FILTER d._key == @pause_id AND d.nonce == @nonce AND d.consumed == true "
+    "UPDATE d WITH { consumed: false, consumed_at: null } IN agentPauses "
     "RETURN OLD._key"
 )
 
@@ -75,11 +86,9 @@ class ArangoPauseStore:
         db,
         *,
         secret: str,
-        grace_s: int = PAUSE_RECORD_GRACE_S,
         now: Callable[[], float] = time.time,
     ) -> None:
         self._db = db
-        self._grace_s = grace_s
         self._now = now
         # An unset secret keeps the pause path dark (the orchestrator's own
         # mint and gate refuse first); the adapter refuses defensively too,
@@ -132,7 +141,10 @@ class ArangoPauseStore:
             "blob": fernet.encrypt(record.blob.encode("utf-8")).decode("ascii"),
             "minted_at": record.minted_at,
             "lifetime_s": record.lifetime_s,
-            "expires_at": record.minted_at + record.lifetime_s + self._grace_s,
+            # The TTL field verbatim: the mint computed the lifetime plus
+            # the bounded grace; the adapter re-derives nothing, so the
+            # erase bound and the stored record can never disagree.
+            "expires_at": record.expires_at,
             "consumed": False,
             "consumed_at": None,
         }
@@ -157,28 +169,57 @@ class ArangoPauseStore:
             blob = fernet.decrypt(doc["blob"].encode("utf-8")).decode("utf-8")
         except (InvalidToken, KeyError, UnicodeDecodeError) as failure:
             raise PauseCorrupt(f"the stored pause {pause_id!r} did not decrypt: {type(failure).__name__}") from failure
-        return PauseRecord(
-            pause_id=doc["_key"],
-            blob=blob,
-            nonce=doc["nonce"],
-            user_binding=doc["user_binding"],
-            minted_at=doc["minted_at"],
-            lifetime_s=doc["lifetime_s"],
-            expires_at=doc[_TTL_FIELD],
-            consumed=bool(doc.get("consumed", False)),
-            consumed_at=doc.get("consumed_at"),
-        )
+        # The envelope gets its own guard: a row whose fields are missing
+        # or mistyped (hand-edited, half-migrated) is corrupt like a
+        # tampered blob — the invalid-payload refusal, never a KeyError
+        # here or a TypeError at the gate's expiry arithmetic.
+        envelope_fields = ("_key", "nonce", "user_binding", "minted_at", "lifetime_s", _TTL_FIELD)
+        missing = [name for name in envelope_fields if name not in doc]
+        mistyped = [
+            name
+            for name in ("minted_at", "lifetime_s", _TTL_FIELD)
+            if isinstance(doc.get(name), bool) or not isinstance(doc.get(name), (int, float))
+        ]
+        if missing or mistyped:
+            raise PauseCorrupt(
+                f"the stored pause {pause_id!r} has a corrupt envelope (missing: {missing}, mistyped: {mistyped})"
+            )
+        try:
+            return PauseRecord(
+                pause_id=doc["_key"],
+                blob=blob,
+                nonce=doc["nonce"],
+                user_binding=doc["user_binding"],
+                minted_at=doc["minted_at"],
+                lifetime_s=doc["lifetime_s"],
+                expires_at=doc[_TTL_FIELD],
+                consumed=bool(doc.get("consumed", False)),
+                consumed_at=doc.get("consumed_at"),
+            )
+        except (KeyError, TypeError, ValueError) as failure:
+            raise PauseCorrupt(
+                f"the stored pause {pause_id!r} has a corrupt envelope: {type(failure).__name__}"
+            ) from failure
 
     async def consume(self, pause_id: str, nonce: str) -> bool:
         """The single-use flip: one conditional write keyed by the mint
         nonce; ``True`` exactly when THIS call is the one that consumed
         it."""
+        return await self._conditional_flip(_CONSUME_AQL, pause_id, nonce, "consume")
+
+    async def unconsume(self, pause_id: str, nonce: str) -> bool:
+        """The cancellation re-arm: the same conditional flip, reversed —
+        only the mint nonce's holder can make a consumed pause decidable
+        again. ``True`` exactly when this call re-armed it."""
+        return await self._conditional_flip(_UNCONSUME_AQL, pause_id, nonce, "re-arm")
+
+    async def _conditional_flip(self, query: str, pause_id: str, nonce: str, verb: str) -> bool:
         try:
             rows = await asyncio.to_thread(
                 self._db.aql.execute,
-                _CONSUME_AQL,
+                query,
                 bind_vars={"pause_id": pause_id, "nonce": nonce, "now": self._now()},
             )
         except Exception as failure:  # noqa: BLE001 - classified to the outage
-            raise PauseUnavailable(f"the pause store consume failed: {type(failure).__name__}: {failure}") from failure
+            raise PauseUnavailable(f"the pause store {verb} failed: {type(failure).__name__}: {failure}") from failure
         return len(list(rows or [])) > 0

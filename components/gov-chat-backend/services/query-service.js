@@ -1493,11 +1493,11 @@ class QueryService {
    * @param {string} userId - The authenticated caller (the doc's userId).
    * @param {string} pauseId - The pause the caller names in the path.
    * @returns {Promise<Object>} `{sessionId, question, plan, messages, pause}` —
-   *   `pause` is the persisted block (`agentPauseBlock`'s shape, `decided`
-   *   still false for a live pause) INCLUDING the signed `continuation`:
-   *   SERVER-SIDE ONLY — the route resumes the run from it, and must
-   *   never log the context (the continuation is the single-use gate's
-   *   credential, AD-12); `plan` is undefined on a simple run; `messages`
+   *   `pause` is the persisted DISPLAY block (`agentPauseBlock`'s shape —
+   *   the decision surface; the continuation itself lives in the agent's
+   *   own store now, keyed by `pause_id`, and the route's resume body
+   *   names only the id, ADR-017 D3); `plan` is undefined on a simple run;
+   *   `messages`
    *   is the ORIGINAL request's dialogue (basicQueryDoc.messages — the
    *   prior turns plus the current question, what the run body's `turns`
    *   pre-trim reads) or null when the doc predates the persisted

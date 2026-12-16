@@ -534,27 +534,32 @@ async def _resume_segment(request: AgentRunRequest, *, pause_store, secret: str 
     # validation refused nothing, so a refused resume consumes nothing,
     # and its losing a racing pair answers 409 like the already-consumed
     # read above.
+    consume_task = asyncio.ensure_future(pause_store.consume(body.pause_id, record.nonce))
     try:
-        consumed = await pause_store.consume(body.pause_id, record.nonce)
+        consumed = await asyncio.shield(consume_task)
     except asyncio.CancelledError:
-        # The caller died while the consume was in flight: the write's
-        # outcome is unknown (the driver may have committed before the
-        # cancellation travelled). Re-arm unconditionally — a write that
-        # never committed matches nothing (a harmless False); one that did
-        # leaves the pause DECIDABLE instead of stranded before any run
-        # began. A racing resume whose consume already committed and whose
-        # run already started is bounded by the minted idempotency keys:
-        # the same segment replays the same keys, the dispatch dedupes.
-        # SHIELDED: a second cancellation must not kill the re-arm's own
-        # write mid-flight (BaseException would skip the warning below).
+        # The caller died while the consume was in flight: the to_thread
+        # worker keeps running and the write may still commit. WAIT for
+        # the outcome (shielded from a second cancellation) BEFORE
+        # re-arming — an unconsume issued against an uncommitted write
+        # matches nothing, and the delayed commit would strand the record
+        # consumed with no run (the exact stranding this guard prevents).
+        # A racing resume whose consume already committed and whose run
+        # already started is bounded by the minted idempotency keys: the
+        # same segment replays the same keys, the dispatch dedupes.
         try:
-            await asyncio.shield(pause_store.unconsume(body.pause_id, record.nonce))
-        except Exception as rearm_failure:  # noqa: BLE001 — best-effort, never masks the cancel
-            logger.warning(
-                "the gate's interrupted consume could not re-arm its pause: %s: %s",
-                type(rearm_failure).__name__,
-                rearm_failure,
-            )
+            outcome = await asyncio.shield(consume_task)
+        except (Exception, asyncio.CancelledError):  # noqa: BLE001 — the write failed, never committed, or died cancelled: nothing to undo
+            outcome = False
+        if outcome:
+            try:
+                await asyncio.shield(pause_store.unconsume(body.pause_id, record.nonce))
+            except Exception as rearm_failure:  # noqa: BLE001 — best-effort, never masks the cancel
+                logger.warning(
+                    "the gate's interrupted consume could not re-arm its pause: %s: %s",
+                    type(rearm_failure).__name__,
+                    rearm_failure,
+                )
         raise
     if not consumed:
         raise ResumeRefused("this pause was already decided — single use", status=409)

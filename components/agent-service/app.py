@@ -849,9 +849,15 @@ async def _run_stream(
             if getter in done:
                 event = getter.result()
                 run_id = event.run_id or run_id
-                yield _sse_frame(event)
-                if event.kind in _TERMINAL_EVENT_KINDS:
+                # Mark BEFORE the yield: the handoff to the transport is
+                # the delivery — a disconnect processed while the
+                # generator is suspended AT this yield must not re-arm
+                # (the decision produced its outcome).
+                delivered_terminal = event.kind in _TERMINAL_EVENT_KINDS
+                if delivered_terminal:
                     saw_terminal = True
+                yield _sse_frame(event)
+                if delivered_terminal:
                     break
                 getter = asyncio.ensure_future(events.get())
             else:

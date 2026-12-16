@@ -50,21 +50,25 @@ _TTL_FIELD = "expires_at"
 
 # The consume: ONE conditional write whose filter carries the whole
 # single-use gate — this pause, this mint nonce, not consumed yet. The
-# matched count decides: the loser of a racing pair matches nothing.
+# matched count decides: the loser of a racing pair matches nothing. A
+# zero-match cannot distinguish "the racing pair's winner consumed it"
+# from "the TTL index erased it mid-gate" — a razor window the grace
+# blurs (a wrong 409 for a few hundred ms at the very end of a pause's
+# life, then the honest 404).
 _CONSUME_AQL = (
-    "FOR d IN agentPauses "
-    "FILTER d._key == @pause_id AND d.nonce == @nonce AND d.consumed != true "
-    "UPDATE d WITH { consumed: true, consumed_at: @now } IN agentPauses "
-    "RETURN OLD._key"
+    f"FOR d IN {_COLLECTION} "
+    f"FILTER d._key == @pause_id AND d.nonce == @nonce AND d.consumed != true "
+    f"UPDATE d WITH {{ consumed: true, consumed_at: @now }} IN {_COLLECTION} "
+    f"RETURN OLD._key"
 )
 
 # The re-arm: the same conditional shape, flipped back — only the mint
 # nonce's holder can make a consumed pause decidable again.
 _UNCONSUME_AQL = (
-    "FOR d IN agentPauses "
-    "FILTER d._key == @pause_id AND d.nonce == @nonce AND d.consumed == true "
-    "UPDATE d WITH { consumed: false, consumed_at: null } IN agentPauses "
-    "RETURN OLD._key"
+    f"FOR d IN {_COLLECTION} "
+    f"FILTER d._key == @pause_id AND d.nonce == @nonce AND d.consumed == true "
+    f"UPDATE d WITH {{ consumed: false, consumed_at: null }} IN {_COLLECTION} "
+    f"RETURN OLD._key"
 )
 
 

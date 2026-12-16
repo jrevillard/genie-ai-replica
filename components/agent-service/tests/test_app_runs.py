@@ -1033,12 +1033,60 @@ def test_a_stream_closed_before_any_terminal_re_arms_the_pause(tmp_path, monkeyp
     assert pause_id not in store.consumed  # the net re-armed it
 
 
+def test_a_terminal_yielded_to_the_transport_stands_consumed(tmp_path, monkeypatch):
+    """The delivered-terminal invariant at the exact yield: a disconnect
+    processed while the generator is SUSPENDED AT THE TERMINAL's yield
+    (the frame was handed to the transport) must NOT re-arm — the
+    decision produced its outcome. saw_terminal marks BEFORE the yield:
+    the handoff, not the resume, is the delivery."""
+    model = ScriptedLoopModel(
+        (ModelTurn(content="answered"),),
+    )
+    store = FakePauseStore()
+    orchestrator = _runtime(model, tmp_path, pause_store=store)
+    pause_id = stored_pause(store, user_id=CALLER_IDENTITY)
+    request = app_module.AgentRunRequest(
+        question="q",
+        deadline_ms=5000,
+        context=DERIVED_CONTEXT,
+        caller_identity=CALLER_IDENTITY,
+        bearer=None,
+        resume=ResumeBody.model_validate({"pause_id": pause_id, "decisions": [{"call_index": 0, "approve": True}]}),
+    )
+
+    async def scenario():
+        resumed = await orchestrator.resume_segment(request)
+        admit_ctx = orchestrator.admit()
+        await admit_ctx.__aenter__()
+        gen = app_module._run_stream(orchestrator, request, admit_ctx, resumed=resumed)
+        # Step the generator frame by frame; stop AT the terminal's yield
+        # (the frame is computed and in the caller's hands — the
+        # transport has it), then close: the disconnect processed before
+        # the generator resumes.
+        saw_terminal_frame = False
+        while True:
+            frame = await gen.__anext__()
+            if '"run_finished"' in frame or '"run_error"' in frame:
+                saw_terminal_frame = True
+                break
+            await asyncio.sleep(0)
+        assert saw_terminal_frame
+        await gen.aclose()  # the disconnect closes the generator here
+
+    asyncio.run(scenario())
+
+    assert pause_id in store.consumed  # the delivered terminal stands consumed
+
+
 def test_a_cancel_landing_inside_the_gate_re_arms_the_pause(tmp_path, monkeypatch):
     """The window the consume opens INSIDE the gate: the record is
-    consumed before the gate returns its segment. A cancellation landing
-    in that stretch (the endpoint dies between the consume and the
-    stream object) must re-arm — the pause can never strand between the
-    consume and a run that never started."""
+    consumed before the gate returns its segment. A cancellation of the
+    CALLER landing while the consume runs (the adapter's to_thread write
+    in flight) must re-arm — the pause can never strand between the
+    consume and a run that never started. The consume runs in its own
+    task (the gate holds the handle), so the caller's cancellation does
+    not kill the write: the guard waits for the committed outcome and
+    re-arms against it."""
     model = ScriptedLoopModel((ModelTurn(content="never reached"),))
     store = FakePauseStore()
     orchestrator = _runtime(model, tmp_path, pause_store=store)
@@ -1053,23 +1101,81 @@ def test_a_cancel_landing_inside_the_gate_re_arms_the_pause(tmp_path, monkeypatc
     )
     real_consume = store.consume
 
-    async def consume_then_die(pause_id_arg, nonce_arg):
-        consumed = await real_consume(pause_id_arg, nonce_arg)
-        asyncio.current_task().cancel()
-        # The real adapter's consume suspends (asyncio.to_thread): the
-        # pending cancellation DELIVERS at that suspension, after the
-        # write committed. The fake must reproduce the suspension, or the
-        # whole gate completes inline and the cancel only surfaces in the
-        # caller — a different window (the stream's net owns that one).
-        await asyncio.sleep(0)
-        return consumed  # pragma: no cover — the delivery never gets here
+    async def slow_consume(pause_id_arg, nonce_arg):
+        await asyncio.sleep(0.01)  # the write in flight when the cancel lands
+        return await real_consume(pause_id_arg, nonce_arg)
 
-    monkeypatch.setattr(store, "consume", consume_then_die)
+    monkeypatch.setattr(store, "consume", slow_consume)
 
-    with pytest.raises(asyncio.CancelledError):
-        asyncio.run(orchestrator.resume_segment(request))
+    async def scenario():
+        task = asyncio.ensure_future(orchestrator.resume_segment(request))
+        await asyncio.sleep(0)  # the gate reaches its consume await
+        task.cancel()  # targets the CALLER task — the write survives it
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(scenario())
 
     assert pause_id not in store.consumed  # the gate's own guard re-armed it
+
+
+def test_the_rearm_waits_for_the_inflight_consume_before_flipping(tmp_path, monkeypatch):
+    """The race the guard must not lose: the cancellation delivers while
+    the consume's write is STILL IN FLIGHT (the to_thread worker keeps
+    running). An unconsume issued before that write commits matches
+    nothing — and the delayed consume lands afterwards, stranding the
+    record consumed with no run. The guard WAITS for the consume's
+    outcome, then re-arms against the committed state."""
+    model = ScriptedLoopModel((ModelTurn(content="never reached"),))
+    store = FakePauseStore()
+    orchestrator = _runtime(model, tmp_path, pause_store=store)
+    pause_id = stored_pause(store, user_id=CALLER_IDENTITY)
+    request = app_module.AgentRunRequest(
+        question="q",
+        deadline_ms=5000,
+        context=DERIVED_CONTEXT,
+        caller_identity=CALLER_IDENTITY,
+        bearer=None,
+        resume=ResumeBody.model_validate({"pause_id": pause_id, "decisions": [{"call_index": 0, "approve": True}]}),
+    )
+    real_consume = store.consume
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow_consume(pause_id_arg, nonce_arg):
+        started.set()
+        await release.wait()  # the write is IN FLIGHT — not yet committed
+        return await real_consume(pause_id_arg, nonce_arg)
+
+    async def consume_in_worker(pause_id_arg, nonce_arg):
+        # The real adapter runs the write in a to_thread WORKER: the
+        # awaiting caller dies at the cancellation, the worker finishes
+        # and commits. A SEPARATE TASK behind a shield = that semantics
+        # in the fake (a cancelled await inside the same frame would kill
+        # the write with it — unfaithful).
+        worker = asyncio.ensure_future(slow_consume(pause_id_arg, nonce_arg))
+        return await asyncio.shield(worker)
+
+    monkeypatch.setattr(store, "consume", consume_in_worker)
+
+    async def scenario():
+        task = asyncio.ensure_future(orchestrator.resume_segment(request))
+        await started.wait()
+        # The write lands a few milliseconds AFTER the cancel delivers:
+        # the losing race — an immediate unconsume matches nothing (the
+        # record is not consumed yet), then the delayed commit lands and
+        # strands the record. The fixed guard WAITS for the commit first.
+        asyncio.get_running_loop().call_later(0.01, release.set)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        # The to_thread worker outlives the cancelled caller: give it its
+        # loop time to land the write.
+        await asyncio.sleep(0.05)
+
+    asyncio.run(scenario())
+
+    assert pause_id not in store.consumed  # the re-arm followed the commit, not raced it
 
 
 def test_a_disconnected_client_cancels_the_run_and_releases_the_slot(tmp_path, monkeypatch):

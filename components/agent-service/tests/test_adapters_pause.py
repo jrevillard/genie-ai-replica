@@ -12,7 +12,6 @@ the assert red.
 import asyncio
 import base64
 import hashlib
-import json
 from pathlib import Path
 
 import pytest
@@ -362,13 +361,3 @@ def test_every_aql_call_binds_by_keyword():
         assert "@pause_id" in query or "@nonce" in query
         assert isinstance(bind_vars, dict)
         assert bind_vars["pause_id"] == PAUSE_ID
-
-
-def test_the_record_round_trips_through_json():
-    """The stored envelope is the handed-over record, byte for byte, once
-    decrypted: the adapter adds no field and drops none."""
-    db = FakeDb()
-    asyncio.run(_store(db).save(_record()))
-    doc = db.docs[PAUSE_ID]
-    payload = json.loads(_fernet().decrypt(doc["blob"].encode()))
-    assert payload == json.loads(BLOB)

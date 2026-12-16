@@ -854,7 +854,6 @@ class FakePauseStore:
         self.fail_load = False
         self.corrupt_load = False
         self.lose_consume = False
-        self.unconsumed: list[tuple[str, str]] = []
 
     def require_provisioned(self) -> None:
         return None
@@ -893,7 +892,6 @@ class FakePauseStore:
         record = self.rows.get(pause_id)
         if record is None or record.nonce != nonce or pause_id not in self.consumed:
             return False
-        self.unconsumed.append((pause_id, nonce))
         self.consumed.discard(pause_id)
         return True
 

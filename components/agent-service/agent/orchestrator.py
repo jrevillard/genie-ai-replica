@@ -75,6 +75,7 @@ from .lane import Lane, LaneBusyError, LaneLease
 from .loop import AgentLoop
 from .memory import episodic_item_for_run, memory_block_for_run, persist_run_episode
 from .pause import PAUSE_PIPELINE_SIMPLE, emit_pause, mint_continuation, new_pause_id
+from .pause_store import PAUSE_RECORD_GRACE_S, PauseCorrupt, PauseRecord
 from .prompt import PRODUCTION_SYSTEM_PROMPT
 from .registry import build_registry
 from .resume import SimpleResumeRuntime
@@ -157,15 +158,15 @@ class OrchestratorConfig:
     is the grounding judge's REQUIRED hard bound: missing or unusable is a
     missing knob like any other. ``pause_ttl_s`` (``AGENT_PAUSE_TTL``) is
     the pause lifetime in seconds — like the turns bounds a server setting
-    with a SHIPPED DEFAULT (86400 = 24 h), read tolerantly and carried AT
-    MINT on the continuation: the resume validates against the carried
-    value, so a knob change never strands a live pause.
-    ``pause_secret`` (``AGENT_PAUSE_SECRET``) is the continuation
-    signature's key — a tolerant read with NO shipped value: the empty
-    default keeps the pause path DARK (the mint and the resume refuse
-    while it is unset — the continuation is a client-held blob, and
-    signing it with nothing would serve a forgeable one), so the
-    operator's opt-in is what turns the pause path on.
+    with a SHIPPED DEFAULT (86400 = 24 h), read tolerantly and stamped on
+    the mint's store record: the gate judges the RECORD's minted lifetime,
+    so a knob change never strands a live pause.
+    ``pause_secret`` (``AGENT_PAUSE_SECRET``) is the pause record's
+    AT-REST ENCRYPTION key (ADR-018 T9) — a tolerant read with NO shipped
+    value: the empty default keeps the pause path DARK (the mint and the
+    resume refuse while it is unset — a record nobody can decrypt is a
+    pause nobody can resume), so the operator's opt-in is what turns the
+    pause path on.
     The memory knobs (ADR agentic-011) are server settings with SHIPPED
     DEFAULTS, read tolerantly like the turns bounds:
     ``memory_recall_limit`` (``AGENT_MEMORY_RECALL_LIMIT`` 10) bounds the
@@ -373,80 +374,125 @@ class ResumedSegment:
     continuation: Continuation
     executing_names: frozenset[str]
     idempotency_keys: dict[str, dict[str, list[str]]]
+    # The mint nonce the gate consumed the record with — the re-arm on a
+    # cancelled resumed run addresses the SAME conditional write reversed
+    # (never a blanket un-consume of whatever the id names now).
+    nonce: str
 
 
 class ResumeRefused(RuntimeError):
-    """The resume's validation refused the request (the ordered refusals
-    of :func:`_validate_resume`). A distinct TYPE — not a bare
+    """The resume's gate refused the request (the ordered refusals of
+    :func:`_resume_segment`). A distinct TYPE — not a bare
     ``RuntimeError`` — so the surface can refuse the resume BEFORE the
-    stream opens (the pre-stream 422 the BFF maps to its pause-decision
-    revert, ADR-017 D3b) and the in-stream failure path can announce the
-    distinguishable ``resume_refused`` marker beside the terminal.
-    Subclasses ``RuntimeError``: every existing handler keeps working.
+    stream opens and answer the refusal's own status (404 not-found, 409
+    single-use, 410 expired, 422 invalid — the statuses the clients
+    already pin). Subclasses ``RuntimeError``: every existing handler
+    keeps working.
 
     ``message`` is the CLIENT-facing text: the BFF relays it verbatim to
-    the browser (the pre-stream 422 body, the in-stream run_error), so it
-    never names a deployment knob or any other server-side detail. The
-    operator-facing detail rides ``server_detail``, which stays in the
-    server log (see :func:`_validate_resume`).
+    the browser (the pre-stream refusal body), so it never names a
+    deployment knob or any other server-side detail. The operator-facing
+    detail rides ``server_detail``, which stays in the server log.
     """
 
-    def __init__(self, message: str, *, server_detail: str | None = None) -> None:
+    def __init__(self, message: str, *, server_detail: str | None = None, status: int = 422) -> None:
         super().__init__(message)
         self.server_detail = server_detail
+        self.status = status
 
 
-def _validate_resume(request: AgentRunRequest, *, secret: str = "") -> ResumedSegment:
-    """The resume's ordered refusals (ADR-017 D3b). Each refusal raises
-    :class:`ResumeRefused`; the run surface calls this validation BEFORE
-    the stream opens (the pre-stream gate) and answers a refusal as a 4xx
-    JSON body — the primary outcome. This in-run call is the AUTHORITY for
-    the expiry race the gate can miss; its raise lands in-stream as the
-    ``resume_refused`` marker before the run_error terminal (the caller's
-    ``except Exception`` path turns it into the marker, the terminal and
-    the "error" usage record):
+async def _resume_segment(request: AgentRunRequest, *, pause_store, secret: str = "") -> ResumedSegment:
+    """The resume's ordered refusals, each with its HTTP status (ADR-017
+    D3: the state lives in the agent's store, so the gate LOADS the
+    record, validates it, and CONSUMES it — atomically, on the agent's
+    one clock — before the stream opens; a refusal never consumes). The
+    run surface calls this gate BEFORE the stream opens and answers a
+    refusal as the status's JSON body — the primary outcome; the run's
+    own execution receives the gate's VALIDATED segment and never
+    re-validates (the consume already decided ownership; there is no
+    second reader left to race):
 
-    1. the deployment carries a pause secret — an empty
-       ``AGENT_PAUSE_SECRET`` cannot verify a continuation's signature,
-       so the resume refuses (the same fail-closed posture that keeps the
-       mint dark). The client-facing text stays generic; the knob name
-       rides ``server_detail`` for the server log only, because both
-       surfaces relay this message to the end user;
-    2. the continuation parses AND verifies against the secret — a
-       forged, tampered or unsigned payload refuses;
-    3. it has not expired, judged against its CARRIED lifetime;
-    4. its user binding accepts the caller;
-    5. the plan binding holds — the request's pipeline (or ``simple``)
+    1. the deployment carries a pause secret AND a pause store — an
+       unset ``AGENT_PAUSE_SECRET`` (or an unwired store) keeps the
+       pause path dark, so the resume refuses 422. The client-facing
+       text stays generic; the knob name rides ``server_detail`` for the
+       server log only, because the surface relays this message to the
+       end user;
+    2. the record LOADS by the request's pause_id — an unknown id (never
+       minted, swept past its grace) answers **404**;
+    3. the record is not consumed — a consumed pause is single-used:
+       **409**;
+    4. it has not expired, judged on the RECORD's ``minted_at``/
+       ``lifetime_s`` on the agent's clock (one clock, one evaluation —
+       the BFF's re-derivation is gone with the blob): **410**;
+    5. the record's user binding accepts the caller — minted from the
+       validated bearer's ``iss#sub`` at pause time, compared against
+       the caller's own derived composite, never a body field: a
+       mismatch refuses 422;
+    6. the record's blob PARSES — a corrupt or tampered payload is the
+       invalid-payload refusal 422 (the adapter's decrypt answers
+       :class:`PauseCorrupt`; a plaintext that is no continuation
+       answers the same);
+    7. the plan binding holds — the request's pipeline (or ``simple``)
        IS the pipeline that paused (the replay guard the core can
-       check);
-    6. the decisions cover every pending call exactly once;
-    7. an input decision names one of the declared options — a value
-       outside the set never reaches the tool's arguments.
+       check): 422;
+    8. the decisions cover every pending call exactly once: 422;
+    9. an input decision names one of the declared options — a value
+       outside the set never reaches the tool's arguments: 422;
+    10. the CONSUME wins — the conditional write keyed by the mint
+        nonce; a racing resume that matched nothing reads **409** (the
+        loser of the pair).
     """
     if not secret:
         raise ResumeRefused(
             "the pause path is not served by this deployment: refusing the resume",
             server_detail=(
-                "AGENT_PAUSE_SECRET is unset: the deployment cannot verify a continuation's signature "
+                "AGENT_PAUSE_SECRET is unset: the deployment cannot encrypt a pause record at rest "
                 "(set the knob to serve the pause path)"
             ),
         )
-    body = request.resume
-    continuation = parse_continuation(body.continuation, secret=secret)
-    if continuation is None:
-        raise ResumeRefused("the resume body's continuation is not a valid continuation: refusing the resume")
-    if continuation.expired(time.time()):
+    if pause_store is None:
         raise ResumeRefused(
-            f"the continuation expired: its carried lifetime is {continuation.lifetime_s}s — "
-            "re-run the turn to mint a new pause"
+            "the pause path is not served by this deployment: refusing the resume",
+            server_detail="the pause store is not wired: the assembly builds none",
         )
-    refusal = continuation.refuses_user(request.caller_identity)
-    if refusal is not None:
-        raise ResumeRefused(refusal)
+    body = request.resume
+    try:
+        record = await pause_store.load(body.pause_id)
+    except PauseCorrupt as corrupt:
+        # The record did not decrypt (a tampered row, or every stored pause
+        # after an AGENT_PAUSE_SECRET rotation): the invalid-payload 422 —
+        # never an unhandled 500 (the wire contract's refusal row).
+        raise ResumeRefused(
+            "the stored pause is not a valid continuation: refusing the resume",
+            server_detail=str(corrupt),
+        ) from corrupt
+    if record is None:
+        raise ResumeRefused(
+            "no pending agent pause under that id",
+            status=404,
+        )
+    if record.consumed:
+        raise ResumeRefused("this pause was already decided — single use", status=409)
+    if time.time() >= record.minted_at + record.lifetime_s:
+        raise ResumeRefused(
+            f"the pause expired — its minted lifetime was {record.lifetime_s} seconds",
+            status=410,
+        )
+    if record.user_binding != request.caller_identity:
+        raise ResumeRefused(
+            "this pause is bound to another caller: refusing the resume",
+            server_detail=(
+                f"the pause is bound to user {record.user_binding!r}, refusing user {request.caller_identity!r}"
+            ),
+        )
+    continuation = parse_continuation(record.blob)
+    if continuation is None:
+        raise ResumeRefused("the stored pause is not a valid continuation: refusing the resume")
     expected = request.plan or PAUSE_PIPELINE_SIMPLE
     if continuation.pipeline != expected:
         raise ResumeRefused(
-            f"the continuation names pipeline {continuation.pipeline!r} but the request named {expected!r}: "
+            f"the stored pause names pipeline {continuation.pipeline!r} but the request named {expected!r}: "
             "the resume is bound to the pipeline that paused"
         )
     pending = continuation.pending_calls
@@ -484,11 +530,49 @@ def _validate_resume(request: AgentRunRequest, *, secret: str = "") -> ResumedSe
         # The carry's shape and resolution: ResumedSegment.idempotency_keys.
         dispatch_arguments = canonical_json(call.arguments_for(decision.chosen_option))
         carry.setdefault(call.tool, {}).setdefault(dispatch_arguments, []).append(call.idempotency_key)
+    # The gate IS the single-use point: the consume runs only after every
+    # validation refused nothing, so a refused resume consumes nothing,
+    # and its losing a racing pair answers 409 like the already-consumed
+    # read above.
+    consume_task = asyncio.ensure_future(pause_store.consume(body.pause_id, record.nonce))
+    try:
+        consumed = await asyncio.shield(consume_task)
+    except asyncio.CancelledError:
+        # The caller died while the consume was in flight: the to_thread
+        # worker keeps running and the write may still commit. WAIT for
+        # the outcome (shielded) BEFORE re-arming — an unconsume issued
+        # against an uncommitted write matches nothing, and the delayed
+        # commit would strand the record consumed with no run (the exact
+        # stranding this guard prevents). A racing resume whose consume
+        # already committed and whose run already started is bounded by
+        # the minted idempotency keys: the same segment replays the same
+        # keys, the dispatch dedupes.
+        # RESIDUAL: a SECOND cancellation aborts this outcome wait — the
+        # wait dies, the re-arm is skipped, and the surviving consume may
+        # still commit and strand until the TTL erasure. A razor window
+        # inside the documented no-live-loop class, not a covered one.
+        try:
+            outcome = await asyncio.shield(consume_task)
+        except (Exception, asyncio.CancelledError):  # noqa: BLE001 — the write failed, never committed, or died cancelled: nothing to undo
+            outcome = False
+        if outcome:
+            try:
+                await asyncio.shield(pause_store.unconsume(body.pause_id, record.nonce))
+            except Exception as rearm_failure:  # noqa: BLE001 — best-effort, never masks the cancel
+                logger.warning(
+                    "the gate's interrupted consume could not re-arm its pause: %s: %s",
+                    type(rearm_failure).__name__,
+                    rearm_failure,
+                )
+        raise
+    if not consumed:
+        raise ResumeRefused("this pause was already decided — single use", status=409)
     return ResumedSegment(
         body=body,
         continuation=continuation,
         executing_names=frozenset(call.tool for call in executing),
         idempotency_keys=carry,
+        nonce=record.nonce,
     )
 
 
@@ -691,6 +775,7 @@ class RequestOrchestrator:
         runtime_factory=None,
         approval: Mapping[str, str | None] | None = None,
         memory_store=None,
+        pause_store=None,
         legacy_graph_name: str = "",
         scope_resolver=None,
         pipelines: Mapping[str, PipelineSpec] | None = None,
@@ -750,6 +835,12 @@ class RequestOrchestrator:
         # The legacy graph name maps a legacy-cited episode's identity onto
         # its corpus compartment at extraction time (the write path).
         self._memory_store = memory_store
+        # The pause store (ADR-017 D3) through the port: the paused
+        # segments' at-rest home — the mint saves the encrypted record
+        # keyed by pause_id and the resume gate loads/consumes it.
+        # ``None`` keeps the pause path DARK (the mint and the gate
+        # refuse — a deployment that wires no store serves no pauses).
+        self._pause_store = pause_store
         self._legacy_graph_name = legacy_graph_name
         # The scope resolver (ADR agentic-017 D9): the mode's authority,
         # through the port — the scope authority with the caller's own
@@ -802,33 +893,49 @@ class RequestOrchestrator:
         except LaneBusyError as busy:
             raise AdmissionRefused(str(busy)) from busy
 
-    def resume_refusal(self, request: AgentRunRequest) -> str | None:
-        """The pre-stream resume gate (ADR-017 D3b): the refusal reason of
-        the request's resume validation, or ``None`` when the resume would
-        pass (or carries no resume at all — the ordinary run). The run
-        surface calls this BEFORE the stream opens: a reason becomes a 4xx
-        JSON answer the BFF maps to its pause-decision revert, so a refused
-        resume never strands the recorded decision behind an opened SSE
-        200. Same function, same secret as the in-run validation — the two
-        cannot disagree except across the expiry race, where the in-run
-        validation (re-run inside :meth:`run`) stays the authority.
+    async def resume_segment(self, request: AgentRunRequest) -> ResumedSegment | None:
+        """The pre-stream resume gate (ADR-017 D3): the VALIDATED segment
+        of the request's resume — loaded from the agent's store, validated
+        against the record and ATOMICALLY CONSUMED — or ``None`` when the
+        request carries no resume at all (the ordinary run). The run
+        surface calls this BEFORE the stream opens: a refusal raises
+        :class:`ResumeRefused` and becomes the refusal status's JSON
+        answer, a store outage raises :class:`PauseUnavailable` and
+        becomes the honest 503 — a refused resume never opens an SSE 200,
+        and a passing gate has already consumed the pause (the run that
+        follows is the only reader left). The validated segment rides
+        INTO :meth:`run` — the in-run re-validation is gone with the blob
+        it validated.
 
-        Returns the CLIENT-facing text only: a refusal's ``server_detail``
-        is logged here and never travels (the 422 body is relayed to the
-        browser by the BFF)."""
+        A refusal's ``server_detail`` is logged here and never travels
+        (the refusal body is relayed to the browser by the BFF)."""
         if request.resume is None:
             return None
         try:
-            _validate_resume(request, secret=self._config.pause_secret)
+            return await _resume_segment(request, pause_store=self._pause_store, secret=self._config.pause_secret)
         except ResumeRefused as refused:
             if refused.server_detail:
                 logger.warning("resume refused: %s", refused.server_detail)
-            return str(refused)
-        return None
+            raise
+
+    async def rearm_pause(self, resumed: ResumedSegment) -> bool:
+        """The pause re-arm under a validated segment (ADR-017 D3): flip
+        the consumed record back to decidable, keyed by the segment's own
+        mint nonce. SHIELDED: callers invoke it while an unwind is in
+        flight (the cancelled run's handler and the stream generator's
+        teardown net — the two run-side no-terminal exits; the gate's own
+        interrupted-consume guard re-arms inline in
+        :func:`_resume_segment`). A pause whose run never delivered an
+        outcome can always be decided again. ``False`` means nothing
+        matched (not consumed, foreign nonce, unknown id): the callers
+        treat it as a no-op, never as an error."""
+        if self._pause_store is None:
+            return False
+        return await asyncio.shield(self._pause_store.unconsume(resumed.body.pause_id, resumed.nonce))
 
     def take_usage_record(self, run_id: str) -> RunUsageRecord | None:
         """Take the usage record of a run that ended without a terminal
-        event — the refusal paths (the pause path's unsigned-mint refusal,
+        event — the refusal paths (the pause path's dark-knob refusal,
         a sink that refuses the pause pair) still owe the counter-metrics
         the cost the run spent. Taking REMOVES the entry: one run, one
         take, and a record nobody took leaves no trace behind.
@@ -838,7 +945,11 @@ class RequestOrchestrator:
         return self._usage_records.pop(run_id, None)
 
     async def run(
-        self, request: AgentRunRequest, sink: EventSink | None = None, lease: "LaneLease | None" = None
+        self,
+        request: AgentRunRequest,
+        sink: EventSink | None = None,
+        lease: "LaneLease | None" = None,
+        resumed: "ResumedSegment | None" = None,
     ) -> RunUsageRecord:
         """One governed run to its terminal usage record; cancellation propagates.
 
@@ -852,12 +963,34 @@ class RequestOrchestrator:
         cancelled (the partial record logged, no terminal event), NEVER
         continuing on a slot another replica owns.
 
+        ``resumed`` is the pre-stream gate's product (:meth:
+        `resume_segment` — ADR-017 D3): the VALIDATED, already-consumed
+        segment a resumed run executes. The run never re-validates — the
+        consume decided ownership at the gate, and there is no second
+        reader left to race. A request that carries a resume body without
+        the gate's segment is a mis-wire and raises: silently executing an
+        ordinary run would drop the caller's decision on the floor (the
+        store never hears it, the user sees an answer that ignored it).
+        When a resumed run ends with NO terminal — cancelled mid-flight,
+        the client's disconnect — the consumption is RE-ARMED (#2419's
+        guarantee, re-homed): a decision whose run never delivered
+        anything stays decidable.
+
         The monitor, token and emitter are built HERE, so a cancellation
         leaves the monitor's partial counts readable: the ``CancelledError``
         is logged with the partial record (the evidence a cancelled run
         keeps) and re-raised untouched — no terminal event, no fabricated
         terminal state, exactly the loop's existing contract.
         """
+        # The loud mis-wire: a resume body without the gate's segment would
+        # silently execute as an ordinary run — the caller's decision never
+        # reaches the store and the answer ignores it. The run surface's
+        # only legitimate shape is gate-then-segment.
+        if request.resume is not None and resumed is None:
+            raise RuntimeError(
+                "the request carries a resume but no validated segment: "
+                "run the resume gate (resume_segment) before the run"
+            )
         run_id = f"run-{uuid.uuid4().hex}"
         budget = self._config.budget_for(request.deadline_ms)
         monitor = RunBudgetMonitor(budget)
@@ -912,16 +1045,6 @@ class RequestOrchestrator:
             )
 
         try:
-            # The resume validates FIRST (the ordered refusals of
-            # _validate_resume — the pre-stream gate answered nearly every
-            # refusal as a 422; this re-validation is the authority for the
-            # expiry race the gate can miss, and its raise lands in-stream
-            # as the resume_refused marker): the parsed continuation, the
-            # decided names to remove from the approval set, and the
-            # carried keys to bind into the executors all come from it.
-            resumed = (
-                _validate_resume(request, secret=self._config.pause_secret) if request.resume is not None else None
-            )
             # The plan resolves before any wiring: an unknown name is a
             # build failure like any other — the honest terminal below, no
             # stream side door (ADR agentic-006 §2). ``None`` is a simple
@@ -1104,6 +1227,30 @@ class RequestOrchestrator:
                 "agent run cancelled mid-flight; the partial usage record: %s",
                 json.dumps(record(OUTCOME_CANCELLED, error=None).as_dict()),
             )
+            if resumed is not None:
+                # #2419's guarantee, re-homed (ADR-017 D3): the gate
+                # consumed the record BEFORE the stream opened, and a run
+                # that ends with NO terminal (the client's disconnect
+                # cancelled it mid-flight) must not strand the decision —
+                # the re-arm makes the pause decidable again, exactly what
+                # the old BFF-side revert served. SHIELDED: the outer
+                # cancellation has been consumed by this raise; a store
+                # write racing the unwind must still complete (a failed or
+                # cancelled re-arm logs and leaves the record consumed —
+                # the TTL erasure bounds the damage, and a retry answers
+                # the honest 409).
+                try:
+                    rearmed = await self.rearm_pause(resumed)
+                    if rearmed:
+                        logger.info("the cancelled resumed run re-armed its pause (the decision stays decidable)")
+                    else:
+                        logger.debug("the cancelled resumed run's re-arm matched nothing (the pause is not consumed)")
+                except Exception as rearm_failure:  # noqa: BLE001 — best-effort, never masks the cancel
+                    logger.warning(
+                        "the cancelled resumed run could not re-arm its pause: %s: %s",
+                        type(rearm_failure).__name__,
+                        rearm_failure,
+                    )
             raise
         except Exception as failed:  # noqa: BLE001 — a pre-loop build failure still gets its terminal
             message = f"{type(failed).__name__}: {str(failed)[:MESSAGE_TRUNCATION]}"
@@ -1116,23 +1263,11 @@ class RequestOrchestrator:
             # shape never varies).
             record_or_degraded = execution_versions or degraded_execution_version_record(message, RUNTIME_UNRESOLVED)
             emitter.emit(EventKind.RUN_STARTED, run_started_payload(request.question, record_or_degraded))
-            if isinstance(failed, ResumeRefused):
-                # The distinguishable refusal marker (ADR-017 D3b): a resume
-                # refused INSIDE the run (the pre-stream gate's expiry race)
-                # announces the marker BEFORE the terminal, so the BFF
-                # un-consumes the pause decision it recorded — the refusal
-                # leaves the pause decidable, never decided-consumed with a
-                # failed resume. The run_error below stays the ONE terminal.
-                # The marker carries the CLIENT-facing text; the detail an
-                # operator needs stays in this server log.
-                if failed.server_detail:
-                    logger.warning("resume refused in-stream: %s", failed.server_detail)
-                emitter.emit(EventKind.RESUME_REFUSED, {"message": str(failed)[:MESSAGE_TRUNCATION]})
             emitter.emit(EventKind.RUN_ERROR, {"code": OUTCOME_ERROR, "message": message})
             return record(OUTCOME_ERROR, error=message)
         if result.outcome == OUTCOME_PAUSED:
-            # The CORE's pause emission (ADR agentic-006 §3 — the ONE
-            # emit home: the runtime never emits run_paused, the
+            # The CORE's pause handoff (ADR agentic-006 §3 — the ONE
+            # mint/emit home: the runtime never emits run_paused, the
             # envelope emits nothing on the paused path). It sits OUTSIDE
             # the guarded region above — governed_run absorbs its own
             # failures, so the guard's re-announcement is for PRE-HANDSHAKE
@@ -1142,46 +1277,58 @@ class RequestOrchestrator:
             # The exception propagates instead — the recorded stream keeps
             # its one handshake and its pause. The continuation is minted
             # HERE — pipeline id and resume position from the ONE trigger
-            # record, the idempotency key derived from the turn, the call
-            # and the mint's nonce, the payload SIGNED with the
-            # deployment's pause secret (the resume verifies it), the TTL
-            # carried at mint, the trigger's mint channel
+            # record, the idempotency keys derived from the turn, the call
+            # and THIS mint's nonce (drawn once below and shared with the
+            # store record, whose conditional consume is keyed by it), the
+            # TTL carried at mint, the trigger's mint channel
             # (an input pause's kind/options/slot/label, the finished
             # steps' outputs) and each pending call's DECLARED risk read
             # off the run's registry (the one approval fact channel — a
             # risk-declared tool mints its true risk; #2308: PER CALL, so
             # a multi-call pause never displays the first tool's risk on
-            # the others) — then the pair
-            # rides the run's own emitter, in order: pause_requested then
-            # run_paused (terminal). The usage record's outcome stays the
-            # core's `paused`.
+            # the others). The record is SAVED before anything is
+            # announced (ADR-017 D3: an announced pause must be
+            # resumable — a store that refuses the save refuses the
+            # pause), and the event pair carries the pause_id and the
+            # display-safe fields only — the blob is the record's, in the
+            # agent's own store, encrypted at rest. The usage record's
+            # outcome stays the core's `paused`.
             trigger = result.paused
-            # The mint is fail-closed on the signing secret: the
-            # continuation is a client-held blob, and an unset
-            # AGENT_PAUSE_SECRET would emit one a forger can craft. The
-            # refusal names the knob and propagates (this sits outside the
-            # guarded region) — the pause path stays dark until the
-            # operator sets it.
+            # The mint is fail-closed on the secret AND the store: the
+            # continuation is the at-rest record's payload (ADR-018 T9),
+            # and an unset AGENT_PAUSE_SECRET (or an unwired store) would
+            # store it in the clear — or nowhere. The refusal names the
+            # knob and propagates (this sits outside the guarded region)
+            # — the pause path stays dark until the operator sets it.
             secret = self._config.pause_secret
             if not secret:
                 message = (
-                    "AGENT_PAUSE_SECRET is unset: the pause would mint an unsigned continuation — "
+                    "AGENT_PAUSE_SECRET is unset: the pause would store an unencrypted continuation — "
                     "the mint is refused (set the knob to serve the pause path)"
                 )
-                # The refusal keeps propagating (no unsigned continuation, no
-                # terminal event) — but the run's usage record is REGISTERED:
+                # The refusal keeps propagating (no record, no terminal
+                # event) — but the run's usage record is REGISTERED:
                 # the run spent what it spent, and a failure that swallowed
                 # the record would hide that cost from the counter-metrics.
                 self._register_usage_record(record(OUTCOME_ERROR, error=message))
                 raise RuntimeError(message)
+            if self._pause_store is None:
+                message = (
+                    "the pause store is not wired: the mint would announce a pause nobody can resume — "
+                    "the mint is refused (the assembly builds the store when the deployment serves pauses)"
+                )
+                self._register_usage_record(record(OUTCOME_ERROR, error=message))
+                raise RuntimeError(message)
+            pause_id = new_pause_id()
+            nonce = uuid.uuid4().hex
             continuation = mint_continuation(
                 pipeline=request.plan or PAUSE_PIPELINE_SIMPLE,
                 step_index=trigger.step_index,
                 pending_calls=result.pending_calls,
                 question=request.question,
                 user_id=request.caller_identity,
-                run_id=run_id,
                 lifetime_s=self._config.pause_ttl_s,
+                nonce=nonce,
                 kind=trigger.kind,
                 risks=tuple(registry.risk_of(name) for name, _ in result.pending_calls),
                 options=trigger.options,
@@ -1191,27 +1338,42 @@ class RequestOrchestrator:
                 turn_id=request.turn_id,
             )
             try:
+                # The user binding is minted from the validated bearer's
+                # iss#sub composite (the run ingress derived it — D3's
+                # mint-time trap closure), never a body field; the
+                # record's expiry bound is the pause lifetime plus the
+                # port's bounded grace — the TTL index erases past it.
+                await self._pause_store.save(
+                    PauseRecord(
+                        pause_id=pause_id,
+                        blob=serialize_continuation(continuation),
+                        nonce=nonce,
+                        user_binding=request.caller_identity,
+                        minted_at=continuation.minted_at,
+                        lifetime_s=continuation.lifetime_s,
+                        expires_at=continuation.minted_at + continuation.lifetime_s + PAUSE_RECORD_GRACE_S,
+                    )
+                )
                 emit_pause(
                     emitter,
-                    pause_id=new_pause_id(),
+                    pause_id=pause_id,
                     kind=trigger.kind,
                     pending_calls=continuation.pending_calls,
-                    continuation_raw=serialize_continuation(continuation, secret=secret),
                     minted_at=continuation.minted_at,
                     lifetime_s=continuation.lifetime_s,
                 )
-            except Exception as failed:  # noqa: BLE001 — a sink that refuses the pair
-                # The sink refused the pause pair: the failure propagates (no
-                # terminal is fabricated — ADR agentic-006 §3), the sink's OWN
-                # failure travels unwrapped and unreworded (the caller sees
-                # the sink's raise), and the run's usage record is
-                # REGISTERED so the cost of the run that got that far is not
-                # invisible.
+            except Exception as failed:  # noqa: BLE001 — a store or sink that refuses the handoff
+                # The store refused the record or the sink refused the
+                # pair: the failure propagates (no terminal is fabricated
+                # — ADR agentic-006 §3), the failure travels unwrapped and
+                # unreworded (the caller sees the raise), and the run's
+                # usage record is REGISTERED so the cost of the run that
+                # got that far is not invisible.
                 self._register_usage_record(
                     record(
                         OUTCOME_ERROR,
                         error=(
-                            f"the pause emission failed: {type(failed).__name__}: {str(failed)[:MESSAGE_TRUNCATION]}"
+                            f"the pause handoff failed: {type(failed).__name__}: {str(failed)[:MESSAGE_TRUNCATION]}"
                         ),
                     )
                 )
@@ -1242,6 +1404,12 @@ class RequestOrchestrator:
                 )
                 self._memory_persists.add(persist)
                 persist.add_done_callback(self._memory_persists.discard)
+        # A resumed path reaches here with the pause consumed and the
+        # terminal DELIVERED: the re-arm on the cancel branch above is safe
+        # precisely because there is NO await between the governed run's
+        # return and this return — a cancel cannot land after a delivered
+        # terminal and spuriously re-arm. Any await added before `return
+        # usage` must keep that property or re-derive the re-arm's window.
         return usage
 
     async def drain_memory_persists(self) -> None:

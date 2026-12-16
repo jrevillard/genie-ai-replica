@@ -31,8 +31,6 @@ from conftest import unusable_jwks_fetch
 from fastapi.testclient import TestClient
 
 import app as app_module
-from agent.continuation import serialize_continuation
-from agent.pause import mint_continuation
 
 BODY = {
     "question": "How are complaints handled?",
@@ -54,27 +52,13 @@ def _body_with_bearer(service_auth) -> dict:
     return {**BODY, "bearer": _bearer(service_auth)}
 
 
-def _minted_continuation(service_auth) -> str:
-    """A continuation in the SHIPPED mint format — minted and signed by the
-    code this change does not touch. The binding is the ``iss#sub`` composite
-    the PRE-change body carried (the backend sent exactly this value), which
-    is also what the ingress now derives: an in-flight pause from before the
-    deploy resumes over the authenticated leg."""
-    continuation = mint_continuation(
-        pipeline="doc-qa",
-        step_index=2,
-        pending_calls=(("calendar_tool", {"action": "book"}),),
-        question=BODY["question"],
-        user_id=service_auth.identity(),
-        run_id="run-pre-deploy",
-        lifetime_s=3600,
-        kind="approval",
-    )
-    return serialize_continuation(continuation, secret="test-pause-secret")
-
-
-def _resume_body(raw: str, *, bearer: str | None = None) -> dict:
-    body = {**BODY, "resume": {"continuation": raw, "decisions": [{"call_index": 0, "approve": True}]}}
+def _resume_body(*, bearer: str | None = None) -> dict:
+    """A resume-shaped body (ADR-017 D3: the request names the pause_id,
+    decisions ride beside it). The gate is never reached here — these
+    tests exercise the auth door and the assembly's own sentinel, both of
+    which answer before the gate — so the pause_id is an arbitrary
+    well-formed handle."""
+    body = {**BODY, "resume": {"pause_id": "p" * 32, "decisions": [{"call_index": 0, "approve": True}]}}
     if bearer is not None:
         body["bearer"] = bearer
     return body
@@ -168,7 +152,7 @@ def test_a_pre_deploy_continuation_resumes_over_the_authenticated_leg(service_au
     like any run. The forged-identity variant this test used to carry is
     impossible since #2502: a body that names a user is refused at the
     parse (``test_a_body_carrying_context_user_id_is_refused_422``)."""
-    body = _resume_body(_minted_continuation(service_auth), bearer=_bearer(service_auth))
+    body = _resume_body(bearer=_bearer(service_auth))
     with TestClient(app_module.app) as client:
         response = client.post("/v1/runs", json=body)
     assert _is_auth_pass(response)
@@ -176,7 +160,7 @@ def test_a_pre_deploy_continuation_resumes_over_the_authenticated_leg(service_au
 
 def test_the_same_continuation_without_a_bearer_is_refused_cleanly(service_auth):
     with TestClient(app_module.app) as client:
-        response = client.post("/v1/runs", json=_resume_body(_minted_continuation(service_auth)))
+        response = client.post("/v1/runs", json=_resume_body())
     assert response.status_code == 401
     assert response.json()["error"] == "unauthorized"
 

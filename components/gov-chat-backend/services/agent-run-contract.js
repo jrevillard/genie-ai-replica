@@ -147,12 +147,14 @@ const emptyStreamMetadata = () => ({
  * result), the same reason assembleAgentMetadata exists. Every field is
  * forwarded VERBATIM from the payload (the BFF never re-derives; the items
  * keep the core's snake_case display shape — tool, label, the bounded
- * argument_summary, a declared risk when the tool carries one), and
- * `decided: false` is minted HERE: the single-use fact starts false and only
- * the decision endpoint (the block's owner) records a decision on it.
- * `options` rides only when the payload declared a set — the core omits the
- * key for an approval pause, and an omitted key says "no options" where an
- * empty array would claim a declared empty set.
+ * argument_summary, a declared risk when the tool carries one). ADR-017
+ * D3: the payload carries NO continuation — the blob is the agent store's
+ * record, keyed by the pause_id — and the single-use fact lives there
+ * too, so the block is DISPLAY-ONLY: there is no `decided` to mint, no
+ * gate for the decision endpoint to write. `options` rides only when the
+ * payload declared a set — the core omits the key for an approval pause,
+ * and an omitted key says "no options" where an empty array would claim a
+ * declared empty set.
  *
  * @param {Object|null} payload - The captured `pause_requested` payload.
  * @returns {Object|null} The block, or null for an absent payload.
@@ -166,9 +168,7 @@ function agentPauseBlock(payload) {
     kind: payload.kind,
     items: payload.items,
     minted_at: payload.minted_at,
-    lifetime_s: payload.lifetime_s,
-    continuation: payload.continuation,
-    decided: false
+    lifetime_s: payload.lifetime_s
   };
   if (payload.options !== undefined) {
     block.options = payload.options;
@@ -222,8 +222,10 @@ function agentPauseBlock(payload) {
  *   records. Omitted (or null) keeps the base's null.
  * @param {Object|null} [params.pause] - The captured `pause_requested`
  *   payload, on a turn the agent paused. Assembled into
- *   `agent_run.pause` (agentPauseBlock — the payload's fields verbatim +
- *   `decided: false`); the outcome the caller carries names `paused`.
+ *   `agent_run.pause` (agentPauseBlock — the payload's display fields
+ *   verbatim, keyed by `pause_id`; the continuation and the single-use
+ *   fact live in the agent's own store now, ADR-017 D3); the outcome the
+ *   caller carries names `paused`.
  * @returns {Object}
  */
 function assembleAgentMetadata({
@@ -305,15 +307,14 @@ function assembleAgentMetadata({
 }
 
 /**
- * The client-facing projection of the persisted pause block: the server-side
- * pair — the signed `continuation` and the `decided` single-use fact — NEVER
- * leaves the server (AD-12). A client holding the continuation could bypass
- * the BFF's single-use gate by resuming directly; clients address the
- * decision by pauseId through the decision endpoint. Applied to every
- * client-facing carrier (the JSON body's `pause` render, the JSON body's
- * `metadata`, the SSE metadata frame) AFTER the persisted copy has taken the
- * full block — the decision endpoint resumes from the STORED continuation,
- * so the strip must never reach persistence.
+ * The client-facing projection of the persisted pause block: the blob and
+ * the single-use fact never leave the server (AD-12; ADR-017 D3 moved both
+ * into the agent's store, so a NEW block carries neither — the strip is the
+ * LEGACY docs' guard: a persisted block from before the pause move still
+ * carries the signed continuation, and every client-facing carrier must
+ * keep dropping it). Applied to every client-facing carrier (the JSON
+ * body's `pause` render, the JSON body's `metadata`, the SSE metadata
+ * frame).
  *
  * Fails closed on a shape it cannot strip: any non-object block (string,
  * number, boolean, array) carries no fields to delete the server-side pair

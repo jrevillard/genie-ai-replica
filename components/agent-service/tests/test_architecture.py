@@ -143,6 +143,7 @@ PYDANTIC_AI_DRIVER = "agent.runtimes.pydantic_ai"
 # What the core and the adapters exchange.
 PORTS = (
     "agent.lane",
+    "agent.pause_store",
     "agent.scope",
     "capabilities.contract",
     "capabilities.identifiers",

@@ -183,6 +183,12 @@ class ArangoPauseStore:
         consumed_at = doc.get("consumed_at")
         if consumed_at is not None and (isinstance(consumed_at, bool) or not isinstance(consumed_at, (int, float))):
             mistyped.append("consumed_at")
+        consumed = doc.get("consumed", False)
+        if not isinstance(consumed, bool):
+            # A truthy mistyped value ("no", 2) would classify a live pause
+            # as consumed — the gate would answer 409 until the TTL
+            # erasure. Only a real bool is the single-use fact.
+            mistyped.append("consumed")
         if missing or mistyped:
             raise PauseCorrupt(
                 f"the stored pause {pause_id!r} has a corrupt envelope (missing: {missing}, mistyped: {mistyped})"
@@ -200,7 +206,7 @@ class ArangoPauseStore:
             minted_at=doc["minted_at"],
             lifetime_s=doc["lifetime_s"],
             expires_at=doc[_TTL_FIELD],
-            consumed=bool(doc.get("consumed", False)),
+            consumed=consumed,
             consumed_at=consumed_at,
         )
 

@@ -52,26 +52,6 @@ def a_continuation(**overrides) -> Continuation:
     return Continuation(**fields)
 
 
-def test_a_continuation_refuses_a_foreign_user():
-    """The continuation is bound to the user who minted it: a mismatch is a
-    refusal reason naming the user, the owner passes. This is the binding
-    the resume checks before any dispatch."""
-    continuation = a_continuation(user_id="u-1")
-    reason = continuation.refuses_user("u-2")
-    assert reason is not None
-    assert "u-2" in reason
-    assert continuation.refuses_user("u-1") is None
-
-
-def test_an_expired_continuation_is_expired():
-    """The lifetime is carried at mint: once `now` passes minted_at plus
-    the carried lifetime the continuation is expired, just before it the
-    pause is still resumable."""
-    continuation = a_continuation(minted_at=1000.0, lifetime_s=86400)
-    assert continuation.expired(1000.0 + 86400 + 1) is True
-    assert continuation.expired(1000.0 + 86400 - 1) is False
-
-
 def test_a_corrupt_payload_parses_to_none():
     """A truncated or forged continuation parses to None — never a crash,
     and never a payload through whose version the core does not speak."""

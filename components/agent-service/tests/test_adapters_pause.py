@@ -273,6 +273,13 @@ def test_load_of_a_corrupt_envelope_is_corrupt_never_a_crash():
     db.docs[PAUSE_ID]["consumed_at"] = "not-a-number"
     with pytest.raises(PauseCorrupt):
         asyncio.run(_store(db).load(PAUSE_ID))
+    # `consumed` itself: a truthy mistyped value ("no", 2) would classify a
+    # live pause as consumed — the gate would answer 409 until the TTL
+    # erasure. Only a real bool passes.
+    db.docs[PAUSE_ID]["consumed_at"] = None
+    db.docs[PAUSE_ID]["consumed"] = "false"
+    with pytest.raises(PauseCorrupt):
+        asyncio.run(_store(db).load(PAUSE_ID))
 
 
 # ---------------------------------------------------------------------

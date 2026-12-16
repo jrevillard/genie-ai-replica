@@ -175,24 +175,10 @@ class Continuation(BaseModel):
     # not), so a second pause's mint keeps the alignment the next resume
     # maps back onto the steps by position.
     step_outputs: tuple[str | None, ...]
-    user_id: str
+    user_id: str  # audit data — the gate judges the STORE RECORD's binding
     run_id: str  # audit data — the resume does NOT check it
-    minted_at: float
-    lifetime_s: int  # the deployment's pause TTL, carried at mint
-
-    def expired(self, now: float) -> bool:
-        """True once ``now`` has passed the carried lifetime: the resume
-        validates against the CONTINUATION's carried value, so a knob
-        change never strands a live pause."""
-        return now >= self.minted_at + self.lifetime_s
-
-    def refuses_user(self, user_id: str) -> str | None:
-        """The user-mismatch reason, or None when the user owns it. The
-        plan binding — the resume's request naming this continuation's
-        pipeline — is the other replay guard, checked beside this one."""
-        if user_id != self.user_id:
-            return f"continuation is bound to user {self.user_id!r}, refusing user {user_id!r}"
-        return None
+    minted_at: float  # audit data — the gate judges the STORE RECORD's mint
+    lifetime_s: int  # audit data — the gate judges the STORE RECORD's mint
 
 
 def serialize_continuation(continuation: Continuation) -> str:

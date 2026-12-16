@@ -144,27 +144,63 @@ def _vendored_vllm_timeout_default(source: str):
     the graph phase runs at when the deployment sets nothing, and the number the
     worst-case derivation in ``genieai_dataprep_arangodb`` mirrors as
     ``_GRAPH_CALL_ATTEMPT_SECONDS``. A non-literal default (a name, an
-    expression) or any other assignment shape comes back as an
-    ``<unreadable ...>`` marker, and the assertion consuming this FAILS on a
-    marker: the derivation can only be tied to a number the source states.
+    expression), a value-less annotation, or ANY other assignment shape comes
+    back as an ``<unreadable ...>`` marker, and the assertion consuming this
+    FAILS on a marker: the derivation can only be tied to a number the source
+    states.
+
+    More than one assignment is a marker too, not the first one: the effective
+    value is the LAST executed, and a source scan cannot order conditional
+    re-assignments — returning the first would pin a value the client may never
+    use.
     """
+    assignments = []
     for node in ast.walk(ast.parse(source)):
         if not isinstance(node, (ast.Assign, ast.AnnAssign)):
             continue
         targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-        if not any(isinstance(t, ast.Name) and t.id == "VLLM_TIMEOUT" for t in targets):
-            continue
-        value = node.value
-        if (
-            isinstance(value, ast.Call)
-            and _callee_names(value.func) & {"getenv"}
-            and len(value.args) == 2
-            and isinstance(value.args[0], ast.Constant)
-            and value.args[0].value == "VLLM_TIMEOUT"
-        ):
-            return _literal_value(value.args[1])
-        return f"<unreadable assignment: {ast.unparse(value)}>"
-    return "<no VLLM_TIMEOUT assignment found>"
+        if any(isinstance(t, ast.Name) and t.id == "VLLM_TIMEOUT" for t in targets):
+            assignments.append(node)
+    if not assignments:
+        return "<no VLLM_TIMEOUT assignment found>"
+    if len(assignments) > 1:
+        return (
+            f"<{len(assignments)} VLLM_TIMEOUT assignments: the effective value is the last "
+            "executed, which a source scan cannot order>"
+        )
+    value = assignments[0].value
+    if value is None:
+        return "<unreadable assignment: an annotation with no value>"
+    if (
+        isinstance(value, ast.Call)
+        and _callee_names(value.func) & {"getenv"}
+        and len(value.args) == 2
+        and isinstance(value.args[0], ast.Constant)
+        and value.args[0].value == "VLLM_TIMEOUT"
+    ):
+        return _literal_value(value.args[1])
+    return f"<unreadable assignment: {ast.unparse(value)}>"
+
+
+def _overlay_graph_call_attempt_seconds(source: str):
+    """The literal ``_GRAPH_CALL_ATTEMPT_SECONDS`` the dataprep entry point assigns.
+
+    Parsed, not regex-matched: a prefix pattern certifies a mirror that does not
+    exist when the assignment's leading literal is only part of an expression
+    (``600.0 * 1.5`` captures 600.0 while the derivation runs at 900 s), and it
+    can read a line quoted inside a docstring above the real assignment. A
+    non-literal value or anything but ONE module-level assignment comes back as
+    an ``<unreadable ...>`` marker.
+    """
+    assignments = [
+        node
+        for node in ast.parse(source).body
+        if isinstance(node, ast.Assign)
+        and any(isinstance(t, ast.Name) and t.id == "_GRAPH_CALL_ATTEMPT_SECONDS" for t in node.targets)
+    ]
+    if len(assignments) != 1:
+        return f"<{len(assignments)} module-level _GRAPH_CALL_ATTEMPT_SECONDS assignments, expected exactly 1>"
+    return _literal_value(assignments[0].value)
 
 
 def test_the_vendored_graph_transformer_reads_vllm_timeout(comps):
@@ -209,16 +245,16 @@ def test_the_vendored_graph_transformer_reads_vllm_timeout(comps):
         "now resolves to and re-derive the derivation against it"
     )
     source = _overlay_dataprep_source()
-    mirrored = re.search(r"(?m)^_GRAPH_CALL_ATTEMPT_SECONDS\s*=\s*([0-9.]+)", source) if source else None
-    assert mirrored, (
-        "the dataprep entry point is not readable in this venue, or no longer names "
-        "_GRAPH_CALL_ATTEMPT_SECONDS — the vendored default can be read but not compared "
-        "with the derivation that mirrors it, which is the comparison that catches the "
-        "ceiling drifting away from what comps actually runs at"
+    mirrored = _overlay_graph_call_attempt_seconds(source) if source else "<not mounted>"
+    assert isinstance(mirrored, (int, float)), (
+        "the dataprep entry point is not readable in this venue, or its "
+        f"_GRAPH_CALL_ATTEMPT_SECONDS is not one literal assignment ({mirrored}) — the vendored "
+        "default can be read but not compared with the derivation that mirrors it, which is the "
+        "comparison that catches the ceiling drifting away from what comps actually runs at"
     )
-    assert float(default) == float(mirrored.group(1)), (
+    assert float(default) == float(mirrored), (
         f"comps' VLLM_TIMEOUT default moved to {default} s but the graph phase's worst-case "
-        f"derivation still mirrors {mirrored.group(1)} s per attempt (_GRAPH_CALL_ATTEMPT_SECONDS "
+        f"derivation still mirrors {mirrored} s per attempt (_GRAPH_CALL_ATTEMPT_SECONDS "
         "in genieai_dataprep_arangodb.py) — every other pin stays green while one dead graph call "
         f"costs (1 + 2) x {default} s against a ceiling derived for the old number, and the "
         "derived DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS budget rides on that ceiling: re-derive "

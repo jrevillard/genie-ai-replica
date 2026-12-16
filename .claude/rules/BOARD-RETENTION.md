@@ -24,13 +24,21 @@ then deleted from the board) only when ALL of these hold:
    that is newest by *either* id or `created_at` is kept. The two orders
    disagree on 3 MRs today (697, 948, 1213), so the check keeps both.
 5. It is **not referenced** by any `supersedes=` / `winner=` / `note <id>`
-   citation in any other note on the board (scan the whole board).
-6. It is **not inside the newest 100 non-system notes** (the gates' read
-   window, see below).
+   citation in any other note on the board (scan the whole board), and not
+   named by note id in any orchestrator state file either
+   (`~/.claude/state/*.json`: `waves[].go_note`, `landings[].go_note`,
+   `go-<MR>.json` `board_note`). State is part of the audit trail: a note a
+   state record points at stays.
+6. It is **not inside the newest 100 notes by note id** (the gate's read
+   window, see below). Order by id, not `created_at` — the two disagree.
+   The gate's page is 100 notes *before* the system-note filter, so the
+   by-id window here is the same page, system notes included.
 
-The archive runs in batches of at most 50 notes per pass, each batch
-verified against the rule before deletion, and the procedure starts with a
-dry run that only lists and counts the candidates.
+The archive runs in batches of at most 50 notes per pass, and the procedure
+starts with a dry run that only lists and counts the candidates. The board
+is shared and live: each note is re-checked (its named MR/issue state, its
+citations, the newest-grant test) and deleted in the same pass, never a
+batch verified once and deleted later.
 
 ## Never touched (any age)
 
@@ -50,7 +58,9 @@ Issue **#2806** (`Coordination board archive (do not reopen)`): created
 closed on purpose, holds archived markers VERBATIM (original id, author,
 timestamp, full body), one note per archived marker. Never edited, never
 deleted. No machine reads it. Restoring a marker = copy its note back to
-#1216 unchanged.
+#1216, but the restored note gets a NEW id: references held by id (board
+citations, state `go_note`/`board_note`) must be updated by hand, or the
+archive note records the old-id → new-id mapping while that happens.
 
 ## Why these bounds
 
@@ -68,8 +78,11 @@ over the last 30 days, ~940 of them one author's machine markers):
 
 - `gate_go.py` reads **one page** of the board,
   `notes?sort=desc&order_by=created_at&per_page=100`, and looks for
-  `merge-go-revoke` markers and for notes naming its MR/issue that are
-  newer than its dispatch anchor.
+  `merge-go-revoke` markers and for notes naming its MR/issue with an id
+  above its anchor. The anchor is a fixed literal id
+  (`4412242398`), not the note id of the current dispatch: for a dispatch
+  posted after that literal, the gate is over-inclusive (it also flags
+  notes older than the dispatch), never under-inclusive.
 - The API pages in **descending note id** while the gate filters by
   `created_at`: on the legacy region ids and dates disagree in 104 places,
   so the window is the newest 100 *by id*, not by date. Measured 2026-12-16:

@@ -1,37 +1,28 @@
 # Copyright (C) 2026 International Telecommunication Union (ITU)
 # SPDX-License-Identifier: Apache-2.0
-"""The pause continuation — a core model, serialized into the emitted events.
+"""The pause continuation — a core model, stored in the agent's run store.
 
 A paused segment ends with a continuation carrying everything the resumed
 segment needs: which pipeline stopped, at which step, the pending calls with
 their idempotency keys, and the step outputs needed to finish. The payload
-is opaque to the BFF — serialized into the emitted events, stored, handed
-back verbatim on the resume request; the core is the only validator of it.
+never leaves the agent (ADR-017 D3): the mint serializes it into the store
+record keyed by pause_id — encrypted at rest by the store adapter, the
+deployment's T9 answer — and the resumed segment reads it back by the
+pause_id the resume request names. The core is the only validator of it.
 
 The continuation is bound to the user who minted it and carries its own
-lifetime; the resume refuses a foreign user and an expired continuation.
-The payload is also SIGNED: with the deployment's pause secret the mint
-appends an HMAC over the serialized body and the resume verifies it, so a
-tampered or forged blob is the same unusable payload any corrupt string
-is (the knob is fail-closed — an unset secret keeps the pause path dark).
-The resume request's decision models (:class:`PauseDecision`,
-:class:`ResumeBody`) live beside it: they are the wire's ``{continuation,
-decisions[]}`` pair, validated here so the transport layer cannot widen
-the shape.
+lifetime; the resume refuses a foreign user and an expired continuation
+(the store record's binding and numbers, one clock). The resume request's
+decision models (:class:`PauseDecision`, :class:`ResumeBody`) live beside
+it: they are the wire's ``{pause_id, decisions[]}`` pair, validated here so
+the transport layer cannot widen the shape.
 """
 
 import hashlib
-import hmac
 import json
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
-
-MAC_SEPARATOR = "#"
-"""The signed continuation's separator: the wire form is
-``<payload>#<hmac-sha256-hex>``. The payload is compact JSON — it never
-ends with ``#`` — and the MAC is hex, so the LAST separator always bounds
-the payload, even when a string inside it carries one."""
 
 
 def canonical_json(value: dict) -> str:
@@ -157,13 +148,15 @@ class PauseDecision(BaseModel):
 
 
 class ResumeBody(BaseModel):
-    """The resume request's body (§6.1, verbatim): the continuation the BFF
-    stored verbatim and one decision per pending call. The core is the only
-    validator of the continuation — the BFF never opens it (AD-12)."""
+    """The resume request's body (ADR-017 D3): the pause_id of the stored
+    record to resume and one decision per pending call. The continuation
+    itself never travels — the agent loads it from its own store by the
+    pause_id, so the blob exists only at rest (encrypted) and in the core's
+    memory during a mint or a resume."""
 
     model_config = ConfigDict(extra="forbid")
 
-    continuation: str
+    pause_id: str = Field(min_length=1)
     decisions: tuple[PauseDecision, ...]
 
 
@@ -202,41 +195,19 @@ class Continuation(BaseModel):
         return None
 
 
-def sign_continuation(raw: str, secret: str) -> str:
-    """The continuation's signed wire form: HMAC-SHA256 (hex) over the raw
-    payload bytes, appended after the separator. The continuation is an
-    UNAUTHENTICATED client-held blob — the BFF stores it opaque and hands
-    it back verbatim — so an unsigned payload lets a forger craft step
-    indices, pending calls and options and book an arbitrary slot. The
-    MAC is the deployment's integrity fact: only payloads this service
-    serialized verify, because only it holds the secret."""
-    mac = hmac.new(secret.encode("utf-8"), raw.encode("utf-8"), hashlib.sha256).hexdigest()
-    return f"{raw}{MAC_SEPARATOR}{mac}"
+def serialize_continuation(continuation: Continuation) -> str:
+    """The continuation's stored form: compact JSON. The at-rest
+    transformation (the T9 encryption) is the store adapter's — the core
+    hands the serialized payload over the port, opaque."""
+    return continuation.model_dump_json()
 
 
-def serialize_continuation(continuation: Continuation, *, secret: str | None = None) -> str:
-    """The continuation's wire form: compact JSON, opaque to the BFF. With
-    a ``secret`` the payload is signed (:func:`sign_continuation`) — the
-    orchestrator's mint signs and its resume verifies, passing the same
-    deployment knob through both."""
-    raw = continuation.model_dump_json()
-    return sign_continuation(raw, secret) if secret else raw
-
-
-def parse_continuation(raw: str, *, secret: str | None = None) -> Continuation | None:
-    """The continuation back from its wire form, or None on any invalid
-    payload — a truncated, forged or foreign-shaped string never crashes
-    the resume; it is refused. With a ``secret`` the payload MUST carry a
-    verifying MAC: a missing or mismatched one is the same unusable-
-    never-crash refusal as any invalid payload."""
-    if secret:
-        payload, separator, mac = raw.rpartition(MAC_SEPARATOR)
-        if not payload or not separator or not mac:
-            return None
-        expected = hmac.new(secret.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(mac, expected):
-            return None
-        raw = payload
+def parse_continuation(raw: str) -> Continuation | None:
+    """The continuation back from its stored form, or None on any invalid
+    payload — a truncated, tampered or foreign-shaped string never crashes
+    the resume; it is refused (the store adapter's decrypt raises the
+    typed corrupt answer for what decryption cannot undo; this parse is
+    the shape's own gate)."""
     try:
         return Continuation.model_validate_json(raw)
     except (ValidationError, ValueError):

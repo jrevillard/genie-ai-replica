@@ -11,17 +11,14 @@ from pydantic import ValidationError
 
 from agent.continuation import (
     Continuation,
+    PauseDecision,
     PendingCall,
+    ResumeBody,
     canonical_json,
     derive_idempotency_key,
     parse_continuation,
     serialize_continuation,
 )
-
-# The signing secret the suite's round-trips use — the same value the
-# conftest's orchestrator config carries, so a mint→resume round-trip
-# verifies end to end.
-PAUSE_SECRET = "the-tests-pause-signing-secret"
 
 
 def a_pending_call(**overrides) -> PendingCall:
@@ -82,35 +79,20 @@ def test_a_corrupt_payload_parses_to_none():
     assert parse_continuation('{"version": 1, "pipeline": "errand"}') is None
 
 
-def test_a_signed_continuation_round_trips_and_an_unsigned_one_refuses():
-    """The continuation is an UNAUTHENTICATED client-held blob — the BFF
-    stores it opaque and hands it back verbatim — so the mint signs it and
-    the resume verifies the signature: the honest mint→resume round-trip
-    still parses losslessly under the secret, while a payload forged from
-    scratch (any well-formed continuation JSON) carries no verifying MAC
-    and parses to None. Swapping the MAC check for a pass-through reds
-    THIS pin."""
-    continuation = a_continuation()
-    signed = serialize_continuation(continuation, secret=PAUSE_SECRET)
-    assert signed != serialize_continuation(continuation)
-    parsed = parse_continuation(signed, secret=PAUSE_SECRET)
-    assert parsed == continuation
-    # A forged-from-scratch payload: valid JSON, no MAC appended.
-    assert parse_continuation(continuation.model_dump_json(), secret=PAUSE_SECRET) is None
-    # Unset secret (the None default) keeps reading the raw payload.
-    assert parse_continuation(serialize_continuation(continuation)) == continuation
-
-
-def test_a_tampered_signed_payload_parses_to_none():
-    """A MAC over the payload makes the blob tamper-evident: flipping one
-    character of the serialized body (here a step_index digit) breaks the
-    signature and the payload parses to None — the same unusable-never-
-    crash contract as a corrupt payload. Verifying against the UNtampered
-    bytes, or appending the MAC after the tamper, reds THIS pin."""
-    signed = serialize_continuation(a_continuation(step_index=1), secret=PAUSE_SECRET)
-    tampered = signed.replace('"step_index":1', '"step_index":9')
-    assert tampered != signed
-    assert parse_continuation(tampered, secret=PAUSE_SECRET) is None
+def test_the_resume_body_names_the_pause_never_the_blob():
+    """The resume request (ADR-017 D3) carries the pause_id and the
+    decisions — the blob never travels again: it is minted, stored and
+    read inside the agent's own store. A resume body that still tried to
+    carry a `continuation` field is refused by the model (extra=forbid),
+    and the pause_id is REQUIRED — an unnamed pause has nothing to load."""
+    body = ResumeBody(pause_id="p" * 32, decisions=(PauseDecision(call_index=0, approve=True),))
+    assert body.pause_id == "p" * 32
+    with pytest.raises(ValidationError):
+        ResumeBody(pause_id="", decisions=())
+    with pytest.raises(ValidationError):
+        ResumeBody.model_validate(
+            {"pause_id": "p" * 32, "decisions": [], "continuation": "a signed blob rides no more"}
+        )
 
 
 def test_canonical_json_keeps_the_ascii_form_the_fingerprint_hashed():

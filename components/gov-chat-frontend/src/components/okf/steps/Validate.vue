@@ -89,10 +89,10 @@
             )
           }}
         </p>
-        <p v-if="!dedupGroups.length" class="okf-step-validate__dedup-empty">
+        <p v-if="!dedupGroups.length && dedupLoadComplete" class="okf-step-validate__dedup-empty">
           {{ translate('okf.editor.dedup.empty', 'No duplicate groups found.') }}
         </p>
-        <template v-else>
+        <template v-else-if="dedupGroups.length">
           <div v-for="g in exactGroups" :key="g.keeper" class="okf-step-validate__dedup-exact">
             <DsStatusTag variant="danger" small>
               {{ translate('okf.editor.dedup.exact', 'Exact duplicate') }}

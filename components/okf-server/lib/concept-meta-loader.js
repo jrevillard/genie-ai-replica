@@ -57,6 +57,9 @@ const dbService = require('../shared-lib/db-connection-service');
 // require here would drag concept-meta-service's whole graph into every
 // loader consumer and make the cycle structurally possible the day that
 // hub reaches back for a shared read helper).
+// The memo is assumed immutable for the process lifetime: ELIGIBLE_ROW is a
+// frozen literal in concept-meta-service, not configuration, so a later swap
+// of the export (a test mocking after a first walk) is not observed here.
 let eligibleRow = null;
 const ELIGIBLE_ROW = () => {
   if (eligibleRow === null) {

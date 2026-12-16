@@ -44,7 +44,7 @@
             )
           }}
         </p>
-        <p v-if="!groups.length" data-test-id="okf-dedup-empty" class="okf-dedup__empty">
+        <p v-if="!groups.length && loadComplete" data-test-id="okf-dedup-empty" class="okf-dedup__empty">
           {{ translate('okf.editor.dedup.empty', 'No duplicate groups found.') }}
         </p>
 

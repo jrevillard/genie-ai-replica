@@ -7,6 +7,40 @@ change requires manual action from deployers.
 ---
 
 ## Unreleased
+## Unreleased
+
+### A deployment that serves the agent must provision the audit key
+
+Every dispatched tool call writes an audit row whose arguments rest only as
+an HMAC digest under `AGENT_AUDIT_KEY` (ADR-018 R9: a bare hash is an
+enumeration oracle; the key is dedicated — distinct from
+`AGENT_PAUSE_SECRET`, which a holder could use to forge an approval). The
+knob is REQUIRED at the agent's config load: an unset (or blank) value
+refuses the deployment — the agent's run surface answers `503` naming the
+knob until it is set, exactly the missing-budget-knob posture.
+
+**Manual step required** for every deployment that serves the agent:
+
+- **Compose and Ansible**: set `AGENT_AUDIT_KEY` to a per-venue secret
+  (any long random string; generate one the same way as
+  `AGENT_PAUSE_SECRET`). The `.env` template documents the row.
+- **Kubernetes**: create the Secret `agent-audit-secret` carrying the key
+  `AGENT_AUDIT_KEY` in the app namespace — the chart wires it as an
+  optional `secretKeyRef`, so the pods render before the Secret exists
+  and the run surface refuses by name until it lands.
+- **Run the store migrations** before starting the new agent image: they
+  provision the three new collections (`agentRuns`, `agentUsage`,
+  `agentToolAudit`) with their 90-day TTL indexes
+  (`AGENT_RUN_RETENTION_DAYS`, default 90).
+
+A deployment that must not serve agent runs keeps `agent.enabled=false`
+(or `AGENT_ENABLED=0` on Compose) and provisions nothing.
+
+Also on this slice: the chart refuses a render that serves the agent
+without the logs tier (`observability.logs.enabled`) — the run-event
+trace's retention IS the log sink's figure, and a sink-less agent would
+emit its trace nowhere. Enable the logs tier or switch the agent off.
+
 
 ### A deployment that serves the agent must name the runtime it serves
 

@@ -179,9 +179,6 @@ function createConceptDedup(deps) {
     // publish the same conjunct and the same reasons).
     listEligibleIds,
     gradeLoad,
-    // The eligible-row AQL fragment, from its one home through the host:
-    // the domain states the policy, the store carries it.
-    eligibleRow,
     deleteConcept,
     audit,
     logger,
@@ -196,7 +193,7 @@ function createConceptDedup(deps) {
   const resultCache = new Map();
 
   async function repoVersion(repo_id) {
-    const v = await store.repoVersionStamp(repo_id, { eligibleRow });
+    const v = await store.repoVersionStamp(repo_id);
     return (v.count || 0) + ':' + String(v.stamp || 'none');
   }
 
@@ -212,7 +209,7 @@ function createConceptDedup(deps) {
     const out = [];
     let lastId = '';
     for (;;) {
-      const page = await store.loadDedupPage(repo_id, lastId, PAGE, { eligibleRow });
+      const page = await store.loadDedupPage(repo_id, lastId, PAGE);
       out.push(...page);
       if (onProgress) onProgress(out.length);
       await yieldNow(); // the event loop breathes between pages

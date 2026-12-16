@@ -469,7 +469,7 @@ function createCrawlConversionService(deps) {
 
   async function closeOneArm(key, arm) {
     try {
-      await closeConversionOwned(arm.repo_id, arm.started_at, arm.patch, arm.replace === true);
+      await store.closeConversionOwned(arm.repo_id, arm.started_at, arm.patch, arm.replace === true);
     } catch (err) {
       logger.warn('Armed conversion close failed (non-fatal) - the strand stays armed', {
         repo_id: arm.repo_id,
@@ -514,11 +514,11 @@ function createCrawlConversionService(deps) {
    */
   async function closeConversionDurably(repoId, startedAt, patch, { replace = false } = {}) {
     try {
-      return { written: await closeConversionOwned(repoId, startedAt, patch, replace), armed: false };
+      return { written: await store.closeConversionOwned(repoId, startedAt, patch, replace), armed: false };
     } catch (err) {
       logger.warn('Conversion close failed once - retrying', { repo_id: repoId, error: err.message });
       try {
-        return { written: await closeConversionOwned(repoId, startedAt, patch, replace), armed: false };
+        return { written: await store.closeConversionOwned(repoId, startedAt, patch, replace), armed: false };
       } catch (retryErr) {
         logger.error('Conversion close failed twice - the strand is armed for a sweep to close', {
           repo_id: repoId,
@@ -529,10 +529,6 @@ function createCrawlConversionService(deps) {
         return { written: false, armed: true };
       }
     }
-  }
-
-  async function closeConversionOwned(repoId, startedAt, patch, replace = false) {
-    return store.closeConversionOwned(repoId, startedAt, patch, replace);
   }
 
   /** The INTERRUPTED-record vocabulary - ONE, TWO writers (the sweep and the

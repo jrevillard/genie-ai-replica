@@ -36,6 +36,20 @@ const os = require('node:os');
 const { isExpectedAbsence } = require('../shared-lib/arango-absence');
 
 const JOBS_COLLECTION = 'okf_async_jobs';
+
+/** The job store could not be reached: the code/status pair is the envelope
+ * consumers match (the error handler echoes the code, the message is fixed so
+ * the driver's text - internal hosts, ports - never reaches the caller). */
+class JobStoreUnavailableError extends Error {
+  constructor(cause) {
+    super('the job store is unreachable');
+    this.name = 'JobStoreUnavailableError';
+    this.code = 'JOB_STORE_UNAVAILABLE';
+    this.status = 503;
+    this.cause = cause;
+  }
+}
+
 // The lease pair, the head-suite shape: a heartbeat/refresh every 10 s and a
 // fresh window of 6 beats (a lease expiring BETWEEN two refreshes would make
 // the cross-replica protection silently a no-op).
@@ -271,22 +285,12 @@ function createJobRegistry({ prefix, cap = 100, db = null }) {
       // The store unavailable is one answer however it surfaces: the resolver
       // rejects during an Arango outage (it retries, then gives up) exactly as
       // a read on an acquired handle does, and neither may read as "absent".
-      const unavailable = (err) => {
-        // Fixed message: the error handler echoes it to the caller, and the
-        // driver's own text can carry internal hosts and ports. The cause
-        // rides along for the server-side log.
-        const e = new Error('the job store is unreachable');
-        e.cause = err;
-        e.code = 'JOB_STORE_UNAVAILABLE';
-        e.status = 503;
-        return e;
-      };
       let handle;
       try {
         handle = await dbHandle();
       } catch (err) {
         if (local) return { ...local };
-        throw unavailable(err);
+        throw new JobStoreUnavailableError(err);
       }
       if (!handle) return local ? { ...local } : null;
       let doc = null;
@@ -302,7 +306,7 @@ function createJobRegistry({ prefix, cap = 100, db = null }) {
         // is a gateway/proxy answer, i.e. a fault on the way to the store.
         if (!isExpectedAbsence(err)) {
           if (local) return { ...local };
-          throw unavailable(err);
+          throw new JobStoreUnavailableError(err);
         }
       }
       if (!doc) return local ? { ...local } : null;

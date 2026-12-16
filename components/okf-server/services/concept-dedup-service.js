@@ -35,7 +35,6 @@ function build() {
     nearDupFinder: findNearDuplicateGroupsDetailed,
     listEligibleIds,
     gradeLoad,
-    eligibleRow: ELIGIBLE_ROW,
     deleteConcept: (...args) => require('./ingest-service').deleteConcept(...args),
     audit: require('./audit-service'),
     logger,

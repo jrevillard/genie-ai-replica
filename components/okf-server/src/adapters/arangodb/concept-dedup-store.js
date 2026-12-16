@@ -9,12 +9,14 @@
 
 const { assertPort } = require('../../domain/port-check');
 
-function createConceptDedupStore({ getDb }) {
+function createConceptDedupStore({ getDb, eligibleRow }) {
+  // The eligible-row fragment is injected by the host (it belongs to
+  // lib/eligible-row.js; an adapter reaches no legacy helper, gate C3) and
+  // closed over here: one path for one string, and the ops keep their plain
+  // signatures.
   const store = {
-    async repoVersionStamp(repoId, { eligibleRow } = {}) {
-      // The eligible-row fragment is injected by the host (it belongs to
-      // lib/eligible-row.js; an adapter reaches no legacy helper, gate C3):
-      // one AGGREGATE row - count + max(updated_at) - not a corpus read.
+    async repoVersionStamp(repoId) {
+      // One AGGREGATE row - count + max(updated_at) - not a corpus read.
       const db = await getDb();
       const rows = await (
         await db.query(
@@ -27,12 +29,12 @@ function createConceptDedupStore({ getDb }) {
       return rows[0] || {};
     },
 
-    async loadDedupPage(repoId, lastId, page, { eligibleRow } = {}) {
+    async loadDedupPage(repoId, lastId, page) {
       const db = await getDb();
       // #2579 - the concept_id KEYSET (the same walk lib/concept-meta-loader
       // gives the validation report): the page starts AFTER the last id of
       // the previous one, so a corpus moving under the load cannot shift it.
-      // The row filter is the injected eligible-row fragment (#2698).
+      // The row filter is the closed-over eligible-row fragment (#2698).
       return await (
         await db.query(
           `FOR m IN okf_concepts_meta FILTER ${eligibleRow} ` +

@@ -33,8 +33,8 @@ function makeDeps(overrides = {}) {
     store,
     jobs: createJobRegistry({ prefix: 'dd' }),
     nearDupFinder: jest.fn((rows) => ({ groups: [], complete: true, comparisons: rows.length, cap: null })),
-    // The corpus evidence pair (#2694) and the eligible-row fragment, injected
-    // by the host in production: the walk's ids cover its rows here.
+    // The corpus evidence pair (#2694), injected by the host in production:
+    // the walk's ids cover its rows here.
     listEligibleIds: jest.fn(async () => ['a', 'b']),
     gradeLoad: jest.fn((rows, ids) => {
       const read = new Set(rows.map((r) => r.concept_id));
@@ -46,7 +46,6 @@ function makeDeps(overrides = {}) {
         missed: missed.length
       };
     }),
-    eligibleRow: 'm.repo_id == @r AND m.index_status != "rejected"',
     deleteConcept: jest.fn(async () => ({ meta: 1, chunks: 1, has_source: 1, links_to: 1, entity: 1 })),
     audit: { writeAudit: jest.fn(async () => ({})) },
     logger: { info: jest.fn(), error: jest.fn(), warn: jest.fn(), debug: jest.fn() },

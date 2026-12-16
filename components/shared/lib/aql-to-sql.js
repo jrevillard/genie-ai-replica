@@ -289,8 +289,9 @@ class AqlToSqlTranslator {
           );
           if (clauseSegment) {
             throw new AqlUnsupportedShapeError(
-              `A nested-FOR join condition inside a ${clauseSegment.keyword} clause cannot be expressed: ` +
-                'the join must be a FILTER conjunct.'
+              'A nested-FOR join condition inside ' +
+                `${/^[AEIOU]/i.test(clauseSegment.keyword) ? 'an' : 'a'} ${clauseSegment.keyword} clause cannot be ` +
+                'expressed: the join must be a FILTER conjunct.'
             );
           }
           // Otherwise the pattern appears only outside a FILTER clause
@@ -378,7 +379,7 @@ class AqlToSqlTranslator {
                 // subquery or an atom. On a compound value
                 // (`n = d.a[0] == d.b[0]`) the index belongs to the last
                 // sub-operand, and moving it would index the comparison.
-                if (this._isParenGroup(inner) || /^[A-Za-z_][\w.]*((\[[^\[\]]*\])|(\([^()]*\)))*$/.test(inner)) {
+                if (this._isParenGroup(inner) || /^[A-Za-z_][\w.]*((\[[^\]]*\])|(\([^()]*\)))*$/.test(inner)) {
                   isArrayIndex = true;
                   expr = inner;
                 }
@@ -472,18 +473,21 @@ class AqlToSqlTranslator {
    * and a real service query relies on the translation of that text
    * today.
    *
-   * @param {string} text - the filter remainder after the join strip
+   * @param {string} text - the filter remainder after the join strip, or
+   *   a LET value about to be hoisted into the WITH clause
    */
   _requireReadableFilter(text) {
     const refused = () => {
       throw new AqlUnsupportedShapeError(
-        `A nested-FOR join condition leaves an unreadable filter ('${text.trim()}'): ` +
+        `A nested-FOR join condition leaves an unreadable filter ('${original.trim()}'): ` +
           'the remainder is not a complete expression.'
       );
     };
     // AQL array expansion `[*]` is content the expression translation
     // rewrites to `[]`: the scan reads the rewritten form, so its `*` is
-    // never a dangling arithmetic operator.
+    // never a dangling arithmetic operator. The message keeps the text
+    // the query wrote.
+    const original = text;
     text = text.replace(/\[\*\]/g, '[]');
     const spans = this._literalSpans(text);
     // An unterminated literal cannot be read: the scan would treat its

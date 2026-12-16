@@ -245,7 +245,9 @@ def test_load_of_a_corrupt_envelope_is_corrupt_never_a_crash():
     """The DECRYPT guards the blob; the ENVELOPE has its own guard: a doc
     whose fields are missing or mistyped (a hand-edited or half-migrated
     row) is :class:`PauseCorrupt` — the invalid-payload refusal — never a
-    KeyError that reads as a 500."""
+    KeyError that reads as a 500. The numeric fields must be numbers and
+    the identity fields strings: a numeric nonce would pass load and only
+    surface as a consume that can never match."""
     db = FakeDb()
     asyncio.run(_store(db).save(_record()))
     db.docs[PAUSE_ID].pop("nonce")
@@ -253,6 +255,10 @@ def test_load_of_a_corrupt_envelope_is_corrupt_never_a_crash():
         asyncio.run(_store(db).load(PAUSE_ID))
     db.docs[PAUSE_ID]["nonce"] = NONCE
     db.docs[PAUSE_ID]["minted_at"] = "not-a-number"
+    with pytest.raises(PauseCorrupt):
+        asyncio.run(_store(db).load(PAUSE_ID))
+    db.docs[PAUSE_ID]["minted_at"] = 1000.0
+    db.docs[PAUSE_ID]["nonce"] = 42
     with pytest.raises(PauseCorrupt):
         asyncio.run(_store(db).load(PAUSE_ID))
 

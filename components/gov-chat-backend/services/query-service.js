@@ -1819,8 +1819,9 @@ class QueryService {
         queryId,
         response: opeaResponseContent,
         // The body's metadata is the CLIENT projection: the persisted doc
-        // took the full block above (the pause's signed continuation and
-        // its single-use fact live only there — AD-12); a metadata without
+        // took the display block above (the continuation itself and its
+        // single-use fact live in the agent's own store now, keyed by
+        // pause_id — ADR-017 D3); a metadata without
         // a pause rides back as the same reference (the legacy branches'
         // bytes unchanged).
         metadata: clientFacingMetadata(opeaMetadata),

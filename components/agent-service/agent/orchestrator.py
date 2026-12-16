@@ -1356,6 +1356,12 @@ class RequestOrchestrator:
                 )
                 self._memory_persists.add(persist)
                 persist.add_done_callback(self._memory_persists.discard)
+        # A resumed path reaches here with the pause consumed and the
+        # terminal DELIVERED: the re-arm on the cancel branch above is safe
+        # precisely because there is NO await between the governed run's
+        # return and this return — a cancel cannot land after a delivered
+        # terminal and spuriously re-arm. Any await added before `return
+        # usage` must keep that property or re-derive the re-arm's window.
         return usage
 
     async def drain_memory_persists(self) -> None:

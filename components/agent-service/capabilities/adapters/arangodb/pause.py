@@ -179,7 +179,7 @@ class ArangoPauseStore:
             name
             for name in ("minted_at", "lifetime_s", _TTL_FIELD)
             if isinstance(doc.get(name), bool) or not isinstance(doc.get(name), (int, float))
-        ]
+        ] + [name for name in ("_key", "nonce", "user_binding") if not isinstance(doc.get(name), str)]
         if missing or mistyped:
             raise PauseCorrupt(
                 f"the stored pause {pause_id!r} has a corrupt envelope (missing: {missing}, mistyped: {mistyped})"

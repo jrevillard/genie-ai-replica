@@ -819,30 +819,31 @@ module.exports = (queryService) => {
    *       404:
    *         description: |
    *           The query does not exist, is owned by someone else, or names
-   *           no pause under the given id — the first two share one answer,
-   *           existence is never revealed.
+   *           no pause under the given id (the first two share one answer,
+   *           existence is never revealed), or the agent store answers
+   *           not-found for the pause (ADR-017 D3 — swept past its grace).
    *       409:
-   *         description: The pause was already decided (single use).
+   *         description: The pause was already decided (single use — the
+   *           agent store's own answer, relayed verbatim).
    *       410:
-   *         description: The pause's minted lifetime has passed, or its turn no longer exists.
+   *         description: The pause's minted lifetime has passed (the agent
+   *           store's own answer, relayed verbatim).
    *       422:
    *         description: |
    *           Two shapes. `PAUSE_ARITY_UNSUPPORTED`: the pause does not carry
    *           exactly one pending call, the one decision this endpoint
    *           records (the core mints one call per pause; zero is refused
-   *           too — the single use would be burned before the agent's
-   *           resume validation refuses the coverage gap). `resume_refused`: the
-   *           agent service refused the resumed run BEFORE its stream
-   *           opened (ADR-017 D3b — an unusable, unsigned, expired or
-   *           foreign continuation, a pipeline mismatch, a decision-coverage
-   *           gap, or an option outside the set); the recorded decision was
-   *           reverted, so a repaired retry can succeed.
+   *           too). `resume_refused`: the agent's store gate refused the
+   *           resume BEFORE its stream opened (a foreign binding, a
+   *           pipeline mismatch, a decision-coverage gap, or an option
+   *           outside the set) — a refusal consumes nothing, so a repaired
+   *           retry can succeed.
    *       502:
    *         description: |
    *           Agent service unavailable. A start failure this early means
-   *           the resumed run never opened its stream — the recorded
-   *           decision was reverted, and the pause can be decided again
-   *           once the service recovers.
+   *           the resumed run never opened its stream — nothing was
+   *           consumed, and the pause can be decided again once the
+   *           service recovers.
    */
   router.post('/:queryId/agent-pause/:pauseId/decision', async (req, res) => {
     const streamStartTime = Date.now();
@@ -861,43 +862,18 @@ module.exports = (queryService) => {
         .json({ error: 'DECISION_CALL_INDEX_REQUIRED', message: 'decision.call_index must be a non-negative integer' });
     }
 
-    // The single-use decision's insurance (the revert half of the record):
-    // a consumed decision whose resumed run never started must un-consume.
-    // Best-effort by contract — the caller is already on a failing path, a
-    // revert failure is logged and swallowed, never thrown over the
-    // original error.
-    let decisionRecorded = false;
-    // The revert call itself — ONE literal, two consumers: the
-    // start-failure helper below and the writer's in-stream refusal hook
-    // (ADR-017 D3b). Both best-effort; each keeps its own error contract.
-    const revertDecision = () => queryService.revertAgentPauseDecision(queryId, pauseId);
-    const revertDecisionIfStartFailed = async () => {
-      // Nothing was consumed yet (a refusal at resolution/arity/validation
-      // time): there is nothing to un-consume. The SSE stream opened
-      // (200 + headers sent): the relay owns the turn from here — the
-      // decision stands. A JSON refusal (4xx/5xx) or a silent client-gone
-      // return AFTER the record reads as a start that never happened.
-      if (!decisionRecorded || (res.headersSent && res.statusCode === 200)) {
-        return;
-      }
-      try {
-        await revertDecision();
-      } catch (revertError) {
-        logger.error(`Error reverting agent pause decision for query ${queryId}: ${revertError.message}`, {
-          stack: revertError.stack
-        });
-      }
-    };
-
     try {
-      // The refusals, in order and each with its reason, live on the
-      // service: ownership (a foreign query and a missing one share one
-      // 404), the pause's existence and its id match (one 404). The decision
-      // body's semantic pairing (approve vs chosen_option per pause kind)
-      // is the core's resume validation: the agent validates the resume
-      // BEFORE its stream opens (ADR-017 D3b), so a refusal arrives as a
-      // pre-stream 4xx JSON answer this route's start-failure revert
-      // consumes — never as a failure stranded behind an opened 200.
+      // The OWNERSHIP 404s stay the BFF's (ADR-017 D3: the session door):
+      // a foreign query and a missing one share one 404, the pause's
+      // existence and its id match share another. The single-use fact is
+      // NOT the BFF's anymore — the agent's store gate consumes and
+      // refuses atomically BEFORE its stream opens (ADR-017 D3), and its
+      // 404/409/410/422 answers are relayed verbatim by the writer's
+      // refusal ladder. There is no start-failure revert to run: the BFF
+      // holds no single-use fact to revert. A start failure that never
+      // reached the gate consumed nothing; one that died mid-gate is the
+      // documented residual window (docs/agentic-wire-contract.md, the
+      // residual-window note) — consumed, bounded by the TTL erasure.
       const pauseContext = await queryService.resolveAgentPause(queryId, userId, pauseId);
 
       // The arity honesty: this endpoint records ONE decision, and the core
@@ -915,33 +891,8 @@ module.exports = (queryService) => {
         });
       }
 
-      // The single-use write: ONE conditional UPDATE over the doc's pause
-      // block (decided != true, inside the minted lifetime) — its count
-      // decides recorded / already-decided / expired. It runs BEFORE the
-      // resumed run starts: the gate backstops the run.
-      const record = await queryService.recordAgentPauseDecision(queryId, pauseId, decision);
-      if (record.status === 'already_decided') {
-        return res
-          .status(409)
-          .json({ error: 'PAUSE_ALREADY_DECIDED', message: 'this pause was already decided — single use' });
-      }
-      if (record.status === 'expired') {
-        // A null lifetime is the doc-vanished classification: there is no
-        // minted lifetime to name, and "null seconds" is not a sentence.
-        return res.status(410).json({
-          error: 'PAUSE_EXPIRED',
-          message:
-            record.lifetime_s === null || record.lifetime_s === undefined
-              ? 'the pause expired, or its turn no longer exists'
-              : `the pause expired — its minted lifetime was ${record.lifetime_s} seconds`
-        });
-      }
-      // From here the single use IS consumed: any start failure before the
-      // SSE headers reverts it (the revert calls below).
-      decisionRecorded = true;
-
       // The resumed turn starts like a normal one: a fresh queries doc (the
-      // paused turn's doc keeps its paused outcome and the decided block),
+      // paused turn's doc keeps its paused outcome and the display block),
       // the ORIGINAL question and the stored plan replayed into the run
       // body, and the SSE relayed back by the same frame machinery — the
       // response IS the resumed run's stream. No language rides the decision
@@ -982,33 +933,42 @@ module.exports = (queryService) => {
         // for one answer. Server-derived (the path's queryId), never the body.
         { skipFanoutCarrier: true, resumedFrom: queryId }
       );
-      await proxyAgentRun({
-        res,
-        queryService,
-        queryId: resumedQueryId,
-        queryData: resumeQueryData,
-        authHeaders,
-        targetLanguage: '',
-        translator: null,
-        streamStartTime,
-        handleStreamDone,
-        resume: { continuation: pauseContext.pause.continuation, decisions: [decision] },
-        // The in-stream refusal revert (ADR-017 D3b): a resume the agent
-        // refuses after the SSE 200 opened fires this hook through the
-        // `resume_refused` marker event — the start-failure revert below
-        // cannot (its predicate reads a 200-with-headers as a started run).
-        // Best-effort by the same contract as the revert helper.
-        onResumeRefused: revertDecision
-      });
-      // The start-failure revert. The single-use decision was consumed
-      // BEFORE the resumed run existed; a start that never opened its SSE
-      // stream (a proxy refusal — 429/502/503/504 — answered as client JSON,
-      // a posture throw, a user abort) must un-consume it, or every retry
-      // 409s forever on a run that never started. The predicate is the SSE
-      // start itself: 200 with headers sent. Once the stream opened, the
-      // relay owns the turn — a mid-stream failure is the resumed run's
-      // failure, reported through the stream, and the decision stands.
-      await revertDecisionIfStartFailed();
+      try {
+        await proxyAgentRun({
+          res,
+          queryService,
+          queryId: resumedQueryId,
+          queryData: resumeQueryData,
+          authHeaders,
+          targetLanguage: '',
+          translator: null,
+          streamStartTime,
+          handleStreamDone,
+          // ADR-017 D3: the resume names the pause_id — the agent loads the
+          // record from its own store, validates against it and consumes it
+          // atomically BEFORE its stream opens. A refusal (404/409/410/422)
+          // is the relayed JSON answer; a store outage (503) means the
+          // consume never committed — both leave the pause decidable.
+          resume: { pause_id: pauseId, decisions: [decision] }
+        });
+      } finally {
+        // Any outcome where the SSE never opened leaves the JUST-CREATED
+        // resumed doc as a phantom unanswered turn — a double-click or a
+        // retry on a decided pause would accumulate one per attempt: a
+        // pre-stream JSON refusal (non-200), a client that vanished before
+        // the relay wrote anything, or a throw before any header. Delete
+        // the doc THIS request created (a racing winner created and keeps
+        // a different key; a retry recreates a fresh doc, so deletion can
+        // never strand a retry behind a stale one).
+        const unstreamed = !res.headersSent || (res.statusCode && res.statusCode !== 200);
+        if (unstreamed) {
+          try {
+            await queryService.deleteQuery(resumedQueryId);
+          } catch (cleanupError) {
+            logger.warn(`could not delete the refused resumed doc ${resumedQueryId}: ${cleanupError.message}`);
+          }
+        }
+      }
     } catch (error) {
       logger.error(`Error deciding agent pause for query ${req.params.queryId}: ${error.message}`, {
         stack: error.stack
@@ -1018,11 +978,6 @@ module.exports = (queryService) => {
         // there is nothing safe to write from here.
         return;
       }
-      // A start failure that THREW before any headers (initStreamQuery, the
-      // posture resolution): the same un-consume, before the refusal is
-      // rendered. Best-effort — a revert failure must not mask the
-      // original error (the helper logs its own).
-      await revertDecisionIfStartFailed();
       if (error.statusCode === 401) {
         res.status(401).json({ error: 'UNAUTHENTICATED', message: error.message });
       } else if (error.statusCode && error.code) {
@@ -1109,11 +1064,11 @@ module.exports = (queryService) => {
     // DONE frame below, and the persisted doc carries it too.
     //
     // The frame carries the CLIENT projection of the metadata: the pause
-    // block's server-side pair (the signed continuation, the `decided`
-    // single-use fact) never rides the wire — AD-12. The `metadata` object
-    // itself keeps the full block: finalizeStreamQuery below persists it
-    // (the decision endpoint resumes from the stored continuation), so the
-    // strip must never mutate it.
+    // state's server-side pair (the continuation, keyed by `pause_id`, and
+    // the single-use fact) lives in the agent's own store — never on the
+    // wire, never in the persisted doc (ADR-017 D3). The `metadata` object
+    // itself keeps the display block: finalizeStreamQuery below persists
+    // it, so the strip must never mutate it.
     res.write(`data: ${JSON.stringify({ type: 'metadata', ...clientFacingMetadata(metadata), responseTime })}\n\n`);
 
     if (translateNow) {

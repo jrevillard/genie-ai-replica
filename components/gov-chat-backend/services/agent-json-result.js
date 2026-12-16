@@ -119,6 +119,11 @@ const RUN_REFUSALS = {
   503: { fallback: 'budget_configuration_missing', event: 'AgentJsonResult.run_surface_unconfigured' },
   422: { fallback: 'invalid_run_request', event: 'AgentJsonResult.run_request_invalid' },
   403: { fallback: 'scope_refused', event: 'AgentJsonResult.scope_refused' }
+  // NO 404/409/410 rows: the pause gate's refusals (ADR-017 D3) answer the
+  // DECISION endpoint's resume, and the JSON entry never resumes — its run
+  // body carries no `resume`. One of those statuses here is a misrouted
+  // request, and the catch-all upstream failure reports it honestly (502)
+  // instead of lending it the pause-gate's client-facing meaning.
 };
 
 /**
@@ -647,9 +652,10 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
   // client-facing strip lives at query-service's tail (`clientFacingMetadata`,
   // whose projection the pause render re-reads), the same
   // producer-full/consumer-projected split the metadata field already
-  // follows. Nothing of the signed `continuation` or the `decided`
-  // single-use fact may reach a client byte — the tail's strip is what
-  // protects that (pinned by the no-continuation sweeps on both carriers).
+  // follows. A new block carries no `continuation` and no `decided` (both
+  // live in the agent's store now, ADR-017 D3) — the tail's strip is the
+  // LEGACY docs' guard (pinned by the no-continuation sweeps on both
+  // carriers).
   if (capturedPause) {
     return {
       response: '',

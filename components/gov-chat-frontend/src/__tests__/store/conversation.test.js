@@ -237,6 +237,98 @@ describe('conversation persistence', () => {
     expect(open.messages[0].isError).toBe(true);
   });
 
+  it('rehydrate marks a persisted truncated answer through the retry affordance (#2830)', () => {
+    // The backend persists a truncated stream as a COMPLETE turn whose
+    // metadata carries `answer_interrupted`; chat-history serves it back
+    // (clientFacingMetadata passes it through). The reload path must read
+    // the marker, or the partial answer renders as a normal final bubble —
+    // the defect #2830 names, surviving every reload.
+    sessionStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        openId: 'open',
+        conversations: {
+          open: {
+            messages: [
+              { sender: 'user', content: 'the truncated question' },
+              {
+                sender: 'bot',
+                content: 'partial ans',
+                isStreaming: false,
+                metadata: { answer_interrupted: true, confidence_score: 0.4 }
+              }
+            ],
+            selectedContextItems: [],
+            lastSavedState: { messages: [], contextItems: [] },
+            conversationId: null,
+            title: '',
+            isStreaming: false,
+            streamingQueryId: null,
+            relatedDocuments: []
+          }
+        }
+      })
+    );
+    const store = freshStore();
+    rehydrateConversation(store.state.conversation);
+    const open = store.getters['conversation/openConversation'];
+    const last = open.messages.at(-1);
+    expect(last.isError).toBe(true);
+    expect(last.errorKey).toBe('chatbot.streamingError');
+    expect(open.messages[0].isError).toBe(true);
+  });
+
+  it('rehydrate derives an OLDER truncation marker even while the entry is mid-stream (#2830)', () => {
+    // The claim the helper was wired for: a sessionStorage payload written
+    // mid-stream (entry isStreaming — the markEntryInterrupted arm) can
+    // still carry an OLDER truncated turn whose metadata holds the marker.
+    // BOTH the in-flight last message and the older answer + its question
+    // must come out marked.
+    sessionStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify({
+        openId: 'open',
+        conversations: {
+          open: {
+            messages: [
+              { sender: 'user', content: 'an unrelated earlier question' },
+              { sender: 'user', content: 'older question' },
+              {
+                sender: 'bot',
+                content: 'older partial answer',
+                isStreaming: false,
+                metadata: { answer_interrupted: true }
+              },
+              { sender: 'user', content: 'a newer question' },
+              { sender: 'bot', content: '', isStreaming: true }
+            ],
+            selectedContextItems: [],
+            lastSavedState: { messages: [], contextItems: [] },
+            conversationId: null,
+            title: '',
+            isStreaming: true,
+            streamingQueryId: null,
+            relatedDocuments: []
+          }
+        }
+      })
+    );
+    const store = freshStore();
+    rehydrateConversation(store.state.conversation);
+    const open = store.getters['conversation/openConversation'];
+    const byContent = (content) => open.messages.find((m) => m.content === content);
+    // the dead mid-stream turn renders through the retry affordance; its
+    // own question is marked with it (the markEntryInterrupted contract)
+    expect(open.messages.at(-1).isError).toBe(true);
+    expect(byContent('a newer question').isError).toBe(true);
+    // the older truncation is derived from its persisted marker, its own
+    // question marked with it — and the unrelated earlier turn stays clean
+    expect(byContent('older partial answer').isError).toBe(true);
+    expect(byContent('older partial answer').errorKey).toBe('chatbot.streamingError');
+    expect(byContent('older question').isError).toBe(true);
+    expect(byContent('an unrelated earlier question').isError).toBeFalsy();
+  });
+
   it('markInterrupted marks the aborted question together with its answer', () => {
     // Mutation check: dropping the backward walk from
     // markEntryInterrupted leaves this test green — it is the only
@@ -703,6 +795,41 @@ describe('conversation misc mutations', () => {
     const store = freshStore();
     store.commit('conversation/setContextItems', [{ service: 'A', category: 1 }]);
     expect(store.getters['conversation/openConversation'].selectedContextItems.length).toBe(1);
+  });
+
+  it('setLastBotMetadata surfaces a truncated answer through the retry affordance (#2830)', () => {
+    // The backend stamps a truncated agent stream `answer_interrupted: true`
+    // on the metadata frame. The live path must derive the interrupted
+    // state from it — the same way the reload path does — instead of
+    // presenting the partial answer as final.
+    const store = freshStore();
+    store.commit('conversation/appendUserMessage', { sender: 'user', content: 'q', timestamp: 1 });
+    store.commit('conversation/appendBotMessage', { sender: 'bot', content: 'partial ans', isStreaming: true });
+    store.commit('conversation/setLastBotMetadata', {
+      metadata: { answer_interrupted: true, confidence_score: 0.5 },
+      sources: []
+    });
+    const open = store.getters['conversation/openConversation'];
+    const last = open.messages.at(-1);
+    expect(last.isError).toBe(true);
+    expect(last.errorKey).toBe('chatbot.streamingError');
+    // the triggering question is marked too — the retry splices both
+    expect(open.messages[0].isError).toBe(true);
+  });
+
+  it('setLastBotMetadata leaves a complete answer untouched (#2830)', () => {
+    const store = freshStore();
+    store.commit('conversation/appendUserMessage', { sender: 'user', content: 'q', timestamp: 1 });
+    store.commit('conversation/appendBotMessage', { sender: 'bot', content: 'full answer', isStreaming: true });
+    store.commit('conversation/setLastBotMetadata', {
+      metadata: { confidence_score: 0.9, is_grounded: true },
+      sources: []
+    });
+    const open = store.getters['conversation/openConversation'];
+    const last = open.messages.at(-1);
+    expect(last.isError).toBeFalsy();
+    expect(last.errorKey).toBeFalsy();
+    expect(open.messages[0].isError).toBeFalsy();
   });
 });
 

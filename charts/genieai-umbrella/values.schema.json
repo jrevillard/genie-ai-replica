@@ -984,6 +984,13 @@
                 "null"
               ],
               "description": "The pods' spread constraints. The HA posture needs the replicas APART: without a spread constraint both can land on one node, and the second replica buys nothing against a node loss. The template merges the release labels into whatever label selector a constraint carries - a nil selector matches no pods upstream."
+            },
+            "authzRateLimitMax": {
+              "type": [
+                "string",
+                "integer"
+              ],
+              "description": "The authorization derivation's budget (OKF_AUTHZ_RATE_LIMIT_MAX): requests per caller per 15 minutes per pod on GET /api/okf/authz/graphs. Default 20000; an explicit 0 DISABLES it (the raw-capacity probe run requires that)."
             }
           }
         },

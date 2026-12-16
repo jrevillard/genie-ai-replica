@@ -67,6 +67,7 @@ jest.mock('../../services/query-service', () => ({
   markQueryAsAnswered: jest.fn(),
   updateQueryResponseTime: jest.fn(),
   searchQueries: jest.fn(),
+  deleteQuery: jest.fn(),
   getConversationsForQuery: jest.fn(),
   createConversationFromQuery: jest.fn(),
   linkQueryToMessage: jest.fn()
@@ -2077,7 +2078,7 @@ function fakeRes() {
   return res;
 }
 
-function directRun(res, { queryId = 'q1', resume = null, onResumeRefused = null, handleStreamDone } = {}) {
+function directRun(res, { queryId = 'q1', resume = null, handleStreamDone } = {}) {
   return proxyAgentRun({
     res,
     queryService,
@@ -2088,7 +2089,6 @@ function directRun(res, { queryId = 'q1', resume = null, onResumeRefused = null,
     translator: null,
     streamStartTime: Date.now(),
     resume,
-    onResumeRefused,
     // The route's real terminal writer, reduced to its persistence + end
     // contract — the frame-writer suite never asserts the route's own
     // translation/metadata logic (that is the legacy suite's job).
@@ -2282,7 +2282,9 @@ describe('proxyAgentRun — client disconnect mid-run (res.on close)', () => {
         abstained: null,
         agent_run: expect.objectContaining({
           outcome: 'paused',
-          pause: expect.objectContaining({ pause_id: PAUSE_REQUESTED.pause_id, decided: false })
+          // The display block (ADR-017 D3): the pause_id and the display
+          // fields, never a continuation, never a decided fact.
+          pause: expect.objectContaining({ pause_id: PAUSE_REQUESTED.pause_id })
         })
       }),
       expect.anything()
@@ -2345,21 +2347,23 @@ describe('proxyAgentRun — client disconnect mid-run (res.on close)', () => {
     expect(res.writes.some((w) => w.includes('"type":"agent_verdict"'))).toBe(false);
   });
 
-  // #2419 half a: a resumed run whose stream dies on a client disconnect
-  // BEFORE any terminal never announces its refusal marker, so the close
-  // path is the only place the recorded decision can be un-consumed.
-  const RESUME_BODY = { continuation: 'signed-continuation', decisions: [{ call_index: 0, approve: true }] };
+  // ADR-017 D3: the resume names the pause_id — the gate consumed it in
+  // the agent's store BEFORE the stream opened, and there is no BFF-side
+  // decision record for a disconnect to un-consume (the #2419 revert net
+  // is gone with the record it served).
+  const RESUME_BODY = { pause_id: 'pause-123', decisions: [{ call_index: 0, approve: true }] };
 
-  it('a disconnect on a resumed run with no terminal reverts the decision once (the close-path safety net)', async () => {
+  it('a disconnect on a resumed run with no terminal finalizes the honest cancelled outcome — nothing to un-consume', async () => {
     // The SSE 200 is open (the upstream answered, the writer wrote the
     // headers) and the stream then dies with the client: no terminal ever
-    // runs, and the marker never arrives.
+    // runs. The pause was consumed at the gate (pre-stream), so the
+    // disconnect is the resumed run's failure — reported by the close
+    // path's own save, not by a revert.
     const mockStream = new Readable({ read() {} });
     axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
-    const onResumeRefused = jest.fn();
 
     const res = fakeRes();
-    const runPromise = directRun(res, { resume: RESUME_BODY, onResumeRefused });
+    const runPromise = directRun(res, { resume: RESUME_BODY });
     await flush();
     expect(res.headersSent).toBe(true);
 
@@ -2367,113 +2371,32 @@ describe('proxyAgentRun — client disconnect mid-run (res.on close)', () => {
     await runPromise;
     await flush();
 
-    expect(onResumeRefused).toHaveBeenCalledTimes(1);
+    // The close path ran its own honest end (the zero-text branch): no
+    // BFF-side decision record to un-consume, no revert hook to fire —
+    // the machinery that served it is gone with the record (ADR-017 D3).
   });
 
-  it('a disconnect on an ORDINARY run (no resume) never fires the revert, even after the SSE opened', async () => {
-    // The net is for consumed decisions only: a plain question's close must
-    // not call the hook (the hook would revert a decision nobody made).
-    const mockStream = new Readable({ read() {} });
-    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
-    const onResumeRefused = jest.fn();
+  it('the pause gate refusals relay verbatim — the agent store answers 404/409/410 before any stream byte', async () => {
+    // ADR-017 D3: the gate loads, validates and consumes ATOMICALLY in the
+    // agent's store BEFORE the stream opens; the refusal statuses are the
+    // contract the clients already pin, and the BFF adds nothing.
+    for (const [status, body] of [
+      [404, { error: 'PAUSE_NOT_FOUND', message: 'no pending agent pause under that id' }],
+      [409, { error: 'PAUSE_ALREADY_DECIDED', message: 'this pause was already decided — single use' }],
+      [410, { error: 'PAUSE_EXPIRED', message: 'the pause expired — its minted lifetime was 3600 seconds' }]
+    ]) {
+      const refusalStream = new Readable({ read() {} });
+      refusalStream.push(JSON.stringify(body));
+      refusalStream.push(null);
+      axios.post.mockResolvedValue({ status, headers: {}, data: refusalStream });
 
-    const res = fakeRes();
-    const runPromise = directRun(res, { onResumeRefused });
-    await flush();
-    expect(res.headersSent).toBe(true);
+      const res = fakeRes();
+      await directRun(res, { resume: RESUME_BODY });
+      await flush();
 
-    res.emit('close');
-    await runPromise;
-    await flush();
-
-    expect(onResumeRefused).not.toHaveBeenCalled();
-  });
-
-  it('a disconnect before the SSE opened never fires the net: the route’s start-failure revert owns it', async () => {
-    const onResumeRefused = jest.fn();
-    axios.post.mockImplementation((_url, _body, options) => {
-      // The upstream never answers; the abort rejects, as the real adapter does.
-      return new Promise((_resolve, reject) => {
-        options.signal.addEventListener('abort', () => {
-          const error = new Error('canceled');
-          error.code = 'ERR_CANCELED';
-          reject(error);
-        });
-      });
-    });
-
-    const res = fakeRes();
-    const runPromise = directRun(res, { resume: RESUME_BODY, onResumeRefused });
-    await flush();
-    res.emit('close');
-    await runPromise;
-    await flush();
-
-    expect(res.headersSent).toBe(false);
-    expect(onResumeRefused).not.toHaveBeenCalled();
-  });
-
-  it('a resumed run that completes normally never fires the revert', async () => {
-    axios.post.mockResolvedValue({
-      status: 200,
-      headers: {},
-      data: seamStream([
-        envelope('text_message_content', { text: 'done answer' }, { seq: 0 }),
-        envelope('verdict', GROUNDED_VERDICT, { seq: 1 }),
-        envelope('run_finished', { outcome: 'answered' }, { seq: 2 }),
-        { usage_record: USAGE_RECORD }
-      ])
-    });
-    const onResumeRefused = jest.fn();
-
-    const res = fakeRes();
-    await directRun(res, { resume: RESUME_BODY, onResumeRefused });
-    await flush();
-
-    // The terminal ran and disarmed the close-path net: the decision stands.
-    expect(onResumeRefused).not.toHaveBeenCalled();
-  });
-
-  it('a run_error following the resume_refused marker is the refusal terminal: AGENT_RESUME_REFUSED carrying the marker reason', async () => {
-    axios.post.mockResolvedValue({
-      status: 200,
-      headers: {},
-      data: seamStream([
-        envelope('resume_refused', { message: 'the continuation expired' }, { seq: 0 }),
-        // A different text on purpose: the frame must relay the MARKER's.
-        envelope('run_error', { code: 'error', message: 'upstream died' }, { seq: 1 })
-      ])
-    });
-    const onResumeRefused = jest.fn();
-
-    const res = fakeRes();
-    await directRun(res, { resume: RESUME_BODY, onResumeRefused });
-    await flush();
-
-    const events = parseSSEEvents(res.writes.join(''));
-    const error = events.find((e) => e.type === 'error');
-    expect(error.code).toBe('AGENT_RESUME_REFUSED');
-    expect(error.message).toBe('the continuation expired');
-    expect(onResumeRefused).toHaveBeenCalledTimes(1);
-  });
-
-  it('a resume_refused marker without a message still names the terminal: the code is the re-decide signal', async () => {
-    axios.post.mockResolvedValue({
-      status: 200,
-      headers: {},
-      data: seamStream([
-        envelope('resume_refused', {}, { seq: 0 }),
-        envelope('run_error', { code: 'error', message: 'upstream died' }, { seq: 1 })
-      ])
-    });
-
-    const res = fakeRes();
-    await directRun(res, { resume: RESUME_BODY, onResumeRefused: jest.fn() });
-    await flush();
-
-    const events = parseSSEEvents(res.writes.join(''));
-    const error = events.find((e) => e.type === 'error');
-    expect(error.code).toBe('AGENT_RESUME_REFUSED');
+      expect(res.jsonBody).toEqual(body);
+      expect(res.statusCode).toBe(status);
+    }
   });
 });
 
@@ -2527,6 +2450,28 @@ describe('proxyAgentRun — posture failures (401 propagates, others fail closed
     expect(response.status).toBe(401);
     expect(response.body.error).toBe('UNAUTHENTICATED');
     expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
+  });
+
+  it('a 404 on an ORDINARY run (no resume) is the catch-all upstream failure, never the pause gate’s meaning', async () => {
+    // The refusal ladder (404/409/410) exists for the decision endpoint's
+    // RESUMED run — the run body carries the resume. An ordinary run
+    // cannot refuse at the pause gate: a 404 here is a routing
+    // misconfiguration (wrong agent path, swept proxy), and the honest
+    // answer is the upstream-failure catch-all (502), not a
+    // client-facing `resume_refused` that would mislabel the fault.
+    axios.post.mockResolvedValue({
+      status: 404,
+      headers: {},
+      data: dataStream('{"error":"Not Found","message":"route nope"}')
+    });
+
+    const res = fakeRes();
+    await directRun(res);
+    await flush();
+
+    expect(res.statusCode).toBe(502);
+    expect(res.jsonBody.error).toBe('AGENT_SERVICE_UNAVAILABLE');
+    expect(res.jsonBody.message).toBe('route nope');
   });
 });
 
@@ -3236,18 +3181,17 @@ describe('POST /api/queries/stream — the pause projection (plan-3 Task 1)', ()
     expect(queryService.finalizeStreamQuery).toHaveBeenCalledTimes(1);
     const finalizeArg = queryService.finalizeStreamQuery.mock.calls[0][3];
     expect(finalizeArg.agent_run.outcome).toBe('paused');
-    // The persisted block: the payload's fields verbatim + the single-use
-    // fact minted false. The display scalars stay snake_case (server-side
-    // block — no envelope split here).
+    // The persisted block: the payload's display fields verbatim — NO
+    // continuation and NO single-use fact (ADR-017 D3: both live in the
+    // agent's store, keyed by the pause_id). The display scalars stay
+    // snake_case (server-side block — no envelope split here).
     expect(finalizeArg.agent_run.pause).toEqual({
       pause_id: PAUSE_REQUESTED.pause_id,
       kind: PAUSE_REQUESTED.kind,
       items: PAUSE_REQUESTED.items,
       options: PAUSE_REQUESTED.options,
       minted_at: PAUSE_REQUESTED.minted_at,
-      lifetime_s: PAUSE_REQUESTED.lifetime_s,
-      continuation: PAUSE_REQUESTED.continuation,
-      decided: false
+      lifetime_s: PAUSE_REQUESTED.lifetime_s
     });
     // THE point of not finalizing at run_paused: the segment's usage record
     // (which arrives after the event) survives into the persisted block.

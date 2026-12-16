@@ -137,6 +137,36 @@ def _vllm_timeout_is_a_client_timeout(module) -> bool:
     return any(_carries_vllm_timeout(n) for n in ast.walk(tree) if isinstance(n, ast.Call))
 
 
+def _vendored_vllm_timeout_default(source: str):
+    """The literal default comps' ``VLLM_TIMEOUT`` binding carries, or a marker.
+
+    The SECOND ``os.getenv`` argument, read out of the assignment AST: the value
+    the graph phase runs at when the deployment sets nothing, and the number the
+    worst-case derivation in ``genieai_dataprep_arangodb`` mirrors as
+    ``_GRAPH_CALL_ATTEMPT_SECONDS``. A non-literal default (a name, an
+    expression) or any other assignment shape comes back as an
+    ``<unreadable ...>`` marker, and the assertion consuming this FAILS on a
+    marker: the derivation can only be tied to a number the source states.
+    """
+    for node in ast.walk(ast.parse(source)):
+        if not isinstance(node, (ast.Assign, ast.AnnAssign)):
+            continue
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        if not any(isinstance(t, ast.Name) and t.id == "VLLM_TIMEOUT" for t in targets):
+            continue
+        value = node.value
+        if (
+            isinstance(value, ast.Call)
+            and _callee_names(value.func) & {"getenv"}
+            and len(value.args) == 2
+            and isinstance(value.args[0], ast.Constant)
+            and value.args[0].value == "VLLM_TIMEOUT"
+        ):
+            return _literal_value(value.args[1])
+        return f"<unreadable assignment: {ast.unparse(value)}>"
+    return "<no VLLM_TIMEOUT assignment found>"
+
+
 def test_the_vendored_graph_transformer_reads_vllm_timeout(comps):
     """The reader still exists, so the debt record's "needs a patch" is accurate.
 
@@ -148,6 +178,16 @@ def test_the_vendored_graph_transformer_reads_vllm_timeout(comps):
     its binding survive in the vendored source, so "closing this needs a patch
     to comps" describes a real change rather than a variable an OPEA bump has
     since renamed away — which would make OVERRIDES.yaml's prescription stale.
+
+    It also pins the VALUE the binding defaults to against the derivation that
+    mirrors it (#2778): the graph phase's worst case is
+    ``(1 + DEFAULT_MAX_RETRIES) x VLLM_TIMEOUT`` with the default read from the
+    vendored assignment — a comps bump that changes the literal leaves every
+    other pin here green (``hasattr``, the timeout binding, the retry count)
+    while one dead graph call costs the NEW default x the ladder against a
+    ceiling derived for the old number. So the literal default is compared with
+    ``_GRAPH_CALL_ATTEMPT_SECONDS`` in the dataprep entry point, read the same
+    way the composed-ladder test reads ``_GRAPH_CALL_RETRIES``.
     """
     module = importlib.import_module("comps.dataprep.src.integrations.arangodb")
     assert hasattr(module, "VLLM_TIMEOUT"), (
@@ -159,6 +199,30 @@ def test_the_vendored_graph_transformer_reads_vllm_timeout(comps):
         "VLLM_TIMEOUT exists in the vendored dataprep but is no longer passed to any client's "
         "timeout= — defining it is not the same as honouring it, and the binding is what makes "
         "OVERRIDES.yaml's 'patch comps to coerce the env string' a route rather than a guess"
+    )
+    default = _vendored_vllm_timeout_default(inspect.getsource(module))
+    assert isinstance(default, (int, float)), (
+        f"the vendored VLLM_TIMEOUT default is no longer a literal number ({default}) — the "
+        "graph phase's worst-case derivation mirrors the hardcoded per-attempt seconds "
+        "(_GRAPH_CALL_ATTEMPT_SECONDS in genieai_dataprep_arangodb.py), and a default the "
+        "source does not state as a number cannot be tied to it: read what the assignment "
+        "now resolves to and re-derive the derivation against it"
+    )
+    source = _overlay_dataprep_source()
+    mirrored = re.search(r"(?m)^_GRAPH_CALL_ATTEMPT_SECONDS\s*=\s*([0-9.]+)", source) if source else None
+    assert mirrored, (
+        "the dataprep entry point is not readable in this venue, or no longer names "
+        "_GRAPH_CALL_ATTEMPT_SECONDS — the vendored default can be read but not compared "
+        "with the derivation that mirrors it, which is the comparison that catches the "
+        "ceiling drifting away from what comps actually runs at"
+    )
+    assert float(default) == float(mirrored.group(1)), (
+        f"comps' VLLM_TIMEOUT default moved to {default} s but the graph phase's worst-case "
+        f"derivation still mirrors {mirrored.group(1)} s per attempt (_GRAPH_CALL_ATTEMPT_SECONDS "
+        "in genieai_dataprep_arangodb.py) — every other pin stays green while one dead graph call "
+        f"costs (1 + 2) x {default} s against a ceiling derived for the old number, and the "
+        "derived DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS budget rides on that ceiling: re-derive "
+        "the attempt seconds and everything derived from them together"
     )
 
 

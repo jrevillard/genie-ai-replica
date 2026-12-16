@@ -1171,6 +1171,7 @@ function createCrawlConversionService(deps) {
     // the documents path shares the slot through the same shim.
     stampConversionLease,
     releaseConversionLease,
+    stopLeaseHeartbeatIfIdle,
     isTerminal,
     failedConversionRecord,
     sanitizeCrawlBody,

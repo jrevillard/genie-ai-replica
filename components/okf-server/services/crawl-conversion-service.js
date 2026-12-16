@@ -129,6 +129,8 @@ function releaseConversion(repoId, settle) {
   // #2482 - the lease ends with the claim: a record nobody converts any more
   // must not stay protected (the domain keeps it while a sibling run holds).
   svc().releaseConversionLease(repoId);
+  // The beat exists only while some run does: the last release stops it.
+  svc().stopLeaseHeartbeatIfIdle();
 }
 
 /** Resolve the per-file cap in bytes (OKF_MAX_CRAWL_SOURCE_MB, 10 GB default). */

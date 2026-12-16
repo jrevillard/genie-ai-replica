@@ -159,7 +159,13 @@ ${clauses}
 
     async removeArm(key) {
       const db = await getDb();
-      await db.collection(ARM_COLLECTION).remove(key);
+      try {
+        await db.collection(ARM_COLLECTION).remove(key);
+      } catch (err) {
+        // A missing arm is not an error: another replica's sweep may have
+        // consumed it first - the removal's designed outcome.
+        if (!isArangoNotFound(err)) throw err;
+      }
     },
 
     async fetchRepoDoc(repoId) {

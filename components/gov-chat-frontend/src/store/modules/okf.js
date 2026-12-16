@@ -1111,14 +1111,18 @@ const actions = {
       // done and needs no poll at all.
       if (start.status !== 'running') return settle(start);
       let polledOnce = false;
+      // The scan's UI horizon: the old loop's 150-poll x 400 ms budget. It is
+      // the shared poller's WALL-CLOCK deadline now, so each round-trip counts
+      // against it too — one constant keeps the cadence and the budget in step.
+      const DEDUP_POLL_MS = 400;
       const res = await pollJob({
         fetchDoc: async () => {
           const doc = await repoOkfService.dedupPoll(repoId, start.job_id);
           if (doc) polledOnce = true;
           return doc;
         },
-        pollMs: 400,
-        deadlineMs: 150 * 400,
+        pollMs: DEDUP_POLL_MS,
+        deadlineMs: 150 * DEDUP_POLL_MS,
         // a poll answering nothing is the vanished case, not a running one
         isRunning: (doc) => !!doc && doc.status === 'running',
         tolerate: (err) => httpErrorStatus(err) === 404 && (httpErrorBody(err) || {}).error === 'DEDUP_JOB_NOT_FOUND',

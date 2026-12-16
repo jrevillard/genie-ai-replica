@@ -138,8 +138,9 @@ describeWithDatabase('the dashboard aggregate (against a real ArangoDB)', () => 
     analyticsService.db = db;
     analyticsService.setAnalyticsStore(createAnalyticsStore({ getDb: async () => db }));
     // The aggregate's non-store dependency: the category tree (stubbed to
-    // empty above). Its init() is what the real composition root runs.
-    await analyticsService.serviceCategoryService.init();
+    // empty above). The stub is swapped in after this module captured the
+    // real singleton, so init() is what re-points the field.
+    analyticsService.serviceCategoryService = require('../mocks/service-category-service');
     // initialized stays FALSE: init() is the only place the store's db is
     // bound (getDb reads the configured ArangoDB), and a flag set by hand
     // skips it - the aggregate then reads through an unbound store and

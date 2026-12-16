@@ -139,9 +139,7 @@ class ArangoPauseStore:
         try:
             await asyncio.to_thread(self._db.collection(_COLLECTION).insert, doc)
         except Exception as failure:  # noqa: BLE001 - classified to the outage
-            raise PauseUnavailable(
-                f"the pause store write failed: {type(failure).__name__}: {failure}"
-            ) from failure
+            raise PauseUnavailable(f"the pause store write failed: {type(failure).__name__}: {failure}") from failure
 
     async def load(self, pause_id: str) -> PauseRecord | None:
         """The record back, its blob decrypted — or ``None`` when no live
@@ -152,9 +150,7 @@ class ArangoPauseStore:
         try:
             doc = await asyncio.to_thread(self._db.collection(_COLLECTION).get, pause_id)
         except Exception as failure:  # noqa: BLE001 - classified to the outage
-            raise PauseUnavailable(
-                f"the pause store read failed: {type(failure).__name__}: {failure}"
-            ) from failure
+            raise PauseUnavailable(f"the pause store read failed: {type(failure).__name__}: {failure}") from failure
         if doc is None:
             return None
         try:
@@ -184,7 +180,5 @@ class ArangoPauseStore:
                 bind_vars={"pause_id": pause_id, "nonce": nonce, "now": self._now()},
             )
         except Exception as failure:  # noqa: BLE001 - classified to the outage
-            raise PauseUnavailable(
-                f"the pause store consume failed: {type(failure).__name__}: {failure}"
-            ) from failure
+            raise PauseUnavailable(f"the pause store consume failed: {type(failure).__name__}: {failure}") from failure
         return len(list(rows or [])) > 0

@@ -27,10 +27,10 @@ from agent.budget import RunBudget, RunBudgetMonitor
 from agent.cancellation import CancellationToken
 from agent.config import NoAgentConfig
 from agent.events import EventEmitter
-from agent.pause_store import PauseRecord, PauseUnavailable
 from agent.governance import governed_run
 from agent.loop import AgentLoop
 from agent.orchestrator import OrchestratorConfig
+from agent.pause_store import PauseRecord, PauseUnavailable
 from agent.registry import build_registry
 from agent.runtime import build_run_inputs
 from agent.scope import DerivedScope, ScopeMode
@@ -806,7 +806,7 @@ class FakePauseStore:
     the tests' read surface (the records were saved with)."""
 
     def __init__(self):
-        self.rows: dict[str, "PauseRecord"] = {}
+        self.rows: dict[str, PauseRecord] = {}
         self.consumed: set[str] = set()
         self.save_calls: list[str] = []
         self.fail_save = False

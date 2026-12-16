@@ -20,8 +20,8 @@ import socket
 
 import pytest
 from conftest import (
-    FakePauseStore,
     REQUIRED_KNOBS,
+    FakePauseStore,
     ScriptedLoopModel,
     adapters_stub,
 )

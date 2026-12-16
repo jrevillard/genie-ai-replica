@@ -41,7 +41,7 @@ from agent.orchestrator import AgentRunRequest, RequestOrchestrator, ResumeRefus
 from agent.pause import mint_continuation, new_pause_id
 from agent.pause_store import PAUSE_RECORD_GRACE_S, PauseRecord
 from agent.registry import ToolDefinition, ToolRegistry
-from agent.runtime import OUTCOME_ANSWERED, OUTCOME_ERROR, OUTCOME_PAUSED
+from agent.runtime import OUTCOME_ANSWERED, OUTCOME_PAUSED
 from agent.sources import McpToolBinding, McpToolSource
 from capabilities.contract import CallerContext
 from capabilities.model import ModelTurn, ToolCallRequest
@@ -393,7 +393,6 @@ def test_an_option_outside_the_found_slots_is_refused_before_any_dispatch(tmp_pa
         _, store, pause_id, _ = await _paused_errand(tmp_path, adapter)
         model = ScriptedLoopModel((ModelTurn(content="never reached"),))
         orchestrator = _errand_orchestrator(model, tmp_path, adapter, lane_name="lane-refusal.lock", pause_store=store)
-        events: list[AgentEvent] = []
         request = AgentRunRequest(
             question=QUESTION,
             deadline_ms=30000,

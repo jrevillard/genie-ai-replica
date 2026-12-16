@@ -13,10 +13,9 @@ from types import SimpleNamespace
 
 import pytest
 from conftest import (
-    FakePauseStore,
-    PAUSE_SECRET,
     FakeConceptSource,
     FakeMetadataSource,
+    FakePauseStore,
     ScriptedLoopModel,
     document_source_factory,
     fake_port,

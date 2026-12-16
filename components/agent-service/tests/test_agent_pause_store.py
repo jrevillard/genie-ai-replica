@@ -7,15 +7,14 @@ suite (test_adapters_pause.py) proves the real one against a fake db."""
 
 import asyncio
 
-import pytest
 from conftest import FakePauseStore
 
 from agent.pause_store import (
     PAUSE_RECORD_GRACE_S,
     PauseCorrupt,
     PauseRecord,
-    PauseUnavailable,
     PauseStore,
+    PauseUnavailable,
 )
 
 BINDING = "https://id.example/realms/genie#user-1"

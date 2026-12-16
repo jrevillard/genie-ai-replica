@@ -43,7 +43,6 @@ from fixtures.local_lane import LocalLane
 
 from agent.budget import RunBudget, RunBudgetMonitor
 from agent.continuation import (
-    Continuation,
     PauseDecision,
     PendingCall,
     ResumeBody,
@@ -1481,9 +1480,8 @@ def test_the_pre_stream_gate_answers_the_generic_text_and_logs_the_knob(tmp_path
     pause_id = _stored_pause(store)
     request = _resume(pause_id, [{"call_index": 0, "approve": True}])
 
-    with caplog.at_level(logging.WARNING):
-        with pytest.raises(ResumeRefused) as refused:
-            asyncio.run(orchestrator.resume_segment(request))
+    with caplog.at_level(logging.WARNING), pytest.raises(ResumeRefused) as refused:
+        asyncio.run(orchestrator.resume_segment(request))
 
     assert "AGENT_PAUSE_SECRET" not in str(refused.value)
     assert "pause path is not served" in str(refused.value)
@@ -1876,9 +1874,7 @@ def test_the_resume_dispatches_the_filled_option_and_the_carried_key(tmp_path):
     saved = store.rows[pause_id]
     store.rows[pause_id] = dataclasses.replace(
         saved,
-        blob=serialize_continuation(
-            parse_continuation(saved.blob).model_copy(update={"pending_calls": (input_call,)})
-        ),
+        blob=serialize_continuation(parse_continuation(saved.blob).model_copy(update={"pending_calls": (input_call,)})),
     )
     events: list[AgentEvent] = []
     request = _resume(pause_id, [{"call_index": 0, "chosen_option": "s2"}])

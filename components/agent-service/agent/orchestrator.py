@@ -75,7 +75,7 @@ from .lane import Lane, LaneBusyError, LaneLease
 from .loop import AgentLoop
 from .memory import episodic_item_for_run, memory_block_for_run, persist_run_episode
 from .pause import PAUSE_PIPELINE_SIMPLE, emit_pause, mint_continuation, new_pause_id
-from .pause_store import PAUSE_RECORD_GRACE_S, PauseRecord, PauseUnavailable
+from .pause_store import PAUSE_RECORD_GRACE_S, PauseCorrupt, PauseRecord
 from .prompt import PRODUCTION_SYSTEM_PROMPT
 from .registry import build_registry
 from .resume import SimpleResumeRuntime
@@ -1254,9 +1254,7 @@ class RequestOrchestrator:
                         user_binding=request.caller_identity,
                         minted_at=continuation.minted_at,
                         lifetime_s=continuation.lifetime_s,
-                        expires_at=continuation.minted_at
-                        + continuation.lifetime_s
-                        + PAUSE_RECORD_GRACE_S,
+                        expires_at=continuation.minted_at + continuation.lifetime_s + PAUSE_RECORD_GRACE_S,
                     )
                 )
                 emit_pause(

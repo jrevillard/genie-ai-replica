@@ -20,7 +20,6 @@ from functools import partial
 
 import pytest
 from conftest import (
-    PAUSE_SECRET,
     REQUIRED_KNOBS,
     SHIPPED_CATALOG,
     FakeConceptSource,

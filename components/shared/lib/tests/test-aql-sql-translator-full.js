@@ -1527,6 +1527,11 @@ const testSuite = [
     expectedSql: `SELECT d._id FROM queries AS q JOIN documents AS d ON d._id = q._to WHERE (q.x == 1) AND (d.a NOT IN [1, 2] AND d.b LIKE 'x%' AND d.c BETWEEN 1 AND 5)`
   },
   {
+    description: '[#2757] a keyword function with a space before its parenthesis is a call too (#2757)',
+    aql: `FOR q IN queries FILTER q.x == 1 FOR d IN documents FILTER d._id == q._to AND LIKE (d.b, 'x%') RETURN d._id`,
+    expectedSql: `SELECT d._id FROM queries AS q JOIN documents AS d ON d._id = q._to WHERE (q.x == 1) AND (like(d.b, 'x%'))`
+  },
+  {
     description: '[#2581-10] a LET after a LIMIT is hoisted, not refused (#2581)',
     // LET is row-wise: the WITH alias filters nothing, the LIMIT still
     // bounds the FROM stream.

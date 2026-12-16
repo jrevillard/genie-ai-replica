@@ -386,12 +386,13 @@ class AqlToSqlTranslator {
       }
       // A keyword operator is a whole word, and a keyword glued to an
       // identifier or attribute that ENDS in its name (`q.and`, `band`) is
-      // no operator. A keyword that names a FUNCTION (`LIKE(a, b)`) is a
-      // call in operand position, not the infix operator.
+      // no operator. A keyword that names a FUNCTION (`LIKE(a, b)`,
+      // `LIKE (a, b)`) is a call in operand position, not the infix
+      // operator.
       COMPARISON.lastIndex = i;
       let operator = COMPARISON.exec(text);
       if (operator && /^[A-Za-z]/.test(operator[0]) && i > 0 && /[\w.:]/.test(text[i - 1])) operator = null;
-      if (operator && expectOperand && text[i + operator[0].length] === '(') operator = null;
+      if (operator && expectOperand && text.slice(i + operator[0].length).match(/^\s*\(/)) operator = null;
       // A conjunction is a whole word, and NOT / ! open an operand. The
       // `!` of a `!=` comparison is not the prefix negation, and `&&` and
       // `||` are symbols, never part of a name.

@@ -1092,7 +1092,6 @@ export default {
     this._stopPiiRescanPolling();
   },
   methods: {
-    translateLabError,
     conceptTitle(cid) {
       const row = (this._conceptRows || []).find((r) => r.concept_id === cid);
       return (row && (row.title || row.concept_id)) || cid;

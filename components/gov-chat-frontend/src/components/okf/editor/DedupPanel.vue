@@ -165,7 +165,6 @@ export default {
     if (this.visible) this.start();
   },
   methods: {
-    translateLabError,
     onClose() {
       if (!this.pruning) this.$emit('close');
     },

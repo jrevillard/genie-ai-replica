@@ -1412,6 +1412,60 @@ expect_env_values "a quoted capitalized smtp flag renders ON" \
   test-genieai-umbrella-keycloak-convergence EMAIL_SMTP_STARTTLS "true" \
   -- $(valid_flags) --set-string data.keycloak.smtp.starttls=True
 
+# 38b. The pii-service is DEPLOYED by the union of its two consumers
+#      (#2772): with the OKF pillar alone the sidecar runs, so the agent
+#      is handed its URL and BOTH NetworkPolicy halves admit the traffic
+#      - an OKF-only deployment that names the service but drops its
+#      packets is the half-wired declaration this guards. The web-search
+#      sub-tier is OFF in these renders: the rows below must not depend on
+#      it. The URL row is asserted on the agent's Deployment document
+#      (`agentservice` - the values key `agentService`; `agent-service`
+#      names only the NetworkPolicy and the PDB). Kept after the
+#      expect_env_values definition: a call before it is a silent no-op
+#      under `set -uo pipefail` (no -e).
+okf_agent_flags() {
+  valid_flags
+  printf '%s\n' --set agent.enabled=true --set okf.enabled=true \
+    --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
+  cat "$(dirname "${CHART}")/ci/render-agent-flags"
+}
+expect_env_values "the OKF pillar alone wires the agent to the pii-service" \
+  test-genieai-umbrella-agentservice PII_SERVICE_URL http://pii-service:8000 \
+  -- $(okf_agent_flags)
+
+# The two policy halves, per DOCUMENT (a render-global needle cannot tell
+# which policy carries the row): the agent-service policy's egress row to
+# the pii-service, and the pii-service policy's ingress row from the agent.
+# The needle is the row HEADER plus its first field line (grep -F has no
+# multi-line match): the peer podSelector's component label sits two lines
+# under the `- to:` that only an egress/ingress row carries.
+expect_doc_contains_all "the OKF pillar alone admits the agent-to-pii traffic (agent egress)" \
+  "NetworkPolicy:agent-service" \
+  "genieai.io/component: pii-service" \
+  -- $(okf_agent_flags)
+expect_doc_contains_all "the OKF pillar alone admits the agent-to-pii traffic (pii ingress)" \
+  "NetworkPolicy:pii-service" \
+  "genieai.io/component: agent-service" \
+  -- $(okf_agent_flags)
+# The peer row follows the agent's DEPLOYMENT too: with the agent tier off
+# (the OKF pillar alone still runs the sidecar) no agent-service pod exists,
+# so the policy must not admit one. `0:` is the count form's absence.
+expect_doc_contains_all "the OKF pillar without the agent admits no agent-to-pii traffic" \
+  "NetworkPolicy:pii-service" \
+  "0:genieai.io/component: agent-service" \
+  -- \
+  $(valid_flags) --set okf.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
+
+# 38c. The ragas sidecar's credential-scoping anchor (#2771): VLLM_ENDPOINT
+#      is what the #1209 rule compares the judge base against. A deleted row
+#      passes every other gate while the rule goes inert again - the
+#      injected GPU bearer then travels to whatever RAGAS_JUDGE_BASE_URL
+#      names. The value is the OPEA tier's LLM endpoint (external nodeHost
+#      here), the same base the judge URL is derived from.
+expect_env_values "the ragas sidecar carries its credential-scoping anchor" \
+  test-genieai-umbrella-ragas-service VLLM_ENDPOINT https://gpu.ci-render.local:444/llm \
+  -- $(valid_flags) --set okf.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
+
 # 38. The OKF tier's HIGH-AVAILABILITY posture (ADR agentic-018 T13, ruling
 #     R1): okf-server is the single authorization authority and must answer
 #     while a pod is lost, so it runs TWO replicas behind a

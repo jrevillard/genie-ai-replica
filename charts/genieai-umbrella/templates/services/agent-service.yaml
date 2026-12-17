@@ -334,6 +334,7 @@
     (dict "name" "OKF_ENABLED" "value" (ternary "1" "0" $okfEnabled))
     (dict "name" "AGENT_OKF_URL" "value" $okfUrl)
     (dict "name" "AGENT_RETRIEVAL_SERVICE_URL" "value" (include "genieai-umbrella.serviceURL" (dict "root" . "name" "retrieval-service" "port" 7010)))
+    (dict "name" "AGENT_RETRIEVAL_TIMEOUT_SECONDS" "value" "120")
     (dict "name" "VLLM_ENDPOINT" "value" $llmEndpoint)
     (dict "name" "VLLM_TRANSLATION_ENDPOINT" "value" $translationEndpoint)
     (dict "name" "OTEL_EXPORTER_OTLP_ENDPOINT" "value" (include "genieai-umbrella.otlpEndpoint" .))
@@ -482,7 +483,12 @@ error. */ -}}
   MODEL_* timeout literals are Compose's own defaults — the tuning
   constants this template's head describes, with no values key anywhere
   in the chart; a Kubernetes deployment overrides one through the tier's
-  own operator rows (agent.server.env), which merge LAST and win. */ -}}
+  own operator rows (agent.server.env), which merge LAST and win.
+  AGENT_RETRIEVAL_TIMEOUT_SECONDS (the retrieval client's per-call HTTP
+  bound) rides the same shape: the literal 120 is the deployed default
+  the parity manifest pins, Compose forwards it under the same name, and
+  an override goes through agent.server.env rows (#2824 — before the row
+  existed, no deployment could set the knob the code reads). */ -}}
 {{- /* The two calibration rows stay the agent's: no consumer in
   retrieval-service computes a confidence, so the confidence-time mapping
   lives here (capabilities/score_calibration.py). Every other member of the

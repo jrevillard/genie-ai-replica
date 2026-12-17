@@ -58,7 +58,11 @@ function seedGraph(graph) {
 }
 
 describe('graph-lifecycle-service (versioned serving graph)', () => {
-  beforeEach(() => mockDb._reset());
+  beforeEach(() => {
+    mockDb._reset();
+    writeAudit.mockClear();
+    logger.info.mockClear();
+  });
 
   test('versionedGraphName: slug + version, OKF_ prefix', () => {
     expect(versionedGraphName(repoDoc())).toBe('OKF_kenya-government-services_v2');
@@ -157,6 +161,19 @@ describe('graph-lifecycle-service (versioned serving graph)', () => {
     expect(mockDb._stores['OKF_drain-probe_v2_SOURCE'].x1).toBeDefined(); // the DRAINED data moved
     expect(mockDb._stores['OKF_drain-probe_v2_SOURCE'].legacy1).toBeUndefined();
     expect(mockDb._stores[WORKING + '_SOURCE'].legacy1).toBeDefined(); // the legacy graph untouched
+  });
+
+  test('the legacy OKF_{repo_id} anchor is the FALLBACK when no drain or born-right name exists', async () => {
+    // A pre-born-right repo's data lives ONLY under OKF_{repo_id}: no meta
+    // rows, no born-right name. The anchor candidate is what finds it — delete
+    // the candidate and the rename silently moves nothing while the registry
+    // already names the new graph.
+    seedGraph(WORKING);
+    mockDb.query.mockResolvedValueOnce({ all: async () => [] }); // drain-authority read: no rows
+    const out = await promoteGraph(repoDoc({ lifecycle_state: 'publish', ingested_graph_name: null }));
+    expect(out).toBe('OKF_kenya-government-services_v2');
+    expect(mockDb._stores['OKF_kenya-government-services_v2_SOURCE'].x1).toBeDefined(); // the legacy DATA moved
+    expect(mockDb._stores[WORKING + '_SOURCE']).toBeUndefined();
   });
 
   test('promoteGraph with NO graph content creates NO definition (born at ingest — David 2026-09-09)', async () => {

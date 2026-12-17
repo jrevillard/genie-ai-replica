@@ -19,10 +19,13 @@ either engine without touching a single query.
 
 The effort never reached a working state. Measured on `main` before the revert: the
 translator's own suite reported **46 failures out of 115** and **12 out of 14**, and **no
-CI job ran either suite** — the failures were invisible to the pipeline. A December 2026
-wave added 66 commits and ~10 700 lines to close the gap, and still left **30 known
-defects** pinned as `knownIssue` in the suite (green by construction) and **17 open
-backlog issues**.
+CI job ran either suite on `main`** — the failures were invisible to that branch's
+pipeline. (The `feat/agentic-foundations/prd` branch carried a `test:aql-translator` job
+for those suites; it is deleted with them.) A December 2026 wave added 66 commits and
+~10 700 lines to close the gap, and still left **30 known defects** pinned as
+`knownIssue` in the suite (green by construction) and **20 open backlog issues** — 19 of
+them closed `status::wont-fix` by this decision, the twentieth (#2837) keeping its four
+non-arcade nits after the arcade one went moot with the adapter.
 
 Three findings decided the matter:
 
@@ -47,7 +50,7 @@ Three findings decided the matter:
 
 The translator's own failure mode is the deeper problem: an unknown AQL clause is
 **silently dropped or mangled** rather than refused, so a partially-translated statement
-reads as a valid one and returns the wrong rows. Correcting 17 known defects does not
+reads as a valid one and returns the wrong rows. Correcting the known defects does not
 bound that surface; AQL→SQL is a language-to-language translation whose remaining gap
 is unbounded, and without a deployment to test against no fix is provable.
 
@@ -76,8 +79,21 @@ AQL remains the query language of the ArangoDB adapter and nothing else.
   switch would have been — one adapter per port, written and tested against a real
   instance. That is the intended cost: it is bounded by the number of ports, and each
   piece is verifiable.
-- **Neutral**: the ArangoDB query shapes that the translator's limits had bent are
-  restored to their natural form (see the December-2026 revert).
+- **Neutral**: no query shape changed. The one shape the translator had bent — the
+  ownership gate's two reads (the message, then its owner edge) instead of one
+  nested-`FOR` join — is KEPT as it is: it is correct, the security tests that pin the
+  gate are unchanged, and collapsing it back would rewrite a security path for a
+  cosmetic gain. What this revert changes is the code that justified the shape: the
+  comments that cited ArcadeDB now state the reason that actually holds. The AQL
+  everywhere else was already in its natural form.
+
+### Merge order
+
+The revert lands on `main` and on `feat/agentic-foundations/prd`. The `main` revert
+should be merged first: the prd→main merge then has nothing left to resolve in
+`shared/lib`, and the translator, its suites and the `DB_TYPE` switch stay deleted.
+Merged the other way, the resolution of the shared files decides whether `main` keeps
+reading `DB_TYPE` — and the two branches must not disagree about that.
 
 ## References
 
@@ -87,3 +103,6 @@ AQL remains the query language of the ArangoDB adapter and nothing else.
   query language is the adapter's business, never the caller's.
 - ADR okf-024 (graph selection router) — mentions ArcadeDB only as a possible future
   persistence tier; this ADR is the decision on how that tier would be built.
+- The SAST ledger entry for the deleted files (`docs/security/cve-triage-2026q3.md`: the
+  dynamic-`new RegExp()` findings in `aql-to-sql.js`) is moot with them — the findings
+  went out with the code.

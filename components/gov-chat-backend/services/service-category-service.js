@@ -361,8 +361,10 @@ class ServiceCategoryService {
       }
       throw error;
     }
-    // A driver may resolve a missing row as undefined instead of raising —
-    // without this the absence would pass as an existing record.
+    // Belt-and-braces: the arangojs driver raises an absence error, which the
+    // catch above turns into this same NotFoundError. The guard stays because a
+    // driver that resolved an absence silently would report it as an existing
+    // record.
     if (!document) {
       throw new NotFoundError(`${label} ${key} not found`);
     }

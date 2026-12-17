@@ -118,7 +118,7 @@ describe('okf.labErrors.* message contract (G1 — the store keys have a mutatio
   // falls outside `okf.labErrors.*`). This scan pins the CLASS: every
   // wait.fail argument in the store must carry no string literal at all
   // (identifiers only: `err.message`, `LAB_ERROR_KEYS.x`, `out.message`) or
-  // only literals that ARE okf.* keys. A future producer reverting to a
+  // only literals that ARE okf.labErrors.* keys. A future producer reverting to a
   // literal — or a new one written with one — lands here, not silently on
   // the overlay. The site count is pinned for the same reason as the key
   // set above: a scan over zero sites proves nothing.

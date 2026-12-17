@@ -29,6 +29,10 @@
 // required by nothing; the contract is the shape, asserted by assertPort
 // at the adapter's and the domain's factory ends).
 
+// The store port members. assertPort() checks this in the domain factory
+// and the adapter, so the single contract cannot drift per consumer.
+const PORT_MEMBERS = ['append', 'listByRepo', 'listByAction'];
+
 /**
  * @typedef {Function} AuditStoreAppend
  * @param {object} row the full audit row (see the shape above)
@@ -46,3 +50,5 @@
  * @param {{action: string, limit: number}} q
  * @returns {Promise<Array<object>>} newest-first projected rows
  */
+
+module.exports = { PORT_MEMBERS };

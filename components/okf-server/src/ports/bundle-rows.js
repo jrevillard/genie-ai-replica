@@ -11,3 +11,9 @@
 // - fetchConceptRows(repoId) → every concept row of the repository, SORTed
 //   by concept_id ASC, projected to KEEP(m, ["concept_id", "title",
 //   "frontmatter", "body", "is_index"]). Errors REJECT.
+
+// The store port members. assertPort() checks this in the domain factory
+// and the adapter, so the single contract cannot drift per consumer.
+const PORT_MEMBERS = ['fetchConceptRows'];
+
+module.exports = { PORT_MEMBERS };

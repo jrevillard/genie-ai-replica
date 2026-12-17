@@ -18,6 +18,7 @@
 // forensic export.
 
 const { assertPort } = require('../port-check');
+const { PORT_MEMBERS } = require('../../ports/audit-store');
 
 /**
  * @param {{
@@ -30,7 +31,7 @@ const { assertPort } = require('../port-check');
  */
 function createAuditService(deps) {
   const { store, logger, withSpan, clock, readTraceId } = deps;
-  assertPort(store, 'audit-store', ['append', 'listByRepo', 'listByAction']);
+  assertPort(store, 'audit-store', PORT_MEMBERS);
 
   /**
    * Append an audit row. Traced + logged + best-effort.

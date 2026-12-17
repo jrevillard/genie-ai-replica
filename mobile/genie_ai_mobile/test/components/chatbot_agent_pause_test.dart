@@ -217,27 +217,19 @@ class _HangingDecisionMockClient extends _PauseMockClient {
 /// dismissed (no server writes this marker anymore; the endpoints'
 /// refusals arrive as the decision POST's own non-200 answers, which the
 /// caller's refusal policy handles).
-class _RefusingDecisionMockClient extends _PauseMockClient {
-  _RefusingDecisionMockClient(super.tree);
-
-  var _decisions = 0;
+class _RefusedResumeMockClient extends _PauseMockClient {
+  _RefusedResumeMockClient(super.tree);
 
   @override
-  http.StreamedResponse decisionResponse() {
-    _decisions++;
-    if (_decisions == 1) {
-      return _sse(
-        _frames([
-          {
-            'type': 'error',
-            'code': 'AGENT_RESUME_REFUSED',
-            'message': 'the pause path is not served by this deployment',
-          },
-        ]),
-      );
-    }
-    return super.decisionResponse();
-  }
+  http.StreamedResponse decisionResponse() => _sse(
+    _frames([
+      {
+        'type': 'error',
+        'code': 'AGENT_RESUME_REFUSED',
+        'message': 'the pause path is not served by this deployment',
+      },
+    ]),
+  );
 }
 
 /// The mock whose decision POST answers the store's already-decided
@@ -249,20 +241,11 @@ class _AlreadyDecidedMockClient extends _PauseMockClient {
   _AlreadyDecidedMockClient(super.tree);
 
   @override
-  http.StreamedResponse decisionResponse() => http.StreamedResponse(
-    http.ByteStream.fromBytes(
-      Uint8List.fromList(
-        utf8.encode(
-          jsonEncode({
-            'error': 'PAUSE_ALREADY_DECIDED',
-            'message': 'this pause was already decided — single use',
-          }),
-        ),
-      ),
-    ),
-    409,
-    headers: {'content-type': 'application/json'},
-  );
+  http.StreamedResponse decisionResponse() =>
+      httpResponseJson(<String, dynamic>{
+        'error': 'PAUSE_ALREADY_DECIDED',
+        'message': 'this pause was already decided — single use',
+      }, 409);
 }
 
 /// The mock whose decision POST answers non-200 headers and then stalls
@@ -511,7 +494,7 @@ void main() {
       // resume refusal as an in-stream frame anymore. The frame, whatever
       // its code, must end the turn like any error frame — the dismissed
       // card stays dismissed, and no retry POST fires itself.
-      final mock = _RefusingDecisionMockClient(tree);
+      final mock = _RefusedResumeMockClient(tree);
       await mountPaused(tester, mock);
 
       await tester.tap(find.byKey(const ValueKey('agent_pause_approve')));

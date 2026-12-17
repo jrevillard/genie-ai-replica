@@ -127,13 +127,16 @@ void main() {
     expect(related.length, 1);
   });
 
-  testWidgets('a malformed source row degrades instead of failing the load', (
+  testWidgets('malformed source rows drop instead of failing the load', (
     tester,
   ) async {
     // A backend payload whose source_documents carries a non-object entry
     // (a bare string) must not throw out of the citation merge: the row
-    // has no known identity, so it merges by containment like any
-    // id-less row, and the load keeps the rest of the sources.
+    // has no citable identity and no renderable fields, so it is
+    // dropped — letting it through would move the same throw to the
+    // sidebar's render, whose row parameter is typed. The rest of the
+    // sources keep merging, and a row naming its id with a non-string
+    // (a bare number) coerces instead of throwing on the return cast.
     final chatKey = GlobalKey<ChatBotComponentState>();
     List<dynamic> related = <dynamic>[];
     final mock = ChatbotMockClient(
@@ -171,9 +174,10 @@ void main() {
     await tester.pumpAndSettle();
 
     // The malformed rows are inert: no crash, no loadError — the
-    // non-map row once (containment dedupe), the valid rows beside it,
-    // the numeric id coerced instead of thrown on.
-    expect(related.length, 3);
+    // non-map rows are dropped (none reaches the sidebar), the valid
+    // rows beside them, the numeric id coerced instead of thrown on.
+    expect(related.length, 2);
+    expect(related.whereType<String>(), isEmpty);
     expect(related.whereType<Map>().map((row) => row['document_id']).toSet(), {
       'doc-1',
       42,

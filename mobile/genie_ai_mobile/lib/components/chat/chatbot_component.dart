@@ -1890,7 +1890,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
           // the card leaves the transcript, and no error shows. Every
           // other refusal names its reason and the card stays for
           // another attempt where one is possible.
-          if (_decisionRefusalCode(body) == 'PAUSE_ALREADY_DECIDED') {
+          if (languageRefusalCode(body) == 'PAUSE_ALREADY_DECIDED') {
             if (!mounted) return;
             setState(() {
               _messages.remove(message);
@@ -1938,19 +1938,6 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       }
     } catch (_) {}
     return tr('chatbot.agentPause.decisionFailed');
-  }
-
-  /// The decision refusal's own error code (`PAUSE_ALREADY_DECIDED`,
-  /// `PAUSE_EXPIRED`, `PAUSE_NOT_FOUND` — the store gate's relayed
-  /// vocabulary), null when the body names none.
-  String? _decisionRefusalCode(String body) {
-    try {
-      final decoded = jsonDecode(body);
-      final code = decoded is Map ? decoded['error'] : null;
-      return code is String && code.isNotEmpty ? code : null;
-    } catch (_) {
-      return null;
-    }
   }
 
   void _sendNonStreaming(
@@ -2110,8 +2097,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       // A malformed row can name its id with a non-string (a bare
       // number): the String? return type would throw on the implicit
       // cast, so the value coerces like the merge's other identities.
-      final dynamic id = doc['id'] ?? doc['_id'] ?? doc['document_id'];
-      return id is String ? id : id?.toString();
+      return (doc['id'] ?? doc['_id'] ?? doc['document_id'])?.toString();
     }
     // A non-map row (a malformed backend entry) has no known identity:
     // null sends the merge to its containment path instead of throwing
@@ -2123,9 +2109,15 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     List<dynamic> priorityDocs,
     List<dynamic> secondaryDocs,
   ) {
-    final List<dynamic> merged = List.from(priorityDocs);
+    // A citation row is an object: a non-map entry (a malformed backend
+    // payload) carries no citable identity and no renderable fields, so
+    // it is dropped — letting it through would move the same throw this
+    // merge guards against to the sidebar's render, whose row parameter
+    // is typed.
+    final List<dynamic> merged = priorityDocs.whereType<Map>().toList();
 
     for (var doc in secondaryDocs) {
+      if (doc is! Map) continue;
       final String? docId = _citationKey(doc);
       bool exists = false;
 

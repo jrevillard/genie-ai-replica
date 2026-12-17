@@ -1231,10 +1231,10 @@ def _serving_model_window(endpoint: str, model: str | None = None) -> tuple[int,
     1. DATAPREP_MAX_MODEL_LEN (import-time constant) wins — the deployer's
        explicit statement of the window the endpoint serves. It is the lever
        for a strict OpenAI-compatible provider that serves /v1/models without
-       a ``max_model_len`` field (discovery can never answer there), and for
-       a deployment whose context model (DATAPREP_CONTEXTUAL_MODEL) is not
-       the one the endpoint lists first (see the mismatch note below). When
-       it disagrees with the served window, that is warned about too: an
+       a ``max_model_len`` field (discovery can never answer there). An
+       override wins over discovery, so it also disables the per-model
+       lookup: state it only when discovery cannot answer. When it
+       disagrees with the served window, that is warned about too: an
        override larger than what the server accepts recreates exactly the
        silent overflow this issue exists to stop.
     2. Otherwise the endpoint is probed (core/model_cache.py) — the window

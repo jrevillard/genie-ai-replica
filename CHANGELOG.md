@@ -176,7 +176,25 @@ max_cosine, proposal}` — where `max_cosine` is always MEASURED (the run's reco
 - **PyMuPDF (AGPL-3.0) no longer ships in the dataprep or retriever images** — the PDF extraction path runs on pypdf (BSD-3-Clause). Ingestion behaviour is preserved; a scanned PDF whose embedded images cannot be decoded (CCITT/JBIG2 raw streams, which PyMuPDF used to re-encode transparently) now skips that image's OCR with a warning instead of failing the whole document.
 - **THIRD_PARTY.md states the real licence posture**: ArangoDB's BSL 1.1 + Community License terms, the Redis re-licence, the previously undocumented Grafana (AGPL-3.0, unmodified upstream container), VictoriaMetrics stack and OTel collector (Apache-2.0), busybox (GPL-2.0-only) and certbot (MPL-2.0) containers, the fat-lock-only html2text (GPL-3.0), gensim (LGPL-2.1-only) and NVIDIA CUDA wheels (proprietary), and the PyMuPDF removal; the stale MongoDB and Konga entries are gone.
 
+### Removed
+
+- **The undocumented `DB_TYPE=arcade` database mode is gone** (ADR okf-045). The
+  transparent-driver experiment — an AQL→SQL translator behind the connection service, so
+  the same queries could run on ArangoDB or ArcadeDB — is reverted. `DB_TYPE` is no
+  longer read; the connection service talks to ArangoDB and nothing else, and the
+  translator, the ArcadeDB adapter, the AQL parser prototype and their suites are
+  deleted. **No action is required for any deployment**: the mode was never wired into
+  the compose file, the chart, the Ansible env or CI, and no ArcadeDB image was ever
+  referenced. A deployment that had set `DB_TYPE` (or `ARCADE_URL` / `ARCADE_DB` /
+  `ARCADE_USER` / `ARCADE_PASSWORD`) locally against a manually started container will
+  now start against ArangoDB — remove those variables. **If a second persistence backend
+  is ever needed**, it is built as a hexagonal adapter (one file per port, each writing
+  that backend's own query language), never as a runtime query translator: the
+  translator silently dropped the AQL clauses it could not express, so a partially
+  translated statement read as a valid one and returned the wrong rows.
+
 ### Fixed
+
 - **The Kubernetes chart no longer names the deployment's model to the RAGAS judge** (#2709).
   The chart venue still flowed `opea.models.llm.modelId` into the sidecar's `RAGAS_JUDGE_MODEL`,
   so a judge base serving a different model received that NAME and 404ed every judge call — the

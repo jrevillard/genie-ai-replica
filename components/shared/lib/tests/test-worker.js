@@ -1,6 +1,6 @@
-// test-worker.js - tests the real polyglot database connection service (worker thread)
+// test-worker.js - tests the real database connection service (worker thread)
 
-const dbService = require('../db-connection-service-polyglot');
+const dbService = require('../db-connection-service');
 const workerId = process.env.WORKER_ID || 'UnknownWorker';
 
 let dbConnection;
@@ -24,7 +24,7 @@ async function performHealthCheck() {
 
   const startTime = Date.now();
   try {
-    // Use a method that exists on both the real driver and our adapter
+    // A method the driver answers on every health check
     await dbConnection.query('RETURN 1');
     const latency = Date.now() - startTime;
     process.send({ status: 'health_report', healthy: true, latency });

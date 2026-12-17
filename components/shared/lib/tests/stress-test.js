@@ -1,4 +1,4 @@
-// stress-test.js - a multi-threaded stress tester for the new polyglot database connecftion service
+// stress-test.js - a multi-threaded stress tester for the database connection service
 const { fork } = require('child_process');
 const path = require('path');
 
@@ -7,16 +7,20 @@ const NUM_WORKERS = 500; // Number of independent services to simulate
 const POLL_INTERVAL_SECONDS = 5; // How often to check health
 const TEST_DURATION_SECONDS = 1200; // How long the test should run
 
-console.log('--- Database Connection Service INTEGRATION Test ---');
-console.log(`!!! IMPORTANT: This test requires a LIVE database connection. !!!`);
-console.log(`Testing in '${process.env.DB_TYPE || 'arango'}' mode.`);
-console.log(`Simulating ${NUM_WORKERS} services for ${TEST_DURATION_SECONDS} seconds...`);
-console.log('--------------------------------------------------');
-
-if (!process.env.DB_TYPE) {
-  console.error('FATAL: DB_TYPE environment variable is not set. Exiting.');
+// Fail fast on a missing connection environment: without it the workers fork
+// 500 processes against the service's default URL, which is usually not
+// reachable here, and 500 failed connections read as a service outage instead
+// of a missing environment.
+if (!process.env.ARANGO_URL) {
+  console.error('FATAL: ARANGO_URL is not set. Exiting.');
   process.exit(1);
 }
+
+console.log('--- Database Connection Service INTEGRATION Test ---');
+console.log(`!!! IMPORTANT: This test requires a LIVE database connection. !!!`);
+console.log(`Target: ${process.env.ARANGO_URL} (database ${process.env.ARANGO_DB || 'node-services'})`);
+console.log(`Simulating ${NUM_WORKERS} services for ${TEST_DURATION_SECONDS} seconds...`);
+console.log('--------------------------------------------------');
 
 const workers = [];
 const workerStats = {};
@@ -34,7 +38,6 @@ function printSummaryAndExit() {
 
   console.log('\n--------------------------------------------------');
   console.log('--- Test Summary ---');
-  console.log(`Database Mode: ${process.env.DB_TYPE}`);
   console.log(`Test Duration: ${TEST_DURATION_SECONDS} seconds`);
   console.log(`Total Health Checks Performed: ${totalChecks}`);
   console.log(`Successful Checks: ${successfulChecks}`);

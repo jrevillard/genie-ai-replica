@@ -27,9 +27,8 @@ const SPEC_FILE_RE = /\.(?:spec|test)\.[cm]?[jt]sx?$/;
  * Escape regex special characters in a string interpolated into a RegExp
  * source (#1800) — the metacharacter set spelled once, so a forgotten one
  * is fixed once. The gates build patterns from paths and markers read off
- * the tree; the production twin of this helper lives in
- * `components/shared/lib/aql-to-sql.js`, which keeps its own copy with its
- * own regression tests (a test gate does not execute production source).
+ * the tree; a test gate does not execute production source, so this copy
+ * is not a twin of anything.
  * @param {string} value - the literal to embed in a RegExp source
  * @returns {string} the escaped literal
  */

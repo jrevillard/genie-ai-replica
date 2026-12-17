@@ -688,6 +688,7 @@ describe('adapters/arangodb conversation-store', () => {
       save: jest.fn((doc) => Promise.resolve({ _key: 'm2', _id: 'messages/m2', new: { _key: 'm2', ...doc } }))
     };
     db.collection = jest.fn(() => messages);
+    db.beginTransaction = jest.fn().mockResolvedValue(fakeTransaction());
     db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue({ sequence: 4 }) });
 
     const saved = await createConversationStore({ getDb: () => db }).appendMessage({

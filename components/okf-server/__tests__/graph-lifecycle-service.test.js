@@ -172,6 +172,10 @@ describe('graph-lifecycle-service (versioned serving graph)', () => {
     mockDb.query.mockResolvedValueOnce({ all: async () => [] }); // drain-authority read: no rows
     const out = await promoteGraph(repoDoc({ lifecycle_state: 'publish', ingested_graph_name: null }));
     expect(out).toBe('OKF_kenya-government-services_v2');
+    // Assert the collection first: this case is the anti-mutation gate for the
+    // anchor candidate, so its failure must NAME the collection that was not
+    // created — not die on a TypeError while reading `.x1`.
+    expect(mockDb._stores['OKF_kenya-government-services_v2_SOURCE']).toBeDefined();
     expect(mockDb._stores['OKF_kenya-government-services_v2_SOURCE'].x1).toBeDefined(); // the legacy DATA moved
     expect(mockDb._stores[WORKING + '_SOURCE']).toBeUndefined();
   });

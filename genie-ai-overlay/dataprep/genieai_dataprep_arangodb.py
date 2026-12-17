@@ -1848,13 +1848,40 @@ def _read_positive_int_env(name: str, default: int = 1) -> int:
     return value
 
 
+# The metric values ArangoDB vector indexes accept at add_index (3.12).
+# Query-time strategies the retriever knows (EUCLIDEAN_DISTANCE) are NOT in
+# this set: add_index would reject the definition, and ensure_vector_index
+# swallows that rejection by design — ingest would complete with no index
+# (or, after the drift check's delete, with the existing good index gone).
+#
+# Interaction with a pre-existing non-cosine index: once the value goes
+# invalid, the cosine fallback drifts against that index and the next ingest
+# recreates it as cosine. That recreate costs nothing observable: the
+# retriever reads the same var for query-time scoring and rejects the same
+# invalid value regardless of the index metric (exact-scan mode scores
+# explicitly), and once the env is fixed the next ingest recreates the index
+# at the operator's metric again.
+_VALID_VECTOR_INDEX_METRICS = ("cosine", "l2", "ip")
+
+
 def _read_index_params():
     """Read RETRIEVER_ARANGO_{DISTANCE_STRATEGY,NUM_CENTROIDS,NPROBE} defensively.
 
     Returns (metric, n_lists, n_probe). Invalid int knobs log a WARNING and
-    fall back to 1 (the legacy default) — see `_read_positive_int_env`.
+    fall back to 1 (the legacy default) — see `_read_positive_int_env`. The
+    metric is validated the same way (see `_VALID_VECTOR_INDEX_METRICS` for
+    why): anything else logs a WARNING and falls back to cosine, never raises.
     """
-    metric = os.getenv("RETRIEVER_ARANGO_DISTANCE_STRATEGY", "COSINE").lower()
+    raw_metric = os.getenv("RETRIEVER_ARANGO_DISTANCE_STRATEGY", "COSINE")
+    metric = raw_metric.strip().lower()
+    if metric not in _VALID_VECTOR_INDEX_METRICS:
+        logger.warning(
+            f"Invalid RETRIEVER_ARANGO_DISTANCE_STRATEGY={raw_metric!r}; ArangoDB "
+            f"vector indexes accept {', '.join(_VALID_VECTOR_INDEX_METRICS)} "
+            f"(query-time strategies like EUCLIDEAN_DISTANCE are not index metrics); "
+            f"falling back to 'cosine'."
+        )
+        metric = "cosine"
     n_lists = _read_positive_int_env("RETRIEVER_ARANGO_NUM_CENTROIDS")
     n_probe = _read_positive_int_env("RETRIEVER_ARANGO_NPROBE")
     return metric, n_lists, n_probe

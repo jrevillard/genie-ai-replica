@@ -232,11 +232,12 @@ class AqlToSqlTranslator {
       'OPTIONS'
     ]).find((part) => part.keyword !== null);
     if (!after || after.keyword !== 'WITH') return;
-    // `WITH COUNT` is COLLECT's clause (`COLLECT <var> WITH COUNT INTO
-    // …`), never a REPLACE payload: a variable named `replace` in front
-    // of it is content, and `REPLACE <expr> WITH COUNT` is not a legal
-    // REPLACE statement shape (#2870 review).
-    if (/^\s*COUNT\b/i.test(after.content)) return;
+    // `WITH COUNT INTO` is COLLECT's fixed phrase (`COLLECT <var> WITH
+    // COUNT INTO …`), never a REPLACE payload: a variable named
+    // `replace` in front of it is content. The phrase is matched WHOLE -
+    // a bare `WITH count` is a REPLACE payload (a variable named count)
+    // and the statement must still refuse (#2870 review).
+    if (/^COUNT\s+INTO\b/i.test(after.content)) return;
     throw new AqlUnsupportedShapeError(`A REPLACE statement cannot be expressed in the SQL form: '${sql}'.`);
   }
 

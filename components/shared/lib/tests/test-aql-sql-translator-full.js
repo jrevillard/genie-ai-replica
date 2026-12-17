@@ -1219,6 +1219,18 @@ const testSuite = [
     expectedSql: `SELECT COUNT(*) AS c FROM users LET u = @this`
   },
   {
+    description: '[#2870-10] a REPLACE payload variable named count is the statement, not a COLLECT WITH (#2870)',
+    // COLLECT's clause is the fixed phrase `WITH COUNT INTO`: a WITH
+    // whose next token is only `count` is a REPLACE payload (a variable
+    // named count), and the statement must still refuse - reading past a
+    // bare WITH COUNT would let a legal REPLACE ride raw into the
+    // emitted SQL.
+    aql: `REPLACE u WITH count IN users`,
+    expectedError: 'A REPLACE statement cannot be expressed',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
     description: '[#2564-11] a REMOVE filter keeps the loop prefix its literal holds (#2564)',
     // The loop variable's prefix is stripped from the filter - but not
     // from inside a string literal: the literal is a VALUE, and

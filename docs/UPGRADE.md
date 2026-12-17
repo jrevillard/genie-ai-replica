@@ -621,7 +621,7 @@ Step 4b.
 #### Translation language overrides: `LANGUAGE_CODES_FILEPATH` / `LANGUAGE_SCRIPTS_FILEPATH` → `LANGUAGE_REGISTRY_FILEPATH`
 
 The supported translation languages are now read from a single canonical
-registry (`components/gov-chat-backend/services/translation/language-maps/language-registry.json`),
+registry (`components/gov-chat-backend/src/domain/translation/language-maps/language-registry.json`),
 not from the two chatqna JSON files or the per-model backend maps (now
 derived). The two old env overrides are gone.
 

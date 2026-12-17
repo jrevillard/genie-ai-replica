@@ -14,7 +14,7 @@ import threading
 from pathlib import Path
 
 import pytest
-from conftest import FakeMemoryStore, assert_module_aql_fakes_faithful
+from conftest import FakeMemoryStore, FakePauseStore, FakeRunStore, assert_module_aql_fakes_faithful
 from fixtures.local_lane import LocalLane
 
 from capabilities.adapters.arangodb.memory import ArangoMemoryStore
@@ -440,7 +440,9 @@ def test_the_corpus_adapters_read_the_corpus_database_and_the_store_writes_its_o
         "ARANGO_DB": "genie-agent",
     }
     adapters = assembly.build_stateless_adapters(env)
-    # The store's handle opens at assembly (its schema is demanded there).
+    # The store's handle opens at assembly (its schema is demanded there);
+    # the pause store builds at the RUN surface's assembly beside the lane,
+    # not here (no probe demands a pause).
     assert opened == ["genie-agent"]
     # The legacy read goes through the retrieval-service adapter, which opens
     # no Arango handle at all - only the store's exists.
@@ -488,6 +490,10 @@ def test_the_composition_root_wires_the_store_into_the_orchestrator(monkeypatch,
     fake_adapters = adapters_stub(memory_store=store)
     monkeypatch.setattr(app_module, "build_stateless_adapters", lambda env=None: fake_adapters)
     monkeypatch.setattr(app_module, "build_admission_lane", lambda env=None: LocalLane(1))
+    # The pause store builds beside the lane at the RUN surface's assembly
+    # (ADR-017 D3); the test stubs it the same way.
+    monkeypatch.setattr(app_module, "build_pause_store", lambda env=None: FakePauseStore())
+    monkeypatch.setattr(app_module, "build_run_store", lambda env=None: FakeRunStore())
 
     # The model client is the harness's scripted double (the real client
     # would dial the endpoint at first use): one answer, one judge turn.

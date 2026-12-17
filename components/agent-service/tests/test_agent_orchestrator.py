@@ -12,6 +12,7 @@ bound to the request's own context and bearer.
 """
 
 import asyncio
+import dataclasses
 import json
 import logging
 import re
@@ -27,6 +28,7 @@ from conftest import (
     AgentFakePort,
     FakeConceptSource,
     FakeMetadataSource,
+    FakePauseStore,
     HangingLoopModel,
     ScriptedLoopModel,
     canned_read_result,
@@ -36,12 +38,12 @@ from conftest import (
     multihop_turns,
     orchestrator_config,
     run_budget,
+    stored_pause,
 )
 from fixtures.local_lane import LocalLane
 
 from agent.budget import RunBudget, RunBudgetMonitor
 from agent.continuation import (
-    Continuation,
     PauseDecision,
     PendingCall,
     ResumeBody,
@@ -57,9 +59,10 @@ from agent.orchestrator import (
     MissingKnobsError,
     OrchestratorConfig,
     RequestOrchestrator,
-    _validate_resume,
+    ResumeRefused,
 )
 from agent.pause import PAUSE_PIPELINE_SIMPLE, mint_continuation
+from agent.pause_store import PAUSE_RECORD_GRACE_S, PauseUnavailable
 from agent.prompt import PRODUCTION_SYSTEM_PROMPT
 from agent.registry import ToolDefinition
 from agent.runtime import (
@@ -81,14 +84,19 @@ from pipeline_registry import DECLARED_PIPELINES
 CONTEXT = CallerContext(authorized_graph_names=("GRAPH",))
 
 
-def _orchestrator(model, port, lane_dir, *, config=None, slots=1, approval=None):
+def _orchestrator(model, port, lane_dir, *, config=None, slots=1, approval=None, pause_store=None, run_store=None):
     """One orchestrator over fakes; ``port_calls`` records every per-request
     port build (context + bearer). ``approval`` is the approval fact as the
     host wires it — ONE map, name → declared risk (``None`` = none
     declared) — the registry marks the names and the mint reads the risk
-    off the run's registry; the pause path's fixture lever."""
+    off the run's registry; the pause path's fixture lever. ``pause_store``
+    is the fixture's FakePauseStore (ADR-017 D3): a test that reads the
+    stored records passes its own; the default builds one so the mint
+    saves. ``run_store`` is the fixture's FakeRunStore (ADR-017 D4+D5,
+    #2409); ``None`` keeps the run store DARK."""
     port_calls: list[dict] = []
     used_port = port if port is not None else fake_port()
+    store = pause_store if pause_store is not None else FakePauseStore()
 
     def port_factory(context, bearer):
         port_calls.append({"context": context, "bearer": bearer})
@@ -107,6 +115,8 @@ def _orchestrator(model, port, lane_dir, *, config=None, slots=1, approval=None)
             metadata_source=FakeMetadataSource(),
             concept_source=FakeConceptSource(),
             approval=approval,
+            pause_store=store,
+            run_store=run_store,
             pipelines=DECLARED_PIPELINES,
         ),
         port_calls,
@@ -149,6 +159,7 @@ def _full_env(**overrides) -> dict:
         "AGENT_TOOL_MAX_RESULTS": "8",
         "AGENT_TOOL_MAX_RESULT_BYTES": "65536",
         "AGENT_VERDICT_JUDGE_TIMEOUT_MS": "5000",
+        "AGENT_AUDIT_KEY": "the-tests-audit-key",
     }
     return {**values, **overrides}
 
@@ -215,6 +226,38 @@ def test_the_pause_secret_is_a_tolerant_read_that_defaults_to_empty():
     config = OrchestratorConfig.load(env=_full_env(AGENT_PAUSE_SECRET="  s3cr3t  "))
     assert config.pause_secret == "s3cr3t"
     assert OrchestratorConfig.load(env=_full_env()).pause_secret == ""
+
+
+def test_the_audit_key_is_a_required_knob():
+    """AGENT_AUDIT_KEY is REQUIRED (fail-closed): the audit rows' digest
+    and MAC have no key material without it, and a run whose evidence
+    cannot be keyed is a run whose exactly-once gate is broken — the
+    config load refuses, naming the knob, before any run is served."""
+    with pytest.raises(MissingKnobsError) as missing:
+        OrchestratorConfig.load(env=_full_env(AGENT_AUDIT_KEY=""))
+    assert "AGENT_AUDIT_KEY" in missing.value.knobs
+    with pytest.raises(MissingKnobsError) as missing:
+        OrchestratorConfig.load(env=_full_env(AGENT_AUDIT_KEY="   "))
+    assert "AGENT_AUDIT_KEY" in missing.value.knobs
+
+
+def test_the_retention_knob_defaults_to_ninety_days():
+    """ADR-018 T10: the audit, the run record and the usage ledger expire
+    at the same figure by default (90 days); a deployment that reports
+    cost over a longer window raises it."""
+    assert OrchestratorConfig.load(env=_full_env(AGENT_AUDIT_KEY="k")).run_retention_days == 90
+    assert OrchestratorConfig.load(env=_full_env(AGENT_AUDIT_KEY="k")).retention_s == 90 * 86400
+
+
+@pytest.mark.parametrize("broken", [{"AGENT_RUN_RETENTION_DAYS": "abc"}, {"AGENT_RUN_RETENTION_DAYS": "0"}])
+def test_a_broken_retention_falls_back_to_the_default(broken):
+    assert OrchestratorConfig.load(env=_full_env(AGENT_AUDIT_KEY="k", **broken)).run_retention_days == 90
+
+
+def test_an_explicit_retention_is_honored():
+    config = OrchestratorConfig.load(env=_full_env(AGENT_AUDIT_KEY="k", AGENT_RUN_RETENTION_DAYS="180"))
+    assert config.run_retention_days == 180
+    assert config.retention_s == 180 * 86400
 
 
 @pytest.mark.parametrize(
@@ -1020,15 +1063,20 @@ def _last_pause_payload(events):
 
 
 def test_the_full_pause_path_ends_with_run_paused_never_run_error(tmp_path):
-    """ADR agentic-006 §3: the FULL path — dispatcher interception, paused
-    loop outcome, governance recognition, the orchestrator's emission —
-    ends the stream pause_requested then run_paused (terminal), never
-    run_error after it, and the payload carries the continuation the BFF
-    stores (parse_continuation validates it)."""
+    """ADR agentic-006 §3 + ADR-017 D3: the FULL path — dispatcher
+    interception, paused loop outcome, governance recognition, the
+    orchestrator's STORE-then-EMIT handoff — ends the stream
+    pause_requested then run_paused (terminal), never run_error after it;
+    the payload carries the pause_id and the display-safe fields ONLY (no
+    continuation key rides the event), and the STORE holds the record the
+    resume will load by that pause_id."""
     model = ScriptedLoopModel(
         (ModelTurn(tool_calls=(ToolCallRequest(call_id="call-1", name="search_knowledge", arguments={"query": "q"}),)),)
     )
-    orchestrator, _, _ = _orchestrator(model, fake_port(), tmp_path, approval={"search_knowledge": None})
+    store = FakePauseStore()
+    orchestrator, _, _ = _orchestrator(
+        model, fake_port(), tmp_path, approval={"search_knowledge": None}, pause_store=store
+    )
     events: list[AgentEvent] = []
 
     record = asyncio.run(orchestrator.run(_request(), sink=events.append))
@@ -1043,11 +1091,13 @@ def test_the_full_pause_path_ends_with_run_paused_never_run_error(tmp_path):
     payload = _last_pause_payload(events)
     assert payload["kind"] == "approval"
     assert payload["pause_id"]
+    # D3: the blob rides NO event — the payload names the pause and the
+    # display-safe scalars, nothing else.
+    assert "continuation" not in payload
     # The display-safe lifetime scalars ride the payload TOP-LEVEL,
-    # beside pause_id/kind (the BFF bounds the pause WITHOUT opening
-    # the opaque continuation — AD-12): minted_at is the mint's clock
-    # and lifetime_s the fixture's TTL knob (the 86400 _full_env
-    # default this file pins on the config test).
+    # beside pause_id/kind: minted_at is the mint's clock and lifetime_s
+    # the fixture's TTL knob (the 86400 _full_env default this file pins
+    # on the config test).
     assert payload["minted_at"] > 0
     assert payload["lifetime_s"] == 86400
     # No risk fact is wired for this fixture's tool: the item carries NO
@@ -1060,26 +1110,29 @@ def test_the_full_pause_path_ends_with_run_paused_never_run_error(tmp_path):
             "argument_summary": '{"query": "q"}',
         }
     ]
-    continuation = parse_continuation(payload["continuation"], secret=PAUSE_SECRET)
+    # The STORE holds the record the payload names — saved under the
+    # emitted pause_id, bound to the caller's derived identity, carrying
+    # the mint nonce the consume is keyed by and the TTL bound the erasure
+    # reads. The blob parses (the double stores the serialized plaintext;
+    # the ADAPTER's encryption is pinned in test_adapters_pause).
+    assert store.save_calls == [payload["pause_id"]]
+    saved = store.rows[payload["pause_id"]]
+    assert saved.user_binding == CALLER_IDENTITY
+    assert re.fullmatch(r"[0-9a-f]{32}", saved.nonce)
+    assert saved.minted_at == payload["minted_at"]
+    assert saved.lifetime_s == payload["lifetime_s"]
+    assert saved.expires_at == saved.minted_at + saved.lifetime_s + PAUSE_RECORD_GRACE_S
+    continuation = parse_continuation(saved.blob)
     assert continuation is not None
     assert continuation.pipeline == "simple"
     assert continuation.step_index == 0
-    assert continuation.user_id == CALLER_IDENTITY
-    assert continuation.run_id == record.run_id
     assert continuation.lifetime_s == 86400
-    # The scalars MIRROR the signed blob — the display-safe copy carries
-    # the minted continuation's own fields, not an independent claim.
-    assert payload["minted_at"] == continuation.minted_at
-    assert payload["lifetime_s"] == continuation.lifetime_s
     assert [call.tool for call in continuation.pending_calls] == ["search_knowledge"]
     # The mint derives the carried key from the turn, the call and ITS
-    # nonce — the nonce is not carried, so the exact value is pinned at
-    # the derivation (test_continuation) and across mints (the test
-    # below); here the carried form is what the resume dispatches.
+    # nonce — the exact value is pinned at the derivation
+    # (test_continuation) and across mints (the test below); here the
+    # carried form is what the resume dispatches.
     assert re.fullmatch(r"[0-9a-f]{32}", continuation.pending_calls[0].idempotency_key)
-    # The MINT SIGNED the payload: without the secret the same string is
-    # an unverified blob — the resume's parse refuses it.
-    assert parse_continuation(payload["continuation"]) is None
 
 
 def test_the_minted_item_displays_the_registration_risk(tmp_path):
@@ -1180,6 +1233,7 @@ def test_a_multi_call_pause_mints_each_pending_call_its_own_declared_risk(tmp_pa
         concept_source=FakeConceptSource(),
         runtime_factory=_MultiCallPauseRuntime,
         approval={"lookup_slot": "read", "book_slot": "write"},
+        pause_store=FakePauseStore(),
     )
 
     record = asyncio.run(orchestrator.run(_request(), sink=events.append))
@@ -1207,24 +1261,87 @@ def test_two_pauses_over_identical_turns_derive_different_keys(tmp_path):
     )
     for lane_name in ("lane-nonce-a", "lane-nonce-b"):
         model = ScriptedLoopModel((book_turn,))
+        store = FakePauseStore()
         orchestrator, _, _ = _orchestrator(
-            model, fake_port(), tmp_path / lane_name, approval={"search_knowledge": None}
+            model, fake_port(), tmp_path / lane_name, approval={"search_knowledge": None}, pause_store=store
         )
         events: list[AgentEvent] = []
         record = asyncio.run(orchestrator.run(_request(), sink=events.append))
         assert record.outcome == OUTCOME_PAUSED
-        continuation = parse_continuation(_last_pause_payload(events)["continuation"], secret=PAUSE_SECRET)
+        saved = store.rows[_last_pause_payload(events)["pause_id"]]
+        continuation = parse_continuation(saved.blob)
         keys.add(continuation.pending_calls[0].idempotency_key)
     assert len(keys) == 2
 
 
+def test_the_mint_saves_the_record_before_the_emission(tmp_path):
+    """ADR-017 D3's ordering: an ANNOUNCED pause must be resumable, so the
+    store record is committed before the event pair rides the emitter — a
+    mint that emits first and saves second could announce a pause whose
+    record never landed. The call log orders the two writes."""
+    model = ScriptedLoopModel(
+        (ModelTurn(tool_calls=(ToolCallRequest(call_id="call-1", name="search_knowledge", arguments={"query": "q"}),)),)
+    )
+    store = FakePauseStore()
+    call_log: list[str] = []
+    original_save = store.save
+
+    async def logging_save(record):
+        await original_save(record)
+        call_log.append("saved")
+
+    store.save = logging_save
+
+    def logging_sink(event):
+        if event.kind.value == "pause_requested":
+            call_log.append("emitted")
+        events.append(event)
+
+    events: list[AgentEvent] = []
+    orchestrator, _, _ = _orchestrator(
+        model, fake_port(), tmp_path, approval={"search_knowledge": None}, pause_store=store
+    )
+
+    record = asyncio.run(orchestrator.run(_request(), sink=logging_sink))
+
+    assert record.outcome == OUTCOME_PAUSED
+    assert call_log == ["saved", "emitted"]
+
+
+def test_a_pause_store_write_failure_refuses_the_pause_and_records_the_cost(tmp_path):
+    """The store refused the record: the pause is refused (an announced
+    pause nobody can resume is the one outcome worse than no pause), the
+    failure propagates, no terminal is fabricated — and the run's usage
+    record is REGISTERED, so the cost of the run that got that far is not
+    invisible."""
+    model = ScriptedLoopModel(
+        (ModelTurn(tool_calls=(ToolCallRequest(call_id="call-1", name="search_knowledge", arguments={"query": "q"}),)),)
+    )
+    store = FakePauseStore()
+    store.fail_save = True
+    orchestrator, _, _ = _orchestrator(
+        model, fake_port(), tmp_path, approval={"search_knowledge": None}, pause_store=store
+    )
+    events: list[AgentEvent] = []
+
+    with pytest.raises(PauseUnavailable):
+        asyncio.run(orchestrator.run(_request(), sink=events.append))
+
+    assert not any(event.kind.value == "pause_requested" for event in events)
+    run_id = next((e.run_id for e in events if e.run_id), None)
+    saved_record = orchestrator.take_usage_record(run_id) if run_id else None
+    assert saved_record is not None, "the store failure registered no usage record — the run's cost vanished"
+    assert saved_record.outcome == "error"
+    assert "the pause handoff failed" in (saved_record.error or "")
+
+
 def test_an_unset_pause_secret_refuses_the_mint_naming_the_knob(tmp_path):
     """The pause secret is the deployment's fail-closed knob: an EMPTY
-    AGENT_PAUSE_SECRET leaves the pause path UNSAFE (the mint would sign
-    nothing and the resume would verify nothing), so the orchestrator's
-    mint REFUSES — the honest error names the knob — instead of serving a
-    forgeable continuation. A mint that signs with an empty secret reds
-    THIS pin."""
+    AGENT_PAUSE_SECRET leaves the pause path UNREADABLE (the adapter
+    could not encrypt the record at rest, and a resume could not
+    decrypt it), so the orchestrator's mint REFUSES — the honest error
+    names the knob — instead of storing a record no resume can ever
+    load. A mint that stores under an empty secret reds THIS pin."""
     model = ScriptedLoopModel(
         (ModelTurn(tool_calls=(ToolCallRequest(call_id="call-1", name="search_knowledge", arguments={"query": "q"}),)),)
     )
@@ -1360,45 +1477,48 @@ def test_a_refused_runs_record_is_taken_once_and_only_once(tmp_path):
 
 def test_an_unset_pause_secret_refuses_the_resume_as_one_more_ordered_refusal(tmp_path):
     """The resume under an empty AGENT_PAUSE_SECRET is one more ordered
-    refusal, and nothing dispatches (a resume that verified against an
-    empty secret reds THIS pin). The CLIENT-facing text is generic: both
-    refusal surfaces (the pre-stream 422, the in-stream marker/run_error)
-    reach the end user's chat UI, so the message never names the
-    deployment knob. The operator detail rides the refusal's
+    refusal (the at-rest key is missing — the record could not be read
+    honestly), and nothing dispatches (a resume that validated against an
+    empty secret reds THIS pin). The CLIENT-facing text is generic: the
+    refusal body reaches the end user's chat UI, so the message never
+    names the deployment knob. The operator detail rides the refusal's
     server_detail, which the gate logs (pinned below)."""
-    raw = _approval_continuation()
     model = ScriptedLoopModel((ModelTurn(content="never reached"),))
+    store = FakePauseStore()
     orchestrator, adapter = _resume_orchestrator(
-        model, tmp_path, config=replace(orchestrator_config(), pause_secret="")
+        model, tmp_path, config=replace(orchestrator_config(), pause_secret=""), pause_store=store
     )
-    events: list[AgentEvent] = []
+    pause_id = stored_pause(store)
 
-    record = asyncio.run(orchestrator.run(_resume(raw, [{"call_index": 0, "approve": True}]), sink=events.append))
+    with pytest.raises(ResumeRefused) as refused:
+        _gate(orchestrator, pause_id)
 
-    assert record.outcome == OUTCOME_ERROR
-    assert "AGENT_PAUSE_SECRET" not in record.error
-    assert "AGENT_PAUSE_SECRET" not in events[1].payload["message"]
-    assert "pause path is not served" in record.error
+    assert refused.value.status == 422
+    assert "AGENT_PAUSE_SECRET" not in str(refused.value)
+    assert "pause path is not served" in str(refused.value)
     assert adapter.calls == []
+    assert pause_id not in store.consumed
 
 
 def test_the_pre_stream_gate_answers_the_generic_text_and_logs_the_knob(tmp_path, caplog):
-    """The gate's return value IS the 422 body the BFF relays: it must
-    carry the generic client text only — the knob name travels to the
-    SERVER log, never in the answer (issue #2418: the same message reads
-    in the chat UI on both refusal surfaces). A gate that returns the
-    knob name reds THIS pin."""
-    raw = _approval_continuation()
+    """The gate's refusal text IS the body the BFF relays: it must carry
+    the generic client text only — the knob name travels to the SERVER
+    log, never in the answer (issue #2418: the same message reads in the
+    chat UI). A gate that raises with the knob name in its client text
+    reds THIS pin."""
     model = ScriptedLoopModel((ModelTurn(content="never reached"),))
-    orchestrator, _ = _resume_orchestrator(model, tmp_path, config=replace(orchestrator_config(), pause_secret=""))
-    request = _resume(raw, [{"call_index": 0, "approve": True}])
+    store = FakePauseStore()
+    orchestrator, _ = _resume_orchestrator(
+        model, tmp_path, config=replace(orchestrator_config(), pause_secret=""), pause_store=store
+    )
+    pause_id = stored_pause(store)
+    request = _resume(pause_id, [{"call_index": 0, "approve": True}])
 
-    with caplog.at_level(logging.WARNING):
-        refusal = orchestrator.resume_refusal(request)
+    with caplog.at_level(logging.WARNING), pytest.raises(ResumeRefused) as refused:
+        asyncio.run(orchestrator.resume_segment(request))
 
-    assert refusal is not None
-    assert "AGENT_PAUSE_SECRET" not in refusal
-    assert "pause path is not served" in refusal
+    assert "AGENT_PAUSE_SECRET" not in str(refused.value)
+    assert "pause path is not served" in str(refused.value)
     assert any("AGENT_PAUSE_SECRET" in record.message for record in caplog.records)
 
 
@@ -1460,11 +1580,14 @@ class RecordingResumeAdapter:
         return {"ok": True}
 
 
-def _resume_orchestrator(model, tmp_path, adapter=None, *, config=None):
+def _resume_orchestrator(model, tmp_path, adapter=None, *, config=None, pause_store=None):
     """The orchestrator over an MCP source whose binding requires approval —
     the resumed registry's approval set is genuinely carried. Returns the
-    orchestrator and the recording adapter."""
+    orchestrator and the recording adapter. ``pause_store`` is the test's
+    FakePauseStore — every resume test passes one (the gate loads the
+    record from it)."""
     used = adapter if adapter is not None else RecordingResumeAdapter()
+    store = pause_store if pause_store is not None else FakePauseStore()
 
     def tool_source_factory(bundle):
         binding = McpToolBinding(
@@ -1492,104 +1615,152 @@ def _resume_orchestrator(model, tmp_path, adapter=None, *, config=None):
         metadata_source=FakeMetadataSource(),
         concept_source=FakeConceptSource(),
         approval={"book_slot": None},
+        pause_store=store,
     )
     return built, used
 
 
-def _approval_continuation(**overrides):
-    """One minted "simple" continuation over the book_slot call, serialized
-    for the resume body."""
-    values = {
-        "pipeline": "simple",
-        "step_index": 0,
-        "pending_calls": (("book_slot", {"slot_id": "s9"}),),
-        "question": "book the slot",
-        "user_id": CALLER_IDENTITY,
-        "run_id": "run-orig",
-        "lifetime_s": 3600,
-    }
-    values.update(overrides)
-    return serialize_continuation(mint_continuation(**values), secret=PAUSE_SECRET)
-
-
-def _resume(body_raw, decisions):
+def _resume(pause_id, decisions):
     return AgentRunRequest(
         question="book the slot",
         deadline_ms=5000,
         context=CONTEXT,
         caller_identity=CALLER_IDENTITY,
-        resume=ResumeBody(continuation=body_raw, decisions=tuple(PauseDecision(**decision) for decision in decisions)),
+        resume=ResumeBody(pause_id=pause_id, decisions=tuple(PauseDecision(**decision) for decision in decisions)),
     )
 
 
-def test_an_expired_continuation_is_refused_naming_the_lifetime(tmp_path):
-    """The expiry check runs SECOND in the ordered refusals — after the
-    parse, BEFORE the user binding: a continuation that is BOTH expired and
-    foreign-user is refused for the LIFETIME (the order is the pin)."""
-    raw = _approval_continuation(user_id="someone-else")
-    continuation = parse_continuation(raw, secret=PAUSE_SECRET)
-    expired = continuation.model_copy(
-        update={"minted_at": continuation.minted_at - 4000, "lifetime_s": 3600, "user_id": "someone-else"}
-    )
-    events: list[AgentEvent] = []
+def _gate(orchestrator, pause_id, decisions=None):
+    """Run the pre-stream gate: the VALIDATED segment, or the raised
+    refusal — the run surface's exact call (ADR-017 D3)."""
+    if decisions is None:
+        decisions = [{"call_index": 0, "approve": True}]
+    return asyncio.run(orchestrator.resume_segment(_resume(pause_id, list(decisions))))
+
+
+def test_an_expired_pause_is_refused_410_naming_the_lifetime(tmp_path):
+    """The expiry is judged ONCE, on the RECORD's numbers, by the agent
+    (ADR-017 D3: one clock, one evaluation — the BFF's re-derivation is
+    gone with the blob). An expired pause answers **410** naming the
+    minted lifetime, before any dispatch."""
     model = ScriptedLoopModel((ModelTurn(content="never reached"),))
-    orchestrator, adapter = _resume_orchestrator(model, tmp_path)
+    store = FakePauseStore()
+    orchestrator, adapter = _resume_orchestrator(model, tmp_path, pause_store=store)
+    pause_id = stored_pause(store, minted_at=time.time() - 4000)
 
-    record = asyncio.run(
-        orchestrator.run(_resume(serialize_continuation(expired, secret=PAUSE_SECRET), []), sink=events.append)
-    )
+    with pytest.raises(ResumeRefused) as refused:
+        _gate(orchestrator, pause_id)
 
-    assert record.outcome == OUTCOME_ERROR
-    assert "3600" in record.error  # the carried lifetime is named
-    assert "expired" in record.error
-    # The refusal is DISTINGUISHABLE on the seam (ADR-017 D3b): the
-    # resume_refused marker precedes the run_error terminal, carrying the
-    # reason — the BFF's revert consumes it even after the SSE 200 opened.
-    assert [event.kind.value for event in events] == ["run_started", "resume_refused", "run_error"]
-    assert "expired" in events[1].payload["message"]
+    assert refused.value.status == 410
+    assert "3600" in str(refused.value)  # the minted lifetime is named
+    assert "expired" in str(refused.value)
+    assert adapter.calls == []
+    assert pause_id not in store.consumed  # a refusal consumes nothing
+
+
+def test_an_unknown_pause_id_is_refused_404(tmp_path):
+    """A pause_id that names no record (never minted, or swept past the
+    grace) answers **404** — the store's absence is the answer, and it
+    consumes nothing."""
+    model = ScriptedLoopModel((ModelTurn(content="never reached"),))
+    store = FakePauseStore()
+    orchestrator, adapter = _resume_orchestrator(model, tmp_path, pause_store=store)
+
+    with pytest.raises(ResumeRefused) as refused:
+        _gate(orchestrator, "p" * 32)
+
+    assert refused.value.status == 404
     assert adapter.calls == []
 
 
-def test_a_foreign_user_is_refused_naming_both_users(tmp_path):
-    raw = _approval_continuation(user_id="u-owner")
-    events: list[AgentEvent] = []
+def test_a_consumed_pause_is_refused_409(tmp_path):
+    """Single-use is the record's own fact (ADR-017 D3): a consumed
+    record answers **409** — the exact body the clients already pin — and
+    the second consume attempts nothing."""
     model = ScriptedLoopModel((ModelTurn(content="never reached"),))
-    orchestrator, adapter = _resume_orchestrator(model, tmp_path)
+    store = FakePauseStore()
+    orchestrator, adapter = _resume_orchestrator(model, tmp_path, pause_store=store)
+    pause_id = stored_pause(store)
+    store.consumed.add(pause_id)
 
-    record = asyncio.run(orchestrator.run(_resume(raw, []), sink=events.append))
+    with pytest.raises(ResumeRefused) as refused:
+        _gate(orchestrator, pause_id)
 
-    assert record.outcome == OUTCOME_ERROR
-    assert "u-owner" in record.error
-    assert CALLER_IDENTITY in record.error
+    assert refused.value.status == 409
+    assert "already decided" in str(refused.value)
     assert adapter.calls == []
-    assert record.as_dict()["steps"] == 0  # nothing ran: the refusal precedes the wiring
+
+
+def test_the_consume_race_loser_is_refused_409(tmp_path):
+    """Two concurrent resumes on one live record: the conditional consume
+    decides — the loser's write matches nothing and answers **409**, the
+    same single-use answer the read path gives. A gate that consumed
+    twice (or refused on the read but consumed anyway) reds THIS pin."""
+    model = ScriptedLoopModel((ModelTurn(content="never reached"),))
+    store = FakePauseStore()
+    orchestrator, adapter = _resume_orchestrator(model, tmp_path, pause_store=store)
+    pause_id = stored_pause(store)
+    store.lose_consume = True  # the record is live, the nonce is right, the write loses
+
+    with pytest.raises(ResumeRefused) as refused:
+        _gate(orchestrator, pause_id)
+
+    assert refused.value.status == 409
+    assert adapter.calls == []
+
+
+def test_a_foreign_binding_is_refused_naming_the_caller(tmp_path, caplog):
+    """The record's user binding is minted from the VALIDATED bearer's
+    iss#sub at pause time (D3); the gate compares it against the caller's
+    own derived composite — never a body field. A mismatch refuses 422:
+    the CLIENT text is generic (no identity travels the wire — the
+    pre-existing finding), the identities live in server_detail and the
+    operator log."""
+    model = ScriptedLoopModel((ModelTurn(content="never reached"),))
+    store = FakePauseStore()
+    orchestrator, adapter = _resume_orchestrator(model, tmp_path, pause_store=store)
+    pause_id = stored_pause(store, user_id="u-owner")
+
+    with caplog.at_level(logging.WARNING, logger="agent.orchestrator"), pytest.raises(ResumeRefused) as refused:
+        _gate(orchestrator, pause_id)
+
+    assert refused.value.status == 422
+    assert str(refused.value) == "this pause is bound to another caller: refusing the resume"
+    assert "u-owner" in refused.value.server_detail
+    assert CALLER_IDENTITY in refused.value.server_detail
+    assert any("u-owner" in record.getMessage() for record in caplog.records)
+    assert adapter.calls == []
+    assert pause_id not in store.consumed
 
 
 def test_a_resume_into_a_different_plan_is_refused_naming_both(tmp_path):
-    raw = _approval_continuation(pipeline="errand")
-    events: list[AgentEvent] = []
     model = ScriptedLoopModel((ModelTurn(content="never reached"),))
-    orchestrator, adapter = _resume_orchestrator(model, tmp_path)
+    store = FakePauseStore()
+    orchestrator, adapter = _resume_orchestrator(model, tmp_path, pause_store=store)
+    pause_id = stored_pause(store, pipeline="errand")
 
-    record = asyncio.run(orchestrator.run(_resume(raw, [{"call_index": 0, "approve": True}]), sink=events.append))
+    with pytest.raises(ResumeRefused) as refused:
+        _gate(orchestrator, pause_id)
 
-    assert record.outcome == OUTCOME_ERROR
-    assert "errand" in record.error
-    assert "simple" in record.error  # the request names no plan: "simple" is what it binds to
+    assert refused.value.status == 422
+    assert "errand" in str(refused.value)
+    assert "simple" in str(refused.value)  # the request names no plan: "simple" is what it binds to
     assert adapter.calls == []
 
 
 def test_a_decision_count_mismatch_is_refused_naming_the_indices(tmp_path):
-    raw = _approval_continuation()
-    events: list[AgentEvent] = []
     model = ScriptedLoopModel((ModelTurn(content="never reached"),))
-    orchestrator, adapter = _resume_orchestrator(model, tmp_path)
+    store = FakePauseStore()
+    orchestrator, adapter = _resume_orchestrator(model, tmp_path, pause_store=store)
+    pause_id = stored_pause(store)
 
-    record = asyncio.run(orchestrator.run(_resume(raw, []), sink=events.append))
+    with pytest.raises(ResumeRefused) as refused:
+        _gate(orchestrator, pause_id, decisions=[])
 
-    assert record.outcome == OUTCOME_ERROR
-    assert "[0]" in record.error  # the pending calls' indices are named
+    assert refused.value.status == 422
+    assert "[0]" in str(refused.value)  # the pending calls' indices are named
     assert adapter.calls == []
+    assert pause_id not in store.consumed
 
 
 def test_a_duplicated_decision_is_refused_naming_the_indices(tmp_path):
@@ -1597,26 +1768,31 @@ def test_a_duplicated_decision_is_refused_naming_the_indices(tmp_path):
     len-only coverage check would wave it through and execute call 1
     twice — only the index-SET semantics refuse it. The count side has
     its own pin (the mismatch test below)."""
-    raw = _approval_continuation(
-        pending_calls=(("book_slot", {"slot_id": "s9"}), ("cancel_slot", {"appointment_id": "apt-1"}))
-    )
     model = ScriptedLoopModel((ModelTurn(content="never reached"),))
-    orchestrator, _ = _resume_orchestrator(model, tmp_path)
-
-    record = asyncio.run(
-        orchestrator.run(_resume(raw, [{"call_index": 0, "approve": True}, {"call_index": 0, "approve": True}]))
+    store = FakePauseStore()
+    orchestrator, _ = _resume_orchestrator(model, tmp_path, pause_store=store)
+    pause_id = stored_pause(
+        store, pending_calls=(("book_slot", {"slot_id": "s9"}), ("cancel_slot", {"appointment_id": "apt-1"}))
     )
 
-    assert record.outcome == OUTCOME_ERROR
-    assert "[0, 0]" in record.error
+    with pytest.raises(ResumeRefused) as refused:
+        _gate(
+            orchestrator,
+            pause_id,
+            decisions=[{"call_index": 0, "approve": True}, {"call_index": 0, "approve": True}],
+        )
+
+    assert refused.value.status == 422
+    assert "[0, 0]" in str(refused.value)
 
 
 def test_an_option_outside_the_set_is_refused_naming_the_options(tmp_path):
     """An input decision naming a value outside the declared options is a
     refusal — the option set is named, and the value never reaches the
     tool's arguments."""
-    raw = _approval_continuation()
-    continuation = parse_continuation(raw, secret=PAUSE_SECRET)
+    model = ScriptedLoopModel((ModelTurn(content="never reached"),))
+    store = FakePauseStore()
+    orchestrator, adapter = _resume_orchestrator(model, tmp_path, pause_store=store)
     input_call = PendingCall(
         tool="book_slot",
         arguments={"slot_id": "{slot}", "patient_name": "the patient"},
@@ -1628,43 +1804,125 @@ def test_an_option_outside_the_set_is_refused_naming_the_options(tmp_path):
         options=("s1", "s2"),
         template_slot="slot_id",
     )
-    rebind = continuation.model_copy(update={"pending_calls": (input_call,)})
+    pause_id = stored_pause(store)
+    saved = store.rows[pause_id]
+    rebind = parse_continuation(saved.blob).model_copy(update={"pending_calls": (input_call,)})
+    store.rows[pause_id] = dataclasses.replace(saved, blob=serialize_continuation(rebind))
+
+    with pytest.raises(ResumeRefused) as refused:
+        _gate(orchestrator, pause_id, decisions=[{"call_index": 0, "chosen_option": "s9"}])
+
+    assert refused.value.status == 422
+    assert "s1" in str(refused.value) and "s2" in str(refused.value)  # the option set is named
+    assert "s9" in str(refused.value)
+    assert adapter.calls == []
+    assert pause_id not in store.consumed
+
+
+def test_a_corrupt_stored_blob_is_refused_as_the_invalid_payload(tmp_path):
+    """A record whose blob is no continuation (tampered at rest, a half
+    write) refuses 422 — the invalid-payload answer, never a crash and
+    never a dispatch."""
     model = ScriptedLoopModel((ModelTurn(content="never reached"),))
-    orchestrator, adapter = _resume_orchestrator(model, tmp_path)
+    store = FakePauseStore()
+    orchestrator, adapter = _resume_orchestrator(model, tmp_path, pause_store=store)
+    pause_id = stored_pause(store)
+    store.rows[pause_id] = dataclasses.replace(store.rows[pause_id], blob="not-a-continuation")
 
-    record = asyncio.run(
-        orchestrator.run(
-            _resume(serialize_continuation(rebind, secret=PAUSE_SECRET), [{"call_index": 0, "chosen_option": "s9"}])
-        )
-    )
+    with pytest.raises(ResumeRefused) as refused:
+        _gate(orchestrator, pause_id)
 
-    assert record.outcome == OUTCOME_ERROR
-    assert "s1" in record.error and "s2" in record.error  # the option set is named
-    assert "s9" in record.error
+    assert refused.value.status == 422
+    assert "not a valid continuation" in str(refused.value)
     assert adapter.calls == []
 
 
-def test_a_corrupt_continuation_is_refused_as_the_one_terminal(tmp_path):
+def test_a_corrupt_record_at_load_is_refused_422_never_a_500(tmp_path):
+    """The adapter's decrypt raises :class:`PauseCorrupt` (a tampered row,
+    or every stored pause after an AGENT_PAUSE_SECRET rotation): the gate
+    classifies it as the invalid-payload 422 — never an unhandled 500
+    (the wire contract promises the refusal row)."""
     model = ScriptedLoopModel((ModelTurn(content="never reached"),))
-    orchestrator, adapter = _resume_orchestrator(model, tmp_path)
-    events: list[AgentEvent] = []
+    store = FakePauseStore()
+    orchestrator, adapter = _resume_orchestrator(model, tmp_path, pause_store=store)
+    pause_id = stored_pause(store)
+    store.corrupt_load = True
 
-    record = asyncio.run(
-        orchestrator.run(_resume("not-a-continuation", [{"call_index": 0, "approve": True}]), sink=events.append)
-    )
+    with pytest.raises(ResumeRefused) as refused:
+        _gate(orchestrator, pause_id)
 
-    assert record.outcome == OUTCOME_ERROR
-    assert "continuation" in record.error
-    # D3b: a resume refusal carries the marker before the terminal — the
-    # run_error stays the ONE terminal (the marker is not one).
-    assert [event.kind.value for event in events] == ["run_started", "resume_refused", "run_error"]
+    assert refused.value.status == 422
+    assert "not a valid continuation" in str(refused.value)
     assert adapter.calls == []
+    assert pause_id not in store.consumed
+
+
+def test_a_cancelled_resumed_run_leaves_the_pause_decidable(tmp_path):
+    """#2419's guarantee, re-homed (ADR-017 D3): the gate consumed the
+    pause BEFORE the stream opened, so a resumed run that ends with NO
+    terminal — the client disconnected mid-stream, the run cancelled —
+    must re-arm the record, or every retry answers 409 on a decision
+    whose run never delivered anything. MUTATION GATE: dropping the
+    cancellation-path re-arm reds THIS pin."""
+    recorder: dict = {}
+    store = FakePauseStore()
+    orchestrator, _ = _resume_orchestrator(HangingLoopModel(recorder), tmp_path, pause_store=store)
+    pause_id = stored_pause(store)
+    request = _resume(pause_id, [{"call_index": 0, "approve": True}])
+    resumed = asyncio.run(orchestrator.resume_segment(request))
+    assert pause_id in store.consumed
+
+    async def scenario():
+        task = asyncio.ensure_future(orchestrator.run(request, sink=lambda _e: None, resumed=resumed))
+        while "started" not in recorder:
+            await asyncio.sleep(0.01)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(scenario())
+
+    assert pause_id not in store.consumed  # re-armed: the pause is decidable again
+
+
+def test_a_gate_bypassing_run_call_is_the_loud_miswire(tmp_path):
+    """A caller that passes a resume body WITHOUT the gate's segment (the
+    second run surface, a future test) is a mis-wire: the run REFUSES
+    loudly instead of silently executing an ordinary run whose decision
+    never reached the store."""
+    model = ScriptedLoopModel((ModelTurn(content="never reached"),))
+    store = FakePauseStore()
+    orchestrator, adapter = _resume_orchestrator(model, tmp_path, pause_store=store)
+    pause_id = stored_pause(store)
+    request = _resume(pause_id, [{"call_index": 0, "approve": True}])
+
+    with pytest.raises(RuntimeError, match="the resume gate"):
+        asyncio.run(orchestrator.run(request, sink=lambda _e: None))
+
+    assert adapter.calls == []
+
+
+def test_a_store_outage_at_the_gate_is_never_a_resume_refusal(tmp_path):
+    """The store did not answer: :class:`PauseUnavailable` PROPAGATES —
+    the run surface answers the honest 503, never a 4xx that would read
+    as a consumed or expired pause (a 502-class failure keeps the pause
+    decidable)."""
+    model = ScriptedLoopModel((ModelTurn(content="never reached"),))
+    store = FakePauseStore()
+    orchestrator, _ = _resume_orchestrator(model, tmp_path, pause_store=store)
+    pause_id = stored_pause(store)
+    store.fail_load = True
+
+    with pytest.raises(PauseUnavailable):
+        _gate(orchestrator, pause_id)
 
 
 def test_the_resume_dispatches_the_filled_option_and_the_carried_key(tmp_path):
     """An input decision's chosen option FILLS the pending call's template
     slot (§5.4: the pending call's arguments are built from that option),
-    and the dispatch carries the recorded key in the adapter's meta."""
+    and the dispatch carries the recorded key in the adapter's meta. The
+    run executes the GATE's validated segment — the consume already
+    happened at the gate."""
     input_call = PendingCall(
         tool="book_slot",
         arguments={"slot_id": "{slot}", "patient_name": "the patient"},
@@ -1676,28 +1934,24 @@ def test_the_resume_dispatches_the_filled_option_and_the_carried_key(tmp_path):
         options=("s1", "s2"),
         template_slot="slot_id",
     )
-    raw = serialize_continuation(
-        Continuation(
-            version=1,
-            pipeline="simple",
-            step_index=0,
-            pending_calls=(input_call,),
-            step_outputs=(),
-            user_id=CALLER_IDENTITY,
-            run_id="run-orig",
-            minted_at=time.time(),
-            lifetime_s=3600,
-        ),
-        secret=PAUSE_SECRET,
-    )
+    store = FakePauseStore()
     adapter = RecordingResumeAdapter()
     model = ScriptedLoopModel((ModelTurn(content="the slot is booked"), ModelTurn(content='{"verdict": "grounded"}')))
-    orchestrator, _ = _resume_orchestrator(model, tmp_path, adapter=adapter)
+    orchestrator, _ = _resume_orchestrator(model, tmp_path, adapter=adapter, pause_store=store)
+    pause_id = stored_pause(store)
+    saved = store.rows[pause_id]
+    store.rows[pause_id] = dataclasses.replace(
+        saved,
+        blob=serialize_continuation(parse_continuation(saved.blob).model_copy(update={"pending_calls": (input_call,)})),
+    )
     events: list[AgentEvent] = []
+    request = _resume(pause_id, [{"call_index": 0, "chosen_option": "s2"}])
+    resumed = asyncio.run(orchestrator.resume_segment(request))
 
-    record = asyncio.run(orchestrator.run(_resume(raw, [{"call_index": 0, "chosen_option": "s2"}]), sink=events.append))
+    record = asyncio.run(orchestrator.run(request, sink=events.append, resumed=resumed))
 
     assert record.outcome == OUTCOME_ANSWERED
+    assert pause_id in store.consumed  # the gate consumed it
     [call] = adapter.calls
     assert call["arguments"] == {"slot_id": "s2", "patient_name": "the patient"}  # the slot FILLED
     assert call["meta"] == {"idempotency_key": "k" * 32}  # the carried key rode the executor binding
@@ -1716,14 +1970,17 @@ def test_the_resume_dispatches_the_filled_option_and_the_carried_key(tmp_path):
 def test_a_refused_approval_is_not_executed_and_told_as_data(tmp_path):
     """approve=False: the call never dispatches — the resumed segment tells
     the model as data and answers. No write without approval, ever."""
-    raw = _approval_continuation()
+    store = FakePauseStore()
     adapter = RecordingResumeAdapter()
     model = ScriptedLoopModel(
         (ModelTurn(content="the booking was not approved"), ModelTurn(content='{"verdict": "grounded"}'))
     )
-    orchestrator, _ = _resume_orchestrator(model, tmp_path, adapter=adapter)
+    orchestrator, _ = _resume_orchestrator(model, tmp_path, adapter=adapter, pause_store=store)
+    pause_id = stored_pause(store)
+    request = _resume(pause_id, [{"call_index": 0, "approve": False}])
+    resumed = asyncio.run(orchestrator.resume_segment(request))
 
-    record = asyncio.run(orchestrator.run(_resume(raw, [{"call_index": 0, "approve": False}])))
+    record = asyncio.run(orchestrator.run(request, resumed=resumed))
 
     assert record.outcome == OUTCOME_ANSWERED
     assert adapter.calls == []  # nothing executed
@@ -1753,13 +2010,17 @@ def test_the_pause_mints_over_the_request_turn_id_not_the_paused_docs(tmp_path, 
     model = ScriptedLoopModel(
         (ModelTurn(tool_calls=(ToolCallRequest(call_id="call-1", name="search_knowledge", arguments={"query": "q"}),)),)
     )
-    orchestrator, _, _ = _orchestrator(model, fake_port(), tmp_path, approval={"search_knowledge": None})
+    store = FakePauseStore()
+    orchestrator, _, _ = _orchestrator(
+        model, fake_port(), tmp_path, approval={"search_knowledge": None}, pause_store=store
+    )
     events: list[AgentEvent] = []
 
     record = asyncio.run(orchestrator.run(_request(turn_id="q-turn-1"), sink=events.append))
 
     assert record.outcome == OUTCOME_PAUSED
-    continuation = parse_continuation(_last_pause_payload(events)["continuation"], secret=PAUSE_SECRET)
+    saved = store.rows[_last_pause_payload(events)["pause_id"]]
+    continuation = parse_continuation(saved.blob)
     assert continuation.pending_calls[0].idempotency_key == derive_idempotency_key(
         CALLER_IDENTITY,
         _request().question,
@@ -1794,8 +2055,8 @@ def test_two_identical_same_tool_pending_calls_mint_distinct_keys(monkeypatch):
         pending_calls=(("book_slot", arguments), ("book_slot", arguments)),
         question="book the first slot",
         user_id=CALLER_IDENTITY,
-        run_id="run-1",
         lifetime_s=3600,
+        nonce=fixed_nonce,
         turn_id="q-turn-1",
     )
     first, second = continuation.pending_calls
@@ -1827,8 +2088,8 @@ def test_the_mint_stamps_each_pending_call_its_own_declared_risk():
         pending_calls=(("lookup_slot", {"slot": "a"}), ("book_slot", {"slot": "b"})),
         question="book the first slot",
         user_id=CALLER_IDENTITY,
-        run_id="run-1",
         lifetime_s=3600,
+        nonce="n" * 32,
         risks=("read", "write"),
     )
     lookup, book = continuation.pending_calls
@@ -1847,8 +2108,8 @@ def test_the_mint_refuses_a_risk_list_that_does_not_fit_the_pending_calls():
             pending_calls=(("lookup_slot", {"slot": "a"}), ("book_slot", {"slot": "b"})),
             question="book the first slot",
             user_id=CALLER_IDENTITY,
-            run_id="run-1",
             lifetime_s=3600,
+            nonce="n" * 32,
             risks=("read",),
         )
 
@@ -1916,18 +2177,19 @@ def test_two_same_tool_pending_calls_carry_their_own_keys(tmp_path):
     ride ONE key: the second write deduped against the first, silently.
     LATENT today (producers mint one pending call per pause), and the
     collapse becomes live with the first multi-call producer."""
-    raw = _approval_continuation(pending_calls=(("book_slot", {"slot_id": "s1"}), ("book_slot", {"slot_id": "s2"})))
-    continuation = parse_continuation(raw, secret=PAUSE_SECRET)
+    store = FakePauseStore()
+    pause_id = stored_pause(store, pending_calls=(("book_slot", {"slot_id": "s1"}), ("book_slot", {"slot_id": "s2"})))
+    continuation = parse_continuation(store.rows[pause_id].blob)
     [key_a, key_b] = [call.idempotency_key for call in continuation.pending_calls]
     assert key_a != key_b  # the mint already derives per call
 
     adapter = RecordingResumeAdapter()
     model = ScriptedLoopModel((ModelTurn(content="both slots booked"), ModelTurn(content='{"verdict": "grounded"}')))
-    orchestrator, _ = _resume_orchestrator(model, tmp_path, adapter=adapter)
+    orchestrator, _ = _resume_orchestrator(model, tmp_path, adapter=adapter, pause_store=store)
+    request = _resume(pause_id, [{"call_index": 0, "approve": True}, {"call_index": 1, "approve": True}])
+    resumed = asyncio.run(orchestrator.resume_segment(request))
 
-    record = asyncio.run(
-        orchestrator.run(_resume(raw, [{"call_index": 0, "approve": True}, {"call_index": 1, "approve": True}]))
-    )
+    record = asyncio.run(orchestrator.run(request, resumed=resumed))
 
     assert record.outcome == OUTCOME_ANSWERED
     [call_a, call_b] = adapter.calls
@@ -1937,7 +2199,7 @@ def test_two_same_tool_pending_calls_carry_their_own_keys(tmp_path):
     assert call_b["meta"] == {"idempotency_key": key_b}
 
 
-def test_the_resume_carry_keeps_identical_siblings_in_pending_order():
+def test_the_resume_carry_keeps_identical_siblings_in_pending_order(tmp_path):
     """#2307: the carry's shape is tool → canonical dispatch arguments →
     the siblings' keys IN PENDING ORDER — two resumed same-tool calls with
     IDENTICAL arguments used to collapse onto one map key (the later key
@@ -1946,12 +2208,14 @@ def test_the_resume_carry_keeps_identical_siblings_in_pending_order():
     the PENDING order even when the decisions arrive out of order: the
     consumer resolves positionally, so the list order IS the contract."""
     arguments = {"slot_id": "s1"}
-    raw = _approval_continuation(pending_calls=(("book_slot", arguments), ("book_slot", arguments)))
-    request = _resume(raw, [{"call_index": 1, "approve": True}, {"call_index": 0, "approve": True}])
+    store = FakePauseStore()
+    pause_id = stored_pause(store, pending_calls=(("book_slot", arguments), ("book_slot", arguments)))
+    request = _resume(pause_id, [{"call_index": 1, "approve": True}, {"call_index": 0, "approve": True}])
+    orchestrator, _ = _resume_orchestrator(ScriptedLoopModel(()), tmp_path, pause_store=store)
 
-    resumed = _validate_resume(request, secret=PAUSE_SECRET)
+    resumed = asyncio.run(orchestrator.resume_segment(request))
 
-    [key_a, key_b] = [call.idempotency_key for call in parse_continuation(raw, secret=PAUSE_SECRET).pending_calls]
+    [key_a, key_b] = [call.idempotency_key for call in parse_continuation(store.rows[pause_id].blob).pending_calls]
     carry = resumed.idempotency_keys["book_slot"][canonical_json(arguments)]
     assert carry == [key_a, key_b]
 
@@ -1964,18 +2228,19 @@ def test_two_identical_same_tool_pending_calls_dispatch_their_own_keys(tmp_path)
     both dispatches rode the second call's key and a conforming server
     silently deduped the second write."""
     arguments = {"slot_id": "s1"}
-    raw = _approval_continuation(pending_calls=(("book_slot", arguments), ("book_slot", arguments)))
-    continuation = parse_continuation(raw, secret=PAUSE_SECRET)
+    store = FakePauseStore()
+    pause_id = stored_pause(store, pending_calls=(("book_slot", arguments), ("book_slot", arguments)))
+    continuation = parse_continuation(store.rows[pause_id].blob)
     [key_a, key_b] = [call.idempotency_key for call in continuation.pending_calls]
     assert key_a != key_b  # the mint already derives per pending index
 
     adapter = RecordingResumeAdapter()
     model = ScriptedLoopModel((ModelTurn(content="both writes settled"), ModelTurn(content='{"verdict": "grounded"}')))
-    orchestrator, _ = _resume_orchestrator(model, tmp_path, adapter=adapter)
+    orchestrator, _ = _resume_orchestrator(model, tmp_path, adapter=adapter, pause_store=store)
+    request = _resume(pause_id, [{"call_index": 1, "approve": True}, {"call_index": 0, "approve": True}])
+    resumed = asyncio.run(orchestrator.resume_segment(request))
 
-    record = asyncio.run(
-        orchestrator.run(_resume(raw, [{"call_index": 1, "approve": True}, {"call_index": 0, "approve": True}]))
-    )
+    record = asyncio.run(orchestrator.run(request, resumed=resumed))
 
     assert record.outcome == OUTCOME_ANSWERED
     [call_a, call_b] = adapter.calls  # the pre-step dispatches in PENDING order
@@ -1983,3 +2248,156 @@ def test_two_identical_same_tool_pending_calls_dispatch_their_own_keys(tmp_path)
     assert call_b["arguments"] == arguments
     assert call_a["meta"] == {"idempotency_key": key_a}
     assert call_b["meta"] == {"idempotency_key": key_b}
+
+
+# ---------------------------------------------------------------------
+# The run store: the agent's own writes (ADR-017 D5, ADR-018 T10, #2409)
+# ---------------------------------------------------------------------
+
+
+def test_an_answered_run_persists_its_record_its_usage_and_its_audit(tmp_path):
+    from conftest import FakeRunStore
+
+    turns = tuple(
+        replace(turn, prompt_tokens=10, completion_tokens=5)
+        for turn in multihop_turns(judge_reply='{"verdict": "grounded"}')
+    )
+    store = FakeRunStore()
+    orchestrator, _, _ = _orchestrator(ScriptedLoopModel(turns), fake_port(), tmp_path, run_store=store)
+    events: list[AgentEvent] = []
+
+    record = asyncio.run(orchestrator.run(_request(), sink=events.append))
+
+    run_doc = store.runs[record.run_id]
+    assert run_doc["outcome"] == OUTCOME_ANSWERED
+    assert run_doc["finished_at"] is not None
+    # The run record keeps the last seq (R2): a lost trace does not read
+    # as an empty one.
+    assert run_doc["last_seq"] == events[-1].seq
+    assert run_doc["execution_versions"] is not None
+    # The usage ledger: ONE row, the agent's write, the shared counters.
+    assert len(store.usage) == 1
+    assert store.usage[0]["outcome"] == OUTCOME_ANSWERED
+    assert store.usage[0]["usage"]["prompt_tokens"] == 40
+    # The audit: the run dispatched two tool calls — two rows, the
+    # script's search then its read.
+    assert len(store.audit_rows) == 2
+    assert [row.tool for row in store.audit_rows] == ["search_knowledge", "read_source"]
+
+
+def test_a_run_finalizes_its_audit_count_onto_its_record(tmp_path):
+    from conftest import FakeRunStore
+
+    turns = tuple(
+        replace(turn, prompt_tokens=10, completion_tokens=5)
+        for turn in multihop_turns(judge_reply='{"verdict": "grounded"}')
+    )
+    store = FakeRunStore()
+    orchestrator, _, _ = _orchestrator(ScriptedLoopModel(turns), fake_port(), tmp_path, run_store=store)
+    record = asyncio.run(orchestrator.run(_request()))
+    assert store.runs[record.run_id]["audit_call_count"] == 2
+
+
+def test_a_cancelled_run_finalizes_cancelled(tmp_path):
+    """A cancelled run has no terminal event, but its STORE record is
+    honest: the outcome the usage record carries, the partial spend."""
+    import asyncio as _asyncio
+
+    from conftest import FakeRunStore
+
+    from agent.runtime import OUTCOME_CANCELLED as CANCELLED
+
+    class _HangingModel:
+        async def complete(self, messages, tool_definitions, *, max_output_tokens, response_format=None, on_delta=None):
+            await _asyncio.Event().wait()  # never resolves
+
+    store = FakeRunStore()
+    orchestrator, _, _ = _orchestrator(_HangingModel(), fake_port(), tmp_path, run_store=store)
+
+    async def scenario():
+        task = asyncio.ensure_future(orchestrator.run(_request()))
+        await _asyncio.sleep(0.01)
+        task.cancel()
+        with pytest.raises(_asyncio.CancelledError):
+            await task
+
+    asyncio.run(scenario())
+    outcomes = [doc.get("outcome") for doc in store.runs.values()]
+    assert outcomes == [CANCELLED]
+
+
+def test_a_store_outage_at_start_refuses_the_run(tmp_path):
+    """Fail-closed at the door: a run whose record cannot start is a run
+    whose evidence cannot be written — the refusal propagates before any
+    stream byte (the surface maps it to the honest 503 family)."""
+    from conftest import FakeRunStore
+
+    from agent.run_store import RunStoreUnavailable
+
+    store = FakeRunStore(fail_start=RunStoreUnavailable("the store did not answer"))
+    orchestrator, _, _ = _orchestrator(ScriptedLoopModel(multihop_turns()), fake_port(), tmp_path, run_store=store)
+    with pytest.raises(RunStoreUnavailable):
+        asyncio.run(orchestrator.run(_request()))
+
+
+def test_a_store_failure_at_finish_never_fails_the_delivered_answer(tmp_path):
+    """The evidence for a DELIVERED answer is the audit rows — already
+    written fail-closed during the run. The terminal write is fail-soft:
+    a store that answers too late logs, never fails the stream tail."""
+    from conftest import FakeRunStore
+
+    from agent.run_store import RunStoreUnavailable
+
+    store = FakeRunStore(fail_finish=RunStoreUnavailable("the store answered too late"))
+    orchestrator, _, _ = _orchestrator(
+        ScriptedLoopModel(multihop_turns(judge_reply='{"verdict": "grounded"}')), fake_port(), tmp_path, run_store=store
+    )
+    record = asyncio.run(orchestrator.run(_request()))
+    assert record.outcome == OUTCOME_ANSWERED
+
+
+def test_a_dark_run_store_touches_nothing(tmp_path):
+    """``None`` keeps the store path dark (the tests, the probe) — the
+    exact posture the pause store's ``None`` carries."""
+    orchestrator, _, _ = _orchestrator(ScriptedLoopModel(multihop_turns()), fake_port(), tmp_path)
+    record = asyncio.run(orchestrator.run(_request()))
+    assert record.outcome == OUTCOME_ANSWERED
+
+
+def test_the_trace_rides_beside_the_stream_sink(tmp_path):
+    """The tracer sees every event except the per-chunk one — the emitter
+    tees to both sinks (R2). The REAL tracer runs: the capture rides the
+    trace logger DIRECTLY (the wiring sets propagate=False, so a root
+    handler — caplog's — sees nothing once any earlier test wired the
+    logger; a direct handler is order-independent)."""
+    import logging as _logging
+
+    from agent.trace import LOGGER_NAME
+
+    records: list[_logging.LogRecord] = []
+
+    class _Capture(_logging.Handler):
+        def emit(self, record):
+            records.append(record)
+
+    logger = _logging.getLogger(LOGGER_NAME)
+    # The production wiring (idempotent) — it sets the level the trace
+    # emits at (INFO); without it a NOTSET logger inherits WARNING and
+    # drops the records before any handler.
+    from agent.trace import wire_run_event_logging
+
+    wire_run_event_logging()
+    capture = _Capture()
+    logger.addHandler(capture)
+    try:
+        turns = tuple(
+            replace(turn, prompt_tokens=10, completion_tokens=5)
+            for turn in multihop_turns(judge_reply='{"verdict": "grounded"}')
+        )
+        orchestrator, _, _ = _orchestrator(ScriptedLoopModel(turns), fake_port(), tmp_path)
+        asyncio.run(orchestrator.run(_request()))
+    finally:
+        logger.removeHandler(capture)
+    messages = [record.getMessage() for record in records]
+    assert any("run_started" in message for message in messages)
+    assert not any("text_message_content" in message for message in messages)

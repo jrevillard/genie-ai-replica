@@ -25,6 +25,8 @@ from agent.scope import (
 from agent.sources import EGRESS_EXTERNAL
 from capabilities.adapters.arangodb.lane import ArangoAdmissionLane
 from capabilities.adapters.arangodb.memory import ArangoMemoryStore
+from capabilities.adapters.arangodb.pause import ArangoPauseStore
+from capabilities.adapters.arangodb.run_store import ArangoRunStore
 from capabilities.adapters.docrepo.docrepo import DocRepoAdapter
 from capabilities.adapters.env.env_config import (
     ArangoConfig,
@@ -296,6 +298,56 @@ def build_memory_store(env=None, *, db_factory) -> ArangoMemoryStore | None:
     ttl_s = tolerant_positive_int(source, "AGENT_MEMORY_TTL_SECONDS", 604800)
     max_per_scope = tolerant_positive_int(source, "AGENT_MEMORY_MAX_PER_SCOPE", 100)
     store = ArangoMemoryStore(db_factory(), ttl_s=ttl_s, max_per_scope=max_per_scope)
+    store.require_provisioned()
+    return store
+
+
+def build_pause_store(env=None) -> ArangoPauseStore:
+    """The pause store over the agent's own database (ADR-017 D3): the
+    paused segments' at-rest home — the collection is the ``agentPauses``
+    the migrate tier provisions, and the at-rest key is the deployment's
+    ``AGENT_PAUSE_SECRET`` (T9; the same knob that keeps the pause path
+    dark — an unset value is read HERE too and keeps the adapter
+    refusing, so a mis-wired caller can never store plaintext).
+
+    Built once per process at the RUN surface's assembly, beside the lane
+    (the measurement surfaces assemble the read ports without it — no
+    probe demands a pause): the pause is a core run outcome (ADR-017 D3),
+    not an opt-in feature — there is no presence knob, the secret IS the
+    opt-in, and the collection demand is fail-closed at build (the lane's
+    posture). The store handle comes from the same factory the lane uses
+    (the agent's OWN database, the ``ARANGO_REQUEST_TIMEOUT_S`` client)."""
+    source = os.environ if env is None else env
+    secret = str(source.get("AGENT_PAUSE_SECRET", "")).strip()
+    arango_config = ArangoConfig.load(source)
+    store_factory = _arango_db_factory(arango_config, request_timeout=ARANGO_REQUEST_TIMEOUT_S)
+    store = ArangoPauseStore(store_factory(), secret=secret)
+    store.require_provisioned()
+    return store
+
+
+def build_run_store(env=None) -> ArangoRunStore:
+    """The run store over the agent's own database (ADR-017 D4+D5, #2409):
+    the run record, the usage ledger and the insert-only tool audit — the
+    agent is the single writer of all three, and the integrity key is the
+    deployment's ``AGENT_AUDIT_KEY`` (a REQUIRED knob, distinct in
+    derivation domain from ``AGENT_PAUSE_SECRET``; R9). The three
+    collections and their TTL indexes are DEMANDED here, fail-closed at
+    build — the same posture as the lane and the pause store: a
+    misprovisioned store is the lazy assembly's 503 naming the migrations
+    tier. The store handle comes from the same factory the pause store
+    uses (the agent's OWN database, the ``ARANGO_REQUEST_TIMEOUT_S``
+    client)."""
+    source = os.environ if env is None else env
+    audit_key = str(source.get("AGENT_AUDIT_KEY", "")).strip()
+    if not audit_key:
+        raise ValueError(
+            "AGENT_AUDIT_KEY is unset: the run store's digest, MAC and "
+            "encrypted-argument material have no key (ADR-018 R9) - the knob is required"
+        )
+    arango_config = ArangoConfig.load(source)
+    store_factory = _arango_db_factory(arango_config, request_timeout=ARANGO_REQUEST_TIMEOUT_S)
+    store = ArangoRunStore(store_factory(), audit_key=audit_key)
     store.require_provisioned()
     return store
 

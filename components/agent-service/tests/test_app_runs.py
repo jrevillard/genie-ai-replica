@@ -13,18 +13,20 @@ event and releases the lane slot.
 
 import asyncio
 import json
+import time
 from contextlib import asynccontextmanager, suppress
 from dataclasses import replace
 from functools import partial
 
 import pytest
 from conftest import (
-    PAUSE_SECRET,
     REQUIRED_KNOBS,
     SHIPPED_CATALOG,
     FakeConceptSource,
     FakeMemoryStore,
     FakeMetadataSource,
+    FakePauseStore,
+    FakeRunStore,
     FakeScopeResolver,
     HangingLoopModel,
     ScriptedLoopModel,
@@ -36,16 +38,16 @@ from conftest import (
     multihop_turns,
     orchestrator_config,
     peer_missing,
+    stored_pause,
     wait_for_record,
 )
 from fastapi.testclient import TestClient
 from fixtures.local_lane import LocalLane
 
 import app as app_module
-from agent.continuation import parse_continuation, serialize_continuation
+from agent.continuation import ResumeBody, parse_continuation
 from agent.events import BFF_FRAME_NAMES
 from agent.orchestrator import AdmissionRefused, RequestOrchestrator, RunUsageRecord
-from agent.pause import mint_continuation
 from agent.registry import ToolDefinition
 from agent.sources import DocumentToolSource, McpToolBinding, McpToolSource
 from assembly import build_web_search_port
@@ -79,12 +81,13 @@ pytestmark = [
 ]
 
 
-def _runtime(model, tmp_path, lane=None, memory_store=None, legacy_graph_name=""):
+def _runtime(model, tmp_path, lane=None, memory_store=None, legacy_graph_name="", pause_store=None):
     """The app under test assembled over fakes: _RUNTIME carries the
     orchestrator itself (the module-level lazy singleton). An explicit
     ``lane`` replaces the default per-test one (the lock-path test needs a
     lane whose path the test controls). ``memory_store`` wires the memory
-    leg (the episodic persist's own surface)."""
+    leg (the episodic persist's own surface). ``pause_store`` wires the
+    resume gate's store (ADR-017 D3) — the tests that pause pass one."""
     if lane is None:
         lane = LocalLane(1)
     catalog = load_catalog(
@@ -117,6 +120,7 @@ def _runtime(model, tmp_path, lane=None, memory_store=None, legacy_graph_name=""
         metadata_source=FakeMetadataSource(),
         concept_source=FakeConceptSource(),
         memory_store=memory_store,
+        pause_store=pause_store if pause_store is not None else FakePauseStore(),
         legacy_graph_name=legacy_graph_name,
         scope_resolver=FakeScopeResolver(),
     )
@@ -320,39 +324,30 @@ def test_a_malformed_request_answers_422(monkeypatch, broken_body):
 # ---------------------------------------------------------------------
 
 
-def _signed_continuation(**overrides):
-    """One minted "simple" continuation over an approval call, serialized
-    with the conftest's pause secret — the resume body a BFF would carry.
-    The binding defaults to the ``iss#sub`` composite the pre-#2502 body
-    field carried — the value an in-flight pause from before the deploy
-    binds, and the same composite the ingress now derives."""
-    values = {
-        "pipeline": "simple",
-        "step_index": 0,
-        "pending_calls": (("book_slot", {"slot_id": "s9"}),),
-        "question": "How are complaints handled?",
-        "user_id": CALLER_IDENTITY,
-        "run_id": "run-orig",
-        "lifetime_s": 3600,
-    }
-    values.update(overrides)
-    return serialize_continuation(mint_continuation(**values), secret=PAUSE_SECRET)
+def _runtime_with_store(model, tmp_path, monkeypatch, store, lane=None):
+    """The app under test with the test's pause store wired (ADR-017 D3):
+    the gate loads and consumes from THIS store."""
+    runtime = _runtime(model, tmp_path, lane=lane, pause_store=store)
+    monkeypatch.setattr(app_module, "_RUNTIME", runtime)
+    return runtime
 
 
-def _resume_body(continuation_raw, decisions):
-    return {**BODY, "resume": {"continuation": continuation_raw, "decisions": decisions}}
+def _resume_body(pause_id, decisions):
+    return {**BODY, "resume": {"pause_id": pause_id, "decisions": decisions}}
 
 
 def test_a_refused_resume_answers_422_before_any_stream_byte(tmp_path, monkeypatch):
-    """The D3b pre-stream gate: a resume that fails its validation is a
-    422 JSON answer — the SSE 200 never opens, so the BFF's start-failure
-    revert can fire and the recorded pause decision is decidable again."""
+    """The D3 pre-stream gate: a resume that fails its validation is a 422
+    JSON answer — the SSE 200 never opens, and the store consumed nothing
+    (the pause stays decidable for a repaired retry)."""
     model = ScriptedLoopModel((ModelTurn(content="never reached"),))
+    store = FakePauseStore()
     lane = LocalLane(1)
-    monkeypatch.setattr(app_module, "_RUNTIME", _runtime(model, tmp_path, lane=lane))
+    _runtime_with_store(model, tmp_path, monkeypatch, store, lane=lane)
     # One pending call, ZERO decisions: the coverage refusal — an honest,
     # deterministic cause that needs no clock control.
-    body = _resume_body(_signed_continuation(), [])
+    pause_id = stored_pause(store, user_id=CALLER_IDENTITY)
+    body = _resume_body(pause_id, [])
 
     with TestClient(app_module.app) as client:
         response = client.post("/v1/runs", json=body)
@@ -372,36 +367,40 @@ def test_a_refused_resume_answers_422_before_any_stream_byte(tmp_path, monkeypat
     refusal = response.json()
     assert refusal["error"] == "resume_refused"
     assert "[0]" in refusal["message"]  # the pending index the decisions missed is named
+    assert pause_id not in store.consumed  # a refusal consumes nothing
     # The model never ran: the refusal preceded the wiring.
     assert response.text.find("data: ") == -1
 
 
 def test_a_valid_resume_passes_the_gate_and_opens_the_stream(tmp_path, monkeypatch):
     """A well-formed resume is NOT refused at the gate: the stream opens
-    (200 SSE) — the gate refuses only what the core's validation refuses.
-    The continuation's binding is the ``iss#sub`` composite a pre-#2502
-    pause carries, and the derived identity matches it: the pre-deploy
-    pause still resumes (#2502 acceptance)."""
+    (200 SSE) — the gate consumed the pause, and the run executes the
+    validated segment."""
     model = ScriptedLoopModel((ModelTurn(content="never reached"),))
-    monkeypatch.setattr(app_module, "_RUNTIME", _runtime(model, tmp_path))
-    body = _resume_body(_signed_continuation(), [{"call_index": 0, "approve": True}])
+    store = FakePauseStore()
+    _runtime_with_store(model, tmp_path, monkeypatch, store)
+    pause_id = stored_pause(store, user_id=CALLER_IDENTITY)
+    body = _resume_body(pause_id, [{"call_index": 0, "approve": True}])
 
     with TestClient(app_module.app) as client:
         response = client.post("/v1/runs", json=body)
 
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/event-stream")
+    assert pause_id in store.consumed
 
 
-def test_a_continuation_bound_to_another_user_answers_422_before_any_stream_byte(tmp_path, monkeypatch):
-    """#2502: the resume's user binding compares against the identity the
-    ingress DERIVED (the bearer's iss#sub), never a body field — there is
-    none. A continuation minted for another user refuses pre-stream with a
-    clean client-facing message: never a hang, never a silent failure."""
+def test_a_pause_bound_to_another_user_answers_422_before_any_stream_byte(tmp_path, monkeypatch):
+    """The record's user binding compares against the identity the ingress
+    DERIVED (the bearer's iss#sub), never a body field — there is none. A
+    pause minted for another user refuses pre-stream: the CLIENT text is
+    generic (no identity travels the wire — the pre-existing finding); the
+    identities ride the server log only."""
     model = ScriptedLoopModel((ModelTurn(content="never reached"),))
-    lane = LocalLane(1)
-    monkeypatch.setattr(app_module, "_RUNTIME", _runtime(model, tmp_path, lane=lane))
-    body = _resume_body(_signed_continuation(user_id="someone-else"), [{"call_index": 0, "approve": True}])
+    store = FakePauseStore()
+    _runtime_with_store(model, tmp_path, monkeypatch, store)
+    pause_id = stored_pause(store, user_id="someone-else")
+    body = _resume_body(pause_id, [{"call_index": 0, "approve": True}])
 
     with TestClient(app_module.app) as client:
         response = client.post("/v1/runs", json=body)
@@ -409,10 +408,70 @@ def test_a_continuation_bound_to_another_user_answers_422_before_any_stream_byte
     assert response.status_code == 422
     refusal = response.json()
     assert refusal["error"] == "resume_refused"
-    assert "someone-else" in refusal["message"]
-    assert CALLER_IDENTITY in refusal["message"]
+    assert refusal["message"] == "this pause is bound to another caller: refusing the resume"
+    assert "someone-else" not in response.text
+    assert CALLER_IDENTITY not in response.text
     # No stream byte: the refusal preceded the SSE 200.
     assert response.text.find("data: ") == -1
+
+
+def test_an_unknown_pause_answers_404_and_an_expired_one_410(tmp_path, monkeypatch):
+    """The store's own answers ride the wire statuses (ADR-017 D3): an id
+    naming no record is **404**; a record past its minted lifetime is
+    **410**, naming the lifetime — the bodies the BFF relays verbatim."""
+    model = ScriptedLoopModel((ModelTurn(content="never reached"),))
+    store = FakePauseStore()
+    _runtime_with_store(model, tmp_path, monkeypatch, store)
+    expired_id = stored_pause(store, user_id=CALLER_IDENTITY, minted_at=time.time() - 4000)
+    body_expired = _resume_body(expired_id, [{"call_index": 0, "approve": True}])
+    body_unknown = _resume_body("p" * 32, [{"call_index": 0, "approve": True}])
+
+    with TestClient(app_module.app) as client:
+        expired = client.post("/v1/runs", json=body_expired)
+        unknown = client.post("/v1/runs", json=body_unknown)
+
+    assert expired.status_code == 410
+    assert expired.json()["error"] == "PAUSE_EXPIRED"
+    assert "3600" in expired.json()["message"]
+    assert unknown.status_code == 404
+    assert unknown.json()["error"] == "PAUSE_NOT_FOUND"
+
+
+def test_a_consumed_pause_answers_409_before_any_stream_byte(tmp_path, monkeypatch):
+    """Single-use is the store's own fact: a consumed record answers **409**
+    — the exact body the frontend already pins — and no stream opens."""
+    model = ScriptedLoopModel((ModelTurn(content="never reached"),))
+    store = FakePauseStore()
+    _runtime_with_store(model, tmp_path, monkeypatch, store)
+    pause_id = stored_pause(store, user_id=CALLER_IDENTITY)
+    store.consumed.add(pause_id)
+    body = _resume_body(pause_id, [{"call_index": 0, "approve": True}])
+
+    with TestClient(app_module.app) as client:
+        response = client.post("/v1/runs", json=body)
+
+    assert response.status_code == 409
+    refusal = response.json()
+    assert refusal["error"] == "PAUSE_ALREADY_DECIDED"
+    assert refusal["message"] == "this pause was already decided — single use"
+    assert response.text.find("data: ") == -1
+
+
+def test_a_store_outage_at_the_gate_answers_503(tmp_path, monkeypatch):
+    """The store did not answer: the honest 503 — never a 4xx that would
+    read as a consumed or expired pause. Nothing was consumed."""
+    model = ScriptedLoopModel((ModelTurn(content="never reached"),))
+    store = FakePauseStore()
+    _runtime_with_store(model, tmp_path, monkeypatch, store)
+    pause_id = stored_pause(store, user_id=CALLER_IDENTITY)
+    store.fail_load = True
+    body = _resume_body(pause_id, [{"call_index": 0, "approve": True}])
+
+    with TestClient(app_module.app) as client:
+        response = client.post("/v1/runs", json=body)
+
+    assert response.status_code == 503
+    assert response.json()["error"] == "pause_store_unavailable"
 
 
 # ---------------------------------------------------------------------
@@ -670,6 +729,8 @@ def test_the_app_assembly_wires_preparation_into_the_run_surface(tmp_path, monke
         lambda env=None: adapters_stub(executor=port),
     )
     monkeypatch.setattr(app_module, "build_admission_lane", lambda env=None: LocalLane(1))
+    monkeypatch.setattr(app_module, "build_pause_store", lambda env=None: FakePauseStore())
+    monkeypatch.setattr(app_module, "build_run_store", lambda env=None: FakeRunStore())
     monkeypatch.setattr(
         app_module,
         "VllmModelClient",
@@ -761,7 +822,7 @@ class _FailingOrchestrator:
     def __init__(self, record: RunUsageRecord) -> None:
         self._records: dict[str, RunUsageRecord] = {record.run_id: record}
 
-    async def run(self, request, sink=None, lease=None):
+    async def run(self, request, sink=None, lease=None, resumed=None):
         from agent.events import AgentEvent
 
         if sink is not None:
@@ -886,7 +947,7 @@ def test_the_usage_frame_precedes_the_persist(tmp_path):
         assert order == ["frame"]
         assert store.written == []
         gate.set()
-        await orchestrator.drain_memory_persists()
+        await orchestrator.drain_background_persists()
         return frames
 
     asyncio.run(scenario())
@@ -902,7 +963,7 @@ def test_the_shutdown_drains_the_pending_persists(monkeypatch):
     drained: list[str] = []
 
     class _DrainingRuntime:
-        async def drain_memory_persists(self):
+        async def drain_background_persists(self):
             drained.append("drained")
 
     monkeypatch.setattr(app_module, "_RUNTIME", _DrainingRuntime())
@@ -922,6 +983,230 @@ def test_the_shutdown_drains_the_pending_persists(monkeypatch):
 
     asyncio.run(scenario())
     assert drained == ["drained"]
+
+
+def test_a_stream_closed_before_any_terminal_re_arms_the_pause(tmp_path, monkeypatch):
+    """The net under the run's own re-arm: a resumed stream that exits
+    BEFORE the run delivered any terminal — a client disconnect whose
+    cancel lands before the run task's first step, so the run's own
+    CancelledError handler never executes — leaves the pause DECIDABLE:
+    the generator's teardown re-arms it under the segment's nonce."""
+    model = ScriptedLoopModel((ModelTurn(content="never reached"),))
+    store = FakePauseStore()
+    orchestrator = _runtime(model, tmp_path, pause_store=store)
+    pause_id = stored_pause(store, user_id=CALLER_IDENTITY)
+    request = app_module.AgentRunRequest(
+        question="q",
+        deadline_ms=5000,
+        context=DERIVED_CONTEXT,
+        caller_identity=CALLER_IDENTITY,
+        bearer=None,
+        resume=ResumeBody.model_validate({"pause_id": pause_id, "decisions": [{"call_index": 0, "approve": True}]}),
+    )
+
+    async def scenario():
+        resumed = await orchestrator.resume_segment(request)
+        assert pause_id in store.consumed  # the gate consumed, as always
+
+        # The run itself never gets to execute: stuck at its first step,
+        # with no handler of its own to re-arm. (A coroutine replaced on
+        # the instance isolates exactly the generator-level net.)
+        async def stuck(*args, **kwargs):
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(orchestrator, "run", stuck)
+        admit_ctx = orchestrator.admit()
+        await admit_ctx.__aenter__()
+        gen = app_module._run_stream(orchestrator, request, admit_ctx, resumed=resumed)
+        task = asyncio.ensure_future(drain(gen, []))
+        # Starlette always steps the generator at least once before any
+        # disconnect can close it: step once (the run task is created and
+        # stuck), THEN cancel — the close lands mid-iteration, before any
+        # terminal.
+        await asyncio.sleep(0.05)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await asyncio.sleep(0.05)
+        async with orchestrator.admit():
+            pass  # the slot was released too
+
+    asyncio.run(scenario())
+    assert pause_id not in store.consumed  # the net re-armed it
+
+
+def test_a_terminal_yielded_to_the_transport_stands_consumed(tmp_path, monkeypatch):
+    """The delivered-terminal invariant at the exact yield: a disconnect
+    processed while the generator is SUSPENDED AT THE TERMINAL's yield
+    (the frame was handed to the transport) must NOT re-arm — the
+    decision produced its outcome. saw_terminal marks BEFORE the yield:
+    the handoff, not the resume, is the delivery."""
+    model = ScriptedLoopModel(
+        (ModelTurn(content="answered"),),
+    )
+    store = FakePauseStore()
+    orchestrator = _runtime(model, tmp_path, pause_store=store)
+    pause_id = stored_pause(store, user_id=CALLER_IDENTITY)
+    request = app_module.AgentRunRequest(
+        question="q",
+        deadline_ms=5000,
+        context=DERIVED_CONTEXT,
+        caller_identity=CALLER_IDENTITY,
+        bearer=None,
+        resume=ResumeBody.model_validate({"pause_id": pause_id, "decisions": [{"call_index": 0, "approve": True}]}),
+    )
+
+    async def scenario():
+        resumed = await orchestrator.resume_segment(request)
+        admit_ctx = orchestrator.admit()
+        await admit_ctx.__aenter__()
+        gen = app_module._run_stream(orchestrator, request, admit_ctx, resumed=resumed)
+        # Step the generator frame by frame; stop AT the terminal's yield
+        # (the frame is computed and in the caller's hands — the
+        # transport has it), then close: the disconnect processed before
+        # the generator resumes.
+        saw_terminal_frame = False
+        while True:
+            frame = await gen.__anext__()
+            if '"run_finished"' in frame or '"run_error"' in frame:
+                saw_terminal_frame = True
+                break
+            await asyncio.sleep(0)
+        assert saw_terminal_frame
+        await gen.aclose()  # the disconnect closes the generator here
+
+    asyncio.run(scenario())
+
+    assert pause_id in store.consumed  # the delivered terminal stands consumed
+
+
+def test_a_cancel_landing_inside_the_gate_re_arms_the_pause(tmp_path, monkeypatch):
+    """The window the consume opens INSIDE the gate: the record is
+    consumed before the gate returns its segment. A cancellation of the
+    CALLER landing while the consume runs (the adapter's to_thread write
+    in flight) must re-arm — the pause can never strand between the
+    consume and a run that never started. The consume runs in its own
+    task (the gate holds the handle), so the caller's cancellation does
+    not kill the write: the guard waits for the committed outcome and
+    re-arms against it."""
+    model = ScriptedLoopModel((ModelTurn(content="never reached"),))
+    store = FakePauseStore()
+    orchestrator = _runtime(model, tmp_path, pause_store=store)
+    pause_id = stored_pause(store, user_id=CALLER_IDENTITY)
+    request = app_module.AgentRunRequest(
+        question="q",
+        deadline_ms=5000,
+        context=DERIVED_CONTEXT,
+        caller_identity=CALLER_IDENTITY,
+        bearer=None,
+        resume=ResumeBody.model_validate({"pause_id": pause_id, "decisions": [{"call_index": 0, "approve": True}]}),
+    )
+    real_consume = store.consume
+
+    async def slow_consume(pause_id_arg, nonce_arg):
+        await asyncio.sleep(0.01)  # the write in flight when the cancel lands
+        return await real_consume(pause_id_arg, nonce_arg)
+
+    monkeypatch.setattr(store, "consume", slow_consume)
+
+    async def scenario():
+        task = asyncio.ensure_future(orchestrator.resume_segment(request))
+        await asyncio.sleep(0)  # the gate reaches its consume await
+        task.cancel()  # targets the CALLER task — the write survives it
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(scenario())
+
+    assert pause_id not in store.consumed  # the gate's own guard re-armed it
+
+
+def test_a_cancel_at_the_gate_await_after_the_consume_re_arms(tmp_path, monkeypatch):
+    """The sibling window: the consume has ALREADY completed when the
+    caller's cancellation delivers at the gate's await — the outcome is
+    in hand, so the guard re-arms without waiting for any worker."""
+    model = ScriptedLoopModel((ModelTurn(content="never reached"),))
+    store = FakePauseStore()
+    orchestrator = _runtime(model, tmp_path, pause_store=store)
+    pause_id = stored_pause(store, user_id=CALLER_IDENTITY)
+    request = app_module.AgentRunRequest(
+        question="q",
+        deadline_ms=5000,
+        context=DERIVED_CONTEXT,
+        caller_identity=CALLER_IDENTITY,
+        bearer=None,
+        resume=ResumeBody.model_validate({"pause_id": pause_id, "decisions": [{"call_index": 0, "approve": True}]}),
+    )
+
+    async def scenario():
+        task = asyncio.ensure_future(orchestrator.resume_segment(request))
+        await asyncio.sleep(0)  # the gate consumes (inline fake) and reaches its await
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(scenario())
+
+    assert pause_id not in store.consumed  # the completed outcome re-armed it
+
+
+def test_the_rearm_waits_for_the_inflight_consume_before_flipping(tmp_path, monkeypatch):
+    """The race the guard must not lose: the cancellation delivers while
+    the consume's write is STILL IN FLIGHT (the to_thread worker keeps
+    running). An unconsume issued before that write commits matches
+    nothing — and the delayed consume lands afterwards, stranding the
+    record consumed with no run. The guard WAITS for the consume's
+    outcome, then re-arms against the committed state."""
+    model = ScriptedLoopModel((ModelTurn(content="never reached"),))
+    store = FakePauseStore()
+    orchestrator = _runtime(model, tmp_path, pause_store=store)
+    pause_id = stored_pause(store, user_id=CALLER_IDENTITY)
+    request = app_module.AgentRunRequest(
+        question="q",
+        deadline_ms=5000,
+        context=DERIVED_CONTEXT,
+        caller_identity=CALLER_IDENTITY,
+        bearer=None,
+        resume=ResumeBody.model_validate({"pause_id": pause_id, "decisions": [{"call_index": 0, "approve": True}]}),
+    )
+    real_consume = store.consume
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def slow_consume(pause_id_arg, nonce_arg):
+        started.set()
+        await release.wait()  # the write is IN FLIGHT — not yet committed
+        return await real_consume(pause_id_arg, nonce_arg)
+
+    async def consume_in_worker(pause_id_arg, nonce_arg):
+        # The real adapter runs the write in a to_thread WORKER: the
+        # awaiting caller dies at the cancellation, the worker finishes
+        # and commits. A SEPARATE TASK behind a shield = that semantics
+        # in the fake (a cancelled await inside the same frame would kill
+        # the write with it — unfaithful).
+        worker = asyncio.ensure_future(slow_consume(pause_id_arg, nonce_arg))
+        return await asyncio.shield(worker)
+
+    monkeypatch.setattr(store, "consume", consume_in_worker)
+
+    async def scenario():
+        task = asyncio.ensure_future(orchestrator.resume_segment(request))
+        await started.wait()
+        # The write lands a few milliseconds AFTER the cancel delivers:
+        # the losing race — an immediate unconsume matches nothing (the
+        # record is not consumed yet), then the delayed commit lands and
+        # strands the record. The fixed guard WAITS for the commit first.
+        asyncio.get_running_loop().call_later(0.01, release.set)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        # The to_thread worker outlives the cancelled caller: give it its
+        # loop time to land the write.
+        await asyncio.sleep(0.05)
+
+    asyncio.run(scenario())
+
+    assert pause_id not in store.consumed  # the re-arm followed the commit, not raced it
 
 
 def test_a_disconnected_client_cancels_the_run_and_releases_the_slot(tmp_path, monkeypatch):
@@ -1195,6 +1480,8 @@ def _assembled_app(monkeypatch, tmp_path, *, web_pair=False):
         lambda env=None: adapters_stub(executor=fake_port()),
     )
     monkeypatch.setattr(app_module, "build_admission_lane", lambda env=None: LocalLane(1))
+    monkeypatch.setattr(app_module, "build_pause_store", lambda env=None: FakePauseStore())
+    monkeypatch.setattr(app_module, "build_run_store", lambda env=None: FakeRunStore())
     monkeypatch.setattr(
         app_module,
         "VllmModelClient",
@@ -1323,6 +1610,8 @@ def test_a_half_wired_web_pair_answers_503_naming_the_missing_knob(monkeypatch):
         lambda env=None: adapters_stub(executor=fake_port()),
     )
     monkeypatch.setattr(app_module, "build_admission_lane", lambda env=None: LocalLane(1))
+    monkeypatch.setattr(app_module, "build_pause_store", lambda env=None: FakePauseStore())
+    monkeypatch.setattr(app_module, "build_run_store", lambda env=None: FakeRunStore())
     monkeypatch.setattr(app_module, "_RUNTIME", None)
     with TestClient(app_module.app) as client:
         response = client.post("/v1/runs", json=BODY)
@@ -1406,10 +1695,12 @@ class RecordingSchedulerAdapter:
         return dict(self._payload)
 
 
-def _mcp_runtime(model, tmp_path, adapter):
+def _mcp_runtime(model, tmp_path, adapter, pause_store=None):
     """The app under test over an MCP source whose one binding requires
     approval: the approval set genuinely rides the registry (loop-level
-    fixtures would mask a re-pause), and the adapter records every call."""
+    fixtures would mask a re-pause), and the adapter records every call.
+    ``pause_store`` is the test's FakePauseStore (ADR-017 D3) — the
+    pause→resume tests pass one so the store's consume is observable."""
     lane = LocalLane(1)
 
     def tool_source_factory(bundle):
@@ -1437,6 +1728,7 @@ def _mcp_runtime(model, tmp_path, adapter):
         metadata_source=FakeMetadataSource(),
         concept_source=FakeConceptSource(),
         approval={"book_slot": None},
+        pause_store=pause_store if pause_store is not None else FakePauseStore(),
         scope_resolver=FakeScopeResolver(),
     )
 
@@ -1454,28 +1746,29 @@ def test_a_resume_dispatches_the_carried_key_exactly_once(tmp_path, monkeypatch)
     model = ScriptedLoopModel(
         (_BOOK_TURN, ModelTurn(content="the slot is booked"), ModelTurn(content='{"verdict": "grounded"}'))
     )
-    monkeypatch.setattr(app_module, "_RUNTIME", _mcp_runtime(model, tmp_path, adapter))
+    store = FakePauseStore()
+    monkeypatch.setattr(app_module, "_RUNTIME", _mcp_runtime(model, tmp_path, adapter, pause_store=store))
     with TestClient(app_module.app) as client:
         paused = _frames(client.post("/v1/runs", json=BODY))
         assert paused[-1]["usage_record"]["outcome"] == "paused"
-        raw = next(f for f in paused if f.get("kind") == "pause_requested")["payload"]["continuation"]
-        # The mint SIGNED the payload: the suite reads it back through the
-        # core's parser under the SAME secret the runtime config carries —
-        # not json.loads, whose extra-data error the suffix would raise.
-        continuation = parse_continuation(raw, secret=PAUSE_SECRET)
-        assert continuation is not None
+        # D3: the payload names the pause; the blob is the store record's.
+        pause_id = next(f for f in paused if f.get("kind") == "pause_requested")["payload"]["pause_id"]
+        assert "continuation" not in next(f for f in paused if f.get("kind") == "pause_requested")["payload"]
+        assert pause_id in store.rows
         resumed = _frames(
             client.post(
                 "/v1/runs",
                 json={
                     **BODY,
                     "resume": {
-                        "continuation": raw,
+                        "pause_id": pause_id,
                         "decisions": [{"call_index": 0, "approve": True}],
                     },
                 },
             )
         )
+    assert pause_id in store.consumed  # the gate consumed the pause
+    continuation = parse_continuation(store.rows[pause_id].blob)
     kinds = [f.get("kind") for f in resumed if "kind" in f]
     # The dispatch follows the handshake (the tool pair rides the resumed
     # segment's own stream), then the loop answers and the verdict lands.
@@ -1508,14 +1801,15 @@ def test_a_resumed_registry_does_not_re_pause_the_decided_call(tmp_path, monkeyp
     model = ScriptedLoopModel(
         (_BOOK_TURN, ModelTurn(content="booked on the approval"), ModelTurn(content='{"verdict": "grounded"}'))
     )
-    monkeypatch.setattr(app_module, "_RUNTIME", _mcp_runtime(model, tmp_path, adapter))
+    store = FakePauseStore()
+    monkeypatch.setattr(app_module, "_RUNTIME", _mcp_runtime(model, tmp_path, adapter, pause_store=store))
     with TestClient(app_module.app) as client:
         paused = _frames(client.post("/v1/runs", json=BODY))
-        raw = next(f for f in paused if f.get("kind") == "pause_requested")["payload"]["continuation"]
+        pause_id = next(f for f in paused if f.get("kind") == "pause_requested")["payload"]["pause_id"]
         resumed = _frames(
             client.post(
                 "/v1/runs",
-                json={**BODY, "resume": {"continuation": raw, "decisions": [{"call_index": 0, "approve": True}]}},
+                json={**BODY, "resume": {"pause_id": pause_id, "decisions": [{"call_index": 0, "approve": True}]}},
             )
         )
     kinds = [f.get("kind") for f in resumed if "kind" in f]
@@ -1531,16 +1825,17 @@ def test_a_resume_into_a_different_pipeline_is_refused(tmp_path, monkeypatch):
     BFF's revert can fire), and nothing dispatches."""
     adapter = RecordingSchedulerAdapter()
     model = ScriptedLoopModel((_BOOK_TURN,))
-    monkeypatch.setattr(app_module, "_RUNTIME", _mcp_runtime(model, tmp_path, adapter))
+    store = FakePauseStore()
+    monkeypatch.setattr(app_module, "_RUNTIME", _mcp_runtime(model, tmp_path, adapter, pause_store=store))
     with TestClient(app_module.app) as client:
         paused = _frames(client.post("/v1/runs", json=BODY))
-        raw = next(f for f in paused if f.get("kind") == "pause_requested")["payload"]["continuation"]
+        pause_id = next(f for f in paused if f.get("kind") == "pause_requested")["payload"]["pause_id"]
         response = client.post(
             "/v1/runs",
             json={
                 **BODY,
                 "plan": "extended_research",
-                "resume": {"continuation": raw, "decisions": [{"call_index": 0, "approve": True}]},
+                "resume": {"pause_id": pause_id, "decisions": [{"call_index": 0, "approve": True}]},
             },
         )
     assert response.status_code == 422

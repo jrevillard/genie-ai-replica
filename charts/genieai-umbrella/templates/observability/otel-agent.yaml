@@ -214,6 +214,7 @@ spec:
             - k8sattributes
             - transform/pii_redact
             - transform/extract_envelope_trace_context
+            - transform/extract_run_event_attributes
             - transform/stamp_service_name_from_container
             - transform/stamp_log_metadata_from_msg
             - transform/normalize_log_body

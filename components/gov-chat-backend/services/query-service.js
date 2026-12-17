@@ -7,7 +7,7 @@ const { NotFoundError, ValidationError } = require('../middleware/errors');
 const { normalizeRequestedLanguage } = require('./translation/language-request');
 const { isAgentPathEnabled, agentRunUrl } = require('./agent-routing');
 const { runAgentJsonTurn } = require('./agent-json-result');
-const { clientFacingMetadata } = require('./agent-run-contract');
+const { clientFacingMetadata, RELAY_OUTCOMES } = require('./agent-run-contract');
 const api = require('@opentelemetry/api');
 
 // #2081 F5a — hard ceiling on the fan-out carrier (authorized_graph_names /
@@ -1432,28 +1432,43 @@ class QueryService {
     ) {
       patch.execution_versions = block.execution_versions;
     }
-    await this._mergeAgentRunMetadata(queryId, patch);
+    await this._mergeQueryMetadata(queryId, patch);
   }
 
   /**
-   * Persist the honest terminal outcome:
-   * `metadata.agent_run.outcome` + `finished_at`. Merges into the existing
-   * block without clobbering the versions the start write persisted (the
-   * success finalize carries its outcome inside the assembled metadata
-   * instead — this patch is the failure/terminal paths' write).
+   * Persist a RELAY fact: `metadata.relay_outcome` + `relay_finished_at`,
+   * at the METADATA ROOT, beside the agent_run block (ADR-017 D5, #2409).
+   *
+   * The relay facts are the BFF's OWN authorship — the disconnect, cancel
+   * and deadline classifications the stream surface made while relaying a
+   * run (`timed_out | cancelled | interrupted`). The agent_run block is
+   * the verbatim read model of the seam events, and the BFF never authors
+   * into it: the run's outcome has ONE author (the agent, in its own
+   * store record), so a write carrying an agent outcome is the authorship
+   * violation D5 closes and is refused by name here.
    *
    * @param {string} queryId - The `queries` doc key.
-   * @param {string} outcome - The outcome vocabulary (answered | error |
-   *   budget_exhausted | cancelled | timed_out | interrupted).
+   * @param {string} relayOutcome - The relay vocabulary (timed_out |
+   *   cancelled | interrupted).
    * @returns {Promise<void>}
    */
-  async persistAgentRunOutcome(queryId, outcome) {
-    logger.info('QueryService.agent_run_outcome_persist', { queryId, outcome });
-    await this._mergeAgentRunMetadata(queryId, { outcome, finished_at: new Date().toISOString() });
+  async persistRelayOutcome(queryId, relayOutcome) {
+    if (!RELAY_OUTCOMES.has(relayOutcome)) {
+      throw new Error(
+        `${relayOutcome} is not a relay outcome (timed_out | cancelled | interrupted): ` +
+          'the run outcome has one author - the agent - and the BFF never writes it into the read model'
+      );
+    }
+    logger.info('QueryService.relay_outcome_persist', { queryId, relayOutcome });
+    await this._mergeQueryMetadata(
+      queryId,
+      { relay_outcome: relayOutcome, relay_finished_at: new Date().toISOString() },
+      null
+    );
   }
 
   /**
-   * The read-merge-write home both attribution writes share: the doc may
+   * The read-merge-write home BOTH attribution writes share: the doc may
    * already carry other metadata, and the block itself may already carry
    * the start write — a patch replaces only the keys it names, never the
    * siblings. The merge runs SERVER-SIDE (one AQL UPDATE over the doc's
@@ -1462,10 +1477,23 @@ class QueryService {
    * pre-finalize metadata over the assembled answer (the client-side
    * read-merge-write had exactly that window).
    * @param {string} queryId - The `queries` doc key.
-   * @param {Object} patch - The `agent_run` keys to merge.
+   * @param {Object} patch - The keys to merge.
+   * @param {string|null} at - The metadata subtree: 'agent_run' (the
+   *   verbatim block) or null (the metadata ROOT — the relay facts' home,
+   *   ADR-017 D5).
    * @returns {Promise<void>}
    */
-  async _mergeAgentRunMetadata(queryId, patch) {
+  async _mergeQueryMetadata(queryId, patch, at = 'agent_run') {
+    if (at === null) {
+      await this.db.query(aql`
+        FOR doc IN queries
+          FILTER doc._key == ${queryId}
+          UPDATE doc WITH {
+            metadata: MERGE(doc.metadata || {}, ${patch})
+          } IN queries
+      `);
+      return;
+    }
     await this.db.query(aql`
       FOR doc IN queries
         FILTER doc._key == ${queryId}
@@ -1493,11 +1521,11 @@ class QueryService {
    * @param {string} userId - The authenticated caller (the doc's userId).
    * @param {string} pauseId - The pause the caller names in the path.
    * @returns {Promise<Object>} `{sessionId, question, plan, messages, pause}` —
-   *   `pause` is the persisted block (`agentPauseBlock`'s shape, `decided`
-   *   still false for a live pause) INCLUDING the signed `continuation`:
-   *   SERVER-SIDE ONLY — the route resumes the run from it, and must
-   *   never log the context (the continuation is the single-use gate's
-   *   credential, AD-12); `plan` is undefined on a simple run; `messages`
+   *   `pause` is the persisted DISPLAY block (`agentPauseBlock`'s shape —
+   *   the decision surface; the continuation itself lives in the agent's
+   *   own store now, keyed by `pause_id`, and the route's resume body
+   *   names only the id, ADR-017 D3); `plan` is undefined on a simple run;
+   *   `messages`
    *   is the ORIGINAL request's dialogue (basicQueryDoc.messages — the
    *   prior turns plus the current question, what the run body's `turns`
    *   pre-trim reads) or null when the doc predates the persisted
@@ -1531,127 +1559,6 @@ class QueryService {
       messages: Array.isArray(doc.messages) && doc.messages.length > 0 ? doc.messages : null,
       pause
     };
-  }
-
-  /**
-   * Record a decision on the pause block — the single-use write, ONE
-   * conditional AQL UPDATE whose filter carries the whole gate: the pause
-   * this id names, not yet decided, still inside its minted lifetime
-   * (`minted_at + lifetime_s`, the payload's display-safe scalars — the
-   * BFF never opens the continuation to check anything). The merge reaches
-   * the pause block server-side and flips it to
-   * `{decided: true, decision, decided_at}`.
-   *
-   * The updated-doc count IS the outcome: non-zero = recorded; zero means
-   * the filter lost the race or the clock — the doc is re-read once to
-   * classify it (`already_decided` when the block now reads decided,
-   * `expired` with the lifetime otherwise). Two concurrent decisions on the
-   * same pause: exactly one UPDATE matches, the other classifies
-   * `already_decided`. A decided-before-expiry pause therefore answers 409
-   * even after its lifetime passes — the single-use fact outranks the
-   * clock, because it happened first.
-   *
-   * @param {string} queryId - The `queries` doc key.
-   * @param {string} pauseId - The pause the decision addresses.
-   * @param {Object} decision - The caller's decision
-   *   (`{call_index, approve?, chosen_option?}`), bound verbatim.
-   * @returns {Promise<Object>} `{status: 'recorded'}` |
-   *   `{status: 'already_decided'}` |
-   *   `{status: 'expired', lifetime_s}` — the route maps the three to
-   *   success / 409 / 410.
-   */
-  async recordAgentPauseDecision(queryId, pauseId, decision) {
-    const cursor = await this.db.query(aql`
-      FOR doc IN queries
-        FILTER doc._key == ${queryId}
-        FILTER doc.metadata.agent_run.pause.pause_id == ${pauseId}
-        FILTER doc.metadata.agent_run.pause.decided != true
-        FILTER doc.metadata.agent_run.pause.minted_at != null
-          AND doc.metadata.agent_run.pause.minted_at * 1000 + doc.metadata.agent_run.pause.lifetime_s * 1000 >= DATE_NOW()
-        UPDATE doc WITH {
-          metadata: MERGE(doc.metadata || {}, { agent_run: MERGE(doc.metadata.agent_run || {}, {
-            pause: MERGE(doc.metadata.agent_run.pause || {}, {
-              decided: true,
-              decision: ${decision},
-              decided_at: ${new Date().toISOString()}
-            })
-          }) })
-        } IN queries
-        RETURN OLD._key
-    `);
-    const updated = await cursor.all();
-    if (updated.length > 0) {
-      logger.info('QueryService.agent_pause_decision_recorded', { queryId, pauseId });
-      return { status: 'recorded' };
-    }
-    // The update matched nothing. One re-read classifies the refusal — the
-    // block is the truth, not a client flag.
-    let doc;
-    try {
-      doc = await this.queries.document(queryId);
-    } catch {
-      // The doc vanished between the UPDATE and the read — nothing left to
-      // decide on; the expired classification names the lifetime it cannot
-      // read. (A deleted turn's decision is refused either way.)
-      logger.warn('QueryService.agent_pause_doc_gone_at_classification', { queryId });
-      return { status: 'expired', lifetime_s: null };
-    }
-    const pause = doc?.metadata?.agent_run?.pause;
-    if (pause?.decided === true) {
-      logger.info('QueryService.agent_pause_already_decided', { queryId, pauseId });
-      return { status: 'already_decided' };
-    }
-    logger.info('QueryService.agent_pause_expired', { queryId, pauseId, lifetime_s: pause?.lifetime_s ?? null });
-    return { status: 'expired', lifetime_s: pause?.lifetime_s ?? null };
-  }
-
-  /**
-   * Revert a recorded decision — the record's mirror, ONE conditional AQL
-   * UPDATE on the same gates reversed. The decision endpoint consumes the
-   * single use BEFORE the resumed run starts; when the run fails to start
-   * (a proxy refusal, a posture throw, a user abort — anything before the
-   * SSE headers), the consumed decision must not strand the pause: every
-   * retry would answer 409 forever on a decision whose run never existed.
-   *
-   * The merge flips the record's three keys back (`decided: false`,
-   * `decision: null`, `decided_at: null`) — the block stays, the single-use
-   * gate (`decided != true`) passes again. No lifetime gate: a decision
-   * recorded just before expiry must revert regardless of when the start
-   * failure surfaced. The zero-count case (`absent`) is the nothing-to-
-   * revert case — reported, never thrown (the caller runs on a failing
-   * path already).
-   *
-   * @param {string} queryId - The `queries` doc key.
-   * @param {string} pauseId - The pause the decision addressed.
-   * @returns {Promise<Object>} `{status: 'reverted'}` |
-   *   `{status: 'absent'}` — reverted when the UPDATE matched (the count
-   *   decides, the same contract the record uses), absent when no decided
-   *   block under that id existed.
-   */
-  async revertAgentPauseDecision(queryId, pauseId) {
-    const cursor = await this.db.query(aql`
-      FOR doc IN queries
-        FILTER doc._key == ${queryId}
-        FILTER doc.metadata.agent_run.pause.pause_id == ${pauseId}
-        FILTER doc.metadata.agent_run.pause.decided == true
-        UPDATE doc WITH {
-          metadata: MERGE(doc.metadata || {}, { agent_run: MERGE(doc.metadata.agent_run || {}, {
-            pause: MERGE(doc.metadata.agent_run.pause || {}, {
-              decided: false,
-              decision: null,
-              decided_at: null
-            })
-          }) })
-        } IN queries
-        RETURN OLD._key
-    `);
-    const updated = await cursor.all();
-    if (updated.length > 0) {
-      logger.info('QueryService.agent_pause_decision_reverted', { queryId, pauseId });
-      return { status: 'reverted' };
-    }
-    logger.warn('QueryService.agent_pause_revert_absent', { queryId, pauseId });
-    return { status: 'absent' };
   }
 
   /**
@@ -1940,8 +1847,9 @@ class QueryService {
         queryId,
         response: opeaResponseContent,
         // The body's metadata is the CLIENT projection: the persisted doc
-        // took the full block above (the pause's signed continuation and
-        // its single-use fact live only there — AD-12); a metadata without
+        // took the display block above (the continuation itself and its
+        // single-use fact live in the agent's own store now, keyed by
+        // pause_id — ADR-017 D3); a metadata without
         // a pause rides back as the same reference (the legacy branches'
         // bytes unchanged).
         metadata: clientFacingMetadata(opeaMetadata),

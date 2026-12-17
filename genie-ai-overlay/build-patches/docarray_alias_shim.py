@@ -1,7 +1,7 @@
 # Copyright (c) 2024-2026 International Telecommunication Union (ITU)
 # SPDX-License-Identifier: Apache-2.0
 #
-# OVERRIDE build-patches.docarray_alias_shim | disposition: re-graft-to-new-API | reason: sys.modules pin replaces the vendored rename hack | test: contracts/_harness.py::import_docarray  # noqa: E501
+# OVERRIDE build-patches.docarray_alias_shim | disposition: re-graft-to-new-API | reason: sys.modules pin replaces the vendored rename hack | test: contracts/test_contract_ingest.py, contracts/test_contract_e2e_pipeline.py, contracts/test_contract_nfrp_budgets.py, contracts/test_contract_orchestrator_wire.py (each exercises the shim through import_docarray)  # noqa: E501
 
 """docarray_alias_shim.py — stop the vendored ``comps/cores/proto/docarray.py``
 from shadowing the real ``docarray`` PyPI package.

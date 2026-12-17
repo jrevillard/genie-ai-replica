@@ -44,13 +44,14 @@
 ADR agentic-017 repaired the ownership of the agentic tier. It did not answer what the tier IS.
 Two findings after its merge opened the question:
 
-1. **agent-service carries a second copy of the retrieval stack.** Its adapters run the dense
+1. **agent-service carried a second copy of the retrieval stack.** Its adapters ran the dense
    and BM25 legs, the fusion, the TEI rerank call and the selection policy, and read the corpus
    credential themselves (`capabilities/adapters/{arango_retrieval,tei_reranking,
    tei_embedding,query_instruction,chunks}.py`). The same behaviour exists in
-   `genie-ai-overlay/retriever`. Two owners for one behaviour is the violation ADR agentic-017
-   was written against, and the parity manifest (#2403) is a ratchet over the duplication, not
-   its cure.
+   `genie-ai-overlay/retriever`, still serving until the retirement (R3). Two owners for one
+   behaviour is the violation ADR agentic-017 was written against, and the parity manifest
+   (#2403) is a ratchet over the duplication, not its cure. **Landed (the corpus split,
+   #2464) —** the agent's copy is deleted; the behaviour is retrieval-service's now (T5).
 2. **The kernel is corpus-shaped.** The extraction both the ledger and the taint scan share
    (`retrieved_texts`, `agent/verification.py`) is keyed to three tool names. The
    corpus-shaped error type (`RerankerInputTooLongError`, `capabilities/retrieval.py`), the default prompt's search-first
@@ -343,7 +344,7 @@ enabling web search sets the flag explicitly.
 | Sink | Today | Rule |
 |---|---|---|
 | Tool-call audit (ADR agentic-017 D4; ruling R9) | Not built as a stored record. D4 as filed stores the arguments in canonical dispatch form. | One row per dispatched call, insert-only. The arguments' digest is an HMAC under a dedicated key the run store does not hold. An approval-gated write keeps its arguments encrypted under an audit key, for its row's retention, with who approved and when. Retention is 90 days, with a named reader. No scan runs on this path. |
-| Pause state | The pending call's arguments ride the signed continuation — plain JSON with an HMAC (`MAC_SEPARATOR`/`sign_continuation`, `agent/continuation.py`) — which the BFF relays and persists (`persistAgentRunOutcome`, `query-service.js`). Signed, not encrypted. The display summary is the raw arguments cut at 200 characters (`_bounded_summary`, `agent/pause.py`). The pause TTL is a day (the `AGENT_PAUSE_TTL` row, `agent-service.yaml`). | The agent store keeps them because it must execute them: the display summary redacted where feasible, the continuation encrypted at rest, a TTL of the pause lifetime plus a bounded grace, erasure with the run record. The audit row is the copy that outlives it (above). |
+| Pause state | The pending call's arguments ride the signed continuation — plain JSON with an HMAC (`MAC_SEPARATOR`/`sign_continuation`, `agent/continuation.py`) — which the BFF relays and persists at the metadata root beside the block (`persistRelayOutcome`, `query-service.js` — renamed and relocated by #2409, ADR-017 D5). Signed, not encrypted. The display summary is the raw arguments cut at 200 characters (`_bounded_summary`, `agent/pause.py`). The pause TTL is a day (the `AGENT_PAUSE_TTL` row, `agent-service.yaml`). | The agent store keeps them because it must execute them: the display summary redacted where feasible, the continuation encrypted at rest, a TTL of the pause lifetime plus a bounded grace, erasure with the run record. The audit row is the copy that outlives it (above). |
 | Run-event trace (ADR agentic-017 D2, D6; ruling R2) | Not emitted to the log sink. The stream frames carry the tool arguments (`ToolDispatcher.dispatch`'s frames, `agent/dispatcher.py`), the raw tool result (the same method's ledger record) and the question (`run_started_payload`, `agent/events.py`). | The logged event is a closed model — `run_id`, `seq`, `kind`, `call_id`, tool name — and never `payload`. |
 | `queries.metadata.source_documents` (BFF) | On the agent lane, id, name, url, labels and score — no passage text (the entry builders `_okf_entry`/`_web_entry`/`_legacy_entry`, `capabilities/citations.py`). The passage `text` is the legacy lane's, behind chatqna's benchmark opt-in. | BFF-owned; its retention and erasure follow the conversation's. Not an agent sink. |
 | `analytics` (BFF) | The question, verbatim, with the `userId` (`recordQuery`, `components/gov-chat-backend/services/analytics-service.js`). | BFF-owned, named so the inventory of caller text is complete. |
@@ -546,7 +547,9 @@ included (since removed — `assertSchema` asserts only,
 `components/okf-server/db/collections.js`). dataprep remains the vector index's
 creator. The agent's corpus grant is revoked at the corpus split, after its lazy
 `<GRAPH>_BM25_VIEW` creation (`capabilities/adapters/arango_retrieval.py`) is deleted with the
-corpus adapters (#2464) — D13's ordering, carried.
+corpus adapters (#2464) — D13's ordering, carried. **Landed (the corpus split, #2464) —** the
+adapters are gone from the tree, and the provisioning job's corrective sweep clears the corpus
+grant on its next run (`000-provision-agent-store.js`).
 
 **T16 — The approximate-search flip is gated on a measurement.** The dense leg's recall delta
 against the exact scan is measured on the eval harness; dataprep creates the index;
@@ -592,7 +595,7 @@ decision kernels. They are listed once, by slice, so none is lost.
 - **#2406 — the lane and the 2-replica posture.** Leases released on `SIGTERM`; a stop grace
   covering one turn on the chart, compose and the Ansible path; the sizing protocol (a stated
   demand, a hold time measured per language) and its measured row: a pod killed under load, no
-  refusal beyond the bound.
+  refusal beyond the bound. **Landed (#2406) —** T11 above carries the posture as it stands.
 - **The frontend.** A full lane shows a waiting message in the user's language, read from
   `Retry-After`, not `chatbot.processingError`
   (`components/gov-chat-frontend/src/store/modules/conversation.js`). The defect exists
@@ -618,7 +621,8 @@ decision kernels. They are listed once, by slice, so none is lost.
   chart and the `AGENT_RUNTIME_ID` row of `scripts/acceptance/rotate_pass.sh`; the remedy sites — the `env` template,
   `deploy/ansible/templates/env.j2`, the `Choosing a runtime` section of
   `site/content/en/docs/operate/agent-runtime.md` — and
-  the CHANGELOG and UPGRADE entries.
+  the CHANGELOG and UPGRADE entries. **Landed (#2455) —** T14 above carries the posture;
+  every item in this bullet is in.
 - **The web-search and memory switches (R7).** The risk's text test; the tested inventory of
   caller-text writes (T9's table) with its planted violation; searxng naming its engines in the
   shipped settings instead of inheriting the image's (`use_default_settings`,

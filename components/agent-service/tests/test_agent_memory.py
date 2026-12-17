@@ -19,6 +19,7 @@ from conftest import (
     FakeConceptSource,
     FakeMemoryStore,
     FakeMetadataSource,
+    FakePauseStore,
     ScriptedLoopModel,
     document_source_factory,
     fake_port,
@@ -66,6 +67,7 @@ def _memory_orchestrator(model, *, store=None, config=None, lane_dir, approval=N
         concept_source=FakeConceptSource(),
         approval=approval,
         memory_store=store,
+        pause_store=FakePauseStore(),
         legacy_graph_name=legacy_graph_name,
     )
 
@@ -88,7 +90,7 @@ def _run(orchestrator, request=None):
         # The episodic persist is SCHEDULED, not awaited (the
         # memory_timeout_ms contract): the drain joins the tasks the run
         # left pending, so the loop never closes under one.
-        await orchestrator.drain_memory_persists()
+        await orchestrator.drain_background_persists()
         return record
 
     record = asyncio.run(_drive())
@@ -466,9 +468,9 @@ def test_the_drain_terminates_when_a_persist_is_already_done(tmp_path):
     async def _drive():
         done = asyncio.create_task(asyncio.sleep(0))
         await done
-        orchestrator._memory_persists.add(done)
-        await orchestrator.drain_memory_persists()
-        assert not orchestrator._memory_persists
+        orchestrator._background_persists.add(done)
+        await orchestrator.drain_background_persists()
+        assert not orchestrator._background_persists
 
     asyncio.run(_drive())
 
@@ -499,7 +501,7 @@ def test_the_drain_joins_a_persist_scheduled_while_it_runs(tmp_path):
         gates.extend([asyncio.Event(), asyncio.Event()])
         store.write = gated_write
         await orchestrator.run(_request(), sink=lambda _event: None)
-        drain = asyncio.create_task(orchestrator.drain_memory_persists())
+        drain = asyncio.create_task(orchestrator.drain_background_persists())
         # The drain takes its snapshot here — the first persist is the
         # only one it can see.
         await asyncio.sleep(0)
@@ -545,7 +547,7 @@ def test_a_slow_store_write_does_not_hold_the_answer_open(tmp_path):
         assert record.outcome == "answered"
         assert store.written == []
         gate.set()
-        await orchestrator.drain_memory_persists()
+        await orchestrator.drain_background_persists()
         return record
 
     record = asyncio.run(_drive())

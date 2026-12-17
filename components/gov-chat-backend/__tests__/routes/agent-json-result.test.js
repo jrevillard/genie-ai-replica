@@ -186,6 +186,19 @@ const attributionPatch = (callIndex = 0) => {
   expect(arg.bindVars.value0).toBe('q1');
   return arg.bindVars.value1;
 };
+// The RELAY patch (ADR-017 D5, #2409): merges at the metadata ROOT — the
+// agent_run block is never merged into by a relay write.
+const relayPatch = (callIndex = 0) => {
+  const arg = queryService.db.query.mock.calls[callIndex][0];
+  expect(arg.query).toContain('MERGE(doc.metadata || {}');
+  expect(arg.query).not.toContain('agent_run');
+  expect(arg.bindVars.value0).toBe('q1');
+  expect(arg.bindVars.value1).toEqual({
+    relay_outcome: expect.any(String),
+    relay_finished_at: expect.any(String)
+  });
+  return arg.bindVars.value1;
+};
 let analytics;
 
 beforeEach(() => {
@@ -273,11 +286,12 @@ describe('POST /api/queries — the agentic success contract', () => {
         // grounding_status, live and restored alike.
         insufficient_evidence: { required: false, reasons: [] },
         agent_run: {
+          // No finished_at: the terminal-arrival timestamp is a relay
+          // fact (ADR-017 D5) and lives beside relay_outcome at the root.
           run_id: 'run-abc',
           started_at: expect.any(String),
           usage_record: USAGE_RECORD,
-          outcome: 'answered',
-          finished_at: expect.any(String)
+          outcome: 'answered'
         }
       },
       responseTime: expect.any(Number)
@@ -596,18 +610,15 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
 
     expect(response.status).toBe(502);
     expect(response.body).toEqual({ error: 'AGENT_RUN_ERROR', message: 'token budget exhausted' });
-    // The doc was minted but never finalized: the ONLY write is the honest
-    // outcome patch (the agent's own verdict, verbatim) — no
-    // answer, no analytics; the trailing usage record is ignored.
+    // The doc was minted but never finalized, and the BFF writes NO
+    // outcome (ADR-017 D5, #2409): the failed run's outcome and spend are
+    // the AGENT's authorship — its store record and usage ledger carry
+    // them — and a relay patch would launder an agent fact into the read
+    // model. No answer, no analytics; the trailing usage record is
+    // ignored.
     expect(collections.save).toHaveBeenCalledTimes(1);
-    // The ONE write is the server-side outcome patch — the
-    // tail update never runs, no analytics.
     expect(collections.update).not.toHaveBeenCalled();
-    expect(queryService.db.query).toHaveBeenCalledTimes(1);
-    expect(attributionPatch()).toEqual({
-      outcome: 'budget_exhausted',
-      finished_at: expect.any(String)
-    });
+    expect(queryService.db.query).not.toHaveBeenCalled();
     expect(analytics.recordQuery).not.toHaveBeenCalled();
   });
 
@@ -666,6 +677,27 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
       error: 'scope_refused',
       message: 'the request and the caller\u2019s scope do not overlap'
     });
+  });
+
+  it('a pause-gate status (409) is a MISROUTE on the JSON entry \u2014 the catch-all 502, not the pause gate\u2019s meaning', async () => {
+    // The JSON entry never resumes: its run body carries no `resume`, so a
+    // 404/409/410 here cannot be a pause-gate refusal. The table carries no
+    // rows for them (agent-json-result.js), so the catch-all upstream
+    // failure reports the misroute honestly instead of lending these
+    // statuses the decision endpoint's client-facing meaning.
+    axios.post.mockResolvedValue({
+      status: 409,
+      headers: {},
+      data: dataStream('{"error":"resume_refused","message":"this pause was already decided \u2014 single use"}')
+    });
+
+    const response = await postQuery();
+
+    expect(response.status).toBe(502);
+    expect(response.body.error).toBe('AGENT_SERVICE_UNAVAILABLE');
+    // The upstream's own message rides the catch-all (readUpstreamBody's
+    // parsed body) — the status itself never becomes `resume_refused`.
+    expect(response.body.message).toBe('this pause was already decided — single use');
   });
 
   it('an unconfigured surface (503) passes the upstream body through verbatim', async () => {
@@ -858,7 +890,7 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
     // the latch keeps the fact that actually ended the run (the write is
     // the server-side patch — the tail update never runs).
     expect(collections.update).not.toHaveBeenCalled();
-    expect(attributionPatch()).toEqual({ outcome: 'timed_out', finished_at: expect.any(String) });
+    expect(relayPatch().relay_outcome).toBe('timed_out');
   });
 
   it('a deadline that fires after the run completed does not discard the answer', async () => {
@@ -1046,7 +1078,7 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
     // The truncated text never became a complete answer — the doc keeps the
     // deadline's honest outcome only (the server-side patch).
     expect(collections.update).not.toHaveBeenCalled();
-    expect(attributionPatch()).toEqual({ outcome: 'timed_out', finished_at: expect.any(String) });
+    expect(relayPatch().relay_outcome).toBe('timed_out');
   });
 
   it('a posture 401 propagates as 401 UNAUTHENTICATED — no run starts', async () => {
@@ -1108,6 +1140,51 @@ describe('POST /api/queries — whole-answer translation (the agentic translatio
   beforeEach(() => {
     // Default: a translated answer. Individual tests override the shape.
     createWholeAnswerTranslator.mockImplementation(() => jest.fn().mockResolvedValue(deliveryShape()));
+  });
+
+  it("persists the leg's own spend as metadata.translation_usage (ADR-017 D5, #2409)", async () => {
+    // The leg's spend was persisted nowhere: the accounting rode the log
+    // line only. The datum is BFF-owned, at the metadata root beside the
+    // block, presence-keyed like the status rows.
+    createWholeAnswerTranslator.mockImplementation(() =>
+      jest.fn().mockResolvedValue(
+        deliveryShape({
+          accounting: {
+            outcome: 'translated',
+            queryTranslationStatus: 'translated',
+            leg_usage: { prompt_tokens: 120, completion_tokens: 45, model_calls: 3 },
+            configError: null,
+            mode: 'full-answer'
+          }
+        })
+      )
+    );
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: answeredRunStream() });
+
+    const response = await postQuery({ context: { language: 'FR' } });
+
+    expect(response.status).toBe(201);
+    expect(response.body.metadata.translation_usage).toEqual({
+      prompt_tokens: 120,
+      completion_tokens: 45,
+      model_calls: 3
+    });
+  });
+
+  it('a skipped leg persists no translation_usage (presence-keyed)', async () => {
+    createWholeAnswerTranslator.mockImplementation(() =>
+      jest
+        .fn()
+        .mockResolvedValue(
+          deliveryShape({ outcome: 'skipped', text: null, queryTranslationStatus: 'passthrough_english' })
+        )
+    );
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: answeredRunStream() });
+
+    const response = await postQuery({ context: { language: 'FR' } });
+
+    expect(response.status).toBe(201);
+    expect(response.body.metadata.translation_usage).toBeUndefined();
   });
 
   it('translates the whole answer post-run through the leg; no translationFailed key on success', async () => {
@@ -1387,8 +1464,7 @@ describe('POST /api/queries — story 2.11, the run-start handshake', () => {
       execution_versions: EXECUTION_VERSIONS,
       started_at: expect.any(String),
       usage_record: USAGE_RECORD,
-      outcome: 'answered',
-      finished_at: expect.any(String)
+      outcome: 'answered'
     });
   });
 
@@ -1475,10 +1551,11 @@ describe('POST /api/queries — the paused turn (the JSON consumer, plan-3 Task 
     expect(JSON.stringify(response.body)).not.toContain('"decided"');
   });
 
-  it('the persisted doc carries the FULL paused block — continuation, decided fact and the segment usage record', async () => {
-    // The block is the truth server-side (AD-12): the decision endpoint
-    // resumes from the STORED continuation, so the persisted metadata must
-    // keep what the client-facing projections strip.
+  it('the persisted doc carries the DISPLAY paused block — no continuation, no decided fact, the segment usage record', async () => {
+    // ADR-017 D3: the payload carries no continuation and no single-use
+    // fact — both live in the agent's store, keyed by the pause_id. The
+    // persisted block is the display projection the client-facing
+    // carriers render.
     axios.post.mockResolvedValue({ status: 200, headers: {}, data: pausedRunStream() });
 
     await postQuery();
@@ -1487,8 +1564,14 @@ describe('POST /api/queries — the paused turn (the JSON consumer, plan-3 Task 
     const updateData = collections.update.mock.calls[0][1];
     expect(updateData.response).toBe('');
     expect(updateData.metadata.agent_run.outcome).toBe('paused');
-    expect(updateData.metadata.agent_run.pause.continuation).toBe(PAUSE_REQUESTED.continuation);
-    expect(updateData.metadata.agent_run.pause.decided).toBe(false);
+    expect(updateData.metadata.agent_run.pause).toEqual({
+      pause_id: PAUSE_REQUESTED.pause_id,
+      kind: PAUSE_REQUESTED.kind,
+      items: PAUSE_REQUESTED.items,
+      options: PAUSE_REQUESTED.options,
+      minted_at: PAUSE_REQUESTED.minted_at,
+      lifetime_s: PAUSE_REQUESTED.lifetime_s
+    });
     expect(updateData.metadata.agent_run.usage_record).toEqual(USAGE_RECORD);
   });
 
@@ -1517,14 +1600,13 @@ describe('POST /api/queries — the paused turn (the JSON consumer, plan-3 Task 
     expect(response.body.metadata.translation_status).toBeUndefined();
   });
 
-  it('the PRODUCER returns the FULL block — the continuation and the decided fact ride its pause (the egress strips)', async () => {
+  it('the PRODUCER returns the DISPLAY block — no continuation, no decided fact (the egress strips)', async () => {
     // One projection per carrier: the producer's return (runAgentJsonTurn)
     // carries the persisted block verbatim — the same producer-full shape
     // its metadata field follows — and the CLIENT-facing strip lives at
-    // query-service's tail (clientFacingMetadata, re-read by the pause render).
-    // The no-continuation sweeps above stay the proof that the egress
-    // protects; this pin is the proof the strip is where the projection
-    // happens, not a second copy inside the producer.
+    // query-service's tail (clientFacingMetadata, re-read by the pause
+    // render). The strip is the LEGACY docs' guard now: a new block never
+    // carries the pair (ADR-017 D3).
     const { runAgentJsonTurn } = require('../../services/agent-json-result');
     axios.post.mockResolvedValue({ status: 200, headers: {}, data: pausedRunStream() });
 
@@ -1544,9 +1626,7 @@ describe('POST /api/queries — the paused turn (the JSON consumer, plan-3 Task 
       items: PAUSE_REQUESTED.items,
       options: PAUSE_REQUESTED.options,
       minted_at: PAUSE_REQUESTED.minted_at,
-      lifetime_s: PAUSE_REQUESTED.lifetime_s,
-      continuation: PAUSE_REQUESTED.continuation,
-      decided: false
+      lifetime_s: PAUSE_REQUESTED.lifetime_s
     });
   });
 });

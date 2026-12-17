@@ -127,6 +127,9 @@ describe('agentic translation leg (story 2.10)', () => {
         'outcome',
         'queryTranslationStatus',
         'usage',
+        // The leg's OWN spend (ADR-017 D5, #2409): the datum the BFF
+        // persists as metadata.translation_usage.
+        'leg_usage',
         'configError',
         'mode'
       ]);
@@ -150,6 +153,7 @@ describe('agentic translation leg (story 2.10)', () => {
         outcome: 'translated',
         queryTranslationStatus: 'translated',
         usage: { prompt_tokens: 20, completion_tokens: 10, estimated: false },
+        leg_usage: { prompt_tokens: 20, completion_tokens: 10, model_calls: 1 },
         configError: null,
         mode: 'full-answer'
       });
@@ -695,6 +699,7 @@ describe('agentic translation leg (story 2.10)', () => {
         outcome: 'failed',
         queryTranslationStatus: 'fallback_error',
         usage: null,
+        leg_usage: null,
         configError: null,
         mode: 'full-answer'
       });
@@ -716,6 +721,7 @@ describe('agentic translation leg (story 2.10)', () => {
         outcome: 'failed',
         queryTranslationStatus: 'fallback_error',
         usage: null,
+        leg_usage: null,
         configError: null,
         mode: 'full-answer'
       });

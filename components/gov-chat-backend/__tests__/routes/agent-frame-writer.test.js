@@ -54,7 +54,7 @@ jest.mock('../../services/query-service', () => ({
   finalizeStreamQuery: jest.fn(),
   // The run-start handshake + the honest-outcome patch.
   persistAgentRunStart: jest.fn(),
-  persistAgentRunOutcome: jest.fn(),
+  persistRelayOutcome: jest.fn(),
   parseChatQnASSELine: jest.fn(),
   resolveFanoutPosture: jest.fn(),
   buildAgentCallerContext: jest.fn(),
@@ -67,6 +67,7 @@ jest.mock('../../services/query-service', () => ({
   markQueryAsAnswered: jest.fn(),
   updateQueryResponseTime: jest.fn(),
   searchQueries: jest.fn(),
+  deleteQuery: jest.fn(),
   getConversationsForQuery: jest.fn(),
   createConversationFromQuery: jest.fn(),
   linkQueryToMessage: jest.fn()
@@ -376,16 +377,17 @@ describe('POST /api/queries/stream — the agentic happy path (frame order)', ()
     // The mechanical insufficiency decision rides additively (#2363): the
     // dedicated no-evidence caption keys on it beside grounding_status.
     expect(metadata.insufficient_evidence).toEqual(GROUNDED_VERDICT.insufficient_evidence);
-    // The assembled block carries the run-start handshake
-    // (started_at) and the honest outcome (answered + finished_at) —
-    // execution_versions is absent, this fixture's run_started payload
-    // carries none (an older agent service; the block degrades).
+    // The assembled block carries the run-start handshake (started_at)
+    // and the honest outcome — the AGENT's word, from the terminal usage
+    // record (ADR-017 D5, #2409). No finished_at: the terminal-arrival
+    // timestamp is a relay fact and lives beside relay_outcome. This
+    // fixture's run_started payload carries no execution_versions (an
+    // older agent service; the block degrades).
     expect(metadata.agent_run).toEqual({
       run_id: 'run-abc',
       started_at: expect.any(String),
       usage_record: USAGE_RECORD,
-      outcome: 'answered',
-      finished_at: expect.any(String)
+      outcome: 'answered'
     });
     // The answer's response time rides the frame — the same contract the
     // legacy metadata frame carries (the chat UI reads the key off the
@@ -956,11 +958,12 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     expect(frames.map((f) => f.type)).toEqual(['chunk', 'error']);
     expect(frames[1]).toEqual({ type: 'error', message: 'token budget exhausted', code: 'AGENT_RUN_ERROR' });
     // No metadata, no done, nothing fabricated — the doc stays unanswered
-    // EXCEPT the honest outcome: the agent's own verdict,
-    // verbatim the usage record's outcome, rides the outcome patch.
+    // and the BFF writes NOTHING (ADR-017 D5, #2409): the failed run's
+    // outcome is the AGENT's authorship (its store record and usage
+    // ledger), and a relay patch carrying an agent fact is the channel
+    // D5 closes. `budget_exhausted` is not a relay outcome.
     expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
-    expect(queryService.persistAgentRunOutcome).toHaveBeenCalledTimes(1);
-    expect(queryService.persistAgentRunOutcome).toHaveBeenCalledWith('q1', 'budget_exhausted');
+    expect(queryService.persistRelayOutcome).not.toHaveBeenCalled();
   });
 
   it('an event-less stream ends with the error contract, never an answered-empty turn', async () => {
@@ -994,10 +997,11 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
       message: 'the upstream stream ended without an answer',
       code: 'AGENT_STREAM_ERROR'
     });
-    // The doc stays unanswered (no finalize — an empty answer is nothing to
-    // finalize); only the honest outcome patch rides.
+    // The doc stays unanswered (no finalize — an empty answer is nothing
+    // to finalize); the relay fact rides (the BFF's own classification:
+    // the upstream died before any metadata).
     expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
-    expect(queryService.persistAgentRunOutcome).toHaveBeenCalledWith('q1', 'interrupted');
+    expect(queryService.persistRelayOutcome).toHaveBeenCalledWith('q1', 'interrupted');
   });
 
   it('a run established but silent (no text events) still completes as answered-empty', async () => {
@@ -1304,11 +1308,12 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
       expect(frames[frames.length - 1].type).toBe('error');
       expect(frames.find((f) => f.type === 'done')).toBeUndefined();
       expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
-      // The BFF-attributed deadline is an honest terminal: the
-      // doc reads timed_out, and the abort's stream teardown does NOT
-      // overwrite it with `interrupted` (the one-outcome latch).
-      expect(queryService.persistAgentRunOutcome).toHaveBeenCalledTimes(1);
-      expect(queryService.persistAgentRunOutcome).toHaveBeenCalledWith('q1', 'timed_out');
+      // The BFF-attributed deadline is an honest RELAY fact: the doc
+      // reads relay_outcome timed_out, and the abort's stream teardown
+      // does NOT re-write it with `interrupted` (the one-relay-fact
+      // latch).
+      expect(queryService.persistRelayOutcome).toHaveBeenCalledTimes(1);
+      expect(queryService.persistRelayOutcome).toHaveBeenCalledWith('q1', 'timed_out');
     } finally {
       jest.useRealTimers();
     }
@@ -1389,15 +1394,15 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
 
     const response = await responsePromise;
     const metadata = parseSSEEvents(response.text).find((f) => f.type === 'metadata');
-    // The honest outcome rides the assembled block (answered +
-    // finished_at). This script carries NO run_started event, so no
-    // run-start keys (started_at / execution_versions) exist — the run_id
-    // comes from the envelope, the write still completes.
+    // The honest outcome rides the assembled block (the agent's word,
+    // from the terminal usage record). This script carries NO run_started
+    // event, so no run-start keys (started_at / execution_versions)
+    // exist — the run_id comes from the envelope, the write still
+    // completes.
     expect(metadata.agent_run).toEqual({
       run_id: 'run-abc',
       usage_record: USAGE_RECORD,
-      outcome: 'answered',
-      finished_at: expect.any(String)
+      outcome: 'answered'
     });
   });
 });
@@ -1844,7 +1849,7 @@ function fakeRes() {
   return res;
 }
 
-function directRun(res, { queryId = 'q1', resume = null, onResumeRefused = null } = {}) {
+function directRun(res, { queryId = 'q1', resume = null } = {}) {
   return proxyAgentRun({
     res,
     queryService,
@@ -1855,7 +1860,6 @@ function directRun(res, { queryId = 'q1', resume = null, onResumeRefused = null 
     translator: null,
     streamStartTime: Date.now(),
     resume,
-    onResumeRefused,
     // The route's real terminal writer, reduced to its persistence + end
     // contract — the frame-writer suite never asserts the route's own
     // translation/metadata logic (that is the legacy suite's job).
@@ -1953,10 +1957,12 @@ describe('proxyAgentRun — client disconnect mid-run (res.on close)', () => {
       expect.objectContaining({
         grounding_status: 'unverified',
         is_grounded: false,
-        // The partial save carries the honest `cancelled`
-        // outcome (+ finished_at); this stream carried no run_started, so
-        // no execution_versions/started_at ride.
-        agent_run: expect.objectContaining({ run_id: 'run-abc', outcome: 'cancelled' }),
+        // The block carries NO outcome: `cancelled` is a relay
+        // classification, not a seam fact (ADR-017 D5, #2409) — the
+        // cancelled run has no terminal event, and the fact lives at
+        // `relay_outcome` (the root patch below). This stream carried no
+        // run_started, so no execution_versions/started_at ride either.
+        agent_run: expect.objectContaining({ run_id: 'run-abc' }),
         // The honesty marker: a partial save is never indistinguishable
         // from a completion.
         answer_interrupted: true,
@@ -1970,12 +1976,11 @@ describe('proxyAgentRun — client disconnect mid-run (res.on close)', () => {
     );
     // No frames after the disconnect.
     expect(res.writes.some((w) => w.includes('"type":"done"'))).toBe(false);
-    // Exactly ONE write carries the outcome: the partial
-    // save's assembled metadata — the standalone patch stays latched OFF,
-    // because a fire-and-forget patch racing the save is a second
-    // read-merge-write whose stale metadata could overwrite the save's
-    // assembled block.
-    expect(queryService.persistAgentRunOutcome).not.toHaveBeenCalled();
+    await flush();
+    // The relay fact rides the ROOT patch, written after the save
+    // settles (the finalize REPLACES metadata; the root merge that
+    // follows it always lands). The block itself carries no outcome.
+    expect(queryService.persistRelayOutcome).toHaveBeenCalledWith('q1', 'cancelled');
   });
 
   it('a failed partial save falls back to the standalone outcome patch (cancelled still lands)', async () => {
@@ -1994,11 +1999,11 @@ describe('proxyAgentRun — client disconnect mid-run (res.on close)', () => {
     await runPromise;
     await flush();
 
-    // The save failed: the fallback patch is the doc's only chance to
-    // carry the honest outcome — exactly one patch, `cancelled`.
+    // The save failed: the relay patch still lands (it fires when the
+    // save settles, success or failure) — exactly one patch, `cancelled`.
     expect(queryService.finalizeStreamQuery).toHaveBeenCalledTimes(1);
-    expect(queryService.persistAgentRunOutcome).toHaveBeenCalledTimes(1);
-    expect(queryService.persistAgentRunOutcome).toHaveBeenCalledWith('q1', 'cancelled');
+    expect(queryService.persistRelayOutcome).toHaveBeenCalledTimes(1);
+    expect(queryService.persistRelayOutcome).toHaveBeenCalledWith('q1', 'cancelled');
   });
 
   it('a disconnect before any text chunk leaves the doc unanswered (no partial save fabricated)', async () => {
@@ -2047,7 +2052,9 @@ describe('proxyAgentRun — client disconnect mid-run (res.on close)', () => {
         abstained: null,
         agent_run: expect.objectContaining({
           outcome: 'paused',
-          pause: expect.objectContaining({ pause_id: PAUSE_REQUESTED.pause_id, decided: false })
+          // The display block (ADR-017 D3): the pause_id and the display
+          // fields, never a continuation, never a decided fact.
+          pause: expect.objectContaining({ pause_id: PAUSE_REQUESTED.pause_id })
         })
       }),
       expect.anything()
@@ -2099,8 +2106,9 @@ describe('proxyAgentRun — client disconnect mid-run (res.on close)', () => {
       expect.objectContaining({
         grounding_status: 'grounded',
         is_grounded: true,
-        // The partial save carries the honest `cancelled` outcome.
-        agent_run: expect.objectContaining({ run_id: 'run-abc', outcome: 'cancelled' }),
+        // The block carries NO outcome: `cancelled` is a relay fact
+        // (ADR-017 D5, #2409), not a block fact.
+        agent_run: expect.objectContaining({ run_id: 'run-abc' }),
         answer_interrupted: true
       }),
       // The agentic finalize's trailing options argument ({skipRoutedGraphs}).
@@ -2110,21 +2118,23 @@ describe('proxyAgentRun — client disconnect mid-run (res.on close)', () => {
     expect(res.writes.some((w) => w.includes('"type":"agent_verdict"'))).toBe(false);
   });
 
-  // #2419 half a: a resumed run whose stream dies on a client disconnect
-  // BEFORE any terminal never announces its refusal marker, so the close
-  // path is the only place the recorded decision can be un-consumed.
-  const RESUME_BODY = { continuation: 'signed-continuation', decisions: [{ call_index: 0, approve: true }] };
+  // ADR-017 D3: the resume names the pause_id — the gate consumed it in
+  // the agent's store BEFORE the stream opened, and there is no BFF-side
+  // decision record for a disconnect to un-consume (the #2419 revert net
+  // is gone with the record it served).
+  const RESUME_BODY = { pause_id: 'pause-123', decisions: [{ call_index: 0, approve: true }] };
 
-  it('a disconnect on a resumed run with no terminal reverts the decision once (the close-path safety net)', async () => {
+  it('a disconnect on a resumed run with no terminal finalizes the honest cancelled outcome — nothing to un-consume', async () => {
     // The SSE 200 is open (the upstream answered, the writer wrote the
     // headers) and the stream then dies with the client: no terminal ever
-    // runs, and the marker never arrives.
+    // runs. The pause was consumed at the gate (pre-stream), so the
+    // disconnect is the resumed run's failure — reported by the close
+    // path's own save, not by a revert.
     const mockStream = new Readable({ read() {} });
     axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
-    const onResumeRefused = jest.fn();
 
     const res = fakeRes();
-    const runPromise = directRun(res, { resume: RESUME_BODY, onResumeRefused });
+    const runPromise = directRun(res, { resume: RESUME_BODY });
     await flush();
     expect(res.headersSent).toBe(true);
 
@@ -2132,113 +2142,32 @@ describe('proxyAgentRun — client disconnect mid-run (res.on close)', () => {
     await runPromise;
     await flush();
 
-    expect(onResumeRefused).toHaveBeenCalledTimes(1);
+    // The close path ran its own honest end (the zero-text branch): no
+    // BFF-side decision record to un-consume, no revert hook to fire —
+    // the machinery that served it is gone with the record (ADR-017 D3).
   });
 
-  it('a disconnect on an ORDINARY run (no resume) never fires the revert, even after the SSE opened', async () => {
-    // The net is for consumed decisions only: a plain question's close must
-    // not call the hook (the hook would revert a decision nobody made).
-    const mockStream = new Readable({ read() {} });
-    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
-    const onResumeRefused = jest.fn();
+  it('the pause gate refusals relay verbatim — the agent store answers 404/409/410 before any stream byte', async () => {
+    // ADR-017 D3: the gate loads, validates and consumes ATOMICALLY in the
+    // agent's store BEFORE the stream opens; the refusal statuses are the
+    // contract the clients already pin, and the BFF adds nothing.
+    for (const [status, body] of [
+      [404, { error: 'PAUSE_NOT_FOUND', message: 'no pending agent pause under that id' }],
+      [409, { error: 'PAUSE_ALREADY_DECIDED', message: 'this pause was already decided — single use' }],
+      [410, { error: 'PAUSE_EXPIRED', message: 'the pause expired — its minted lifetime was 3600 seconds' }]
+    ]) {
+      const refusalStream = new Readable({ read() {} });
+      refusalStream.push(JSON.stringify(body));
+      refusalStream.push(null);
+      axios.post.mockResolvedValue({ status, headers: {}, data: refusalStream });
 
-    const res = fakeRes();
-    const runPromise = directRun(res, { onResumeRefused });
-    await flush();
-    expect(res.headersSent).toBe(true);
+      const res = fakeRes();
+      await directRun(res, { resume: RESUME_BODY });
+      await flush();
 
-    res.emit('close');
-    await runPromise;
-    await flush();
-
-    expect(onResumeRefused).not.toHaveBeenCalled();
-  });
-
-  it('a disconnect before the SSE opened never fires the net: the route’s start-failure revert owns it', async () => {
-    const onResumeRefused = jest.fn();
-    axios.post.mockImplementation((_url, _body, options) => {
-      // The upstream never answers; the abort rejects, as the real adapter does.
-      return new Promise((_resolve, reject) => {
-        options.signal.addEventListener('abort', () => {
-          const error = new Error('canceled');
-          error.code = 'ERR_CANCELED';
-          reject(error);
-        });
-      });
-    });
-
-    const res = fakeRes();
-    const runPromise = directRun(res, { resume: RESUME_BODY, onResumeRefused });
-    await flush();
-    res.emit('close');
-    await runPromise;
-    await flush();
-
-    expect(res.headersSent).toBe(false);
-    expect(onResumeRefused).not.toHaveBeenCalled();
-  });
-
-  it('a resumed run that completes normally never fires the revert', async () => {
-    axios.post.mockResolvedValue({
-      status: 200,
-      headers: {},
-      data: seamStream([
-        envelope('text_message_content', { text: 'done answer' }, { seq: 0 }),
-        envelope('verdict', GROUNDED_VERDICT, { seq: 1 }),
-        envelope('run_finished', { outcome: 'answered' }, { seq: 2 }),
-        { usage_record: USAGE_RECORD }
-      ])
-    });
-    const onResumeRefused = jest.fn();
-
-    const res = fakeRes();
-    await directRun(res, { resume: RESUME_BODY, onResumeRefused });
-    await flush();
-
-    // The terminal ran and disarmed the close-path net: the decision stands.
-    expect(onResumeRefused).not.toHaveBeenCalled();
-  });
-
-  it('a run_error following the resume_refused marker is the refusal terminal: AGENT_RESUME_REFUSED carrying the marker reason', async () => {
-    axios.post.mockResolvedValue({
-      status: 200,
-      headers: {},
-      data: seamStream([
-        envelope('resume_refused', { message: 'the continuation expired' }, { seq: 0 }),
-        // A different text on purpose: the frame must relay the MARKER's.
-        envelope('run_error', { code: 'error', message: 'upstream died' }, { seq: 1 })
-      ])
-    });
-    const onResumeRefused = jest.fn();
-
-    const res = fakeRes();
-    await directRun(res, { resume: RESUME_BODY, onResumeRefused });
-    await flush();
-
-    const events = parseSSEEvents(res.writes.join(''));
-    const error = events.find((e) => e.type === 'error');
-    expect(error.code).toBe('AGENT_RESUME_REFUSED');
-    expect(error.message).toBe('the continuation expired');
-    expect(onResumeRefused).toHaveBeenCalledTimes(1);
-  });
-
-  it('a resume_refused marker without a message still names the terminal: the code is the re-decide signal', async () => {
-    axios.post.mockResolvedValue({
-      status: 200,
-      headers: {},
-      data: seamStream([
-        envelope('resume_refused', {}, { seq: 0 }),
-        envelope('run_error', { code: 'error', message: 'upstream died' }, { seq: 1 })
-      ])
-    });
-
-    const res = fakeRes();
-    await directRun(res, { resume: RESUME_BODY, onResumeRefused: jest.fn() });
-    await flush();
-
-    const events = parseSSEEvents(res.writes.join(''));
-    const error = events.find((e) => e.type === 'error');
-    expect(error.code).toBe('AGENT_RESUME_REFUSED');
+      expect(res.jsonBody).toEqual(body);
+      expect(res.statusCode).toBe(status);
+    }
   });
 });
 
@@ -2293,6 +2222,28 @@ describe('proxyAgentRun — posture failures (401 propagates, others fail closed
     expect(response.body.error).toBe('UNAUTHENTICATED');
     expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
   });
+
+  it('a 404 on an ORDINARY run (no resume) is the catch-all upstream failure, never the pause gate’s meaning', async () => {
+    // The refusal ladder (404/409/410) exists for the decision endpoint's
+    // RESUMED run — the run body carries the resume. An ordinary run
+    // cannot refuse at the pause gate: a 404 here is a routing
+    // misconfiguration (wrong agent path, swept proxy), and the honest
+    // answer is the upstream-failure catch-all (502), not a
+    // client-facing `resume_refused` that would mislabel the fault.
+    axios.post.mockResolvedValue({
+      status: 404,
+      headers: {},
+      data: dataStream('{"error":"Not Found","message":"route nope"}')
+    });
+
+    const res = fakeRes();
+    await directRun(res);
+    await flush();
+
+    expect(res.statusCode).toBe(502);
+    expect(res.jsonBody.error).toBe('AGENT_SERVICE_UNAVAILABLE');
+    expect(res.jsonBody.message).toBe('route nope');
+  });
 });
 
 // ── execution attribution and observability ────────────────────────────────
@@ -2314,7 +2265,7 @@ describe('proxyAgentRun — story 2.11, the run-start handshake and the honest o
     queryService.buildAgentCallerContext.mockReturnValue(postureContext());
     queryService.finalizeStreamQuery.mockResolvedValue(undefined);
     queryService.persistAgentRunStart.mockResolvedValue(undefined);
-    queryService.persistAgentRunOutcome.mockResolvedValue(undefined);
+    queryService.persistRelayOutcome.mockResolvedValue(undefined);
   });
 
   it('persists the run-start block AT START, and the success finalize completes it with the outcome', async () => {
@@ -2349,7 +2300,9 @@ describe('proxyAgentRun — story 2.11, the run-start handshake and the honest o
       })
     );
     // The finalize COMPLETES the start write (never clobbers it): the
-    // assembled block merges the versions + the answered outcome.
+    // assembled block merges the versions + the agent's own outcome (the
+    // terminal usage record's word, ADR-017 D5). No finished_at: the
+    // arrival timestamp is a relay fact.
     expect(queryService.finalizeStreamQuery).toHaveBeenCalledTimes(1);
     const persistedMetadata = queryService.finalizeStreamQuery.mock.calls[0][3];
     expect(persistedMetadata.agent_run).toEqual({
@@ -2357,8 +2310,7 @@ describe('proxyAgentRun — story 2.11, the run-start handshake and the honest o
       execution_versions: EXECUTION_VERSIONS,
       started_at: expect.any(String),
       usage_record: USAGE_RECORD,
-      outcome: 'answered',
-      finished_at: expect.any(String)
+      outcome: 'answered'
     });
   });
 
@@ -2388,10 +2340,10 @@ describe('proxyAgentRun — story 2.11, the run-start handshake and the honest o
         started_at: expect.any(String)
       })
     );
-    // The honest BFF-terminal outcome, and nothing fabricated: no finalize,
-    // no partial save, no chunk ever written.
-    expect(queryService.persistAgentRunOutcome).toHaveBeenCalledTimes(1);
-    expect(queryService.persistAgentRunOutcome).toHaveBeenCalledWith('q1', 'cancelled');
+    // The honest BFF-terminal RELAY fact, and nothing fabricated: no
+    // finalize, no partial save, no chunk ever written.
+    expect(queryService.persistRelayOutcome).toHaveBeenCalledTimes(1);
+    expect(queryService.persistRelayOutcome).toHaveBeenCalledWith('q1', 'cancelled');
     expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
     expect(res.writes.some((w) => w.includes('"type":"chunk"'))).toBe(false);
   });
@@ -2410,10 +2362,10 @@ describe('proxyAgentRun — story 2.11, the run-start handshake and the honest o
     mockStream.emit('error', new Error('connection reset'));
     await runPromise;
 
-    // The doc keeps the honest interrupted state (no finalize — the today
-    // contract: error frame then end).
-    expect(queryService.persistAgentRunOutcome).toHaveBeenCalledTimes(1);
-    expect(queryService.persistAgentRunOutcome).toHaveBeenCalledWith('q1', 'interrupted');
+    // The doc keeps the honest interrupted RELAY fact (no finalize — the
+    // error frame then end contract).
+    expect(queryService.persistRelayOutcome).toHaveBeenCalledTimes(1);
+    expect(queryService.persistRelayOutcome).toHaveBeenCalledWith('q1', 'interrupted');
     expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
     expect(res.writes.some((w) => w.includes('"type":"error"'))).toBe(true);
     expect(res.writes.some((w) => w.includes('"type":"done"'))).toBe(false);
@@ -2435,15 +2387,16 @@ describe('proxyAgentRun — story 2.11, the run-start handshake and the honest o
       mockStream.push(`data: ${JSON.stringify(envelope('text_message_content', { text: 'slow' }, { seq: 1 }))}\n\n`);
       await new Promise(setImmediate);
 
-      // The deadline fires mid-judge: the abort, and the timed_out write.
+      // The deadline fires mid-judge: the abort, and the timed_out relay
+      // write.
       jest.advanceTimersByTime(40000);
-      expect(queryService.persistAgentRunOutcome).toHaveBeenCalledWith('q1', 'timed_out');
+      expect(queryService.persistRelayOutcome).toHaveBeenCalledWith('q1', 'timed_out');
       // The abort tears the stream down (what a real adapter does): the
       // teardown's interrupted must NOT overwrite the deadline's fact.
       mockStream.emit('error', new Error('aborted'));
       await runPromise;
 
-      expect(queryService.persistAgentRunOutcome).toHaveBeenCalledTimes(1);
+      expect(queryService.persistRelayOutcome).toHaveBeenCalledTimes(1);
       expect(res.writes.some((w) => w.includes('"type":"error"'))).toBe(true);
     } finally {
       jest.useRealTimers();
@@ -2472,9 +2425,9 @@ describe('proxyAgentRun — story 2.11, the run-start handshake and the honest o
     // scanned: no bearer, no token, no secret-shaped value — the request's
     // bearer rides the RUN BODY, never the record.
     const startArgs = JSON.stringify(queryService.persistAgentRunStart.mock.calls);
-    const outcomeArgs = JSON.stringify(queryService.persistAgentRunOutcome.mock.calls);
+    const relayArgs = JSON.stringify(queryService.persistRelayOutcome.mock.calls);
     const persistedBlock = JSON.stringify(queryService.finalizeStreamQuery.mock.calls[0][3].agent_run);
-    for (const serialized of [startArgs, outcomeArgs, persistedBlock]) {
+    for (const serialized of [startArgs, relayArgs, persistedBlock]) {
       expect(serialized).not.toMatch(/bearer|authorization|secret|api[_-]?key|password/i);
       expect(serialized).not.toContain('Bearer tok');
     }
@@ -2543,7 +2496,7 @@ describe('POST /api/queries/stream — the terminal facts (the W-P2 wave)', () =
     expect(activities.map((f) => f.status)).toEqual(['started', 'failed']);
   });
 
-  it('the success finalize never overwrites a latched terminal outcome', async () => {
+  it("the latched relay fact never enters the block; the block carries the agent's outcome (ADR-017 D5)", async () => {
     global.__agentUpstreamTimeoutMs = 50;
     setupAgentQuery();
     const mockStream = new Readable({ read() {} });
@@ -2558,19 +2511,23 @@ describe('POST /api/queries/stream — the terminal facts (the W-P2 wave)', () =
       await flush(10);
     }
     mockStream.push(`data: ${JSON.stringify(envelope('text_message_content', { text: 'Hello.' }, { seq: 0 }))}\n\n`);
-    // The deadline fires: the run is latched as timed_out.
+    // The deadline fires: the run is latched as the RELAY fact timed_out
+    // (the BFF's own classification of the wall-clock bound).
     await flush(120);
-    expect(queryService.persistAgentRunOutcome).toHaveBeenCalledWith('q1', 'timed_out');
+    expect(queryService.persistRelayOutcome).toHaveBeenCalledWith('q1', 'timed_out');
 
-    // The upstream still ends normally — the assembled block must not
-    // overwrite the latched terminal with 'answered'.
+    // The upstream still ends normally: the block carries the AGENT'S
+    // outcome (the terminal usage record's word, verbatim from the seam),
+    // never the relay classification (ADR-017 D5, #2409) — and the relay
+    // latch stays ONE write (the normal end does not re-classify).
     mockStream.push(`data: ${JSON.stringify(envelope('verdict', GROUNDED_VERDICT, { seq: 1 }))}\n\n`);
     mockStream.push(`data: ${JSON.stringify({ usage_record: USAGE_RECORD })}\n\n`);
     mockStream.emit('end');
 
     const response = await responsePromise;
     const metadata = parseSSEEvents(response.text).find((f) => f.type === 'metadata');
-    expect(metadata.agent_run.outcome).toBe('timed_out');
+    expect(metadata.agent_run.outcome).toBe('answered');
+    expect(queryService.persistRelayOutcome).toHaveBeenCalledTimes(1);
   });
 
   it('the doc records the scope the run applied', async () => {
@@ -2909,7 +2866,7 @@ describe('POST /api/queries/stream — the pause projection (plan-3 Task 1)', ()
       envelope('run_paused', { pause_id: PAUSE_REQUESTED.pause_id, kind: PAUSE_REQUESTED.kind }, { seq: 2 }),
       // The segment's record arrives AFTER the run_paused event — the reason
       // the finalize must ride the end-of-stream terminal, never the event.
-      { usage_record: USAGE_RECORD }
+      { usage_record: { ...USAGE_RECORD, outcome: 'paused' } }
     ]);
   }
 
@@ -2972,22 +2929,22 @@ describe('POST /api/queries/stream — the pause projection (plan-3 Task 1)', ()
     expect(queryService.finalizeStreamQuery).toHaveBeenCalledTimes(1);
     const finalizeArg = queryService.finalizeStreamQuery.mock.calls[0][3];
     expect(finalizeArg.agent_run.outcome).toBe('paused');
-    // The persisted block: the payload's fields verbatim + the single-use
-    // fact minted false. The display scalars stay snake_case (server-side
-    // block — no envelope split here).
+    // The persisted block: the payload's display fields verbatim — NO
+    // continuation and NO single-use fact (ADR-017 D3: both live in the
+    // agent's store, keyed by the pause_id). The display scalars stay
+    // snake_case (server-side block — no envelope split here).
     expect(finalizeArg.agent_run.pause).toEqual({
       pause_id: PAUSE_REQUESTED.pause_id,
       kind: PAUSE_REQUESTED.kind,
       items: PAUSE_REQUESTED.items,
       options: PAUSE_REQUESTED.options,
       minted_at: PAUSE_REQUESTED.minted_at,
-      lifetime_s: PAUSE_REQUESTED.lifetime_s,
-      continuation: PAUSE_REQUESTED.continuation,
-      decided: false
+      lifetime_s: PAUSE_REQUESTED.lifetime_s
     });
     // THE point of not finalizing at run_paused: the segment's usage record
-    // (which arrives after the event) survives into the persisted block.
-    expect(finalizeArg.agent_run.usage_record).toEqual(USAGE_RECORD);
+    // (which arrives after the event) survives into the persisted block —
+    // the agent's own word for a paused segment.
+    expect(finalizeArg.agent_run.usage_record).toEqual({ ...USAGE_RECORD, outcome: 'paused' });
   });
 
   it('a paused turn translates NOTHING — the partial pre-pause text never reaches a translator', async () => {
@@ -3005,7 +2962,7 @@ describe('POST /api/queries/stream — the pause projection (plan-3 Task 1)', ()
         envelope('text_message_content', { text: 'Let me check the calendar…' }, { seq: 1 }),
         envelope('pause_requested', PAUSE_REQUESTED, { seq: 2 }),
         envelope('run_paused', { pause_id: PAUSE_REQUESTED.pause_id, kind: PAUSE_REQUESTED.kind }, { seq: 3 }),
-        { usage_record: USAGE_RECORD }
+        { usage_record: { ...USAGE_RECORD, outcome: 'paused' } }
       ])
     });
 
@@ -3053,7 +3010,7 @@ describe('POST /api/queries/stream — the pause projection (plan-3 Task 1)', ()
         envelope('text_message_content', { text: 'Let me check the calendar…' }, { seq: 1 }),
         envelope('pause_requested', PAUSE_REQUESTED, { seq: 2 }),
         envelope('run_paused', { pause_id: PAUSE_REQUESTED.pause_id, kind: PAUSE_REQUESTED.kind }, { seq: 3 }),
-        { usage_record: USAGE_RECORD }
+        { usage_record: { ...USAGE_RECORD, outcome: 'paused' } }
       ])
     });
 
@@ -3094,7 +3051,7 @@ describe('POST /api/queries/stream — the pause projection (plan-3 Task 1)', ()
         envelope('text_message_content', { text: 'Let me check the calendar…' }, { seq: 1 }),
         envelope('pause_requested', PAUSE_REQUESTED, { seq: 2 }),
         envelope('run_paused', { pause_id: PAUSE_REQUESTED.pause_id, kind: PAUSE_REQUESTED.kind }, { seq: 3 }),
-        { usage_record: USAGE_RECORD }
+        { usage_record: { ...USAGE_RECORD, outcome: 'paused' } }
       ])
     });
 

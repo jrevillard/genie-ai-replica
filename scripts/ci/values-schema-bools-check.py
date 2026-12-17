@@ -41,12 +41,22 @@ Usage:
   values-schema-bools-check.py VALUES.yaml VALUES.schema.json
 
 The chart's templates are read from the values file's sibling directory
-(`<chart>/templates`), which is where the helper's call sites live.
+(`<chart>/templates`), which is where the helper's call sites live. A
+LOCAL dependency (`file://` in the chart's own `Chart.yaml` — the
+library chart) has its templates scanned too, one level deep, and a
+REGISTRY dependency from its BUILT side in `<chart>/charts/` (the
+tarball `helm dependency build` leaves, or an unpacked tree when one
+sits there): Helm compiles a chart and its dependencies into ONE
+template namespace, so the helper is callable from a dependency's side
+whatever the dependency's `repository` spells, and a library helper
+reads the PARENT's values — the ones this schema types. A registry
+dependency that was never built is named in the output instead.
 """
 
 import json
 import re
 import sys
+import tarfile
 from pathlib import Path
 
 import yaml
@@ -56,17 +66,17 @@ TEMPLATE_SUFFIXES = (".yaml", ".yml", ".tpl")
 # The helper's call sites: `include "genieai-umbrella.boolEnvValue" (dict
 # "value" $root.leaf "default" true)`.
 #
-# The MENTION is matched loosely — any `boolEnvValue"` — so a spelling
-# the scan cannot read is still SEEN. A call site the scan silently does
-# not recognise is a knob the gate does not check, and a knob the gate
-# does not check is a knob the gate does not protect. The mention is
-# then read for the knob: the "value" argument of the dict call that
-# follows it, whatever the dict's other arguments are and in whatever
-# order they come.
+# The MENTION is matched loosely — the helper name followed by EITHER Go
+# string delimiter — so a spelling the scan cannot read is still SEEN. A
+# call site the scan silently does not recognise is a knob the gate does
+# not check, and a knob the gate does not check is a knob the gate does
+# not protect. The mention is then read for the knob: the "value"
+# argument of the dict call that follows it, whatever the dict's other
+# arguments are and in whatever order they come.
 #
 # The lowercase `boolEnvValue` is deliberate: `strictBoolEnvValue` — the
 # helper that REJECTS a non-boolean — must not match.
-BOOL_ENV_MENTION = re.compile(r'boolEnvValue"')
+BOOL_ENV_MENTION = re.compile(r'boolEnvValue["`]')
 # The dict call's arguments: the scan is parenthesis-aware, so an
 # argument that is ITSELF a call — `(index $x "y")` — is read whole. A
 # scan that stopped at the first closing parenthesis read a truncated
@@ -326,21 +336,88 @@ def _is_definition(text, position):
     return "define" in action
 
 
-def served_bool_knobs(templates_dir):
+def is_template_file(name):
+    """Whether a relative name names a template file the scan reads."""
+    return Path(name).suffix in TEMPLATE_SUFFIXES
+
+
+def template_texts_from_chart_dir(chart_root):
+    """(relative name, text) for every template file under a chart's
+    `templates/` directory — the CHART ROOT is the argument, so every
+    source type carries the layout convention the same way. Empty for a
+    chart without templates (the cargo shape)."""
+    templates = chart_root / "templates"
+    if not templates.is_dir():
+        return
+    for path in sorted(templates.rglob("*")):
+        if not path.is_file() or not is_template_file(path.name):
+            continue
+        yield path.relative_to(templates).as_posix(), path.read_text(
+            encoding="utf-8", errors="replace"
+        )
+
+
+def template_texts_from_tarball(tar_path, chart_name):
+    """(relative name, text) for the templates a dependency tarball
+    carries, or None when the tarball is not a package of `chart_name`.
+
+    `helm dependency build` leaves the dependency as a tarball and
+    unpacks NOTHING — the tarball is exactly what Helm compiles into
+    the namespace. Its members sit under the name the chart was
+    PACKAGED with, which is how the tarball is matched to the
+    dependency: by content, not by filename. A `./` top-level entry
+    (the tar -czf layout) is stripped the way Go's archive reader
+    strips it when Helm compiles the same tarball. Read-only: the
+    tarball is never extracted to disk. A tarball that cannot be read
+    at all (a partial download) raises the gate's own ValueError —
+    this reader owns the archive's exception taxonomy, not its caller.
+    """
+    chart_manifest = f"{chart_name}/Chart.yaml"
+    prefix = f"{chart_name}/templates/"
+    try:
+        with tarfile.open(tar_path, "r:*") as tar:
+            found = []
+            matched = False
+            for member in sorted(tar.getmembers(), key=lambda m: m.name):
+                name = member.name.removeprefix("./")
+                if name == chart_manifest:
+                    matched = True
+                if (
+                    not member.isfile()
+                    or not name.startswith(prefix)
+                    or not is_template_file(name)
+                ):
+                    continue
+                handle = tar.extractfile(member)
+                if handle is None:
+                    continue
+                text = handle.read().decode("utf-8", errors="replace")
+                found.append((name[len(prefix) :], text))
+        return found if matched else None
+    except (tarfile.TarError, EOFError, OSError) as error:
+        raise ValueError(f"the gate cannot read {tar_path}: {error}") from error
+
+
+def served_bool_knobs(template_texts, label=""):
     """(paths, unresolved) — the values paths the boolEnvValue helper serves.
+
+    `template_texts` is an iterable of (relative name, text) — the
+    templates of one side: the umbrella's directory, a local
+    dependency's source, or a built dependency tarball's members.
 
     `unresolved` carries the call sites the scan could not read: a
     spelling it does not know, or a root it cannot resolve to a values
     path. The caller fails on them rather than skipping them: a knob the
-    gate cannot name is a knob the gate cannot check.
+    gate cannot name is a knob the gate cannot check. `label` names the
+    chart the templates belong to in those messages — the umbrella's
+    own call sites keep the bare relative path; a dependency's carry the
+    dependency's name, so the report points at the right chart.
     """
     paths = set()
     unresolved = []
-    for path in sorted(templates_dir.rglob("*")):
-        if path.suffix not in TEMPLATE_SUFFIXES or not path.is_file():
-            continue
-        relative = path.relative_to(templates_dir)
-        text = strip_go_comments(path.read_text(encoding="utf-8", errors="replace"))
+    for relative, raw in template_texts:
+        site = f"{label}/{relative}" if label else str(relative)
+        text = strip_go_comments(raw)
         blocks = _block_ends(text)
         bindings = _bindings(text, blocks)
         memo = {}
@@ -350,7 +427,7 @@ def served_bool_knobs(templates_dir):
             args = _dict_call_args(text, mention.end())
             expression = _dict_value(args) if args is not None else None
             if expression is None:
-                unresolved.append(f"{relative}: a boolEnvValue call the scan cannot read")
+                unresolved.append(f"{site}: a boolEnvValue call the scan cannot read")
                 continue
             path = _values_path(
                 expression,
@@ -358,11 +435,84 @@ def served_bool_knobs(templates_dir):
             )
             if path is None:
                 unresolved.append(
-                    f"{relative}: a boolEnvValue call whose value the scan cannot name"
+                    f"{site}: a boolEnvValue call whose value the scan cannot name"
                 )
                 continue
             paths.add(path.lstrip("."))
     return paths, unresolved
+
+
+def dependency_scan_targets(chart_dir):
+    """(scan sources, skipped) for the chart's dependencies.
+
+    Helm compiles a chart's templates and ALL its dependencies' — local
+    and registry — into ONE template namespace, so the umbrella's helper
+    is callable from a dependency's templates whatever the dependency's
+    `repository` spells, and a library helper reads the PARENT's values
+    — the ones this gate's schema types.
+
+    A `file://` dependency is scanned from the SOURCE this repository
+    owns, ONE level deep (a nested library's own dependencies are out of
+    reach today). A DECLARED `file://` dependency whose directory is
+    missing is a loud failure: a side the manifest names and the disk
+    does not carry is a side the gate would silently not check.
+
+    A registry dependency is scanned from its BUILT side in
+    `<chart>/charts/` — the unpacked tree when one sits there, and
+    otherwise the tarball `helm dependency build` leaves (which is what
+    the chart:lint job builds before this gate runs, and what Helm
+    itself compiles). A built package without templates (a cargo chart
+    pulled from a registry) contributes nothing and is not a skipped
+    side. On a checkout that has not built the dependency at all the
+    side cannot be read, and it is reported as skipped so the caller
+    NAMES it — the bound is a printed fact, not a silence.
+    """
+    manifest = chart_dir / "Chart.yaml"
+    if not manifest.is_file():
+        return [], []
+    try:
+        declared = yaml.safe_load(manifest.read_text(encoding="utf-8")) or {}
+    except yaml.YAMLError as error:
+        raise ValueError(f"the gate cannot read {manifest}: {error}") from error
+    if not isinstance(declared, dict):
+        raise ValueError(f"the gate cannot read {manifest}: not a mapping")
+    found = []
+    skipped = []
+    for dep in declared.get("dependencies") or []:
+        if not isinstance(dep, dict):
+            raise ValueError(f"malformed dependency entry in {manifest}: {dep!r}")
+        repository = dep.get("repository") or ""
+        name = dep.get("name") or "?"
+        if repository.startswith("file://"):
+            dep_dir = (chart_dir / repository[len("file://") :]).resolve()
+            if not dep_dir.is_dir():
+                raise ValueError(
+                    f"the manifest declares dependency {name} at {repository}, "
+                    f"but {dep_dir} is missing — the gate would silently not "
+                    f"check that side"
+                )
+            # A nameless local dependency is labelled by its directory,
+            # so an unresolved-site message still points at a file a
+            # human can find.
+            found.append(
+                (template_texts_from_chart_dir(dep_dir), dep.get("name") or dep_dir.name)
+            )
+            continue
+        vendored = chart_dir / "charts" / name
+        if vendored.is_dir():
+            # An unpacked registry dependency: whatever it carries is
+            # the side Helm compiles — with templates, scanned; without
+            # (a cargo shape), found and empty. Never named as unread.
+            found.append((template_texts_from_chart_dir(vendored), name))
+            continue
+        for tarball in sorted((chart_dir / "charts").glob("*.tgz")):
+            texts = template_texts_from_tarball(tarball, name)
+            if texts is not None:
+                found.append((texts, name))
+                break
+        else:
+            skipped.append((name, repository))
+    return found, skipped
 
 
 def schema_node(schema, path):
@@ -572,7 +722,22 @@ def main(argv):
     if not templates_dir.is_dir():
         print(f"{templates_dir} is missing — the served-knob check cannot run")
         return 1
-    served, unresolved = served_bool_knobs(templates_dir)
+    chart_dir = templates_dir.parent
+    served, unresolved = served_bool_knobs(template_texts_from_chart_dir(chart_dir))
+    try:
+        dependencies, skipped = dependency_scan_targets(chart_dir)
+    except ValueError as error:
+        print(error)
+        return 1
+    for dep_templates, label in dependencies:
+        dep_served, dep_unresolved = served_bool_knobs(dep_templates, label)
+        served |= dep_served
+        unresolved += dep_unresolved
+    for name, repository in skipped:
+        # The bound, named — why a side goes unscanned is
+        # dependency_scan_targets' to explain; the line derives the
+        # reason from what discovery classified.
+        print(f"not scanned ({repository}): {name}")
     narrowed = []
     refused = []
     untyped = []

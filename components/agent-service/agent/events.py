@@ -75,12 +75,6 @@ class EventKind(StrEnum):
     # the guard below enforces that mechanically.
     PAUSE_REQUESTED = "pause_requested"
     RUN_PAUSED = "run_paused"
-    # (ADR-017 D3b) the resumed run's refusal MARKER, emitted before the
-    # ``run_error`` terminal it precedes (it is NOT a terminal): a resume
-    # the core refused announces the marker so the BFF can un-consume the
-    # pause decision it recorded — even though the SSE 200 already opened.
-    # The BFF that does not know the kind ignores it (additive envelope).
-    RESUME_REFUSED = "resume_refused"
     TEXT_MESSAGE_STARTED = "text_message_started"
     TEXT_MESSAGE_CONTENT = "text_message_content"
     TEXT_MESSAGE_FINISHED = "text_message_finished"
@@ -201,6 +195,20 @@ class EventSink(Protocol):
     def __call__(self, event: AgentEvent) -> None: ...
 
 
+def tee_sinks(*sinks: EventSink | None) -> EventSink:
+    """One event, several sinks, in argument order — the run-event trace
+    rides BESIDE the stream sink (ADR-018 R2), and a ``None`` side drops
+    out (a run surface without a stream still traces; a probe without a
+    trace still streams)."""
+    live = [sink for sink in sinks if sink is not None]
+
+    def emit_to_all(event: AgentEvent) -> None:
+        for sink in live:
+            sink(event)
+
+    return emit_to_all
+
+
 class EventEmitter:
     """Stamps the envelope and assigns the monotonic ``seq``.
 
@@ -215,6 +223,13 @@ class EventEmitter:
         self._sink = sink
         self._seq = 0
         self._started_event: AgentEvent | None = None
+
+    @property
+    def last_seq(self) -> int | None:
+        """The seq of the LAST event this emitter stamped (``None`` when no
+        event was emitted) — the run record keeps it, so a lost trace does
+        not read as an empty one (ADR-018 R2)."""
+        return self._seq - 1 if self._seq > 0 else None
 
     def emit(self, kind: EventKind, payload: dict | None = None, *, call_id: str | None = None) -> AgentEvent:
         """Stamp one event and hand it to the sink.

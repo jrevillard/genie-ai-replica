@@ -61,7 +61,7 @@ from preparation.detection import detect_language
 from preparation.prepare import QueryPreparer
 from preparation.translation import TranslationInputTooLongError
 
-from .continuation import canonical_json
+from .continuation import canonical_json, resolve_carry_key
 from .kernel_contracts import (
     EGRESS_EXTERNAL,
     EGRESS_INTERNAL,
@@ -505,7 +505,7 @@ def _make_mcp_executor(
             identity = canonical_json(arguments)
             siblings = idempotency_keys.get(identity)
             if siblings:
-                idempotency_key = siblings[0]
+                idempotency_key = resolve_carry_key(idempotency_keys, arguments)
         if idempotency_key is None:
             payload = await binding.adapter.call(binding.tool, arguments, budget.timeout_ms / 1000)
         else:

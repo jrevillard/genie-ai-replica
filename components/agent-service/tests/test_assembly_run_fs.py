@@ -9,7 +9,15 @@ approved one. The shipped-posture pin: the knob unset costs the entries
 
 import json
 
-from conftest import REQUIRED_KNOBS, FakeConceptSource, FakeMetadataSource, FakeScopeResolver, ScriptedLoopModel
+from conftest import (
+    REQUIRED_KNOBS,
+    FakeConceptSource,
+    FakeMetadataSource,
+    FakePauseStore,
+    FakeRunStore,
+    FakeScopeResolver,
+    ScriptedLoopModel,
+)
 from fixtures.local_lane import LocalLane
 
 import app as app_module
@@ -84,6 +92,8 @@ def _assembled(monkeypatch, tmp_path, extra_tools):
     monkeypatch.delenv("AGENT_MCP_SERVER_SCHEDULER_URL", raising=False)
     monkeypatch.setattr(app_module, "_RUNTIME", None)
     monkeypatch.setattr(app_module, "build_admission_lane", lambda env=None: LocalLane(1))
+    monkeypatch.setattr(app_module, "build_pause_store", lambda env=None: FakePauseStore())
+    monkeypatch.setattr(app_module, "build_run_store", lambda env=None: FakeRunStore())
     monkeypatch.setattr(app_module, "_MCP_DISCOVERY", {})
 
     model = ScriptedLoopModel(

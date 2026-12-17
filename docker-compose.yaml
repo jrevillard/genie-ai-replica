@@ -1785,6 +1785,18 @@ services:
       # an unsigned continuation). Set a per-venue secret to turn the
       # pause path on.
       - AGENT_PAUSE_SECRET=${AGENT_PAUSE_SECRET:-}
+      # The run store's integrity key (ADR-018 R9): the audit rows' HMAC
+      # digest, row MAC, MAC'd call count and the approval rows' at-rest
+      # encryption all key from it. REQUIRED at the config load — a run
+      # whose evidence cannot be keyed is refused (503 naming the knob).
+      # FAIL-CLOSED with the empty default; set a per-venue secret
+      # (distinct from AGENT_PAUSE_SECRET) to serve runs.
+      - AGENT_AUDIT_KEY=${AGENT_AUDIT_KEY:-}
+      # The per-run collections' retention in days (ADR-018 T10): the
+      # audit, the run record and the usage ledger expire at the same
+      # figure by default; a deployment that reports cost over a longer
+      # window raises it.
+      - AGENT_RUN_RETENTION_DAYS=${AGENT_RUN_RETENTION_DAYS:-90}
       # The bounded prior dialogue carried in the run request: prior
       # conversation turns carried to the run; the service truncates
       # keeping the most recent; absent = the service defaults
@@ -3381,6 +3393,9 @@ services:
       # the window the endpoint serves — the only lever on a strict
       # OpenAI-compatible provider (its /v1/models carries no max_model_len).
       DATAPREP_MAX_MODEL_LEN: ${DATAPREP_MAX_MODEL_LEN:-0}
+      # The embed path's per-input cap override (#2844) — 0 = probe the endpoint's
+      # /info (TEI max_input_length); unset discovery + no override REFUSES the kick.
+      DATAPREP_EMBED_MAX_INPUT_LENGTH: ${DATAPREP_EMBED_MAX_INPUT_LENGTH:-0}
       DATAPREP_CONTEXTUAL_DOC_BUDGET_DOC_LEVEL: ${DATAPREP_CONTEXTUAL_DOC_BUDGET_DOC_LEVEL:-100000}
       DATAPREP_CONTEXTUAL_MAX_TOKENS: ${DATAPREP_CONTEXTUAL_MAX_TOKENS:-512}
       CONTEXTUAL_RETRIEVAL_PROMPT: ${CONTEXTUAL_RETRIEVAL_PROMPT:-}

@@ -522,6 +522,7 @@ import OkfPiiOccurrences from '../editor/PiiOccurrences.vue';
 // control (editor/PiiRepoRescan.vue) — one constant, one 15-minute answer.
 import { PII_RESCAN_MAX_MS } from '../piiReview';
 import translateMixin from '../../../mixins/translateMixin';
+import { translateLabError } from '../../../services/okfRepoOps';
 import DedupLoadNotice from '../DedupLoadNotice.vue';
 
 // #1039 near-duplicate preview: how much of each member's body to render.
@@ -1075,6 +1076,11 @@ export default {
       this.topicLinksNote = '';
       this.topicLinksDone = 0;
       this.topicLinksTotal = 0;
+      // #2796 — the per-repository delete flag: a switch clears it, so the
+      // new repository's same-id row never renders disabled under a stale
+      // delete (the handler's own epoch guard keeps its finally from
+      // clearing a NEWER delete's flag).
+      this.deleting = null;
       this.refresh();
     }
   },
@@ -1227,11 +1233,18 @@ export default {
       this.dedupComplete = true;
       this.dedupLoadComplete = true;
       const res = await this.$store.dispatch('okf/dedupAnalyze', { repoId: this.repoId });
-      this.dedupScanning = false;
+      // #2834 — the watch has already lowered the flag on a switch: a stale
+      // scan must return WITHOUT touching it, or it clears the flag of the
+      // newer scan running on the new repository and un-arms the
+      // re-entrancy guard.
       if (repoGeneration !== this.repoEpoch) return;
+      this.dedupScanning = false;
       if (!res || !res.ok) {
+        // The store authors its messages as okf.labErrors.* KEYS; a server
+        // message passes through translateLabError verbatim.
         this.dedupError =
-          (res && res.message) || this.translate('okf.editor.dedup.failed', 'The scan failed — try again.');
+          translateLabError(res && res.message, this.translate) ||
+          this.translate('okf.editor.dedup.failed', 'The scan failed — try again.');
         this.dedupGroups = [];
         return;
       }
@@ -1293,11 +1306,16 @@ export default {
     // NEAR-DUPLICATE remedy: delete one member (the steward keeps the rest).
     async onDeleteConcept(conceptId) {
       if (this.deleting) return;
+      // #2796 — the delete belongs to the repository it was asked on: the
+      // epoch guard keeps a stale delete's finally from clearing the flag a
+      // NEWER delete on the switched-to repository owns (the watch reset
+      // handles the flag the switch itself left behind).
+      const repoGeneration = this.repoEpoch;
       this.deleting = conceptId;
       try {
         await this.$store.dispatch('okf/deleteConcept', { repoId: this.repoId, conceptId });
       } finally {
-        this.deleting = null;
+        if (repoGeneration === this.repoEpoch) this.deleting = null;
         this.refresh();
       }
     },

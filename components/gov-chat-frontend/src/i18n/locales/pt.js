@@ -1841,7 +1841,14 @@ export default {
       runCancelled: 'Execução cancelada pelo usuário',
       runStillExecuting: 'A execução ainda está em andamento no servidor.',
       generationStillServerSide: 'A geração ainda está em andamento no servidor.',
-      explainStillRunningShort: 'A explicação ainda está em andamento — reabra o Lab mais tarde; nada foi perdido.'
+      explainStillRunningShort: 'A explicação ainda está em andamento — reabra o Lab mais tarde; nada foi perdido.',
+      dedupNoJobId:
+        'A verificação não iniciou — o servidor aceitou o pedido mas não devolveu nenhuma tarefa a acompanhar.',
+      dedupFailed: 'A verificação de duplicados falhou.',
+      dedupJobVanished: 'A tarefa de deduplicação desapareceu antes de responder.',
+      dedupStillRunning:
+        'A análise continua em execução no servidor — reabra o Studio mais tarde para ver o resultado.',
+      dedupJobNotVisible: 'A tarefa de análise nunca ficou visível — tente novamente.'
     },
     models: {
       title: 'Configurações de modelo',

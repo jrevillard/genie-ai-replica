@@ -11,17 +11,14 @@ from pydantic import ValidationError
 
 from agent.continuation import (
     Continuation,
+    PauseDecision,
     PendingCall,
+    ResumeBody,
     canonical_json,
     derive_idempotency_key,
     parse_continuation,
     serialize_continuation,
 )
-
-# The signing secret the suite's round-trips use — the same value the
-# conftest's orchestrator config carries, so a mint→resume round-trip
-# verifies end to end.
-PAUSE_SECRET = "the-tests-pause-signing-secret"
 
 
 def a_pending_call(**overrides) -> PendingCall:
@@ -46,33 +43,11 @@ def a_continuation(**overrides) -> Continuation:
         "step_index": 1,
         "pending_calls": (a_pending_call(),),
         "step_outputs": ("slots: slot-7, slot-9",),
-        "user_id": "u-1",
-        "run_id": "run-1",
         "minted_at": 1000.0,
         "lifetime_s": 86400,
     }
     fields.update(overrides)
     return Continuation(**fields)
-
-
-def test_a_continuation_refuses_a_foreign_user():
-    """The continuation is bound to the user who minted it: a mismatch is a
-    refusal reason naming the user, the owner passes. This is the binding
-    the resume checks before any dispatch."""
-    continuation = a_continuation(user_id="u-1")
-    reason = continuation.refuses_user("u-2")
-    assert reason is not None
-    assert "u-2" in reason
-    assert continuation.refuses_user("u-1") is None
-
-
-def test_an_expired_continuation_is_expired():
-    """The lifetime is carried at mint: once `now` passes minted_at plus
-    the carried lifetime the continuation is expired, just before it the
-    pause is still resumable."""
-    continuation = a_continuation(minted_at=1000.0, lifetime_s=86400)
-    assert continuation.expired(1000.0 + 86400 + 1) is True
-    assert continuation.expired(1000.0 + 86400 - 1) is False
 
 
 def test_a_corrupt_payload_parses_to_none():
@@ -82,35 +57,20 @@ def test_a_corrupt_payload_parses_to_none():
     assert parse_continuation('{"version": 1, "pipeline": "errand"}') is None
 
 
-def test_a_signed_continuation_round_trips_and_an_unsigned_one_refuses():
-    """The continuation is an UNAUTHENTICATED client-held blob — the BFF
-    stores it opaque and hands it back verbatim — so the mint signs it and
-    the resume verifies the signature: the honest mint→resume round-trip
-    still parses losslessly under the secret, while a payload forged from
-    scratch (any well-formed continuation JSON) carries no verifying MAC
-    and parses to None. Swapping the MAC check for a pass-through reds
-    THIS pin."""
-    continuation = a_continuation()
-    signed = serialize_continuation(continuation, secret=PAUSE_SECRET)
-    assert signed != serialize_continuation(continuation)
-    parsed = parse_continuation(signed, secret=PAUSE_SECRET)
-    assert parsed == continuation
-    # A forged-from-scratch payload: valid JSON, no MAC appended.
-    assert parse_continuation(continuation.model_dump_json(), secret=PAUSE_SECRET) is None
-    # Unset secret (the None default) keeps reading the raw payload.
-    assert parse_continuation(serialize_continuation(continuation)) == continuation
-
-
-def test_a_tampered_signed_payload_parses_to_none():
-    """A MAC over the payload makes the blob tamper-evident: flipping one
-    character of the serialized body (here a step_index digit) breaks the
-    signature and the payload parses to None — the same unusable-never-
-    crash contract as a corrupt payload. Verifying against the UNtampered
-    bytes, or appending the MAC after the tamper, reds THIS pin."""
-    signed = serialize_continuation(a_continuation(step_index=1), secret=PAUSE_SECRET)
-    tampered = signed.replace('"step_index":1', '"step_index":9')
-    assert tampered != signed
-    assert parse_continuation(tampered, secret=PAUSE_SECRET) is None
+def test_the_resume_body_names_the_pause_never_the_blob():
+    """The resume request (ADR-017 D3) carries the pause_id and the
+    decisions — the blob never travels again: it is minted, stored and
+    read inside the agent's own store. A resume body that still tried to
+    carry a `continuation` field is refused by the model (extra=forbid),
+    and the pause_id is REQUIRED — an unnamed pause has nothing to load."""
+    body = ResumeBody(pause_id="p" * 32, decisions=(PauseDecision(call_index=0, approve=True),))
+    assert body.pause_id == "p" * 32
+    with pytest.raises(ValidationError):
+        ResumeBody(pause_id="", decisions=())
+    with pytest.raises(ValidationError):
+        ResumeBody.model_validate(
+            {"pause_id": "p" * 32, "decisions": [], "continuation": "a signed blob rides no more"}
+        )
 
 
 def test_canonical_json_keeps_the_ascii_form_the_fingerprint_hashed():
@@ -198,6 +158,7 @@ def test_the_turn_id_replaces_the_user_as_the_turn_identity():
     no-turn-id calls keep the ``(user_id, question)`` identity — the
     pre-turn-id behavior, pinned by the derivation test above."""
     common = {
+        "user_id": "u-1",
         "question": "book the first slot",
         "tool": "scheduler.book_slot",
         "arguments": {"slot_id": "slot-7", "patient_name": "Ada"},
@@ -205,22 +166,18 @@ def test_the_turn_id_replaces_the_user_as_the_turn_identity():
         "call_index": 0,
     }
     # Same turn id, same everything: the same key, deterministically.
-    first = derive_idempotency_key(user_id="u-1", **common, turn_id="q-1")
-    assert first == derive_idempotency_key(user_id="u-1", **common, turn_id="q-1")
+    first = derive_idempotency_key(**common, turn_id="q-1")
+    assert first == derive_idempotency_key(**common, turn_id="q-1")
     assert len(first) == 32
     # The turn id REPLACES the user: a different account on the same
     # turn derives the SAME key — the retried turn is one dedupe unit.
-    assert first == derive_idempotency_key(user_id="u-2", **common, turn_id="q-1")
+    assert first == derive_idempotency_key(**{**common, "user_id": "u-2"}, turn_id="q-1")
     # Two different turn ids: different keys.
-    assert derive_idempotency_key(user_id="u-1", **common, turn_id="q-2") != first
+    assert derive_idempotency_key(**common, turn_id="q-2") != first
     # A None turn id keeps the user identity: it derives exactly what the
     # no-turn-id derivation derives (the material falls back to user_id).
-    assert derive_idempotency_key(user_id="u-1", **common, turn_id=None) == derive_idempotency_key(
-        user_id="u-1", **common
-    )
-    assert derive_idempotency_key(user_id="u-1", **common, turn_id="q-1") != derive_idempotency_key(
-        user_id="u-1", **common
-    )
+    assert derive_idempotency_key(**common, turn_id=None) == derive_idempotency_key(**common)
+    assert derive_idempotency_key(**common, turn_id="q-1") != derive_idempotency_key(**common)
 
 
 def test_the_call_index_separates_two_identical_calls_of_one_pause():

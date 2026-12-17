@@ -95,26 +95,55 @@ describe('persistAgentRunStart (story 2.11)', () => {
   });
 });
 
-describe('persistAgentRunOutcome (story 2.11)', () => {
-  it('merges outcome + finished_at server-side into the block the start write created', async () => {
-    await queryService.persistAgentRunOutcome('q1', 'timed_out');
+describe('persistRelayOutcome (ADR-017 D5, #2409)', () => {
+  // The relay facts are the BFF's OWN authorship (the disconnect/cancel/
+  // deadline classifications the stream surface made), and they live at
+  // the METADATA ROOT beside the block — the agent_run block is the
+  // verbatim read model of the seam events, and the BFF never authors
+  // into it.
+  const expectRootMerge = (arg) => {
+    const statement = arg.strings.join('');
+    expect(statement).toContain('MERGE(doc.metadata || {}');
+    // The block is NOT merged into: no agent_run MERGE in this statement.
+    expect(statement).not.toContain('agent_run');
+    expect(arg.values[0]).toBe('q1');
+    // The relay keys ride the patch bind object.
+    expect(arg.values[1]).toEqual({
+      relay_outcome: expect.any(String),
+      relay_finished_at: expect.any(String)
+    });
+    return arg;
+  };
 
-    const patch = expectServerSideMerge(queryArg());
-    expect(patch).toEqual({ outcome: 'timed_out', finished_at: expect.any(String) });
+  it('writes relay_outcome + relay_finished_at at the metadata root, never inside the block', async () => {
+    await queryService.persistRelayOutcome('q1', 'timed_out');
+
+    const arg = expectRootMerge(queryArg());
+    expect(arg.values[1].relay_outcome).toBe('timed_out');
   });
 
-  it('writes the outcome vocabulary verbatim (cancelled / interrupted / budget_exhausted)', async () => {
-    for (const outcome of ['cancelled', 'interrupted', 'budget_exhausted', 'error', 'timed_out']) {
+  it('writes the relay vocabulary verbatim (timed_out / cancelled / interrupted)', async () => {
+    for (const relayOutcome of ['timed_out', 'cancelled', 'interrupted']) {
       jest.clearAllMocks();
       dbQuery = jest.fn().mockResolvedValue({ forEach: jest.fn().mockResolvedValue(undefined) });
       queryService.db = { query: dbQuery };
 
-      await queryService.persistAgentRunOutcome('q1', outcome);
+      await queryService.persistRelayOutcome('q1', relayOutcome);
 
-      const patch = expectServerSideMerge(queryArg());
-      expect(patch.outcome).toBe(outcome);
-      expect(patch.finished_at).toEqual(expect.any(String));
+      const arg = expectRootMerge(queryArg());
+      expect(arg.values[1].relay_outcome).toBe(relayOutcome);
     }
+  });
+
+  it('refuses an agent outcome: the outcome has one author, and it is the agent', async () => {
+    // The agent's own outcomes live in the agent's store record and the
+    // verbatim read model — a relay write carrying one is the authorship
+    // violation D5 exists to close, so the write refuses by name instead
+    // of laundering the fact through the relay channel.
+    for (const agentOutcome of ['answered', 'error', 'budget_exhausted', 'paused']) {
+      await expect(queryService.persistRelayOutcome('q1', agentOutcome)).rejects.toThrow(/not a relay outcome/);
+    }
+    expect(dbQuery).not.toHaveBeenCalled();
   });
 });
 
@@ -229,116 +258,5 @@ describe('resolveAgentPause', () => {
       statusCode: 404,
       code: 'PAUSE_NOT_FOUND'
     });
-  });
-});
-
-describe('recordAgentPauseDecision', () => {
-  beforeEach(() => {
-    queryService.queries = { document: jest.fn().mockResolvedValue(pauseDoc()) };
-  });
-
-  it('records the decision in ONE conditional UPDATE and reports it recorded on a non-zero count', async () => {
-    dbQuery = jest.fn().mockResolvedValue({ all: jest.fn().mockResolvedValue(['q1']) });
-    queryService.db = { query: dbQuery };
-
-    const decision = { call_index: 0, approve: true };
-    const result = await queryService.recordAgentPauseDecision('q1', 'pause-123', decision);
-
-    expect(result).toEqual({ status: 'recorded' });
-
-    const arg = queryArg();
-    const statement = arg.strings.join('');
-    // The filter carries the whole single-use contract, doc-driven:
-    // the pause this id names, not yet decided, within its minted lifetime.
-    expect(statement).toContain('doc.metadata.agent_run.pause.pause_id == ');
-    expect(statement).toContain('doc.metadata.agent_run.pause.decided != true');
-    expect(statement).toContain('doc.metadata.agent_run.pause.minted_at * 1000');
-    expect(statement).toContain('doc.metadata.agent_run.pause.lifetime_s * 1000');
-    expect(statement).toContain('DATE_NOW()');
-    // The merge reaches the pause block and flips it decided — the block is
-    // the truth, never a client flag.
-    expect(statement).toContain('MERGE(doc.metadata.agent_run.pause || {}');
-    expect(statement).toContain('decided: true');
-    // The count that decides the outcome comes from the statement itself.
-    expect(statement).toContain('RETURN OLD._key');
-
-    // Bound values, in template order: the key, the pause id, the decision
-    // verbatim, the decision timestamp.
-    expect(arg.values[0]).toBe('q1');
-    expect(arg.values[1]).toBe('pause-123');
-    expect(arg.values[2]).toEqual({ call_index: 0, approve: true });
-    expect(arg.values[3]).toEqual(expect.any(String));
-
-    // A successful write never re-reads.
-    expect(queryService.queries.document).not.toHaveBeenCalled();
-  });
-
-  it('classifies a zero count with decided:true on the doc as already decided (the 409 source)', async () => {
-    dbQuery = jest.fn().mockResolvedValue({ all: jest.fn().mockResolvedValue([]) });
-    queryService.db = { query: dbQuery };
-    queryService.queries.document.mockResolvedValue(
-      pauseDoc({ metadata: { agent_run: { pause: { ...PAUSE_BLOCK, decided: true } } } })
-    );
-
-    const result = await queryService.recordAgentPauseDecision('q1', 'pause-123', { call_index: 0, approve: true });
-
-    expect(result).toEqual({ status: 'already_decided' });
-  });
-
-  it('classifies a zero count on an undecided, lifetime-spent pause as expired, naming the lifetime (the 410 source)', async () => {
-    dbQuery = jest.fn().mockResolvedValue({ all: jest.fn().mockResolvedValue([]) });
-    queryService.db = { query: dbQuery };
-    // minted_at 1000s epoch + 3600s lifetime is decades in the past.
-    queryService.queries.document.mockResolvedValue(
-      pauseDoc({ metadata: { agent_run: { pause: { ...PAUSE_BLOCK, minted_at: 1000, lifetime_s: 3600 } } } })
-    );
-
-    const result = await queryService.recordAgentPauseDecision('q1', 'pause-123', { call_index: 0, approve: true });
-
-    expect(result).toEqual({ status: 'expired', lifetime_s: 3600 });
-  });
-});
-
-describe('revertAgentPauseDecision', () => {
-  it('reverts the recorded decision in ONE conditional UPDATE — the record shape, reversed', async () => {
-    // The consumed-before-started case: the decision endpoint recorded the
-    // single use, then the resumed run failed to start (a proxy 502, a
-    // posture throw, a user abort — all before any SSE header). The revert
-    // is the record's mirror: the same gates (the pause this id names, the
-    // decided fact), flipping the block back to undecidable-no-more — a
-    // retry after the service recovers is possible again.
-    dbQuery = jest.fn().mockResolvedValue({ all: jest.fn().mockResolvedValue(['q1']) });
-    queryService.db = { query: dbQuery };
-
-    const result = await queryService.revertAgentPauseDecision('q1', 'pause-123');
-
-    expect(result).toEqual({ status: 'reverted' });
-
-    const arg = queryArg();
-    const statement = arg.strings.join('');
-    // The gates: the pause this id names, currently decided. NO lifetime
-    // gate — a decision recorded just before expiry must revert regardless
-    // of when the start failure surfaced.
-    expect(statement).toContain('doc.metadata.agent_run.pause.pause_id == ');
-    expect(statement).toContain('doc.metadata.agent_run.pause.decided == true');
-    // The merge reaches the pause block and un-decides it: the record's
-    // three keys, reversed.
-    expect(statement).toContain('MERGE(doc.metadata.agent_run.pause || {}');
-    expect(statement).toContain('decided: false');
-    expect(statement).toContain('decision: null');
-    expect(statement).toContain('decided_at: null');
-    expect(statement).toContain('RETURN OLD._key');
-
-    expect(arg.values[0]).toBe('q1');
-    expect(arg.values[1]).toBe('pause-123');
-  });
-
-  it('a zero count (nothing recorded under that id) is reported absent, never thrown', async () => {
-    dbQuery = jest.fn().mockResolvedValue({ all: jest.fn().mockResolvedValue([]) });
-    queryService.db = { query: dbQuery };
-
-    const result = await queryService.revertAgentPauseDecision('q1', 'pause-123');
-
-    expect(result).toEqual({ status: 'absent' });
   });
 });

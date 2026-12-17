@@ -35,6 +35,16 @@ const { isPiiScanRunLive } = require('@/components/okf/piiReview');
 // manufactures the envelope); resolved once, like the other pure helpers.
 const { httpErrorStatus, httpErrorBody } = require('@/services/httpService');
 
+// The PII scan actions share one failure envelope (#2794): the error CODE
+// rides whichever shape the rejection carries (httpService envelope `.data`
+// or raw axios `.response.data`) — read both, through the helpers above.
+const piiScanFailure = (err) => ({
+  ok: false,
+  code: (err && (err.code || (httpErrorBody(err) || {}).error)) || 'RESCAN_FAILED',
+  status: httpErrorStatus(err),
+  error: err && err.message
+});
+
 const initialState = () => ({
   drafts: {},
   // Flips true when the studio-drafts endpoint proves genuinely ABSENT on
@@ -269,7 +279,12 @@ const LAB_ERROR_KEYS = {
   generationFailed: 'okf.labErrors.generationFailed',
   explainTimeout: 'okf.labErrors.explainStillRunning',
   explainShortTimeout: 'okf.labErrors.explainStillRunningShort',
-  explainFailed: 'okf.labErrors.explainFailed'
+  explainFailed: 'okf.labErrors.explainFailed',
+  dedupNoJobId: 'okf.labErrors.dedupNoJobId',
+  dedupFailed: 'okf.labErrors.dedupFailed',
+  dedupJobVanished: 'okf.labErrors.dedupJobVanished',
+  dedupStillRunning: 'okf.labErrors.dedupStillRunning',
+  dedupJobNotVisible: 'okf.labErrors.dedupJobNotVisible'
 };
 
 const getters = {
@@ -1047,6 +1062,31 @@ const actions = {
    * poll until it answers done (the panel renders off the result envelope).
    * Never throws — the envelope carries the failure code. The whole scan
    * registers as ONE operation-wait entry.
+   *
+   * #2791 — the poll is the shared pollJob loop (this file's wrapper), not a
+   * private copy: the budget is expressed as the deadline the two arms
+   * describe (150 polls x 400 ms), the terminal-status vocabulary is the
+   * poller's ('failed' included), and the ONE deliberate divergence is the
+   * caller's `tolerate` predicate.
+   *
+   * #2712 — the poll's 404 is TRANSIENT, not a failure: the job document
+   * lives in the shared store behind a registry, and the scan polls it
+   * across replicas. The dedup job mirrors its document ONCE at create (an
+   * unawaited write with no retry) and again only at the terminal settle —
+   * there is no running-state mirror — so a poll that lands on another
+   * replica answers "no such job" until that document exists, which can be
+   * the whole run when the create write was lost and the terminal one has
+   * not landed yet. Only the controller's typed DEDUP_JOB_NOT_FOUND 404 is
+   * tolerated; any other failure (a 404 for a missing route or a misroute,
+   * a 500) ends the scan at once. The rejection's shape (httpService
+   * envelope or raw axios error) is httpService's knowledge, read through
+   * its one helper (#2790).
+   *
+   * #2786 — the two ways to exhaust the budget are worded differently: a
+   * job that answered polls but never finished is STILL RUNNING; a job no
+   * poll ever saw (every poll was the tolerated 404) NEVER BECAME VISIBLE,
+   * and saying "still running" there would be a guess the scan cannot
+   * support.
    */
   async dedupAnalyze({ commit }, { repoId } = {}) {
     if (!repoId) return { ok: false, code: 'VALIDATION_ERROR' };
@@ -1054,77 +1094,61 @@ const actions = {
       label: 'Scanning for duplicate concepts',
       labelKey: 'okf.opwait.ops.dedupAnalyze'
     });
+    // The terminal mapping, shared by the start answer's pre-check and the
+    // poller's done arm so both speak ONE vocabulary.
+    const settle = (doc) => {
+      if (!doc) {
+        wait.fail(LAB_ERROR_KEYS.dedupJobVanished);
+        return { ok: false, code: 'DEDUP_FAILED', message: LAB_ERROR_KEYS.dedupJobVanished };
+      }
+      if (doc.status === 'done') {
+        wait.complete();
+        return { ok: true, ...(doc.result || {}), cached: !!doc.cached };
+      }
+      // 'error' is the service's own terminal failure; any other non-running,
+      // non-failed status has no meaning to report, so it fails the same way.
+      const error = doc.error || LAB_ERROR_KEYS.dedupFailed;
+      wait.fail(error);
+      return { ok: false, code: 'DEDUP_FAILED', message: error };
+    };
     try {
       const start = await repoOkfService.dedupAnalyze(repoId);
       if (!start || !start.job_id) {
-        wait.fail('no job id');
-        return { ok: false, code: 'DEDUP_FAILED', message: 'no job id' };
+        wait.fail(LAB_ERROR_KEYS.dedupNoJobId);
+        return { ok: false, code: 'DEDUP_FAILED', message: LAB_ERROR_KEYS.dedupNoJobId };
       }
-      let job = start;
-      // #2712 — the poll's 404 is TRANSIENT, not a failure: the job document
-      // lives in the shared store behind a registry, and the scan polls it
-      // across replicas. The dedup job mirrors its document ONCE at create
-      // (an unawaited write with no retry) and again only at the terminal
-      // settle — there is no running-state mirror — so a poll that lands on
-      // another replica answers "no such job" until that document exists,
-      // which can be the whole run when the create write was lost and the
-      // terminal one has not landed yet. The scan therefore keeps polling
-      // for its own budget (150 polls at the 400 ms cadence) instead of
-      // ending on the answer; a job that never becomes visible ends the
-      // scan with the loop's own timeout, and the terminal document (which
-      // the owner settles for every replica) is picked up as soon as it
-      // lands. A rejection that is not the controller's typed
-      // DEDUP_JOB_NOT_FOUND 404 still ends the scan.
-      // The budget counts POLLS and the status check sits at the top of each
-      // pass: the pass after the last poll still examines it, so a job that
-      // finishes on poll #150 is read as done (or as its terminal failure)
-      // instead of falling through to the timeout.
-      // This loop is deliberately NOT the shared pollJob loop
-      // (services/pollJob.js): pollJob tolerates ANY error for a miss
-      // budget, while this scan must rethrow every rejection except the
-      // controller's typed job-not-found 404, and its budget counts polls
-      // rather than wall clock.
-      for (let i = 0; ; i += 1) {
-        if (job.status === 'done') {
-          wait.complete();
-          return { ok: true, ...(job.result || {}), cached: !!job.cached };
-        }
-        // 'failed' is the shared registry's terminal verdict for a job whose
-        // owner replica died (the lease went stale) — the same terminal state
-        // as the service's own 'error'. The registry reaches that verdict
-        // only after the dead owner's lease has gone stale (60 s), so the
-        // loop's own timeout usually wins the race; when a poll does read
-        // the verdict, the scan ends on it like 'error'.
-        if (job.status === 'error' || job.status === 'failed') {
-          const error = job.error || 'dedup analysis failed';
-          wait.fail(error);
-          return { ok: false, code: 'DEDUP_FAILED', message: error };
-        }
-        if (i >= 150) break;
-        await new Promise((r) => setTimeout(r, 400));
-        try {
-          job = await repoOkfService.dedupPoll(repoId, start.job_id);
-        } catch (err) {
-          // Only the controller's own "no such job yet" answer is the
-          // transient "not visible yet" case: the typed DEDUP_JOB_NOT_FOUND
-          // 404. Any other failure — a 404 for a missing route or a
-          // misroute, a 500 — ends the scan at once. The rejection's shape
-          // (httpService envelope or raw axios error) is httpService's
-          // knowledge, read through its one helper (#2790).
-          const status = httpErrorStatus(err);
-          const body = httpErrorBody(err);
-          if (status !== 404 || !body || body.error !== 'DEDUP_JOB_NOT_FOUND') throw err;
-          continue;
-        }
-        if (!job) {
-          wait.fail('dedup job vanished');
-          return { ok: false, code: 'DEDUP_FAILED', message: 'job vanished' };
-        }
-      }
-      wait.fail('dedup analysis timed out');
-      return { ok: false, code: 'DEDUP_TIMEOUT', message: 'the analysis is still running' };
+      // The start answer is the job's live snapshot: a cache hit is already
+      // done and needs no poll at all.
+      if (start.status !== 'running') return settle(start);
+      let polledOnce = false;
+      // The scan's UI horizon: the old loop's 150-poll x 400 ms budget. It is
+      // the shared poller's WALL-CLOCK deadline now, so each round-trip counts
+      // against it too — one constant keeps the cadence and the budget in step.
+      const DEDUP_POLL_MS = 400;
+      const res = await pollJob({
+        fetchDoc: async () => {
+          const doc = await repoOkfService.dedupPoll(repoId, start.job_id);
+          if (doc) polledOnce = true;
+          return doc;
+        },
+        pollMs: DEDUP_POLL_MS,
+        deadlineMs: 150 * DEDUP_POLL_MS,
+        // a poll answering nothing is the vanished case, not a running one
+        isRunning: (doc) => !!doc && doc.status === 'running',
+        tolerate: (err) => httpErrorStatus(err) === 404 && (httpErrorBody(err) || {}).error === 'DEDUP_JOB_NOT_FOUND',
+        timeout: { code: 'DEDUP_TIMEOUT', message: LAB_ERROR_KEYS.dedupStillRunning },
+        failed: { code: 'DEDUP_FAILED', message: LAB_ERROR_KEYS.dedupFailed },
+        done: settle
+      });
+      if (res.ok) return res;
+      const out =
+        res.code === 'DEDUP_TIMEOUT' && !polledOnce
+          ? { ok: false, code: 'DEDUP_JOB_NOT_VISIBLE', message: LAB_ERROR_KEYS.dedupJobNotVisible }
+          : res;
+      wait.fail(out.message);
+      return out;
     } catch (err) {
-      const message = (err && err.message) || 'dedupAnalyze failed';
+      const message = (err && err.message) || LAB_ERROR_KEYS.dedupFailed;
       commit('setError', message);
       wait.fail(message);
       return { ok: false, code: 'DEDUP_FAILED', message };
@@ -1859,12 +1883,7 @@ const actions = {
       });
       return { ok: true, result };
     } catch (err) {
-      return {
-        ok: false,
-        code: (err && (err.code || (err.data && err.data.error))) || 'RESCAN_FAILED',
-        status: err && err.status,
-        error: err && err.message
-      };
+      return piiScanFailure(err);
     }
   },
 
@@ -1882,12 +1901,7 @@ const actions = {
       ctx.commit('repoPiiScanArmed', { repoId, scanKey: result && result.scan_key });
       return { ok: true, result };
     } catch (err) {
-      return {
-        ok: false,
-        code: (err && (err.code || (err.data && err.data.error))) || 'RESCAN_FAILED',
-        status: err && err.status,
-        error: err && err.message
-      };
+      return piiScanFailure(err);
     }
   },
 
@@ -1898,12 +1912,7 @@ const actions = {
       const result = await repoOkfService.getRepoPiiScan(repoId, scanKey);
       return { ok: true, result };
     } catch (err) {
-      return {
-        ok: false,
-        code: (err && (err.code || (err.data && err.data.error))) || 'RESCAN_FAILED',
-        status: err && err.status,
-        error: err && err.message
-      };
+      return piiScanFailure(err);
     }
   },
 

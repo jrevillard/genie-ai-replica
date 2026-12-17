@@ -25,6 +25,14 @@
 {{- if and (eq true (index (index (.Values.agent | default dict) "webSearch" | default dict) "enabled")) (not (eq true (index (.Values.agent | default dict) "enabled"))) -}}
 {{- fail "agent.webSearch.enabled is true but agent.enabled is not: the web-search sub-tier is the agent tier's own - switch the agent tier on, or the sub-tier off" -}}
 {{- end -}}
+{{- /* The run-event trace's sink guard (ADR-018 R2, #2409): the trace is
+  a diagnostic whose retention is the LOG sink's figure, and its gate is
+  the render — a deployment that serves runs with the logs tier OFF would
+  emit the trace nowhere. Like the web-search guard, this sits OUTSIDE
+  the agent gate: inside it, a logs-less render would never fire. */ -}}
+{{- if and (eq true (index (.Values.agent | default dict) "enabled")) (not (eq true (index (index (.Values.observability | default dict) "logs" | default dict) "enabled"))) -}}
+{{- fail "the agent serves runs whose run-event trace needs the log sink: the trace is emitted to the log sink (ADR agentic-018 R2), and its retention is the sink's figure - enable observability.logs.enabled, or switch the agent tier off" -}}
+{{- end -}}
 {{- if eq true (index (.Values.agent | default dict) "enabled") -}}
 {{- $agent := .Values.agent | default dict -}}
 {{- /* agent.store is OPTIONAL in values.yaml (the tier boots without it,
@@ -364,6 +372,13 @@
   shape, not facts about this cluster. Three of them deserve their own
   note.
 
+  The run store's retention (ADR-017 D4+D5, ADR-018 T10, #2409):
+  AGENT_RUN_RETENTION_DAYS 90 is the figure the three per-run
+  collections' TTL indexes erase at (the audit, the run record and the
+  usage ledger at the same figure by default; a deployment that reports
+  cost over a longer window raises it) — the SAME literal Compose
+  ships, so the two surfaces configure the store identically.
+
   The memory store (ADR agentic-011): DARK until the deployment declares
   AGENT_MEMORY_ENABLED=1 (the presence signal is the declared intent —
   never a knob another pillar owns). The other knobs carry the service's
@@ -421,6 +436,7 @@ error. */ -}}
     (dict "name" "KEYCLOAK_INTERNAL_URL" "value" (include "genieai-umbrella.keycloakInternalURL" .))
     (dict "name" "KC_REALM" "value" ($dataKeycloak.realm | default "genie" | toString))
     (dict "name" "AGENT_PAUSE_TTL" "value" "86400")
+    (dict "name" "AGENT_RUN_RETENTION_DAYS" "value" "90")
     (dict "name" "AGENT_WEB_SEARCH_ENABLED" "value" $wsEnabledRow)
     (dict "name" "AGENT_SEARXNG_URL" "value" $wsSearxngRow)
     (dict "name" "AGENT_RUN_FS_ENABLED" "value" "")
@@ -486,6 +502,13 @@ error. */ -}}
 {{- $secretEnv := list (include "genieai-umbrella.secretKeyRefEnv" (dict "var" "ARANGO_PASSWORD" "secret" ($agentStore.secretName | default "agent-arango-secret" | toString) "key" "AGENT_ARANGO_PASSWORD") | fromJson) -}}
 {{- $secretEnv = concat $secretEnv (include "genieai-umbrella.gpuApiKeyEnv" (dict "keys" (list "VLLM_API_KEY" "OPENAI_API_KEY")) | fromJsonArray) -}}
 {{- $secretEnv = concat $secretEnv (list (include "genieai-umbrella.secretKeyRefEnv" (dict "var" "AGENT_PAUSE_SECRET" "secret" "agent-pause-secret" "key" "AGENT_PAUSE_SECRET" "optional" true) | fromJson)) -}}
+{{- /* The run store's integrity key (ADR-018 R9, #2409): the audit
+  rows' HMAC digest, row MAC, MAC'd call count and the approval rows'
+  at-rest encryption all key from it. REQUIRED at the config load — the
+  container renders without the Secret, and the run surface answers 503
+  naming the knob until the operator provisions it (a REQUIRED knob
+  reads fail-closed, exactly like the budget knobs' 503 posture). */ -}}
+{{- $secretEnv = concat $secretEnv (list (include "genieai-umbrella.secretKeyRefEnv" (dict "var" "AGENT_AUDIT_KEY" "secret" "agent-audit-secret" "key" "AGENT_AUDIT_KEY" "optional" true) | fromJson)) -}}
 {{- /* The operator's rows come LAST and envRowsDedupe keeps ONE row per
   name (the last wins): helm-controller applies with server-side apply,
   which merges `env` as a list of dicts keyed by `name` — a duplicate name

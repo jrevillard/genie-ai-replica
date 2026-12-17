@@ -20,6 +20,7 @@ from agent.events import (
     EventEmitter,
     EventKind,
     _vocabulary_never_carries_a_bff_frame_name,
+    tee_sinks,
 )
 
 EXPECTED_KINDS = {
@@ -28,7 +29,6 @@ EXPECTED_KINDS = {
     "run_error",
     "pause_requested",
     "run_paused",
-    "resume_refused",
     "text_message_started",
     "text_message_content",
     "text_message_finished",
@@ -199,3 +199,33 @@ def test_a_second_run_started_on_one_run_never_reaches_the_sink():
     assert [event.kind for event in collector] == [EventKind.RUN_STARTED]
     assert collector[0].payload == {"question": "q"}
     assert again.seq == 0  # the returned duplicate IS the first event
+
+
+def test_last_seq_is_none_before_any_event_and_the_last_seq_after():
+    """The run record keeps the last seq (ADR-018 R2, the #2409 bullet): a
+    lost trace must not read as an empty one, so the emitter exposes the
+    seq it last stamped."""
+    emitter = EventEmitter(run_id="r-1")
+    assert emitter.last_seq is None
+    first = emitter.emit(EventKind.RUN_STARTED, {"question": "q"})
+    assert emitter.last_seq == first.seq == 0
+    second = emitter.emit(EventKind.RUN_FINISHED, {})
+    assert emitter.last_seq == second.seq == 1
+
+
+def test_tee_sinks_fans_one_event_to_both_sinks_in_order():
+    """The trace rides BESIDE the stream sink (ADR-018 R2): one emit, both
+    sinks, stream order preserved."""
+    stream: list[AgentEvent] = []
+    trace: list[AgentEvent] = []
+    emitter = EventEmitter(run_id="r-1", sink=tee_sinks(stream.append, trace.append))
+    emitter.emit(EventKind.RUN_STARTED, {"question": "q"})
+    assert [e.kind for e in stream] == [EventKind.RUN_STARTED]
+    assert [e.kind for e in trace] == [EventKind.RUN_STARTED]
+
+
+def test_tee_sinks_accepts_a_none_sink_for_the_stream_side():
+    trace: list[AgentEvent] = []
+    emitter = EventEmitter(run_id="r-1", sink=tee_sinks(None, trace.append))
+    emitter.emit(EventKind.RUN_STARTED, {"question": "q"})
+    assert [e.kind for e in trace] == [EventKind.RUN_STARTED]

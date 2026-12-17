@@ -99,12 +99,15 @@ async function ensureUser(systemDb, user, password) {
   }
 }
 
-/** The agent's collections and the indexes the memory store demands
- * (components/agent-service/capabilities/adapters/memory.py,
+/** The agent's collections and the indexes the stores demand
+ * (components/agent-service/capabilities/adapters/arangodb/{memory,lane,pause}.py,
  * require_provisioned): every entry of `collections` is created; the two
  * memory indexes (the TTL index retires expired docs, the compound index
  * keeps the recall and the prune bounded to one user's compartment) are
- * applied ONLY to the entries of `memoryCollections`. The admission
+ * applied ONLY to the entries of `memoryCollections`; the pause records'
+ * TTL index (the erasure, ADR-018 T9 - the server retires every record
+ * past expires_at, the pause lifetime plus the bounded grace) ONLY to the
+ * entries of `ttlCollections` (#2408, ADR-017 D3). The admission
  * lane's slot collection (#2406, ADR-017 D7) carries NO index: claims
  * are _key conditional writes, and a TTL index would delete expired
  * claim docs behind the TTL monitor's timing - the lazy reclaim is the
@@ -116,7 +119,7 @@ async function ensureUser(systemDb, user, password) {
  * inherits the MIGRATIONS credential's rights (root on this tier), which is
  * exactly the split the slice establishes - the migrations credential owns
  * schema, the agent user owns data and holds no schema rights. */
-async function ensureStoreSchema(systemDb, database, collections, memoryCollections) {
+async function ensureStoreSchema(systemDb, database, collections, memoryCollections, ttlCollections) {
   const storeDb = systemDb.database(database);
   for (const name of collections) {
     const collection = storeDb.collection(name);
@@ -124,13 +127,21 @@ async function ensureStoreSchema(systemDb, database, collections, memoryCollecti
       await storeDb.createCollection(name);
       console.log(`  Created collection: ${database}/${name}`);
     }
-    if (!memoryCollections.includes(name)) continue;
+    const wantsTtl = memoryCollections.includes(name) || ttlCollections.includes(name);
+    const wantsCompound = memoryCollections.includes(name);
+    if (!wantsTtl && !wantsCompound) continue;
     const indexes = await collection.indexes();
-    if (!indexes.some((index) => index.type === 'ttl' && index.fields && index.fields[0] === 'expires_at')) {
+    if (
+      wantsTtl &&
+      !indexes.some((index) => index.type === 'ttl' && index.fields && index.fields[0] === 'expires_at')
+    ) {
       await collection.ensureIndex({ type: 'ttl', fields: ['expires_at'], expireAfter: 0 });
       console.log(`  Created ttl index: ${database}/${name}(expires_at)`);
     }
-    if (!indexes.some((index) => index.type === 'persistent' && index.fields.join() === 'scope.user_id,created_at')) {
+    if (
+      wantsCompound &&
+      !indexes.some((index) => index.type === 'persistent' && index.fields.join() === 'scope.user_id,created_at')
+    ) {
       await collection.ensureIndex({ type: 'persistent', fields: ['scope.user_id', 'created_at'] });
       console.log(`  Created persistent index: ${database}/${name}(scope.user_id, created_at)`);
     }
@@ -162,7 +173,21 @@ module.exports = {
         'manifest.json is missing "memoryCollections": the array naming which agentCollections carry the memory store\'s indexes is required'
       );
     }
-    await ensureStoreSchema(db, manifest.database, manifest.agentCollections, manifest.memoryCollections);
+    if (!Array.isArray(manifest.ttlCollections)) {
+      // The same drift rule for the pause records' erasure list (#2408): a
+      // copy missing it would silently skip the pause collection's ttl
+      // index, and expired pause records would never retire.
+      throw new Error(
+        'manifest.json is missing "ttlCollections": the array naming which agentCollections carry the ttl erasure index is required'
+      );
+    }
+    await ensureStoreSchema(
+      db,
+      manifest.database,
+      manifest.agentCollections,
+      manifest.memoryCollections,
+      manifest.ttlCollections
+    );
 
     const wanted = wantedGrants(manifest);
     for (const grant of wanted) {

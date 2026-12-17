@@ -184,6 +184,7 @@ describe('agentic translation pairing (story 2.5 — the integration pin)', () =
       outcome: 'translated',
       queryTranslationStatus: 'translated',
       usage: { prompt_tokens: 20, completion_tokens: 10, estimated: false },
+      leg_usage: { prompt_tokens: 20, completion_tokens: 10, model_calls: 1 },
       configError: null,
       mode: 'full-answer'
     });

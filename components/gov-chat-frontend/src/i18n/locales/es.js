@@ -1849,7 +1849,11 @@ export default {
       dedupJobVanished: 'La tarea de deduplicación desapareció antes de responder.',
       dedupStillRunning:
         'El análisis sigue ejecutándose en el servidor: vuelva a abrir el Studio más tarde para ver su resultado.',
-      dedupJobNotVisible: 'La tarea de análisis nunca se hizo visible: inténtelo de nuevo.'
+      dedupJobNotVisible: 'La tarea de análisis nunca se hizo visible: inténtelo de nuevo.',
+      fetchReposFailed: 'No se pudieron obtener los repositorios.',
+      fetchConceptsFailed: 'No se pudieron obtener los conceptos.',
+      dedupPruneFailed: 'La eliminación de duplicados ha fallado.',
+      topicLinkStartFailed: 'No se pudo iniciar el pase de enlace de temas.'
     },
     models: {
       title: 'Configuraciones de modelo',

@@ -46,6 +46,22 @@ jest.mock('@/services/okfRepoOps', () =>
   })
 );
 
+// The dialog-opening paths reach three network-capable services the suite
+// does not mock otherwise (bisection, #2718: the service hierarchy read from
+// the RepoEditor grid, the concept reads behind the editor panes, and the
+// frontmatter reads behind the store's dynamic import — together they were
+// ~15 real localhost XHR attempts per run, each logged by jsdom as an
+// AggregateError, and a machine listening on the target port would have
+// ANSWERED them). Mocked default: the mounted flows render their empty
+// states and nothing leaves the process.
+jest.mock('@/services/serviceTreeService', () =>
+  require('@/__tests__/mocks/proxyDefaultService').proxyDefaultService()
+);
+jest.mock('@/services/conceptService', () => require('@/__tests__/mocks/proxyDefaultService').proxyDefaultService());
+jest.mock('@/services/frontmatterService', () =>
+  require('@/__tests__/mocks/proxyDefaultService').proxyDefaultService()
+);
+
 const okfRepoOps = require('@/services/okfRepoOps').default;
 const repoOkfService = require('@/services/repoOkfService').default;
 

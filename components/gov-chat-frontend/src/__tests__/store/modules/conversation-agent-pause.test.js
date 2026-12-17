@@ -393,6 +393,84 @@ describe('conversation store — agent pause', () => {
       expect(newer.content).toBe('a newer turn in flight');
     });
 
+    // ── the in-stream refusal terminal is gone: the store owns single-use ──
+
+    it('an AGENT_RESUME_REFUSED terminal ends the turn like any stream failure — the card does not come back', async () => {
+      // The single-use fact lives in the agent's store: no server relays a
+      // resume refusal as an in-stream frame anymore — the refusals the
+      // endpoints write arrive as the decision POST's own non-200 answers,
+      // which the decision error path already renders on the card. The
+      // frame, whatever its code, ends the turn through the ordinary
+      // error path; the dismissed card stays dismissed.
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      store.dispatch('conversation/decideAgentPause', {
+        queryId: 'q-turn-1',
+        pauseId: 'pause-1',
+        decision: { call_index: 0, approve: true }
+      });
+      const callbacks = mockSubmitDecisionStream.mock.calls.at(-1)[3];
+      callbacks.onAccepted();
+      // The acceptance dismissed the card.
+      expect(lastMessage(store).agentPause).toBeUndefined();
+
+      callbacks.onError(
+        Object.assign(new Error('the pause path is not served by this deployment'), {
+          fromServer: true,
+          code: 'AGENT_RESUME_REFUSED'
+        })
+      );
+
+      const msg = lastMessage(store);
+      expect(msg.agentPause).toBeUndefined();
+      // The ordinary failure surface (failStream): the turn is errored,
+      // the server's message fills the empty turn.
+      expect(msg.isError).toBe(true);
+      expect(msg.content).toBe('the pause path is not served by this deployment');
+      expect(msg.isStreaming).toBe(false);
+      const entry = store.state.conversation.conversations[store.state.conversation.openId];
+      expect(entry.isStreaming).toBe(false);
+      // A fromServer frame carries no status, so the ordinary path
+      // reads the deployment as down. DELIBERATE: no backend writes an
+      // in-stream refusal frame anymore (the store owns single-use; the
+      // endpoints' refusals are the decision POST's own non-200
+      // answers), so the frame's online-vs-offline treatment rides the
+      // ordinary path's own semantics — pinned here so a reintroduced
+      // frame shape surfaces the choice instead of flipping it
+      // silently.
+      expect(store.state.status.online).toBe(false);
+    });
+
+    it('an ordinary failure after the acceptance errors the turn — the card never resurfaces', async () => {
+      // The most common real-world path (the connection dropped after
+      // Approve): the shared error path owns the turn, and nothing of
+      // the pause machinery resurfaces the dismissed card.
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      store.dispatch('conversation/decideAgentPause', {
+        queryId: 'q-turn-1',
+        pauseId: 'pause-1',
+        decision: { call_index: 0, approve: true }
+      });
+      const callbacks = mockSubmitDecisionStream.mock.calls.at(-1)[3];
+      callbacks.onAccepted();
+
+      callbacks.onError(new TypeError('Failed to fetch'));
+
+      const msg = lastMessage(store);
+      expect(msg.agentPause).toBeUndefined();
+      expect(msg.isError).toBe(true);
+      expect(msg.isStreaming).toBe(false);
+      const entry = store.state.conversation.conversations[store.state.conversation.openId];
+      expect(entry.isStreaming).toBe(false);
+      // A status-less transport failure is not a server answer: the
+      // deployment reads as down (the pre-existing failStream semantics
+      // — pinned here so a refactor cannot flip it silently).
+      expect(store.state.status.online).toBe(false);
+    });
+  });
+
+  describe('the abandoned pause', () => {
     it('a fresh send abandons a pending pause', async () => {
       // Production mutation flipped red: dropping abandonAgentPause from
       // sendStream leaves the old card rendered under the new turn.

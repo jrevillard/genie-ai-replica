@@ -2001,9 +2001,8 @@ class QueryService {
     try {
       logger.info('QueryService.get_owned_query_start', { queryId });
       const cursor = await this.db.query(
-        // ONE FILTER clause: the arcade translator renders every FILTER as
-        // its own WHERE clause, and ArcadeDB rejects a second WHERE — the
-        // single-FILTER-with-AND form the ownership edges use.
+        // One FILTER clause carrying both conditions — the read is a single
+        // predicate over the two fields it filters on.
         `
         FOR q IN queries
           FILTER q._key == @queryId AND q.userId == @userId
@@ -2851,10 +2850,11 @@ class QueryService {
       // surface the victim's message through findMessagesForQuery and let
       // the link write into their conversation.
       //
-      // Two plain single-FOR reads rather than one nested-FOR join: the
-      // arcade translator joins a nested FOR only on `docVar._id ==
-      // edgeVar._to|_from`, and a CONCAT-based join falls back to the core
-      // path as invalid SQL.
+      // Two reads rather than one nested-FOR join: the ownership edge's
+      // `_to` is the PREFIXED document id while the message stores its
+      // conversationId verbatim, so a join would need an OR over two
+      // spellings of the same id. Normalizing once and binding the
+      // canonical id keeps the edge read a single equality.
       const messageCursor = await this.db.query(
         `
       FOR msg IN messages
@@ -2881,11 +2881,9 @@ class QueryService {
         ? String(message.conversationId).split('/').pop()
         : String(message.conversationId);
       const ownerCursor = await this.db.query(
-        // ONE FILTER clause: the arcade translator renders every FILTER as
-        // its own WHERE clause, and ArcadeDB rejects a second WHERE — the
+        // One FILTER clause carrying the edge's three conditions — the
         // single-FILTER-with-AND form getConversationOwnerId and
-        // deleteConversation use. (Other reads chain FILTERs across a
-        // nested FOR, which the translator handles differently.)
+        // deleteConversation use.
         `
         FOR edge IN userConversations
           FILTER edge._to == @conversationId AND edge._from == @userFrom AND edge.role == 'owner'

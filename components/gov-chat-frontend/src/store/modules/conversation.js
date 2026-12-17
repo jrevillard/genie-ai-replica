@@ -326,7 +326,6 @@ const mutations = {
   // position): a message newer than the card (a send that raced the
   // decision) keeps its placeholder — the resumed run replaces the PAUSED
   // turn, never the newest bubble.
-  //
   beginAgentResume(st) {
     const entry = st.conversations[st.openId];
     const target = pauseHolder(entry.messages);

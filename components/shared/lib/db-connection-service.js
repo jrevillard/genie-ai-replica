@@ -1,13 +1,12 @@
 const { Database } = require('arangojs');
 const retry = require('async-retry');
-const http = require('http');
-const https = require('https');
 const { logger } = require('./logger');
 const { withBackgroundSpan } = require('./tracing-background');
-// Import the new translation modules. These will be built separately.
-// We are assuming they export translator functions/classes.
-const { AqlToSqlTranslator } = require('./aql-to-sql');
-const { ArangoToArcadeGraphTranslator } = require('./arango-to-arcade-graph');
+
+// The database system every connection speaks to. One value: the service has a
+// single backend, so the span attribute and the diagnostic payloads below
+// name it directly.
+const DB_SYSTEM = 'arango';
 
 // The canonical absence classifier lives in shared/lib/arango-absence.js —
 // one owner for the rules (its header carries the measured driver shapes and
@@ -17,15 +16,11 @@ const { isExpectedAbsence: _isExpectedAbsence } = require('./arango-absence');
 
 /**
  * Enhanced singleton class to manage long-lived database connections with COMPLETE RECOVERY.
- * This service now supports both ArangoDB and ArcadeDB as backends, determined by DB_TYPE.
- * The interface remains IDENTICAL to the client, ensuring transparent switching.
+ * The backend is ArangoDB; the interface remains IDENTICAL to the client.
  */
 class DatabaseService {
   constructor() {
-    // Determine the database type. Default to 'arango' for backward compatibility.
-    this._dbType = (process.env.DB_TYPE || 'arango').toLowerCase();
-
-    logger.info(`Initializing Enhanced DatabaseService with COMPLETE RECOVERY in '${this._dbType}' mode.`);
+    logger.info('Initializing Enhanced DatabaseService with COMPLETE RECOVERY.');
 
     this._connections = new Map();
     this._connectionTimestamps = new Map();
@@ -36,85 +31,47 @@ class DatabaseService {
     this._activeProxies = new Map(); // connectionName -> Set of proxy objects
     this._proxyUpdateCallbacks = new Map(); // connectionName -> Set of callback functions
 
-    // Initialize translators if in ArcadeDB mode
-    if (this._dbType === 'arcade') {
-      this.aqlTranslator = new AqlToSqlTranslator();
-      this.graphTranslator = new ArangoToArcadeGraphTranslator();
-    }
+    // --- ARANGO DB CONFIGURATION ---
+    const url = process.env.ARANGO_URL || 'http://arango-vector-db:8529';
+    const databaseName = process.env.ARANGO_DB || 'node-services';
+    const username = process.env.ARANGO_USER || 'root';
+    const password = process.env.ARANGO_PASSWORD;
+    const maxSockets = process.env.MAX_SOCKETS || 100;
+    const maxFreeSockets = process.env.MAX_FREE_SOCKETS || 50;
+    // ARANGO_AGENT_TIMEOUT_MS (settle-rewrite incident 2026-09-28): the agent
+    // socket timeout bounds how long one legitimate long-running AQL statement
+    // may hold the socket. 120s aborted the idempotent no-op edge-endpoint
+    // rewrite scans (~99s quiet, >120s under load) mid-settle; the execute
+    // wrapper's retry then write-write conflicted with the orphaned
+    // server-side first attempt (Bali 2026-09, Indonesia 2026-09-28 ×2).
+    // Default UNCHANGED (120000) — long-pipeline deployments opt in via env.
+    const arangoAgentTimeoutMs = parseInt(process.env.ARANGO_AGENT_TIMEOUT_MS || '', 10);
+    const agentTimeout =
+      Number.isFinite(arangoAgentTimeoutMs) && arangoAgentTimeoutMs > 0 ? arangoAgentTimeoutMs : 120000;
 
-    // Conditional configuration based on DB_TYPE
-    if (this._dbType === 'arcade') {
-      // --- ARCADE DB CONFIGURATION ---
-      const url = process.env.ARCADE_URL || 'http://localhost:2480';
-      const databaseName = process.env.ARCADE_DB || 'node-services';
-      const username = process.env.ARCADE_USER || 'root';
-      const password = process.env.ARCADE_PASSWORD;
-      const maxSockets = process.env.MAX_SOCKETS || 100;
-      const maxFreeSockets = process.env.MAX_FREE_SOCKETS || 50;
+    logger.info(`process.env.ARANGO_URL:` + process.env.ARANGO_URL);
+    logger.info(`process.env.ARANGO_DB:` + process.env.ARANGO_DB);
+    logger.info(`process.env.ARANGO_USER:` + process.env.ARANGO_USER);
+    logger.info(`ARANGO_URL: ${url}`);
+    logger.info(`ARANGO_DB: ${databaseName}`);
+    logger.info(`ARANGO_USERNAME: ${username}`);
+    logger.info(`MAX_SOCKETS: ${maxSockets}`);
+    logger.info(`MAX_FREE_SOCKETS: ${maxFreeSockets}`);
 
-      logger.info(`ARCADE_URL: ${url}`);
-      logger.info(`ARCADE_DB: ${databaseName}`);
-      logger.info(`ARCADE_USERNAME: ${username}`);
-      logger.info(`MAX_SOCKETS: ${maxSockets}`);
-      logger.info(`MAX_FREE_SOCKETS: ${maxFreeSockets}`);
-
-      this._arcadeBaseUrl = url;
-      this._arcadeDbName = databaseName;
-      this._arcadeAuthHeader = 'Basic ' + Buffer.from(`${username}:${password}`).toString('base64');
-
-      // Use a persistent HTTP/HTTPS agent for connection pooling
-      const agentOptions = {
+    this._defaultConfig = {
+      url,
+      databaseName,
+      auth: { username, password },
+      agentOptions: {
         keepAlive: true,
         keepAliveMsecs: 60000,
         maxSockets: maxSockets,
         maxFreeSockets: maxFreeSockets,
-        timeout: 120000,
+        timeout: agentTimeout,
         freeSocketTimeout: 1800000
-      };
-      this._httpAgent = url.startsWith('https') ? new https.Agent(agentOptions) : new http.Agent(agentOptions);
-    } else {
-      // --- ARANGO DB CONFIGURATION (UNCHANGED) ---
-      const url = process.env.ARANGO_URL || 'http://arango-vector-db:8529';
-      const databaseName = process.env.ARANGO_DB || 'node-services';
-      const username = process.env.ARANGO_USER || 'root';
-      const password = process.env.ARANGO_PASSWORD;
-      const maxSockets = process.env.MAX_SOCKETS || 100;
-      const maxFreeSockets = process.env.MAX_FREE_SOCKETS || 50;
-      // ARANGO_AGENT_TIMEOUT_MS (settle-rewrite incident 2026-09-28): the agent
-      // socket timeout bounds how long one legitimate long-running AQL statement
-      // may hold the socket. 120s aborted the idempotent no-op edge-endpoint
-      // rewrite scans (~99s quiet, >120s under load) mid-settle; the execute
-      // wrapper's retry then write-write conflicted with the orphaned
-      // server-side first attempt (Bali 2026-09, Indonesia 2026-09-28 ×2).
-      // Default UNCHANGED (120000) — long-pipeline deployments opt in via env.
-      const arangoAgentTimeoutMs = parseInt(process.env.ARANGO_AGENT_TIMEOUT_MS || '', 10);
-      const agentTimeout =
-        Number.isFinite(arangoAgentTimeoutMs) && arangoAgentTimeoutMs > 0 ? arangoAgentTimeoutMs : 120000;
-
-      logger.info(`process.env.ARANGO_URL:` + process.env.ARANGO_URL);
-      logger.info(`process.env.ARANGO_DB:` + process.env.ARANGO_DB);
-      logger.info(`process.env.ARANGO_USER:` + process.env.ARANGO_USER);
-      logger.info(`ARANGO_URL: ${url}`);
-      logger.info(`ARANGO_DB: ${databaseName}`);
-      logger.info(`ARANGO_USERNAME: ${username}`);
-      logger.info(`MAX_SOCKETS: ${maxSockets}`);
-      logger.info(`MAX_FREE_SOCKETS: ${maxFreeSockets}`);
-
-      this._defaultConfig = {
-        url,
-        databaseName,
-        auth: { username, password },
-        agentOptions: {
-          keepAlive: true,
-          keepAliveMsecs: 60000,
-          maxSockets: maxSockets,
-          maxFreeSockets: maxFreeSockets,
-          timeout: agentTimeout,
-          freeSocketTimeout: 1800000
-        },
-        timeout: 60000
-      };
-    }
+      },
+      timeout: 60000
+    };
 
     // Configuration for connection lifecycle - optimized for 24/7 operation
     this.CONNECTION_IDLE_TIMEOUT = 8 * 60 * 60 * 1000; // 8 hours idle timeout
@@ -134,13 +91,6 @@ class DatabaseService {
     this._startConnectionCleanup();
 
     logger.debug('Enhanced DatabaseService singleton instance created with COMPLETE RECOVERY');
-  }
-
-  /**
-   * Returns the configured database type ('arango' or 'arcade')
-   */
-  getDBType() {
-    return this._dbType;
   }
 
   /**
@@ -193,172 +143,6 @@ class DatabaseService {
   }
 
   /**
-   * NEW: Create an adapter for ArcadeDB that mimics the arangojs driver interface.
-   * This is the core of the transparent integration.
-   */
-  _createArcadeDBAdapter() {
-    const self = this;
-
-    const executeArcadeCommand = async (command, language = 'sql') => {
-      // Determine the correct API endpoint
-      const apiEndpoint =
-        language === 'cypher' || language === 'gremlin'
-          ? `query/${self._arcadeDbName}`
-          : `command/${self._arcadeDbName}`;
-
-      // CRITICAL FIX: Construct the full, correct URL
-      const fullUrl = `${self._arcadeBaseUrl}/api/v1/${apiEndpoint}`;
-
-      const body = {
-        language,
-        command: command.command || command,
-        params: command.params || {}
-      };
-
-      logger.debug(`[DB_ARCADE_ADAPTER] Sending command to ${fullUrl}`);
-
-      const response = await fetch(fullUrl, {
-        method: 'POST',
-        headers: {
-          Authorization: self._arcadeAuthHeader,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify(body),
-        agent: self._httpAgent // Use the persistent agent
-      });
-
-      if (!response.ok) {
-        const errorBody = await response.text();
-        logger.error(`[DB_ARCADE_ADAPTER] ArcadeDB command failed with status ${response.status}: ${errorBody}`);
-        const error = new Error(`ArcadeDB command failed: ${response.statusText} - ${errorBody}`);
-        error.response = { status: response.status };
-        throw error;
-      }
-
-      const json = await response.json();
-      return json.result;
-    };
-
-    const adapter = {
-      isArangoDatabase: false, // Identifier for proxy logic
-      name: self._arcadeDbName,
-
-      query: async (aqlQuery, bindVars = {}) => {
-        logger.debug(`[DB_ARCADE_ADAPTER] Intercepted query for translation: ${aqlQuery}`);
-        const { sql, params } = self.aqlTranslator.translateQuery(aqlQuery, bindVars);
-        logger.debug(`[DB_ARCADE_ADAPTER] Translated to SQL: ${sql} with params: ${JSON.stringify(params)}`);
-        const result = await executeArcadeCommand({ command: sql, params });
-
-        // Return a cursor-like object for compatibility
-        const resultSet = Array.isArray(result) ? result : [result];
-        return {
-          all: async () => resultSet,
-          next: async () => resultSet.shift(),
-          hasNext: () => resultSet.length > 0,
-          count: resultSet.length
-        };
-      },
-
-      collection: (collectionName) => {
-        return self._createArcadeCollectionAdapter(collectionName, executeArcadeCommand);
-      },
-
-      graph: (graphName) => {
-        return self._createArcadeGraphAdapter(graphName, executeArcadeCommand);
-      },
-
-      listCollections: async () => {
-        const result = await executeArcadeCommand("SELECT name, type FROM sys.types WHERE type IN ['VERTEX', 'EDGE']");
-        return result.map((item) => ({ name: item.name, isSystem: false, type: item.type === 'VERTEX' ? 2 : 3 }));
-      },
-
-      version: async () => {
-        const result = await executeArcadeCommand("SELECT value FROM sys.properties WHERE name = 'version'");
-        return { version: result[0]?.value || 'unknown', server: 'arcade' };
-      }
-    };
-    return adapter;
-  }
-
-  /**
-   * NEW: Creates a collection adapter for ArcadeDB.
-   */
-  /**
-   * NEW: Creates a collection adapter for ArcadeDB.
-   */
-  _createArcadeCollectionAdapter(collectionName, commandExecutor) {
-    const self = this;
-    return {
-      // FIX: Added the missing 'all' method to match the arangojs driver interface.
-      all: async () => {
-        logger.debug(`[DB_ARCADE_ADAPTER] Executing 'all' for collection ${collectionName}`);
-        // This emulates the ArangoDB cursor by fetching all documents.
-        const result = await commandExecutor(`SELECT * FROM \`${collectionName}\``);
-        const resultSet = Array.isArray(result) ? result : [];
-        // Return a cursor-like object for compatibility with client code that might call .all() on the result.
-        return {
-          all: async () => resultSet,
-          next: async () => resultSet.shift(),
-          hasNext: () => resultSet.length > 0,
-          count: resultSet.length
-        };
-      },
-      save: async (doc, options = {}) => {
-        const { sql, params } = self.aqlTranslator.translateInsert(collectionName, doc, options);
-        return await commandExecutor({ command: sql, params });
-      },
-      document: async (docOrKey) => {
-        const key = typeof docOrKey === 'string' ? docOrKey : docOrKey._key;
-        const { sql, params } = self.aqlTranslator.translateGet(collectionName, key);
-        const result = await commandExecutor({ command: sql, params });
-        return result[0];
-      },
-      update: async (docOrKey, newData, options = {}) => {
-        const key = typeof docOrKey === 'string' ? docOrKey : docOrKey._key;
-        const { sql, params } = self.aqlTranslator.translateUpdate(collectionName, key, newData, options);
-        return await commandExecutor({ command: sql, params });
-      },
-      replace: async (docOrKey, newData, options = {}) => {
-        const key = typeof docOrKey === 'string' ? docOrKey : docOrKey._key;
-        const { sql, params } = self.aqlTranslator.translateReplace(collectionName, key, newData, options);
-        return await commandExecutor({ command: sql, params });
-      },
-      remove: async (docOrKey, options = {}) => {
-        const key = typeof docOrKey === 'string' ? docOrKey : docOrKey._key;
-        const { sql, params } = self.aqlTranslator.translateRemove(collectionName, key, options);
-        return await commandExecutor({ command: sql, params });
-      },
-      count: async () => {
-        const result = await commandExecutor(`SELECT count(*) as count FROM ${collectionName}`);
-        return { count: result[0]?.count || 0 };
-      },
-      truncate: async () => {
-        return await commandExecutor(`TRUNCATE TYPE ${collectionName}`);
-      }
-    };
-  }
-
-  /**
-   * NEW: Creates a graph adapter for ArcadeDB.
-   */
-  _createArcadeGraphAdapter(graphName, commandExecutor) {
-    const self = this;
-    return {
-      traversal: async (startVertex, options = {}) => {
-        logger.debug(`[DB_ARCADE_ADAPTER] Intercepted graph traversal for translation.`);
-        const { query, params, language } = self.graphTranslator.translateTraversal(startVertex, options);
-        logger.debug(`[DB_ARCADE_ADAPTER] Translated to ${language}: ${query}`);
-        return await commandExecutor({ command: query, params }, language);
-      },
-      addEdgeDefinition: async (edgeDefinition) => {
-        logger.warn(`[DB_ARCADE_ADAPTER] addEdgeDefinition is a schema operation, translation may be complex.`);
-        const { command } = self.graphTranslator.translateAddEdgeDefinition(edgeDefinition);
-        return await commandExecutor(command);
-      }
-    };
-  }
-
-  /**
    * Create new connection with built-in retry logic
    */
   async _createNewConnectionWithRetry(name, config = {}) {
@@ -403,71 +187,56 @@ class DatabaseService {
    */
   async _createNewConnection(name, config = {}) {
     const now = Date.now();
-    let db;
-    let connectionConfig;
+    // --- UNCHANGED ARANGODB LOGIC ---
+    const connectionConfig = { ...this._defaultConfig, ...config };
+    logger.info(`[DB_CONNECTION] Creating new ArangoDB connection: ${name}`);
+    logger.info(`[DB_CONNECTION] Target: ${connectionConfig.url}/${connectionConfig.databaseName}`);
 
-    if (this._dbType === 'arcade') {
-      logger.info(`[DB_CONNECTION] Creating new ArcadeDB adapter: ${name}`);
-      db = this._createArcadeDBAdapter(name);
-      connectionConfig = {
-        url: this._arcadeBaseUrl,
-        databaseName: this._arcadeDbName,
-        auth: { username: 'from_env' }
-      };
-      await this._testConnection(db, name);
-      logger.info(`[DB_CONNECTION] ArcadeDB adapter created and tested for ${name}`);
-    } else {
-      // --- UNCHANGED ARANGODB LOGIC ---
-      connectionConfig = { ...this._defaultConfig, ...config };
-      logger.info(`[DB_CONNECTION] Creating new ArangoDB connection: ${name}`);
-      logger.info(`[DB_CONNECTION] Target: ${connectionConfig.url}/${connectionConfig.databaseName}`);
+    const db = new Database(connectionConfig);
 
-      db = new Database(connectionConfig);
-
-      // Ensure database exists before connecting (first deployment)
-      const systemDb = new Database({
-        url: connectionConfig.url,
-        auth: connectionConfig.auth
-      });
-      try {
-        await systemDb.login(connectionConfig.auth.username, connectionConfig.auth.password);
-        const dbExists = (await systemDb.listDatabases()).includes(connectionConfig.databaseName);
-        if (!dbExists) {
-          logger.info(`[DB_CONNECTION] Database '${connectionConfig.databaseName}' does not exist, creating...`);
-          await systemDb.createDatabase(connectionConfig.databaseName);
-          logger.info(`[DB_CONNECTION] Database '${connectionConfig.databaseName}' created successfully`);
-        }
-        systemDb.close();
-      } catch (error) {
-        logger.error(`[DB_CONNECTION] Failed to ensure database exists: ${error.message}`);
-        systemDb.close();
-        throw error;
+    // Ensure database exists before connecting (first deployment)
+    const systemDb = new Database({
+      url: connectionConfig.url,
+      auth: connectionConfig.auth
+    });
+    try {
+      await systemDb.login(connectionConfig.auth.username, connectionConfig.auth.password);
+      const dbExists = (await systemDb.listDatabases()).includes(connectionConfig.databaseName);
+      if (!dbExists) {
+        logger.info(`[DB_CONNECTION] Database '${connectionConfig.databaseName}' does not exist, creating...`);
+        await systemDb.createDatabase(connectionConfig.databaseName);
+        logger.info(`[DB_CONNECTION] Database '${connectionConfig.databaseName}' created successfully`);
       }
-
-      await retry(
-        async () => {
-          try {
-            logger.info(`[DB_CONNECTION] Attempting ArangoDB login for ${name}`);
-            await db.login(connectionConfig.auth.username, connectionConfig.auth.password);
-            logger.info(`[DB_CONNECTION] ArangoDB login successful for ${name}`);
-
-            await this._testConnection(db, name);
-            logger.info(`[DB_CONNECTION] ArangoDB connection test passed for ${name}`);
-          } catch (error) {
-            logger.error(`[DB_CONNECTION] ArangoDB authentication/test failed for ${name}: ${error.message}`);
-            throw error;
-          }
-        },
-        {
-          retries: 3,
-          minTimeout: 1000,
-          maxTimeout: 5000,
-          onRetry: (err, attempt) => {
-            logger.warn(`[DB_CONNECTION] ArangoDB connection attempt ${attempt} failed for ${name}: ${err.message}`);
-          }
-        }
-      );
+      systemDb.close();
+    } catch (error) {
+      logger.error(`[DB_CONNECTION] Failed to ensure database exists: ${error.message}`);
+      systemDb.close();
+      throw error;
     }
+
+    await retry(
+      async () => {
+        try {
+          logger.info(`[DB_CONNECTION] Attempting ArangoDB login for ${name}`);
+          await db.login(connectionConfig.auth.username, connectionConfig.auth.password);
+          logger.info(`[DB_CONNECTION] ArangoDB login successful for ${name}`);
+
+          await this._testConnection(db, name);
+          logger.info(`[DB_CONNECTION] ArangoDB connection test passed for ${name}`);
+        } catch (error) {
+          logger.error(`[DB_CONNECTION] ArangoDB authentication/test failed for ${name}: ${error.message}`);
+          throw error;
+        }
+      },
+      {
+        retries: 3,
+        minTimeout: 1000,
+        maxTimeout: 5000,
+        onRetry: (err, attempt) => {
+          logger.warn(`[DB_CONNECTION] ArangoDB connection attempt ${attempt} failed for ${name}: ${err.message}`);
+        }
+      }
+    );
 
     const connectionInfo = {
       db,
@@ -491,40 +260,21 @@ class DatabaseService {
   }
 
   /**
-   * Test a database connection. Now supports both DB types.
+   * Test a database connection.
    */
   async _testConnection(db, name) {
     const startTime = Date.now();
     try {
-      if (this._dbType === 'arcade') {
-        logger.info(`[DB_TEST] Testing ArcadeDB connection ${name}...`);
-        const cursor = await db.query('RETURN 1');
-        const result = await cursor.next();
-
-        // BETTER DEBUGGING: Log the actual response from the database
-        logger.debug(`[DB_TEST] Health check response for ${name}: ${JSON.stringify(result)}`);
-
-        // CRITICAL FIX: ArcadeDB returns an object like { "health_check": 1 }.
-        // We need to check the value inside the object, not the object itself.
-        if (!result || result.health_check !== 1) {
-          throw new Error(`Unexpected query result from ArcadeDB: ${JSON.stringify(result)}`);
-        }
-
-        const testTime = Date.now() - startTime;
-        logger.info(`[DB_TEST] ArcadeDB connection test passed for ${name} in ${testTime}ms`);
-      } else {
-        // --- UNCHANGED ARANGODB LOGIC ---
-        logger.info(`[DB_TEST] Testing ArangoDB connection ${name}...`);
-        const cursor = await db.query('RETURN 1', {}, { timeout: 5000 });
-        const result = await cursor.next();
-        if (result !== 1) {
-          throw new Error(`Unexpected query result: ${result}`);
-        }
-        const collections = await db.listCollections();
-        logger.debug(`[DB_TEST] Found ${collections.length} collections for ${name}`);
-        const testTime = Date.now() - startTime;
-        logger.info(`[DB_TEST] ArangoDB connection test passed for ${name} in ${testTime}ms`);
+      logger.info(`[DB_TEST] Testing ArangoDB connection ${name}...`);
+      const cursor = await db.query('RETURN 1', {}, { timeout: 5000 });
+      const result = await cursor.next();
+      if (result !== 1) {
+        throw new Error(`Unexpected query result: ${result}`);
       }
+      const collections = await db.listCollections();
+      logger.debug(`[DB_TEST] Found ${collections.length} collections for ${name}`);
+      const testTime = Date.now() - startTime;
+      logger.info(`[DB_TEST] ArangoDB connection test passed for ${name} in ${testTime}ms`);
     } catch (error) {
       const testTime = Date.now() - startTime;
       logger.error(`[DB_TEST] Connection test failed for ${name} after ${testTime}ms: ${error.message}`);
@@ -538,14 +288,8 @@ class DatabaseService {
   async _quickHealthCheck(db, name) {
     const startTime = Date.now();
     try {
-      if (this._dbType === 'arcade') {
-        const cursor = await db.query('RETURN 1');
-        await cursor.next();
-      } else {
-        // --- UNCHANGED ARANGODB LOGIC ---
-        const cursor = await db.query('RETURN 1', {}, { timeout: 3000 });
-        await cursor.next();
-      }
+      const cursor = await db.query('RETURN 1', {}, { timeout: 3000 });
+      await cursor.next();
       const checkTime = Date.now() - startTime;
       logger.debug(`[DB_HEALTH] Quick health check passed for ${name} in ${checkTime}ms`);
     } catch (error) {
@@ -556,7 +300,7 @@ class DatabaseService {
   }
 
   /**
-   * Check if an error is connection-related. Now supports both DB types.
+   * Check if an error is connection-related.
    */
   _isConnectionError(error) {
     const connectionErrorStrings = [
@@ -581,18 +325,9 @@ class DatabaseService {
       return true;
     }
 
-    if (this._dbType === 'arcade') {
-      const status = error.response?.status;
-      if (status === 401 || status === 403 || status === 503 || status === 504) {
-        logger.debug(`[DB_ERROR] Treating ArcadeDB HTTP status ${status} as connection error.`);
-        return true;
-      }
-    } else {
-      // --- UNCHANGED ARANGODB LOGIC ---
-      if (error.response?.status === 401 || error.code === 401 || message.includes('not authorized')) {
-        logger.debug(`[DB_ERROR] Treating ArangoDB 401/auth error as connection error for recovery`);
-        return true;
-      }
+    if (error.response?.status === 401 || error.code === 401 || message.includes('not authorized')) {
+      logger.debug(`[DB_ERROR] Treating ArangoDB 401/auth error as connection error for recovery`);
+      return true;
     }
 
     logger.debug(`[DB_ERROR] Connection error check for "${error.message}": false`);
@@ -806,7 +541,7 @@ class DatabaseService {
         const currentDb = currentConnectionInfo ? currentConnectionInfo.db : null;
 
         // If we have a live DB connection, get the real collection from it.
-        // Otherwise fall back to the target (which might be the Arcade adapter).
+        // Otherwise fall back to the target.
         const currentCollection = currentDb ? currentDb.collection(collectionName) : target;
 
         // Pass through non-function properties
@@ -1283,7 +1018,7 @@ class DatabaseService {
       async () => {
         return this._performActiveRecoveryInner(name, originalError);
       },
-      { 'db.connection': name, 'db.system': this._dbType },
+      { 'db.connection': name, 'db.system': DB_SYSTEM },
       // OTel database semantic conventions: any span representing a
       // call from the service to the database MUST use SpanKind.CLIENT
       // (the service is the CLIENT; the DB is the implicit server).
@@ -1364,7 +1099,7 @@ class DatabaseService {
       withBackgroundSpan(
         'db.healthcheck',
         () => this._performHealthCheck(name),
-        { 'db.connection': name, 'db.system': this._dbType },
+        { 'db.connection': name, 'db.system': DB_SYSTEM },
         { kind: 3 /* SpanKind.CLIENT */ }
       ).catch((err) => {
         logger.error('db healthcheck background span failed', { error: err && err.message });
@@ -1459,7 +1194,7 @@ class DatabaseService {
             logger.info(`[DB_CLEANUP] Cleaned up ${connectionsToClose.length} stale connections`);
           }
         },
-        { 'db.system': this._dbType },
+        { 'db.system': DB_SYSTEM },
         { kind: 3 /* SpanKind.CLIENT */ }
       ).catch((err) => {
         logger.error('db cleanup_tick background span failed', { error: err && err.message });
@@ -1554,7 +1289,7 @@ class DatabaseService {
     }
 
     return {
-      dbType: this._dbType,
+      dbType: DB_SYSTEM,
       recoveryConfig: {
         maxRetryAttempts: this.RECOVERY_RETRY_ATTEMPTS,
         retryDelay: this.RECOVERY_RETRY_DELAY,
@@ -1646,7 +1381,7 @@ class DatabaseService {
     const now = Date.now();
     return {
       name: connectionName,
-      dbType: this._dbType,
+      dbType: DB_SYSTEM,
       status: 'connected',
       createdAt: new Date(connectionInfo.createdAt).toISOString(),
       lastActivity: new Date(connectionInfo.lastActivity).toISOString(),
@@ -1706,7 +1441,7 @@ class DatabaseService {
     });
 
     return {
-      dbType: this._dbType,
+      dbType: DB_SYSTEM,
       totalConnections: connections.length,
       healthyConnections: healthyCount,
       staleConnections: staleCount,
@@ -1782,12 +1517,8 @@ class DatabaseService {
   }
 
   setDefaultConfig(config) {
-    if (this._dbType === 'arango') {
-      logger.info('Updating default ArangoDB configuration');
-      this._defaultConfig = { ...this._defaultConfig, ...config };
-    } else {
-      logger.warn('setDefaultConfig is only applicable for ArangoDB mode.');
-    }
+    logger.info('Updating default ArangoDB configuration');
+    this._defaultConfig = { ...this._defaultConfig, ...config };
   }
 }
 

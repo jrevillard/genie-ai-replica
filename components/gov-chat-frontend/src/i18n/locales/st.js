@@ -1847,7 +1847,11 @@ export default {
       dedupFailed: 'Tlhahlobo ea likopi e hlotsoe.',
       dedupJobVanished: 'Mosebetsi oa ho tlosa likopi o ile oa nyamela pele o araba.',
       dedupStillRunning: 'Tlhahlobo e ntse e tsoela pele ho seva — bulela Studio hape hamorao ho bona sephetho.',
-      dedupJobNotVisible: 'Mosebetsi oa tlhahlobo ha oa ka oa bonahala — leka hape.'
+      dedupJobNotVisible: 'Mosebetsi oa tlhahlobo ha oa ka oa bonahala — leka hape.',
+      fetchReposFailed: 'Ho fumana ha lirepository ho hlolehile.',
+      fetchConceptsFailed: 'Ho fumana ha dikgopolo ho hlolehile.',
+      dedupPruneFailed: 'Ho tlosa ha dikopi ho hlotsoe.',
+      topicLinkStartFailed: 'Ho qala ha ho hokahanya lihlooho ho hlolehile.'
     },
     models: {
       title: 'Dipehelo tsa dimela',

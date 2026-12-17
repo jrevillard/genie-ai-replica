@@ -782,9 +782,10 @@ def test_the_vendored_chatopenai_carries_no_explicit_retry_ladder(comps):
     the openai SDK then applies its own ``DEFAULT_MAX_RETRIES = 2`` (which
     retries timeouts and connection errors — the dead-GPU case the derivation
     exists for). If an OPEA bump adds an explicit ladder, hides one in a
-    ``**`` spread, or the SDK's default moves, the derived 45,000 s default no
-    longer describes the phase — this file is where that surfaces, because
-    the mocked suite cannot see vendored comps.
+    ``**`` spread, or the SDK's default moves, the derived 675,000 s default
+    (the SDK ladder x the resilient retry attempts x the forward + r1 + r2
+    rounds, #2809) no longer describes the phase — this file is where that
+    surfaces, because the mocked suite cannot see vendored comps.
     """
     module = importlib.import_module("comps.dataprep.src.integrations.arangodb")
     scan = _chatopenai_retry_ladder(inspect.getsource(module))

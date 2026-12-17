@@ -707,15 +707,20 @@ HUGGING_FACE_HUB_TOKEN=
 #                                 #   deployment's own knobs (260 chunks /
 #                                 #   10 per graph batch / batch gate 20 =
 #                                 #   2 waves x 10 chunks x the graph call's
-#                                 #   (1 + 2 retries) x 600 s ladder =
-#                                 #   36,000 s at the shipped knobs, then
-#                                 #   x1.25 headroom = 45,000 s — the
-#                                 #   vendored transformer keeps its own
-#                                 #   600 s per attempt on the openai SDK's
-#                                 #   retry ladder (comps passes no
-#                                 #   max_retries, so the SDK applies its
-#                                 #   DEFAULT_MAX_RETRIES=2); MODEL_LLM
-#                                 #   budgets do not reach it). Set a
+#                                 #   envelope (3 rounds x 5 resilient
+#                                 #   attempts x (1 + 2 retries) x 600 s
+#                                 #   ladder = 540,000 s at the shipped
+#                                 #   knobs, then x1.25 headroom = 675,000
+#                                 #   s — the vendored transformer keeps
+#                                 #   its own 600 s per attempt on the
+#                                 #   openai SDK's retry ladder (comps
+#                                 #   passes no max_retries, so the SDK
+#                                 #   applies its DEFAULT_MAX_RETRIES=2),
+#                                 #   and the call sites re-run it through
+#                                 #   the resilient retry ladder plus the
+#                                 #   two per-document retry rounds
+#                                 #   (#2809); MODEL_LLM budgets do not
+#                                 #   reach it). Set a
 #                                 #   positive value to pin it. There is
 #                                 #   NO fallback: an expiry FAILS the ingest
 #                                 #   and retracts the partial graph — the
@@ -1821,6 +1826,14 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 #   Compose: AGENT_RETRIEVAL_SERVICE_URL= ; the chart derives
 #   http://retrieval-service:7010 ; ansible renders the same default.
 # AGENT_RETRIEVAL_SERVICE_URL=
+# AGENT_RETRIEVAL_TIMEOUT_SECONDS:
+#   the retrieval client's per-call HTTP bound in seconds (the
+#   RetrievalServiceConfig timeout; the run's own operation budget still
+#   bounds the whole run around it). Default 120 — Compose carries it in
+#   the agent-service block's `${...:-120}`; the chart renders the same
+#   default. On Kubernetes an override rides the tier's own operator
+#   rows (agent.server.env).
+# AGENT_RETRIEVAL_TIMEOUT_SECONDS=120
 # ARANGO_URL=
 # ARANGO_USERNAME=
 # AGENT_AUTHORIZED_GRAPHS=GRAPH
@@ -2203,6 +2216,11 @@ GENIE_AI_TEMPO_PROXY_IMAGE_TAG=${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-late
 #   NVIDIA GPU-node deployment publishes.
 #
 # VLLM_ENDPOINT=https://${GPU_NODE_HOST}/llm
+#   Also read by ragas-service as its credential-scoping anchor (#1209,
+#   #2771): the deployment bearer is sent to a judge base ONLY when that
+#   base shares this endpoint's origin. Repoint the judge at another
+#   gateway and set RAGAS_JUDGE_API_KEY explicitly, or the bearer is
+#   withheld (the scoped-out call sends a junk header instead).
 # VLLM_TRANSLATION_ENDPOINT=https://${GPU_NODE_HOST}/translation
 # EMBEDDING_SERVICE_URL=https://${GPU_NODE_HOST}/embed
 # RERANKER_SERVICE_URL=https://${GPU_NODE_HOST}/rerank

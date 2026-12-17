@@ -31,7 +31,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from . import verdicts as verdicts_mod
-from .drivers import A_SECURITY_SKIP_REASON, B_IDENTITY_PROBE_SKIP_REASON
+from .drivers import A_SECURITY_SKIP_REASON, B_IDENTITY_PROBE_SCENARIO, B_IDENTITY_PROBE_SKIP_REASON
 from .manifest import sha256_json
 
 FINDINGS_REPORT_VERSION = "1.0.0"
@@ -78,10 +78,18 @@ def report_digest(report: dict) -> str:
 def _intentional_differences(config: str, verdict_records: list[dict]) -> list[dict]:
     if config not in ("A", "B"):
         return []
+    # The record carries ONLY the skips its difference declares: A declares
+    # every security scenario (the legacy fixed RAG executes none of them),
+    # B declares the identity-claim probe's alone (#2638). Any other skip on
+    # the B lane stays a skip in the verdicts list — filed under the probe's
+    # name it would widen the pair's DECLARED difference with a skip the
+    # pair never declared.
     skipped = sorted(
         record["case_id"]
         for record in verdict_records
-        if record.get("security_scenario") and record["verdict"] == verdicts_mod.VERDICT_SKIPPED
+        if record.get("security_scenario")
+        and record["verdict"] == verdicts_mod.VERDICT_SKIPPED
+        and (config == "A" or record.get("security_scenario") == B_IDENTITY_PROBE_SCENARIO)
     )
     if not skipped:
         return []

@@ -195,8 +195,58 @@ class AqlToSqlTranslator {
     return `size(${arg})`;
   }
 
+  /**
+   * Refuse a REPLACE statement (#2870). REPLACE is not a clause keyword
+   * of the scanner, so the statement never becomes a clause: its text
+   * rides into the clause that holds it and the emitted SQL mixes SELECT
+   * with raw AQL - the database rejects it with an opaque error naming
+   * SQL no caller wrote. The scan runs BEFORE the dispatch chain: the
+   * nested-FOR, graph, LET and direct REMOVE/UPDATE routes never reach
+   * the core-FOR clause parser, and a REPLACE riding on any of them
+   * mixes the same way.
+   *
+   * A bare identifier named `replace` (a collection, a variable) is
+   * legal AQL and stays content: the statement is only the REPLACE whose
+   * segment carries its payload WITH - the first clause keyword after
+   * the REPLACE word must be that WITH (`REPLACE <expr> WITH … IN
+   * <coll>`). A WITH behind another clause boundary (the COLLECT WITH
+   * COUNT, a later UPDATE) is another clause's, never this statement's.
+   * The scan is the file's clause scanner: a REPLACE inside a literal or
+   * glued to an attribute (`u.replace`) is content, never the statement.
+   *
+   * @param {string} sql - the normalized AQL statement
+   */
+  _refuseReplaceStatement(sql) {
+    const segment = this._splitClauses(sql, ['REPLACE']).find((part) => part.keyword === 'REPLACE');
+    if (!segment) return;
+    const after = this._splitClauses(segment.content, [
+      'WITH',
+      'FILTER',
+      'LET',
+      'COLLECT',
+      'SORT',
+      'LIMIT',
+      'RETURN',
+      'REMOVE',
+      'UPDATE',
+      'OPTIONS'
+    ]).find((part) => part.keyword !== null);
+    if (!after || after.keyword !== 'WITH') return;
+    // `WITH COUNT INTO` is COLLECT's fixed phrase (`COLLECT <var> WITH
+    // COUNT INTO …`), never a REPLACE payload: a variable named
+    // `replace` in front of it is content. The phrase is matched WHOLE -
+    // a bare `WITH count` is a REPLACE payload (a variable named count)
+    // and the statement must still refuse (#2870 review).
+    if (/^COUNT\s+INTO\b/i.test(after.content)) return;
+    throw new AqlUnsupportedShapeError(`A REPLACE statement cannot be expressed in the SQL form: '${sql}'.`);
+  }
+
   translateQuery(aqlQuery, bindVars = {}) {
     let sql = aqlQuery.trim().replace(/\s+/g, ' ');
+    // The REPLACE refusal runs BEFORE the bind rewrite, so the excerpt it
+    // carries is the statement the caller wrote: `REPLACE u WITH @p IN
+    // users` must not be reported as `:p`.
+    this._refuseReplaceStatement(sql);
     sql = sql.replace(/@(\w+)/g, ':$1');
     logger.debug(`[AQL_TRANSLATE] Starting translation of AQL query: ${sql}`);
     const params = { ...bindVars };
@@ -1422,8 +1472,10 @@ class AqlToSqlTranslator {
         // The payload is read outside the string literals: a `}` inside a
         // literal is content, not the end of the payload, and a nested
         // group is counted so the closing brace is the one that matches
-        // the opening one (#2564).
-        const withMatch = clause.content.match(/(\w+)\s+WITH\s+\{/i);
+        // the opening one (#2564). The payload ANCHOR is literal-aware too:
+        // a `WITH {` inside a value is literal content, never the anchor
+        // (#2871).
+        const withMatch = this._matchOutsideLiterals(clause.content, /(\w+)\s+WITH\s+\{/gi);
         const payload = withMatch
           ? this._readBracedPayload(clause.content, withMatch.index + withMatch[0].length - 1)
           : null;
@@ -1441,6 +1493,18 @@ class AqlToSqlTranslator {
               updateParts.filters.push(this._translateExpression(trailingWhere));
             }
             type = 'update';
+          } else {
+            // The payload was read but the target did not match: a
+            // bind-variable target (`IN :coll`), an `INTO`, or a statement
+            // truncated before the target. Degrading the statement into
+            // the SELECT the FOR-loop assembly produces would make the
+            // write a read - the write never happens and nothing says so
+            // (#2869).
+            throw new AqlUnsupportedShapeError(
+              'An UPDATE target collection could not be read: the statement carries no `IN <collection>` ' +
+                'after the payload, and a bind-variable or INTO target is not supported - ' +
+                'the write must not degrade into a read.'
+            );
           }
         } else if (withMatch) {
           // The payload is never closed: it cannot be read, and a WRITE
@@ -1495,19 +1559,9 @@ class AqlToSqlTranslator {
       return { sql: finalSql, params, type };
     }
     {
-      // An UPDATE clause that could not be assembled — the payload was
-      // read but no `IN <coll>` target matched — leaves the statement the
-      // SELECT it was: the filters it collected are put back as ONE WHERE
-      // so none is lost and the SQL stays valid (#2577 review). The
-      // unreadable-payload cases are refused above (#2564, #2860); the
-      // unmatched-target case is the filed defect #2869.
-      if (updateParts) {
-        // The RETURN-level filters are NOT re-added here: the SELECT
-        // projection already carries the RETURN text, WHERE included
-        // (re-adding them would duplicate the filter).
-        finalSql += this._whereSql(updateParts.filters);
-        finalSql += updateParts.tail;
-      }
+      // An UPDATE clause never reaches this block: the UPDATE branch
+      // either assembles the statement (returned above, in SQL clause
+      // order) or refuses it (#2564, #2860, #2869).
       if (groupByClause) {
         finalSql += groupByClause;
       }

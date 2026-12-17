@@ -43,6 +43,11 @@ from capabilities.model import (
 
 logger = logging.getLogger(__name__)
 
+# The core's failure-message cap (agent/events.py MESSAGE_TRUNCATION). The
+# adapter may not import the core (the layer rule), so the number is
+# re-declared here as mcp.py does: it must stay equal to the core's.
+_MESSAGE_TRUNCATION = 200
+
 # The decoder that reads a VALUE out of a text without demanding that the
 # text ends there: the probe needs to know where a body run ends, not
 # whether the text after it is another value.
@@ -307,13 +312,13 @@ def _unread_note(count: int) -> str:
 
 def _transport_failure_note(failure: BaseException) -> str:
     """The ONE formatting home for a TRANSPORT failure's identity — the
-    class name plus the first 200 characters (the core clamps there, so
-    more is dead weight). Every `VllmTransientError` body that wraps a
-    transport exception rides on this helper: a change to the cap or the
-    shape is one edit, never five f-strings. The protocol-level failures
-    (a status error, a missing choice or finish reason, malformed tool
-    arguments) carry their own messages and do not."""
-    return f"{type(failure).__name__}: {str(failure)[:200]}"
+    class name plus the first _MESSAGE_TRUNCATION characters (the core
+    clamps there, so more is dead weight). Every `VllmTransientError` body
+    that wraps a transport exception rides on this helper: a change to the
+    cap or the shape is one edit, never five f-strings. The protocol-level
+    failures (a status error, a missing choice or finish reason, malformed
+    tool arguments) carry their own messages and do not."""
+    return f"{type(failure).__name__}: {str(failure)[:_MESSAGE_TRUNCATION]}"
 
 
 def _tool_request(call_id, name, raw_arguments: str) -> ToolCallRequest:
@@ -629,7 +634,14 @@ class VllmModelClient:
         # connection, not a deterministic close). The close runs in the
         # `finally` below so its failure is CLASSIFIED like every other
         # transport failure (#2751) instead of escaping `complete()` raw.
-        stream = None
+        # The factory call is guarded like the reads: a transport whose
+        # post_stream raises before returning its iterator is a transport
+        # failure like any other (#2751). Guarded BEFORE the stream loop so
+        # the teardown below only ever sees a bound stream.
+        try:
+            stream = self._transport.post_stream(url, headers, payload, self._config.llm_timeout_seconds)
+        except Exception as failure:  # noqa: BLE001 — every transport failure is transient
+            raise VllmTransientError(f"the generation call failed: {_transport_failure_note(failure)}") from failure
         # This frame's OWN in-flight exception, recorded only from THIS try's
         # propagation (the except below): the thread's innermost HANDLED
         # exception would be the caller's when complete() is awaited inside
@@ -637,13 +649,6 @@ class VllmModelClient:
         # warning under an unrelated exception.
         in_flight = None
         try:
-            # The factory call sits inside the try like the reads: a
-            # transport whose post_stream raises before returning its
-            # iterator is a transport failure like any other (#2751).
-            try:
-                stream = self._transport.post_stream(url, headers, payload, self._config.llm_timeout_seconds)
-            except Exception as failure:  # noqa: BLE001 — every transport failure is transient
-                raise VllmTransientError(f"the generation call failed: {_transport_failure_note(failure)}") from failure
             while True:
                 try:
                     data = await anext(stream)
@@ -690,23 +695,20 @@ class VllmModelClient:
                 # close attempt: a close failure below raises, and this
                 # line must not be lost to it.
                 logger.info("the generation stream left unread events: %d", unread_events)
-            # Nothing to close when the factory itself failed (stream is
-            # still None) — that failure already propagates classified.
-            if stream is not None:
-                try:
-                    await stream.aclose()
-                except Exception as close_failure:  # noqa: BLE001 — every transport failure is transient
-                    if in_flight is not None:
-                        logger.warning(
-                            "the generation stream's close failed under an in-flight %s: %s",
-                            type(in_flight).__name__,
-                            _transport_failure_note(close_failure),
-                        )
-                    else:
-                        raise VllmTransientError(
-                            f"{_unread_note(unread_events)}the generation call failed closing the stream: "
-                            f"{_transport_failure_note(close_failure)}"
-                        ) from close_failure
+            try:
+                await stream.aclose()
+            except Exception as close_failure:  # noqa: BLE001 — every transport failure is transient
+                if in_flight is not None:
+                    logger.warning(
+                        "the generation stream's close failed under an in-flight %s: %s",
+                        type(in_flight).__name__,
+                        _transport_failure_note(close_failure),
+                    )
+                else:
+                    raise VllmTransientError(
+                        f"{_unread_note(unread_events)}the generation call failed closing the stream: "
+                        f"{_transport_failure_note(close_failure)}"
+                    ) from close_failure
         # The classification guard above covers ONLY the transport read
         # (``anext``): the caller's ``on_delta`` exceptions never enter it.
         # The stream's honesty checks — a failed generation must never

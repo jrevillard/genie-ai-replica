@@ -76,28 +76,34 @@ class _FakeStreamTransport:
 
 class _DyingStreamTransport:
     """The transport that dies mid-stream: one unreadable body, then the
-    connection fails under the caller. With ``close_failure`` the teardown
-    is what fails instead (the events are served, then the generator's
-    ``aclose`` raises)."""
+    connection fails under the caller."""
 
-    def __init__(self, failure=None, events=None, close_failure=None):
+    def __init__(self, failure):
         self._failure = failure
-        self._events = events
-        self._close_failure = close_failure
         self.closed = False
 
     async def post_stream(self, url, headers, payload, timeout_s):
         try:
-            if self._events is not None:
-                for event in self._events:
-                    yield event
-                return
             yield "not-json"
             raise self._failure
         finally:
             self.closed = True
-            if self._close_failure is not None:
-                raise self._close_failure
+
+
+class _CloseFailingStreamTransport(_FakeStreamTransport):
+    """The transport whose TEARDOWN fails: it serves its events like the
+    fake, and the generator's ``aclose`` raises the recorded failure."""
+
+    def __init__(self, events, close_failure):
+        super().__init__(events)
+        self._close_failure = close_failure
+
+    async def post_stream(self, url, headers, payload, timeout_s):
+        try:
+            async for event in super().post_stream(url, headers, payload, timeout_s):
+                yield event
+        finally:
+            raise self._close_failure
 
 
 def _content_chunk(text, finish_reason=None):
@@ -1048,15 +1054,27 @@ def test_a_failure_without_an_unreadable_body_keeps_its_plain_message():
 # ---------------------------------------------------------------------
 
 
+def _close_failing():
+    """The transport whose TEARDOWN fails, over a stream that otherwise
+    completes: the close is the only failure the call can see."""
+    return _CloseFailingStreamTransport(
+        _sse([_content_chunk("first"), _content_chunk("second", finish_reason="stop"), "[DONE]"]),
+        httpx.ReadError("connection reset while closing"),
+    )
+
+
+def _abort_on_first(text):
+    """The caller's sink that aborts (governance) on the first delta."""
+    if text == "first":
+        raise _Abort()
+
+
 def test_a_close_time_transport_failure_is_the_typed_transient():
     """A transport failure raised by the aclose teardown (never by an
     ``anext`` read) escaped ``complete()`` raw: the port promises every
     transport failure becomes a ``VllmTransientError``, whatever the
     delivery path and wherever in the stream's life it is raised (#2751)."""
-    transport = _DyingStreamTransport(
-        events=_sse([_content_chunk("a", finish_reason="stop"), "[DONE]"]),
-        close_failure=httpx.ReadError("connection reset while closing"),
-    )
+    transport = _close_failing()
 
     with pytest.raises(VllmTransientError) as exc:
         asyncio.run(_collect(transport, lambda t: None))
@@ -1070,18 +1088,10 @@ def test_a_close_time_failure_never_replaces_the_sink_abort():
     """On a sink abort (the caller's ``on_delta`` raises, governance), the
     teardown failure must not replace the exception the loop was already
     handling: the caller's abort is the one that propagates (#2751)."""
-
-    transport = _DyingStreamTransport(
-        events=_sse([_content_chunk("first"), _content_chunk("second", finish_reason="stop")]),
-        close_failure=httpx.ReadError("connection reset while closing"),
-    )
-
-    def on_delta(text):
-        if text == "first":
-            raise _Abort()
+    transport = _close_failing()
 
     with pytest.raises(_Abort):
-        asyncio.run(_collect(transport, on_delta))
+        asyncio.run(_collect(transport, _abort_on_first))
     assert transport.closed
 
 
@@ -1090,18 +1100,10 @@ def test_a_close_time_failure_under_an_abort_is_logged(caplog):
     must not be raised over an in-flight exception: a refactor that drops it
     would leave a real connection-teardown defect with no signal anywhere
     (#2751)."""
-
-    transport = _DyingStreamTransport(
-        events=_sse([_content_chunk("first"), _content_chunk("second", finish_reason="stop")]),
-        close_failure=httpx.ReadError("connection reset while closing"),
-    )
-
-    def on_delta(text):
-        if text == "first":
-            raise _Abort()
+    transport = _close_failing()
 
     with caplog.at_level(logging.WARNING, logger=_VLLM_LOGGER), pytest.raises(_Abort):
-        asyncio.run(_collect(transport, on_delta))
+        asyncio.run(_collect(transport, _abort_on_first))
 
     warnings = [r for r in caplog.records if "close failed under an in-flight" in r.getMessage()]
     assert len(warnings) == 1
@@ -1114,10 +1116,7 @@ def test_a_close_failure_classifies_even_under_the_callers_handled_exception():
     exception, never from the thread's innermost HANDLED one: a caller that
     awaits complete() inside its own except block must still get the typed
     transient, not a warning and a silently truncated turn (#2751)."""
-    transport = _DyingStreamTransport(
-        events=_sse([_content_chunk("a", finish_reason="stop"), "[DONE]"]),
-        close_failure=httpx.ReadError("connection reset while closing"),
-    )
+    transport = _close_failing()
 
     async def _run():
         try:

@@ -62,9 +62,11 @@ class AgentJsonTurnError extends Error {
   }
 }
 
-// The agent-unavailable 504 pair (status + error code) has several sites in
-// this file; the message is the caller's, the pair is not.
-const unavailable = (message) => new AgentJsonTurnError(504, { error: 'AGENT_SERVICE_UNAVAILABLE', message });
+// The agent-unavailable error code has several sites in this file, at two
+// statuses (504 for a timeout or a silent run, 502 for an upstream failure):
+// the reusable unit is the code, the status and the message are the caller's.
+const unavailable = (message, statusCode = 504) =>
+  new AgentJsonTurnError(statusCode, { error: 'AGENT_SERVICE_UNAVAILABLE', message });
 
 /**
  * The V05-derived abstention overlay — a small pure function over the
@@ -263,7 +265,7 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
       throw unavailable('Agent service unavailable or timed out');
     }
     logger.error('AgentJsonResult.upstream_request_failed', { queryId, error: error?.message });
-    throw new AgentJsonTurnError(502, { error: 'AGENT_SERVICE_UNAVAILABLE', message: error?.message });
+    throw unavailable(error?.message, 502);
   }
 
   // The wall-clock bound arms HERE — before the status ladder: the axios
@@ -338,10 +340,7 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     const { parsed } = await readUpstreamBody(response.data, status);
     clearDeadline();
     logger.error('AgentJsonResult.upstream_status_error', { queryId, status });
-    throw new AgentJsonTurnError(502, {
-      error: 'AGENT_SERVICE_UNAVAILABLE',
-      message: parsed?.message || `agent service answered ${status}`
-    });
+    throw unavailable(parsed?.message || `agent service answered ${status}`, 502);
   }
 
   // ── seam aggregation. The stream is finished from the BFF's perspective

@@ -129,40 +129,34 @@ class CpuTranslateBackend {
 
       // Handle worker exit
       this.worker.on('exit', (code) => {
-        // Which fact this event is about: this spawn's worker still holds
-        // the slot, or it was replaced (or terminate() already nulled it).
-        const isLive = this.worker === spawned;
-        // A stale exit from a replaced worker: the live one already took
-        // over the state, so this event must not drain or re-spawn. The
-        // one exception is a shutdown's late exit after terminate() already
-        // nulled the worker: nothing can serve the queue, so it drains.
-        if (!isLive && !this.shuttingDown) {
+        // One stale rule for every handler: an exit from a worker that no
+        // longer holds the slot (replaced, or already settled by
+        // terminate(), which drains its own queue) has nothing to do.
+        if (this.worker !== spawned) {
           return;
         }
         if (code !== 0) {
           logger.error(`[CPU-BACKEND] Worker stopped with exit code ${code}`);
         }
-        // The readiness flag is the LIVE worker's: a stale exit during a
-        // shutdown drains the queue but must not mark the replacement
-        // not-ready.
-        if (isLive) {
-          this.workerReady = false;
-          this.worker = null;
-        }
+        this.workerReady = false;
+        this.worker = null;
         // A hard death sends no error message: drain the in-flight
         // translations with the real cause instead of leaving them to the
         // timeout, which would mislabel them "Translation timed out"
-        // (#2739 facet 1).
-        this.drainQueue(new Error(`[CPU-BACKEND] The translation worker exited (code ${code})`));
+        // (#2739 facet 1). ONE cause object: the same death is both the
+        // drain's rejection and init()'s fast failure below.
+        const cause = new Error(
+          `[CPU-BACKEND] The translation worker exited (code ${code})` + (this.initialized ? '' : ' during model load')
+        );
+        this.drainQueue(cause);
         // No re-spawn on a shutdown, and none before the backend served:
         // during model load the death fails init() fast instead
         // (#2739 facet 3).
-        if (this.shuttingDown || !this.initialized) {
-          if (!this.shuttingDown && !this.workerError) {
-            this.workerError = new Error(
-              `[CPU-BACKEND] The translation worker exited during model load (code ${code})`
-            );
-          }
+        if (this.shuttingDown) {
+          return;
+        }
+        if (!this.initialized) {
+          this.workerError ||= cause;
           return;
         }
         // One death used to disable CPU translation for the process's life:
@@ -177,11 +171,7 @@ class CpuTranslateBackend {
         }
         this.respawnAttempts += 1;
         logger.warn(`[CPU-BACKEND] Worker died after initialization; re-spawning (attempt ${this.respawnAttempts})`);
-        try {
-          this.spawnWorker();
-        } catch (error) {
-          logger.error(`[CPU-BACKEND] Re-spawn failed: ${error.message}`);
-        }
+        this.respawn();
       });
 
       logger.info('[CPU-BACKEND] Worker thread spawned');
@@ -192,6 +182,19 @@ class CpuTranslateBackend {
     } catch (error) {
       logger.error(`[CPU-BACKEND] Failed to spawn worker: ${error.message}`);
       throw error;
+    }
+  }
+
+  /**
+   * Replace a worker that died after initialization. A re-spawn that throws
+   * (the thread limit, a resource error) leaves the backend un-spawned: the
+   * error is logged, and the next request fails fast on `workerReady`.
+   */
+  respawn() {
+    try {
+      this.spawnWorker();
+    } catch (error) {
+      logger.error(`[CPU-BACKEND] Re-spawn failed: ${error.message}`);
     }
   }
 
@@ -221,6 +224,9 @@ class CpuTranslateBackend {
       } else {
         logger.error(`[CPU-BACKEND] Worker initialization failed: ${error}`);
         this.workerReady = false;
+        // The worker is alive but will never serve: init() throws this
+        // instead of polling until the 20-minute timeout.
+        this.workerError ||= new Error(`[CPU-BACKEND] Worker initialization failed: ${error}`);
       }
       return;
     }
@@ -511,6 +517,10 @@ class CpuTranslateBackend {
 
       this.worker = null;
       this.workerReady = false;
+      // Nothing can serve the queue once the worker is gone: settle it here,
+      // with the shutdown as the cause, instead of leaving the exit handler
+      // to do it (a stale exit is now ignored like every other stale event).
+      this.drainQueue(new Error('[CPU-BACKEND] The translation worker was terminated during shutdown'));
       logger.info('[CPU-BACKEND] Worker terminated');
     }
   }

@@ -175,6 +175,15 @@ describe('CpuTranslateBackend', () => {
         .on.mock.calls.filter((call) => call[0] === event)
         .pop()[1];
 
+    // The live worker's answer to the pending translation: one home for
+    // the shape, so a change to it is one edit, not four.
+    const settleLiveTranslation = () =>
+      lastHandler('message')({
+        type: 'translate',
+        success: true,
+        data: { messageId: backend.messageId, translations: ['Bonjour'] }
+      });
+
     it('a hard worker death rejects in-flight translations with the real cause', async () => {
       const settled = backend.translate(['Hello'], 'en', 'fr').catch((error) => error);
 
@@ -237,11 +246,7 @@ describe('CpuTranslateBackend', () => {
       lastHandler('exit')(1);
       lastHandler('message')({ type: 'init', success: true });
       const settled = backend.translate(['Hello'], 'en', 'fr').then(() => 'done');
-      lastHandler('message')({
-        type: 'translate',
-        success: true,
-        data: { messageId: backend.messageId, translations: ['Bonjour'] }
-      });
+      settleLiveTranslation();
       await settled;
 
       for (let i = 0; i < 3; i++) lastHandler('exit')(1);
@@ -267,11 +272,7 @@ describe('CpuTranslateBackend', () => {
       expect(backend.messageQueue.size).toBe(1);
 
       // Cleanup: settle the pending translation the live worker holds.
-      lastHandler('message')({
-        type: 'translate',
-        success: true,
-        data: { messageId: backend.messageId, translations: ['Bonjour'] }
-      });
+      settleLiveTranslation();
       await liveTranslation;
     });
 
@@ -298,25 +299,33 @@ describe('CpuTranslateBackend', () => {
       expect(backend.workerError).toBeNull();
     });
 
-    it("a shutdown's late exit still drains the in-flight translations", async () => {
+    it('a shutdown drains the in-flight translations and ignores the late exit', async () => {
       const settled = backend.translate(['Hello'], 'en', 'fr').catch((error) => error);
 
       // terminate() resolves and nulls the worker; the worker's own exit
       // handler then fires late. With nothing left to serve the queue, the
-      // pending translation must reject with the exit cause, not wait for
-      // the one-hour timeout that would mislabel it (#2739).
+      // pending translation must reject at terminate() with the shutdown
+      // cause, not wait for the one-hour timeout that would mislabel it
+      // (#2739) - and the late exit must not touch the queue again.
       const terminatePromise = backend.terminate();
       mockWorker._fireExit(0);
       await terminatePromise;
       expect(backend.worker).toBeNull();
 
-      lastHandler('exit')(0);
-
-      // A regression that re-introduced the early return leaves this
-      // pending until the one-hour timeout: the test then times out.
+      // A regression that stops terminate() from settling the queue leaves
+      // this pending until the one-hour timeout: the test then times out.
       const error = await settled;
-      expect(error.cause.message).toMatch(/worker exited/i);
+      expect(error.cause.message).toMatch(/terminated during shutdown/i);
       expect(backend.messageQueue.size).toBe(0);
+
+      // An entry queued after the shutdown: the late exit must leave it
+      // alone (it would reject it with the exit cause if it still drained).
+      const reject = jest.fn();
+      backend.messageQueue.set(99, { resolve: jest.fn(), reject });
+      lastHandler('exit')(0);
+      expect(reject).not.toHaveBeenCalled();
+      expect(backend.messageQueue.has(99)).toBe(true);
+      backend.messageQueue.clear();
     });
 
     it('a stale message handler from a replaced worker cannot resolve the live queue', async () => {
@@ -339,11 +348,7 @@ describe('CpuTranslateBackend', () => {
       expect(backend.respawnAttempts).toBe(1);
 
       // Cleanup: the live worker answers.
-      lastHandler('message')({
-        type: 'translate',
-        success: true,
-        data: { messageId: backend.messageId, translations: ['Bonjour'] }
-      });
+      settleLiveTranslation();
       await expect(liveTranslation).resolves.toEqual(['Bonjour']);
     });
 
@@ -359,11 +364,7 @@ describe('CpuTranslateBackend', () => {
       expect(backend.workerError).toBeNull();
 
       // Cleanup: settle the pending translation the live worker holds.
-      lastHandler('message')({
-        type: 'translate',
-        success: true,
-        data: { messageId: backend.messageId, translations: ['Bonjour'] }
-      });
+      settleLiveTranslation();
       await liveTranslation;
     });
 
@@ -893,6 +894,24 @@ describe('CpuTranslateBackend', () => {
 
       // A generous timeout proves the error short-circuits the polling loop
       await expect(backend.init(60000)).rejects.toThrow('EACCES: cache dir not writable');
+    });
+
+    it('should fail fast when the worker reports an init failure and stays alive', async () => {
+      backend.initialized = false;
+      backend.workerReady = false;
+      const settled = backend.init(60000).catch((error) => error);
+
+      // The worker answers the init with a failure but does not die (a bad
+      // model id, a loader OOM it survived): without latching the reason,
+      // init() polls to its 20-minute default and reports a timeout
+      // instead of the model's own error. The message goes through the
+      // LIVE worker's handler (a stale one is ignored by identity).
+      __currentWorker()
+        .on.mock.calls.filter((call) => call[0] === 'message')
+        .pop()[1]({ type: 'init', success: false, error: 'model weights not found' });
+
+      const error = await settled;
+      expect(error.message).toMatch(/Worker initialization failed: model weights not found/);
     });
   });
 

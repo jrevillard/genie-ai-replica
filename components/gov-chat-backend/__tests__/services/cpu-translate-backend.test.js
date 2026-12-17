@@ -188,7 +188,7 @@ describe('CpuTranslateBackend', () => {
       expect(backend.messageQueue.size).toBe(0);
     });
 
-    it('a hard worker death respawns the worker once the backend was initialized', () => {
+    it('a hard worker death respawns and re-sends the init handshake', () => {
       const spawnsBefore = Worker.mock.calls.length;
 
       lastHandler('exit')(1);
@@ -385,8 +385,12 @@ describe('CpuTranslateBackend', () => {
 
     it('terminate never respawns', async () => {
       const spawnsBefore = Worker.mock.calls.length;
+      // The bound is fresh: the one exit below must be absorbed by the
+      // shutdown flag, not by an exhausted counter left by another test.
+      backend.respawnAttempts = 0;
 
       const terminatePromise = backend.terminate();
+      expect(backend.shuttingDown).toBe(true);
       // The real exit event reaches the 'on' handler AND terminate's 'once'
       // waiter: a shutdown must not re-spawn what it is shutting down.
       lastHandler('exit')(0);

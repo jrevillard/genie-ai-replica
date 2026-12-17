@@ -489,7 +489,9 @@ describe('POST /api/queries — the agentic success contract', () => {
     // classification at the metadata root, ADR-017 D5).
     expect(collections.update).not.toHaveBeenCalled();
     expect(analytics.recordQuery).not.toHaveBeenCalled();
-    expect(relayPatch().relay_outcome).toBe('interrupted');
+    // The LAST relay write is this branch's: an earlier error-path write
+    // records the same value, so the first call cannot discriminate it.
+    expect(relayPatch(queryService.db.query.mock.calls.length - 1).relay_outcome).toBe('interrupted');
   });
 
   it('a run finishing with zero text events answers 201 with the empty response, doc answered', async () => {
@@ -514,6 +516,22 @@ describe('POST /api/queries — the agentic success contract', () => {
     // The usage record whose outcome is visible rides the metadata — the
     // empty answer is still a completed, attributed run.
     expect(response.body.metadata.agent_run.usage_record.outcome).toBe('answered');
+  });
+
+  it('a stream of only the terminal usage record is a completed run, never the event-less contract', async () => {
+    // The boundary the "did the stream speak" predicate exists for: the
+    // terminal record ALONE is seam content (the run completed), so it must
+    // answer 201, not the 504 the crash path takes.
+    axios.post.mockResolvedValue({
+      status: 200,
+      headers: {},
+      data: seamStream([{ usage_record: USAGE_RECORD }])
+    });
+
+    const response = await postQuery();
+
+    expect(response.status).toBe(201);
+    expect(response.body.metadata.agent_run.usage_record).toEqual(USAGE_RECORD);
   });
 });
 

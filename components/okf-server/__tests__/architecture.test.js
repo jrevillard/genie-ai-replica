@@ -343,11 +343,14 @@ function fixture(files) {
 describe('architecture: import boundaries', () => {
   test('the gate actually inspects files', () => {
     // A gate that matches nothing passes forever. The legacy tree always
-    // carries files, so an empty scan means the walker broke. (The BFF's
-    // final-state form also asserted walk(src) > 0; okf-server starts as the
-    // whole legacy tree, so src/ carries no .js until the first slice — the
-    // C-rules engage the moment it does.)
+    // carries files, so an empty scan means the walker broke. src/ is
+    // populated since the first slice, so its walk is asserted too (the
+    // BFF's final-state form).
     expect(walk(ROOT).length).toBeGreaterThan(0);
+    expect(walk(path.join(ROOT, 'src')).length).toBeGreaterThan(0);
+    // ...and it sees the whole hexagon, not one stray file.
+    expect(walk(path.join(ROOT, 'src', 'domain')).length).toBeGreaterThan(20);
+    expect(walk(path.join(ROOT, 'src', 'adapters')).length).toBeGreaterThan(20);
   });
 
   test('every zone directory exists', () => {

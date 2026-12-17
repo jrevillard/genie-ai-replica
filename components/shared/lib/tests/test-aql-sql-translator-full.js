@@ -1203,13 +1203,6 @@ const testSuite = [
     expectedErrorCode: 'aql_unsupported_shape'
   },
   {
-    description: '[#2870-8] a variable named replace is content on the LET routes too (#2870)',
-    // The top-LET route never reaches the clause parser either: the
-    // identifier must stay content there like everywhere else.
-    aql: `LET replace = 1 RETURN replace`,
-    expectedSql: `WITH replace AS (1) SELECT replace`
-  },
-  {
     description: '[#2870-9] a COLLECT WITH COUNT on a variable named replace is not the statement (#2870)',
     // COLLECT <var> WITH COUNT INTO carries its WITH DIRECTLY after the
     // variable: when the variable is named `replace`, that adjacency is

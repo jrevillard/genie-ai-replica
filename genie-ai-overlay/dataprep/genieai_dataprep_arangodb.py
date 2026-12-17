@@ -1255,11 +1255,12 @@ def _serving_model_window(endpoint: str, model: str | None = None) -> tuple[int,
     with chatqna's _get_max_model_len); what stays here is this consumer's
     no-answer posture (fail closed to the smallest profile) and its knob-
     named warnings. ``model`` is the model the generation requests name —
-    DATAPREP_CONTEXTUAL_MODEL when set, the discovered id otherwise. When
-    discovery answered with a window that is NOT that model's own (the model
-    is unlisted, or its value cannot serve as a window), the first-listed
-    window is used and the mismatch guard below fires — the contexts could
-    be sized for the wrong model.
+    DATAPREP_CONTEXTUAL_MODEL when set, VLLM_MODEL_ID otherwise, None when
+    neither knob is set (the generation names the first-listed model, whose
+    window plain discovery answers). When discovery answered with a window
+    that is NOT that model's own (the model is unlisted, or its value cannot
+    serve as a window), the first-listed window is used and the mismatch
+    guard below fires — the contexts could be sized for the wrong model.
 
     Returns ``(window, authoritative)``. ``authoritative`` is False for the
     fail-closed fallback — a GUESS, not knowledge of the served window — and
@@ -1298,6 +1299,10 @@ def _serving_model_window(endpoint: str, model: str | None = None) -> tuple[int,
         # named model carries its own window, which on a multi-model endpoint
         # differs from the first entry's; when it IS the first entry the
         # guard's name comparison answers "same model" and stays silent).
+        # Caveat: a non-first named model whose window VALUE coincides with
+        # the first entry's trips the alarm while the value it reports IS
+        # that model's own — the guard is a pointed-to-override heuristic,
+        # not an exact statement.
         # The guard compares the names and points at the override.
         _warn_on_contextual_model_mismatch(endpoint, window, model)
     return window, True

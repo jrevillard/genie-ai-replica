@@ -10,14 +10,13 @@ utility methods with fully mocked ArangoDB, LangChain, aiohttp, and OpenAI deps.
 import asyncio
 import contextlib
 import json
+import logging
 import os
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, MagicMock, patch
-
-import logging
 
 import pytest
 from fastapi import HTTPException

@@ -64,8 +64,9 @@ def _workable_contextual_window(monkeypatch):
     monkeypatch.setattr(core_model_cache, "get_max_model_len", lambda _url, _ttl=None, model=None: 65536)
     # The model id comes from the same probe; stubbing it too keeps the suite
     # from making real outbound HTTP calls (a probe that answers, or hangs,
-    # would decide what these tests measure) — core's, because the named-model
-    # read (discover_model_id) runs in core.
+    # would decide what these tests measure) — dataprep's for its module-local
+    # reads, core's because the client build's require_model_id resolves
+    # through the core binding.
     monkeypatch.setattr(dataprep, "get_model_id", lambda _url, _ttl=None: "test-model")
     monkeypatch.setattr(core_model_cache, "get_model_id", lambda _url, _ttl=None: "test-model")
 

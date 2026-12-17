@@ -284,8 +284,8 @@ class _StallingRefusalMockClient extends _PauseMockClient {
 
 /// The mock whose resumed run's stream opens and then dies mid-answer:
 /// the ordinary transport failure after the acceptance — the card is
-/// already gone, the turn fails into the generic error, and the
-/// controls re-arm.
+/// already gone and stays gone, and the chunk that landed before the
+/// death stays on screen.
 class _DyingResumeMockClient extends _PauseMockClient {
   _DyingResumeMockClient(super.tree);
 
@@ -610,11 +610,15 @@ void main() {
   );
 
   testWidgets(
-    'a resumed stream that dies mid-answer fails the turn and keeps the controls armed',
+    'a resumed stream that dies mid-answer keeps the partial answer and never resurfaces the card',
     (tester) async {
       // The ordinary transport failure after the acceptance: the card
-      // is already dismissed, the partial answer surfaces the generic
-      // failure, and the deciding window is long over.
+      // is already dismissed and stays dismissed, and the deciding
+      // window is long over. The chunk that landed before the
+      // connection died stays on screen — mobile renders no error
+      // marker on a mid-stream death today (the web failStream parity
+      // gap is filed separately), so what this pins is exactly: the
+      // partial answer is kept, nothing of the pause comes back.
       final mock = _DyingResumeMockClient(tree);
       await mountPaused(tester, mock);
 
@@ -622,9 +626,6 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byKey(const ValueKey('agent_pause_card')), findsNothing);
-      // The chunk that landed before the connection died stays on
-      // screen (the partial answer is kept, the failure text only
-      // fills an empty turn).
       expect(find.textContaining('Booked.'), findsOneWidget);
     },
   );

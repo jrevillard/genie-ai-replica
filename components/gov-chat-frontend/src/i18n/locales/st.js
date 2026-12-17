@@ -535,6 +535,8 @@ export default {
       ingest: 'Kenya',
       confirmIngestSelected: "Na o na le bonnete ba hore o batla ho kenya difaele tse {'{'}count{'}'} tse kgethilweng?",
       ingestQueuedSuccess: "Difaele tse {'{'}count{'}'} di hlophisitswe molemong wa ho kenngwa.",
+      ingestQueuedWithDuplicates:
+        "Difaele tse {'{'}count{'}'} di hlophisitswe molemong wa ho kenngwa; {'{'}duplicates{'}'} di se di ntse di tsamaya.",
       ingestQueuedError: 'Ho bile le phoso nakong ya tshebetso ya ho kenya sehlopha.',
       ingestPartialFailure: "{'{'}count{'}'} ho tsoa {'{'}successCount{'}'} li kentswe. Li hlolehile: {'{'}detail{'}'}",
       ingestAllFailed: "Difaele tsohle tse {'{'}count{'}'} li hlolehile: {'{'}detail{'}'}",
@@ -1605,6 +1607,7 @@ export default {
       viewError: 'Ha e kgone ho kenya faele hore o e bone.',
       ingestSuccess: 'Faele e kentsoe moleng wa ho kentshwa ka katleho.',
       ingestError: 'Ho hlolehile ho qala tshebetso ya ho kenya.',
+      ingestAlreadyRunning: 'Faele eno e se e ntse e kenngwa.',
       retractSuccess: 'Faele e huletswe morao.',
       retractError: 'Ho hlolehile ho hulela faele morao.',
       deleteSuccess: 'Faele e hlakotswe ka katleho.',

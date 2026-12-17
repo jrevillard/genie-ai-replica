@@ -3922,13 +3922,31 @@ export default {
               const failed = (res?.results || []).filter((r) => !r.success);
 
               if (failureCount === 0) {
-                this.showNotification(
-                  this.translate(
+                // #1261: the backend counts a duplicate (dataprep's 409
+                // already-running carve-out) as a QUEUED row carrying
+                // `duplicate: true` — so successCount alone would read
+                // "10 queued" for a batch of 6 duplicates. Name both facts.
+                const duplicates = (res?.results || []).filter((r) => r.duplicate).length;
+                let queuedMessage;
+                if (duplicates > 0) {
+                  // The catalogue spells this key with the escaped braces
+                  // ({'{'}count{'}'}) every other admin key uses, so t()
+                  // answers literal tokens — the numbers go in post-hoc,
+                  // the sibling branches' shape. (The fallback carries the
+                  // numbers directly, so the no-$i18n path renders them too,
+                  // and its replaces are no-ops.)
+                  const queued = successCount - duplicates;
+                  const dupToast = `${queued} file(s) queued for ingestion; ${duplicates} already in flight.`;
+                  queuedMessage = this.translate('admin.documents.ingestQueuedWithDuplicates', dupToast)
+                    .replace('{count}', queued)
+                    .replace('{duplicates}', duplicates);
+                } else {
+                  queuedMessage = this.translate(
                     'admin.documents.ingestQueuedSuccess',
                     `${successCount} file(s) have been queued for ingestion.`
-                  ).replace('{count}', successCount),
-                  'success'
-                );
+                  ).replace('{count}', successCount);
+                }
+                this.showNotification(queuedMessage, 'success');
                 this.selectedDocuments = [];
               } else if (successCount === 0) {
                 const detail = failed.map((r) => r.error || 'unknown error').join('; ');

@@ -1212,6 +1212,75 @@ describe('POST /api/queries — whole-answer translation (the agentic translatio
     );
   });
 
+  it('a stream that ends cleanly after text with no terminal event is persisted as interrupted, never as a complete answer', async () => {
+    // The upstream closed the body after delivering text but before any
+    // run_finished / run_paused / usage_record: the answer is truncated.
+    // Persisting it as `answered` would make a partial answer
+    // indistinguishable from a complete one, and translating it would
+    // spend on partial text.
+    axios.post.mockResolvedValue({
+      status: 200,
+      headers: {},
+      data: seamStream([
+        envelope('run_started', { question: 'What is the tax rate?' }, { seq: 0 }),
+        envelope('text_message_started', { role: 'assistant' }, { seq: 1 }),
+        envelope('text_message_content', { text: 'Hello wor' }, { seq: 2 })
+      ])
+    });
+
+    const response = await postQuery({ context: { language: 'FR' } });
+
+    expect(response.status).toBe(201);
+    expect(response.body.response).toBe('Hello wor');
+    // The honesty marker + the non-final abstention decision, exactly as the
+    // streaming lane's partial save writes them.
+    expect(response.body.metadata.answer_interrupted).toBe(true);
+    expect(response.body.metadata.abstained).toBeNull();
+    // The assembled block carries the interrupted outcome, not `answered`.
+    expect(response.body.metadata.agent_run.outcome).toBe('interrupted');
+    expect(collections.update).toHaveBeenCalledWith(
+      'q1',
+      expect.objectContaining({ metadata: expect.objectContaining({ answer_interrupted: true }) })
+    );
+    // No translation spend on a truncated answer.
+    expect(createWholeAnswerTranslator).not.toHaveBeenCalled();
+  });
+
+  it('a truncated run whose verdict required abstention drops the reason with the nulled flag', async () => {
+    // applyAbstentionOverlay ran before the truncation block: it set
+    // abstained: true plus abstention_reason. Nulling only the flag would
+    // leave a reason describing a decision the code itself calls not final.
+    axios.post.mockResolvedValue({
+      status: 200,
+      headers: {},
+      data: seamStream([
+        envelope('run_started', { question: 'What is the tax rate?' }, { seq: 0 }),
+        envelope(
+          'verdict',
+          {
+            answer: 'I cannot answer that from the corpus.',
+            insufficient_evidence: { required: true, reasons: ['insufficient_context'] }
+          },
+          { seq: 1 }
+        ),
+        envelope('text_message_content', { text: 'I cannot ans' }, { seq: 2 })
+      ])
+    });
+
+    const response = await postQuery();
+
+    expect(response.status).toBe(201);
+    expect(response.body.metadata.abstained).toBeNull();
+    expect(response.body.metadata.abstention_reason).toBeUndefined();
+    expect(response.body.metadata.answer_interrupted).toBe(true);
+    // The truncated turn is not a COMPLETE one: the persisted boolean must
+    // agree with the marker, or analytics counts partial text as answered.
+    expect(collections.update).toHaveBeenCalledWith(
+      'q1',
+      expect.objectContaining({ isAnswered: false, response: 'I cannot ans' })
+    );
+  });
+
   it('a failed leg translation is fail-soft: the English answer stands, translationFailed rides additively', async () => {
     createWholeAnswerTranslator.mockImplementation(() =>
       jest.fn().mockResolvedValue(
@@ -1542,6 +1611,9 @@ describe('POST /api/queries — the paused turn (the JSON consumer, plan-3 Task 
     expect(collections.update).toHaveBeenCalledTimes(1);
     const updateData = collections.update.mock.calls[0][1];
     expect(updateData.response).toBe('');
+    // A paused turn is not an answered one: response '' + isAnswered true
+    // would read as an empty answered turn (the streaming tail's pin too).
+    expect(updateData.isAnswered).toBe(false);
     expect(updateData.metadata.agent_run.outcome).toBe('paused');
     expect(updateData.metadata.agent_run.pause).toEqual({
       pause_id: PAUSE_REQUESTED.pause_id,
@@ -1552,6 +1624,51 @@ describe('POST /api/queries — the paused turn (the JSON consumer, plan-3 Task 
       lifetime_s: PAUSE_REQUESTED.lifetime_s
     });
     expect(updateData.metadata.agent_run.usage_record).toEqual(USAGE_RECORD);
+  });
+
+  it('a paused turn clears the abstention overlay a pre-pause verdict set (the streaming lane parity)', async () => {
+    // A verdict captured before the pause certifies nothing the paused block
+    // can claim: the flag and its reason move together (the disconnect
+    // path's precedent), never a decision beside a turn with no answer.
+    axios.post.mockResolvedValue({
+      status: 200,
+      headers: {},
+      data: seamStream([
+        envelope('run_started', { question: 'Book a slot' }, { seq: 0 }),
+        envelope('verdict', INSUFFICIENCY_VERDICT, { seq: 1 }),
+        envelope('pause_requested', PAUSE_REQUESTED, { seq: 2 }),
+        envelope('run_paused', { pause_id: PAUSE_REQUESTED.pause_id, kind: PAUSE_REQUESTED.kind }, { seq: 3 }),
+        { usage_record: USAGE_RECORD }
+      ])
+    });
+
+    await postQuery();
+
+    const updateData = collections.update.mock.calls[0][1];
+    expect(updateData.metadata.abstained).toBeNull();
+    expect(updateData.metadata.abstention_reason).toBeUndefined();
+  });
+
+  it('a cut after pause_requested (no run_paused) is persisted as paused, never as a contradictory interrupted block', async () => {
+    // The pause block is complete at pause_requested (the disconnect path
+    // persists it decidable with no run_paused): the truncation rule must
+    // exclude a captured pause, exactly as the streaming lane does.
+    axios.post.mockResolvedValue({
+      status: 200,
+      headers: {},
+      data: seamStream([
+        envelope('run_started', { question: 'Book a slot' }, { seq: 0 }),
+        envelope('pause_requested', PAUSE_REQUESTED, { seq: 1 })
+      ])
+    });
+
+    await postQuery();
+
+    const updateData = collections.update.mock.calls[0][1];
+    expect(updateData.metadata.agent_run.outcome).toBe('paused');
+    expect(updateData.metadata.answer_interrupted).toBeUndefined();
+    expect(updateData.metadata.agent_run.pause.pause_id).toBe(PAUSE_REQUESTED.pause_id);
+    expect(updateData.isAnswered).toBe(false);
   });
 
   it('a paused turn runs NO translation — the partial pre-pause text is not an answer to translate', async () => {

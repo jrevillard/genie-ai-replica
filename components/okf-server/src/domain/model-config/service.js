@@ -13,7 +13,8 @@
  * (R1 — the legacy GLOBAL crypto never enters the domain), the env object
  * (RAGAS_JUDGE_* read at call time), the llm-url + adaptive-llm-call
  * thunks (lazy requires in the legacy), the audit writer, the model cache
- * and the span wrapper + logger. fetch/AbortController stay — pure globals.
+ * and the span wrapper. fetch/AbortController stay — pure globals. Absence is
+ * the adapter's contract (getConfigDoc nulls a not-found doc).
  */
 'use strict';
 
@@ -48,7 +49,6 @@ function createModelConfigService(deps) {
   const {
     store,
     randomUUID,
-    isArangoNotFound,
     auditService,
     modelCache,
     openAiModelsUrl,
@@ -202,10 +202,7 @@ function createModelConfigService(deps) {
     });
   }
   async function loadDoc(key) {
-    const doc = await store.getConfigDoc(key).catch((e) => {
-      if (isArangoNotFound(e)) return null;
-      throw e;
-    });
+    const doc = await store.getConfigDoc(key);
     if (!doc) throw httpErr('MODEL_CONFIG_NOT_FOUND', 404, `model configuration ${key} not found`);
     return doc;
   }

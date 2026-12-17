@@ -27,7 +27,7 @@ function build() {
   const { createModelConfigStore } = require('../src/adapters/arangodb/model-config-store');
   const domain = require('../src/domain/model-config/service');
 
-  const store = createModelConfigStore({ getDb: () => dbService.getConnection(), isArangoNotFound });
+  const store = createModelConfigStore({ getDb: () => dbService.getConnection(), isArangoNotFound, logger });
   const svc = domain.createModelConfigService({
     store,
     randomUUID: () => require('node:crypto').randomUUID(),
@@ -38,7 +38,6 @@ function build() {
     openAiChatUrl: (base) => require('./llm-url').openAiChatUrl(base),
     adaptiveChatCompletion: (...a) => require('./adaptive-llm-call').adaptiveChatCompletion(...a),
     withSpan,
-    logger,
     env: process.env
   });
   Object.assign(STATIC_VALUES, {

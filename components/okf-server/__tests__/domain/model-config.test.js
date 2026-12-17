@@ -33,7 +33,6 @@ function makeDeps(over) {
     {
       store: Object.assign({}, ...PORT_OPS.map((op) => ({ [op]: jest.fn(async () => []) }))),
       randomUUID: () => 'abcd1234-0000',
-      isArangoNotFound: (e) => !!e && e.errorNum === 404,
       auditService: { writeAudit: jest.fn(async () => null) },
       modelCache: { optedInVllmBase: jest.fn(() => null), envPinLLMSpelling: jest.fn(() => null) },
       openAiModelsUrl: (base) => base + '/v1/models',
@@ -42,7 +41,6 @@ function makeDeps(over) {
         data: { choices: [{ message: { content: 'pong' } }], usage: {} }
       })),
       withSpan,
-      logger: fakeLogger(),
       env: {}
     },
     over
@@ -222,7 +220,7 @@ describe('the exactly-one-active activation', () => {
   });
   test('create lands INACTIVE with the flagship default service and the minted key', async () => {
     const store = Object.assign({}, ...PORT_OPS.map((op) => ({ [op]: jest.fn(async () => []) })));
-    store.nameTaken = jest.fn(async () => false);
+    store.nameTaken = jest.fn(async () => []);
     const svc = createModelConfigService(makeDeps({ store }));
     const out = await svc.createConfig(
       { name: 'N', provider: 'openai', base_url: 'https://x/v1', api_key: 'sk' },
@@ -333,7 +331,11 @@ describe('the arangodb adapter', () => {
   }
   test('asserts the port; ensureCollection is memoized; the queries answer rows', async () => {
     const db = fakeDb();
-    const store = createModelConfigStore({ getDb: async () => db, isArangoNotFound: (e) => !!e && e.errorNum === 404 });
+    const store = createModelConfigStore({
+      getDb: async () => db,
+      isArangoNotFound: (e) => !!e && e.errorNum === 404,
+      logger: fakeLogger()
+    });
     for (const op of PORT_OPS) expect(typeof store[op]).toBe('function');
     expect(await store.ensureCollection()).toBe(true);
     expect(db.createCollection).not.toHaveBeenCalled(); // exists already
@@ -341,9 +343,24 @@ describe('the arangodb adapter', () => {
     expect(db.collection('okf_model_configs').indexes).toHaveBeenCalledTimes(1);
     expect(await store.nameTaken('N')).toEqual(['k1']);
   });
+  test('the ops ensure their collection on a fresh db (the legacy self-heal)', async () => {
+    const db = fakeDb();
+    db.listCollections = async () => [{ name: 'other_collection' }]; // NO okf_model_configs yet
+    const store = createModelConfigStore({
+      getDb: async () => db,
+      isArangoNotFound: (e) => !!e && e.errorNum === 404,
+      logger: fakeLogger()
+    });
+    await store.saveConfig({ _key: 'k', name: 'N' });
+    expect(db.createCollection).toHaveBeenCalledWith('okf_model_configs');
+  });
   test('getConfigDoc nulls a not-found doc', async () => {
     const db = fakeDb();
-    const store = createModelConfigStore({ getDb: async () => db, isArangoNotFound: (e) => !!e && e.errorNum === 404 });
+    const store = createModelConfigStore({
+      getDb: async () => db,
+      isArangoNotFound: (e) => !!e && e.errorNum === 404,
+      logger: fakeLogger()
+    });
     expect(await store.getConfigDoc('gone')).toBeNull();
   });
 });

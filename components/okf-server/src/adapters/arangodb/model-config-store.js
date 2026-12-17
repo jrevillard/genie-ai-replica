@@ -1,15 +1,18 @@
 'use strict';
 
 // The ArangoDB adapter for the model-config store port (MR 4mc, #2711).
-// { getDb, isArangoNotFound } injected; per-op connections; the collection
-// + unique-name index memo once per process.
+// { getDb, isArangoNotFound, logger } injected; per-op connections; the
+// collection + unique-name index memo once per process. Every op ensures
+// first — the legacy self-heal (a fresh venue's ops create their own
+// collection; the evaluation-context-store doctrine), so the boot list in
+// db/collections.js stays out of this.
 
 const { PORT_MEMBERS } = require('../../ports/model-config-store');
 const { assertPort } = require('../../domain/port-check');
 
 const COLLECTION = 'okf_model_configs';
 
-function createModelConfigStore({ getDb, isArangoNotFound }) {
+function createModelConfigStore({ getDb, isArangoNotFound, logger }) {
   const ensureCollection = (() => {
     let ensured = false;
     return async () => {
@@ -22,6 +25,7 @@ function createModelConfigStore({ getDb, isArangoNotFound }) {
         } catch (e) {
           if (!/conflict|duplicate|exists/i.test(String(e && e.message))) throw e;
         }
+        logger.info('model_config.collection_created', { name: COLLECTION });
       }
       const col = db.collection(COLLECTION);
       const idx = (await col.indexes()).map((i) => i.fields.join(','));
@@ -34,18 +38,24 @@ function createModelConfigStore({ getDb, isArangoNotFound }) {
   })();
   const store = {
     ensureCollection,
-    listConfigs: async () =>
-      await (
+    listConfigs: async () => {
+      await ensureCollection();
+      return await (
         await (await getDb()).query('FOR c IN ' + COLLECTION + ' SORT c.active DESC, c.name ASC RETURN c')
-      ).all(),
-    nameTaken: async (name) =>
-      await (
+      ).all();
+    },
+    nameTaken: async (name) => {
+      await ensureCollection();
+      return await (
         await (await getDb()).query('FOR c IN ' + COLLECTION + ' FILTER c.name == @n RETURN c._key', { n: name })
-      ).all(),
+      ).all();
+    },
     saveConfig: async (doc) => {
+      await ensureCollection();
       await (await getDb()).collection(COLLECTION).save(doc);
     },
     getConfigDoc: async (key) => {
+      await ensureCollection();
       try {
         return await (await getDb()).collection(COLLECTION).document(key);
       } catch (e) {
@@ -54,15 +64,21 @@ function createModelConfigStore({ getDb, isArangoNotFound }) {
       }
     },
     updateConfigDoc: async (key, patch) => {
+      await ensureCollection();
       await (await getDb()).collection(COLLECTION).update(key, patch);
     },
     removeConfig: async (key) => {
+      await ensureCollection();
       await (await getDb()).collection(COLLECTION).remove(key);
     },
     deactivateAll: async () => {
-      await (await getDb()).query('FOR c IN ' + COLLECTION + ' FILTER c.active == true UPDATE c WITH { active: false } IN ' + COLLECTION);
+      await ensureCollection();
+      await (
+        await getDb()
+      ).query('FOR c IN ' + COLLECTION + ' FILTER c.active == true UPDATE c WITH { active: false } IN ' + COLLECTION);
     },
     getActiveConfig: async () => {
+      await ensureCollection();
       const rows = await (
         await (await getDb()).query('FOR c IN ' + COLLECTION + ' FILTER c.active == true LIMIT 1 RETURN c')
       ).all();
@@ -74,4 +90,3 @@ function createModelConfigStore({ getDb, isArangoNotFound }) {
 }
 
 module.exports = { createModelConfigStore };
-

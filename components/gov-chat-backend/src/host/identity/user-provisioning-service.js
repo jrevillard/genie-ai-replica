@@ -133,7 +133,12 @@ function deletionStoreFor(db) {
  * The user-provisioning-store port's connector, one per resolved Arango handle
  * (a WeakMap, like the deletion store's) and shape-checked when it is wired.
  */
-const USER_PROVISIONING_STORE_METHODS = ['findLegacyUserByEmail', 'adoptLegacyUser', 'saveProvisionedUser'];
+const USER_PROVISIONING_STORE_METHODS = [
+  'findByIdentity',
+  'findLegacyUserByEmail',
+  'adoptLegacyUser',
+  'saveProvisionedUser'
+];
 let _provisioningStores = new WeakMap();
 
 function provisioningStoreFor(db) {
@@ -147,7 +152,7 @@ function provisioningStoreFor(db) {
 }
 
 /**
- * Profile fields the UPSERT derives from the JWT claims.
+ * Profile fields the write derives from the JWT claims.
  */
 function profileFromToken(decodedToken) {
   return {
@@ -576,13 +581,34 @@ const userProvisioningService = {
 
     // Derive the profile fields from the single claims→profile mapping —
     // the same one profileMatches compares against, so a new profile field
-    // cannot be written by the UPSERT while escaping cache revalidation
+    // cannot be written by the write while escaping cache revalidation
     const profile = profileFromToken(decodedToken);
 
+    // The identity read that names the document every write below addresses
+    // (#2679). Its target is the lowest _key when duplicates share the
+    // iss_sub, so the read and the keyed write agree on which document.
+    let targetUser = await provisioningStoreFor(db).findByIdentity(issSub);
+
+    const isReactivation = !!targetUser && targetUser.deleted === true;
+    if (isReactivation) {
+      const refused = await gateReactivation(authContext, issSub, targetUser, epochAtStart, 'Reactivation');
+      if (refused) {
+        return refused;
+      }
+      logger.info(`[UserProvisioning] User re-activated: ${issSub}`);
+    }
+
     // Migrate legacy user: if a user without iss_sub shares the same email,
-    // update it with iss_sub so the UPSERT below finds and updates it
-    // instead of inserting a duplicate.
-    if (profile.email) {
+    // update it with iss_sub so the write below updates it instead of
+    // inserting a duplicate.
+    //
+    // The block runs ONLY when the identity is not already provisioned
+    // (#2659): the sparse unique index on iss_sub refuses a second document
+    // carrying the same value, so writing iss_sub onto a legacy document
+    // while a provisioned document already holds it fails the write — and
+    // the sign-in with it. The behaviour is explicit: the legacy document
+    // stays a legacy document; the provisioned document takes the update.
+    if (profile.email && !targetUser) {
       const legacyUser = await provisioningStoreFor(db).findLegacyUserByEmail(profile.email);
       if (legacyUser) {
         if (legacyUser.deleted === true) {
@@ -595,31 +621,37 @@ const userProvisioningService = {
           }
         }
         logger.info(`[UserProvisioning] Migrating legacy user ${legacyUser._key} → iss_sub: ${issSub}`);
-        await provisioningStoreFor(db).adoptLegacyUser(legacyUser._key, {
-          issSub,
-          issuer: decodedToken.iss,
-          subject: decodedToken.sub,
-          ...profile,
-          name: profile.name || legacyUser.name || null,
-          at: now
-        });
-        // Evict this iss_sub's cache line so the UPSERT's own cache write
+        try {
+          // The write below updates the MIGRATED document — the migration
+          // changed who carries the iss_sub, so the read above is stale.
+          targetUser = await provisioningStoreFor(db).adoptLegacyUser(legacyUser._key, {
+            issSub,
+            issuer: decodedToken.iss,
+            subject: decodedToken.sub,
+            ...profile,
+            name: profile.name || legacyUser.name || null,
+            at: now
+          });
+        } catch (migrationError) {
+          // The read and the write race a concurrent provision of the same
+          // identity: the unique index refuses the second write
+          // (ERROR_ARANGO_UNIQUE_CONSTRAINT_VIOLATED, errorNum 1210). The
+          // provisioned document wins the race; re-read it so the write
+          // below updates THAT document instead of inserting a duplicate.
+          if (!migrationError || migrationError.errorNum !== 1210) {
+            throw migrationError;
+          }
+          logger.info(
+            `[UserProvisioning] Legacy migration lost the iss_sub unique-index race — the provisioned document takes the update: ${issSub}`
+          );
+          targetUser = await provisioningStoreFor(db).findByIdentity(issSub);
+        }
+        // Evict this iss_sub's cache line so the write's own cache write
         // reflects the migrated profile. Plain delete: this is the provision's
         // own eviction — no epoch bump, or the wrapper would treat its own
         // result as stale and re-provision needlessly.
         _cache.delete(issSub);
       }
-    }
-
-    // Check if user exists and is soft-deleted before upserting
-    const deletedUser = await deletionStoreFor(db).findSoftDeletedUser(issSub);
-    const isReactivation = !!deletedUser;
-    if (isReactivation) {
-      const refused = await gateReactivation(authContext, issSub, deletedUser, epochAtStart, 'Reactivation');
-      if (refused) {
-        return refused;
-      }
-      logger.info(`[UserProvisioning] User re-activated: ${issSub}`);
     }
 
     const newDoc = {
@@ -640,7 +672,33 @@ const userProvisioningService = {
       ...(isReactivation ? { deleted: false, deletedAt: null, active: true } : {})
     };
 
-    const result = await provisioningStoreFor(db).saveProvisionedUser(issSub, newDoc, updateDoc);
+    // The read and the write race other replicas (the in-flight lock is
+    // per-process): a concurrent provision of the same NEW identity wins the
+    // unique index (errorNum 1210), and a concurrent erasure cleanup can
+    // REMOVE the read's document before the keyed UPDATE runs (errorNum
+    // 1202). Either way the world changed between the read and the write —
+    // ONE re-read re-targets the write at what is there now (UPDATE what the
+    // re-read names, INSERT when it names nothing), and the tombstone
+    // re-check below still guards the erasure. A second refusal propagates:
+    // one recovery, no loop.
+    const write = () => provisioningStoreFor(db).saveProvisionedUser(targetUser, newDoc, updateDoc);
+    let result;
+    try {
+      result = await write();
+    } catch (writeError) {
+      // "recoverable", not "refused": up the file the name means a
+      // gateReactivation refusal document; here it means the write raced
+      // the world and the recovery below may re-target it.
+      const recoverable = writeError && (writeError.errorNum === 1210 || writeError.errorNum === 1202);
+      if (!recoverable) {
+        throw writeError;
+      }
+      logger.info(
+        `[UserProvisioning] Provision write raced a concurrent replica (${writeError.errorNum}) — re-reading the provisioned identity: ${issSub}`
+      );
+      targetUser = await provisioningStoreFor(db).findByIdentity(issSub);
+      result = await write();
+    }
 
     if (!result || !result.user) {
       throw new Error('User provisioning returned no result');

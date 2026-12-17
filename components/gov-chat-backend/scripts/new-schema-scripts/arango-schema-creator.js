@@ -317,8 +317,9 @@ class ArangoSchemaCreator {
         await graph.create({ edgeDefinitions: edgeDefs, orphanCollections: orphanColls, ...graphOptions });
         console.log(`Created graph: ${graphSchema.name}`);
       } catch (error) {
-        if (error.code === 1925) {
-          // Graph already exists
+        if (isArangoDuplicateName(error)) {
+          // Graph already exists — ERROR_GRAPH_DUPLICATE (errorNum 1925,
+          // HTTP 409), read by the shared rule (#2652)
           console.log(`Graph already exists: ${graphSchema.name}`);
         } else {
           console.error(`Error creating graph ${graphSchema.name}:`, error.message);
@@ -365,12 +366,10 @@ class ArangoSchemaCreator {
         });
         console.log(`Created analyzer: ${analyzerSchema.name}`);
       } catch (error) {
-        if (error.code === 1650) {
-          // Analyzer already exists
-          console.log(`Analyzer already exists: ${analyzerSchema.name}`);
-        } else {
-          console.error(`Error creating analyzer ${analyzerSchema.name}:`, error);
-        }
+        // No duplicate-analyzer answer exists to classify (#2652) — the
+        // measured semantics live in shared/lib/arango-duplicate-name.js.
+        // A fault here (e.g. a conflicting redefinition) is logged as one.
+        console.error(`Error creating analyzer ${analyzerSchema.name}:`, error);
       }
     }
   }
@@ -392,12 +391,10 @@ class ArangoSchemaCreator {
         });
         console.log(`Created function: ${functionSchema.name}`);
       } catch (error) {
-        if (error.code === 1582) {
-          // Function already exists
-          console.log(`Function already exists: ${functionSchema.name}`);
-        } else {
-          console.error(`Error creating function ${functionSchema.name}:`, error);
-        }
+        // No duplicate-function answer exists to classify (#2652) — the
+        // server replaces an existing function. See
+        // shared/lib/arango-duplicate-name.js for the measured semantics.
+        console.error(`Error creating function ${functionSchema.name}:`, error);
       }
     }
   }

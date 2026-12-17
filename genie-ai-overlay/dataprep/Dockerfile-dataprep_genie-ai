@@ -259,6 +259,11 @@ COPY genie-ai-overlay/tracing.py /app/tracing.py
 # Copy shared TTL-cached model probe (importable as core.model_cache from PYTHONPATH=/app)
 COPY genie-ai-overlay/core/model_cache.py /app/core/model_cache.py
 
+# Copy the shared tolerant int env parser (importable as core.env). The
+# int-with-default knobs (the DATAPREP_CONTEXTUAL_* budget family) read
+# through it; without this file the image fails at import, not at runtime.
+COPY genie-ai-overlay/core/env.py /app/core/env.py
+
 # Copy the shared model-endpoint HTTP budget policy (importable as
 # core.model_http_policy). Dataprep reads the control-plane budget from it for
 # the in-cluster calls and the auth budget for the Keycloak service-account

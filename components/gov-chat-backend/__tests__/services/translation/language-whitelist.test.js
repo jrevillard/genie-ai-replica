@@ -196,7 +196,14 @@ describe('the codes handed to the backend', () => {
 
     await service.translate(['hello'], 'en', 'fr');
 
-    expect(translate).toHaveBeenCalledWith(['hello'], 'eng_Latn', 'fra_Latn');
+    // The call carries the deadline's options carrier (the #2878 signal
+    // rides in it) as the fourth argument
+    expect(translate).toHaveBeenCalledWith(
+      ['hello'],
+      'eng_Latn',
+      'fra_Latn',
+      expect.objectContaining({ signal: expect.any(AbortSignal) })
+    );
   });
 });
 

@@ -227,6 +227,70 @@ describe('AnalyticsService', () => {
     });
   });
 
+  describe('the analytics query contracts (#2661, #2678)', () => {
+    const dashboardRow = {
+      queries: { total: 1, unanswered: 0, answeredPercentage: 100, avgResponseTime: 100 },
+      categories: [],
+      feedback: {
+        total: 0,
+        positive: 0,
+        neutral: 0,
+        negative: 0,
+        positivePercentage: 0,
+        negativePercentage: 0
+      },
+      users: { activeCount: 1 },
+      topQueries: []
+    };
+
+    function mockDashboardAggregate() {
+      mockDb.query
+        .mockResolvedValueOnce(createMockCursor([{ test: 'Connection is working' }]))
+        .mockResolvedValueOnce(createMockCursor([dashboardRow]));
+    }
+
+    it('the dashboard and the unique-users metric read active users with the SAME predicate (#2661)', async () => {
+      // Two figures for "users" on the same dashboard must not disagree by
+      // one on an empty-string userId: ONE predicate, factored once. The
+      // assertion compares the predicate LINES of the two queries — equal
+      // text, whatever the constant's exact spelling — not a duplicated
+      // literal.
+      mockDashboardAggregate();
+      await analyticsService.getDashboardAnalytics();
+      const aggregate = mockDb.query.mock.calls[1][0];
+
+      await analyticsService.getUniqueUsersCount('2026-01-01', '2026-01-31');
+      const metric = mockDb.query.mock.calls[3][0];
+
+      const predicateLines = (query) =>
+        query
+          .split('\n')
+          .map((line) => line.trim())
+          .filter((line) => line.startsWith('FILTER') && line.includes('a.userId'));
+      const aggregateLines = predicateLines(aggregate);
+      const metricLines = predicateLines(metric);
+      expect(aggregateLines.length).toBeGreaterThan(0);
+      expect(metricLines.length).toBeGreaterThan(0);
+      // Both sites read the one factored predicate: every userId FILTER
+      // line is identical between the two queries.
+      expect([...new Set(aggregateLines)].join('\n')).toBe([...new Set(metricLines)].join('\n'));
+      expect(aggregateLines[0]).toContain('a.userId != null');
+      expect(aggregateLines[0]).toContain('a.userId != ""');
+    });
+
+    it('the top-queries block aggregates in ONE pass — no per-group scan (#2678)', async () => {
+      mockDashboardAggregate();
+      await analyticsService.getDashboardAnalytics();
+      const aggregate = mockDb.query.mock.calls[1][0];
+
+      // The old shape ran one full collection scan PER DISTINCT question
+      // text (FOR q IN analytics inside the group loop). The window filter,
+      // the grouping and both aggregates now happen in a single COLLECT.
+      expect(aggregate).not.toContain('FOR q IN analytics');
+      expect(aggregate).toContain('COLLECT queryText = a.data.text AGGREGATE');
+    });
+  });
+
   describe('getTimeSeriesData', () => {
     it('should return empty array on DB error', async () => {
       mockDb.query.mockRejectedValue(new Error('DB fail'));

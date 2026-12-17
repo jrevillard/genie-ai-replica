@@ -65,7 +65,8 @@ mattered, is baked into the surviving fixtures and this family.
 
 Every `/api/okf` route a harness cites is checked against okf-server's OWN
 route table by `tests/okf-smoke-routes/check-smoke-routes.sh` (CI:
-`lint:smoke-routes`). A harness citing a retired (410) or nonexistent route
+`lint:smoke-routes`). A harness citing a retired route (a registration
+wrapped in `retired(...)`) or a nonexistent route
 fails the gate with the offending call named — the harnesses are manual
 (docker cp + node, nothing executes them in CI), so this gate is what makes
 a route rename loud instead of a silent kill (#2506, #2540). The pinned

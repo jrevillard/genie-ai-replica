@@ -709,6 +709,46 @@ class TestAlignInputs:
             assert "HISTTOK" in user_msg  # history intact
             assert "RAGTOK" in user_msg  # KB content preserved
 
+        def test_the_budget_follows_the_named_model_not_the_first_listed(self, count_patch, monkeypatch):
+            """A multi-model endpoint lists several models; the request names
+            one of them (VLLM_MODEL_ID). The history budget must be sized
+            against THAT model's window — the first-listed entry's window
+            would let the prompt grow past what the served model accepts,
+            and vLLM rejects the whole request."""
+            self_mock = MagicMock()
+            self_mock.services = {"llm_node": create_mock_service_node(FakeServiceType.LLM)}
+            llm_params = {"max_tokens": 1024, "top_p": 0.9}
+            inputs = {"inputs": "RAGTOK" * 80, "stream": False, "frequency_penalty": 0.0, "temperature": 0.7}
+            history = "USER: HISTTOK |<-MSG->| USER: HISTTOK |<-MSG->| USER: HISTTOK"
+
+            counting_tok = _counting_tokenizer()
+            models_resp = MagicMock()
+            models_resp.json.return_value = {
+                "data": [
+                    {"id": "big", "max_model_len": 65536},
+                    {"id": "small", "max_model_len": 2048},
+                ]
+            }
+            with (
+                patch("chatqna.genieai_chatqna.ServiceType", FakeServiceType),
+                count_patch(counting_tok),
+                # The model the request names — the seam align_inputs builds
+                # its payload from (the conftest stands in for the model-id
+                # probe with a synthetic id, which this test replaces).
+                patch("chatqna.genieai_chatqna._get_llm_model", return_value="small"),
+                patch("chatqna.genieai_chatqna._LLM_DISCOVERY_ENDPOINT", "https://gpu-host/llm"),
+                patch("httpx.get", return_value=models_resp),
+            ):
+                result = align_inputs(
+                    self_mock, inputs, "llm_node", MagicMock(), llm_params, full_chat_history_string=history
+                )
+            user_msg = result["messages"][1]["content"]
+            assert "HISTTOK" not in user_msg, (
+                "the history was kept against the first-listed window (65536) while the request names "
+                "the 2048-token model — the prompt would be rejected by the model that answers"
+            )
+            assert "RAGTOK" in user_msg
+
         def test_history_wiped_only_when_budget_truly_exhausted_and_reported(self, count_patch):
             """When prompt+answer genuinely exhaust the window, history is dropped —
             and the drop is reported through the truncation counter."""

@@ -1493,15 +1493,16 @@ agent:
     env: {}
   # The agent's web_search tool — the opt-in meta-search sub-tier. DARK
   # by default, like every agent knob: the flag decides whether the
-  # searxng/pii pair renders at all, whether the agent's env carries the
-  # web-search rows (AGENT_WEB_SEARCH_ENABLED/AGENT_SEARXNG_URL/
-  # PII_SERVICE_URL) and whether the tool-catalog ConfigMap declares the
-  # web_search entry — the three pieces render TOGETHER or not at all
-  # (issue #2349: never a half-wired declaration). The adapter is
-  # fail-closed: the query passes the pii-service first and only the
-  # redacted text reaches the meta-search, so a deployment that cannot
-  # deploy the pair must not declare the tool. Requires agent.enabled —
-  # the render refuses a sub-tier without its parent.
+  # searxng workload renders, whether the agent's env carries the
+  # web-search rows (AGENT_WEB_SEARCH_ENABLED/AGENT_SEARXNG_URL) and
+  # whether the tool-catalog ConfigMap declares the web_search entry —
+  # the pieces render TOGETHER or not at all (issue #2349: never a
+  # half-wired declaration). PII_SERVICE_URL is not among them: it follows
+  # the pii-service's deployment (this flag OR the OKF pillar, #2772). The
+  # adapter is fail-closed: the query passes the pii-service first and
+  # only the redacted text reaches the meta-search, so a deployment that
+  # cannot deploy the pair must not declare the tool. Requires
+  # agent.enabled — the render refuses a sub-tier without its parent.
   webSearch:
     enabled: false
     # Egress CIDRs searxng may reach the public engines on. A

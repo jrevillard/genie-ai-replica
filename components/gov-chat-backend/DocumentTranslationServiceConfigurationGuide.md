@@ -126,8 +126,9 @@ TRANSLATION_PROBE_TIMEOUT_SECONDS=30
 # Outer bound for one translation, in milliseconds. Plain decimal integer
 # only — '5e9' or '60.5' fall back to the default. Default: 3600000 (1 hour,
 # sized for large documents). Lower it when callers carry a tighter HTTP
-# deadline (a proxy timeout, an agent run budget) — it bounds both the
-# service-level race and the CPU backend's per-call wait (#2666). Values
+# deadline (a proxy timeout, an agent run budget) — it bounds the
+# service-level race on BOTH routes (markdown and plain text) and the CPU
+# backend's per-call wait (#2666, #2797). Values
 # above 2147483647 saturate there (Node's setTimeout ceiling). The boot log
 # names the value the knob actually resolved to (a value set to the empty
 # string counts as unset and logs nothing).

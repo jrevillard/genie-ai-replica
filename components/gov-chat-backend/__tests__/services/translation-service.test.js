@@ -528,6 +528,62 @@ describe('TranslationService', () => {
     });
   });
 
+  describe('the plain-text translation bound (#2797)', () => {
+    // translate() had no deadline of its own: the #2666 knob bounded only the
+    // markdown pipeline, so a POST /api/translate against a backend that never
+    // answered pended forever (on the GPU backend, for N×30s across the
+    // sequential per-text loop). The plain-text path now races the SAME knob.
+    const svcWithBound = (timeoutMs) => {
+      setEnv('TRANSLATION_TIMEOUT_MS', timeoutMs);
+      jest.isolateModules(() => {
+        translationService = require('../../services/translation-service');
+      });
+      translationService.initialized = true;
+      translationService.backend = new CpuTranslateBackend();
+      return translationService;
+    };
+
+    it('refuses a plain-text translation that runs past TRANSLATION_TIMEOUT_MS', async () => {
+      // The bound is wired to the KNOB, not to a constant: 50 ms is far inside
+      // the shipped one-hour default, so a rejection this early proves the env
+      // value armed the timer. The catch is attached before the clock moves,
+      // so a rejection never surfaces as an unhandled rejection.
+      const svc = svcWithBound('50');
+      svc.backend.translate.mockImplementation(() => new Promise(() => {}));
+      jest.useFakeTimers();
+      const settled = svc.translate(['hello'], 'en', 'fr').catch((error) => error);
+      // The advance is ASYNC on purpose: the rejection travels through the
+      // race's internals and the async method's own await before it reaches
+      // `settled`, and a sync advance leaves that chain queued behind the
+      // PENDING sentinel below. Flushing the microtasks inside the advance
+      // lets the sentinel mean what it claims — "nothing settled at all".
+      await jest.advanceTimersByTimeAsync(51);
+      const error = await Promise.race([settled, Promise.resolve('PENDING')]);
+      expect(error).not.toBe('PENDING');
+      expect(error.message).toMatch(/Translation timeout after 50ms/);
+    });
+
+    it('resolves a plain-text translation that finishes within the bound', async () => {
+      jest.useFakeTimers();
+      const svc = svcWithBound('5000');
+      svc.backend.translate.mockResolvedValue(['translated text']);
+      const result = await svc.translate(['hello'], 'en', 'fr');
+      expect(result).toEqual(['translated text']);
+    });
+
+    it('clears the deadline timer once the plain-text translation settles', async () => {
+      // Left pending, every translation would keep the bound's timer alive and
+      // the process could not exit while one was outstanding — the same
+      // discipline the markdown race follows.
+      jest.useFakeTimers();
+      const timersBefore = jest.getTimerCount();
+      const svc = svcWithBound('5000');
+      svc.backend.translate.mockResolvedValue(['translated text']);
+      await svc.translate(['hello'], 'en', 'fr');
+      expect(jest.getTimerCount()).toBe(timersBefore);
+    });
+  });
+
   describe('auto mode backend commitment', () => {
     // `auto` settles once at startup — after the bounded readiness window —
     // and commits to whichever backend answered. A request that fails

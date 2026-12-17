@@ -89,7 +89,7 @@ describe('adapters/arangodb user-provisioning-store', () => {
   it('answers null when the write returns no document', async () => {
     const { db } = fakeDb(undefined);
     await expect(
-      createUserProvisioningStore({ getDb: () => db }).saveProvisionedUser('iss#sub', {}, {})
+      createUserProvisioningStore({ getDb: () => db }).saveProvisionedUser({ _key: 'u1' }, {}, {})
     ).resolves.toBeNull();
   });
 });

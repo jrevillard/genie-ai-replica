@@ -260,7 +260,8 @@ describe('AnalyticsService', () => {
       const aggregate = mockDb.query.mock.calls[1][0];
 
       await analyticsService.getUniqueUsersCount('2026-01-01', '2026-01-31');
-      const metric = mockDb.query.mock.calls[3][0];
+      // calls: [0] the dashboard's probe, [1] its aggregate, [2] the metric.
+      const metric = mockDb.query.mock.calls[2][0];
 
       const predicateLines = (query) =>
         query

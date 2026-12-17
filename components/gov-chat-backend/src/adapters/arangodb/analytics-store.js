@@ -3,12 +3,16 @@
 // consuming service keeps its date policy, logging and its own error handling.
 const { ANALYTICS_COLLECTION, QUERIES_COLLECTION } = require('./collections');
 const { drain } = require('./cursor');
+// The ONE active-user predicate (#2661): every figure that counts "users"
+// over the analytics collection reads it, so the dashboard's count and the
+// unique-users metric cannot drift apart on an empty-string userId.
+const ACTIVE_USER_PREDICATE = 'a.userId != null AND a.userId != ""';
 const COUNT_UNIQUE_USERS_AQL = `
   LET usersList = (
     FOR a IN ${ANALYTICS_COLLECTION}
       FILTER a.type == 'query'
       FILTER a.timestamp >= @startDate AND a.timestamp <= @endDate
-      FILTER a.userId != null AND a.userId != ""
+      FILTER ${ACTIVE_USER_PREDICATE}
       RETURN DISTINCT a.userId
   )
 
@@ -140,7 +144,7 @@ const DASHBOARD_AQL = `
       FOR a IN ${ANALYTICS_COLLECTION}
         FILTER a.type == 'query'
         FILTER a.timestamp >= @startDate AND a.timestamp <= @endDate
-        FILTER a.userId != null
+        FILTER ${ACTIVE_USER_PREDICATE}
 
         COLLECT userId = a.userId
 
@@ -157,18 +161,13 @@ const DASHBOARD_AQL = `
       FILTER a.type == 'query'
       FILTER a.timestamp >= @startDate AND a.timestamp <= @endDate
 
-      COLLECT queryText = a.data.text WITH COUNT INTO queryTextCount
-      LET responseTimeData = (
-        FOR q IN ${ANALYTICS_COLLECTION}
-          FILTER q.type == 'query'
-          FILTER q.timestamp >= @startDate AND q.timestamp <= @endDate
-          FILTER q.data.text == queryText
-          FILTER q.data.responseTime > 0
-          RETURN q.data.responseTime
-      )
+      COLLECT queryText = a.data.text AGGREGATE
+        queryTextCount = COUNT(),
+        responseTimeCount = SUM(a.data.responseTime > 0 ? 1 : 0),
+        responseTimeSum = SUM(a.data.responseTime > 0 ? a.data.responseTime : 0)
 
-      LET avgResponseTimeForQuery = LENGTH(responseTimeData) > 0 ?
-        AVERAGE(responseTimeData) : 0
+      LET avgResponseTimeForQuery = responseTimeCount > 0 ?
+        responseTimeSum / responseTimeCount : 0
 
         SORT queryTextCount DESC
         LIMIT 5

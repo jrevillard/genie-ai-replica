@@ -877,8 +877,9 @@ describe('userProvisioningService', () => {
         createUserProvisioningStore: () => ({ findLegacyUserByEmail: jest.fn() })
       });
 
+      // The check names the FIRST missing member of the port, in the list's order.
       await expect(userProvisioningService.initialize()).rejects.toThrow(
-        /user-provisioning-store does not implement the port \(adoptLegacyUser\)/
+        /user-provisioning-store does not implement the port \(findByIdentity\)/
       );
     });
 

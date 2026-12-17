@@ -1869,10 +1869,8 @@ def _read_index_params():
 
     Returns (metric, n_lists, n_probe). Invalid int knobs log a WARNING and
     fall back to 1 (the legacy default) — see `_read_positive_int_env`. The
-    metric is validated against `_VALID_VECTOR_INDEX_METRICS` the same way:
-    anything else logs a WARNING and falls back to cosine, never raises —
-    a rejected index definition is swallowed by ensure_vector_index and
-    would leave ingest to complete with NO vector index (#1253).
+    metric is validated the same way (see `_VALID_VECTOR_INDEX_METRICS` for
+    why): anything else logs a WARNING and falls back to cosine, never raises.
     """
     raw_metric = os.getenv("RETRIEVER_ARANGO_DISTANCE_STRATEGY", "COSINE")
     metric = raw_metric.strip().lower()

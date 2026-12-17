@@ -421,13 +421,9 @@ class TestReadIndexParams:
 
     @pytest.mark.parametrize("raw_metric", ["COSIN", "dot", "EUCLIDEAN_DISTANCE", "", "   "])
     def test_invalid_metric_falls_back_to_cosine(self, monkeypatch, raw_metric):
-        """An invalid RETRIEVER_ARANGO_DISTANCE_STRATEGY must never reach
-        add_index as the index metric: dataprep warns and falls back to
-        cosine (the legacy default), so ingest still completes with a
-        buildable index. EUCLIDEAN_DISTANCE is the documented trap — a
-        retriever-valid strategy that ArangoDB vector indexes reject
-        (#1253): with it, the old unvalidated read deleted the existing
-        good index and failed to recreate it on every re-ingest.
+        """Invalid values (incl. the retriever-valid EUCLIDEAN_DISTANCE
+        trap, #1253) warn and fall back to cosine; ingest still gets a
+        buildable index.
         """
         monkeypatch.setenv("RETRIEVER_ARANGO_DISTANCE_STRATEGY", raw_metric)
         monkeypatch.delenv("RETRIEVER_ARANGO_NUM_CENTROIDS", raising=False)

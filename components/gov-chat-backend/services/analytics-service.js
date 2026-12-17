@@ -29,6 +29,9 @@ function buildSatisfactionPeriods(endTimestamp) {
  * empty string is not a user identity — the metric has always excluded it.
  * @type {String}
  */
+// Scope note: this predicate covers the two `analytics`-collection sites in
+// this file. The `queries`-collection site (getTimeSeriesData's uniqueUsers)
+// still counts null and empty-string userIds — tracked in #2890.
 const ACTIVE_USER_PREDICATE = 'a.userId != null AND a.userId != ""';
 
 class AnalyticsService {

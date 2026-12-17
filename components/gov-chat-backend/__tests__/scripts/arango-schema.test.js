@@ -54,30 +54,39 @@ describe('arango-schema.json — the queries sticky index (#2434)', () => {
   });
 });
 
+// The shared capture + projection: one fixture for every ensureIndex
+// surface this suite compares (002 migration, provision DDL, keycloak user
+// migration) against the schema snapshot.
+const schemaKey = (idx) => ({
+  type: idx.type,
+  fields: idx.fields,
+  unique: idx.unique,
+  sparse: idx.sparse,
+  name: idx.name
+});
+
+function captureMigration(up) {
+  const captured = [];
+  const fakeDb = {
+    collection: (name) => ({
+      ensureIndex: async (def) => {
+        captured.push({ name, def });
+      }
+    })
+  };
+  return up(fakeDb).then(() => captured);
+}
+
+const capture002 = () => captureMigration(require('../../scripts/migrations/002-create-indexes').up);
+const captureDdl = () => captureMigration(require('../../scripts/provision/ddl/backend').up);
+// The keycloak user migration is not db-injectable (it opens its own
+// connection), so its surface is compared through the exported definition
+// constant instead of a captured ensureIndex call.
+const keycloakIssSubDef = () => require('../../scripts/new-schema-scripts/keycloak-user-migration').ISS_SUB_INDEX_DEF;
+
 describe('arango-schema.json — the index surfaces of the #2652 wave', () => {
-  const schemaKey = (idx) => ({
-    type: idx.type,
-    fields: idx.fields,
-    unique: idx.unique,
-    sparse: idx.sparse,
-    name: idx.name
-  });
-
-  function captureMigration() {
-    const migration = require('../../scripts/migrations/002-create-indexes');
-    const captured = [];
-    const fakeDb = {
-      collection: (name) => ({
-        ensureIndex: async (def) => {
-          captured.push({ name, def });
-        }
-      })
-    };
-    return migration.up(fakeDb).then(() => captured);
-  }
-
   it('users carries the unique sparse iss_sub index on both surfaces (#2679)', async () => {
-    const captured = await captureMigration();
+    const captured = await capture002();
     const migEntry = captured.find((c) => c.name === 'users' && c.def.name === 'idx_users_iss_sub_unique');
     expect(migEntry).toBeTruthy();
     const users = schema.collections.find((c) => c.name === 'users');
@@ -92,7 +101,7 @@ describe('arango-schema.json — the index surfaces of the #2652 wave', () => {
     // never purged, so the scans grow with collection age. NOT sparse: the
     // optimizer cannot prove a range bound non-null, and a sparse index may
     // be skipped (the erased_key rule, 002-create-indexes.js).
-    const captured = await captureMigration();
+    const captured = await capture002();
     const migEntry = captured.find((c) => c.name === 'sessions' && c.def.name === 'idx_sessions_startTime');
     expect(migEntry).toBeTruthy();
     expect(migEntry.def.type).toBe('persistent');
@@ -107,7 +116,7 @@ describe('arango-schema.json — the index surfaces of the #2652 wave', () => {
   it('analytics carries a persistent timestamp index on both surfaces (#2678)', async () => {
     // The service writes a.timestamp (never createdAt) and every window
     // filter reads it; without the index all of them full-scan.
-    const captured = await captureMigration();
+    const captured = await capture002();
     const migEntry = captured.find((c) => c.name === 'analytics' && c.def.name === 'idx_analytics_timestamp');
     expect(migEntry).toBeTruthy();
     expect(migEntry.def.type).toBe('persistent');
@@ -117,5 +126,33 @@ describe('arango-schema.json — the index surfaces of the #2652 wave', () => {
     const idx = analytics.indexes.find((i) => i.name === 'idx_analytics_timestamp');
     expect(idx).toBeTruthy();
     expect(schemaKey(idx)).toEqual(migEntry.def);
+  });
+
+  it('the iss_sub index is byte-equal on ALL FOUR surfaces (#2679) — the sweep', async () => {
+    // Four surfaces ensure this index: the 002 migration, the keycloak user
+    // migration, the provision DDL entry and the schema snapshot the fresh
+    // creator builds from. ensureIndex-by-name silently keeps the FIRST
+    // definition, so a drift between any two is invisible at runtime — the
+    // per-surface pins above hold the definitions' shapes; this sweep holds
+    // the full set to ONE definition.
+    const snapshot = schema.collections.find((c) => c.name === 'users');
+    const snapIdx = snapshot.indexes.find((i) => i.name === 'idx_users_iss_sub_unique');
+    expect(snapIdx).toBeTruthy();
+    const expected = schemaKey(snapIdx);
+
+    const surfaces = [
+      ['002-create-indexes', (await capture002()).find((c) => c.def.name === 'idx_users_iss_sub_unique')],
+      ['keycloak-user-migration', { def: keycloakIssSubDef() }],
+      ['provision/ddl/backend', (await captureDdl()).find((c) => c.def.name === 'idx_users_iss_sub_unique')]
+    ];
+    const swept = [];
+    for (const [surface, entry] of surfaces) {
+      expect(entry).toBeTruthy(); // a falsy entry names the surface that lost the index
+      expect(schemaKey(entry.def)).toEqual(expected); // a mismatch names the surface that drifted
+      swept.push(surface);
+    }
+    // The sweep itself is complete: a surface added later and not swept
+    // fails here instead of drifting unobserved.
+    expect(swept.sort()).toEqual(['002-create-indexes', 'keycloak-user-migration', 'provision/ddl/backend']);
   });
 });

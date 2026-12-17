@@ -19,14 +19,10 @@
 //   3. The loader's failure paths — in a REAL node process, in a fixture
 //      tree (see the note on the second block below).
 //
-// #2652: the graph branch joins the shared rule (a graph whose name is taken
-// answers errorNum 1925 — ERROR_GRAPH_DUPLICATE — a different ArangoDB
-// number than the objects' own 1207). The analyzer and AQL-function branches
-// had NO duplicate arm to fix: the server re-creates both idempotently
-// (measured on the 3.12 handler source — an identical POST /_api/analyzer or
-// /_api/aqlfunction body answers HTTP 200, not a duplicate error), so those
-// dead arms are removed and any analyzer/function fault stays an honest
-// "Error creating …" log line.
+// #2652: the graph branch joins the shared rule (1925 = ERROR_GRAPH_DUPLICATE);
+// the analyzer and AQL-function dead arms are REMOVED — no duplicate answer
+// exists on either surface. The measured semantics live once in
+// components/shared/lib/arango-duplicate-name.js.
 
 const { execFileSync } = require('child_process');
 const fs = require('fs');
@@ -129,11 +125,8 @@ describe('arango-schema-creator — the duplicate-name branches', () => {
   });
 
   it('reports a conflicting analyzer redefinition as a fault — the server has no duplicate-analyzer answer', async () => {
-    // Measured on the 3.12 server source: an identical POST /_api/analyzer
-    // body answers HTTP 200 (the create succeeds), and a redefinition that
-    // differs answers errorNum 10 (ERROR_BAD_PARAMETER, HTTP 400) — there is
-    // no duplicate-analyzer error number, so the arm the dead 1650 test
-    // carried has no honest replacement and any fault stays a fault.
+    // Measured semantics in shared/lib/arango-duplicate-name.js: no
+    // duplicate-analyzer number exists — any fault stays a fault.
     const creator = creatorWith({
       request: async () => {
         throw arangoError(10, 400, 'Name collision detected while registering an arangosearch analyzer');
@@ -147,10 +140,8 @@ describe('arango-schema-creator — the duplicate-name branches', () => {
   });
 
   it('reports an AQL-function registration fault as a fault — the server replaces an existing function', async () => {
-    // Measured on the 3.12 server source: POST /_api/aqlfunction with the
-    // name of an existing function REPLACES it (HTTP 200, isNewlyCreated
-    // false) — there is no duplicate-function error number, so the arm the
-    // dead 1582 test carried has no honest replacement either.
+    // The server replaces an existing function — no duplicate-function
+    // number exists; any fault stays a fault.
     const creator = creatorWith({
       request: async () => {
         throw arangoError(10, 400, 'invalid function code');

@@ -366,12 +366,9 @@ class ArangoSchemaCreator {
         });
         console.log(`Created analyzer: ${analyzerSchema.name}`);
       } catch (error) {
-        // There is NO duplicate-analyzer answer to classify (#2652): the
-        // server re-creates an identical analyzer successfully (HTTP 200,
-        // 3.12 RestAnalyzerHandler) and a conflicting redefinition answers
-        // errorNum 10 — a fault, honestly logged. The dead arm here tested
-        // `error.code === 1650` (ERROR_TRANSACTION_INTERNAL): the HTTP
-        // status field against an error number, unreachable by shape.
+        // No duplicate-analyzer answer exists to classify (#2652) — the
+        // measured semantics live in shared/lib/arango-duplicate-name.js.
+        // A fault here (e.g. a conflicting redefinition) is logged as one.
         console.error(`Error creating analyzer ${analyzerSchema.name}:`, error);
       }
     }
@@ -394,11 +391,9 @@ class ArangoSchemaCreator {
         });
         console.log(`Created function: ${functionSchema.name}`);
       } catch (error) {
-        // There is NO duplicate-function answer to classify (#2652): the
-        // server REPLACES an existing function (HTTP 200, isNewlyCreated
-        // false, 3.12 RestAqlUserFunctionsHandler). The dead arm here
-        // tested `error.code === 1582` (ERROR_QUERY_FUNCTION_NOT_FOUND) —
-        // the HTTP status field against an error number, unreachable.
+        // No duplicate-function answer exists to classify (#2652) — the
+        // server replaces an existing function. See
+        // shared/lib/arango-duplicate-name.js for the measured semantics.
         console.error(`Error creating function ${functionSchema.name}:`, error);
       }
     }

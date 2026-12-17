@@ -246,7 +246,10 @@ describe('AnalyticsService', () => {
 
     it('the dashboard and the unique-users metric read active users with the SAME predicate (#2661)', async () => {
       // Two figures for "users" on the same dashboard must not disagree by
-      // one on an empty-string userId: ONE predicate, factored once.
+      // one on an empty-string userId: ONE predicate, factored once. The
+      // assertion compares the predicate LINES of the two queries — equal
+      // text, whatever the constant's exact spelling — not a duplicated
+      // literal.
       mockDashboardAggregate();
       await analyticsService.getDashboardAnalytics();
       const aggregate = mockDb.query.mock.calls[1][0];
@@ -254,9 +257,20 @@ describe('AnalyticsService', () => {
       await analyticsService.getUniqueUsersCount('2026-01-01', '2026-01-31');
       const metric = mockDb.query.mock.calls[3][0];
 
-      for (const query of [aggregate, metric]) {
-        expect(query).toContain('a.userId != null AND a.userId != ""');
-      }
+      const predicateLines = (query) =>
+        query
+          .split('\n')
+          .map((line) => line.trim())
+          .filter((line) => line.startsWith('FILTER') && line.includes('a.userId'));
+      const aggregateLines = predicateLines(aggregate);
+      const metricLines = predicateLines(metric);
+      expect(aggregateLines.length).toBeGreaterThan(0);
+      expect(metricLines.length).toBeGreaterThan(0);
+      // Both sites read the one factored predicate: every userId FILTER
+      // line is identical between the two queries.
+      expect([...new Set(aggregateLines)].join('\n')).toBe([...new Set(metricLines)].join('\n'));
+      expect(aggregateLines[0]).toContain('a.userId != null');
+      expect(aggregateLines[0]).toContain('a.userId != ""');
     });
 
     it('the top-queries block aggregates in ONE pass — no per-group scan (#2678)', async () => {

@@ -454,8 +454,7 @@ class TranslationService {
         signal: controller.signal
       }),
       `${languageForLog(resolvedSourceLang)}->${languageForLog(resolvedTargetLang)} (${texts.length} texts)`,
-      null,
-      controller
+      { controller }
     );
   }
 
@@ -480,10 +479,11 @@ class TranslationService {
    *   lines name it. Defaults to the model-specific code.
    * @param {Object} [options] - Additive per-call options; null and
    *   undefined are both "no options".
-   * @param {AbortSignal} [options.signal] - The caller's abort: an abort
-   *   destroys the in-flight request and ends the backend's loop. It is the
-   *   deadline's own signal (#2878) — the bound that refuses the caller is
-   *   the one that stops the work.
+   * @param {AbortSignal} [options.signal] - The caller's abort. Honored by
+   *   the GPU backend: the abort destroys the in-flight request and ends
+   *   its loop (#2878) — the bound that refuses the caller is the one that
+   *   stops the work. The CPU backend accepts the carrier and keeps its
+   *   own per-call-knob behaviour (an abort does not stop its worker).
    * @returns {Promise<string[]>} The translated texts.
    */
   async _translateWithBackend(
@@ -545,16 +545,17 @@ class TranslationService {
    * @param {string} label - What the refusal names: the markdown path
    *   passes its in-flight key, the plain-text path its language pair and
    *   text count.
-   * @param {Function} [onTimeout] - Cleanup fired before the rejection
-   *   resolves (the markdown path drops its in-flight entry there).
-   * @param {AbortController} [controller] - The owner of the work's
-   *   controller: aborting it stops the work. Absent when the caller does
    *   not own the work (the markdown in-flight waiter) — its deadline
    *   refuses the waiter alone.
+   * @param {Object} [options] - Trailing options; both fields optional.
+   * @param {Function} [options.onTimeout] - Cleanup fired before the
+   *   rejection resolves (the markdown path drops its in-flight entry).
+   * @param {AbortController} [options.controller] - The owner of the work's
+   *   controller: aborting it stops the work.
    * @returns {Promise} The translation's settlement, or the deadline
    *   refusal.
    */
-  async _boundByDeadline(translationPromise, label, onTimeout, controller) {
+  async _boundByDeadline(translationPromise, label, { onTimeout, controller } = {}) {
     let timeoutHandle;
     const timeoutPromise = new Promise((_, reject) => {
       timeoutHandle = setTimeout(() => {
@@ -828,16 +829,14 @@ class TranslationService {
     // a later request for the same document may already have registered a
     // new one under the same key. The timeout also aborts the controller:
     // the shared work is stopped, not abandoned.
-    return await this._boundByDeadline(
-      translationPromise,
-      inFlightKey,
-      () => {
+    return await this._boundByDeadline(translationPromise, inFlightKey, {
+      onTimeout: () => {
         if (this.inFlightTranslations.get(inFlightKey) === translationPromise) {
           this.inFlightTranslations.delete(inFlightKey);
         }
       },
       controller
-    );
+    });
   }
 
   /**

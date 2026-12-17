@@ -772,8 +772,6 @@ class GpuTranslateBackend {
       return [];
     }
 
-    const { signal } = options || {};
-
     logger.info(`[GPU-BACKEND] Translating ${texts.length} texts from ${sourceCode} to ${targetCode}`);
 
     try {
@@ -797,7 +795,7 @@ class GpuTranslateBackend {
         // destroys the in-flight request, and the rejection ends this loop —
         // `_postChatCompletion` refuses an already-aborted caller before it
         // even opens a socket.
-        const translated = await this.callVllmService(requestBody, { signal });
+        const translated = await this.callVllmService(requestBody, options);
         translatedTexts.push(translated);
 
         logger.debug(`[GPU-BACKEND] Translated text ${i + 1}/${texts.length}`);

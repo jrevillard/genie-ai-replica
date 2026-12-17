@@ -1294,7 +1294,10 @@ describe('UserProvisioningService', () => {
       return mockDb.query.mock.calls[callIndex][0].strings.join(' ');
     }
 
-    it('updates the provisioned document by _key — no UPSERT expression, no legacy lookup (#2679)', async () => {
+    it('updates the provisioned document by _key — no UPSERT expression, no legacy lookup (#2679, #2659)', async () => {
+      // The write's target is the provisioned document the read chose, not
+      // the legacy document that may share the email: the legacy document
+      // stays a legacy document (#2659 — no lookup runs to find it).
       const updatedUser = { ...provisionedUser, name: 'Refreshed' };
       mockDb.query
         .mockResolvedValueOnce(createMockCursor([])) // tombstone — miss
@@ -1335,23 +1338,6 @@ describe('UserProvisioningService', () => {
       const insertCall = 3;
       expect(stringsOf(insertCall)).toContain('INSERT');
       expect(stringsOf(insertCall)).not.toContain('UPSERT');
-    });
-
-    it('leaves the legacy document a legacy document and updates the provisioned one (#2659)', async () => {
-      // Same shape as the skip test, with the explicit consequence named: the
-      // write's target is the provisioned document the read chose, not the
-      // legacy document that shares the email.
-      const updatedUser = { ...provisionedUser, name: 'Refreshed' };
-      mockDb.query
-        .mockResolvedValueOnce(createMockCursor([]))
-        .mockResolvedValueOnce(createMockCursor([provisionedUser]))
-        .mockResolvedValueOnce(createMockCursor([{ new: updatedUser, old: provisionedUser }]))
-        .mockResolvedValueOnce(createMockCursor([]));
-
-      const result = await userProvisioningService.provisionUser(token);
-      expect(result._key).toBe('user-1');
-      // No legacy lookup, no legacy migration write
-      expect(mockDb.query.mock.calls.length).toBe(4);
     });
 
     it('re-targets the write when the migration write loses the unique-index race (#2659)', async () => {
@@ -1444,6 +1430,22 @@ describe('UserProvisioningService', () => {
       const insertCall = 4;
       expect(stringsOf(insertCall)).toContain('INSERT');
       expect(stringsOf(insertCall)).not.toContain('UPDATE');
+    });
+
+    it('propagates a SECOND write refusal — one recovery, no loop', async () => {
+      // The recovery re-targets once: if the re-targeted write is refused
+      // too (the world moved twice under one sign-in), the error propagates
+      // instead of the recovery looping on a racing target.
+      mockDb.query
+        .mockResolvedValueOnce(createMockCursor([])) // tombstone — miss
+        .mockResolvedValueOnce(createMockCursor([])) // iss_sub read — miss
+        .mockResolvedValueOnce(createMockCursor([])) // legacy lookup — miss
+        .mockRejectedValueOnce(Object.assign(new Error('unique constraint violated'), { errorNum: 1210, code: 409 })) // first INSERT refused
+        .mockResolvedValueOnce(createMockCursor([])) // the re-read misses
+        .mockRejectedValueOnce(Object.assign(new Error('unique constraint violated'), { errorNum: 1210, code: 409 })); // second INSERT refused too
+
+      await expect(userProvisioningService.provisionUser(token)).rejects.toThrow('unique constraint violated');
+      expect(mockDb.query.mock.calls.length).toBe(6); // tomb + read + legacy + INSERT + re-read + INSERT
     });
   });
 });

@@ -1495,10 +1495,12 @@ class AqlToSqlTranslator {
       return { sql: finalSql, params, type };
     }
     {
-      // An UPDATE clause that could not be assembled (no `IN <coll>`, no
-      // `WITH` payload) leaves the statement the SELECT it was: the
-      // filters it collected are put back as ONE WHERE so none is lost
-      // and the SQL stays valid (#2577 review).
+      // An UPDATE clause that could not be assembled — the payload was
+      // read but no `IN <coll>` target matched — leaves the statement the
+      // SELECT it was: the filters it collected are put back as ONE WHERE
+      // so none is lost and the SQL stays valid (#2577 review). The
+      // unreadable-payload cases are refused above (#2564, #2860); the
+      // unmatched-target case is the filed defect #2869.
       if (updateParts) {
         // The RETURN-level filters are NOT re-added here: the SELECT
         // projection already carries the RETURN text, WHERE included

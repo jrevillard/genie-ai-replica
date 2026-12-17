@@ -6136,10 +6136,23 @@ config:validate:
         # an MR that retunes a threshold on ANY of those sides must fail
         # the pin in its own pipeline, not as a red main pipeline after the
         # merge.
-        - "components/okf-server/services/route-knobs.js"
-        - "charts/genieai-umbrella/values.yaml"
-        - "charts/genieai-umbrella/templates/opea/okf-server.yaml"
-        - "charts/genieai-umbrella/templates/opea/retriever.yaml"
+        - "charts/genieai-umbrella/**/*"
+        # The gate READS these trees, so a change on any of them must run
+        # the gate in its OWN pipeline. The entries are TREES, never a
+        # single file: a trigger that names one file rots the moment the
+        # file moves, and a tree is what a component actually is.
+        #
+        # The okf-server hexagon showed what the alternative costs: the
+        # gate was triggered by ONE unrelated file under okf-server, so the
+        # MRs that MOVED that tree never ran it — the break surfaced only
+        # as a red main pipeline, three merges deep, undetected.
+        - "components/okf-server/**/*"
+        - "components/pii-service/**/*"
+        - "components/gov-chat-frontend/src/**/*"
+        - "configs/keycloak/**/*"
+        - "charts/genieai-assets/**/*"
+        - "site/content/en/docs/deploy/**/*"
+        - "docs/**/*"
         # The e2e handle gate (tests/config-validator/__tests__/e2e-handle-locators.test.js)
         # reads the specs: a spec that reintroduces a class locator must fail
         # the gate in the same pipeline, so a change under tests/e2e/ triggers
@@ -6172,6 +6185,9 @@ config:validate:
         # by the tests/e2e glob above.
         - "playwright.config.js"
         - "package.json"
+        # The root lockfile: the config suite parses it (the dependency-free
+        # check reads it), so a lockfile edit runs the gate too.
+        - "package-lock.json"
         # The third file that can silence the gate: the shared rules are
         # spread into both gate entries, so a no-undef override there
         # blinds the gate without touching the other two files.
@@ -6182,9 +6198,8 @@ config:validate:
         - ".husky/pre-commit"
         - "tests/fixtures/config/**/*"
         - "api-gateway-solution/new-config/**/*"
-        - "components/gov-chat-frontend/public/config/genie-ai-config*.json"
+        - "components/gov-chat-frontend/public/config/**/*"
         - "components/gov-chat-frontend/scripts/validate-config-schema.js"
-        - "configs/keycloak/themes/**/*"
         - ".gitlab-ci.yml"
       when: on_success
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'

@@ -685,7 +685,20 @@ describe('Configuration Validation Suite', () => {
       const dockerfile = repo('components/pii-service/Dockerfile');
       const appPy = repo('components/pii-service/app.py');
       const okfConfig = repo('components/okf-server/config.js');
-      const okfPii = repo('components/okf-server/services/pii-service.js');
+      // The PII default moved into the hexagon (MR 4pi, #2711): the legacy
+      // path is a lazy Proxy shim and carries no default. Read whichever file
+      // holds it — the convergence of the two trees is still open, so either
+      // layout has to answer.
+      const okfPii =
+        ['components/okf-server/src/domain/pii/service.js', 'components/okf-server/services/pii-service.js']
+          .map((p) => {
+            try {
+              return fs.readFileSync(path.join(ROOT, p), 'utf8');
+            } catch {
+              return '';
+            }
+          })
+          .find((src) => /PII_CONCEPT_RETRY_PAUSE_MS\)\s*\|\|\s*\d+/.test(src)) || '';
       const out = {};
 
       // ${PII_WEB_CONCURRENCY:-4} in the Dockerfile CMD (uvicorn --workers)
@@ -5107,3 +5120,133 @@ describe('the root Playwright config has a lint home (#1716)', () => {
     expect(pkg.scripts['lint:fix']).toBe('eslint . --fix');
   });
 });
+
+// The gate's own triggers: every file it READS must be covered by one of
+// the job's trigger globs. A read that no trigger covers is a hole: the MR
+// that changes that file never runs the gate, and the break surfaces only
+// as a red default-branch pipeline — after the merge, where nobody is
+// watching the MR anymore. The okf-server hexagon is the proof of the
+// cost: the gate was triggered by ONE unrelated file under okf-server, so
+// the MRs that moved that tree never ran it, and the break surfaced only
+// as a red main pipeline — three merges deep, undetected.
+//
+// The read set is DERIVED from the suite's own reads, so a new read is
+// picked up without touching a list here: the coverage has to follow the
+// code, not a hand-maintained inventory of it.
+describe('the config:validate job triggers on every file the gate reads', () => {
+  const ciFile = path.join(ROOT, '.gitlab-ci.yml');
+  const suiteDir = path.join(ROOT, 'tests/config-validator');
+  let validateChanges;
+  let gateReads;
+
+  beforeAll(() => {
+    validateChanges = parseGitlabCiJobChanges(ciFile, ['config:validate']).get('config:validate');
+    gateReads = collectGateReads(suiteDir);
+  });
+
+  test('every file the gate reads is covered by a trigger', () => {
+    const uncovered = gateReads.filter((read) => !coveredByTrigger(read, validateChanges));
+    expect(uncovered).toEqual([]);
+  });
+
+  test('every trigger is a tree or a gate-owning file', () => {
+    // A trigger that names ONE file inside a component rots the moment that
+    // file moves — and it is the shape that produced the okf-server hole
+    // (one file under okf-server stood for the whole tree). A trigger is
+    // a TREE, or it is a root-level entry point, or it is one of the files
+    // that ARE the gate: the rules that can silence it, the hook that
+    // runs it, the schema validator it invokes. Naming those exactly is
+    // the point — they are what the gate is made of.
+    const oneOff = validateChanges.filter(
+      (trigger) => !trigger.includes('**') && trigger.includes('/') && !GATE_OWNING_FILES.includes(trigger)
+    );
+    expect(oneOff).toEqual([]);
+  });
+
+  test('the okf-server tree is covered — the hexagon witness', () => {
+    // The witness of the hole: the MRs that MOVED the okf-server tree
+    // never ran this gate. Its trigger is the whole tree, not the one
+    // unrelated file that used to stand for it.
+    expect(validateChanges).toContain('components/okf-server/**/*');
+  });
+});
+
+// The files that ARE the gate: the shared rules that can silence it, the
+// hook that runs the lint-staged gate, and the schema validator this job
+// invokes. They are named exactly on purpose — a tree would be vaguer
+// than the thing itself.
+const GATE_OWNING_FILES = [
+  'components/shared/eslint-rules-base.js',
+  'components/gov-chat-frontend/scripts/validate-config-schema.js',
+  '.husky/pre-commit'
+];
+
+// The gate's reads, taken from the suite's own source: `repo('...')` and
+// `path.join(ROOT|REPO, '...')` are the two shapes that read a file. A glob
+// literal is not a read.
+const READ_CALL_SHAPES = [/repo\('([^']+)'\)/g, /path\.join\((?:ROOT|REPO), '([^']+)'\)/g];
+
+const collectGateReads = (suiteDir) => {
+  const found = new Set();
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === 'node_modules') continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+        continue;
+      }
+      if (!entry.name.endsWith('.js')) continue;
+      const src = fs.readFileSync(full, 'utf8');
+      for (const shape of READ_CALL_SHAPES) {
+        for (const match of src.matchAll(shape)) found.add(match[1]);
+      }
+    }
+  };
+  walk(suiteDir);
+  // A glob literal is not a read, and a placeholder ('...') names nothing.
+  return [...found].filter((p) => !p.includes('*') && !/^\.+$/.test(p)).sort();
+};
+
+// GitLab matches the triggers with File.fnmatch(FNM_PATHNAME): `*` stops
+// at a slash, `**` crosses them, `**/` opens zero-or-more directories, `?`
+// is one non-slash character.
+const globToRegExp = (glob) => {
+  let re = '';
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i];
+    if (c === '*' && glob[i + 1] === '*' && glob[i + 2] === '/') {
+      re += '(?:.*/)?';
+      i += 2;
+      continue;
+    }
+    if (c === '*') {
+      if (glob[i + 1] === '*') {
+        re += '.*';
+        i++;
+        continue;
+      }
+      re += '[^/]*';
+      continue;
+    }
+    if (c === '?') {
+      re += '[^/]';
+      continue;
+    }
+    re += c.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+  }
+  return new RegExp('^' + re + '$');
+};
+
+// A file read is covered when a trigger matches it exactly. A DIRECTORY
+// read — a scan root — is covered when a trigger names something inside
+// it: the gate reads files under that root, and the trigger reaches them.
+const coveredByTrigger = (readPath, triggers) => {
+  const abs = path.join(ROOT, readPath);
+  const readIsDir = fs.existsSync(abs) && fs.statSync(abs).isDirectory();
+  return triggers.some((trigger) => {
+    const re = globToRegExp(trigger);
+    if (re.test(readPath)) return true;
+    return readIsDir && triggers.some((t) => t.startsWith(readPath + '/'));
+  });
+};

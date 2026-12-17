@@ -112,7 +112,7 @@ class TestParseCondenseResponse:
         service at import when the condense knob was set to empty.
         ``_env_int`` (now defined above the MULTI_TURN_* constants) must
         return the default for empty / unset / non-numeric values."""
-        from chatqna.genieai_chatqna import _env_int
+        from core.env import int_env as _env_int
 
         # Default path (unset).
         assert _env_int("UNSET_VAR_THAT_DOES_NOT_EXIST_XYZ", 4) == 4

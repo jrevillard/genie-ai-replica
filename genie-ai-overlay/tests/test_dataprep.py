@@ -3500,7 +3500,9 @@ def _scaffold():
     return dp_module._doc_context_scaffold_chars(create_mock_ingest_input())
 
 
-def _model_endpoint(monkeypatch, window=65536, endpoint="http://gpu-test", dead=False, model_id="test-model"):
+def _model_endpoint(
+    monkeypatch, window=65536, endpoint="http://gpu-test", dead=False, model_id="test-model", entries=None
+):
     """Aim dataprep's window discovery at a fake /v1/models endpoint.
 
     Same seam the chatqna window tests use: the real core.model_cache runs
@@ -3526,9 +3528,11 @@ def _model_endpoint(monkeypatch, window=65536, endpoint="http://gpu-test", dead=
         monkeypatch.setattr("httpx.get", _raise)
         return endpoint
 
-    entry = {"id": model_id} if window is None else {"id": model_id, "max_model_len": window}
+    if entries is None:
+        entry = {"id": model_id} if window is None else {"id": model_id, "max_model_len": window}
+        entries = [entry]
     resp = MagicMock()
-    resp.json.return_value = {"data": [entry]}
+    resp.json.return_value = {"data": entries}
 
     def _fake_get(_url, **_kwargs):
         return resp
@@ -3824,6 +3828,40 @@ class TestContextualRetrieval:
         monkeypatch.setattr(dp_module, "DATAPREP_CONTEXTUAL_MODEL", "test-model")
         dp_module.logger.warning.reset_mock()
         dp_module._build_vllm_client_and_window()
+        assert dp_module.logger.warning.call_args_list == []
+
+    def test_named_contextual_model_window_is_discovered_when_listed(self, monkeypatch):
+        """#1202: a multi-model endpoint lists several entries; the window must
+        be the one DATAPREP_CONTEXTUAL_MODEL actually serves — even when it is
+        not the entry the payload lists first — and no mismatch alarm fires
+        (the window IS that model's own)."""
+        _model_endpoint(
+            monkeypatch,
+            entries=[
+                {"id": "small-model", "max_model_len": 2048},
+                {"id": "contextual-model", "max_model_len": 65536},
+            ],
+        )
+        monkeypatch.setattr(dp_module, "DATAPREP_CONTEXTUAL_MODEL", "contextual-model")
+        dp_module.logger.warning.reset_mock()
+        _client, _model, window, _authoritative = dp_module._build_vllm_client_and_window()
+        assert window == 65536
+        assert dp_module.logger.warning.call_args_list == []
+
+    def test_named_contextual_model_listed_first_is_still_served_from_the_map(self, monkeypatch):
+        """The no-alarm case now rides the same per-model lookup: the named
+        model's window comes from the entry map, not from name comparison."""
+        _model_endpoint(
+            monkeypatch,
+            entries=[
+                {"id": "contextual-model", "max_model_len": 16384},
+                {"id": "other-model", "max_model_len": 2048},
+            ],
+        )
+        monkeypatch.setattr(dp_module, "DATAPREP_CONTEXTUAL_MODEL", "contextual-model")
+        dp_module.logger.warning.reset_mock()
+        _client, _model, window, _authoritative = dp_module._build_vllm_client_and_window()
+        assert window == 16384
         assert dp_module.logger.warning.call_args_list == []
 
     @pytest.mark.asyncio

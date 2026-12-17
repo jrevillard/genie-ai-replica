@@ -68,7 +68,12 @@ def _probe(endpoint_url: str) -> dict | None:
     """Probe the vLLM ``/v1/models`` endpoint. Return the first model entry or None.
 
     The entry carries every field the endpoint exposes (``id``, and for vLLM
-    servers ``max_model_len``) so a single HTTP call feeds all accessors.
+    servers ``max_model_len``) so a single HTTP call feeds all accessors. The
+    returned entry additionally carries a ``_windows`` key — a COMPUTED map of
+    ``{model id: coerced max_model_len}`` over every entry the payload lists
+    (not endpoint-provided; the underscore marks it overlay-added). It feeds
+    the per-model window lookup (``get_max_model_len(endpoint, model=...)``)
+    from the same HTTP call.
     """
     headers = endpoint_auth_headers()
     # Explicit verify so the probe is correct regardless of the global
@@ -84,10 +89,16 @@ def _probe(endpoint_url: str) -> dict | None:
         resp.raise_for_status()
         models = resp.json()
         if models.get("data"):
+            windows = {
+                entry["id"]: _coerce_max_model_len(entry.get("max_model_len"))
+                for entry in models["data"]
+                if isinstance(entry, dict) and entry.get("id")
+            }
             entry = models["data"][0]
             if isinstance(entry, dict):
+                entry["_windows"] = windows
                 return entry
-            return {"id": entry}
+            return {"id": entry, "_windows": windows}
         logger.warning("model_cache: no models returned by %s/v1/models", endpoint_url)
     except Exception as e:  # noqa: BLE001 — broad catch is intentional: any probe failure is non-fatal
         logger.warning("model_cache: probe failed for %s: %s", endpoint_url, e)
@@ -140,8 +151,9 @@ def _cached_field(endpoint_url: str, ttl_seconds: int | None, field: str):
     On cache hit (within TTL): return the cached value without probing.
     On cache expiry: re-probe once and refresh every cached field from the
     same payload. On probe failure: serve the stale cached value if one
-    exists (stale > broken), else None. For ``max_model_len`` (the field the
-    chat request path waits on) a failed probe is additionally remembered for
+    exists (stale > broken), else None. For the window fields (``max_model_len``
+    and the per-model ``windows`` map — the fields the chat request path and
+    the ingest budget wait on) a failed probe is additionally remembered for
     NEGATIVE_CACHE_TTL seconds so an unreachable endpoint costs one probe per
     window instead of one per request; ``model_id`` consumers (dataprep and
     retriever labeling) keep retrying on every call.
@@ -160,7 +172,7 @@ def _cached_field(endpoint_url: str, ttl_seconds: int | None, field: str):
     # cache window, answer from the cached entry (stale values when some
     # exist, None otherwise) without re-probing.
     last_fail_ts = entry.get("last_fail_ts") if entry else None
-    if field == "max_model_len" and last_fail_ts is not None and (now - last_fail_ts) < NEGATIVE_CACHE_TTL:
+    if field in ("max_model_len", "windows") and last_fail_ts is not None and (now - last_fail_ts) < NEGATIVE_CACHE_TTL:
         return entry[field]
 
     # Cache miss or expired — re-probe.
@@ -169,6 +181,7 @@ def _cached_field(endpoint_url: str, ttl_seconds: int | None, field: str):
         _cache[endpoint_url] = {
             "model_id": probed.get("id"),
             "max_model_len": _coerce_max_model_len(probed.get("max_model_len")),
+            "windows": probed.get("_windows") or {},
             "ts": now,
         }
         value = _cache[endpoint_url][field]
@@ -189,17 +202,23 @@ def _cached_field(endpoint_url: str, ttl_seconds: int | None, field: str):
     if probed is not None:
         logger.warning("model_cache: %s/v1/models returned an entry with no model id", endpoint_url)
     if entry:
-        if field == "max_model_len":
+        if field in ("max_model_len", "windows"):
             entry["last_fail_ts"] = now
         if probed is None:
             logger.info("model_cache: probe failed for %s, serving stale cached value", endpoint_url)
         return entry[field]
 
-    if field == "max_model_len":
+    if field in ("max_model_len", "windows"):
         # ts stays None: a failure stub must never satisfy the success-TTL
         # hit branch (that would let model-id consumers ride the stub for a
         # full TTL instead of retrying), only last_fail_ts governs here.
-        _cache[endpoint_url] = {"model_id": None, "max_model_len": None, "ts": None, "last_fail_ts": now}
+        _cache[endpoint_url] = {
+            "model_id": None,
+            "max_model_len": None,
+            "windows": None,
+            "ts": None,
+            "last_fail_ts": now,
+        }
     return None
 
 
@@ -221,7 +240,7 @@ def get_model_id(endpoint_url: str, ttl_seconds: int | None = None) -> str | Non
     return _cached_field(endpoint_url, ttl_seconds, "model_id")
 
 
-def get_max_model_len(endpoint_url: str, ttl_seconds: int | None = None) -> int | None:
+def get_max_model_len(endpoint_url: str, ttl_seconds: int | None = None, model: str | None = None) -> int | None:
     """Return the served context window (``max_model_len``), cached like ``get_model_id``.
 
     ``max_model_len`` is a vLLM extension to the OpenAI ``/v1/models`` payload —
@@ -231,11 +250,75 @@ def get_max_model_len(endpoint_url: str, ttl_seconds: int | None = None) -> int 
     Shares the probe and cache entry with ``get_model_id``: one HTTP call
     serves both values.
 
+    With *model* set, the window of THAT model is returned instead of the
+    payload's first entry (a multi-model endpoint lists several): the map is
+    read from the same cache entry, so the per-model lookup costs no extra
+    HTTP call. A model the payload does not list (or whose value cannot serve
+    as a window) answers None with a warning — no knowledge, not the first
+    model's window.
+
     Returns:
         Context window in tokens, or None when the endpoint does not expose
-        the field or was never successfully probed.
+        the field or was never successfully probed (and, with *model*, when
+        that model is not usable in the payload).
     """
-    return _cached_field(endpoint_url, ttl_seconds, "max_model_len")
+    if model is None:
+        return _cached_field(endpoint_url, ttl_seconds, "max_model_len")
+    windows = _cached_field(endpoint_url, ttl_seconds, "windows")
+    if not windows:
+        return None
+    if model not in windows:
+        logger.warning(
+            "model_cache: %s/v1/models does not list %r — no per-model window "
+            "(callers fall back to the first-listed window or their override)",
+            endpoint_url,
+            model,
+        )
+        return None
+    return windows[model]
+
+
+def resolve_serving_window(
+    endpoint_url: str,
+    *,
+    override: int = 0,
+    fallback: int = 0,
+    model: str | None = None,
+) -> tuple[int, bool]:
+    """The serving model's context window, in the shared three-tier rule
+    (#1202): the deployer's override wins, then discovery — the named model's
+    own window when one is named, the payload's first entry otherwise — then
+    the caller's fallback.
+
+    Returns ``(window, authoritative)``. ``authoritative`` is False only for
+    the fallback tier: a GUESS, not knowledge of the served window. The
+    no-answer POSTURE is the caller's, parameterized by the ``fallback``
+    value plus this flag — dataprep fails closed (the smallest supported
+    profile) and refuses to cap an operator's budget against a non-
+    authoritative answer; chatqna falls back to the project-standard Granite
+    window and ignores the flag. The knob-specific warnings (override vs
+    served mismatch, the fail-closed remedy) name each consumer's own env
+    vars and stay at the call sites.
+
+    Args:
+        endpoint_url: Base URL of the vLLM server; empty = no discovery.
+        override: The deployer's explicit window; ``<= 0`` means unset (the
+            sentinel spellings: ``0`` = "not set", negative = "disabled").
+        fallback: The value returned when nothing answers.
+        model: The model the consumer's requests actually name; its own
+            window is preferred over the first-listed entry when the
+            payload lists it.
+    """
+    if override > 0:
+        return override, True
+    if model:
+        named = get_max_model_len(endpoint_url, model=model)
+        if named:
+            return named, True
+    discovered = get_max_model_len(endpoint_url)
+    if discovered:
+        return discovered, True
+    return fallback, False
 
 
 class TokenCountError(ValueError):

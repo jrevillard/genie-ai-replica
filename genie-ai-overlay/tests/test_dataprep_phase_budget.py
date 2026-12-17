@@ -35,6 +35,7 @@ sys.path.insert(0, str(OVERLAY_ROOT))
 # pytest.ini collects this directory alongside tests/, so the stubs are already
 # in place by the time this module is imported.
 import dataprep.genieai_dataprep_arangodb as dataprep  # noqa: E402
+from core import model_cache as core_model_cache  # noqa: E402
 from tests.test_model_http_policy import _called_name  # noqa: E402
 
 
@@ -49,14 +50,24 @@ def _workable_contextual_window(monkeypatch):
     the per-chunk output reservation (512 x batch 4), so every
     real-contextualization test below would be gated out at the derivation
     with DEGRADED_WINDOW_TOO_SMALL before the phase logic it exists to test
-    runs. Stub the discovery seam (dataprep's from-import binding) with a
-    default-profile window instead.
+    runs. Stub the discovery seam with a default-profile window instead.
+
+    Since #1202 the discovery RUN in core.model_cache
+    (``resolve_serving_window``), so the core binding is stubbed too — a
+    one-seam stub would leave the per-model lookup probing the real
+    VLLM_ENDPOINT (localhost:8000) and decide these tests' window by what
+    that host answers. dataprep's own from-import binding keeps its stub for
+    the module-local reads (override-mismatch compare, per-model guard). The
+    extra ``model=None`` keyword is the #1202 per-model lookup parameter.
     """
-    monkeypatch.setattr(dataprep, "get_max_model_len", lambda _url, _ttl=None: 65536)
+    monkeypatch.setattr(dataprep, "get_max_model_len", lambda _url, _ttl=None, model=None: 65536)
+    monkeypatch.setattr(core_model_cache, "get_max_model_len", lambda _url, _ttl=None, model=None: 65536)
     # The model id comes from the same probe; stubbing it too keeps the suite
     # from making real outbound HTTP calls (a probe that answers, or hangs,
-    # would decide what these tests measure).
+    # would decide what these tests measure) — core's, because the named-model
+    # read (discover_model_id) runs in core.
     monkeypatch.setattr(dataprep, "get_model_id", lambda _url, _ttl=None: "test-model")
+    monkeypatch.setattr(core_model_cache, "get_model_id", lambda _url, _ttl=None: "test-model")
 
 
 async def _noop_log(*_args, **_kwargs):

@@ -336,12 +336,23 @@ def _is_definition(text, position):
     return "define" in action
 
 
-def template_texts_from_dir(templates_dir):
-    """(relative name, text) for every template file under a directory."""
-    for path in sorted(templates_dir.rglob("*")):
-        if path.suffix not in TEMPLATE_SUFFIXES or not path.is_file():
+def is_template_file(name):
+    """Whether a relative name names a template file the scan reads."""
+    return Path(name).suffix in TEMPLATE_SUFFIXES
+
+
+def template_texts_from_chart_dir(chart_root):
+    """(relative name, text) for every template file under a chart's
+    `templates/` directory — the CHART ROOT is the argument, so every
+    source type carries the layout convention the same way. Empty for a
+    chart without templates (the cargo shape)."""
+    templates = chart_root / "templates"
+    if not templates.is_dir():
+        return
+    for path in sorted(templates.rglob("*")):
+        if not path.is_file() or not is_template_file(path.name):
             continue
-        yield path.relative_to(templates_dir), path.read_text(
+        yield path.relative_to(templates).as_posix(), path.read_text(
             encoding="utf-8", errors="replace"
         )
 
@@ -357,29 +368,34 @@ def template_texts_from_tarball(tar_path, chart_name):
     dependency: by content, not by filename. A `./` top-level entry
     (the tar -czf layout) is stripped the way Go's archive reader
     strips it when Helm compiles the same tarball. Read-only: the
-    tarball is never extracted to disk.
+    tarball is never extracted to disk. A tarball that cannot be read
+    at all (a partial download) raises the gate's own ValueError —
+    this reader owns the archive's exception taxonomy, not its caller.
     """
+    chart_manifest = f"{chart_name}/Chart.yaml"
     prefix = f"{chart_name}/templates/"
-    with tarfile.open(tar_path, "r:*") as tar:
-        names = [n[2:] if n.startswith("./") else n for n in tar.getnames()]
-        if f"{chart_name}/Chart.yaml" not in names:
-            return None
-        found = []
-        members = sorted(tar.getmembers(), key=lambda m: m.name)
-        for member in members:
-            name = member.name[2:] if member.name.startswith("./") else member.name
-            if (
-                not member.isfile()
-                or not name.startswith(prefix)
-                or not name.endswith(TEMPLATE_SUFFIXES)
-            ):
-                continue
-            handle = tar.extractfile(member)
-            if handle is None:
-                continue
-            text = handle.read().decode("utf-8", errors="replace")
-            found.append((name[len(prefix) :], text))
-        return found
+    try:
+        with tarfile.open(tar_path, "r:*") as tar:
+            found = []
+            matched = False
+            for member in sorted(tar.getmembers(), key=lambda m: m.name):
+                name = member.name.removeprefix("./")
+                if name == chart_manifest:
+                    matched = True
+                if (
+                    not member.isfile()
+                    or not name.startswith(prefix)
+                    or not is_template_file(name)
+                ):
+                    continue
+                handle = tar.extractfile(member)
+                if handle is None:
+                    continue
+                text = handle.read().decode("utf-8", errors="replace")
+                found.append((name[len(prefix) :], text))
+        return found if matched else None
+    except (tarfile.TarError, EOFError, OSError) as error:
+        raise ValueError(f"the gate cannot read {tar_path}: {error}") from error
 
 
 def served_bool_knobs(template_texts, label=""):
@@ -475,41 +491,25 @@ def dependency_scan_targets(chart_dir):
                     f"but {dep_dir} is missing — the gate would silently not "
                     f"check that side"
                 )
-            templates = dep_dir / "templates"
-            if templates.is_dir():
-                # A nameless local dependency is labelled by its
-                # directory, so an unresolved-site message still points
-                # at a file a human can find.
-                found.append(
-                    (template_texts_from_dir(templates), dep.get("name") or dep_dir.name)
-                )
+            # A nameless local dependency is labelled by its directory,
+            # so an unresolved-site message still points at a file a
+            # human can find.
+            found.append(
+                (template_texts_from_chart_dir(dep_dir), dep.get("name") or dep_dir.name)
+            )
             continue
         vendored = chart_dir / "charts" / name
         if vendored.is_dir():
-            # An unpacked registry dependency: whatever it carries is the
-            # side Helm compiles. With templates, scan them; without (a
-            # cargo shape), contribute nothing — FOUND and empty, not
-            # never built.
-            templates = vendored / "templates"
-            found.append(
-                (template_texts_from_dir(templates) if templates.is_dir() else [], name)
-            )
+            # An unpacked registry dependency: whatever it carries is
+            # the side Helm compiles — with templates, scanned; without
+            # (a cargo shape), found and empty. Never named as unread.
+            found.append((template_texts_from_chart_dir(vendored), name))
             continue
-        built = None
         for tarball in sorted((chart_dir / "charts").glob("*.tgz")):
-            try:
-                texts = template_texts_from_tarball(tarball, name)
-            except (tarfile.TarError, EOFError, OSError) as error:
-                # A partial download is a side the gate cannot read —
-                # the gate's own words, never a bare traceback.
-                raise ValueError(
-                    f"the gate cannot read the built dependency {tarball.name}: {error}"
-                ) from error
+            texts = template_texts_from_tarball(tarball, name)
             if texts is not None:
-                built = texts
+                found.append((texts, name))
                 break
-        if built is not None:
-            found.append((built, name))
         else:
             skipped.append((name, repository))
     return found, skipped
@@ -723,7 +723,7 @@ def main(argv):
         print(f"{templates_dir} is missing — the served-knob check cannot run")
         return 1
     chart_dir = templates_dir.parent
-    served, unresolved = served_bool_knobs(template_texts_from_dir(templates_dir))
+    served, unresolved = served_bool_knobs(template_texts_from_chart_dir(chart_dir))
     try:
         dependencies, skipped = dependency_scan_targets(chart_dir)
     except ValueError as error:

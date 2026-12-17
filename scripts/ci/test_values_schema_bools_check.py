@@ -706,6 +706,19 @@ def test_a_vendored_registry_dependency_call_site_the_scan_cannot_read_fails_lou
     assert "cannot read" in output
 
 
+def _pack_tarball(dest, members):
+    """A dependency tarball as `helm package` leaves it: gzip, one
+    member per (path, text) given."""
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for name, text in members.items():
+            data = text.encode("utf-8") if isinstance(text, str) else text
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    dest.write_bytes(buf.getvalue())
+
+
 def _chart_with_built_dependency(tmp_path, types, helper, top=None):
     """A chart plus a BUILT registry dependency — the tarball
     `helm dependency build` leaves in `<chart>/charts/`, whose members
@@ -716,19 +729,13 @@ def _chart_with_built_dependency(tmp_path, types, helper, top=None):
     chart = _chart(tmp_path, types, template="")
     (chart / "Chart.yaml").write_text(REGISTRY_MANIFEST, encoding="utf-8")
     packaged = top or "foreign"
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-        manifest = f"apiVersion: v2\nname: {packaged}\nversion: 1.0.0\n".encode()
-        info = tarfile.TarInfo(f"{packaged}/Chart.yaml")
-        info.size = len(manifest)
-        tar.addfile(info, io.BytesIO(manifest))
-        if helper is not None:
-            text = helper.encode("utf-8")
-            info = tarfile.TarInfo(f"{packaged}/templates/_helpers.tpl")
-            info.size = len(text)
-            tar.addfile(info, io.BytesIO(text))
+    members = {
+        f"{packaged}/Chart.yaml": f"apiVersion: v2\nname: {packaged}\nversion: 1.0.0\n"
+    }
+    if helper is not None:
+        members[f"{packaged}/templates/_helpers.tpl"] = helper
     (chart / "charts").mkdir()
-    (chart / "charts" / "foreign-1.0.0.tgz").write_bytes(buf.getvalue())
+    _pack_tarball(chart / "charts" / "foreign-1.0.0.tgz", members)
     return chart
 
 
@@ -834,18 +841,13 @@ def test_a_non_template_member_in_a_tarball_is_not_a_call_site(tmp_path):
     chart = _chart_with_built_dependency(
         tmp_path, (["boolean", "string"], ["boolean", "string"]), None
     )
-    tarball = chart / "charts" / "foreign-1.0.0.tgz"
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-        readme = COMMON_HELPER.encode("utf-8")
-        info = tarfile.TarInfo("foreign/templates/README.md")
-        info.size = len(readme)
-        tar.addfile(info, io.BytesIO(readme))
-        manifest = b"apiVersion: v2\nname: foreign\nversion: 1.0.0\n"
-        info = tarfile.TarInfo("foreign/Chart.yaml")
-        info.size = len(manifest)
-        tar.addfile(info, io.BytesIO(manifest))
-    tarball.write_bytes(buf.getvalue())
+    _pack_tarball(
+        chart / "charts" / "foreign-1.0.0.tgz",
+        {
+            "foreign/templates/README.md": COMMON_HELPER,
+            "foreign/Chart.yaml": "apiVersion: v2\nname: foreign\nversion: 1.0.0\n",
+        },
+    )
     code, output = _run(chart)
     assert code == 0
     assert "admits the string half (0 knobs" in output
@@ -876,18 +878,14 @@ def test_a_tarball_with_a_dot_slash_top_level_is_still_matched(tmp_path):
     built."""
     chart = _chart(tmp_path, ("boolean", ["boolean", "string"]), "")
     (chart / "Chart.yaml").write_text(REGISTRY_MANIFEST, encoding="utf-8")
-    buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-        manifest = b"apiVersion: v2\nname: foreign\nversion: 1.0.0\n"
-        info = tarfile.TarInfo("./foreign/Chart.yaml")
-        info.size = len(manifest)
-        tar.addfile(info, io.BytesIO(manifest))
-        text = COMMON_HELPER.encode("utf-8")
-        info = tarfile.TarInfo("./foreign/templates/_helpers.tpl")
-        info.size = len(text)
-        tar.addfile(info, io.BytesIO(text))
     (chart / "charts").mkdir()
-    (chart / "charts" / "foreign-1.0.0.tgz").write_bytes(buf.getvalue())
+    _pack_tarball(
+        chart / "charts" / "foreign-1.0.0.tgz",
+        {
+            "./foreign/Chart.yaml": b"apiVersion: v2\nname: foreign\nversion: 1.0.0\n",
+            "./foreign/templates/_helpers.tpl": COMMON_HELPER,
+        },
+    )
     code, output = _run(chart)
     assert code == 1
     assert "data.keycloak.verifyEmail" in output

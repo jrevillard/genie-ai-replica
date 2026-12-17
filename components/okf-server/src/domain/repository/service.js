@@ -51,6 +51,8 @@ const {
  * @param {() => string} deps.uuidv4
  * @param {() => string} deps.mintId - the ledger row _key mint (node:crypto in the wiring)
  * @param {() => Date} [deps.clock] - defaults to the real clock
+ * @param {string} [deps.deleteGraceHours] - OKF_DELETE_GRACE_HOURS, injected
+ *        (the soft-delete grace before purge; defaults to 168h)
  */
 function createRepositoryService(deps) {
   const { store } = deps;
@@ -833,7 +835,9 @@ function createRepositoryService(deps) {
         // A non-numeric value DEGRADES to the default (the legacy Luxon
         // NaN → invalid-DateTime → null spelling): a garbage knob must not
         // abort the delete before the cascade runs (!1491 review round).
-        const graceHoursParsed = parseInt(process.env.OKF_DELETE_GRACE_HOURS || '168', 10);
+        // The knob arrives INJECTED (deps.deleteGraceHours, wired from
+        // process.env by the composition root) - a domain never reads env.
+        const graceHoursParsed = parseInt(deps.deleteGraceHours || '168', 10);
         const graceHours = Number.isFinite(graceHoursParsed) && graceHoursParsed >= 0 ? graceHoursParsed : 168;
         const now = deps.clock ? deps.clock() : new Date();
         const ts = isoUtc(now);

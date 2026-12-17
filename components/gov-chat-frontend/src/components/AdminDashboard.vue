@@ -3928,6 +3928,12 @@ export default {
               // failures) lands in the partial branch, which must not report
               // the duplicates as newly queued either.
               const duplicates = (res?.results || []).filter((r) => r.duplicate).length;
+              // The failure detail sentence — one construction for every
+              // failure arm; the success arm never renders it.
+              const detail = failed.map((r) => r.error || 'unknown error').join('; ');
+              // The NEWLY queued count: successCount includes the duplicate
+              // rows, which this batch never queued.
+              const queued = successCount - duplicates;
 
               if (failureCount === 0) {
                 let queuedMessage;
@@ -3939,7 +3945,6 @@ export default {
                   // the sibling branches' shape. (The fallback carries the
                   // numbers directly, so the no-$i18n path renders them too,
                   // and its replaces are no-ops.)
-                  const queued = successCount - duplicates;
                   const dupToast = `${queued} file(s) queued for ingestion; ${duplicates} already in flight.`;
                   queuedMessage = this.translate('admin.documents.ingestQueuedWithDuplicates', dupToast)
                     .replace('{count}', queued)
@@ -3958,7 +3963,6 @@ export default {
                 this.showNotification(queuedMessage, queuedSeverity);
                 this.selectedDocuments = [];
               } else if (successCount === 0) {
-                const detail = failed.map((r) => r.error || 'unknown error').join('; ');
                 this.showNotification(
                   this.translate('admin.documents.ingestAllFailed', `All {count} file(s) failed: {detail}`)
                     .replace('{count}', count)
@@ -3968,13 +3972,10 @@ export default {
                 // Keep failed selections so the operator can retry
                 this.selectedDocuments = failed.map((r) => r.fileId);
               } else if (duplicates > 0) {
-                // Mixed batch: report only the NEWLY queued count — successCount
-                // includes the duplicate rows, which this batch never queued.
-                // (The key rides the translate( line — the i18n census
-                // extraction is line-based — and the fallback carries the
-                // numbers directly, the sibling branches' shape.)
-                const queued = successCount - duplicates;
-                const detail = failed.map((r) => r.error || 'unknown error').join('; ');
+                // Mixed batch: report only the NEWLY queued count and name the
+                // duplicates. (The key rides the translate( line — the i18n
+                // census extraction is line-based — and the fallback carries
+                // the numbers directly, the sibling branches' shape.)
                 const dupFailToast = `${queued} of ${count} file(s) queued for ingestion; ${duplicates} already in flight. Failed: ${detail}`;
                 this.showNotification(
                   this.translate('admin.documents.ingestPartialQueuedWithDuplicates', dupFailToast)
@@ -3987,7 +3988,6 @@ export default {
                 // Keep failed selections so the operator can retry
                 this.selectedDocuments = failed.map((r) => r.fileId);
               } else {
-                const detail = failed.map((r) => r.error || 'unknown error').join('; ');
                 this.showNotification(
                   this.translate(
                     'admin.documents.ingestPartialFailure',

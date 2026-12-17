@@ -19,8 +19,6 @@
 //   ingest  (promote): usually a NO-OP — the draft graph is already v{N};
 //           only a retracted-then-re-ingested repo (v{N+1} draft, content
 //           still v{N}) or a legacy OKF_{repo_id} graph needs the move.
-//   demote:            v{N} -> v{N+1} (opens the next draft) — NO production
-//                      caller today (retract tears the graph down instead).
 // The edge-endpoint rewrite exists because a collection rename does NOT touch
 // the STORED _from/_to strings inside edge documents — without it every edge
 // dangles (live-caught 2026-08-31: single vertex, zero edges in the ArangoDB
@@ -29,10 +27,10 @@
 //
 // Idempotency (a crash mid-rename must heal on retry, never brick the repo):
 //   source exists, target missing -> rename
-//   source exists, target exists  -> our own leftover (registry
-//                                    ingested_graph_name === target for
-//                                    promote; the working name is repo-private
-//                                    for demote) -> drop target, rename.
+//   source exists, target exists  -> our own leftover (the registry's
+//                                    ingested_graph_name points at the target
+//                                    — promote's allowDropTarget condition)
+//                                    -> drop target, rename.
 //                                    A FOREIGN target throws GRAPH_NAME_CONFLICT
 //                                    (two repos must never share a serving
 //                                    name — e.g. duplicate repo names).
@@ -208,9 +206,9 @@ async function renameGraph(repo, fromGraph, toGraph, { allowDropTarget = false }
       const srcExists = await src.exists();
       const dstExists = await dst.exists();
       if (srcExists && dstExists) {
-        // A leftover target is only OURS when the registry points at it (promote)
-        // — or it is the repo-private working name (demote). Otherwise refuse:
-        // two repos must never silently share a serving graph name.
+        // A leftover target is only OURS when the registry points at it
+        // (promote's allowDropTarget condition). Otherwise refuse: two repos
+        // must never silently share a serving graph name.
         if (!allowDropTarget) {
           throw new GraphLifecycleError(
             'GRAPH_NAME_CONFLICT',

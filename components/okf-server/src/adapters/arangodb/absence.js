@@ -87,7 +87,10 @@ function isArangoCollectionNotFound(err) {
  * above applies).
  */
 function isArangoUniqueViolation(err) {
-  return !!(err && (err.errorNum === 1210 || err.errorNum === 1185 || err.code === 409));
+  if (!err) return false;
+  // Normalized: a driver that stringifies the code ('1210') is the same race.
+  const n = err.errorNum != null ? Number(err.errorNum) : null;
+  return n === 1210 || n === 1185 || err.code === 409 || err.statusCode === 409;
 }
 
 /**
@@ -103,8 +106,9 @@ function isDuplicateCollection(err) {
 
 /**
  * Document read that maps absence to null and rethrows everything else -
- * the eight fetch-then-classify copies across the arangodb stores, in one
- * place. The driver call shape stays exactly
+ * the fetch-then-classify copy six arangodb stores shared, in one place
+ * (same-shape reads remain in evaluation-context, retrieval-config,
+ * model-config, concept-meta, pii and version stores). The driver call shape stays exactly
  * `db.collection(collection).document(id)` (the through-shim suites route
  * the arango mock by statement shape).
  *

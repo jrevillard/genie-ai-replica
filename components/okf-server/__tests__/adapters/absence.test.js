@@ -3,7 +3,11 @@
 // the fetch-with-absence read. Each contract is pinned in both directions
 // (the swallowed case AND the rethrown one) so a guard cannot regress to
 // swallow-all or to a dead condition.
-const { isDuplicateCollection, fetchDocOrNull } = require('../../src/adapters/arangodb/absence');
+const {
+  isDuplicateCollection,
+  fetchDocOrNull,
+  isArangoUniqueViolation
+} = require('../../src/adapters/arangodb/absence');
 
 describe('isDuplicateCollection', () => {
   test('1207 by errorNum (the arangojs shape carries it)', () => {
@@ -58,5 +62,21 @@ describe('fetchDocOrNull', () => {
     await fetchDocOrNull({ collection }, 'okf_repositories', 'r1');
     expect(collection).toHaveBeenCalledWith('okf_repositories');
     expect(document).toHaveBeenCalledWith('r1');
+  });
+});
+
+describe('isArangoUniqueViolation', () => {
+  test('the race shapes: numeric or stringified 1210/1185, and a bare HTTP 409', () => {
+    expect(isArangoUniqueViolation({ errorNum: 1210 })).toBe(true);
+    expect(isArangoUniqueViolation({ errorNum: '1210' })).toBe(true);
+    expect(isArangoUniqueViolation({ errorNum: 1185 })).toBe(true);
+    expect(isArangoUniqueViolation({ code: 409 })).toBe(true);
+    expect(isArangoUniqueViolation({ statusCode: 409 })).toBe(true);
+  });
+
+  test('anything else is not a unique violation', () => {
+    expect(isArangoUniqueViolation({ errorNum: 1205 })).toBe(false);
+    expect(isArangoUniqueViolation(new Error('down'))).toBe(false);
+    expect(isArangoUniqueViolation(null)).toBe(false);
   });
 });

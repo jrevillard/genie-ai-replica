@@ -4,7 +4,7 @@
 // carry-over, #2711). The okf_concepts_meta read behind
 // src/domain/bundle-export/service.js: the domain owns the zip assembly,
 // the store call and the non-fatal branches; the adapter owns the AQL.
-// JSDoc-only — the contract is the shape, asserted by assertPort at the
+// One runtime export (PORT_MEMBERS); the rest is JSDoc — the contract is the shape, asserted by assertPort at the
 // factory end.
 //
 // Method contract:

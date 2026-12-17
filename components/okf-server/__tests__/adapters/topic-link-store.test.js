@@ -73,14 +73,32 @@ test('the lease statements use only the date functions the DEPLOYED database has
   expect(seen).toBeGreaterThan(0); // the check saw a date function to judge
 });
 
-test('each statement declares exactly the binds its operation supplies', () => {
-  const declared = (aql) => new Set([...aql.matchAll(/@(\w+)/g)].map((m) => m[1]));
-  expect(declared(RUN_STATE_AQL)).toEqual(new Set(['collection', 'repo_id', 'patch']));
-  expect(declared(RUN_STATE_READ_AQL)).toEqual(new Set(['collection', 'repo_id']));
-  expect(declared(LEASE_READ_AQL)).toEqual(new Set(['collection', 'repo_id']));
-  expect(declared(LEASE_TAKE_AQL)).toEqual(new Set(['collection', 'repo_id', 'instance', 'fresh_ms', 'hb']));
-  expect(declared(LEASE_REFRESH_AQL)).toEqual(new Set(['collection', 'repo_id', 'instance', 'hb']));
-  expect(declared(LEASE_RELEASE_AQL)).toEqual(new Set(['collection', 'repo_id', 'instance']));
+test('each operation supplies exactly the binds its statement reads', async () => {
+  // driven, not hard-coded: each op runs against a fake db and its bindVars
+  // keys must equal the statement's placeholders (ArangoDB rejects both a
+  // missing bind and an unused one).
+  const calls = [];
+  const getDb = async () => ({
+    query: async (q, binds) => {
+      calls.push({ aql: String(q), binds: binds || {} });
+      return { all: async () => [{ heartbeat: null }] };
+    }
+  });
+  const store = createTopicLinkStore({ getDb });
+  const ops = [
+    () => store.patchRunState('r1', {}),
+    () => store.readRunState('r1'),
+    () => store.readLease('r1'),
+    () => store.takeLease({ repo_id: 'r1', instance: 'i', hb: {}, fresh_ms: 1 }),
+    () => store.refreshLease({ repo_id: 'r1', instance: 'i', hb: {} }),
+    () => store.releaseLease({ repo_id: 'r1', instance: 'i' })
+  ];
+  for (const op of ops) await op();
+  expect(calls).toHaveLength(ops.length);
+  for (const { aql, binds } of calls) {
+    const placeholders = new Set([...aql.matchAll(/@(\w+)/g)].map((m) => m[1]));
+    expect(new Set(Object.keys(binds))).toEqual(placeholders);
+  }
 });
 
 test('the adapter exposes exactly the port, and lease writes report whether a row matched', async () => {

@@ -252,6 +252,19 @@ describe('fetchModelList (the probe)', () => {
       global.fetch = origFetch;
     }
   });
+  test('a NULL fetchImpl falls back to the global (never a transport-looking error)', async () => {
+    const origFetch = global.fetch;
+    global.fetch = jest.fn(async () => ({ ok: true, json: async () => ({ data: [{ id: 'n' }] }) }));
+    try {
+      const svc = createModelConfigService(makeDeps({ fetchImpl: null }));
+      await expect(svc.fetchModelList({ provider: 'openai', base_url: 'https://x/v1', api_key: 'k' })).resolves.toEqual(
+        ['n']
+      );
+    } finally {
+      global.fetch = origFetch;
+    }
+  });
+
   test('the HTTP leg is the INJECTED fetchImpl, not the global', async () => {
     const origFetch = global.fetch;
     global.fetch = jest.fn(async () => {
@@ -372,6 +385,36 @@ describe('the arangodb adapter', () => {
     await store.saveConfig({ _key: 'k', name: 'N' });
     expect(db.createCollection).toHaveBeenCalledWith('okf_model_configs');
   });
+  test('a CODED failure is never swallowed by its wording (a 1205 "conflict" is a fault)', async () => {
+    const db = fakeDb();
+    db.listCollections = async () => [];
+    db.createCollection = jest.fn(async () => {
+      throw { errorNum: 1205, code: 409, message: 'conflict: collection locked' };
+    });
+    const store = createModelConfigStore({
+      getDb: async () => db,
+      isArangoNotFound: (e) => !!e && e.errorNum === 404,
+      logger: fakeLogger()
+    });
+    await expect(store.ensureCollection()).rejects.toMatchObject({ errorNum: 1205 });
+  });
+
+  test('an UNCODED wrapped error matching the wording is tolerated, with a warn', async () => {
+    const logger = fakeLogger();
+    const db = fakeDb();
+    db.listCollections = async () => [];
+    db.createCollection = jest.fn(async () => {
+      throw new Error('collection already exists (wrapped)');
+    });
+    const store = createModelConfigStore({
+      getDb: async () => db,
+      isArangoNotFound: (e) => !!e && e.errorNum === 404,
+      logger
+    });
+    await expect(store.ensureCollection()).resolves.toBe(true);
+    expect(logger.warn).toHaveBeenCalledWith('model_config.create_unclassified', expect.anything());
+  });
+
   test('ensureCollection tolerates the create race (1207) and rethrows anything else', async () => {
     const race = fakeDb();
     race.listCollections = async () => []; // absent -> the create runs

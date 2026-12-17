@@ -1624,7 +1624,6 @@ function createTopicLinkService(deps) {
     normalizeCursor,
     advanceCursor,
     RUN_IN_FLIGHT,
-    // the AQL test contracts
     // factory members
     INSTANCE_ID,
     enabled,

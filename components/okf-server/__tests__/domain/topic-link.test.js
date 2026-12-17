@@ -391,7 +391,7 @@ describe('the store seams', () => {
   });
 
   test('getTopicLinkRunState strips the cursor and reports an interrupted run honestly', async () => {
-    const store = Object.assign({}, FULL_STORE, { queryRows: jest.fn(async () => [{ heartbeat: null }]) });
+    const store = Object.assign({}, FULL_STORE, { readLease: jest.fn(async () => ({ heartbeat: null })) });
     const svc = createTopicLinkService(makeDeps({ store }));
     // no state → null
     expect(await svc.getTopicLinkRunState({ repo_id: 'r1' })).toBeNull();

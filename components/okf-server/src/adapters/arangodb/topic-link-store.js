@@ -26,7 +26,7 @@ const RUN_STATE_AQL =
   REPOS_COLLECTION +
   ' RETURN doc';
 
-/** The run state the poll reads - a projection, never the cursor. */
+/** The run state read (start/resume) - a projection, never the cursor. The 3s POLL reads the lease alone (LEASE_READ_AQL). */
 const RUN_STATE_READ_AQL =
   'LET doc = DOCUMENT(@collection, @repo_id) FILTER doc != null ' +
   'RETURN { topic_links: doc.topic_links, heartbeat: doc.topic_links_heartbeat }';

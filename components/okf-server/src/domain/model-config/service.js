@@ -57,9 +57,12 @@ function createModelConfigService(deps) {
     withSpan,
     env,
     // The HTTP leg is injected like every other effect (the BFF pattern):
-    // the default is the platform fetch, an adapter can replace it.
-    fetchImpl = (...args) => fetch(...args)
+    // the default is the platform fetch, an adapter can replace it. A null
+    // (not undefined) must not become a 'fetchImpl is not a function' that
+    // reads like a transport error.
+    fetchImpl
   } = deps;
+  const httpFetch = typeof fetchImpl === 'function' ? fetchImpl : (...args) => fetch(...args);
   assertPort(store, 'model-config-store', PORT_MEMBERS);
 
   /** Strip the key for ANY read path — the UI sees a hint, never the secret.
@@ -317,7 +320,7 @@ function createModelConfigService(deps) {
     const timer = setTimeout(() => ctrl.abort(), LIST_TIMEOUT_MS);
     let resp;
     try {
-      resp = await fetchImpl(url, { headers, signal: ctrl.signal });
+      resp = await httpFetch(url, { headers, signal: ctrl.signal });
     } catch (e) {
       throw httpErr('MODEL_LIST_FAILED', 502, `could not reach ${url}: ${e.message}`);
     } finally {
@@ -414,7 +417,7 @@ function createModelConfigService(deps) {
     const timer = setTimeout(() => ctrl.abort(), TEST_TIMEOUT_MS);
     let resp;
     try {
-      resp = await fetchImpl(url, { method: 'POST', headers, body, signal: ctrl.signal });
+      resp = await httpFetch(url, { method: 'POST', headers, body, signal: ctrl.signal });
     } catch (e) {
       return { ok: false, error: `could not reach ${url}: ${e.message}` };
     } finally {

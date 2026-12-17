@@ -25,10 +25,14 @@ function createModelConfigStore({ getDb, isArangoNotFound, logger }) {
           await db.createCollection(COLLECTION);
         } catch (e) {
           // 1207 = duplicate collection (the same rule the other ensure-first
-          // twins use); the message regex stays for wrapped driver errors that
-          // lost the number.
-          const code = e && (e.errorNum || e.code);
-          if (Number(code) !== 1207 && !/conflict|duplicate|exists/i.test(String(e && e.message))) throw e;
+          // twins use). The message regex is a last resort for a WRAPPED error
+          // that carries no numeric code at all - a coded error never matches
+          // it by wording (a 1205 'conflict: collection locked' is a fault).
+          const code = e && (e.errorNum != null ? e.errorNum : e.code);
+          const coded = code != null && Number.isFinite(Number(code));
+          if (coded ? Number(code) !== 1207 : !/conflict|duplicate|exists/i.test(String(e && e.message))) throw e;
+          if (!coded)
+            logger.warn('model_config.create_unclassified', { message: String(e && e.message).slice(0, 200) });
           created = false;
         }
         if (created) logger.info('model_config.collection_created', { name: COLLECTION });

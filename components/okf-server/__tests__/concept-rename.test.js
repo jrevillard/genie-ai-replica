@@ -88,7 +88,7 @@ describe('renameConcept (#2231 — the id follows the filename, references follo
     // rewrite (legacy entries carry {target, label}, topic-link entries
     // {to_concept_id, label, type}) - a rebuild from selected fields would
     // silently drop the rest.
-    expect(follow).toMatch(/MERGE\(l,\s*\{\s*to_concept_id:\s*@new\s*\}\)/);
+    expect(follow).toMatch(/MERGE\(l,\s*\{\s*to_concept_id:\s*@new_id\s*\}\)/);
     expect(follow).not.toMatch(/\{\s*to_concept_id:[^}]*label:[^}]*\}/);
   });
 

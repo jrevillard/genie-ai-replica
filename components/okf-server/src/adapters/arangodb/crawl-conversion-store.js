@@ -73,7 +73,7 @@ function createCrawlConversionStore({ getDb }) {
 
     async fetchRepoDoc(repoId) {
       const db = await getDb();
-      return await fetchDocOrNull(db, COLLECTION, repoId);
+      return fetchDocOrNull(db, COLLECTION, repoId);
     }
   };
   assertPort(store, 'crawl-conversion-store', [

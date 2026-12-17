@@ -115,6 +115,10 @@ const KNOWN_ADAPTER_PACKAGES = {
 };
 
 const SKIP = new Set(['node_modules', 'coverage', 'coverage-json', 'logs', 'reports']);
+const SOURCE_EXT = /\.(js|cjs|mjs)$/;
+// the shared-lib spec spelling, wherever it appears (the Dockerfile's shared-lib
+// is a logical module, not a filesystem path)
+const SHARED_LIB_RE = /(^|\/)shared(-lib|\/lib)(\/|$)/;
 
 // ancestors: the realpath chain of the directories being descended, so a
 // symlink loop (revisiting an ancestor) stops while a diamond (two links to
@@ -133,7 +137,7 @@ function walk(dir, ancestors = new Set()) {
       return [];
     }
     if (st.isDirectory()) return SKIP.has(e.name) ? [] : walk(full, chain);
-    return st.isFile() && /\.(js|cjs|mjs)$/.test(e.name) ? [full] : [];
+    return st.isFile() && SOURCE_EXT.test(e.name) ? [full] : [];
   });
 }
 
@@ -177,7 +181,7 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
       // relative prefix resolves to: treat it as a library target (target
       // null), so R1 catches it in domain/ and the path rules never see it.
       // The regex deliberately matches any directory named shared/lib.
-      const logical = /(^|\/)shared(-lib|\/lib)(\/|$)/.test(spec);
+      const logical = SHARED_LIB_RE.test(spec);
       const target = logical
         ? null
         : spec.startsWith('.')
@@ -272,7 +276,7 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
       const key = parts.length > 1 ? `adapters/${parts[0]}` : 'adapters/·root';
       const set = new Set(out[key] || []);
       for (const { spec, target } of scan(file).imports) {
-        if (/(^|\/)shared(-lib|\/lib)(\/|$)/.test(spec)) set.add('shared-lib');
+        if (SHARED_LIB_RE.test(spec)) set.add('shared-lib');
         else if (target === null && !spec.startsWith('.')) set.add(spec);
       }
       out[key] = [...set].sort();
@@ -326,7 +330,7 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
     return v;
   }
 
-  return { c1, r1, c2, c3, c4, dynamicRequires, adapterLegacyEdges, adapterPackages };
+  return { c1, r1, c2, c3, c4, dynamicRequires, adapterLegacyEdges, adapterPackages, scan };
 }
 
 const gate = makeGate(ROOT);
@@ -347,13 +351,15 @@ describe('architecture: import boundaries', () => {
   test('the gate actually inspects files', () => {
     // A gate that matches nothing passes forever. The legacy tree always
     // carries files, so an empty scan means the walker broke. src/ is
-    // populated since the first slice, so its walk is asserted too (the
-    // BFF's final-state form).
-    expect(walk(ROOT).length).toBeGreaterThan(0);
-    expect(walk(path.join(ROOT, 'src')).length).toBeGreaterThan(0);
-    // ...and it sees the whole hexagon, not one stray file.
-    expect(walk(path.join(ROOT, 'src', 'domain')).length).toBeGreaterThan(20);
-    expect(walk(path.join(ROOT, 'src', 'adapters')).length).toBeGreaterThan(20);
+    // populated since the first slice, so its share is asserted too (the
+    // BFF's final-state form), and the hexagon's two cores cannot be one
+    // stray file - one walk, filtered.
+    const all = walk(ROOT);
+    const under = (prefix) => all.filter((f) => f.startsWith(prefix + path.sep)).length;
+    expect(all.length).toBeGreaterThan(0);
+    expect(under(path.join(ROOT, 'src'))).toBeGreaterThan(0);
+    expect(under(path.join(ROOT, 'src', 'domain'))).toBeGreaterThan(20);
+    expect(under(path.join(ROOT, 'src', 'adapters'))).toBeGreaterThan(20);
   });
 
   test('every zone directory exists', () => {
@@ -518,13 +524,11 @@ describe('architecture: import boundaries', () => {
     const offenders = [];
     for (const file of walk(host)) {
       if (file === compositionRoot) continue;
-      const code = stripComments(fs.readFileSync(file, 'utf8'));
-      const re = /require\(\s*['"]([^'"]+)['"]\s*\)/g;
-      let m;
-      while ((m = re.exec(code))) {
-        const spec = m[1];
-        if (!spec.startsWith('.')) continue;
-        const target = path.resolve(path.dirname(file), spec);
+      // the gate's OWN scan (cached, and it reads require() AND import()):
+      // a private regex here would drift from it
+      for (const { spec, target: resolved } of gate.scan(file).imports) {
+        if (!spec.startsWith('.') || resolved === null) continue;
+        const target = resolved;
         if (target === adapters || target.startsWith(adapters + path.sep)) {
           offenders.push(`${path.relative(ROOT, file)} -> ${spec}`);
         }

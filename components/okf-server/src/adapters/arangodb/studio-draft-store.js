@@ -9,26 +9,15 @@
 
 const { PORT_MEMBERS, DRAFTS_COLLECTION: COLLECTION } = require('../../ports/studio-draft-store');
 const { assertPort } = require('../../domain/port-check');
-const { isDuplicateCollection } = require('./absence');
+const { createCollectionIfAbsent } = require('./absence');
 
 function createStudioDraftStore({ getDb, logger }) {
   let ensured = false;
   const ensureOn = async (db) => {
     if (ensured) return;
     logger.info('okf.studio_draft.ensure_collection', { name: COLLECTION });
-    const existing = new Set((await db.listCollections()).map((c) => c.name));
-    if (!existing.has(COLLECTION)) {
-      let created = true;
-      try {
-        await db.createCollection(COLLECTION);
-      } catch (err) {
-        // 1207 = duplicate collection: a concurrent first request created it
-        // first, which is fine - the collection is there either way. Any
-        // other failure is real and propagates.
-        if (!isDuplicateCollection(err)) throw err;
-        created = false;
-      }
-      if (created) logger.info('okf.studio_draft.collection_created', { name: COLLECTION });
+    if (await createCollectionIfAbsent(db, COLLECTION)) {
+      logger.info('okf.studio_draft.collection_created', { name: COLLECTION });
     }
     const col = db.collection(COLLECTION);
     const idx = (await col.indexes()).map((i) => i.fields.join(','));

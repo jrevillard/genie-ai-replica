@@ -40,7 +40,6 @@ test('every statement exists (the pin is not vacuous)', () => {
   for (const [name, aql] of Object.entries(ALL_AQL)) {
     expect(typeof aql).toBe('string');
     expect(aql.length).toBeGreaterThan(0);
-    expect(name && aql).toBeTruthy();
   }
   expect(REPOS_COLLECTION).toBe('okf_repositories');
 });

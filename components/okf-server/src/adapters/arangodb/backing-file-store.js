@@ -39,7 +39,7 @@ function createBackingFileStore({ getDb }) {
 
     async fetchRepoDoc(repoId) {
       const db = await getDb();
-      return await fetchDocOrNull(db, COLLECTION, repoId);
+      return fetchDocOrNull(db, COLLECTION, repoId);
     },
 
     async findFileById(fileId) {

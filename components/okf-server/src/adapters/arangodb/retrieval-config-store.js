@@ -6,7 +6,7 @@
 // via the adapter-local twins (./absence.js — the C3 tool-dir rule).
 
 const { assertPort } = require('../../domain/port-check');
-const { isArangoNotFound, isArangoConflict } = require('./absence');
+const { isArangoConflict, fetchDocOrNull } = require('./absence');
 
 const COLLECTION = 'okf_system_config';
 
@@ -14,12 +14,8 @@ function createRetrievalConfigStore({ getDb }) {
   const store = {
     async fetchConfigDoc(key) {
       const db = await getDb();
-      try {
-        return await db.collection(COLLECTION).document(key);
-      } catch (err) {
-        if (!isArangoNotFound(err)) throw err; // real failure — surface it, never mask as "no row"
-        return null;
-      }
+      // real failure surfaces, never masked as "no row"
+      return fetchDocOrNull(db, COLLECTION, key);
     },
 
     async saveConfigDoc(key, doc) {

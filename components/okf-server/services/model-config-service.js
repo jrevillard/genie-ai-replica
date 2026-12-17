@@ -38,8 +38,7 @@ function build() {
     openAiChatUrl: (base) => require('../src/domain/model-config/llm-url').openAiChatUrl(base),
     adaptiveChatCompletion: (...a) => require('./adaptive-llm-call').adaptiveChatCompletion(...a),
     withSpan,
-    env: process.env,
-    fetchImpl: (...args) => globalThis.fetch(...args)
+    env: process.env
   });
   Object.assign(STATIC_VALUES, {
     listConfigs: promote('listConfigs'),

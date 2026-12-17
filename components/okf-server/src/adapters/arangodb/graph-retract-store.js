@@ -17,7 +17,7 @@ function createGraphRetractStore({ getDb }) {
   const store = {
     async fetchRepoDoc(repoId) {
       const db = await getDb();
-      return await fetchDocOrNull(db, 'okf_repositories', repoId);
+      return fetchDocOrNull(db, 'okf_repositories', repoId);
     },
 
     async listGraphs() {

@@ -9,6 +9,7 @@
 
 const { PORT_MEMBERS } = require('../../ports/model-config-store');
 const { assertPort } = require('../../domain/port-check');
+const { isDuplicateCollection } = require('./absence');
 
 const COLLECTION = 'okf_model_configs';
 
@@ -30,7 +31,7 @@ function createModelConfigStore({ getDb, isArangoNotFound, logger }) {
           // it by wording (a 1205 'conflict: collection locked' is a fault).
           const code = e && (e.errorNum != null ? e.errorNum : e.code);
           const coded = code != null && Number.isFinite(Number(code));
-          if (coded ? Number(code) !== 1207 : !/conflict|duplicate|exists/i.test(String(e && e.message))) throw e;
+          if (coded ? !isDuplicateCollection(e) : !/conflict|duplicate|exists/i.test(String(e && e.message))) throw e;
           if (!coded)
             logger.warn('model_config.create_unclassified', { message: String(e && e.message).slice(0, 200) });
           created = false;

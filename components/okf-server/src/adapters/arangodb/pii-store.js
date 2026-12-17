@@ -7,7 +7,7 @@
 
 const { PORT_MEMBERS } = require('../../ports/pii-store');
 const { assertPort } = require('../../domain/port-check');
-const { isArangoNotFound, isArangoUniqueViolation, isDuplicateCollection } = require('./absence');
+const { isArangoNotFound, isArangoUniqueViolation, createCollectionIfAbsent, fetchDocOrNull } = require('./absence');
 
 const META = 'okf_concepts_meta';
 const REPOS = 'okf_repositories';
@@ -66,12 +66,7 @@ function createPiiStore({ getDb, aql }) {
       await (await getDb()).collection(META).update(key, patch);
     },
     getRepoDoc: async (repo_id) => {
-      try {
-        return await (await getDb()).collection(REPOS).document(repo_id);
-      } catch (err) {
-        if (!isArangoNotFound(err)) throw err;
-        return null;
-      }
+      return fetchDocOrNull(await getDb(), REPOS, repo_id);
     },
     updateRepoDoc: async (repo_id, patch) => {
       await (await getDb()).collection(REPOS).update(repo_id, patch);
@@ -156,16 +151,7 @@ function createPiiStore({ getDb, aql }) {
       return async () => {
         if (ensured) return true;
         const db = await getDb();
-        const existing = new Set((await db.listCollections()).map((c) => c.name));
-        if (!existing.has(PII_SCAN_RUNS_COLLECTION)) {
-          try {
-            await db.createCollection(PII_SCAN_RUNS_COLLECTION);
-          } catch (err) {
-            // 1207 = duplicate collection: a concurrent first scan created it
-            // first. Any other failure is real and propagates.
-            if (!isDuplicateCollection(err)) throw err;
-          }
-        }
+        await createCollectionIfAbsent(db, PII_SCAN_RUNS_COLLECTION);
         const col = db.collection(PII_SCAN_RUNS_COLLECTION);
         const idx = (await col.indexes()).map((i) => i.fields.join(','));
         if (!idx.includes('repo_id')) {

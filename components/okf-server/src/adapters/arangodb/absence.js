@@ -126,11 +126,34 @@ async function fetchDocOrNull(db, collection, id) {
   }
 }
 
+/**
+ * Ensure a collection exists, tolerating the create race - the ONE rule the
+ * ensure-first stores share. Answers whether THIS call created it (the
+ * ..._collection_created log reads that), never whether it exists.
+ *
+ * @param {object} db
+ * @param {string} name
+ * @returns {Promise<boolean>} true when this call created the collection
+ */
+async function createCollectionIfAbsent(db, name) {
+  const existing = new Set((await db.listCollections()).map((c) => c.name));
+  if (existing.has(name)) return false;
+  try {
+    await db.createCollection(name);
+    return true;
+  } catch (err) {
+    // a concurrent first request created it - any other failure propagates
+    if (!isDuplicateCollection(err)) throw err;
+    return false;
+  }
+}
+
 module.exports = {
   isArangoNotFound,
   isArangoConflict,
   isArangoCollectionNotFound,
   isArangoUniqueViolation,
   isDuplicateCollection,
-  fetchDocOrNull
+  fetchDocOrNull,
+  createCollectionIfAbsent
 };

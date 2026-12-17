@@ -11,16 +11,17 @@ function fakeDb({ rows = [], documentAnswer, replaceError, createError } = {}) {
   let exists = false;
   return {
     calls,
+    listCollections: async () => (exists ? [{ name: COLLECTION }] : []),
+    createCollection: async () => {
+      calls.create += 1;
+      if (createError) throw createError;
+      exists = true;
+    },
     collection(name) {
       expect(name).toBe(COLLECTION);
       return {
         async exists() {
           return exists;
-        },
-        async create() {
-          calls.create += 1;
-          if (createError) throw createError;
-          exists = true;
         },
         async save(doc) {
           calls.save.push(doc);

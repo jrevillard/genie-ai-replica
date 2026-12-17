@@ -18,7 +18,7 @@ function createVersionStore({ getDb }) {
   const store = {
     async fetchRepoDoc(repoId) {
       const db = await getDb();
-      return await fetchDocOrNull(db, REPOS, repoId);
+      return fetchDocOrNull(db, REPOS, repoId);
     },
 
     async fetchCurrentFingerprintRows(repoId) {
@@ -34,12 +34,7 @@ function createVersionStore({ getDb }) {
 
     async fetchManifest(key) {
       const db = await getDb();
-      try {
-        return await db.collection(VERSIONS).document(key);
-      } catch (err) {
-        if (!isArangoNotFound(err)) throw err;
-        return null;
-      }
+      return fetchDocOrNull(db, VERSIONS, key);
     },
 
     async hasPendingBundles(repoId) {

@@ -14,7 +14,8 @@ const {
   parseAnsibleImages,
   parseGitlabCiImages,
   parseGitlabCiJobChanges,
-  parseComposeServiceContracts
+  parseComposeServiceContracts,
+  parseComposeServiceBlock
 } = require('../validators/parse-compose');
 const { parseEnvTemplateImageVars } = require('../validators/parse-env-template');
 const { extractCiShellBlocks } = require('../validators/extract-ci-shell');
@@ -996,7 +997,16 @@ describe('Configuration Validation Suite', () => {
 
     test('the ragas-service compose block carries judge/embedder env with inherited defaults', () => {
       const full = fs.readFileSync(COMPOSE_FILE, 'utf8');
-      const block = full.slice(full.indexOf('  ragas-service:'), full.indexOf('  document-repository:'));
+      // The block is bounded by the NEXT service key (the shared parser):
+      // slicing to document-repository swallowed agent-service and
+      // retrieval-service, so a row asserted here could match a sibling
+      // and stay green with the ragas row deleted.
+      const block = parseComposeServiceBlock(full, 'ragas-service');
+      // #2771: the deployment's own base + bearer are the anchor of the
+      // #1209 scoping rule — without them it is inert and the injected
+      // judge key travels to any judge base.
+      expect(block).toMatch(/- VLLM_ENDPOINT=\$\{VLLM_ENDPOINT:-http:\/\/vllm:8000\}/);
+      expect(block).toMatch(/- VLLM_API_KEY=\$\{VLLM_API_KEY:-\}/);
       expect(block).toMatch(/- RAGAS_JUDGE_BASE_URL=\$\{RAGAS_JUDGE_BASE_URL:-http:\/\/vllm:8000\/v1\}/);
       expect(block).toMatch(/- RAGAS_JUDGE_MODEL=\$\{RAGAS_JUDGE_MODEL:-\$\{VLLM_LLM_MODEL_ID:-\}\}/);
       expect(block).toMatch(/- RAGAS_INTERNAL_SECRET=\$\{RAGAS_INTERNAL_SECRET:-\$\{OKF_INTERNAL_SECRET:-\}\}/);
@@ -1066,7 +1076,7 @@ describe('Configuration Validation Suite', () => {
     test('the judge cache + liveness-horizon vars land in all four sites (2026-10-18 batch)', () => {
       // compose: sidecar carries the cache; okf-server carries the horizon
       const full = fs.readFileSync(COMPOSE_FILE, 'utf8');
-      const ragasBlock = full.slice(full.indexOf('  ragas-service:'), full.indexOf('  document-repository:'));
+      const ragasBlock = parseComposeServiceBlock(full, 'ragas-service');
       expect(ragasBlock).toMatch(/- RAGAS_LLM_CACHE=\$\{RAGAS_LLM_CACHE:-1\}/);
       expect(ragasBlock).toMatch(/- RAGAS_LLM_CACHE_DIR=\$\{RAGAS_LLM_CACHE_DIR:-\/tmp\/ragas-llm-cache\}/);
       const okfBlock = full.slice(full.indexOf('  okf-server:'), full.indexOf('  pii-service:'));
@@ -1098,7 +1108,7 @@ describe('Configuration Validation Suite', () => {
       // unreachable. 1 lets an operator whose judge has NOT been repointed
       // replay them (and migrate each to the new key on read); 0 is strict.
       const full = fs.readFileSync(COMPOSE_FILE, 'utf8');
-      const ragasBlock = full.slice(full.indexOf('  ragas-service:'), full.indexOf('  document-repository:'));
+      const ragasBlock = parseComposeServiceBlock(full, 'ragas-service');
       expect(ragasBlock).toMatch(/- RAGAS_LLM_CACHE_LEGACY=\$\{RAGAS_LLM_CACHE_LEGACY:-0\}/);
       const envText = fs.readFileSync(ENV_FILE, 'utf8');
       expect(envText).toMatch(/^#\s*RAGAS_LLM_CACHE_LEGACY=0.*$/m);
@@ -1114,7 +1124,7 @@ describe('Configuration Validation Suite', () => {
       // dropped. The client now caps its own concurrency and retries a 429
       // with jitter.
       const full = fs.readFileSync(COMPOSE_FILE, 'utf8');
-      const ragasBlock = full.slice(full.indexOf('  ragas-service:'), full.indexOf('  document-repository:'));
+      const ragasBlock = parseComposeServiceBlock(full, 'ragas-service');
       expect(ragasBlock).toMatch(/- RAGAS_LLM_MAX_CONCURRENCY=\$\{RAGAS_LLM_MAX_CONCURRENCY:-8\}/);
       expect(ragasBlock).toMatch(/- RAGAS_LLM_MAX_RETRIES=\$\{RAGAS_LLM_MAX_RETRIES:-5\}/);
       const envText = fs.readFileSync(ENV_FILE, 'utf8');
@@ -1137,7 +1147,7 @@ describe('Configuration Validation Suite', () => {
       // also a sovereignty leak: per-call usage telemetry must not leave a
       // public-sector deployment.
       const full = fs.readFileSync(COMPOSE_FILE, 'utf8');
-      const ragasBlock = full.slice(full.indexOf('  ragas-service:'), full.indexOf('  document-repository:'));
+      const ragasBlock = parseComposeServiceBlock(full, 'ragas-service');
       expect(ragasBlock).toMatch(/- RAGAS_DO_NOT_TRACK=\$\{RAGAS_DO_NOT_TRACK:-true\}/);
       const envText = fs.readFileSync(ENV_FILE, 'utf8');
       expect(envText).toMatch(/^#\s*RAGAS_DO_NOT_TRACK=true.*$/m);
@@ -1156,7 +1166,7 @@ describe('Configuration Validation Suite', () => {
       // reachable from the deployment — a call that exceeds it scores NULL
       // for its row without erroring the run.
       const full = fs.readFileSync(COMPOSE_FILE, 'utf8');
-      const ragasBlock = full.slice(full.indexOf('  ragas-service:'), full.indexOf('  document-repository:'));
+      const ragasBlock = parseComposeServiceBlock(full, 'ragas-service');
       expect(ragasBlock).toMatch(/- RAGAS_EVAL_MAX_WORKERS=\$\{RAGAS_EVAL_MAX_WORKERS:-8\}/);
       expect(ragasBlock).toMatch(/- RAGAS_EVAL_BATCH_ROWS=\$\{RAGAS_EVAL_BATCH_ROWS:-1\}/);
       expect(ragasBlock).toMatch(/- RAGAS_EVAL_TIMEOUT_SECONDS=\$\{RAGAS_EVAL_TIMEOUT_SECONDS:-600\}/);

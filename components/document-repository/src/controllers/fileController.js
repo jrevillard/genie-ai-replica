@@ -1343,6 +1343,30 @@ class FileController {
     // True only when this call cleared the document's existing chunks below.
     let clearedPreviously = false;
     if (status === 'ingested with warnings') {
+      // #1262: probe BEFORE the destructive retract. The clear below deletes a
+      // STILL-RUNNING task's in-flight chunks without cancelling it, and the
+      // 409 that then answered the ingest marked the file 'Ingestion Error'
+      // while the live task went on writing its own final status — two
+      // writers owning one status, and the re-ingest racing the very ingest
+      // that made the request redundant. When a task is alive, do neither:
+      // the live task owns the file; surface the duplicate exactly the way
+      // the normal path's 409 carve-out does (INFO log row, 409 to the
+      // client / `duplicate: true` in the batch). A failed probe (dataprep
+      // unreachable) fails OPEN — the degraded re-ingest is the operator's
+      // remedy for incomplete chunks, and an unreachable dataprep would fail
+      // the retract or the ingest on its own.
+      if (await this._dataprepTaskAlive(file.file_id)) {
+        await this._writeIngestionLog(
+          fileId,
+          'INFO',
+          'Re-ingest request ignored: an ingest for this file is already running — the live task owns the file'
+        );
+        const busyErr = new Error(
+          'An ingest for this file is already running. Wait for it to finish before starting another one.'
+        );
+        busyErr.ingestAlreadyRunning = true;
+        throw busyErr;
+      }
       const retractUrl = `${config.dataprep.host}:${config.dataprep.port}${config.dataprep.retractPath}`;
       logger.debug(
         `[FILE-CONTROLLER] Clearing previously ingested chunks for degraded file ${fileId} before re-ingest`
@@ -1495,6 +1519,23 @@ class FileController {
       });
     } catch (logErr) {
       logger.error(`Failed to write ingestion log for ${fileId}: ${logErr.message}`);
+    }
+  }
+
+  /** Dataprep task liveness probe (POST /v1/dataprep/task_status, body
+   * {fileId} → {alive}) — the same endpoint okf-server's dataprepTaskAlive
+   * consumes. False on ANY failure: dead/unknown = safe to proceed, so a
+   * dataprep outage never blocks the degraded re-ingest remedy (#1262). */
+  async _dataprepTaskAlive(fileId) {
+    try {
+      const probe = await axios.post(
+        `${config.dataprep.host}:${config.dataprep.port}${config.dataprep.taskStatusPath}`,
+        { fileId }
+      );
+      return !!(probe.data && probe.data.alive);
+    } catch (err) {
+      logger.warn(`[FILE-CONTROLLER] Task liveness probe failed for ${fileId} — treating task as dead: ${err.message}`);
+      return false;
     }
   }
 

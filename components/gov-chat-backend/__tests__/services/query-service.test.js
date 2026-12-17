@@ -1401,9 +1401,19 @@ describe('QueryService', () => {
         abstained: null,
         agent_run: { outcome: 'interrupted' }
       });
+      // The shipped finalize also persists the metadata block it was handed
+      // (the pause/resume cluster writes it) and asks for the updated doc.
       expect(mockQueriesCollection.update).toHaveBeenCalledWith(
         'q1',
-        expect.objectContaining({ response: 'partial', isAnswered: false })
+        expect.objectContaining({
+          response: 'partial',
+          isAnswered: false,
+          metadata: expect.objectContaining({
+            answer_interrupted: true,
+            agent_run: { outcome: 'interrupted' }
+          })
+        }),
+        { returnNew: true }
       );
     });
 

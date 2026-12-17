@@ -509,16 +509,18 @@ const userProvisioningService = {
     // explicit that an UPSERT search expression matching more than one
     // document updates an UNDEFINED one, and that "make sure by other
     // means that at most one document matches". Naming the _key is that
-    // other means: no index is load-bearing for the write's target.
-    const existingCursor = await db.query(
+    // other means: no index is load-bearing for the write's target. The
+    // write's race recovery re-runs this same lookup (one home, so the two
+    // cannot drift).
+    const provisionIdentityLookup = () =>
       aql`
         FOR u IN users
           FILTER u.iss_sub == ${issSub}
           SORT u._key
           LIMIT 1
           RETURN u
-      `
-    );
+      `;
+    const existingCursor = await db.query(provisionIdentityLookup());
     let targetUser = await existingCursor.next();
 
     const isReactivation = !!targetUser && targetUser.deleted === true;
@@ -642,17 +644,44 @@ const userProvisioningService = {
     // read (or the migration) chose, INSERT only when the read matched
     // nothing. INSERT carries no OLD — the shape both branches return keeps
     // the { new } access below.
-    const cursor = await db.query(
-      targetUser
-        ? aql`
-            UPDATE { _key: ${targetUser._key} } WITH ${updateDoc} IN users
-            RETURN { new: NEW, old: OLD }
-          `
-        : aql`
-            INSERT ${newDoc} IN users
-            RETURN { new: NEW }
-          `
-    );
+    //
+    // The read and the write race other replicas (the in-flight lock is
+    // per-process): a concurrent provision of the same NEW identity wins the
+    // unique index (errorNum 1210), and a concurrent erasure cleanup can
+    // REMOVE the read's document before the keyed UPDATE runs (errorNum
+    // 1202). Either way the world changed between the read and the write —
+    // ONE re-read re-targets the write at what is there now (UPDATE what the
+    // re-read names, INSERT when it names nothing — what the old UPSERT
+    // would have done), and the tombstone re-check below still guards the
+    // erasure. A second refusal propagates: one recovery, no loop.
+    const write = () =>
+      db.query(
+        targetUser
+          ? aql`
+              UPDATE { _key: ${targetUser._key} } WITH ${updateDoc} IN users
+              RETURN { new: NEW, old: OLD }
+            `
+          : aql`
+              INSERT ${newDoc} IN users
+              RETURN { new: NEW }
+            `
+      );
+
+    let cursor;
+    try {
+      cursor = await write();
+    } catch (writeError) {
+      const refused = writeError && (writeError.errorNum === 1210 || writeError.errorNum === 1202);
+      if (!refused) {
+        throw writeError;
+      }
+      logger.info(
+        `[UserProvisioning] Provision write raced a concurrent replica (${writeError.errorNum}) — re-reading the provisioned identity: ${issSub}`
+      );
+      const retryCursor = await db.query(provisionIdentityLookup());
+      targetUser = await retryCursor.next();
+      cursor = await write();
+    }
 
     const result = await cursor.next();
 

@@ -1395,5 +1395,55 @@ describe('UserProvisioningService', () => {
       expect(stringsOf(writeCall)).toContain('UPDATE');
       expect(mockDb.query.mock.calls[writeCall][0].values).toContain('legacy-1');
     });
+
+    it('re-targets the write when the INSERT loses the unique-index race (errorNum 1210)', async () => {
+      // Two replicas provision the same NEW identity concurrently (the
+      // in-flight lock is per-process): both reads miss, the loser's INSERT
+      // is refused by the unique index. The provisioned document wins the
+      // race; the write re-reads it and updates it instead of failing the
+      // sign-in.
+      const raceWinner = { _key: 'user-1', iss_sub: 'iss/sub-1', email: 'test@test.com', deleted: false };
+      mockDb.query
+        .mockResolvedValueOnce(createMockCursor([])) // tombstone — miss
+        .mockResolvedValueOnce(createMockCursor([])) // iss_sub read — miss
+        .mockResolvedValueOnce(createMockCursor([])) // legacy lookup — miss
+        // INSERT refused by the unique index: the other replica inserted first
+        .mockRejectedValueOnce(Object.assign(new Error('unique constraint violated'), { errorNum: 1210, code: 409 }))
+        .mockResolvedValueOnce(createMockCursor([raceWinner])) // the re-read names the winner
+        .mockResolvedValueOnce(createMockCursor([{ new: raceWinner, old: raceWinner }])) // UPDATE by the winner's _key
+        .mockResolvedValueOnce(createMockCursor([])); // post-write re-check — miss
+
+      const result = await userProvisioningService.provisionUser(token);
+      expect(result._key).toBe('user-1');
+
+      const writeCall = 5;
+      expect(stringsOf(writeCall)).toContain('UPDATE');
+      expect(mockDb.query.mock.calls[writeCall][0].values).toContain('user-1');
+    });
+
+    it('falls through to INSERT when the UPDATE target was removed mid-provision (errorNum 1202)', async () => {
+      // The keyed UPDATE names a document a concurrent erasure cleanup has
+      // REMOVE'd (the #1440 duplicate cleanup): the keyed write is refused
+      // with DOCUMENT_NOT_FOUND. A re-read misses (the document is gone), so
+      // the write falls through to the INSERT — what the old UPSERT did —
+      // and the post-write tombstone re-check still guards the erasure.
+      const freshDoc = { _key: 'user-new', iss_sub: 'iss/sub-1', email: 'test@test.com', deleted: false };
+      const removedTarget = { _key: 'user-gone', iss_sub: 'iss/sub-1', email: 'test@test.com', deleted: false };
+      mockDb.query
+        .mockResolvedValueOnce(createMockCursor([])) // tombstone — miss
+        .mockResolvedValueOnce(createMockCursor([removedTarget])) // iss_sub read — names the soon-removed document
+        // UPDATE refused: the document was removed between the read and the write
+        .mockRejectedValueOnce(Object.assign(new Error('document not found'), { errorNum: 1202, code: 404 }))
+        .mockResolvedValueOnce(createMockCursor([])) // the re-read misses — the document is gone
+        .mockResolvedValueOnce(createMockCursor([{ new: freshDoc, old: null }])) // the INSERT
+        .mockResolvedValueOnce(createMockCursor([])); // post-write re-check — miss
+
+      const result = await userProvisioningService.provisionUser(token);
+      expect(result._key).toBe('user-new');
+
+      const insertCall = 4;
+      expect(stringsOf(insertCall)).toContain('INSERT');
+      expect(stringsOf(insertCall)).not.toContain('UPDATE');
+    });
   });
 });

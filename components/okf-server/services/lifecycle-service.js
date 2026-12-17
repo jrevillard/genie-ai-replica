@@ -40,9 +40,10 @@
 //
 // EDITING (David, 2026-08-30): a SERVING repo (ingested_at set) is READ ONLY
 // — concept mutations (ingest/patch/delete/resplit/autocorrect), registry
-// updates and publish all refuse with 409 REPO_READ_ONLY. Retract demotes the
-// graph and re-opens editing; changes then go live via publish (vN+1) +
-// ingest. Concepts stay editable in every non-serving state.
+// updates and publish all refuse with 409 REPO_READ_ONLY. Retract tears the
+// serving graph down (graph-retract-service) and re-opens editing; changes
+// then go live via publish (vN+1) + ingest. Concepts stay editable in every
+// non-serving state.
 
 const dbService = require('../shared-lib/db-connection-service');
 const { logger } = require('../shared-lib/logger');
@@ -77,8 +78,8 @@ const TRANSITIONS = {
   // David, 2026-09-04: Import -> Edit (validate/correct) -> Review (edit/
   // validate/correct) -> Publish -> Ingest -> Retract (edit/validate/correct)
   // -> Edit ... — a RETRACTED repo is the EDIT state for out-of-service
-  // content: it stays visible in its own lane, is editable (retract demoted
-  // the graph), and re-enters the loop via submit.
+  // content: it stays visible in its own lane, is editable (retract tore
+  // the serving graph down), and re-enters the loop via submit.
   // David, 2026-09-11: a RETRACTED repo's ONLY exit is submit -> review.
   // publish-from-retracted and ingest-from-retracted are INVALID — the
   // pre-2026-09-11 escape hatches let a re-ingest skip review AND reuse the

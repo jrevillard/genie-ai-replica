@@ -33,7 +33,10 @@ const config = {
 
     // This needs to be changed as it cannot be deployed on Kubernetes like this; David F
     ingestPath: '/v1/dataprep/ingest_file',
-    retractPath: '/v1/dataprep/retract_file'
+    retractPath: '/v1/dataprep/retract_file',
+    // Task liveness probe (dataprep: ingestion_task_status) — the degraded
+    // re-ingest probes it BEFORE its destructive retract (#1262).
+    taskStatusPath: '/v1/dataprep/task_status'
   },
 
   // File upload configuration

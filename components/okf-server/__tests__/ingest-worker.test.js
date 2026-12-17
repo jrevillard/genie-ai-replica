@@ -181,10 +181,12 @@ function failReleases() {
 
 /** The messages the drain wrote to the BUNDLE ingestion log (the
  * operator-facing surface — every drain failure reaches it). */
+function bundleLogRows() {
+  return authedAxios.post.mock.calls.filter((c) => String(c[0]).includes('/ingestion-log')).map((c) => c[1] || {});
+}
+
 function bundleLogMessages() {
-  return authedAxios.post.mock.calls
-    .filter((c) => String(c[0]).includes('/ingestion-log'))
-    .map((c) => String((c[1] && c[1].message) || ''));
+  return bundleLogRows().map((r) => String(r.message || ''));
 }
 
 /** The bundle ingestion log is written FIRE-AND-FORGET (the drain does not
@@ -1185,6 +1187,79 @@ describe('kick-5xx backoff (spec #1020 §5.5 — OKF_KICK_BACKOFF_BASE_MS)', () 
   });
 });
 
+describe('kick-409 already-running (#1259 — dataprep idempotency guard is not a rejection)', () => {
+  const JOB = { repo_id: REPO, concept_id: 'bk409', graph_name: `OKF_${REPO}`, frontmatter: {}, body: '# bk' };
+  const patches = () => releasePatches();
+  const conflict409 = (data) =>
+    Object.assign(new Error('Request failed with status code 409'), { response: { status: 409, data } });
+  const coded409 = () =>
+    conflict409({
+      detail: "An ingest task for fileId 'bk409' is already running",
+      code: 'ingest_already_running'
+    });
+
+  test('a coded 409 defers: claim released + parked one window, no error anywhere', async () => {
+    // ingest_attempts: 3 — the claim stamp counted a 4th attempt the REFUSED
+    // kick never consumed; the defer's patch must restore the pre-claim
+    // count (the 429 path's un-count), or repeated races walk the row to
+    // the reaper's attempt ceiling while healthy.
+    programQueries([{ ...JOB, ingest_attempts: 3 }]);
+    authedAxios.post.mockImplementation(async (url) => {
+      if (String(url).includes('/v1/dataprep/ingest_file')) throw coded409();
+      return { status: 200 };
+    });
+    const t0 = Date.now();
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('deferred');
+    const parked = patches().find((p) => p.next_attempt_after);
+    expect(parked).toBeDefined();
+    expect(parked.ingest_attempts).toBe(3);
+    // One window out (flat JOB_TIMEOUT_MS = 5000 in this suite) — the
+    // expired-park probe extends it for as long as the live task lives.
+    const delta = new Date(parked.next_attempt_after).getTime() - t0;
+    expect(delta).toBeGreaterThanOrEqual(4900);
+    expect(delta).toBeLessThanOrEqual(5100);
+    // The ingest is RUNNING, not failing: no last_worker_error stamp, no
+    // ERROR row in the operator-facing bundle log.
+    expect(patches().some((p) => p.last_worker_error !== undefined)).toBe(false);
+    await flushBundleLog();
+    expect(bundleLogRows().some((r) => r.level === 'ERROR')).toBe(false);
+  });
+
+  test('the prose 409 (no code field — producer predates the marker) defers too', async () => {
+    programQueries([{ ...JOB, concept_id: 'bk409p' }]);
+    authedAxios.post.mockImplementation(async (url) => {
+      if (String(url).includes('/v1/dataprep/ingest_file')) {
+        throw conflict409({ detail: "An ingest task for fileId 'bk409p' is already running" });
+      }
+      return { status: 200 };
+    });
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('deferred');
+  });
+
+  test('fails closed: a 409 carrying an unrecognized code stays on the error path', async () => {
+    // The discriminating payload: guard-MATCHING prose (naming THIS concept)
+    // plus a foreign code. The classifier's code precedence must win — or the
+    // worker would defer a conflict that means something else, and the drain
+    // would stall on a concept dataprep never took.
+    // The CLASSIFICATION matrix itself is owned by shared/lib's
+    // dataprep-ingest-contract test; what this pins is the WORKER's effect:
+    // the error path and the ERROR row the operator reads.
+    programQueries([{ ...JOB, concept_id: 'bk409x' }]);
+    authedAxios.post.mockImplementation(async (url) => {
+      if (String(url).includes('/v1/dataprep/ingest_file')) {
+        throw conflict409({ detail: "An ingest task for fileId 'bk409x' is already running", code: 'file_locked' });
+      }
+      return { status: 200 };
+    });
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('error');
+    await flushBundleLog();
+    expect(bundleLogRows().some((r) => r.level === 'ERROR')).toBe(true);
+  });
+});
+
 describe('size-adaptive job windows (spec #1020 §5.9 — OKF_JOB_WINDOW_ADAPTIVE)', () => {
   afterEach(() => {
     delete process.env.OKF_JOB_WINDOW_ADAPTIVE;
@@ -1378,6 +1453,10 @@ describe('size-adaptive job windows (spec #1020 §5.9 — OKF_JOB_WINDOW_ADAPTIV
     const patch = releasePatches().find((p) => p && p.next_attempt_after);
     expect(patch).toBeDefined();
     expect(releaseClearsClaim()).toBe(true);
+    // The claim stamped an attempt the DEFERRED kick never consumed — the
+    // patch un-counts it, or repeated alive-probe cycles walk the row to the
+    // reaper's attempt ceiling while healthy (the 409 path's un-count).
+    expect(patch.ingest_attempts).toBe(0);
     const parkedMs = new Date(patch.next_attempt_after).getTime() - t0;
     expect(parkedMs).toBeGreaterThanOrEqual(50);
     expect(parkedMs).toBeLessThanOrEqual(2000);
@@ -1483,6 +1562,10 @@ describe('claim-time park re-probe (review fix #8 — expired park must not retr
     const patch = releasePatches().find((p) => p && p.next_attempt_after);
     expect(patch).toBeDefined();
     expect(releaseClearsClaim()).toBe(true);
+    // The re-probe consumed NO kick — the stamped attempt is un-counted, so
+    // a row kept alive across cycles never reaches the reaper's ceiling on
+    // probe cycles alone (the 409 path's un-count).
+    expect(patch.ingest_attempts).toBe(0);
     const extendMs = new Date(patch.next_attempt_after).getTime() - t0;
     expect(extendMs).toBeGreaterThanOrEqual(4900);
     expect(extendMs).toBeLessThanOrEqual(5200);
@@ -2654,6 +2737,38 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
     expect(buckets).toContain('lease_lost');
     expect(buckets).not.toContain('deferred_live');
+  });
+
+  test('the stale-reclaim defer UN-COUNTS the stamped attempt (reaper counts real kicks only)', async () => {
+    // The claim stamped attempt 6 (row carries the pre-stamp 5); the probe
+    // said ALIVE and the lane deferred — NO kick happened. The defer's patch
+    // restores the pre-claim count, or 8 consecutive alive-probe cycles walk
+    // the healthy row to the reaper's ceiling while its ingest is running
+    // (the 409 path's un-count, at the three deferral sites).
+    programQueries(
+      [
+        {
+          repo_id: REPO,
+          concept_id: 'stale-alive',
+          graph_name: `OKF_${REPO}`,
+          frontmatter: {},
+          body: '# s',
+          worker_claimed_at: '2026-09-01T00:00:00.000Z',
+          was_stale_reclaim: true,
+          ingest_attempts: 5
+        }
+      ],
+      [{ index_status: 'parsed' }]
+    );
+    authedAxios.post.mockImplementation(async (url) => {
+      if (String(url).includes('/v1/dataprep/task_status')) return { status: 200, data: { alive: true } };
+      return { status: 200 };
+    });
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('deferred_live');
+    const patch = releasePatches().find((p) => p && p.next_attempt_after);
+    expect(patch).toBeDefined();
+    expect(patch.ingest_attempts).toBe(5);
   });
 
   test('a token-less stale-reclaim defer is NOT counted as a lost lease', async () => {

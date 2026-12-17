@@ -534,6 +534,10 @@ export default {
       ingest: 'Обработать',
       confirmIngestSelected: "Вы уверены, что хотите обработать {'{'}count{'}'} выбранный(х) файл(ов)?",
       ingestQueuedSuccess: "{'{'}count{'}'} файл(ов) добавлен(ы) в очередь на обработку.",
+      ingestQueuedWithDuplicates:
+        "{'{'}count{'}'} файл(ов) добавлен(ы) в очередь на обработку; {'{'}duplicates{'}'} уже выполняется.",
+      ingestPartialQueuedWithDuplicates:
+        "{'{'}queued{'}'} из {'{'}count{'}'} файл(ов) добавлен(ы) в очередь на обработку; {'{'}duplicates{'}'} уже выполняется. Ошибки: {'{'}detail{'}'}",
       ingestQueuedError: 'Произошла ошибка во время процесса пакетной обработки.',
       ingestPartialFailure: "Обработано {'{'}successCount{'}'} из {'{'}count{'}'} файл(ов). Ошибки: {'{'}detail{'}'}",
       ingestAllFailed: "Обработка всех {'{'}count{'}'} файл(ов) завершилась ошибкой: {'{'}detail{'}'}",
@@ -1597,6 +1601,7 @@ export default {
       viewError: 'Не удалось загрузить файл для просмотра.',
       ingestSuccess: 'Файл успешно добавлен в очередь на обработку.',
       ingestError: 'Не удалось запустить процесс обработки.',
+      ingestAlreadyRunning: 'Обработка этого файла уже выполняется.',
       retractSuccess: 'Файл успешно изъят.',
       retractError: 'Не удалось изъять файл.',
       deleteSuccess: 'Файл успешно удален.',
@@ -1836,7 +1841,11 @@ export default {
       dedupFailed: 'Проверка дубликатов завершилась ошибкой.',
       dedupJobVanished: 'Задача дедупликации исчезла до ответа.',
       dedupStillRunning: 'Анализ всё ещё выполняется на сервере — откройте Студию позже, чтобы увидеть результат.',
-      dedupJobNotVisible: 'Задача анализа так и не стала видимой — повторите попытку.'
+      dedupJobNotVisible: 'Задача анализа так и не стала видимой — повторите попытку.',
+      fetchReposFailed: 'Не удалось получить репозитории.',
+      fetchConceptsFailed: 'Не удалось получить концепции.',
+      dedupPruneFailed: 'Удаление дубликатов завершилось ошибкой.',
+      topicLinkStartFailed: 'Не удалось запустить проход связывания тем.'
     },
     models: {
       title: 'Конфигурации моделей',

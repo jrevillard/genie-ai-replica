@@ -536,6 +536,10 @@ export default {
       ingest: 'Ingerir',
       confirmIngestSelected: "Tem certeza de que deseja ingerir {'{'}count{'}'} arquivo(s) selecionado(s)?",
       ingestQueuedSuccess: "{'{'}count{'}'} arquivo(s) foram enfileirados para ingestão.",
+      ingestQueuedWithDuplicates:
+        "{'{'}count{'}'} arquivo(s) enfileirados para ingestão; {'{'}duplicates{'}'} já em andamento.",
+      ingestPartialQueuedWithDuplicates:
+        "{'{'}queued{'}'} de {'{'}count{'}'} arquivo(s) enfileirados para ingestão; {'{'}duplicates{'}'} já em andamento. Falharam: {'{'}detail{'}'}",
       ingestQueuedError: 'Ocorreu um erro durante o processo de ingestão em lote.',
       ingestPartialFailure:
         "{'{'}successCount{'}'} de {'{'}count{'}'} arquivo(s) ingerido(s). Falharam: {'{'}detail{'}'}",
@@ -1606,6 +1610,7 @@ export default {
       viewError: 'Não foi possível carregar o ficheiro para visualização.',
       ingestSuccess: 'Ficheiro colocado na fila para ingestão com sucesso.',
       ingestError: 'Falha ao iniciar o processo de ingestão.',
+      ingestAlreadyRunning: 'Este ficheiro já está a ser ingerido.',
       retractSuccess: 'Ficheiro retirado com sucesso.',
       retractError: 'Falha ao retirar o ficheiro.',
       deleteSuccess: 'Ficheiro eliminado com sucesso.',
@@ -1848,7 +1853,11 @@ export default {
       dedupJobVanished: 'A tarefa de deduplicação desapareceu antes de responder.',
       dedupStillRunning:
         'A análise continua em execução no servidor — reabra o Studio mais tarde para ver o resultado.',
-      dedupJobNotVisible: 'A tarefa de análise nunca ficou visível — tente novamente.'
+      dedupJobNotVisible: 'A tarefa de análise nunca ficou visível — tente novamente.',
+      fetchReposFailed: 'Falha ao obter os repositórios.',
+      fetchConceptsFailed: 'Falha ao obter os conceitos.',
+      dedupPruneFailed: 'A remoção de duplicados falhou.',
+      topicLinkStartFailed: 'Falha ao iniciar a passagem de ligação de tópicos.'
     },
     models: {
       title: 'Configurações de modelo',

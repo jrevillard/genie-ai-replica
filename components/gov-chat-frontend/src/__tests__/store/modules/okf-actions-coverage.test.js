@@ -105,6 +105,9 @@ jest.mock('@/services/repoOkfService', () => ({
     patchConcept: jest.fn(),
     patchConceptBody: jest.fn(),
     list: jest.fn(),
+    listConditional: jest.fn(),
+    dedupPrune: jest.fn(),
+    mintVersion: jest.fn(),
     listConcepts: jest.fn(),
     listVersions: jest.fn().mockResolvedValue([]),
     getValidation: jest.fn(),
@@ -158,6 +161,35 @@ describe('repo/lifecycle/version/validation pass-throughs', () => {
     expect(store.state.okf.reposById.a).toBeTruthy();
     repoOkfService.list.mockRejectedValueOnce(new Error('503'));
     expect(await store.dispatch('okf/fetchRepos', {})).toMatchObject({ ok: false, code: 'FETCH_FAILED' });
+  });
+
+  it('setError fallbacks author catalogue keys or nothing — never an English literal (#2880)', async () => {
+    // The store's own contract for authored messages: a fallback is an
+    // okf.labErrors.* key the consumer renders through translateLabError —
+    // the same key the wait overlay authors beside it. Where no catalogue
+    // entry exists, NO fallback is invented (a raw English literal in
+    // state.error is the debt; null is the module's "no error" value).
+    const store = buildStore();
+    repoOkfService.list.mockRejectedValueOnce(new Error());
+    await store.dispatch('okf/fetchRepos', {});
+    expect(store.state.okf.error).toBe('okf.labErrors.fetchReposFailed');
+    repoOkfService.listConditional.mockRejectedValueOnce(new Error());
+    await store.dispatch('okf/fetchReposIfChanged', {});
+    expect(store.state.okf.error).toBe('okf.labErrors.fetchReposFailed');
+    repoOkfService.dedupPrune.mockRejectedValueOnce(new Error());
+    await store.dispatch('okf/dedupPrune', { repoId: 'r1', group: 'g', keeper: 'k', prune: ['p'] });
+    expect(store.state.okf.error).toBe('okf.labErrors.dedupPruneFailed');
+    // Ops without a catalogue entry: messageless errors store null; real
+    // server messages stay verbatim (translateLabError passes them through).
+    repoOkfService.getMetrics.mockRejectedValueOnce(new Error());
+    await store.dispatch('okf/fetchRepoMetrics', 'r1');
+    expect(store.state.okf.error).toBeNull();
+    repoOkfService.mintVersion.mockRejectedValueOnce(new Error());
+    await store.dispatch('okf/mintVersion', { repoId: 'r1', body: {} });
+    expect(store.state.okf.error).toBeNull();
+    repoOkfService.mintVersion.mockRejectedValueOnce(new Error('gate'));
+    await store.dispatch('okf/mintVersion', { repoId: 'r1', body: {} });
+    expect(store.state.okf.error).toBe('gate');
   });
 
   it('mintVersion passes through; failures map MINT_FAILED', async () => {

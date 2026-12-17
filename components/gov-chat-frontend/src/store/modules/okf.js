@@ -284,7 +284,11 @@ const LAB_ERROR_KEYS = {
   dedupFailed: 'okf.labErrors.dedupFailed',
   dedupJobVanished: 'okf.labErrors.dedupJobVanished',
   dedupStillRunning: 'okf.labErrors.dedupStillRunning',
-  dedupJobNotVisible: 'okf.labErrors.dedupJobNotVisible'
+  dedupJobNotVisible: 'okf.labErrors.dedupJobNotVisible',
+  fetchReposFailed: 'okf.labErrors.fetchReposFailed',
+  fetchConceptsFailed: 'okf.labErrors.fetchConceptsFailed',
+  dedupPruneFailed: 'okf.labErrors.dedupPruneFailed',
+  topicLinkStartFailed: 'okf.labErrors.topicLinkStartFailed'
 };
 
 const getters = {
@@ -775,8 +779,8 @@ const actions = {
       wait.complete();
       return { ok: true, repos };
     } catch (err) {
-      commit('setError', err.message || 'fetchRepos failed');
-      wait.fail(err.message || 'fetchRepos failed');
+      commit('setError', err.message || LAB_ERROR_KEYS.fetchReposFailed);
+      wait.fail(err.message || LAB_ERROR_KEYS.fetchReposFailed);
       return { ok: false, code: 'FETCH_FAILED', message: err.message };
     }
   },
@@ -812,7 +816,7 @@ const actions = {
       commit('setReposByStage', laneFor(repos));
       return { ok: true, notModified: false, repos };
     } catch (err) {
-      commit('setError', err.message || 'fetchRepos failed');
+      commit('setError', err.message || LAB_ERROR_KEYS.fetchReposFailed);
       return { ok: false, code: 'FETCH_FAILED', message: err.message };
     }
   },
@@ -832,7 +836,10 @@ const actions = {
         commit('setRepoMetrics', { repoId, metrics: null });
         return { ok: true, metrics: null };
       }
-      commit('setError', err.message || 'fetchRepoMetrics failed');
+      // No catalogue entry for this op — NO fallback is invented: a
+      // messageless error stores null (the module's "no error" value), never
+      // an untranslated English literal (#2880).
+      commit('setError', err.message || null);
       return { ok: false, code: 'METRICS_FAILED', message: err.message };
     }
   },
@@ -841,7 +848,7 @@ const actions = {
     try {
       return await repoOkfService.mintVersion(repoId, body, actor);
     } catch (err) {
-      commit('setError', err.message || 'mintVersion failed');
+      commit('setError', err.message || null);
       return { ok: false, code: 'MINT_FAILED', message: err.message };
     }
   },
@@ -1171,12 +1178,12 @@ const actions = {
         await dispatch('fetchConcepts', repoId);
         wait.complete();
       } else {
-        wait.fail((out && out.message) || 'dedup prune failed');
+        wait.fail((out && out.message) || LAB_ERROR_KEYS.dedupPruneFailed);
       }
       return out;
     } catch (err) {
-      commit('setError', err.message || 'dedupPrune failed');
-      wait.fail(err.message || 'dedupPrune failed');
+      commit('setError', err.message || LAB_ERROR_KEYS.dedupPruneFailed);
+      wait.fail(err.message || LAB_ERROR_KEYS.dedupPruneFailed);
       return {
         ok: false,
         code: (err && ((err.data && err.data.error) || err.code)) || 'DEDUP_PRUNE_FAILED',
@@ -1432,9 +1439,9 @@ const actions = {
         if (myGen === fetchGeneration) commit('setConceptsLoadProgress', null);
         return { ok: false, code: 'ABORTED', message: 'concept fetch cancelled' };
       }
-      commit('setError', err.message || 'fetchConcepts failed');
+      commit('setError', err.message || LAB_ERROR_KEYS.fetchConceptsFailed);
       commit('setConceptsLoadProgress', null);
-      wait.fail(err.message || 'fetchConcepts failed');
+      wait.fail(err.message || LAB_ERROR_KEYS.fetchConceptsFailed);
       return { ok: false, code: 'FETCH_FAILED', message: err.message };
     } finally {
       if (!stale()) commit('setConceptsLoading', false);
@@ -1839,7 +1846,7 @@ const actions = {
       wait.complete();
       return { ok: true, result };
     } catch (err) {
-      wait.fail(err.message);
+      wait.fail(err.message || LAB_ERROR_KEYS.topicLinkStartFailed);
       return { ok: false, error: err.message };
     }
   },
@@ -2428,10 +2435,10 @@ const actions = {
       // panel's own stop ran) — not a failure: the panel must not paint a
       // red banner for an intentional action (code review !1094 round 1).
       if (result && (result.ok || result.code === 'POLL_ABORTED')) wait.complete();
-      else wait.fail((result && result.message) || 'benchmark generation failed');
+      else wait.fail((result && result.message) || LAB_ERROR_KEYS.generationFailed);
       return result;
     } catch (err) {
-      if (wait) wait.fail(err.message);
+      if (wait) wait.fail(err.message || LAB_ERROR_KEYS.generationFailed);
       return {
         ok: false,
         code: (err && (err.code || (err.data && err.data.error))) || 'GENERATION_FAILED',

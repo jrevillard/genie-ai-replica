@@ -534,6 +534,10 @@ export default {
       ingest: 'Ingiza',
       confirmIngestSelected: "Una uhakika unataka kuingiza faili {'{'}count{'}'} zilizochaguliwa?",
       ingestQueuedSuccess: "Faili {'{'}count{'}'} zimewekwa kwenye foleni ya kuingizwa.",
+      ingestQueuedWithDuplicates:
+        "Faili {'{'}count{'}'} zimewekwa kwenye foleni ya kuingizwa; {'{'}duplicates{'}'} zinaendelea tayari.",
+      ingestPartialQueuedWithDuplicates:
+        "Faili {'{'}queued{'}'} kati ya {'{'}count{'}'} zimewekwa kwenye foleni ya kuingizwa; {'{'}duplicates{'}'} zinaendelea tayari. Zimeshindwa: {'{'}detail{'}'}",
       ingestQueuedError: 'Hitilafu imetokea wakati wa mchakato wa uingizaji wa kundi.',
       ingestPartialFailure:
         "{'{'}successCount{'}'} kati ya {'{'}count{'}'} faili zimechakatwa. Zimeshindwa: {'{'}detail{'}'}",
@@ -1594,6 +1598,7 @@ export default {
       viewError: 'Haikuweza kupakia faili kwa kutazamwa.',
       ingestSuccess: 'Faili imewekwa kwenye foleni ya kuchakatwa kikamilifu.',
       ingestError: 'Imeshindwa kuanzisha mchakato wa uchakataji.',
+      ingestAlreadyRunning: 'Faili hii inaingizwa tayari.',
       retractSuccess: 'Faili imeondolewa kikamilifu.',
       retractError: 'Imeshindwa kuondoa faili.',
       deleteSuccess: 'Faili imefutwa kikamilifu.',
@@ -1832,7 +1837,11 @@ export default {
       dedupFailed: 'Uchunguzi wa nakala rudufu umeshindikana.',
       dedupJobVanished: 'Kazi ya kuondoa nakala rudufu ilitoweka kabla ya kujibu.',
       dedupStillRunning: 'Uchambuzi bado unaendelea kwenye seva — fungua tena Studio baadaye kuona matokeo.',
-      dedupJobNotVisible: 'Kazi ya uchambuzi haikuonekana kamwe — jaribu tena.'
+      dedupJobNotVisible: 'Kazi ya uchambuzi haikuonekana kamwe — jaribu tena.',
+      fetchReposFailed: 'Kupata ghala kumeshindwa.',
+      fetchConceptsFailed: 'Kupata dhana kumeshindwa.',
+      dedupPruneFailed: 'Kuondoa nakala rudufu kumeshindikana.',
+      topicLinkStartFailed: 'Kuanza mzunguko wa kuunganisha mada kumeshindwa.'
     },
     models: {
       title: 'Mipangilio ya modeli',

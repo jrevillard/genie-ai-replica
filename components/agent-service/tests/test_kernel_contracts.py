@@ -42,3 +42,17 @@ def test_the_seam_re_exports_the_contract_types_a_pack_needs():
     assert kernel_contracts.CapabilityError is contract.CapabilityError
     assert kernel_contracts.AuthorizationError is contract.AuthorizationError
     assert kernel_contracts.TransientError is contract.TransientError
+
+
+def test_the_seam_holds_the_pipeline_vocabulary_and_the_core_home_agrees():
+    """A pack declares a pipeline row against the seam only (ADR
+    agentic-018 T3). Identity, not equality: the core's home re-exports the
+    same declarations, so the two can never drift."""
+    from pipelines import base
+
+    assert base.PipelineSpec is kernel_contracts.PipelineSpec
+    assert base.StepSpec is kernel_contracts.StepSpec
+    assert base.StepBudget is kernel_contracts.StepBudget
+    assert base.PauseSpec is kernel_contracts.PauseSpec
+    assert base.PAUSE_STEP_KIND == kernel_contracts.PAUSE_STEP_KIND
+    assert base.PAUSE_SLOT_MARKER == kernel_contracts.PAUSE_SLOT_MARKER

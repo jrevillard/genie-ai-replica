@@ -1,4 +1,4 @@
-const { logger, parsePositiveInt } = require('../shared-lib');
+const { logger } = require('../shared-lib');
 const nodeCrypto = require('crypto'); // For generating cache key
 const { createRedisCacheClient } = require('./redis-cache-client');
 
@@ -11,6 +11,7 @@ const { translationCacheKey } = require('./translation/translation-cache-key');
 const { UnsupportedLanguageError } = require('./translation/unsupported-language');
 const { languageForLog } = require('./translation/language-log');
 const { normalizeRequestedLanguage } = require('./translation/language-request');
+const { TRANSLATION_TIMEOUT_MS } = require('./translation/timeout-knob');
 
 // --- Read settings from environment variables ---
 const DEFAULT_THREADS = 4;
@@ -20,34 +21,6 @@ const intraOpNumThreads = parseInt(process.env.TRANSLATION_THREADS, 10) || DEFAU
 const numParallelBatches = parseInt(process.env.TRANSLATION_BATCHES, 10) || DEFAULT_BATCHES;
 const cacheEnabled = process.env.TRANSLATION_CACHE === 'on';
 const translationBackend = process.env.TRANSLATION_BACKEND || 'auto';
-
-// The outer race below bounds ONE translation (the whole markdown pipeline,
-// backend calls included). Default 1 hour for large documents;
-// TRANSLATION_TIMEOUT_MS shortens it for a deployment whose callers carry a
-// tighter HTTP deadline than that (#2666) — the same knob the CPU backend
-// reads for its own per-call bound, so both bounds move together. Only the
-// PLAIN DECIMAL INTEGER spelling is honored: parseInt would read '5e9' as
-// 5 — a 5 ms bound nobody asked for. Values below 1 fall back to the
-// default; values above 2^31-1 saturate at Node's setTimeout ceiling (the
-// largest delay it can arm).
-const rawTimeoutMs = process.env.TRANSLATION_TIMEOUT_MS;
-const TRANSLATION_TIMEOUT_MS = parsePositiveInt(
-  rawTimeoutMs !== undefined && /^\d+$/.test(rawTimeoutMs) ? rawTimeoutMs : undefined,
-  3600000,
-  { min: 1, max: 2147483647 }
-);
-// Say what the knob resolved to: a misconfigured value (garbage → default,
-// above the ceiling → saturation) must not silently become a different
-// bound than the operator set.
-if (rawTimeoutMs !== undefined && rawTimeoutMs !== '') {
-  if (String(TRANSLATION_TIMEOUT_MS) === rawTimeoutMs) {
-    logger.info(`[TRANSLATION-CONFIG] TRANSLATION_TIMEOUT_MS=${TRANSLATION_TIMEOUT_MS}ms (knob applied)`);
-  } else {
-    logger.warn(
-      `[TRANSLATION-CONFIG] TRANSLATION_TIMEOUT_MS=${rawTimeoutMs} is not honored as written — the bound is ${TRANSLATION_TIMEOUT_MS}ms (a plain integer in [1, 2147483647] is required)`
-    );
-  }
-}
 
 // The `auto` readiness window. A vLLM that is still loading answers its boot
 // health check non-2xx: a single probe would then pin the CPU model for the
@@ -463,7 +436,26 @@ class TranslationService {
       `[TRANSLATION-SERVICE] Translating ${texts.length} texts from ${languageForLog(resolvedSourceLang)} to ${languageForLog(resolvedTargetLang)}`
     );
 
-    return this._translateWithBackend(texts, sourceLangCode, targetLangCode, resolvedSourceLang, resolvedTargetLang);
+    // The same deadline the markdown pipeline races (#2666): a plain-text
+    // request must not outlive the bound the operator set, whichever backend
+    // carries it (#2797) — the GPU backend loops its texts one call at a
+    // time, so without this race hundreds of texts run N×30s and blow the
+    // very HTTP deadline the knob was configured to meet.
+    //
+    // The work is handed over with the deadline's own AbortSignal, so the
+    // bound that refuses the caller also stops the work the bound was set
+    // for (#2878). A promise handed over without a signal would be ABANDONED
+    // rather than cancelled: an abandoned GPU loop keeps issuing vLLM calls
+    // for minutes after the refusal — taking capacity away from chat
+    // answering on a shared GPU.
+    const controller = new AbortController();
+    return this._boundByDeadline(
+      this._translateWithBackend(texts, sourceLangCode, targetLangCode, resolvedSourceLang, resolvedTargetLang, {
+        signal: controller.signal
+      }),
+      `${languageForLog(resolvedSourceLang)}->${languageForLog(resolvedTargetLang)} (${texts.length} texts)`,
+      { controller }
+    );
   }
 
   /**
@@ -485,6 +477,13 @@ class TranslationService {
    *   lines name it. Defaults to the model-specific code.
    * @param {string} [targetLang] - The canonical target language, as the log
    *   lines name it. Defaults to the model-specific code.
+   * @param {Object} [options] - Additive per-call options; null and
+   *   undefined are both "no options".
+   * @param {AbortSignal} [options.signal] - The caller's abort. Honored by
+   *   the GPU backend: the abort destroys the in-flight request and ends
+   *   its loop (#2878) — the bound that refuses the caller is the one that
+   *   stops the work. The CPU backend accepts the carrier and keeps its
+   *   own per-call-knob behaviour (an abort does not stop its worker).
    * @returns {Promise<string[]>} The translated texts.
    */
   async _translateWithBackend(
@@ -492,7 +491,8 @@ class TranslationService {
     sourceLangCode,
     targetLangCode,
     sourceLang = sourceLangCode,
-    targetLang = targetLangCode
+    targetLang = targetLangCode,
+    options
   ) {
     // The codes are the ones the loaded backend's own map produces: they
     // come from `resolveLanguagePair`, which reads them out of that map and
@@ -501,7 +501,7 @@ class TranslationService {
 
     try {
       // Delegate to backend
-      const translatedTexts = await this.backend.translate(texts, sourceLangCode, targetLangCode);
+      const translatedTexts = await this.backend.translate(texts, sourceLangCode, targetLangCode, options);
       return translatedTexts;
     } catch (error) {
       // The backend chosen at startup is the backend we use. `auto` decides
@@ -520,6 +520,62 @@ class TranslationService {
         backend: this.backendType
       });
       throw error;
+    }
+  }
+
+  /**
+   * @method _boundByDeadline
+   * @description Races one translation against the TRANSLATION_TIMEOUT_MS
+   * deadline — the operator knob the whole translation family shares
+   * (#2666). The race covers BOTH routes: the markdown pipeline and the
+   * plain-text path (#2797). The timer is cleared once the race settles:
+   * left pending, every translation would keep an hour-long timer alive,
+   * and the process could not exit while one was outstanding.
+   *
+   * The bound that refuses the caller also STOPS the work (#2878): the
+   * owner of the work hands its AbortSignal over with the promise, and
+   * this race aborts it when the bound elapses. A promise handed over
+   * without a signal would be abandoned rather than cancelled — the GPU
+   * backend's sequential per-text loop would keep issuing vLLM calls for
+   * minutes after the refusal, taking capacity away from chat answering
+   * on a shared GPU. The abort belongs to the timer: the callback that
+   * fires the refusal is the one that aborts, so a bound that elapses
+   * always stops the work it bounded.
+   * @param {Promise} translationPromise - The translation to bound.
+   * @param {string} label - What the refusal names: the markdown path
+   *   passes its in-flight key, the plain-text path its language pair and
+   *   text count.
+   * @param {Object} [options] - Trailing options; both fields optional.
+   * @param {Function} [options.onTimeout] - Cleanup fired before the
+   *   rejection resolves (the markdown path drops its in-flight entry).
+   * @param {AbortController} [options.controller] - The owner of the work's
+   *   controller: aborting it stops the work. Absent when the caller does
+   *   not own the work (the markdown in-flight waiter) — its deadline
+   *   refuses the waiter alone.
+   * @returns {Promise} The translation's settlement, or the deadline
+   *   refusal.
+   */
+  async _boundByDeadline(translationPromise, label, { onTimeout, controller } = {}) {
+    let timeoutHandle;
+    const timeoutPromise = new Promise((_, reject) => {
+      timeoutHandle = setTimeout(() => {
+        // The work is stopped, not merely abandoned: the backend destroys
+        // the in-flight request and its loop ends here. The abort comes
+        // first — the cleanup below only drops bookkeeping.
+        if (controller) {
+          controller.abort();
+        }
+        if (onTimeout) {
+          onTimeout();
+        }
+        reject(new Error(`[TRANSLATION-SERVICE] Translation timeout after ${TRANSLATION_TIMEOUT_MS}ms for ${label}`));
+      }, TRANSLATION_TIMEOUT_MS);
+    });
+
+    try {
+      return await Promise.race([translationPromise, timeoutPromise]);
+    } finally {
+      clearTimeout(timeoutHandle);
     }
   }
 
@@ -592,13 +648,29 @@ class TranslationService {
         `[TRANSLATION-SERVICE] In-flight translation HIT for ${inFlightKey}. Waiting for existing promise...`
       );
       const existingPromise = this.inFlightTranslations.get(inFlightKey);
-      return await existingPromise;
+      // The waiter carries the deadline too: taking the raw promise let every
+      // later request for the same document outlive the knob (the bound held
+      // only for the request that created the entry — #2797). No onTimeout:
+      // the entry belongs to the creator, whose own timer deletes it.
+      //
+      // The waiter does not own the work, so it does not stop it either: the
+      // shared translation carries the CREATOR's signal, and the creator's
+      // deadline is the earlier of the two (it started first). When that
+      // deadline elapses the shared work is aborted and this waiter sees the
+      // abort — which is the honest answer: the work outlived the bound.
+      return await this._boundByDeadline(existingPromise, inFlightKey);
     }
 
     // --- IN-FLIGHT TRACKING: Create new translation promise ---
     logger.info(
       `[TRANSLATION-SERVICE] Starting markdown translation from ${languageForLog(resolvedSourceLang)} to ${languageForLog(resolvedTargetLang)}`
     );
+
+    // The deadline's own AbortSignal rides down to the batches: the bound
+    // that refuses the caller also stops the work it bounded (#2878). The
+    // creator owns the shared work, so the creator owns its bound — one
+    // abort stops every batch.
+    const controller = new AbortController();
 
     // Create the translation promise
     const translationPromise = (async () => {
@@ -655,13 +727,15 @@ class TranslationService {
           // The languages were resolved once, before the cache lookup: the
           // batches go straight to the backend with the codes already checked.
           // The canonical codes travel along so a failure names the same
-          // languages as the rest of the log lines.
+          // languages as the rest of the log lines. The deadline's signal
+          // travels with them: one abort stops every batch.
           return this._translateWithBackend(
             batch,
             sourceLangCode,
             targetLangCode,
             resolvedSourceLang,
-            resolvedTargetLang
+            resolvedTargetLang,
+            { signal: controller.signal }
           );
         });
 
@@ -750,27 +824,19 @@ class TranslationService {
         }
       });
 
-    // Add timeout to prevent hanging (default 1 hour for large documents;
-    // TRANSLATION_TIMEOUT_MS shortens it — #2666)
-    const timeoutMs = TRANSLATION_TIMEOUT_MS;
-    let timeoutHandle;
-    const timeoutPromise = new Promise((_, reject) => {
-      timeoutHandle = setTimeout(() => {
+    // Return the promise with the deadline applied. The timeout drops the
+    // in-flight entry — only when the entry still holds THIS promise, since
+    // a later request for the same document may already have registered a
+    // new one under the same key. The timeout also aborts the controller:
+    // the shared work is stopped, not abandoned.
+    return await this._boundByDeadline(translationPromise, inFlightKey, {
+      onTimeout: () => {
         if (this.inFlightTranslations.get(inFlightKey) === translationPromise) {
           this.inFlightTranslations.delete(inFlightKey);
         }
-        reject(new Error(`[TRANSLATION-SERVICE] Translation timeout after ${timeoutMs}ms for ${inFlightKey}`));
-      }, timeoutMs);
+      },
+      controller
     });
-
-    // Return the promise with timeout. The timer is cleared once the race is
-    // settled: left pending, every translation would keep an hour-long timer
-    // alive, and the process could not exit while one was outstanding.
-    try {
-      return await Promise.race([translationPromise, timeoutPromise]);
-    } finally {
-      clearTimeout(timeoutHandle);
-    }
   }
 
   /**

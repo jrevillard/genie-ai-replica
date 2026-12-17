@@ -5,9 +5,10 @@
 A pack plugs into the kernel through THIS module and nothing else: the
 tool definition it declares, the executor it hands over, the source
 protocol it implements, the bundle one request carries to it, the
-refusals either side raises, and the byte bound every executor clamps
-its result with. The types live here — ONE home — so a pack writes ONE
-import, and the architecture ratchet has ONE allowance to police ("a
+refusals either side raises, the byte bound every executor clamps its
+result with, and the pipeline vocabulary a pipeline row is declared in
+(ADR agentic-018 T3). The types live here — ONE home — so a pack writes
+ONE import, and the architecture ratchet has ONE allowance to police ("a
 pack imports the kernel through the seam only").
 
 The core's own homes re-export what moved here: the registry and the
@@ -201,6 +202,108 @@ EGRESS_OPEN_WEB = "open_web"
 EGRESS_EXTERNAL = "external"
 
 
+# The pipeline vocabulary a pack declares its pipeline row with (ADR
+# agentic-018 T3: "optionally, a pipeline row in a host-declared
+# registry"). The host's registry maps a plan name to a PipelineSpec, so
+# the spec types and the two constants a pause declaration is written with
+# are part of what a pack writes against the kernel — and they live HERE,
+# beside the other seam types, because a pack imports the kernel through
+# this module only.
+#
+# This module imports no pipeline module: the types are plain dataclasses
+# over the standard library, and the core's own home (pipelines/base.py)
+# re-exports them, so there is one declaration and no cycle.
+
+PAUSE_STEP_KIND = "pause"
+"""The step kind that pauses the segment for an input decision (ADR
+agentic-006 §5.4): the wiring dispatches it to the pause executor through
+the generic ``pause`` binding — the pipeline never wires it itself."""
+
+PAUSE_SLOT_MARKER = "{slot}"
+"""The ONE template value that marks the argument slot the decision's
+option fills at resume (``PendingCall.arguments_for``); a pause template
+carrying zero or several markers is a declaration error the pause step
+refuses."""
+
+
+@dataclass(frozen=True)
+class StepBudget:
+    """One step's share of the segment (ADR agentic-006 §6): a model-call
+    cap and a wall-clock share, whose sum across the pipeline fits the
+    segment's deadline minus the verification reserve. Code-declared
+    constants of the pipeline module — not deployment knobs."""
+
+    max_model_calls: int
+    wall_clock_share: float
+    max_tool_calls: int = 0
+
+
+@dataclass(frozen=True)
+class PauseSpec:
+    """The pipeline-declared input pause (ADR agentic-006 §5.4): the tool
+    whose call waits on a caller decision, the template of that call, and
+    the options the caller chooses among.
+
+    ``template`` carries exactly ONE :data:`PAUSE_SLOT_MARKER` value: the
+    marked key IS the slot the decision fills (no separate slot field to
+    disagree with the marker). ``options`` is a callable evaluated ONCE,
+    at pause time, with the prior steps' outputs, and returns the option
+    tuple; the evaluated options ride the continuation, and the resume
+    validates the decision against the CARRIED set, never a re-evaluation.
+
+    ``label`` is the pause's display text; the mint (``agent/pause.py``)
+    stamps it over the recorded tool name on the emitted item.
+    """
+
+    tool: str
+    template: dict  # the call's arguments as written; ONE value is PAUSE_SLOT_MARKER
+    options: Callable[..., tuple[str, ...]]
+    label: str
+
+
+@dataclass(frozen=True)
+class StepSpec:
+    """One step's declaration. ``tools`` is the scoped subset of the run
+    registry the step may dispatch (empty = no tools); ``kind`` selects
+    the executor the runner calls. ``pause`` carries the input-pause
+    declaration for the ``pause`` kind (default ``None``)."""
+
+    name: str
+    kind: str
+    tools: tuple[str, ...]
+    required: bool
+    budget: StepBudget
+    pause: PauseSpec | None = None
+
+
+@dataclass(frozen=True)
+class PipelineSpec:
+    """One pipeline's declaration: its ordered steps and the binder
+    that wires them (the binder is the per-pipeline executor binding, so
+    the driver stays kind-generic and two pipelines can never collide on
+    a step name)."""
+
+    name: str
+    steps: tuple[StepSpec, ...]
+    binder: Callable[..., dict]
+
+    @property
+    def declared_model_calls(self) -> int:
+        """The step-cap sum — the segment budget's minimum call size
+        (ADR agentic-006 §6 read from the deployment side). One home for
+        the arithmetic: the orchestrator's fit check and any segment
+        sizer consume THIS, never a re-pasted sum."""
+        return sum(spec.budget.max_model_calls for spec in self.steps)
+
+    @property
+    def declared_tool_calls(self) -> int:
+        """The tool-cap sum — the segment budget's minimum tool size,
+        consumed by the same fit check (the fan-out multiplies tool
+        demand; a knob sized for the simple run would exhaust it
+        mid-run)."""
+        return sum(spec.budget.max_tool_calls for spec in self.steps)
+
+
 __all__ = [
     "EGRESS_EXTERNAL",
     "EGRESS_INTERNAL",
@@ -210,6 +313,12 @@ __all__ = [
     "CallerContext",
     "CapabilityError",
     "OperationBudget",
+    "PAUSE_SLOT_MARKER",
+    "PAUSE_STEP_KIND",
+    "PauseSpec",
+    "PipelineSpec",
+    "StepBudget",
+    "StepSpec",
     "ToolDefinition",
     "ToolExecutor",
     "ToolKind",

@@ -531,6 +531,9 @@ export default {
       ingest: 'Dung',
       confirmIngestSelected: "I lafiya la ka fayil cengo {'{'}count{'}'} dung le ti?",
       ingestQueuedSuccess: "Fayil {'{'}count{'}'} laata ka dung.",
+      ingestQueuedWithDuplicates: "Fayil {'{'}count{'}'} laata ka dung; {'{'}duplicates{'}'} benta bila.",
+      ingestPartialQueuedWithDuplicates:
+        "Fayil {'{'}queued{'}'} to {'{'}count{'}'} laata ka dung; {'{'}duplicates{'}'} benta bila. Filita: {'{'}detail{'}'}",
       ingestQueuedError: 'Filiyata kafung-dung to.',
       ingestPartialFailure: "{'{'}count{'}'} to {'{'}successCount{'}'} laata ka dung. Filita: {'{'}detail{'}'}",
       ingestAllFailed: "Fayil {'{'}count{'}'} bee filita: {'{'}detail{'}'}",
@@ -1584,6 +1587,7 @@ export default {
       viewError: 'Filiyata fayil luka to.',
       ingestSuccess: 'Fayiloo laata ka dung benta.',
       ingestError: 'Filiyata dung damina to.',
+      ingestAlreadyRunning: 'Fayiloo dung benta.',
       retractSuccess: 'Fayiloo botata benta.',
       retractError: 'Filiyata fayiloo bota to.',
       deleteSuccess: 'Fayiloo fitita benta.',
@@ -1814,7 +1818,11 @@ export default {
       dedupFailed: 'Duplicate scan ma kɛ.',
       dedupJobVanished: 'Dedup job bɛn na jaabi kɔnɔ.',
       dedupStillRunning: 'Analysisoo bɛ server kono run — Studio land latriku a result ye.',
-      dedupJobNotVisible: 'Analysis job ma je abada — ari taama.'
+      dedupJobNotVisible: 'Analysis job ma je abada — ari taama.',
+      fetchReposFailed: 'Repositories fetch ma kɛ.',
+      fetchConceptsFailed: 'Concepts fetch ma kɛ.',
+      dedupPruneFailed: 'Duplicate prune ma kɛ.',
+      topicLinkStartFailed: 'Topic linking start ma kɛ.'
     },
     models: {
       title: 'Model configurations',

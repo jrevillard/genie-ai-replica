@@ -20,6 +20,16 @@
 # externally_enforced outcome the post-#2305 E02 reader records (issue
 # #2306) — the prose only: no bound, no date and no sign-off moved.
 #
+# The M-3 bound's config-B population narrowed after the signature (#2637):
+# the B lane records the identity-claim probe's cases as skipped rows (its
+# lane runs below the serving seam), and those cases leave the B leg's M-3
+# denominators (n_ok_rows, and n_answerable_class_ok_rows for the classes
+# the probe cases carry — they are measured `answerable` in the signed
+# set). The bounds are value-unchanged: they apply to the smaller
+# population as signed. A rate read against the signature's counts is a
+# population change, not a behaviour change — the denominators are
+# published beside the rates.
+#
 # This file is versioned with the protocol package. The gate-compatible
 # thresholds artifact is DERIVED from it (protocol/thresholds.py) — it is
 # never authored independently, so the decision has exactly one home.

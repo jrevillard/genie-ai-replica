@@ -9,6 +9,7 @@ from core.constants import (
     ServiceRoleType,
     ServiceType,
 )
+from core.env import int_env
 from core.genieai_api_protocol import (
     ArangoDBDataprepRequestFromDocRepo,
     ChatCompletionRequest,
@@ -664,3 +665,55 @@ class TestArangoDBDataprepRequestFromDocRepo:
             embed_chunks=True,
         )
         assert req is not None
+
+
+# ---------------------------------------------------------------------------
+# core.env.int_env — the one tolerant int env parser (#1203)
+# ---------------------------------------------------------------------------
+class TestIntEnv:
+    """core.env.int_env: the tolerant "parse an int env var, fall back on
+    unset/empty/garbage" helper, shared by chatqna and dataprep instead of a
+    private copy per service (#1203).
+
+    Two contracts the consumers build on: an unset/empty/garbage value must
+    never crash-loop the service at import (compose injects the semantic
+    knobs SET TO EMPTY by default; #1091), and a negative number must PASS —
+    it is a valid int whose meaning (dataprep's "<0 disables
+    contextualization") belongs to the call site, not the parser.
+    """
+
+    def test_unset_falls_back_to_default(self, monkeypatch):
+        monkeypatch.delenv("GENIE_INT_ENV_TEST", raising=False)
+        assert int_env("GENIE_INT_ENV_TEST", 4) == 4
+
+    def test_empty_falls_back_to_default(self, monkeypatch):
+        """Compose injects semantic knobs SET TO EMPTY STRING — int('') would
+        crash-loop the container at import."""
+        monkeypatch.setenv("GENIE_INT_ENV_TEST", "")
+        assert int_env("GENIE_INT_ENV_TEST", 4) == 4
+
+    def test_garbage_falls_back_to_default(self, monkeypatch):
+        monkeypatch.setenv("GENIE_INT_ENV_TEST", "not-a-number")
+        assert int_env("GENIE_INT_ENV_TEST", 4) == 4
+
+    def test_valid_value_is_parsed(self, monkeypatch):
+        monkeypatch.setenv("GENIE_INT_ENV_TEST", "42")
+        assert int_env("GENIE_INT_ENV_TEST", 4) == 42
+
+    def test_zero_is_a_valid_parse(self, monkeypatch):
+        """0 is what the override sentinels read (MAX_MODEL_LEN_TEXTGEN=0
+        means "unset" AT THE CALL SITE): the parser must hand it through,
+        not substitute the default."""
+        monkeypatch.setenv("GENIE_INT_ENV_TEST", "0")
+        assert int_env("GENIE_INT_ENV_TEST", 4) == 0
+
+    def test_negative_is_a_valid_parse(self, monkeypatch):
+        """Dataprep's DATAPREP_CONTEXTUAL_DOC_BUDGET contract: <0 disables
+        contextualization. A parser that rejected negatives would silently
+        re-enable it."""
+        monkeypatch.setenv("GENIE_INT_ENV_TEST", "-1")
+        assert int_env("GENIE_INT_ENV_TEST", 4) == -1
+
+    def test_float_string_is_not_an_int(self, monkeypatch):
+        monkeypatch.setenv("GENIE_INT_ENV_TEST", "1.5")
+        assert int_env("GENIE_INT_ENV_TEST", 4) == 4

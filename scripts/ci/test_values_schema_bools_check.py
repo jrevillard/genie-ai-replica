@@ -1046,3 +1046,168 @@ def test_a_nameless_local_dependency_is_labelled_by_its_directory(tmp_path):
     )
     assert code == 1
     assert "genieai-common/_helpers.tpl" in output
+
+
+def _chart_with_tarballs(tmp_path, tarballs, pinned_version):
+    """A chart whose registry dependency sits in `charts/` as SEVERAL
+    same-name tarballs: a list of (filename, packaged_version, helper)
+    triples. `pinned_version` is what the manifest (and the lock, when
+    one is written) declares."""
+    chart = _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]), "")
+    (chart / "Chart.yaml").write_text(
+        REGISTRY_MANIFEST.replace("version: 1.0.0", f"version: {pinned_version}"),
+        encoding="utf-8",
+    )
+    (chart / "charts").mkdir()
+    for filename, packaged, helper in tarballs:
+        members = {
+            f"foreign/Chart.yaml": f"apiVersion: v2\nname: foreign\nversion: {packaged}\n"
+        }
+        if helper is not None:
+            members["foreign/templates/_helpers.tpl"] = helper
+        _pack_tarball(chart / "charts" / filename, members)
+    return chart
+
+
+def test_the_pinned_tarball_is_scanned_when_a_stale_one_sits_beside_it(tmp_path):
+    """Two same-name tarballs: the stale one sorts first lexicographically.
+    The side the gate scans must be the one the declared version names, not
+    the one the filename sort names — a stale package deciding the verdict
+    would judge templates the pinned install does not compile. The stale
+    tarball here carries a helper the scan cannot read, so yesterday's
+    first-match fails the gate on the WRONG side; the fix scans the pinned
+    side clean and names the stale one."""
+    chart = _chart_with_tarballs(
+        tmp_path,
+        [
+            ("foreign-0.9.0.tgz", "0.9.0", UNREADABLE_HELPER),
+            ("foreign-1.0.0.tgz", "1.0.0", COMMON_HELPER),
+        ],
+        "1.0.0",
+    )
+    code, output = _run(chart)
+    assert code == 0, output
+    assert "cannot read" not in output
+    assert "0.9.0" in output
+
+
+def test_tarball_selection_is_not_lexicographic(tmp_path):
+    """Multi-digit versions sort before single-digit ones
+    (`foreign-10.0.0.tgz` before `foreign-9.0.0.tgz`): the declared version,
+    not the sort order, must pick the scanned side."""
+    chart = _chart_with_tarballs(
+        tmp_path,
+        [
+            ("foreign-10.0.0.tgz", "10.0.0", UNREADABLE_HELPER),
+            ("foreign-9.0.0.tgz", "9.0.0", COMMON_HELPER),
+        ],
+        "9.0.0",
+    )
+    code, output = _run(chart)
+    assert code == 0, output
+    assert "cannot read" not in output
+    assert "10.0.0" in output
+
+
+def test_every_same_name_tarball_outside_the_pin_is_named(tmp_path):
+    """Both same-name tarballs miss the pin: neither is scanned, and the
+    report names each one WITH its packaged version, so the mismatch is a
+    printed fact instead of a silent first-match."""
+    chart = _chart_with_tarballs(
+        tmp_path,
+        [
+            ("foreign-0.9.0.tgz", "0.9.0", COMMON_HELPER),
+            ("foreign-1.1.0.tgz", "1.1.0", COMMON_HELPER),
+        ],
+        "1.0.0",
+    )
+    code, output = _run(chart)
+    assert code == 0
+    assert "not scanned (oci://registry.example/foreign): foreign" in output
+    assert "0.9.0" in output
+    assert "1.1.0" in output
+
+
+def test_a_stale_sibling_sorting_after_the_pin_is_still_named(tmp_path):
+    """The pinned tarball sorts FIRST here (`foreign-1.0.0.tgz` before
+    `foreign-2.0.0.tgz`), so the scan target is found before the stale
+    sibling is ever reached: naming the siblings cannot stop at the
+    first version match — the stale one after the pin is still a
+    printed fact."""
+    chart = _chart_with_tarballs(
+        tmp_path,
+        [
+            ("foreign-1.0.0.tgz", "1.0.0", COMMON_HELPER),
+            ("foreign-2.0.0.tgz", "2.0.0", COMMON_HELPER),
+        ],
+        "1.0.0",
+    )
+    code, output = _run(chart)
+    assert code == 0, output
+    assert "cannot read" not in output
+    assert "foreign-2.0.0.tgz packages 2.0.0" in output
+    assert "the manifest pins 1.0.0" in output
+
+
+def test_a_tarball_whose_bytes_read_clean_but_trailer_is_corrupt_fails(tmp_path):
+    """The gzip CRC is checked only when a read reaches the stream's end,
+    and the member reads stop short of it: junk after the last read member
+    flows into the scan unchecked. The gate validates the whole stream, so
+    a corrupt tarball fails in the same corrupt-package words as a partial
+    download does."""
+    chart = _chart_with_built_dependency(
+        tmp_path, (["boolean", "string"], ["boolean", "string"]), COMMON_HELPER
+    )
+    tarball = chart / "charts" / "foreign-1.0.0.tgz"
+    raw = bytearray(tarball.read_bytes())
+    raw[-3] ^= 0xFF  # inside the gzip trailer (CRC/ISIZE), past every member read
+    tarball.write_bytes(bytes(raw))
+    code, output = _run(chart)
+    assert code == 1
+    assert "cannot read" in output
+    assert "foreign-1.0.0.tgz" in output
+    assert "Traceback" not in output
+
+
+def test_a_valid_tarball_that_is_not_a_chart_package_is_named_not_crashing(
+    tmp_path,
+):
+    """A tarball the filename names as this chart's package but that
+    carries no readable `<name>/Chart.yaml` is a side the gate cannot
+    read — it is reported as skipped, in the gate's own words. A bare
+    TypeError from the scan (the package's manifest member missing) is
+    the crash the no-traceback contract exists against."""
+    chart = _chart_with_built_dependency(
+        tmp_path, (["boolean", "string"], ["boolean", "string"]), COMMON_HELPER
+    )
+    _pack_tarball(
+        chart / "charts" / "foreign-1.0.0.tgz",
+        {"foreign/junk.yaml": "not a chart package\n"},
+    )
+    code, output = _run(chart)
+    assert code == 0, output
+    assert "foreign-1.0.0.tgz" in output
+    assert "Traceback" not in output
+
+
+def test_a_tarball_manifest_without_a_name_key_is_still_a_named_side(tmp_path):
+    """A packaged Chart.yaml that parses but declares no `name` is not a
+    tarball the gate cannot identify by content — the manifest MEMBER
+    path still matches the dependency, which is how the scan finds the
+    side. The side is scanned (and counted), never silently dropped: a
+    tarball that vanishes from the report is a dependency the gate
+    stopped checking without saying so."""
+    chart = _chart_with_built_dependency(
+        tmp_path, (["boolean", "string"], ["boolean", "string"]), COMMON_HELPER
+    )
+    _pack_tarball(
+        chart / "charts" / "foreign-1.0.0.tgz",
+        {
+            "foreign/Chart.yaml": "description: a manifest with no name key\n",
+            "foreign/templates/_helpers.tpl": COMMON_HELPER,
+        },
+    )
+    code, output = _run(chart)
+    assert code == 0, output
+    assert "admits the string half (1 knobs" in output
+    assert "not scanned" not in output

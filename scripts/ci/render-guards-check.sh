@@ -380,6 +380,104 @@ expect_doc_contains_all() {
   echo "PASS: ${label} — the ${kind} document carries every assertion"
 }
 
+# scan_bare_stringify [templates-dir]
+#   The env rows whose value expression stringifies a values-sourced
+#   NUMBER the unsafe way — the #2800 class. A values-sourced number
+#   decodes as float64, and a bare `| toString` / `printf "%v"` spells
+#   integers >= 1e6 in scientific notation ("1e+06"): every render gate
+#   stays green (they compare PARSED values, not rendered strings) and
+#   a prefix-parsing consumer in the pod reads 1. The remedies are the
+#   row helpers — `numEnvValue`, or an explicit `int | toString` — and
+#   this scan is the gate that refuses the spelling everywhere, not
+#   only on the route family the #2061 pin covers.
+#
+#   The scan is grep-class, so its bounds are printed facts, not
+#   silences: a row is judged dangerous only when its OWN expression
+#   carries the evidence — a values reference (`$var` / `.Values.`)
+#   stringified bare, with a NUMERIC default literal (digits) or a
+#   `printf "%v"`. A string knob through bare `toString` (a non-numeric
+#   default, the common shape) is safe — float64 notation cannot fire
+#   on text — and passes. A numeric default smuggled in through an
+#   earlier binding assignment is INVISIBLE here (the row carries no
+#   default literal); the render guards' expect_env_values cases remain
+#   the bound for rendered output.
+#
+#   The verdict is a template scan, not a render, so it runs before the
+#   render cases: a chart carrying one of these rows fails in one
+#   poll instead of after the render machinery.
+scan_bare_stringify() {
+  # POSIX ERE only, and no GNU-only flags: the CI image carries busybox
+  # grep (no --include, no \s). The file filter is a find; `$` is spelled
+  # [$] because a mid-pattern $ is an anchor to some engines; \s is
+  # [[:space:]]. Output order is sorted, so the verdict does not depend
+  # on the directory walk's order.
+  local dir="${1:-${CHART}/templates}"
+  find "${dir}" -type f \( -name '*.yaml' -o -name '*.yml' -o -name '*.tpl' \) -print0 \
+    | LC_ALL=C sort -z \
+    | xargs -r -0 grep -HnE '\(dict "name" "[A-Za-z0-9_]+" "value" ' \
+    | grep -E 'toString|printf "%v"' \
+    | grep -v 'numEnvValue' \
+    | grep -vE '\| int \| toString|int [$][A-Za-z_][A-Za-z0-9_]*[[:space:]]*\|[[:space:]]*toString|int \([^)]*\)[[:space:]]*\|[[:space:]]*toString' \
+    | grep -E '[$][A-Za-z_][A-Za-z0-9_]*|\.Values\.' \
+    | grep -E '\| default "?[0-9][0-9.]*"?|printf "%v"' \
+    || true
+}
+
+# The scan's own firing proof, run on a throwaway fixture every
+# invocation: the dangerous shapes (numeric default through bare
+# toString, values ref through printf "%v") are flagged by name, and
+# the shapes that must stay legal (numEnvValue, int | toString, a
+# string knob's bare toString, a %s printf) are silent. A scan whose
+# predicate regressed — loosened until the legal shapes fire, or
+# tightened until the dangerous ones pass — fails here, in the same
+# run that would otherwise ship it green.
+stringify_fixture="$(mktemp -d)"
+mkdir "${stringify_fixture}/templates"
+cat > "${stringify_fixture}/templates/rows.yaml" <<'FIXTURE'
+rows:
+  - (dict "name" "DANGER_TOSTRING" "value" ($svc.docBudget | default "2000000" | toString))
+  - (dict "name" "DANGER_UNQUOTED" "value" ($svc.docBudget | default 2000000 | toString))
+  - (dict "name" "DANGER_PRINTF" "value" (printf "%v" $svc.docBudget))
+  - (dict "name" "SAFE_NUM" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $svc.docBudget "default" "2000000")))
+  - (dict "name" "SAFE_INT" "value" ($svc.timeout | int | toString))
+  - (dict "name" "SAFE_INT_DEFAULT" "value" ($svc.timeout | default "30" | int | toString))
+  - (dict "name" "SAFE_INT_PAREN" "value" (int ($svc.timeout | default "30") | toString))
+  - (dict "name" "SAFE_STR" "value" ($svc.realm | default "genie" | toString))
+  - (dict "name" "SAFE_PRINTF" "value" (printf "%s" $svc.name))
+  - (dict "name" "SAFE_NUM_TOSTRING" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $svc.docBudget "default" "2000000")) | toString)
+FIXTURE
+stringify_hits="$(scan_bare_stringify "${stringify_fixture}")"
+stringify_misses=0
+for expected in DANGER_TOSTRING DANGER_UNQUOTED DANGER_PRINTF; do
+  if ! printf '%s\n' "${stringify_hits}" | grep -cF -- "${expected}" >/dev/null; then
+    echo "FAIL: the bare-stringify scan no longer flags ${expected} — the #2800 class is regrowable again"
+    stringify_misses=1
+  fi
+done
+for safe in SAFE_NUM SAFE_INT SAFE_INT_DEFAULT SAFE_INT_PAREN SAFE_STR SAFE_PRINTF SAFE_NUM_TOSTRING; do
+  if printf '%s\n' "${stringify_hits}" | grep -cF -- "${safe}" >/dev/null; then
+    echo "FAIL: the bare-stringify scan flags the legal shape ${safe} — it is too wide to keep"
+    stringify_misses=1
+  fi
+done
+if [ "${stringify_misses}" -eq 0 ]; then
+  echo "PASS: the bare-stringify scan flags the dangerous rows and stays silent on the legal ones"
+else
+  fails=$((fails + 1))
+fi
+rm -rf "${stringify_fixture}"
+
+# The real chart against the same predicate: any hit is a row the
+# #2800 sweep missed or a row that grew back.
+bare_hits="$(scan_bare_stringify)"
+if [ -n "${bare_hits}" ]; then
+  echo "FAIL: env rows stringify a values-sourced number the unsafe way — a value >= 1e6 renders '1e+06' and a prefix-parsing consumer reads 1 (#2800 class). Route the row through numEnvValue or an explicit int | toString:"
+  printf '%s\n' "${bare_hits}"
+  fails=$((fails + 1))
+else
+  echo "PASS: no env row stringifies a values-sourced number through bare toString / printf \"%v\""
+fi
+
 # 1. The public hostname is deployment data: the issuer is unresolvable
 #    without it.
 expect_fail "ingress.host is required" \
@@ -1411,6 +1509,60 @@ expect_fail "a numeric boolean knob is still refused" \
 expect_env_values "a quoted capitalized smtp flag renders ON" \
   test-genieai-umbrella-keycloak-convergence EMAIL_SMTP_STARTTLS "true" \
   -- $(valid_flags) --set-string data.keycloak.smtp.starttls=True
+
+# 38b. The pii-service is DEPLOYED by the union of its two consumers
+#      (#2772): with the OKF pillar alone the sidecar runs, so the agent
+#      is handed its URL and BOTH NetworkPolicy halves admit the traffic
+#      - an OKF-only deployment that names the service but drops its
+#      packets is the half-wired declaration this guards. The web-search
+#      sub-tier is OFF in these renders: the rows below must not depend on
+#      it. The URL row is asserted on the agent's Deployment document
+#      (`agentservice` - the values key `agentService`; `agent-service`
+#      names only the NetworkPolicy and the PDB). Kept after the
+#      expect_env_values definition: a call before it is a silent no-op
+#      under `set -uo pipefail` (no -e).
+okf_agent_flags() {
+  valid_flags
+  printf '%s\n' --set agent.enabled=true --set okf.enabled=true \
+    --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
+  cat "$(dirname "${CHART}")/ci/render-agent-flags"
+}
+expect_env_values "the OKF pillar alone wires the agent to the pii-service" \
+  test-genieai-umbrella-agentservice PII_SERVICE_URL http://pii-service:8000 \
+  -- $(okf_agent_flags)
+
+# The two policy halves, per DOCUMENT (a render-global needle cannot tell
+# which policy carries the row): the agent-service policy's egress row to
+# the pii-service, and the pii-service policy's ingress row from the agent.
+# The needle is the row HEADER plus its first field line (grep -F has no
+# multi-line match): the peer podSelector's component label sits two lines
+# under the `- to:` that only an egress/ingress row carries.
+expect_doc_contains_all "the OKF pillar alone admits the agent-to-pii traffic (agent egress)" \
+  "NetworkPolicy:agent-service" \
+  "genieai.io/component: pii-service" \
+  -- $(okf_agent_flags)
+expect_doc_contains_all "the OKF pillar alone admits the agent-to-pii traffic (pii ingress)" \
+  "NetworkPolicy:pii-service" \
+  "genieai.io/component: agent-service" \
+  -- $(okf_agent_flags)
+# The peer row follows the agent's DEPLOYMENT too: with the agent tier off
+# (the OKF pillar alone still runs the sidecar) no agent-service pod exists,
+# so the policy must not admit one. `0:` is the count form's absence.
+expect_doc_contains_all "the OKF pillar without the agent admits no agent-to-pii traffic" \
+  "NetworkPolicy:pii-service" \
+  "0:genieai.io/component: agent-service" \
+  -- \
+  $(valid_flags) --set okf.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
+
+# 38c. The ragas sidecar's credential-scoping anchor (#2771): VLLM_ENDPOINT
+#      is what the #1209 rule compares the judge base against. A deleted row
+#      passes every other gate while the rule goes inert again - the
+#      injected GPU bearer then travels to whatever RAGAS_JUDGE_BASE_URL
+#      names. The value is the OPEA tier's LLM endpoint (external nodeHost
+#      here), the same base the judge URL is derived from.
+expect_env_values "the ragas sidecar carries its credential-scoping anchor" \
+  test-genieai-umbrella-ragas-service VLLM_ENDPOINT https://gpu.ci-render.local:444/llm \
+  -- $(valid_flags) --set okf.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444
 
 # 38. The OKF tier's HIGH-AVAILABILITY posture (ADR agentic-018 T13, ruling
 #     R1): okf-server is the single authorization authority and must answer

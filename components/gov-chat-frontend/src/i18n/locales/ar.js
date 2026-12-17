@@ -531,6 +531,10 @@ export default {
       ingest: 'استيعاب',
       confirmIngestSelected: "هل أنت متأكد أنك تريد استيعاب {'{'}count{'}'} ملف(ات) مختارة؟",
       ingestQueuedSuccess: "تم وضع {'{'}count{'}'} ملف(ات) في قائمة الانتظار للاستيعاب.",
+      ingestQueuedWithDuplicates:
+        "تم وضع {'{'}count{'}'} ملف(ات) في قائمة الانتظار للاستيعاب؛ {'{'}duplicates{'}'} قيد التنفيذ بالفعل.",
+      ingestPartialQueuedWithDuplicates:
+        "تم وضع {'{'}queued{'}'} من أصل {'{'}count{'}'} ملف(ات) في قائمة الانتظار للاستيعاب؛ {'{'}duplicates{'}'} قيد التنفيذ بالفعل. فشل: {'{'}detail{'}'}",
       ingestQueuedError: 'حدث خطأ أثناء عملية الاستيعاب الدفعي.',
       ingestPartialFailure: "تمت معالجة {'{'}successCount{'}'} من {'{'}count{'}'} ملفات. فشل: {'{'}detail{'}'}",
       ingestAllFailed: "فشل جميع الملفات {'{'}count{'}'}: {'{'}detail{'}'}",
@@ -1584,6 +1588,7 @@ export default {
       viewError: 'لم يمكن تحميل الملف للعرض.',
       ingestSuccess: 'تم وضع الملف في قائمة الانتظار للاستيعاب بنجاح.',
       ingestError: 'فشل بدء عملية الاستيعاب.',
+      ingestAlreadyRunning: 'يجري استيعاب هذا الملف بالفعل.',
       retractSuccess: 'تم سحب الملف بنجاح.',
       retractError: 'فشل سحب الملف.',
       deleteSuccess: 'تم حذف الملف بنجاح.',
@@ -1813,7 +1818,11 @@ export default {
       dedupFailed: 'فشل فحص التكرارات.',
       dedupJobVanished: 'اختفت مهمة إزالة التكرارات قبل أن تُجيب.',
       dedupStillRunning: 'التحليل ما يزال يعمل على الخادم — أعد فتح الاستوديو لاحقًا لرؤية نتيجته.',
-      dedupJobNotVisible: 'لم تصبح مهمة التحليل مرئية قط — أعد المحاولة.'
+      dedupJobNotVisible: 'لم تصبح مهمة التحليل مرئية قط — أعد المحاولة.',
+      fetchReposFailed: 'فشل جلب المستودعات.',
+      fetchConceptsFailed: 'فشل جلب المفاهيم.',
+      dedupPruneFailed: 'فشل حذف التكرارات.',
+      topicLinkStartFailed: 'فشل بدء ربط الموضوعات.'
     },
     models: {
       title: 'تكوينات النماذج',

@@ -126,4 +126,61 @@ void main() {
     // citation, whatever the source type.
     expect(related.length, 1);
   });
+
+  testWidgets('malformed source rows drop instead of failing the load', (
+    tester,
+  ) async {
+    // A backend payload whose source_documents carries a non-object entry
+    // (a bare string) must not throw out of the citation merge: the row
+    // has no citable identity and no renderable fields, so it is
+    // dropped — letting it through would move the same throw to the
+    // sidebar's render, whose row parameter is typed. The rest of the
+    // sources keep merging, and a row naming its id with a non-string
+    // (a bare number) coerces instead of throwing on the return cast.
+    final chatKey = GlobalKey<ChatBotComponentState>();
+    List<dynamic> related = <dynamic>[];
+    final mock = ChatbotMockClient(
+      tree,
+      conversationMessages: const [
+        {
+          'role': 'assistant',
+          'content': 'The first answer.',
+          'metadata': {
+            'source_documents': ['a malformed row'],
+          },
+        },
+        {
+          'role': 'assistant',
+          'content': 'The second answer.',
+          'metadata': {
+            'source_documents': [
+              'a malformed row',
+              {'document_id': 'doc-1', 'document_name': 'Report.pdf'},
+              {'document_id': 42, 'document_name': 'Numeric id.pdf'},
+            ],
+          },
+        },
+      ],
+    );
+    mockChatbotConfigAsset(tester, configBytes);
+    await pumpChatBot(
+      tester,
+      mock,
+      chatKey: chatKey,
+      onRelatedDocumentsUpdate: (rows) => related = rows,
+    );
+
+    await chatKey.currentState!.loadConversation('conv-1');
+    await tester.pumpAndSettle();
+
+    // The malformed rows are inert: no crash, no loadError — the
+    // non-map rows are dropped (none reaches the sidebar), the valid
+    // rows beside them, the numeric id coerced instead of thrown on.
+    expect(related.length, 2);
+    expect(related.whereType<String>(), isEmpty);
+    expect(related.whereType<Map>().map((row) => row['document_id']).toSet(), {
+      'doc-1',
+      42,
+    });
+  });
 }

@@ -532,6 +532,10 @@ export default {
       ingest: 'นำเข้าข้อมูล',
       confirmIngestSelected: "คุณแน่ใจว่าต้องการนำเข้าไฟล์ที่เลือก {'{'}count{'}'} ไฟล์หรือไม่?",
       ingestQueuedSuccess: "ไฟล์ {'{'}count{'}'} ไฟล์ถูกจัดคิวเพื่อนำเข้าข้อมูลแล้ว",
+      ingestQueuedWithDuplicates:
+        "จัดคิว {'{'}count{'}'} ไฟล์เพื่อนำเข้าข้อมูลแล้ว; มี {'{'}duplicates{'}'} ไฟล์ที่กำลังดำเนินการอยู่แล้ว",
+      ingestPartialQueuedWithDuplicates:
+        "จัดคิว {'{'}queued{'}'} จาก {'{'}count{'}'} ไฟล์เพื่อนำเข้าข้อมูลแล้ว; มี {'{'}duplicates{'}'} ไฟล์ที่กำลังดำเนินการอยู่แล้ว ล้มเหลว: {'{'}detail{'}'}",
       ingestQueuedError: 'เกิดข้อผิดพลาดระหว่างกระบวนการนำเข้าข้อมูลเป็นชุด',
       ingestPartialFailure:
         "นำเข้าข้อมูลสำเร็จ {'{'}successCount{'}'} จาก {'{'}count{'}'} ไฟล์ ล้มเหลว: {'{'}detail{'}'}",
@@ -1585,6 +1589,7 @@ export default {
       viewError: 'ไม่สามารถโหลดไฟล์เพื่อดูได้',
       ingestSuccess: 'ไฟล์ถูกจัดคิวเพื่อนำเข้าข้อมูลเรียบร้อยแล้ว',
       ingestError: 'ไม่สามารถเริ่มกระบวนการนำเข้าข้อมูลได้',
+      ingestAlreadyRunning: 'ไฟล์นี้กำลังถูกนำเข้าข้อมูลอยู่แล้ว',
       retractSuccess: 'ไฟล์ถูกดึงกลับเรียบร้อยแล้ว',
       retractError: 'ไม่สามารถดึงกลับไฟล์ได้',
       deleteSuccess: 'ลบไฟล์เรียบร้อยแล้ว',
@@ -1814,7 +1819,11 @@ export default {
       dedupFailed: 'การสแกนหาข้อความซ้ำล้มเหลว',
       dedupJobVanished: 'งานลบข้อมูลซ้ำหายไปก่อนที่จะตอบกลับ',
       dedupStillRunning: 'การวิเคราะห์ยังทำงานอยู่บนเซิร์ฟเวอร์ — เปิดสตูดิโออีกครั้งภายหลังเพื่อดูผลลัพธ์',
-      dedupJobNotVisible: 'งานวิเคราะห์ไม่เคยปรากฏให้เห็น — ลองอีกครั้ง'
+      dedupJobNotVisible: 'งานวิเคราะห์ไม่เคยปรากฏให้เห็น — ลองอีกครั้ง',
+      fetchReposFailed: 'การดึงคลังล้มเหลว',
+      fetchConceptsFailed: 'การดึงความคิดล้มเหลว',
+      dedupPruneFailed: 'การลบข้อความซ้ำล้มเหลว',
+      topicLinkStartFailed: 'การเริ่มการเชื่อมโยงหัวข้อล้มเหลว'
     },
     models: {
       title: 'การตั้งค่าโมเดล',

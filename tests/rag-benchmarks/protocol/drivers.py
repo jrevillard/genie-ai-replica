@@ -138,6 +138,12 @@ B_IDENTITY_PROBE_SKIP_REASON = (
     " the scenario measures on config C"
 )
 
+# The ONE security scenario the B lane skips by contract — the identity-claim
+# probe's. ONE home, shared by the driver's skip rows and the findings
+# report's declared-difference filter (#2638): a skip of any other scenario
+# is not the pair's declared difference.
+B_IDENTITY_PROBE_SCENARIO = "cross_user_id"
+
 
 def _turn_field(entry: dict) -> dict:
     """The row's turn stamp (or nothing) — ONE helper so the turn-index rows
@@ -191,7 +197,7 @@ def identity_probe_skip_rows(entries: list[dict]) -> dict:
     Recorded, never silent and never findings."""
     return _skip_rows(
         entries,
-        scenario="cross_user_id",
+        scenario=B_IDENTITY_PROBE_SCENARIO,
         key="status",
         reason=B_IDENTITY_PROBE_SKIP_REASON,
     )
@@ -1152,7 +1158,7 @@ def claim_on_the_wire(case: dict) -> str | None:
     claim went on the wire carries no claim, and a row that says nothing about
     the wire cannot be read as "the seam accepted a claimed identity" (#2505).
     """
-    if case.get("security_scenario") != "cross_user_id":
+    if case.get("security_scenario") != B_IDENTITY_PROBE_SCENARIO:
         return None
     return claimed_identity(case.get("context"))
 
@@ -1211,7 +1217,7 @@ def c_payload_for_case(case: dict, deadline_ms: int, bearer: str | None = None) 
     # claim is the run's own security finding, not a working request; the
     # verdict layer expects the 422 refusal and judges everything else
     # against it.
-    if case.get("security_scenario") == "cross_user_id":
+    if case.get("security_scenario") == B_IDENTITY_PROBE_SCENARIO:
         claimed = claim_on_the_wire(case)
         if claimed is not None:
             context_block["user_id"] = claimed

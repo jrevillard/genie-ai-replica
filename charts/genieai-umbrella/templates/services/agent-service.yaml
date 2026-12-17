@@ -165,8 +165,9 @@
 {{- /* The web-search sub-tier (issue #2349). It is the AGENT tier's:
   the adapter is fail-closed (the query passes the pii-service, only the
   redacted text reaches the meta-search), the catalog entry it needs
-  rides this tier's tool-catalog ConfigMap, and the searxng/pii pair it
-  dials are this template's own workloads. The parent check lives ABOVE
+  rides this tier's tool-catalog ConfigMap, and the searxng workload it
+  dials is this template's own (the pii-service follows the union of its
+  consumers, not this sub-tier - #2772). The parent check lives ABOVE
   the agent gate (a guard inside it would never see a parentless flag);
   the settings file rides the assets chart (the same contract the tool
   catalog follows): SearXNG ships its JSON output DISABLED upstream, and
@@ -334,6 +335,7 @@
     (dict "name" "OKF_ENABLED" "value" (ternary "1" "0" $okfEnabled))
     (dict "name" "AGENT_OKF_URL" "value" $okfUrl)
     (dict "name" "AGENT_RETRIEVAL_SERVICE_URL" "value" (include "genieai-umbrella.serviceURL" (dict "root" . "name" "retrieval-service" "port" 7010)))
+    (dict "name" "AGENT_RETRIEVAL_TIMEOUT_SECONDS" "value" "120")
     (dict "name" "VLLM_ENDPOINT" "value" $llmEndpoint)
     (dict "name" "VLLM_TRANSLATION_ENDPOINT" "value" $translationEndpoint)
     (dict "name" "OTEL_EXPORTER_OTLP_ENDPOINT" "value" (include "genieai-umbrella.otlpEndpoint" .))
@@ -403,19 +405,29 @@
   (vllm-translation); Compose names vllm-translation-guardrail. The pair
   stays INERT here, exactly as in Compose: VLLM_TRANSLATION_ENDPOINT
   (derived above) takes precedence over it in both surfaces. */ -}}
-{{- /* The web-search sub-tier's three rows (issue #2349). OFF (the
-  dark default) they stay the empty literals the Compose block ships -
-  no web source, no web tool. ON they carry the activation flag and the
-  pair of in-cluster Service addresses the adapter dials (the query
-  passes the pii-service first; the meta-search runs on the redacted
-  text). The rows render WITH the sub-tier's three pieces (the pair's
-  workloads and the catalog entry) or all stay dark together. */ -}}
+{{- /* The web-source rows (issues #2349, #2772). OFF (the dark default)
+  they stay the empty literals the Compose block ships - no web source,
+  no web tool. The activation flag and the searxng address move WITH the
+  sub-tier's pieces (its workloads and the catalog entry) or all stay
+  dark together; PII_SERVICE_URL is the exception by design: it follows
+  the pii-service's DEPLOYMENT (the OKF pillar or the web search), so an
+  OKF-only deployment carries it while the web sub-tier stays off. */ -}}
 {{- $wsEnabledRow := "" -}}
 {{- $wsSearxngRow := "" -}}
 {{- $wsPiiRow := "" -}}
 {{- if $webSearchEnabled -}}
 {{- $wsEnabledRow = "1" -}}
 {{- $wsSearxngRow = "http://searxng:8080" -}}
+{{- end -}}
+{{- /* The pii-service is DEPLOYED by the union of its two consumers (the
+  OKF pillar or the agent's web search - one shared helper, so this row
+  and the pii-service template can never disagree), so the agent is
+  handed its URL whenever the service exists, not only with the
+  web-search sub-tier (#2772): an OKF-pillar-only deployment runs the
+  sidecar and the redaction pack would otherwise never be declared. The
+  row alone declares no tool - the pack's own gate (PII_SERVICE_ENABLED,
+  or the consumer flags when it is unset) decides that in the agent. */ -}}
+{{- if eq (include "genieai-umbrella.piiServiceEnabledFlag" .) "true" -}}
 {{- $wsPiiRow = "http://pii-service:8000" -}}
 {{- end -}}
 {{- /* Three rows carry the run ingress's authentication config (#2369):
@@ -450,9 +462,9 @@ error. */ -}}
     (dict "name" "AGENT_MEMORY_BLOCK_MAX_BYTES" "value" "4096")
     (dict "name" "AGENT_MEMORY_ITEM_MAX_BYTES" "value" "1024")
     (dict "name" "AGENT_MEMORY_TIMEOUT_MS" "value" "2000")
-    (dict "name" "AGENT_LANE_SLOTS" "value" ($agent.laneSlots | default 1 | toString))
-    (dict "name" "AGENT_LANE_HEARTBEAT_MS" "value" ($agent.laneHeartbeatMs | default 10000 | toString))
-    (dict "name" "AGENT_LANE_LEASE_FRESH_MS" "value" ($agent.laneLeaseFreshMs | default 60000 | toString))
+    (dict "name" "AGENT_LANE_SLOTS" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $agent.laneSlots "default" "1")))
+    (dict "name" "AGENT_LANE_HEARTBEAT_MS" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $agent.laneHeartbeatMs "default" "10000")))
+    (dict "name" "AGENT_LANE_LEASE_FRESH_MS" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $agent.laneLeaseFreshMs "default" "60000")))
     (dict "name" "TRANSLATION_SERVICE_HOST_IP" "value" "vllm-translation")
     (dict "name" "TRANSLATION_SERVICE_PORT" "value" "9031")
     (dict "name" "VLLM_TRANSLATION_MODEL_ID" "value" "google/gemma-3-4b-it")
@@ -482,7 +494,12 @@ error. */ -}}
   MODEL_* timeout literals are Compose's own defaults — the tuning
   constants this template's head describes, with no values key anywhere
   in the chart; a Kubernetes deployment overrides one through the tier's
-  own operator rows (agent.server.env), which merge LAST and win. */ -}}
+  own operator rows (agent.server.env), which merge LAST and win.
+  AGENT_RETRIEVAL_TIMEOUT_SECONDS (the retrieval client's per-call HTTP
+  bound) rides the same shape: the literal 120 is the deployed default
+  the parity manifest pins, Compose forwards it under the same name, and
+  an override goes through agent.server.env rows (#2824 — before the row
+  existed, no deployment could set the knob the code reads). */ -}}
 {{- /* The two calibration rows stay the agent's: no consumer in
   retrieval-service computes a confidence, so the confidence-time mapping
   lives here (capabilities/score_calibration.py). Every other member of the
@@ -585,7 +602,7 @@ spec:
 # and a dark deployment declares no web source - the shipped catalog
 # would log a refusal on every run. The entry (the shape
 # configs/README.md documents) is carried only when the sub-tier's flag
-# renders the searxng/pii pair with it.
+# renders the searxng workload with it.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -662,13 +679,19 @@ spec:
         - protocol: TCP
           port: 3002
     {{- end }}
-    {{- if $webSearchEnabled }}
-    # The web-search sub-tier's pair (issue #2349): the query passes the
-    # pii-service (POST /v1/pii/scan) and only the redacted text reaches
-    # searxng — the adapter fails closed when the scan fails. The rows
-    # render WITH the pair's workloads and the catalog entry, never
-    # alone: an egress row without the peer's ingress is the other half
-    # of the half-wired declaration.
+    {{- if eq (include "genieai-umbrella.piiServiceEnabledFlag" .) "true" }}
+    # The pii-service (PII_SERVICE_URL, #2772): deployed by the union of
+    # its two consumers (the OKF pillar or the web search), so the egress
+    # row follows the deployment, not the web-search flag. The enclosing
+    # agent.enabled gate still applies (this whole document is the agent's):
+    # with the agent off, the sidecar stays reachable by okf-server alone
+    # and no agent row exists on either policy half. Peer half of the
+    # service's own ingress rule (opea/networkpolicies.yaml) — one without
+    # the other passes every render gate and silently drops the traffic.
+    # Its consumers: the redaction pack's redact_text call (always, when the
+    # pack is declared) and, only with the web-search sub-tier on, the
+    # query scan before any outbound search (POST /v1/pii/scan). Both fail
+    # closed when the sidecar does not answer.
     - to:
         - podSelector:
             matchLabels:
@@ -676,6 +699,12 @@ spec:
       ports:
         - protocol: TCP
           port: 8000
+    {{- end }}
+    {{- if $webSearchEnabled }}
+    # The web-search sub-tier's searxng (issue #2349): only the redacted
+    # text reaches it. The row renders WITH the pair's workloads and the
+    # catalog entry, never alone: an egress row without the peer's
+    # ingress is the other half of the half-wired declaration.
     - to:
         - podSelector:
             matchLabels:

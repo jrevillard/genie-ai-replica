@@ -23,6 +23,10 @@ const nodeCrypto = require('node:crypto');
 const { aql, literal } = require('arangojs/aql');
 const { stringify } = require('../services/safe-frontmatter');
 const { parsePositiveInt } = require('../shared-lib/validation-utils');
+// The dataprep ingest-already-running classifier — the ONE canonical copy
+// (doc-repo's ingest path consumes the same; a producer contract change is
+// one edit). Any other 409 fails CLOSED onto this worker's error path (#1259).
+const { isIngestAlreadyRunning } = require('../shared-lib/dataprep-ingest-contract');
 const dbService = require('../shared-lib/db-connection-service');
 const { logger } = require('../shared-lib/logger');
 const { withSpan } = require('../shared-lib/tracing');
@@ -245,6 +249,7 @@ async function dataprepTaskAlive(fileId) {
     return false;
   }
 }
+
 /** REVIEW FIX #5: the stuck-parsed reaper's claim-age grace must cover the
  * LONGEST legitimate in-flight wait — in adaptive mode that is the max
  * window (6 h), not the flat 1 h, or live chunk-heavy concepts get
@@ -698,22 +703,38 @@ function deferralBucket(release, ownBucket) {
  * Release a DEFERRAL site's claim, COUNT the cycle under what the release
  * really did, and answer whether the defer landed.
  *
- * One shape for the three sites: a throwing release leaves the write's
+ * One shape for the deferral sites: a throwing release leaves the write's
  * state unknown, and the counter states what HAPPENED (see deferralBucket) —
  * a refused release did not defer the row, a token-less one was never
  * attempted, and counting either as the site's own bucket would hide it.
  *
+ * The patch also UN-COUNTS the claim-stamped attempt: a defer consumed NO
+ * kick, and the poison-pill reaper (>= OKF_INGEST_WORKER_MAX_CLAIMS real
+ * attempts) must not dead-letter a healthy row deferred cycle after cycle
+ * while its ingest is running. job.ingest_attempts is the POST-stamp value
+ * (both claim strategies stamp before the job is returned), floored at 0;
+ * the write rides the lease-token CAS, so it lands only while the row still
+ * carries this lane's claim — on a refused release nothing is written and
+ * the count is left to the owner that took the row.
+ *
  * @param {object} db
  * @param {object} job the claimed row (its lease token is the release's CAS)
  * @param {string} conceptId
- * @param {object} patch the defer's patch
+ * @param {object} patch the defer's patch (the attempt un-count is added here)
  * @param {string} ownBucket the site's bucket when the defer LANDED
  * @returns {Promise<{release: 'landed'|'refused'|'unknown'|'no_token', landed: boolean}>}
  */
 async function _releaseDeferralAndCount(db, job, conceptId, patch, ownBucket) {
   let release = 'unknown'; // a throwing release leaves the write's state unknown
   try {
-    release = await _releaseClaim(db, job.repo_id, conceptId, job.worker_claimed_by, patch);
+    release = await _releaseClaim(
+      db,
+      job.repo_id,
+      conceptId,
+      job.worker_claimed_by,
+      // The 429 path's _unclaimAttempt decrements the same way.
+      { ...patch, ingest_attempts: Math.max((job.ingest_attempts || 1) - 1, 0) }
+    );
   } catch {
     /* best-effort */
   }
@@ -1531,6 +1552,42 @@ async function _processOneJob() {
         });
         recordJob('busy', job.repo_id);
         return { outcome: 'busy', concept_id: conceptId };
+      }
+      // #1259: dataprep's ingest IDEMPOTENCY GUARD (409 'ingest_already_running')
+      // is not a rejection — an ingest task for THIS concept is already
+      // running (a timed-out wait's re-kick, or the completion race); the
+      // live task owns the meta row and its callback settles it. The error
+      // path below stamped a false ERROR row and cleared the claim for an
+      // immediate re-POST — whose WS5 retract would destroy the live task's
+      // in-flight chunks. Defer instead (the expired-park extend's own
+      // response to an alive task): release the claim, park one window — the
+      // expired-park probe re-extends for as long as the task lives — and
+      // write NO error anywhere. Fails closed: any other 409 stays on the
+      // error path.
+      if (isIngestAlreadyRunning(err, fileId)) {
+        const parkMs = jobWindowMs(job);
+        // The attempt un-count rides _releaseDeferralAndCount's patch (the
+        // refused kick consumed no attempt — same accounting as the 429
+        // path's _unclaimAttempt).
+        const { release, landed: parked } = await _releaseDeferralAndCount(
+          db,
+          job,
+          conceptId,
+          { next_attempt_after: new Date(Date.now() + parkMs).toISOString() },
+          'deferred'
+        );
+        logger.info(
+          parked
+            ? 'Ingest worker: dataprep 409 already-running — deferred (the live task owns the concept)'
+            : `Ingest worker: dataprep 409 already-running — the defer did NOT land (${releaseLossReason(release)})`,
+          {
+            repo_id: job.repo_id,
+            concept_id: conceptId,
+            park_ms: parkMs,
+            parked
+          }
+        );
+        return { outcome: 'deferred', concept_id: conceptId };
       }
       // 2-9-5 atomicity pass (2026-08-24): TOUCH the row (the patch stamps
       // updated_at) so claimNextJob's SORT updated_at ASC advances to the NEXT

@@ -1138,7 +1138,7 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     await runPromise;
     await flush();
 
-    expect(queryService.persistAgentRunOutcome).toHaveBeenCalledWith('q1', 'interrupted');
+    expect(queryService.persistRelayOutcome).toHaveBeenCalledWith('q1', 'interrupted');
     expect(res.writes.some((w) => w.includes('"type":"error"'))).toBe(true);
   });
 
@@ -1206,10 +1206,10 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     expect(metadata.abstention_reason).toBeUndefined();
   });
 
-  it('a finalize that throws after a captured pause persists the paused outcome', async () => {
-    // The catch's paused branch: the pause block is complete at
-    // pause_requested, so the doc's outcome must say paused even when the
-    // finalize never ran.
+  it('a finalize that throws after a captured pause writes NO relay fact and still ends the SSE', async () => {
+    // A captured pause is the AGENT's fact (ADR-017 D5): the BFF has no
+    // outcome of its own to patch, so the catch writes no relay outcome
+    // (the finalize owns the pause block) and must still end the response.
     setupAgentQuery();
     const mockStream = new Readable({ read() {} });
     axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
@@ -1234,7 +1234,9 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     await runPromise;
     await flush();
 
-    expect(queryService.persistAgentRunOutcome).toHaveBeenCalledWith('q1', 'paused');
+    expect(queryService.persistRelayOutcome).not.toHaveBeenCalled();
+    expect(res.writes.some((w) => w.includes('"type":"error"'))).toBe(true);
+    expect(res.writableEnded).toBe(true);
   });
 
   it('a run established but silent (no text events) still completes as answered-empty', async () => {

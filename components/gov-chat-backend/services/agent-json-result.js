@@ -561,7 +561,7 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
   const truncated = !runCompleted && !capturedPause;
   if (truncated) {
     logger.warn('AgentJsonResult.agent_stream_ended_without_terminal', { queryId });
-    persistRunOutcome('interrupted');
+    persistRelayOutcome('interrupted');
   }
 
   // ── whole-answer translation: the AGENTIC LEG owns it —
@@ -619,10 +619,11 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
       runId,
       usageRecord,
       runStart,
-      // The latched terminal fact wins (the streaming terminal's same read):
-      // a truncated stream latched `interrupted` above, and `answered` here
-      // would overwrite it in the assembled block.
-      outcome: attribution.latchedOutcome() ?? (capturedPause ? 'paused' : 'answered'),
+      // The assembled outcome is the agent's own when it reached its
+      // terminal (the streaming terminal's same read), EXCEPT that a
+      // truncated stream never did: it is `interrupted`, and `answered`
+      // here would overwrite it in the assembled block.
+      outcome: truncated ? 'interrupted' : capturedPause ? 'paused' : (usageRecord?.outcome ?? 'answered'),
       // The scope the run applied (the request's own narrowing) — the doc
       // states it instead of the base's "not recorded" null.
       filterLabels: callerContext?.requested_labels,

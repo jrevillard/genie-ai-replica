@@ -760,9 +760,12 @@ async function proxyAgentRun({
       // A terminal fact arrived means the finalize (which precedes the
       // done write) already recorded its outcome, and a patch here could
       // only overwrite it. The latch keeps a first fact, so a deadline's
-      // timed_out is never clobbered either way.
-      if (!terminalSeen) {
-        persistRunOutcome(capturedPause ? 'paused' : 'interrupted');
+      // timed_out is never clobbered either way. The BFF's own words are
+      // RELAY outcomes (ADR-017 D5): `interrupted` for a cut stream; a
+      // captured pause has no relay fact to write (the pause block is the
+      // agent's, persisted by the finalize).
+      if (!terminalSeen && !capturedPause) {
+        persistRelayOutcome('interrupted');
       }
       // handleStreamDone threw before its final done write + res.end() (those
       // sit outside its inner try blocks): without ending here the SSE socket

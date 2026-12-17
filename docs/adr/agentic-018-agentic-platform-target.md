@@ -231,7 +231,10 @@ approval interception). A `ToolSource` binds definitions and executors per capab
 Composition is deployment-time and fail-closed: there is no runtime plugin loading. The catalog
 ships twice, in the file above and in the chart's assets copy
 (`charts/genieai-assets/files/agent-tool-catalog.json`), held byte-identical by a CI gate
-(the `chart:lint` job's catalog-sync check, `.gitlab-ci.yml`). A pack ships its entries in that file. The one exception is the
+(the `chart:lint` job's catalog-sync check, `.gitlab-ci.yml`). A pack ships its entries in its OWN document beside that file
+(`packs/<pack>/catalog.json`, declared with the pack's row), and the loader merges the two under one rule: the deployment's
+document is read first and DECIDES a name, so a deployment still switches one pack tool off with `allow: false` in its own
+catalog, and the pack's entry never takes the name back. The one exception is the
 opt-in web-search sub-tier, whose entry the chart template adds when the sub-tier is on
 (the web-search sub-tier section of `agent-service.yaml`).
 
@@ -240,7 +243,8 @@ new external system, (b) the pack's adapters, (c) a `ToolSource`, (d) catalog en
 egress and, optionally, a pipeline row in a host-declared registry and `SKILL.md` directories.
 The pack imports the kernel only through `kernel_contracts` — the types a tool source exchanges
 with the kernel (`ToolDefinition`, `ToolExecutor`, `ToolSource`, the refusal types), moved into
-one module. The single edit outside the pack is a `DeclaredSource` row in `app.py`. Two of the
+one module, together with the pipeline vocabulary a pipeline row is declared in (`PipelineSpec`,
+`StepSpec`, `StepBudget`, `PauseSpec`). The single edit outside the pack is a `DeclaredSource` row in `app.py`. Two of the
 three host sets the loader receives are hardcoded today (`server_scoped_sources`,
 `approval_capable_sources` in `_build_orchestrator`; the third is already read off the source
 class — `McpToolSource.egress_classes`, `app.py`).

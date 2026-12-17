@@ -2824,6 +2824,39 @@ describe('AdminDashboard', () => {
       expect(successToast[1].message).not.toMatch(/\{count\}|\{duplicates\}/);
     });
 
+    it('ingest: a batch whose every file is already in flight is NOT a green success', async () => {
+      // queued === 0: the batch did not queue anything — a green success
+      // toast reading "0 file(s) queued" frames a no-op as an accomplishment.
+      // The facts stay (0 queued, N in flight); the SEVERITY drops to info.
+      const wrapper = createAdminDashboardWrapper({}, { $i18n: realI18nMock() });
+      wrapper.vm.documents = [
+        { _key: 'k1', file_id: 'file-a', dataprep: { status: 'Ingesting' } },
+        { _key: 'k2', file_id: 'file-b', dataprep: { status: 'Ingesting' } }
+      ];
+      wrapper.vm.selectedDocuments = ['file-a', 'file-b'];
+      documentFileService.ingestMultipleFiles.mockResolvedValueOnce({
+        success: true,
+        successCount: 2, // every selected file is a duplicate
+        failureCount: 0,
+        results: [
+          { fileId: 'file-a', success: true, duplicate: true, message: 'An ingest for this file is already running.' },
+          { fileId: 'file-b', success: true, duplicate: true, message: 'An ingest for this file is already running.' }
+        ]
+      });
+
+      await wrapper.vm.handleBatchAction('ingest');
+      expect(wrapper.vm.confirmDialogState.visible).toBe(true);
+      await wrapper.vm.confirmDialogState.onConfirm();
+      await new Promise((r) => setTimeout(r, 0));
+
+      const toasts = mockEventBusEmit.mock.calls.filter((c) => c[0] === 'notification:show');
+      const infoToast = toasts.find(([, p]) => p.type === 'info');
+      expect(infoToast).toBeTruthy();
+      expect(infoToast[1].message).toMatch(/^0 file\(s\) queued/);
+      expect(infoToast[1].message).toMatch(/; 2 already in flight\.$/);
+      expect(toasts.find(([, p]) => p.type === 'success')).toBeUndefined();
+    });
+
     it('retract: passes file_id values to documentFileService.retractMultipleFiles', async () => {
       const wrapper = createAdminDashboardWrapper();
       wrapper.vm.documents = [

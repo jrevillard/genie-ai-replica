@@ -3931,6 +3931,7 @@ export default {
 
               if (failureCount === 0) {
                 let queuedMessage;
+                let queuedSeverity = 'success';
                 if (duplicates > 0) {
                   // The catalogue spells this key with the escaped braces
                   // ({'{'}count{'}'}) every other admin key uses, so t()
@@ -3943,13 +3944,18 @@ export default {
                   queuedMessage = this.translate('admin.documents.ingestQueuedWithDuplicates', dupToast)
                     .replace('{count}', queued)
                     .replace('{duplicates}', duplicates);
+                  // queued === 0 (every selected file already in flight): the
+                  // batch queued NOTHING — the facts stay, the severity drops
+                  // to info; a green success would frame the no-op as an
+                  // accomplishment.
+                  if (queued === 0) queuedSeverity = 'info';
                 } else {
                   queuedMessage = this.translate(
                     'admin.documents.ingestQueuedSuccess',
                     `${successCount} file(s) have been queued for ingestion.`
                   ).replace('{count}', successCount);
                 }
-                this.showNotification(queuedMessage, 'success');
+                this.showNotification(queuedMessage, queuedSeverity);
                 this.selectedDocuments = [];
               } else if (successCount === 0) {
                 const detail = failed.map((r) => r.error || 'unknown error').join('; ');

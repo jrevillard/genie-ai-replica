@@ -14,7 +14,7 @@ import threading
 from pathlib import Path
 
 import pytest
-from conftest import FakeMemoryStore, FakePauseStore, assert_module_aql_fakes_faithful
+from conftest import FakeMemoryStore, FakePauseStore, FakeRunStore, assert_module_aql_fakes_faithful
 from fixtures.local_lane import LocalLane
 
 from capabilities.adapters.arangodb.memory import ArangoMemoryStore
@@ -493,6 +493,7 @@ def test_the_composition_root_wires_the_store_into_the_orchestrator(monkeypatch,
     # The pause store builds beside the lane at the RUN surface's assembly
     # (ADR-017 D3); the test stubs it the same way.
     monkeypatch.setattr(app_module, "build_pause_store", lambda env=None: FakePauseStore())
+    monkeypatch.setattr(app_module, "build_run_store", lambda env=None: FakeRunStore())
 
     # The model client is the harness's scripted double (the real client
     # would dial the endpoint at first use): one answer, one judge turn.

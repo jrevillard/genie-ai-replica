@@ -6,12 +6,18 @@
   "agentCollections": [
     "agentMemories",
     "agentLaneSlots",
-    "agentPauses"
+    "agentPauses",
+    "agentRuns",
+    "agentUsage",
+    "agentToolAudit"
   ],
   "memoryCollections": [
     "agentMemories"
   ],
   "ttlCollections": [
-    "agentPauses"
+    "agentPauses",
+    "agentRuns",
+    "agentUsage",
+    "agentToolAudit"
   ]
 }

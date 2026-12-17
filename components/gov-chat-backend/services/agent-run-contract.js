@@ -32,6 +32,12 @@ const TRANSLATION_RESERVE_MS = 30000; // the GPU translator's own hard timeout
 const FINALIZATION_MARGIN_MS = 5000; // metadata persistence + frame write + SSE teardown
 const DEADLINE_FLOOR_MS = 1000;
 
+// The relay vocabulary (ADR-017 D5, #2409): the BFF's OWN classifications
+// while relaying a run — never the agent's seam outcomes. One definition:
+// the attribution writers filter with it and the persist surface refuses
+// everything outside it.
+const RELAY_OUTCOMES = new Set(['timed_out', 'cancelled', 'interrupted']);
+
 // The below-reserves warning is emitted once per process: the
 // misconfiguration is static (the knob is read fresh at every call, but it
 // cannot change between calls in a running deployment), and the resolver
@@ -211,10 +217,11 @@ function agentPauseBlock(payload) {
  *   success finalize COMPLETES the start write instead of clobbering it:
  *   a finalize that never arrives leaves the start write intact, which IS
  *   the cancelled-run guarantee.
- * @param {string|null} [params.outcome] - The honest terminal outcome.
- *   Carried with `finished_at` on the assembled
- *   block; the BFF-terminal paths write theirs through the outcome patch
- *   instead (query-service persistAgentRunOutcome).
+ * @param {string|null} [params.outcome] - The AGENT's honest terminal
+ *   outcome, verbatim from the seam (the terminal usage record's word).
+ *   The BFF-terminal relay facts are NOT block facts: `relay_outcome` /
+ *   `relay_finished_at` live at the metadata root (query-service
+ *   persistRelayOutcome, ADR-017 D5).
  * @param {string[]|null} [params.filterLabels] - The scope the run applied
  *   (`requested_labels` — the request's own narrowing). Recorded so the doc
  *   states the scope instead of the base's "not recorded" null; an empty
@@ -300,8 +307,12 @@ function assembleAgentMetadata({
     metadata.agent_run.pause = agentPauseBlock(pause);
   }
   if (outcome) {
+    // The outcome is the AGENT's (the seam's terminal fact, verbatim).
+    // The BFF-minted `finished_at` no longer rides the block: the
+    // terminal-arrival timestamp is a RELAY fact (ADR-017 D5, #2409) and
+    // lives beside `relay_outcome`, at the metadata root — the block is
+    // the read model of the seam events, never of the relay's clock.
     metadata.agent_run.outcome = outcome;
-    metadata.agent_run.finished_at = new Date().toISOString();
   }
   return metadata;
 }
@@ -415,20 +426,19 @@ function seamRunOutcome(event, usageRecord) {
  * established 200 leg on the JSON entry): before it, the pre-stream
  * refusals and an upstream-wait disconnect wrote nothing and still don't.
  * @param {Object} params
- * @param {Object} params.queryService - The query service (persistAgentRunStart / persistAgentRunOutcome).
+ * @param {Object} params.queryService - The query service (persistAgentRunStart / persistRelayOutcome).
  * @param {string} params.queryId - The `queries` doc key.
  * @param {string} params.logPrefix - The log-event prefix (the consumer's name).
  * @param {Function} params.gate - () => boolean, the write-honesty gate.
- * @returns {{persistRunStart: Function, persistRunOutcome: Function}}
+ * @returns {{persistRunStart: Function, persistRelayOutcome: Function}}
  */
 function createAgentRunAttribution({ queryService, queryId, logPrefix, gate }) {
   let outcomePersisted = false;
-  // The latched terminal fact (the first one wins). Exposed so a terminal
-  // that assembles its own metadata block can HONOR the latch instead of
-  // overwriting it: the success finalize replaces the whole `metadata`
-  // field, so a block assembled as `answered` would clobber a `timed_out`
-  // the deadline already declared.
-  let latchedOutcome = null;
+  // ONE relay write per run (the first fact wins) — a deadline fire's
+  // `timed_out` is never re-written by the teardown it caused. No reader
+  // exposes the latched value: a relay classification is not a block
+  // fact (ADR-017 D5, #2409), and the metadata assembly never consults
+  // it.
   const fireAndForget = (write, event) => {
     Promise.resolve(write()).catch((err) =>
       logger.error(`${logPrefix}.attribution_persist_failed`, { queryId, event, error: err.message })
@@ -438,19 +448,10 @@ function createAgentRunAttribution({ queryService, queryId, logPrefix, gate }) {
     persistRunStart(runStart) {
       fireAndForget(() => queryService.persistAgentRunStart(queryId, runStart), 'run_start');
     },
-    persistRunOutcome(outcome) {
-      if (outcomePersisted || !outcome || !gate()) return;
+    persistRelayOutcome(relayOutcome) {
+      if (outcomePersisted || !relayOutcome || !gate()) return;
       outcomePersisted = true;
-      latchedOutcome = outcome;
-      fireAndForget(() => queryService.persistAgentRunOutcome(queryId, outcome), 'run_outcome');
-    },
-    /**
-     * The terminal outcome already latched (null when none was recorded).
-     *
-     * @returns {string|null}
-     */
-    latchedOutcome() {
-      return latchedOutcome;
+      fireAndForget(() => queryService.persistRelayOutcome(queryId, relayOutcome), 'relay_outcome');
     }
   };
 }
@@ -566,6 +567,7 @@ module.exports = {
   DEADLINE_FLOOR_MS,
   resolveUpstreamTimeoutMs,
   deriveDeadlineMs,
+  RELAY_OUTCOMES,
   emptyStreamMetadata,
   assembleAgentMetadata,
   agentPauseBlock,

@@ -1087,6 +1087,13 @@ module.exports = (queryService) => {
         // keeps its key (agentic-only: the legacy done frame never carries a
         // translation status).
         metadata.answer_translation_status = result.queryTranslationStatus;
+        // The leg's own spend (ADR-017 D5, #2409): the datum the leg
+        // module now returns in its accounting, persisted at the metadata
+        // root beside the block. Presence-keyed: a skipped or zero-call
+        // leg persisted nothing.
+        if (result.accounting.leg_usage) {
+          metadata.translation_usage = result.accounting.leg_usage;
+        }
       }
       if (agenticLane) {
         if (result.failed) {

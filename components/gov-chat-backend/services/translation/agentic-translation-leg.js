@@ -126,6 +126,10 @@ function readKnob(name) {
  * @param {string} parts.queryTranslationStatus - A V05 vocabulary value
  * @param {{prompt_tokens: number, completion_tokens: number, estimated: boolean}|null} [parts.usage]
  * @param {string|null} [parts.configError] - A knob name, a GPU-only reason, or `invalid_remaining_ms`
+ * @param {{prompt_tokens: number, completion_tokens: number, model_calls: number}|null} [parts.legUsage]
+ *   The leg's OWN spend for this pass (ADR-017 D5, #2409 — the datum was
+ *   persisted nowhere): distinct from `usage`, which is the delivered
+ *   pass's served-or-estimated block. Null when the leg attempted no call.
  * @param {'full-answer'} parts.mode
  * @returns {Object}
  */
@@ -135,10 +139,21 @@ function accountingBlock({
   outcome,
   queryTranslationStatus,
   usage = null,
+  legUsage = null,
   configError = null,
   mode
 }) {
-  return { backend: BACKEND_NAME, decision, status, outcome, queryTranslationStatus, usage, configError, mode };
+  return {
+    backend: BACKEND_NAME,
+    decision,
+    status,
+    outcome,
+    queryTranslationStatus,
+    usage,
+    leg_usage: legUsage,
+    configError,
+    mode
+  };
 }
 
 /**
@@ -397,6 +412,17 @@ function createAgenticTranslationLeg({ routingDecision, runUsage = null, targetL
             estimated: passEstimated
           }
         : null;
+    // The leg's OWN spend (ADR-017 D5, #2409): what THIS leg spent on the
+    // translation itself — the datum the BFF persists as
+    // `metadata.translation_usage`. Null when the leg attempted no call.
+    const legUsageBlock = () =>
+      passCalls > 0
+        ? {
+            prompt_tokens: passUsage.prompt_tokens,
+            completion_tokens: passUsage.completion_tokens,
+            model_calls: passCalls
+          }
+        : null;
     const cancelled = (decision) => ({
       outcome: 'cancelled',
       translated: null,
@@ -405,6 +431,7 @@ function createAgenticTranslationLeg({ routingDecision, runUsage = null, targetL
         outcome: 'cancelled',
         queryTranslationStatus: V05_STATUS.FALLBACK_ERROR,
         usage: passUsageBlock(),
+        legUsage: legUsageBlock(),
         mode
       })
     });
@@ -581,6 +608,7 @@ function createAgenticTranslationLeg({ routingDecision, runUsage = null, targetL
           outcome: 'translated',
           queryTranslationStatus: V05_STATUS.TRANSLATED,
           usage: passUsageBlock(),
+          legUsage: legUsageBlock(),
           mode
         })
       };
@@ -599,6 +627,7 @@ function createAgenticTranslationLeg({ routingDecision, runUsage = null, targetL
             ? V05_STATUS.FALLBACK_TIMEOUT
             : V05_STATUS.FALLBACK_ERROR,
           usage: passUsageBlock(),
+          legUsage: legUsageBlock(),
           mode
         })
       };

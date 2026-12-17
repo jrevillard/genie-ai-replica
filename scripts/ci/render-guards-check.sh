@@ -1546,6 +1546,20 @@ expect_env_values "the OKF derivation budget carries its default" \
   test-genieai-umbrella-okf-server OKF_AUTHZ_RATE_LIMIT_MAX 20000 \
   -- $(valid_flags) $(okf_flags)
 
+# 40. The run-event trace's sink guard (ADR-018 R2, #2409): the trace
+#     is a diagnostic whose retention is the LOG sink's figure — a
+#     deployment that serves agent runs with the logs tier OFF would
+#     emit the trace nowhere (best-effort delivery to no sink at all).
+#     The render refuses by name: agent.enabled with
+#     observability.logs.enabled=false fails, the logs tier on renders.
+expect_fail "the agent tier without the log sink its trace needs" \
+  "the agent serves runs whose run-event trace needs the log sink" \
+  $(valid_flags) --set agent.enabled=true --set observability.logs.enabled=false \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags")
+expect_ok "the agent tier with the log sink its trace needs" \
+  $(valid_flags) --set agent.enabled=true --set observability.logs.enabled=true --set opea.gpu.nodeHost=https://gpu.ci-render.local:444 \
+  $(cat "$(dirname "${CHART}")/ci/render-agent-flags")
+
 if [ "${fails}" -ne 0 ]; then
   echo
   echo "${fails} render guard(s) did not behave as documented."

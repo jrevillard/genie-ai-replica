@@ -84,7 +84,7 @@ from pipeline_registry import DECLARED_PIPELINES
 CONTEXT = CallerContext(authorized_graph_names=("GRAPH",))
 
 
-def _orchestrator(model, port, lane_dir, *, config=None, slots=1, approval=None, pause_store=None):
+def _orchestrator(model, port, lane_dir, *, config=None, slots=1, approval=None, pause_store=None, run_store=None):
     """One orchestrator over fakes; ``port_calls`` records every per-request
     port build (context + bearer). ``approval`` is the approval fact as the
     host wires it — ONE map, name → declared risk (``None`` = none
@@ -92,7 +92,8 @@ def _orchestrator(model, port, lane_dir, *, config=None, slots=1, approval=None,
     off the run's registry; the pause path's fixture lever. ``pause_store``
     is the fixture's FakePauseStore (ADR-017 D3): a test that reads the
     stored records passes its own; the default builds one so the mint
-    saves."""
+    saves. ``run_store`` is the fixture's FakeRunStore (ADR-017 D4+D5,
+    #2409); ``None`` keeps the run store DARK."""
     port_calls: list[dict] = []
     used_port = port if port is not None else fake_port()
     store = pause_store if pause_store is not None else FakePauseStore()
@@ -115,6 +116,7 @@ def _orchestrator(model, port, lane_dir, *, config=None, slots=1, approval=None,
             concept_source=FakeConceptSource(),
             approval=approval,
             pause_store=store,
+            run_store=run_store,
             pipelines=DECLARED_PIPELINES,
         ),
         port_calls,
@@ -157,6 +159,7 @@ def _full_env(**overrides) -> dict:
         "AGENT_TOOL_MAX_RESULTS": "8",
         "AGENT_TOOL_MAX_RESULT_BYTES": "65536",
         "AGENT_VERDICT_JUDGE_TIMEOUT_MS": "5000",
+        "AGENT_AUDIT_KEY": "the-tests-audit-key",
     }
     return {**values, **overrides}
 
@@ -223,6 +226,38 @@ def test_the_pause_secret_is_a_tolerant_read_that_defaults_to_empty():
     config = OrchestratorConfig.load(env=_full_env(AGENT_PAUSE_SECRET="  s3cr3t  "))
     assert config.pause_secret == "s3cr3t"
     assert OrchestratorConfig.load(env=_full_env()).pause_secret == ""
+
+
+def test_the_audit_key_is_a_required_knob():
+    """AGENT_AUDIT_KEY is REQUIRED (fail-closed): the audit rows' digest
+    and MAC have no key material without it, and a run whose evidence
+    cannot be keyed is a run whose exactly-once gate is broken — the
+    config load refuses, naming the knob, before any run is served."""
+    with pytest.raises(MissingKnobsError) as missing:
+        OrchestratorConfig.load(env=_full_env(AGENT_AUDIT_KEY=""))
+    assert "AGENT_AUDIT_KEY" in missing.value.knobs
+    with pytest.raises(MissingKnobsError) as missing:
+        OrchestratorConfig.load(env=_full_env(AGENT_AUDIT_KEY="   "))
+    assert "AGENT_AUDIT_KEY" in missing.value.knobs
+
+
+def test_the_retention_knob_defaults_to_ninety_days():
+    """ADR-018 T10: the audit, the run record and the usage ledger expire
+    at the same figure by default (90 days); a deployment that reports
+    cost over a longer window raises it."""
+    assert OrchestratorConfig.load(env=_full_env(AGENT_AUDIT_KEY="k")).run_retention_days == 90
+    assert OrchestratorConfig.load(env=_full_env(AGENT_AUDIT_KEY="k")).retention_s == 90 * 86400
+
+
+@pytest.mark.parametrize("broken", [{"AGENT_RUN_RETENTION_DAYS": "abc"}, {"AGENT_RUN_RETENTION_DAYS": "0"}])
+def test_a_broken_retention_falls_back_to_the_default(broken):
+    assert OrchestratorConfig.load(env=_full_env(AGENT_AUDIT_KEY="k", **broken)).run_retention_days == 90
+
+
+def test_an_explicit_retention_is_honored():
+    config = OrchestratorConfig.load(env=_full_env(AGENT_AUDIT_KEY="k", AGENT_RUN_RETENTION_DAYS="180"))
+    assert config.run_retention_days == 180
+    assert config.retention_s == 180 * 86400
 
 
 @pytest.mark.parametrize(
@@ -2213,3 +2248,156 @@ def test_two_identical_same_tool_pending_calls_dispatch_their_own_keys(tmp_path)
     assert call_b["arguments"] == arguments
     assert call_a["meta"] == {"idempotency_key": key_a}
     assert call_b["meta"] == {"idempotency_key": key_b}
+
+
+# ---------------------------------------------------------------------
+# The run store: the agent's own writes (ADR-017 D5, ADR-018 T10, #2409)
+# ---------------------------------------------------------------------
+
+
+def test_an_answered_run_persists_its_record_its_usage_and_its_audit(tmp_path):
+    from conftest import FakeRunStore
+
+    turns = tuple(
+        replace(turn, prompt_tokens=10, completion_tokens=5)
+        for turn in multihop_turns(judge_reply='{"verdict": "grounded"}')
+    )
+    store = FakeRunStore()
+    orchestrator, _, _ = _orchestrator(ScriptedLoopModel(turns), fake_port(), tmp_path, run_store=store)
+    events: list[AgentEvent] = []
+
+    record = asyncio.run(orchestrator.run(_request(), sink=events.append))
+
+    run_doc = store.runs[record.run_id]
+    assert run_doc["outcome"] == OUTCOME_ANSWERED
+    assert run_doc["finished_at"] is not None
+    # The run record keeps the last seq (R2): a lost trace does not read
+    # as an empty one.
+    assert run_doc["last_seq"] == events[-1].seq
+    assert run_doc["execution_versions"] is not None
+    # The usage ledger: ONE row, the agent's write, the shared counters.
+    assert len(store.usage) == 1
+    assert store.usage[0]["outcome"] == OUTCOME_ANSWERED
+    assert store.usage[0]["usage"]["prompt_tokens"] == 40
+    # The audit: the run dispatched two tool calls — two rows, the
+    # script's search then its read.
+    assert len(store.audit_rows) == 2
+    assert [row.tool for row in store.audit_rows] == ["search_knowledge", "read_source"]
+
+
+def test_a_run_finalizes_its_audit_count_onto_its_record(tmp_path):
+    from conftest import FakeRunStore
+
+    turns = tuple(
+        replace(turn, prompt_tokens=10, completion_tokens=5)
+        for turn in multihop_turns(judge_reply='{"verdict": "grounded"}')
+    )
+    store = FakeRunStore()
+    orchestrator, _, _ = _orchestrator(ScriptedLoopModel(turns), fake_port(), tmp_path, run_store=store)
+    record = asyncio.run(orchestrator.run(_request()))
+    assert store.runs[record.run_id]["audit_call_count"] == 2
+
+
+def test_a_cancelled_run_finalizes_cancelled(tmp_path):
+    """A cancelled run has no terminal event, but its STORE record is
+    honest: the outcome the usage record carries, the partial spend."""
+    import asyncio as _asyncio
+
+    from conftest import FakeRunStore
+
+    from agent.runtime import OUTCOME_CANCELLED as CANCELLED
+
+    class _HangingModel:
+        async def complete(self, messages, tool_definitions, *, max_output_tokens, response_format=None, on_delta=None):
+            await _asyncio.Event().wait()  # never resolves
+
+    store = FakeRunStore()
+    orchestrator, _, _ = _orchestrator(_HangingModel(), fake_port(), tmp_path, run_store=store)
+
+    async def scenario():
+        task = asyncio.ensure_future(orchestrator.run(_request()))
+        await _asyncio.sleep(0.01)
+        task.cancel()
+        with pytest.raises(_asyncio.CancelledError):
+            await task
+
+    asyncio.run(scenario())
+    outcomes = [doc.get("outcome") for doc in store.runs.values()]
+    assert outcomes == [CANCELLED]
+
+
+def test_a_store_outage_at_start_refuses_the_run(tmp_path):
+    """Fail-closed at the door: a run whose record cannot start is a run
+    whose evidence cannot be written — the refusal propagates before any
+    stream byte (the surface maps it to the honest 503 family)."""
+    from conftest import FakeRunStore
+
+    from agent.run_store import RunStoreUnavailable
+
+    store = FakeRunStore(fail_start=RunStoreUnavailable("the store did not answer"))
+    orchestrator, _, _ = _orchestrator(ScriptedLoopModel(multihop_turns()), fake_port(), tmp_path, run_store=store)
+    with pytest.raises(RunStoreUnavailable):
+        asyncio.run(orchestrator.run(_request()))
+
+
+def test_a_store_failure_at_finish_never_fails_the_delivered_answer(tmp_path):
+    """The evidence for a DELIVERED answer is the audit rows — already
+    written fail-closed during the run. The terminal write is fail-soft:
+    a store that answers too late logs, never fails the stream tail."""
+    from conftest import FakeRunStore
+
+    from agent.run_store import RunStoreUnavailable
+
+    store = FakeRunStore(fail_finish=RunStoreUnavailable("the store answered too late"))
+    orchestrator, _, _ = _orchestrator(
+        ScriptedLoopModel(multihop_turns(judge_reply='{"verdict": "grounded"}')), fake_port(), tmp_path, run_store=store
+    )
+    record = asyncio.run(orchestrator.run(_request()))
+    assert record.outcome == OUTCOME_ANSWERED
+
+
+def test_a_dark_run_store_touches_nothing(tmp_path):
+    """``None`` keeps the store path dark (the tests, the probe) — the
+    exact posture the pause store's ``None`` carries."""
+    orchestrator, _, _ = _orchestrator(ScriptedLoopModel(multihop_turns()), fake_port(), tmp_path)
+    record = asyncio.run(orchestrator.run(_request()))
+    assert record.outcome == OUTCOME_ANSWERED
+
+
+def test_the_trace_rides_beside_the_stream_sink(tmp_path):
+    """The tracer sees every event except the per-chunk one — the emitter
+    tees to both sinks (R2). The REAL tracer runs: the capture rides the
+    trace logger DIRECTLY (the wiring sets propagate=False, so a root
+    handler — caplog's — sees nothing once any earlier test wired the
+    logger; a direct handler is order-independent)."""
+    import logging as _logging
+
+    from agent.trace import LOGGER_NAME
+
+    records: list[_logging.LogRecord] = []
+
+    class _Capture(_logging.Handler):
+        def emit(self, record):
+            records.append(record)
+
+    logger = _logging.getLogger(LOGGER_NAME)
+    # The production wiring (idempotent) — it sets the level the trace
+    # emits at (INFO); without it a NOTSET logger inherits WARNING and
+    # drops the records before any handler.
+    from agent.trace import wire_run_event_logging
+
+    wire_run_event_logging()
+    capture = _Capture()
+    logger.addHandler(capture)
+    try:
+        turns = tuple(
+            replace(turn, prompt_tokens=10, completion_tokens=5)
+            for turn in multihop_turns(judge_reply='{"verdict": "grounded"}')
+        )
+        orchestrator, _, _ = _orchestrator(ScriptedLoopModel(turns), fake_port(), tmp_path)
+        asyncio.run(orchestrator.run(_request()))
+    finally:
+        logger.removeHandler(capture)
+    messages = [record.getMessage() for record in records]
+    assert any("run_started" in message for message in messages)
+    assert not any("text_message_content" in message for message in messages)

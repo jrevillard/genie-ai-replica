@@ -1678,6 +1678,14 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 # path stays dark (a pause attempt ends in the honest error naming this
 # knob). Set a per-venue secret to turn the pause path on.
 # AGENT_PAUSE_SECRET=
+# The run store's integrity key (ADR-018 R9): the audit rows' digest, row
+# MAC, MAC'd call count and the approval rows' at-rest encryption all key
+# from it. REQUIRED for agent runs: the config load refuses without it.
+# Set a per-venue secret (distinct from AGENT_PAUSE_SECRET).
+# AGENT_AUDIT_KEY=
+# The per-run collections' retention in days (ADR-018 T10): the audit, the
+# run record and the usage ledger expire at the same figure by default.
+# AGENT_RUN_RETENTION_DAYS=90
 # The bounded prior dialogue carried in the run request: prior conversation
 # turns carried to the run; the service truncates keeping the most recent;
 # absent = the service defaults (8 messages / 12000 chars).

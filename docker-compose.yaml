@@ -1807,6 +1807,18 @@ services:
       # an unsigned continuation). Set a per-venue secret to turn the
       # pause path on.
       - AGENT_PAUSE_SECRET=${AGENT_PAUSE_SECRET:-}
+      # The run store's integrity key (ADR-018 R9): the audit rows' HMAC
+      # digest, row MAC, MAC'd call count and the approval rows' at-rest
+      # encryption all key from it. REQUIRED at the config load — a run
+      # whose evidence cannot be keyed is refused (503 naming the knob).
+      # FAIL-CLOSED with the empty default; set a per-venue secret
+      # (distinct from AGENT_PAUSE_SECRET) to serve runs.
+      - AGENT_AUDIT_KEY=${AGENT_AUDIT_KEY:-}
+      # The per-run collections' retention in days (ADR-018 T10): the
+      # audit, the run record and the usage ledger expire at the same
+      # figure by default; a deployment that reports cost over a longer
+      # window raises it.
+      - AGENT_RUN_RETENTION_DAYS=${AGENT_RUN_RETENTION_DAYS:-90}
       # The bounded prior dialogue carried in the run request: prior
       # conversation turns carried to the run; the service truncates
       # keeping the most recent; absent = the service defaults

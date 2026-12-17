@@ -829,6 +829,7 @@ REQUIRED_KNOBS = (
     "AGENT_TOOL_MAX_RESULTS",
     "AGENT_TOOL_MAX_RESULT_BYTES",
     "AGENT_VERDICT_JUDGE_TIMEOUT_MS",
+    "AGENT_AUDIT_KEY",
 )
 """The REQUIRED run-budget knobs the orchestrator reads fail-closed — one
 home for the suites that pin the fail-closed surface."""
@@ -1268,3 +1269,72 @@ def service_auth_bypass(monkeypatch):
 
     monkeypatch.setattr(app_module, "require_run_caller", _admitted)
     yield
+
+
+class FakeRunStore:
+    """The ``RunStore`` double (ADR-017 D4+D5, #2409): recorded start/
+    finish/usage/audit writes over in-memory rows. ``fail_start`` /
+    ``fail_finish`` drive the outage pins; the rows are the tests' read
+    surface."""
+
+    def __init__(self, fail_start=None, fail_finish=None):
+        self.runs: dict[str, dict] = {}
+        self.usage: list[dict] = []
+        self.audit_rows: list = []
+        self.fail_start = fail_start
+        self.fail_finish = fail_finish
+        self._finalized: set[str] = set()
+
+    def require_provisioned(self):
+        return None
+
+    async def start_run(self, record):
+        if self.fail_start is not None:
+            raise self.fail_start
+        self.runs[record.run_id] = {
+            "started_at": record.started_at,
+            "pipeline": record.pipeline,
+            "expires_at": record.expires_at,
+        }
+
+    async def finish_run(self, run_id, *, outcome, finished_at, last_seq, execution_versions, audit_call_count):
+        if self.fail_finish is not None:
+            raise self.fail_finish
+        self.runs.setdefault(run_id, {}).update(
+            {
+                "outcome": outcome,
+                "finished_at": finished_at,
+                "last_seq": last_seq,
+                "execution_versions": execution_versions,
+                "audit_call_count": audit_call_count,
+            }
+        )
+
+    async def record_usage(self, entry):
+        self.usage.append(
+            {
+                "run_id": entry.run_id,
+                "outcome": entry.usage.get("outcome"),
+                "usage": dict(entry.usage),
+                "expires_at": entry.expires_at,
+            }
+        )
+
+    async def record_tool_call(self, entry):
+        if self.fail_start is not None:
+            raise self.fail_start
+        self.audit_rows.append(entry)
+        return len(self.audit_rows) - 1
+
+    async def finalize_audit(self, run_id):
+        """The adapter's pop semantics: one finalize per run; a second
+        answers 0 (the count is on the run record)."""
+        if run_id in self._finalized:
+            return 0
+        self._finalized.add(run_id)
+        return len(self.audit_rows)
+
+    async def verify_run_audit(self, run_id):
+        from agent.run_store import AuditVerdict
+
+        return AuditVerdict(run_id=run_id, expected_count=0, rows_checked=0, failures=())

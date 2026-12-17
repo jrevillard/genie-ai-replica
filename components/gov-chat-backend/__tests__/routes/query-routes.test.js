@@ -41,7 +41,7 @@ jest.mock('../../src/host/chat/query-service', () => ({
   pickUserText: jest.fn(),
   agentRunTurns: jest.fn(),
   persistAgentRunStart: jest.fn(),
-  persistAgentRunOutcome: jest.fn()
+  persistRelayOutcome: jest.fn()
 }));
 
 // Mock axios (used directly by query-routes for streaming)

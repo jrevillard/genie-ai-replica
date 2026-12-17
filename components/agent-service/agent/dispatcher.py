@@ -29,6 +29,7 @@ its way past.
 
 import json
 import logging
+import time
 
 from pydantic import ValidationError
 
@@ -40,6 +41,7 @@ from .budget import RunBudgetMonitor
 from .cancellation import CancellationToken, run_cancellable
 from .events import MESSAGE_TRUNCATION, EventEmitter, EventKind
 from .registry import ApprovalRequired, ToolRegistry
+from .run_store import RunAudit
 from .taint import scan_tool_result
 from .verification import VerificationPipeline
 
@@ -63,12 +65,20 @@ class ToolDispatcher:
         token: CancellationToken,
         emitter: EventEmitter,
         verifier: VerificationPipeline | None = None,
+        audit: "RunAudit | None" = None,
     ) -> None:
         self._registry = registry
         self._monitor = monitor
         self._token = token
         self._emitter = emitter
         self._verifier = verifier
+        # The audit collaborator (ADR-017 D4): the per-run writer of one
+        # row per dispatched call. ``None`` keeps the audit dark (the
+        # tests, the probe); the governed surface always wires one, and a
+        # write refusal propagates fail-closed (the row IS the
+        # exactly-once evidence — a dispatched call without its row is the
+        # integrity gate's red).
+        self.audit = audit
 
     def approval_required(self, name: str) -> bool:
         """The registry's static approval fact for one tool — the question
@@ -190,8 +200,39 @@ async def dispatch_measured(dispatcher: ToolDispatcher, monitor: RunBudgetMonito
     site (the resumed segment's pre-step, the pipeline executors) so none
     of them can measure one serialization and report another. Returns the
     serialized JSON the caller reports onward; an ``ApprovalRequired``
-    interception propagates before any measurement (nothing ran)."""
+    interception propagates before any measurement (nothing ran — and no
+    audit row is written: the pending call the pause carries is the record
+    of it, its row is the RESUMED dispatch's, with the approval facts).
+
+    The audit row (ADR-017 D4) rides the same measurement: tool, outcome,
+    duration and the ONE serialization's bytes. A store refusal on the row
+    propagates — fail-closed: the model never reads a result whose
+    evidence did not land."""
+    # The carried key resolves BEFORE the dispatch: the executor consumes
+    # the carry's head on success (#2307), so a post-dispatch resolution
+    # would name the NEXT sibling's key on a multi-sibling identity — the
+    # row must record the key the dispatch actually rode. NAMED CORNER
+    # (accepted, sequential dispatch is the contract): two CONCURRENT
+    # identical dispatches could both resolve the head here — the
+    # executor's per-identity lock (#2310) serializes the CONSUMPTION,
+    # not this read — so the second row could name a key its wire call
+    # did not ride. No in-tree runtime dispatches identical calls
+    # concurrently (the resume paths are sequential by #2307/#2310); a
+    # runtime that does must move this resolution INSIDE the executor's
+    # locked section, where the consumed head is the dispatched key.
+    resolved_key = (
+        dispatcher.audit.resolve_idempotency_key(request.name, request.arguments)
+        if dispatcher.audit is not None
+        else None
+    )
+    started = time.perf_counter()
     result = await dispatcher.dispatch(request)
+    duration_ms = (time.perf_counter() - started) * 1000
     result_json = json.dumps(result)
-    monitor.record_evidence(len(result_json.encode("utf-8")))
+    result_bytes = len(result_json.encode("utf-8"))
+    monitor.record_evidence(result_bytes)
+    if dispatcher.audit is not None:
+        await dispatcher.audit.record_call(
+            request, result, duration_ms=duration_ms, bytes=result_bytes, idempotency_key=resolved_key
+        )
     return result_json

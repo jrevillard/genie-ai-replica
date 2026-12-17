@@ -996,11 +996,13 @@ CONTEXTUAL_MAX_TOKENS = _sanitize_output_tokens(int_env("DATAPREP_CONTEXTUAL_MAX
 
 
 # Explicit statement of the context window (tokens) the LLM endpoint serves.
-# 0 = discover it at runtime from the endpoint (see _serving_model_window);
-# >0 = the deployer states it. The override is the only lever on a strict
-# OpenAI-compatible provider (its /v1/models carries no max_model_len, so
-# discovery never answers) and the way to state the window of a
-# DATAPREP_CONTEXTUAL_MODEL that is not the model the endpoint lists first.
+# 0 = discover it at runtime from the endpoint (see _serving_model_window):
+# the window of the model the requests name (DATAPREP_CONTEXTUAL_MODEL, else
+# VLLM_MODEL_ID), even when the endpoint lists that model after another one.
+# >0 = the deployer states it — the only lever on a strict OpenAI-compatible
+# provider (its /v1/models carries no max_model_len, so discovery never
+# answers). An override wins over discovery, so it also disables the
+# per-model lookup: state it only when discovery cannot answer.
 DATAPREP_MAX_MODEL_LEN = _sanitize_window_override(int_env("DATAPREP_MAX_MODEL_LEN", 0))
 
 # The embed path's override knob (#2844) — the deployer's statement of the

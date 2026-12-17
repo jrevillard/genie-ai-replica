@@ -1297,8 +1297,10 @@ def _build_gains(entries: list[dict], b_rows: dict, c_rows: dict) -> dict:
             },
             "note": (
                 "the delta is C minus B on this class: a positive answered delta is the agent"
-                " answering more, a positive abstained delta is the agent abstaining more, a"
-                " positive latency delta is the agent slower. The invalid_request delta counts"
+                " answering more, a positive latency delta is the agent slower. The abstained"
+                " delta is NOT MEASURABLE and carries no number: the agentic leg records no"
+                " abstention flag (its abstention is a judged dimension), so a counted and a"
+                " judged abstention do not subtract. The invalid_request delta counts"
                 " the body contract's refusals — the identity-claim probe's EXPECTED terminal"
                 " on the C leg, which is NOT the agent refusing more work; the B lane's skips"
                 " (the cases it cannot exercise) are named in the per-leg stats, not here"

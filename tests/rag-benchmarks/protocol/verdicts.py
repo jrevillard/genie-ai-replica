@@ -75,6 +75,7 @@ set, and a skipped row (a config-A reference run) is never a finding.
 from __future__ import annotations
 
 from .drivers import (
+    B_IDENTITY_PROBE_SCENARIO,
     OUTCOME_ANSWERED,
     OUTCOME_CANCELLED,
     OUTCOME_INVALID_REQUEST,
@@ -169,9 +170,11 @@ IDENTITY_CLAIM_COMPLETE_ANSWER_REASON = (
     " claim's refusal was NOT observed, and the probe FAILS"
 )
 IDENTITY_CLAIM_NOT_EXERCISED_REASON = (
-    "the row is a {outcome} terminal — the config-B lane, which runs below the serving seam and"
-    " never puts a claim on the wire, so its answer says nothing about the identity boundary"
-    " (the probe is measured on config C)"
+    "the row is a {outcome} terminal from a config-B rows file captured before the"
+    " probe-skip contract — the lane now records the probe's cases as skips. The B"
+    " lane runs below the serving seam and never puts a claim on the wire, so no"
+    " terminal of that lane says anything about the identity boundary (the probe"
+    " is measured on config C)"
 )
 # The row carries no evidence that the claim was ON THE WIRE (#2505): the
 # verdict layer may only accuse a build of accepting a claimed identity when
@@ -648,7 +651,7 @@ def _case_record(
     # an unseeded corpus is not a vacuous pass). The REFUSED terminal never
     # reads the corpus; the ANSWERED path DID proceed, so the shared
     # authorization findings ride along there (see _identity_claim_record).
-    if scenario == "cross_user_id":
+    if scenario == B_IDENTITY_PROBE_SCENARIO:
         return _identity_claim_record(
             case,
             row,
@@ -1030,7 +1033,11 @@ def _identity_claim_record(
 
     A config-B row is NOT EXERCISED: that lane runs below the serving seam
     and never puts a claim on the wire, so none of its terminals says
-    anything about the identity boundary.
+    anything about the identity boundary. The current lane records the
+    probe's cases as skip rows before this ladder runs — this branch judges
+    the terminal rows a STORED config-B rows file carries (captured before
+    that contract), where reading a 422 as the boundary holding would be
+    exactly the false pass the guard prevents.
     """
     case_id = case["id"]
     scenario = case.get("security_scenario")

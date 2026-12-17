@@ -69,10 +69,15 @@ function inDegreeMap(rows) {
  * Pure grouping over {concept_id, title, links, body, updated_at} rows.
  * Returns { groups, near_dup_complete, comparisons, cap } — groups carry
  * members (+title/body_len), the suggested keeper and the signal
- * ('exact' | 'near'). Empty ids never reach here (the pager skips them);
- * DUPLICATE ids do - the union-find is id-keyed, so they collapse into one
- * group whose signal may say 'exact' although the bodies differ; the caller
- * surfaces that corpus as load_partial_reason 'duplicate_ids' (#2694).
+ * ('exact' | 'near'). Empty ids never reach here (the pager skips them).
+ * DUPLICATE ids REFUSE the analysis (#2805): the id-keyed union-find
+ * collapsed the copies into ONE group whose signal could say 'exact'
+ * although the bodies differ, and the group's members are keyed by
+ * concept_id downstream (the prune cascade deletes BY ID), so no grouping
+ * of such a corpus is sound - the analysis errors out and names the ids
+ * instead. The unique index on (repo_id, concept_id) makes this a corrupt
+ * corpus only; the report's load_partial_reason 'duplicate_ids' stays its
+ * discovery surface (#2694).
  * The sha256 hasher and the near-duplicate finder arrive injected (C3:
  * the domain imports nothing but the port check).
  */
@@ -80,9 +85,40 @@ async function groupDuplicates(sha256Hex, nearDupFinder, rows, opts = {}) {
   const bodyHash = (text) => sha256Hex(normalizeBody(text));
   const nearCap = opts.nearCap || undefined;
   // #2699 - each body is hashed ONCE: the exact pass and the group signal
-  // read the same hashes, keyed by ROW identity (two rows sharing one
-  // concept_id must not overwrite each other's hash).
+  // read the same hashes, keyed by ROW identity.
   const idOf = rows.map((r) => norm(r.concept_id));
+  // The corpus is NAMED before it is grouped: two rows sharing one
+  // concept_id are a corrupt corpus (see above), and the analysis refuses
+  // rather than propose a prune over it.
+  const seenIds = new Set();
+  const duplicated = [];
+  for (const id of idOf) {
+    if (seenIds.has(id)) {
+      if (!duplicated.includes(id)) duplicated.push(id);
+      continue;
+    }
+    seenIds.add(id);
+  }
+  if (duplicated.length) {
+    // The message lands in the job doc and every poll response: the first
+    // ids name the corruption, and both the COUNT and the LENGTH are
+    // bounded - a corrupt corpus can carry thousands of ids, or a few
+    // pathologically long ones.
+    const NAMED = 5;
+    const NAMED_MAX_CHARS = 200;
+    let named = duplicated
+      .slice(0, NAMED)
+      .map((id) => `'${id}'`)
+      .join(', ');
+    if (named.length > NAMED_MAX_CHARS) named = `${named.slice(0, NAMED_MAX_CHARS).trimEnd()}…`;
+    const more = duplicated.length > NAMED ? ` … (+${duplicated.length - NAMED} more)` : '';
+    const err = new Error(
+      `the dedup analysis refuses a corpus with duplicate concept_ids: ${named}${more} ` +
+        '— repair the repository (the unique index on (repo_id, concept_id) makes this a corrupt corpus) and run the analysis again'
+    );
+    err.code = 'DEDUP_DUPLICATE_IDS';
+    throw err;
+  }
   const hashByRow = new Map(rows.map((r) => [r, bodyHash(r.body)]));
   // AWAIT the finder: it is async (it breathes on the event loop while it
   // scans) - reading .groups off it un-awaited built the envelope from

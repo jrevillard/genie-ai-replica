@@ -72,6 +72,25 @@ function opensRegex(text, i) {
 }
 
 /**
+ * The position just past a quoted literal or a regular expression that OPENS
+ * at `from`, or -1 when neither opens there. Inside one, a character is part
+ * of the literal — the walker that calls this never sees it, so the
+ * quote/regex state machine is stated ONCE instead of per walker.
+ *
+ * @param {string} text the scanned text
+ * @param {number} from the position to test
+ * @returns {number} the position past the literal, or -1
+ */
+function skipQuoted(text, from) {
+  const ch = text[from];
+  const closer = ch === '/' && opensRegex(text, from) ? '/' : isQuote(ch) ? ch : null;
+  if (!closer) return -1;
+  let j = from + 1;
+  while (j < text.length && text[j] !== closer) j += text[j] === '\\' ? 2 : 1;
+  return Math.min(j + 1, text.length);
+}
+
+/**
  * The text with every regular-expression metacharacter escaped: the value
  * interpolated into a pattern matches itself only. ONE spelling of the
  * escape, so a metacharacter added to one caller cannot go stale in another.
@@ -540,12 +559,23 @@ const CLAUSE_KEYWORDS = [
  * operator normaliser reads - after `@`, or before `:` or `=`, the word is
  * a name and the clause must keep going.
  *
+ * A VALUE position is not a clause either (#2804): after `=` (the last
+ * character of `==`, `!=`, `<=`, `>=`, `=~`, `!~`), `<`, `>` or `:` (an
+ * object key's), the word is what the expression compares or writes, not
+ * the clause it states — `FILTER d.x == options` states `d.x == options`,
+ * not a clause cut at `d.x ==`.
+ *
  * @param {string} text the text to read
  * @param {number} i the position to test
  * @returns {string|null} the keyword as spelled in the table, or null
  */
 function clauseKeywordAt(text, i) {
   if (i > 0 && /[A-Za-z0-9_.@]/.test(text[i - 1])) return null;
+  // The last non-space character before the word: an operator or an object
+  // key's colon puts the word in a VALUE position.
+  let prev = i - 1;
+  while (prev >= 0 && /\s/.test(text[prev])) prev -= 1;
+  if (prev >= 0 && /[=<>:]/.test(text[prev])) return null;
   for (const keyword of CLAUSE_KEYWORDS) {
     if (text.slice(i, i + keyword.length).toUpperCase() !== keyword) continue;
     // A whole word: the character right after it is not part of a name.
@@ -998,6 +1028,21 @@ function statementUpdate(text) {
 }
 
 /**
+ * The position a NAME ends at: the next clause keyword, whatever it is.
+ * Both collection readers end the name this way — one shared walk, so the
+ * two readers cannot disagree about where a name stops.
+ *
+ * @param {string} text the text the name was read from
+ * @returns {number} the end position (the text length when no keyword follows)
+ */
+function nameEndAt(text) {
+  for (let j = 0; j < text.length; j += 1) {
+    if (clauseKeywordAt(text, j)) return j;
+  }
+  return text.length;
+}
+
+/**
  * The collection a statement SCANS (its FOR clause) and the one it
  * UPDATES (its UPDATE ... IN clause), whitespace normalized. They read a
  * FOR-shaped statement.
@@ -1013,18 +1058,40 @@ function statementUpdate(text) {
  */
 function scannedCollection(text) {
   const flat = normaliseSpaces(text);
-  const at = /FOR\s+\S+\s+IN\s+/i.exec(flat);
-  if (!at) return null;
-  const rest = flat.slice(at.index + at[0].length);
-  // The name ends at the next clause keyword, whatever it is.
-  let end = rest.length;
-  for (let i = 0; i < rest.length; i += 1) {
-    if (clauseKeywordAt(rest, i)) {
-      end = i;
+  // The statement's own FOR: the FIRST one at depth 0 (#2804). A raw
+  // first-match read a leading SUBQUERY's FOR and reported the subquery's
+  // collection — a collection the statement never scans.
+  let depth = 0;
+  let forAt = -1;
+  let i = 0;
+  while (i < flat.length) {
+    const skipped = skipQuoted(flat, i);
+    if (skipped >= 0) {
+      i = skipped;
+      continue;
+    }
+    const ch = flat[i];
+    if (ch === '(' || ch === '[' || ch === '{') {
+      depth += 1;
+      i += 1;
+      continue;
+    }
+    if (ch === ')' || ch === ']' || ch === '}') {
+      if (depth > 0) depth -= 1;
+      i += 1;
+      continue;
+    }
+    if (depth === 0 && clauseKeywordAt(flat, i) === 'FOR') {
+      forAt = i;
       break;
     }
+    i += 1;
   }
-  const name = rest.slice(0, end).trim();
+  if (forAt < 0) return null;
+  const at = /^\s+\S+\s+IN\s+/i.exec(flat.slice(forAt + 'FOR'.length));
+  if (!at) return null;
+  const rest = flat.slice(forAt + 'FOR'.length + at.index + at[0].length);
+  const name = rest.slice(0, nameEndAt(rest)).trim();
   return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : null;
 }
 
@@ -1075,9 +1142,15 @@ function updatedCollection(text) {
       !/[A-Za-z0-9_]/.test(update[i + 3] || '');
     if (depth !== 0 || !inKeyword) continue;
     const rest = update.slice(i + ' IN '.length);
-    const end = rest.search(/ (RETURN|LET|FILTER|WITH) /i);
-    const name = (end < 0 ? rest : rest.slice(0, end)).trim();
-    return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : null;
+    // The name ends at the next CLAUSE keyword — read through the table the
+    // whole file reads (#2804): the private ` (RETURN|LET|FILTER|WITH) `
+    // regex omitted OPTIONS (and SORT/LIMIT/COLLECT/WINDOW), so the name
+    // read as `c OPTIONS { ... }` and failed the identifier test — a false
+    // red, the check silently skipped.
+    const name = rest.slice(0, nameEndAt(rest)).trim();
+    // A dynamic collection (@@bind) is a NAME too: it states which
+    // collection the statement updates as literally as a static one.
+    return /^(?:@@)?[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : null;
   }
   return null;
 }
@@ -1138,7 +1211,9 @@ function normaliseOperators(text) {
       // `{ and : 1 }` after `{`/`(`/`,`, or before `:`/`=`.
       const before = text.slice(0, i).replace(/\s+$/, '').slice(-1);
       const after = text.slice(i + keyword[0].length).replace(/^\s+/, '')[0] || '';
-      if (!/[{(,]/.test(before) && !/[:=]/.test(after)) {
+      // A VALUE is not the operator either (#2804): `{ a: and }` compares
+      // or writes the word — rewriting it would corrupt the value.
+      if (!/[{(,]/.test(before) && !/[=<>:]/.test(before) && !/[:=]/.test(after)) {
         out += `${keyword[1]}${keyword[2].toUpperCase() === 'AND' ? '&&' : '||'}`;
         i += keyword[0].length - 1;
         continue;
@@ -1151,7 +1226,10 @@ function normaliseOperators(text) {
 
 /**
  * The canonical form of a payload VALUE: an object literal with its
- * entries sorted, any other text trimmed.
+ * entries sorted, any other text trimmed. The entries are split on their
+ * TOP-LEVEL commas only: a nested object's comma is the VALUE's, not the
+ * entry boundary's (#2801 — a value cut at a nested comma would corrupt
+ * every entry after it).
  *
  * @param {string} value the value's text
  * @returns {string} its canonical form
@@ -1160,8 +1238,31 @@ function canonicalValue(value) {
   const text = String(value).trim();
   if (!text.startsWith('{')) return text;
   const inner = text.slice(1, text.lastIndexOf('}'));
-  return `{ ${inner
-    .split(',')
+  const entries = [];
+  let current = '';
+  let depth = 0;
+  let i = 0;
+  while (i < inner.length) {
+    const skipped = skipQuoted(inner, i);
+    if (skipped >= 0) {
+      current += inner.slice(i, skipped);
+      i = skipped;
+      continue;
+    }
+    const ch = inner[i];
+    if (ch === '{' || ch === '[' || ch === '(') depth += 1;
+    if (ch === '}' || ch === ']' || ch === ')') depth -= 1;
+    if (depth === 0 && ch === ',') {
+      entries.push(current);
+      current = '';
+      i += 1;
+      continue;
+    }
+    current += ch;
+    i += 1;
+  }
+  entries.push(current);
+  return `{ ${entries
     .map((entry) => entry.trim().replace(/\s*:\s*/, ': '))
     .sort()
     .join(', ')} }`;
@@ -1171,15 +1272,110 @@ function canonicalValue(value) {
  * The value a payload writes under a key, as one canonical form. The key
  * must be a WHOLE identifier: 'liveness' does not match 'lease_liveness'.
  *
+ * The key is read at the TOP LEVEL of the payload object only (#2801): its
+ * pattern used to match a key of the same name at ANY nesting depth, so a
+ * statement that writes no lease at all satisfied the pin because a NESTED
+ * object carried the key. The value is read BALANCED: the old form stopped
+ * at the first closing brace, so an object value was cut at its first
+ * inner object and everything written after it was invisible to the pin.
+ *
  * @param {string} text the statement's UPDATE
  * @param {string} key the key to read
  * @returns {string|null} the canonical value, or null when the key is
  *   absent
  */
 function payloadValue(text, key) {
-  const escaped = escapeRegExp(key);
-  const match = new RegExp(`(?:^|[{,])\\s*${escaped}\\s*:\\s*(\\{[^}]*\\}|[^,}]*)`).exec(text);
-  return match ? canonicalValue(match[1]) : null;
+  const flat = String(text);
+  // The payload object: the first top-level '{' outside a quoted literal or
+  // a regex, reached before the statement's IN clause (the payload is the
+  // WITH object; a later object — a RETURN projection — is not it).
+  let payloadAt = -1;
+  let i = 0;
+  while (i < flat.length) {
+    const skipped = skipQuoted(flat, i);
+    if (skipped >= 0) {
+      i = skipped;
+      continue;
+    }
+    const ch = flat[i];
+    if (ch === '{') {
+      payloadAt = i;
+      break;
+    }
+    // The statement's IN clause: reached with no '{' behind us, the payload
+    // is no object literal (a bind parameter) — and the next '{' in the text
+    // is a LATER object (a RETURN projection), never the payload.
+    if (ch === ' ' && flat.slice(i + 1, i + 3).toUpperCase() === 'IN' && !/[A-Za-z0-9_]/.test(flat[i + 3] || '')) {
+      return null;
+    }
+    i += 1;
+  }
+  if (payloadAt < 0) return null;
+  // The payload's OWN entries: depth 1 of this object. An entry starts at
+  // the object's '{' or at a top-level ',', spells a whole-identifier key,
+  // and its value runs BALANCED to the entry's ',' or the object's '}'.
+  i = payloadAt + 1;
+  let depth = 1;
+  let atEntryStart = true;
+  while (i < flat.length && depth > 0) {
+    const skipped = skipQuoted(flat, i);
+    if (skipped >= 0) {
+      i = skipped;
+      continue;
+    }
+    const ch = flat[i];
+    if (ch === '{' || ch === '[' || ch === '(') {
+      depth += 1;
+      i += 1;
+      continue;
+    }
+    if (ch === '}' || ch === ']' || ch === ')') {
+      depth -= 1;
+      i += 1;
+      continue;
+    }
+    if (ch === ',' && depth === 1) {
+      atEntryStart = true;
+      i += 1;
+      continue;
+    }
+    if (atEntryStart && depth === 1) {
+      atEntryStart = false;
+      while (i < flat.length && /\s/.test(flat[i])) i += 1;
+      const name = /^[A-Za-z_][A-Za-z0-9_]*/.exec(flat.slice(i));
+      // An entry whose key is not a bare identifier (a quoted key) is not
+      // the pinned spelling — SKIP it, never abort the payload: the plain
+      // key after it is still an entry the pin may read.
+      if (!name) continue;
+      i += name[0].length;
+      while (i < flat.length && /\s/.test(flat[i])) i += 1;
+      if (flat[i] !== ':') continue;
+      i += 1;
+      // The entry's value: balanced, to the ',' or '}' of THIS level. The
+      // outer loop reads the terminator next (a ',' starts an entry, a '}'
+      // closes the payload).
+      const start = i;
+      let valueDepth = 0;
+      while (i < flat.length) {
+        const vskip = skipQuoted(flat, i);
+        if (vskip >= 0) {
+          i = vskip;
+          continue;
+        }
+        const vch = flat[i];
+        if (vch === '{' || vch === '[' || vch === '(') valueDepth += 1;
+        else if (vch === '}' || vch === ']' || vch === ')') {
+          if (valueDepth === 0) break;
+          valueDepth -= 1;
+        } else if (vch === ',' && valueDepth === 0) break;
+        i += 1;
+      }
+      if (name[0] === key) return canonicalValue(flat.slice(start, i));
+      continue;
+    }
+    i += 1;
+  }
+  return null;
 }
 
 /**

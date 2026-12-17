@@ -534,6 +534,8 @@ export default {
       ingest: 'Обработать',
       confirmIngestSelected: "Вы уверены, что хотите обработать {'{'}count{'}'} выбранный(х) файл(ов)?",
       ingestQueuedSuccess: "{'{'}count{'}'} файл(ов) добавлен(ы) в очередь на обработку.",
+      ingestQueuedWithDuplicates:
+        "{'{'}count{'}'} файл(ов) добавлен(ы) в очередь на обработку; {'{'}duplicates{'}'} уже выполняется.",
       ingestQueuedError: 'Произошла ошибка во время процесса пакетной обработки.',
       ingestPartialFailure: "Обработано {'{'}successCount{'}'} из {'{'}count{'}'} файл(ов). Ошибки: {'{'}detail{'}'}",
       ingestAllFailed: "Обработка всех {'{'}count{'}'} файл(ов) завершилась ошибкой: {'{'}detail{'}'}",
@@ -1597,6 +1599,7 @@ export default {
       viewError: 'Не удалось загрузить файл для просмотра.',
       ingestSuccess: 'Файл успешно добавлен в очередь на обработку.',
       ingestError: 'Не удалось запустить процесс обработки.',
+      ingestAlreadyRunning: 'Обработка этого файла уже выполняется.',
       retractSuccess: 'Файл успешно изъят.',
       retractError: 'Не удалось изъять файл.',
       deleteSuccess: 'Файл успешно удален.',

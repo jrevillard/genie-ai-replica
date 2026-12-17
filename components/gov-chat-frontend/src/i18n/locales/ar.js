@@ -531,6 +531,8 @@ export default {
       ingest: 'استيعاب',
       confirmIngestSelected: "هل أنت متأكد أنك تريد استيعاب {'{'}count{'}'} ملف(ات) مختارة؟",
       ingestQueuedSuccess: "تم وضع {'{'}count{'}'} ملف(ات) في قائمة الانتظار للاستيعاب.",
+      ingestQueuedWithDuplicates:
+        "تم وضع {'{'}count{'}'} ملف(ات) في قائمة الانتظار للاستيعاب؛ {'{'}duplicates{'}'} قيد التنفيذ بالفعل.",
       ingestQueuedError: 'حدث خطأ أثناء عملية الاستيعاب الدفعي.',
       ingestPartialFailure: "تمت معالجة {'{'}successCount{'}'} من {'{'}count{'}'} ملفات. فشل: {'{'}detail{'}'}",
       ingestAllFailed: "فشل جميع الملفات {'{'}count{'}'}: {'{'}detail{'}'}",
@@ -1584,6 +1586,7 @@ export default {
       viewError: 'لم يمكن تحميل الملف للعرض.',
       ingestSuccess: 'تم وضع الملف في قائمة الانتظار للاستيعاب بنجاح.',
       ingestError: 'فشل بدء عملية الاستيعاب.',
+      ingestAlreadyRunning: 'يجري استيعاب هذا الملف بالفعل.',
       retractSuccess: 'تم سحب الملف بنجاح.',
       retractError: 'فشل سحب الملف.',
       deleteSuccess: 'تم حذف الملف بنجاح.',

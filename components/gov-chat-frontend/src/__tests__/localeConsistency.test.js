@@ -175,8 +175,14 @@ describe('Locale consistency', () => {
   // The fallback may be single- OR backtick-quoted (template literals carry
   // the same {x} tokens and go through the same compiler), and the whole call
   // may wrap across lines — \s* covers both.
+  // The fallback may also be an IDENTIFIER (a variable holding the fallback
+  // text): a call site that hands translate() a variable and then replaces
+  // the tokens post-hoc consumes them exactly the same way, and a guard that
+  // only recognised quoted fallbacks would silently skip it — leaving that
+  // key's catalogue strings free to lose their escaped form, which is how a
+  // count disappears from a rendered message.
   const TRANSLATE_REPLACE_RE = new RegExp(
-    "(?:this\\.|[^\\w.])translate\\(\\s*'([a-zA-Z][\\w.]*)'\\s*(?:,\\s*(?:'(?:[^'\\\\]|\\\\.)*'|`(?:[^`\\\\]|\\\\.)*`)\\s*)?\\)\\s*\\.replace\\(",
+    "(?:this\\.|[^\\w.])translate\\(\\s*'([a-zA-Z][\\w.]*)'\\s*(?:,\\s*(?:'(?:[^'\\\\]|\\\\.)*'|`(?:[^`\\\\]|\\\\.)*`|[A-Za-z_$][\\w$]*)\\s*)?\\)\\s*\\.replace\\(",
     'g'
   );
   function deriveReplaceConsumed() {

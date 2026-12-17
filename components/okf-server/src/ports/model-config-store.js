@@ -32,4 +32,3 @@ module.exports = { PORT_MEMBERS };
  * @callback deactivateAll — set active:false on every active config.
  * @callback getActiveConfig — the single active config doc, or null.
  */
-

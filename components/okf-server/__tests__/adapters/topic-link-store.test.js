@@ -37,7 +37,7 @@ test('loadConcepts projects every field the domain tokenizes and excerpts', () =
 });
 
 test('every statement exists (the pin is not vacuous)', () => {
-  for (const [name, aql] of Object.entries(ALL_AQL)) {
+  for (const aql of Object.values(ALL_AQL)) {
     expect(typeof aql).toBe('string');
     expect(aql.length).toBeGreaterThan(0);
   }

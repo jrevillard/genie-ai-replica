@@ -1,7 +1,7 @@
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
 
-// The ONE outbound chat URL rule (services/llm-url.js). Pinned after the
+// The ONE outbound chat URL rule (src/domain/model-config/llm-url.js). Pinned after the
 // live 2026-10-21 failure: an active z.ai config (…/paas/v4) made every
 // benchmark answer row POST to …/paas/v4/v1/chat/completions → 404, while
 // the sidecar's SDK-built URL on the same base returned 200.

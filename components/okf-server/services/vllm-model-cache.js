@@ -186,7 +186,7 @@ function probeTimeoutMs() {
 
 // The transient classes the chat path retries (frontmatter-service's
 // withUpstreamRetry — one shared classifier in
-// services/llm-transient-errors.js): a probe that gives up on the first
+// src/domain/model-config/llm-transient-errors.js): a probe that gives up on the first
 // blip would fail the whole LLM leg, while the chat call would have
 // recovered.
 const { isRetriableUpstreamError } = require('../src/domain/model-config/llm-transient-errors');

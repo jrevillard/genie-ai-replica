@@ -107,7 +107,7 @@ const {
 
 // The transient-failure classifier (which upstream errors deserve another
 // attempt) is shared with the model-discovery probe — one home in
-// services/llm-transient-errors.js.
+// src/domain/model-config/llm-transient-errors.js.
 const { isRetriableUpstreamError } = require('../src/domain/model-config/llm-transient-errors');
 
 const STATICS = new Set([

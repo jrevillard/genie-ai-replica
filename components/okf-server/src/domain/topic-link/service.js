@@ -715,7 +715,7 @@ function createTopicLinkService(deps) {
     // negotiation (a 400 that names a param drops exactly that param) and
     // budget ladder. Same URL rule, same body — one client, not four.
     const r = await adaptiveChatCompletion({
-      // Shared URL rule (services/llm-url.js) — versioned base or bare host.
+      // Shared URL rule (src/domain/model-config/llm-url.js) — versioned base or bare host.
       url: openAiChatUrl(rawBase),
       headers,
       body: {

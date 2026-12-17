@@ -450,14 +450,9 @@ class TranslationService {
     // answering on a shared GPU.
     const controller = new AbortController();
     return this._boundByDeadline(
-      this._translateWithBackend(
-        texts,
-        sourceLangCode,
-        targetLangCode,
-        resolvedSourceLang,
-        resolvedTargetLang,
-        { signal: controller.signal }
-      ),
+      this._translateWithBackend(texts, sourceLangCode, targetLangCode, resolvedSourceLang, resolvedTargetLang, {
+        signal: controller.signal
+      }),
       `${languageForLog(resolvedSourceLang)}->${languageForLog(resolvedTargetLang)} (${texts.length} texts)`,
       null,
       controller

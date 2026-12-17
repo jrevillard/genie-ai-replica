@@ -14,7 +14,7 @@
 // with the cause attached (the version-store convention) — the domain
 // maps it to 409 CONTEXT_MODIFIED; everything else THROWS.
 
-const { isArangoConflict, isArangoNotFound } = require('./absence');
+const { isArangoConflict, isArangoNotFound, isDuplicateCollection } = require('./absence');
 
 const COLLECTION = 'okf_evaluation_contexts';
 

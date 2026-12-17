@@ -9,7 +9,7 @@
 // keep-soft policy is the domain's.
 
 const { assertPort } = require('../../domain/port-check');
-const { isArangoNotFound } = require('./absence');
+const { fetchDocOrNull } = require('./absence');
 
 const COLLECTION = 'okf_repositories';
 
@@ -73,12 +73,7 @@ function createCrawlConversionStore({ getDb }) {
 
     async fetchRepoDoc(repoId) {
       const db = await getDb();
-      try {
-        return await db.collection(COLLECTION).document(repoId);
-      } catch (err) {
-        if (!isArangoNotFound(err)) throw err;
-        return null;
-      }
+      return await fetchDocOrNull(db, COLLECTION, repoId);
     }
   };
   assertPort(store, 'crawl-conversion-store', [

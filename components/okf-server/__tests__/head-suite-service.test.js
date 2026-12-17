@@ -65,7 +65,7 @@ const svc = require('../services/head-suite-service');
 const frontmatterService = require('../services/frontmatter-service');
 const repositoryService = require('../services/repository-service');
 const headTestService = require('../services/head-test-service');
-const { actorFrom } = require('../controllers/actor-from');
+const { actorFrom } = require('../src/host/http/controllers/actor-from');
 const { __mockDb } = require('../shared-lib/db-connection-service');
 
 const FM = {

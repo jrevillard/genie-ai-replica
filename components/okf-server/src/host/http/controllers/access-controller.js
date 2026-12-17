@@ -23,18 +23,18 @@
 // it; grants take effect at the user's next login in both cases.
 
 const Joi = require('joi');
-const keycloakAccess = require('../services/keycloak-access-service');
-const holdersService = require('../services/access-holders-service');
-const { deriveScopeAuthz, parseOkfScope } = require('../services/scope-authz-service');
-const { callerMayTraverseRepo } = require('../services/access-control-service');
-const { writeAudit } = require('../services/audit-service');
-const { logger } = require('../shared-lib/logger');
-const dbService = require('../shared-lib/db-connection-service');
+const keycloakAccess = require('../../../../services/keycloak-access-service');
+const holdersService = require('../../../../services/access-holders-service');
+const { deriveScopeAuthz, parseOkfScope } = require('../../../../services/scope-authz-service');
+const { callerMayTraverseRepo } = require('../../../../services/access-control-service');
+const { writeAudit } = require('../../../../services/audit-service');
+const { logger } = require('../../../../shared-lib/logger');
+const dbService = require('../../../../shared-lib/db-connection-service');
 // D4 (W4 story 2, 2026-11-04): the toggle propagates the restriction snapshot
 // onto the repo's stamped source files (producer-service owns the doc-repo
 // PATCH precedent). Best-effort — the toggle itself must not fail because a
 // snapshot write did; the audit records the drift either way.
-const producerService = require('../services/producer-service');
+const producerService = require('../../../../services/producer-service');
 
 const toggleSchema = Joi.object({ restricted: Joi.boolean().required() });
 const grantSchema = Joi.alternatives()

@@ -35,8 +35,8 @@
 
 const express = require('express');
 const router = express.Router();
-const { requireRole } = require('../middleware/require-role');
-const ctrl = require('../controllers/model-config-controller');
+const { requireRole } = require('../middleware/require-role.js');
+const ctrl = require('../controllers/model-config-controller.js');
 
 // Every mutating or credential-bearing route is tools-admin. The LIST below
 // is deliberately NOT behind this gate — see the header.

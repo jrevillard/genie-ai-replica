@@ -16,7 +16,7 @@ jest.mock('../shared-lib/logger', () => ({
   logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }
 }));
 
-const errorHandler = require('../middleware/error-handler');
+const errorHandler = require('../src/host/http/middleware/error-handler');
 const { logger } = require('../shared-lib/logger');
 
 function EvalContextError(code, message, status, details) {

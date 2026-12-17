@@ -8,7 +8,7 @@
 // The caller arrives with req.user (verified token), req.okfScopes and
 // req.okfIsSuperAdmin.
 
-const authzResolverService = require('../services/authz-resolver-service');
+const authzResolverService = require('../../../../services/authz-resolver-service');
 
 /** GET /api/okf/authz/graphs — the caller's traversable serving-graph set. */
 async function getGraphs(req, res, next) {

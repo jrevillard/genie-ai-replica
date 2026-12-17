@@ -206,7 +206,7 @@ describe('#2061 phase-4 amendment: managing an evaluation context', () => {
   // path (what a supertest against the app would pin — this component's
   // tests reach the controller directly).
   describe('the manage endpoints answer through the controller', () => {
-    const controller = require('../controllers/evaluation-context-controller');
+    const controller = require('../src/host/http/controllers/evaluation-context-controller');
     const res = () => ({ status: jest.fn().mockReturnThis(), json: jest.fn() });
 
     test('a successful update answers 200 with the updated doc', async () => {
@@ -346,7 +346,7 @@ describe('#2061 phase-4 amendment: managing an evaluation context', () => {
   });
 
   describe('#2342 — ONE superadmin-gate factory (the four authority-rule copies collapse)', () => {
-    const controller = require('../controllers/evaluation-context-controller');
+    const controller = require('../src/host/http/controllers/evaluation-context-controller');
     const superReq = { okfIsSuperAdmin: true, okfScopes: [] };
     const wildcardReq = { okfIsSuperAdmin: false, okfScopes: ['okf:*:*:admin'] };
     const scopedReq = { okfIsSuperAdmin: false, okfScopes: ['okf:t:r:admin'] };
@@ -400,10 +400,13 @@ describe('#2061 phase-4 amendment: managing an evaluation context', () => {
       const fs2 = require('fs');
       const path2 = require('path');
       const evalSrc = fs2.readFileSync(
-        path2.join(__dirname, '../controllers/evaluation-context-controller.js'),
+        path2.join(__dirname, '../src/host/http/controllers/evaluation-context-controller.js'),
         'utf8'
       );
-      const repoSrc = fs2.readFileSync(path2.join(__dirname, '../controllers/repository-controller.js'), 'utf8');
+      const repoSrc = fs2.readFileSync(
+        path2.join(__dirname, '../src/host/http/controllers/repository-controller.js'),
+        'utf8'
+      );
       // the two middlewares are factory calls with per-surface messages
       // (whitespace-normalized: the calls are prettier-formatted multiline)
       const flat = (x) => x.replace(/\s+/g, ' ');
@@ -420,7 +423,7 @@ describe('#2061 phase-4 amendment: managing an evaluation context', () => {
   });
 
   test('the manage routes carry the superadmin gate', () => {
-    const router = require('../routes/okf-routes');
+    const router = require('../src/host/http/routers/okf-routes');
     const layers = router.stack
       .filter((l) => l.route)
       .map((l) => ({ path: l.route.path, methods: l.route.methods, handlers: l.route.stack.map((h) => h.name) }));

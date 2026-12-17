@@ -10,7 +10,7 @@ jest.mock('../shared-lib/logger', () => ({
 jest.mock('../shared-lib/db-connection-service', () => ({ getConnection: jest.fn() }));
 
 const request = require('supertest');
-const { createApp } = require('../index');
+const { createApp } = require('../src/host/main');
 
 describe('OKF Server skeleton', () => {
   let app;

@@ -11,10 +11,10 @@
 // PUT: tools-admin only — joi-validated at the boundary, revision-bumped,
 //      optimistic-concurrency-guarded, audited before→after in the service.
 
-const retrievalConfigService = require('../services/retrieval-config-service');
-const { validateRetrievalConfigPatch } = require('../validators/retrieval-config-validator');
-const { logger } = require('../shared-lib/logger');
-const { actorFrom } = require('./actor-from');
+const retrievalConfigService = require('../../../../services/retrieval-config-service');
+const { validateRetrievalConfigPatch } = require('../validators/retrieval-config-validator.js');
+const { logger } = require('../../../../shared-lib/logger');
+const { actorFrom } = require('./actor-from.js');
 
 /** GET /api/okf/retrieval-config — config + engagement gate + per-caller serving set. */
 async function getRetrievalConfig(req, res, next) {

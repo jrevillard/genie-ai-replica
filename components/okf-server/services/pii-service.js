@@ -60,7 +60,7 @@ function build() {
     // lives in the domain's injected thunk (docRepoUrl()), so this wiring
     // line must not present itself as an un-pinned call site.
     authedAxiosGet: (url, opts) => require('./service-token').authedAxios['get'](url, opts),
-    docRepoUrl: () => require('../config').documentRepository.url,
+    docRepoUrl: () => require('../src/host/config').documentRepository.url,
     withSpan,
     logger,
     env: process.env

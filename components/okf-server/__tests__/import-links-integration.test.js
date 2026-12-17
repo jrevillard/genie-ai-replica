@@ -84,7 +84,7 @@ describe('R9 repro: the JSON-concepts import path resolves author links (real pa
 // structurally cannot catch controller/deployment-layer drops — drive the
 // REAL route (supertest on createApp) with real parser + writer. Only auth,
 // PII, and the doc-repo HTTP client are mocked.
-jest.mock('../middleware/auth', () => ({
+jest.mock('../src/host/http/middleware/auth', () => ({
   authenticate: (req, res, next) => {
     req.user = { sub: 'steward-1', name: 'Steward' };
     req.okfScopes = ['okf:*:*:admin'];
@@ -101,7 +101,7 @@ describe('R9 at the ROUTE layer: POST /import resolves fm links[] (real chain)',
   // (2026-10-21, pipeline 14045) — a load artefact, not a behaviour change.
   test('supertest through createApp: meta.links carries the resolved author link', async () => {
     const request = require('supertest');
-    const { createApp } = require('../index');
+    const { createApp } = require('../src/host/main');
     const repoId = '31313131-3232-4333-8444-555555555555';
     mockDb.collection('okf_repositories').save({
       _key: repoId,

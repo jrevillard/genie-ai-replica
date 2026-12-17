@@ -1,6 +1,6 @@
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
-const { logger } = require('../shared-lib/logger');
+const { logger } = require('../../../../shared-lib/logger');
 
 // The pairing-class EvalContextErrors (#2275): a REFUSAL is an expected,
 // structured outcome of the pairing contract, not a fault — it answers 409

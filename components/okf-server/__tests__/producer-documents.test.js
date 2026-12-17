@@ -26,7 +26,7 @@ jest.mock('../services/ingest-service', () => ({
   runImportCuration: jest.fn(async () => ({ ok: true })),
   buildMegaConcept: jest.fn(() => [])
 }));
-jest.mock('../config', () => ({
+jest.mock('../src/host/config', () => ({
   documentRepository: { url: 'http://document-repository:3001' },
   dataprep: { url: 'http://dataprep:5000' }
 }));

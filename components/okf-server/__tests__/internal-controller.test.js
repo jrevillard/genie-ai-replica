@@ -24,11 +24,11 @@ jest.mock('../services/edge-service', () => ({
 jest.mock('../services/service-token', () => ({
   authedAxios: { get: jest.fn(), post: jest.fn(), patch: jest.fn(async () => ({ status: 200 })) }
 }));
-jest.mock('../workers/ingestWorker', () => ({
+jest.mock('../src/host/workers/ingestWorker', () => ({
   getBundleFileId: jest.fn(async () => 'bundle-file-1')
 }));
 jest.mock('../services/audit-service', () => ({ writeAudit: jest.fn().mockResolvedValue(null) }));
-jest.mock('../config', () => ({
+jest.mock('../src/host/config', () => ({
   piiService: { url: 'http://pii-service:8000', timeoutMs: 10000, retries: 2, scanPath: '/v1/pii/scan' },
   documentRepository: { url: 'http://document-repository:3001' },
   dataprep: { url: 'http://dataprep-arango-service:5000', ingestPath: '/v1/dataprep/ingest_file' },
@@ -36,7 +36,7 @@ jest.mock('../config', () => ({
 }));
 
 const request = require('supertest');
-const { createApp } = require('../index');
+const { createApp } = require('../src/host/main');
 const conceptMeta = require('../services/concept-meta-service');
 const edgeService = require('../services/edge-service');
 

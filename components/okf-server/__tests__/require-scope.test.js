@@ -10,7 +10,7 @@ jest.mock('../services/audit-service', () => ({
   writeAudit: jest.fn().mockResolvedValue(null)
 }));
 
-const { requireScope, requireRepoScope } = require('../middleware/require-scope');
+const { requireScope, requireRepoScope } = require('../src/host/http/middleware/require-scope');
 const { writeAudit } = require('../services/audit-service');
 
 function mockRes() {

@@ -41,8 +41,8 @@ jest.mock('../services/repository-service', () => ({
 // #2342 — the real controller flows through: the gate factory closes over
 // the module-local predicate, so the tests drive REQUEST authority shapes
 // (okfIsSuperAdmin / okfScopes), never a mocked export.
-jest.mock('../controllers/evaluation-context-controller', () =>
-  jest.requireActual('../controllers/evaluation-context-controller')
+jest.mock('../src/host/http/controllers/evaluation-context-controller', () =>
+  jest.requireActual('../src/host/http/controllers/evaluation-context-controller')
 );
 jest.mock('../services/audit-service', () => ({
   writeAudit: jest.fn().mockResolvedValue(null),
@@ -235,7 +235,7 @@ jest.mock('../services/scope-authz-service', () => {
   };
 });
 
-const controller = require('../controllers/repository-controller');
+const controller = require('../src/host/http/controllers/repository-controller');
 const repoService = require('../services/repository-service');
 const conformanceService = require('../services/conformance-service');
 const headTestService = require('../services/head-test-service');
@@ -1077,7 +1077,10 @@ describe('repository-controller — CAP-2 restricted-repo read fence', () => {
   it('the concept read family never touches the internal shared secret (CAP-2 hard rule)', () => {
     const fs = require('fs');
     const path = require('path');
-    const src = fs.readFileSync(path.join(__dirname, '..', 'controllers', 'repository-controller.js'), 'utf8');
+    const src = fs.readFileSync(
+      path.join(__dirname, '..', 'src', 'host', 'http', 'controllers', 'repository-controller.js'),
+      'utf8'
+    );
     expect(src).not.toContain('x-okf-internal-secret');
     expect(src).not.toContain('internal.secret');
   });
@@ -1977,7 +1980,7 @@ describe('#2322 — the suite xlsx controllers (both tabs)', () => {
     // GET /:repo_id/<family>/:suite_key it would be swallowed as a key named
     // 'template' and answer SUITE_NOT_FOUND. The same rule the 'runs' route
     // documents inline; this pin makes it a contract.
-    const router = require('../routes/repos-routes');
+    const router = require('../src/host/http/routers/repos-routes');
     const layers = router.stack.filter((l) => l.route).map((l) => l.route.path);
     const idx = (p) => layers.indexOf(p);
     expect(idx('/:repo_id/routing-testsuite/template')).toBeGreaterThan(-1);
@@ -2007,7 +2010,7 @@ describe('#2334 WI-3 — the forbidden-collision card endpoint', () => {
   });
 
   it('route pin: the card route is a repo-level READ-scoped literal', () => {
-    const router = require('../routes/repos-routes');
+    const router = require('../src/host/http/routers/repos-routes');
     const layer = router.stack.find((l) => l.route && l.route.path === '/:repo_id/routing-forbidden-collisions');
     expect(layer).toBeTruthy();
     expect(layer.route.methods.get).toBe(true);
@@ -2033,7 +2036,7 @@ describe('#2332 WI-1 — the steal-matrix endpoint', () => {
   });
 
   it('route pin: the steal-matrix route is a repo-level READ-scoped literal', () => {
-    const router = require('../routes/repos-routes');
+    const router = require('../src/host/http/routers/repos-routes');
     const layer = router.stack.find((l) => l.route && l.route.path === '/:repo_id/routing-steal-matrix');
     expect(layer).toBeTruthy();
     expect(layer.route.methods.get).toBe(true);
@@ -2107,7 +2110,7 @@ describe('#2335 WI-4a — the head-tuning-ledger endpoints', () => {
   });
 
   it('route pins: per-repo READ-scoped literal + bulk GET registered', () => {
-    const repoRouter = require('../routes/repos-routes');
+    const repoRouter = require('../src/host/http/routers/repos-routes');
     const layer = repoRouter.stack.find((l) => l.route && l.route.path === '/:repo_id/head-tuning-ledger');
     expect(layer).toBeTruthy();
     expect(layer.route.methods.get).toBe(true);
@@ -2115,13 +2118,15 @@ describe('#2335 WI-4a — the head-tuning-ledger endpoints', () => {
     // okf-routes' require chain pulls an ESM module jest cannot parse —
     // the middleware is not what this pin asserts (the controllers are
     // driven directly everywhere in this file), so it is mocked out.
-    jest.mock('../middleware/require-scope', () => ({
+    jest.mock('../src/host/http/middleware/require-scope', () => ({
       requireScope: jest.fn(() => (req, res, next) => next()),
       requireRepoScope: jest.fn(() => (req, res, next) => next())
     }));
-    jest.mock('../middleware/auth', () => ({ authenticate: jest.fn((req, res, next) => next()) }));
-    jest.mock('../middleware/require-role', () => ({ requireRole: jest.fn(() => (req, res, next) => next()) }));
-    const okfRouter = require('../routes/okf-routes');
+    jest.mock('../src/host/http/middleware/auth', () => ({ authenticate: jest.fn((req, res, next) => next()) }));
+    jest.mock('../src/host/http/middleware/require-role', () => ({
+      requireRole: jest.fn(() => (req, res, next) => next())
+    }));
+    const okfRouter = require('../src/host/http/routers/okf-routes');
     const bulk = okfRouter.stack.find((l) => l.route && l.route.path === '/head-tuning-ledger');
     expect(bulk).toBeTruthy();
     expect(bulk.route.methods.get).toBe(true);

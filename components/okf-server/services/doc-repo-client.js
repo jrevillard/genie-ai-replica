@@ -6,7 +6,7 @@
 // authedAxios (MR3c) and forwards member access. ZERO policy and zero HTTP
 // live here.
 
-const config = require('../config');
+const config = require('../src/host/config');
 
 let _svc = null;
 function build() {

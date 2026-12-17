@@ -24,7 +24,7 @@
 {{-     $toolParser = "granite4" -}}
 {{-   end -}}
 {{- end -}}
-{{- $argsText := printf "            - --model\n            - \"%s\"\n            - --gpu_memory_utilization\n            - \"%s\"\n            - --served-model-name\n            - \"%s\"\n            - --max_model_len\n            - \"%s\"\n            - --max_num_seqs\n            - \"%s\"\n            - --dtype=%s\n            - --enforce-eager\n            - --port\n            - \"8000\"" $modelId ($llm.gpuUtilization | default "0.55" | toString) $modelId ($llm.maxModelLen | default "65536" | toString) ($llm.maxNumSeqs | default "64" | toString) ($llm.dtype | default "half" | toString) -}}
+{{- $argsText := printf "            - --model\n            - \"%s\"\n            - --gpu_memory_utilization\n            - \"%s\"\n            - --served-model-name\n            - \"%s\"\n            - --max_model_len\n            - \"%s\"\n            - --max_num_seqs\n            - \"%s\"\n            - --dtype=%s\n            - --enforce-eager\n            - --port\n            - \"8000\"" $modelId (include "genieai-umbrella.numEnvValue" (dict "value" $llm.gpuUtilization "default" "0.55")) $modelId (include "genieai-umbrella.numEnvValue" (dict "value" $llm.maxModelLen "default" "65536")) (include "genieai-umbrella.numEnvValue" (dict "value" $llm.maxNumSeqs "default" "64")) ($llm.dtype | default "half" | toString) -}}
 {{- if $toolParser -}}
 {{-   $argsText = printf "%s\n            - --enable-auto-tool-choice\n            - --tool-call-parser\n            - \"%s\"" $argsText $toolParser -}}
 {{- end -}}

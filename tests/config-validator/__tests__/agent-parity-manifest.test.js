@@ -24,7 +24,8 @@ const {
   MANIFEST_FILE,
   ENV_CONFIG_FILE,
   QUERY_INSTRUCTION_FILE,
-  AGENT_ENV_CONFIG_FILE,
+  AGENT_CALIBRATION_FILE,
+  AGENT_ADAPTERS_ENV_FILE,
   COMPOSE_FILE,
   REPO_ROOT
 } = require('../validators/validate-agent-parity-manifest');
@@ -32,7 +33,14 @@ const {
 /** The files the pin reads, copied verbatim from the repository. */
 function repoFiles() {
   const files = {};
-  for (const rel of [MANIFEST_FILE, ENV_CONFIG_FILE, QUERY_INSTRUCTION_FILE, AGENT_ENV_CONFIG_FILE, COMPOSE_FILE]) {
+  for (const rel of [
+    MANIFEST_FILE,
+    ENV_CONFIG_FILE,
+    QUERY_INSTRUCTION_FILE,
+    AGENT_CALIBRATION_FILE,
+    AGENT_ADAPTERS_ENV_FILE,
+    COMPOSE_FILE
+  ]) {
     files[rel] = fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8');
   }
   return files;
@@ -260,7 +268,7 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
       const files = repoFiles();
       // The row says the AGENT reads it too; the agent file is where its
       // source points (score_calibration.py carries the two calibration rows).
-      files[AGENT_ENV_CONFIG_FILE] = files[AGENT_ENV_CONFIG_FILE].replace(
+      files[AGENT_CALIBRATION_FILE] = files[AGENT_CALIBRATION_FILE].replace(
         'source.get("RERANKER_SCORE_CALIBRATION", "none")',
         '"none"'
       );
@@ -382,10 +390,40 @@ describe('D18 — the parity manifest and the two deployment surfaces agree', ()
         'OPENAI_API_KEY',
         'VLLM_API_KEY',
         'OPEA_SSL_SKIP_VERIFY',
-        'OKF_ENABLED'
+        'OKF_ENABLED',
+        'AGENT_RETRIEVAL_SERVICE_URL'
       ]) {
         expect(row.pattern).toContain(name);
       }
+    });
+
+    test('gate(b): a knob the agent adapters file reads without a manifest row is caught (#2824)', () => {
+      // capabilities/adapters/env/env_config.py is the agent's env
+      // surface (the manifest's own description names it) — a knob read
+      // there must be judged like any other read, not escape the sweep.
+      const files = repoFiles();
+      expect(files[AGENT_ADAPTERS_ENV_FILE]).toContain('AGENT_RETRIEVAL_TIMEOUT_SECONDS');
+      files[AGENT_ADAPTERS_ENV_FILE] = files[AGENT_ADAPTERS_ENV_FILE].replace(
+        'timeout_seconds=float(source.get("AGENT_RETRIEVAL_TIMEOUT_SECONDS", "120")),',
+        'timeout_seconds=float(source.get("AGENT_RETRIEVAL_TIMEOUT_SECONDS", "120")),\n' +
+          '            probe=float(source.get("AGENT_PROBE_NO_ROW", "1")),'
+      );
+      withTree('agent-parity-i4-', files, (root) => {
+        const { errors } = validateAgentParityManifest(root);
+        expect(errors.some((e) => e.includes('gate(b)') && e.includes('AGENT_PROBE_NO_ROW'))).toBe(true);
+      });
+    });
+
+    test('gate(b): an adapters-file default that drifts from its manifest row is caught (#2824)', () => {
+      const files = repoFiles();
+      files[AGENT_ADAPTERS_ENV_FILE] = files[AGENT_ADAPTERS_ENV_FILE].replace(
+        'float(source.get("AGENT_RETRIEVAL_TIMEOUT_SECONDS", "120"))',
+        'float(source.get("AGENT_RETRIEVAL_TIMEOUT_SECONDS", "999"))'
+      );
+      withTree('agent-parity-i5-', files, (root) => {
+        const { errors } = validateAgentParityManifest(root);
+        expect(errors.some((e) => e.includes('gate(b)') && e.includes('AGENT_RETRIEVAL_TIMEOUT_SECONDS'))).toBe(true);
+      });
     });
 
     test('gate(b): a read outside every declared row and class is caught', () => {

@@ -31,7 +31,7 @@ const conceptMetaService = require('../../../services/concept-meta-service');
 const config = require('../config');
 const graphLifecycle = require('../../../services/graph-lifecycle-service');
 const { isArangoConflict, isConnectionError } = require('../../../services/arango-errors');
-const { withKeyedGate } = require('../../../services/keyed-gate'); // #2537 — the claim mutex rides the one keyed gate
+const { withKeyedGate } = require('../../domain/import/keyed-gate'); // #2537 — the claim mutex rides the one keyed gate
 
 const DEFAULT_INTERVAL_MS = 15000;
 const DEFAULT_SWEEP_INTERVAL_MS = 3600000;

@@ -24,7 +24,7 @@ function build() {
   const { runPool } = require('./run-pool');
   const { writeAudit } = require('./audit-service');
   const modelCache = require('./vllm-model-cache');
-  const { AsyncJobGate } = require('./async-job-gate');
+  const { AsyncJobGate } = require('../src/domain/import/async-job-gate');
   const { createTopicLinkStore } = require('../src/adapters/arangodb/topic-link-store');
   const domain = require('../src/domain/topic-link/service');
 

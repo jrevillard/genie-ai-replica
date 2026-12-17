@@ -17,26 +17,14 @@
 //
 // A test that asserts on a SPECIFIC call must pin a named handle instead —
 // the Proxy answers a fresh jest.fn per read, so nothing read off the
-// default namespace is assertable:
-//
-//   const mockList = jest.fn().mockResolvedValue([]);
-//   jest.mock('@/services/conceptService', () =>
-//     require('@/__tests__/mocks/proxyDefaultService').proxyDefaultService(
-//       {}, { listForRepo: mockList }));
+// default namespace is assertable. That test writes the explicit
+// `{ __esModule, default: { method: mockList } }` mock and does NOT come
+// through this factory: the factory is the catch-all default shape only.
 //
 // @param {object} [resolved] the value every generated mock resolves with.
-// @param {object} [named] named jest.fn handles that take precedence over
-//   the generated ones (per-property).
 // @returns {object} the mock namespace: `{ __esModule, default }`.
-function proxyDefaultService(resolved = {}, named = {}) {
-  const impl = new Proxy(
-    {},
-    {
-      get: (target, prop) =>
-        Object.prototype.hasOwnProperty.call(named, prop) ? named[prop] : jest.fn().mockResolvedValue(resolved)
-    }
-  );
-  return { __esModule: true, default: impl };
+function proxyDefaultService(resolved = {}) {
+  return { __esModule: true, default: new Proxy({}, { get: () => jest.fn().mockResolvedValue(resolved) }) };
 }
 
 module.exports = { proxyDefaultService };

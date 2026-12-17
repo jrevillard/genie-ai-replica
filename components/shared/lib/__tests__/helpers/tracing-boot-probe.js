@@ -86,8 +86,16 @@ async function waitForPropagator(propagation, timeoutMs) {
 // awaiting, so the merged attributes land a tick later — poll, like the
 // propagator above. `null` means the attribute never appeared within the
 // wait: the probe reports what it OBSERVED, never a fabricated value.
+// The read goes through the SDK's PRIVATE `_resource` field — the only
+// handle NodeSDK exposes — so a `null` here can also mean the accessor
+// broke (an sdk-node upgrade that renamed the field), never that the
+// component carries no name.
 async function waitForResourceServiceName(sdk, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
+  // A component whose tracing.js exports no `sdk` is a STRUCTURED
+  // observation (serviceName null), not a crash: the deref is guarded so
+  // the payload keeps the fields collected above it.
+  if (!sdk || !sdk._resource) return null;
   while (true) {
     const name = sdk._resource && sdk._resource.attributes ? sdk._resource.attributes['service.name'] : undefined;
     if (typeof name === 'string' && name.length > 0) return name;

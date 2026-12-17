@@ -534,6 +534,8 @@ export default {
       ingestQueuedSuccess: "{'{'}count{'}'} file(s) have been queued for ingestion.",
       ingestQueuedWithDuplicates:
         "{'{'}count{'}'} file(s) queued for ingestion; {'{'}duplicates{'}'} already in flight.",
+      ingestPartialQueuedWithDuplicates:
+        "{'{'}queued{'}'} of {'{'}count{'}'} file(s) queued for ingestion; {'{'}duplicates{'}'} already in flight. Failed: {'{'}detail{'}'}",
       ingestQueuedError: 'An error occurred during the batch ingestion process.',
       ingestPartialFailure: "{'{'}successCount{'}'} of {'{'}count{'}'} ingested. Failed: {'{'}detail{'}'}",
       ingestAllFailed: "All {'{'}count{'}'} file(s) failed: {'{'}detail{'}'}",

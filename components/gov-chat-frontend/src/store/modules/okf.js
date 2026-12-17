@@ -779,7 +779,7 @@ const actions = {
       wait.complete();
       return { ok: true, repos };
     } catch (err) {
-      commit('setError', err.message || 'fetchRepos failed');
+      commit('setError', err.message || LAB_ERROR_KEYS.fetchReposFailed);
       wait.fail(err.message || LAB_ERROR_KEYS.fetchReposFailed);
       return { ok: false, code: 'FETCH_FAILED', message: err.message };
     }
@@ -816,7 +816,7 @@ const actions = {
       commit('setReposByStage', laneFor(repos));
       return { ok: true, notModified: false, repos };
     } catch (err) {
-      commit('setError', err.message || 'fetchRepos failed');
+      commit('setError', err.message || LAB_ERROR_KEYS.fetchReposFailed);
       return { ok: false, code: 'FETCH_FAILED', message: err.message };
     }
   },
@@ -836,7 +836,10 @@ const actions = {
         commit('setRepoMetrics', { repoId, metrics: null });
         return { ok: true, metrics: null };
       }
-      commit('setError', err.message || 'fetchRepoMetrics failed');
+      // No catalogue entry for this op — NO fallback is invented: a
+      // messageless error stores null (the module's "no error" value), never
+      // an untranslated English literal (#2880).
+      commit('setError', err.message || null);
       return { ok: false, code: 'METRICS_FAILED', message: err.message };
     }
   },
@@ -845,7 +848,7 @@ const actions = {
     try {
       return await repoOkfService.mintVersion(repoId, body, actor);
     } catch (err) {
-      commit('setError', err.message || 'mintVersion failed');
+      commit('setError', err.message || null);
       return { ok: false, code: 'MINT_FAILED', message: err.message };
     }
   },
@@ -1179,7 +1182,7 @@ const actions = {
       }
       return out;
     } catch (err) {
-      commit('setError', err.message || 'dedupPrune failed');
+      commit('setError', err.message || LAB_ERROR_KEYS.dedupPruneFailed);
       wait.fail(err.message || LAB_ERROR_KEYS.dedupPruneFailed);
       return {
         ok: false,
@@ -1436,7 +1439,7 @@ const actions = {
         if (myGen === fetchGeneration) commit('setConceptsLoadProgress', null);
         return { ok: false, code: 'ABORTED', message: 'concept fetch cancelled' };
       }
-      commit('setError', err.message || 'fetchConcepts failed');
+      commit('setError', err.message || LAB_ERROR_KEYS.fetchConceptsFailed);
       commit('setConceptsLoadProgress', null);
       wait.fail(err.message || LAB_ERROR_KEYS.fetchConceptsFailed);
       return { ok: false, code: 'FETCH_FAILED', message: err.message };

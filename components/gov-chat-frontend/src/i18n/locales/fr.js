@@ -539,6 +539,8 @@ export default {
       ingestQueuedSuccess: "{'{'}count{'}'} fichier(s) ont été mis en file d'attente pour ingestion.",
       ingestQueuedWithDuplicates:
         "{'{'}count{'}'} fichier(s) mis en file d'attente pour ingestion ; {'{'}duplicates{'}'} déjà en cours.",
+      ingestPartialQueuedWithDuplicates:
+        "{'{'}queued{'}'} fichier(s) mis en file d'attente pour ingestion sur {'{'}count{'}'} ; {'{'}duplicates{'}'} déjà en cours. Échec(s) : {'{'}detail{'}'}",
       ingestQueuedError: "Une erreur s'est produite lors du processus d'ingestion par lot.",
       ingestPartialFailure:
         "{'{'}successCount{'}'} fichier(s) ingéré(s) sur {'{'}count{'}'}. Échec(s) : {'{'}detail{'}'}",

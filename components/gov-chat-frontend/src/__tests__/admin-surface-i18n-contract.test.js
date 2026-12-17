@@ -39,7 +39,7 @@ describe('Admin surfaces i18n contract (dashboard + FileDetailsDialog)', () => {
     // "the old >=20 floor still passed when the set dropped 21→20"). A key
     // dropped from a surface must be a conscious bump of this number, not a
     // silently shrinking guard.
-    expect(used.length).toBe(286);
+    expect(used.length).toBe(287);
   });
 
   test.each(used)('%s exists in the shipped en catalogue as a non-empty string', (key) => {

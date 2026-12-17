@@ -528,6 +528,8 @@ export default {
       confirmIngestSelected: "您确定要提取选中的 {'{'}count{'}'} 个文件吗？",
       ingestQueuedSuccess: "{'{'}count{'}'} 个文件已加入提取队列。",
       ingestQueuedWithDuplicates: "{'{'}count{'}'} 个文件已加入提取队列；{'{'}duplicates{'}'} 个已在进行中。",
+      ingestPartialQueuedWithDuplicates:
+        "已将 {'{'}queued{'}'}/{'{'}count{'}'} 个文件加入提取队列；{'{'}duplicates{'}'} 个已在进行中。失败：{'{'}detail{'}'}",
       ingestQueuedError: '批量提取过程中发生错误。',
       ingestPartialFailure: "已成功提取 {'{'}successCount{'}'}/{'{'}count{'}'} 个文件。失败：{'{'}detail{'}'}",
       ingestAllFailed: "全部 {'{'}count{'}'} 个文件提取失败：{'{'}detail{'}'}",

@@ -536,6 +536,8 @@ export default {
       ingestQueuedSuccess: "Faili {'{'}count{'}'} zimewekwa kwenye foleni ya kuingizwa.",
       ingestQueuedWithDuplicates:
         "Faili {'{'}count{'}'} zimewekwa kwenye foleni ya kuingizwa; {'{'}duplicates{'}'} zinaendelea tayari.",
+      ingestPartialQueuedWithDuplicates:
+        "Faili {'{'}queued{'}'} kati ya {'{'}count{'}'} zimewekwa kwenye foleni ya kuingizwa; {'{'}duplicates{'}'} zinaendelea tayari. Zimeshindwa: {'{'}detail{'}'}",
       ingestQueuedError: 'Hitilafu imetokea wakati wa mchakato wa uingizaji wa kundi.',
       ingestPartialFailure:
         "{'{'}successCount{'}'} kati ya {'{'}count{'}'} faili zimechakatwa. Zimeshindwa: {'{'}detail{'}'}",

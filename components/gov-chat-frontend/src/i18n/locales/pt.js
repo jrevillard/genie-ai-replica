@@ -538,6 +538,8 @@ export default {
       ingestQueuedSuccess: "{'{'}count{'}'} arquivo(s) foram enfileirados para ingestão.",
       ingestQueuedWithDuplicates:
         "{'{'}count{'}'} arquivo(s) enfileirados para ingestão; {'{'}duplicates{'}'} já em andamento.",
+      ingestPartialQueuedWithDuplicates:
+        "{'{'}queued{'}'} de {'{'}count{'}'} arquivo(s) enfileirados para ingestão; {'{'}duplicates{'}'} já em andamento. Falharam: {'{'}detail{'}'}",
       ingestQueuedError: 'Ocorreu um erro durante o processo de ingestão em lote.',
       ingestPartialFailure:
         "{'{'}successCount{'}'} de {'{'}count{'}'} arquivo(s) ingerido(s). Falharam: {'{'}detail{'}'}",

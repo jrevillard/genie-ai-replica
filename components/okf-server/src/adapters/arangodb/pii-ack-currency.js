@@ -12,7 +12,7 @@
 // fails CLOSED. The publish derivation consumes this — a stale ack keeps
 // blocking even though the repo doc carries one.
 
-const dbService = require('../shared-lib/db-connection-service');
+const dbService = require('../../../shared-lib/db-connection-service');
 
 async function getDb() {
   let db;

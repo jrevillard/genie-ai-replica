@@ -1781,7 +1781,7 @@ function laneCount() {
  * deployments would need a DB-side atomic claim — the `fair` strategy's fused
  * statement IS that claim; the mutex stays as a cheap belt-and-braces that
  * also keeps `fifo` single-container-safe). The mechanism is the ONE keyed
- * gate (services/keyed-gate.js) — this block was the idiom's FOURTH private
+ * gate (src/domain/import/keyed-gate.js) — this block was the idiom's FOURTH private
  * copy, consolidated in #2537. */
 const _claimGates = new Map();
 function claimNextSerialized(db) {

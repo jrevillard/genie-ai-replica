@@ -573,7 +573,7 @@ async function armRagDrain(db, repoId, repo, actor, opts = {}) {
 // DB-level claim (the issue's CAS sketch) — deliberately not built for a
 // topology that does not exist.
 // The gate SET lives here (one per concern); the MECHANISM is the ONE
-// keyed promise-chain gate (services/keyed-gate.js — the one-home rule;
+// keyed promise-chain gate (src/domain/import/keyed-gate.js — the one-home rule;
 // this was the idiom's fourth private copy). Entries persist one settled
 // promise per repository ever transitioned — bounded by repo count.
 //

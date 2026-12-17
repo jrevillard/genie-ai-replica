@@ -232,15 +232,23 @@ class AqlToSqlTranslator {
       'OPTIONS'
     ]).find((part) => part.keyword !== null);
     if (!after || after.keyword !== 'WITH') return;
+    // `WITH COUNT` is COLLECT's clause (`COLLECT <var> WITH COUNT INTO
+    // …`), never a REPLACE payload: a variable named `replace` in front
+    // of it is content, and `REPLACE <expr> WITH COUNT` is not a legal
+    // REPLACE statement shape (#2870 review).
+    if (/^\s*COUNT\b/i.test(after.content)) return;
     throw new AqlUnsupportedShapeError(`A REPLACE statement cannot be expressed in the SQL form: '${sql}'.`);
   }
 
   translateQuery(aqlQuery, bindVars = {}) {
     let sql = aqlQuery.trim().replace(/\s+/g, ' ');
+    // The REPLACE refusal runs BEFORE the bind rewrite, so the excerpt it
+    // carries is the statement the caller wrote: `REPLACE u WITH @p IN
+    // users` must not be reported as `:p`.
+    this._refuseReplaceStatement(sql);
     sql = sql.replace(/@(\w+)/g, ':$1');
     logger.debug(`[AQL_TRANSLATE] Starting translation of AQL query: ${sql}`);
     const params = { ...bindVars };
-    this._refuseReplaceStatement(sql);
     if (sql.endsWith('[0]')) {
       const innerSql = sql.slice(0, -3).trim();
       const transInner = this.translateQuery(innerSql, params).sql;

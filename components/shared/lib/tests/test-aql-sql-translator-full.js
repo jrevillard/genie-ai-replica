@@ -1113,8 +1113,10 @@ const testSuite = [
     description: '[#2869-3] a FOR-loop UPDATE with an INTO target is refused like the others (#2869)',
     // `INTO` shares the `IN` prefix, but it is not the target form: the
     // anchored match refuses it instead of silently degrading the write.
+    // The expected substring pins the message's cause list, which names
+    // what the caller wrote.
     aql: `FOR u IN users UPDATE u WITH { deleted: true } INTO users`,
-    expectedError: 'UPDATE target collection could not be read',
+    expectedError: 'a bind-variable or INTO target is not supported',
     expectedErrorStatus: 400,
     expectedErrorCode: 'aql_unsupported_shape'
   },
@@ -1193,7 +1195,10 @@ const testSuite = [
     // parser, and the statement used to ride raw into the emitted SQL
     // there.
     aql: `RETURN LENGTH(FOR u IN users FILTER u.k == 1 REPLACE u WITH { x: 1 } IN users)`,
-    expectedError: 'A REPLACE statement cannot be expressed',
+    // The excerpt names the FRAGMENT the guard refused (the guard runs on
+    // every translateQuery call, the nested query included), not the
+    // outer statement.
+    expectedError: "SQL form: 'FOR u IN users FILTER u.k == 1 REPLACE u WITH { x: 1 } IN users'",
     expectedErrorStatus: 400,
     expectedErrorCode: 'aql_unsupported_shape'
   },
@@ -1203,6 +1208,15 @@ const testSuite = [
     // identifier must stay content there like everywhere else.
     aql: `LET replace = 1 RETURN replace`,
     expectedSql: `WITH replace AS (1) SELECT replace`
+  },
+  {
+    description: '[#2870-9] a COLLECT WITH COUNT on a variable named replace is not the statement (#2870)',
+    // COLLECT <var> WITH COUNT INTO carries its WITH DIRECTLY after the
+    // variable: when the variable is named `replace`, that adjacency is
+    // COLLECT's, never a REPLACE payload's - WITH COUNT is not a legal
+    // REPLACE payload shape.
+    aql: `FOR u IN users COLLECT replace WITH COUNT INTO c RETURN c`,
+    expectedSql: `SELECT COUNT(*) AS c FROM users LET u = @this`
   },
   {
     description: '[#2564-11] a REMOVE filter keeps the loop prefix its literal holds (#2564)',

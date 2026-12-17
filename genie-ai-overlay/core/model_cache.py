@@ -101,13 +101,22 @@ def _warn_missing_model(endpoint_url: str, model: str, reason: str, candidates: 
             model,
             ", ".join(candidates or []),
         )
-    else:
+    elif reason == "unusable":
         logger.warning(
             "model_cache: %s/v1/models lists %r but its max_model_len cannot "
             "serve as a window — no per-model window (callers fall back to the "
             "first-listed window or their override)",
             endpoint_url,
             model,
+        )
+    else:
+        # An unknown reason is reported as itself: a future reason must not
+        # inherit another one's text.
+        logger.warning(
+            "model_cache: %s/v1/models — no per-model window for %r (%s)",
+            endpoint_url,
+            model,
+            reason,
         )
 
 

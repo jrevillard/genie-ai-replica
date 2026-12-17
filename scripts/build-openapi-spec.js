@@ -29,7 +29,17 @@ const BACKEND_DIR = path.resolve(__dirname, '..', 'components', 'gov-chat-backen
 // client's Dart models for the OKF surface generate from the SAME spec, so
 // the drift gate pins them like every backend contract. swagger-jsdoc reads
 // annotation text only; it never executes the routes file.
-const OKF_ROUTES_FILE = path.resolve(__dirname, '..', 'components', 'okf-server', 'routes', 'okf-routes.js');
+const OKF_ROUTES_FILE = path.resolve(
+  __dirname,
+  '..',
+  'components',
+  'okf-server',
+  'src',
+  'host',
+  'http',
+  'routers',
+  'okf-routes.js'
+);
 
 function buildSpec() {
   const backendRequire = createRequire(path.join(BACKEND_DIR, 'package.json'));

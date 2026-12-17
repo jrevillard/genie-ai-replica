@@ -3,8 +3,8 @@
 // Story 8-7 — model-configuration HTTP surface. All tools-admin (platform
 // level, same posture as repo creation). Thin: policy lives in the service.
 
-const svc = require('../services/model-config-service');
-const { actorFrom } = require('./actor-from');
+const svc = require('../../../../services/model-config-service');
+const { actorFrom } = require('./actor-from.js');
 
 async function list(req, res, next) {
   try {

@@ -1,6 +1,6 @@
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
-const { authenticate } = require('../middleware/auth');
+const { authenticate } = require('../src/host/http/middleware/auth');
 
 // Mock the shared keycloak-auth-service so no real OIDC discovery/JWKS fetch happens.
 jest.mock('../shared-lib/keycloak-auth-service', () => ({

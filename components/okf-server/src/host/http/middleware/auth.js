@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Thin OKF auth middleware — uses the SHARED keycloak-auth-service (imported from shared/lib),
 // which has the KEYCLOAK_PUBLIC_URL split-URL issuer alias. No service-specific OIDC code.
-const keycloakAuthService = require('../shared-lib/keycloak-auth-service');
-const { logger } = require('../shared-lib/logger');
-const { parseOkfScopes } = require('../shared-lib/okf-scope');
+const keycloakAuthService = require('../../../../shared-lib/keycloak-auth-service');
+const { logger } = require('../../../../shared-lib/logger');
+const { parseOkfScopes } = require('../../../../shared-lib/okf-scope');
 
 /**
  * Per-route Keycloak OIDC authentication. Verifies the Bearer JWT via the shared

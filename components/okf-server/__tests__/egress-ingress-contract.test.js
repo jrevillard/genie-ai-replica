@@ -112,7 +112,7 @@ describe('egress contract: every authedAxios call targets a configured internal 
     delete process.env.DOCUMENT_REPOSITORY_URL;
     jest.resetModules();
     const { _assertAllowedUrl } = require('../services/service-token');
-    const config = require('../config');
+    const config = require('../src/host/config');
     const bases = new Set([config.documentRepository.url, config.dataprep.url]);
     for (const base of bases) {
       expect(() => _assertAllowedUrl(`${base}/contract-probe`)).not.toThrow();
@@ -125,7 +125,10 @@ describe('egress contract: every authedAxios call targets a configured internal 
 });
 
 describe('ingress contract: the dataprep → okf-server internal secret pair agrees across languages', () => {
-  const jsSrc = fs.readFileSync(path.join(ROOT, 'controllers', 'internal-controller.js'), 'utf8');
+  const jsSrc = fs.readFileSync(
+    path.join(ROOT, 'src', 'host', 'http', 'controllers', 'internal-controller.js'),
+    'utf8'
+  );
   const pySrc = fs.readFileSync(DATAPREP_SRC, 'utf8');
 
   test('both sides exist to be contracted at all (extraction is not vacuous)', () => {
@@ -148,6 +151,8 @@ describe('ingress contract: the dataprep → okf-server internal secret pair agr
 
   test('both sides read the SAME env var (OKF_INTERNAL_SECRET) for the shared secret', () => {
     expect(pySrc).toMatch(/os\.getenv\(\s*["']OKF_INTERNAL_SECRET["']/);
-    expect(fs.readFileSync(path.join(ROOT, 'config.js'), 'utf8')).toMatch(/process\.env\.OKF_INTERNAL_SECRET/);
+    expect(fs.readFileSync(path.join(ROOT, 'src', 'host', 'config.js'), 'utf8')).toMatch(
+      /process\.env\.OKF_INTERNAL_SECRET/
+    );
   });
 });

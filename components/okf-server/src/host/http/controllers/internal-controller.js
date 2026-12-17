@@ -8,13 +8,13 @@
 // when it drained files docs. Guarded by a shared internal secret (fail-closed:
 // no secret configured ⇒ every callback is refused).
 
-const { logger } = require('../shared-lib/logger');
-const dbService = require('../shared-lib/db-connection-service');
-const conceptMetaService = require('../services/concept-meta-service');
-const edgeService = require('../services/edge-service');
-const { authedAxios } = require('../services/service-token');
-const { getBundleFileId } = require('../workers/ingestWorker');
-const config = require('../config');
+const { logger } = require('../../../../shared-lib/logger');
+const dbService = require('../../../../shared-lib/db-connection-service');
+const conceptMetaService = require('../../../../services/concept-meta-service');
+const edgeService = require('../../../../services/edge-service');
+const { authedAxios } = require('../../../../services/service-token');
+const { getBundleFileId } = require('../../workers/ingestWorker.js');
+const config = require('../../config.js');
 const { timingSafeEqual } = require('node:crypto');
 
 /**

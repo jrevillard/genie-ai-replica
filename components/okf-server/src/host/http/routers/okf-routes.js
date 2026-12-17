@@ -7,7 +7,7 @@ const { requireScope, requireRepoScope } = require('../middleware/require-scope'
 const { requireRole } = require('../middleware/require-role');
 const retrievalConfigController = require('../controllers/retrieval-config-controller');
 const authzResolverController = require('../controllers/authz-resolver-controller');
-const { withSpan } = require('../shared-lib/tracing');
+const { withSpan } = require('../../../../shared-lib/tracing');
 
 // Auth on all OKF API routes (per-route via router.use, NOT global):
 // authenticate (verifyToken + scope/super-admin resolution), then the
@@ -498,7 +498,7 @@ router.get('/admin/ceiling', requireRole('tools-admin'), require('../controllers
 // returns the proposed set. The curator's primary write path is the
 // index.md YAML (via the existing concept-meta PATCH); this route
 // is the operator-script + migration-window backstop.
-const frontmatterService = require('../services/frontmatter-service');
+const frontmatterService = require('../../../../services/frontmatter-service');
 // Async job (David 2026-10-20: "let the fucking thing think… do the
 // processing async if needed"): a reasoning-required model can take
 // minutes and can never fit a synchronous request — the gateway cuts the

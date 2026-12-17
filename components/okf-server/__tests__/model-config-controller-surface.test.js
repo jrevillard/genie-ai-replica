@@ -20,7 +20,7 @@ jest.mock('../services/model-config-service', () => ({
 }));
 
 const svc = require('../services/model-config-service');
-const ctrl = require('../controllers/model-config-controller');
+const ctrl = require('../src/host/http/controllers/model-config-controller');
 
 const fakeReq = (patch = {}) => ({
   body: undefined,

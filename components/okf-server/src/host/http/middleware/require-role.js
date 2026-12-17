@@ -9,7 +9,7 @@
 // mutating calls 403 against a real Keycloak token — verify via tests with a mocked
 // req.user.realm_access.roles = ['tools-admin'].
 
-const { logger } = require('../shared-lib/logger');
+const { logger } = require('../../../../shared-lib/logger');
 
 /**
  * Express middleware factory: require a Keycloak realm role on the caller.

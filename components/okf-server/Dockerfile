@@ -60,4 +60,4 @@ ENV NODE_ENV=production
 # "Console is the ONLY transport"); stdout is captured by the fluentd
 # logging driver. Nothing in this image writes /app/logs.
 USER node
-CMD ["node", "index.js"]
+CMD ["node", "src/host/main.js"]

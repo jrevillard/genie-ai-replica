@@ -20,7 +20,7 @@ const { getMeter } = require('../shared-lib/metrics');
 const { createHash } = require('node:crypto');
 const { DateTime } = require('luxon');
 const { aql } = require('arangojs');
-const config = require('../config');
+const config = require('../src/host/config');
 const modelCache = require('./vllm-model-cache');
 const parserService = require('./parser-service');
 const stringify = (...a) => require('./safe-frontmatter').stringify(...a);

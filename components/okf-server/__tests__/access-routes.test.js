@@ -35,7 +35,7 @@ jest.mock('../services/keycloak-access-service', () => ({
 }));
 
 const request = require('supertest');
-const { createApp } = require('../index');
+const { createApp } = require('../src/host/main');
 const keycloakAuthService = require('../shared-lib/keycloak-auth-service');
 const keycloakAccess = require('../services/keycloak-access-service');
 const holdersService = require('../services/access-holders-service');

@@ -37,7 +37,7 @@ jest.mock('../services/concept-dedup-service');
 // authoritative one and already includes `resplitRepo` for Story #978.
 
 const request = require('supertest');
-const { createApp } = require('../index');
+const { createApp } = require('../src/host/main');
 const keycloakAuthService = require('../shared-lib/keycloak-auth-service');
 const repoService = require('../services/repository-service');
 const dedupService = require('../services/concept-dedup-service');

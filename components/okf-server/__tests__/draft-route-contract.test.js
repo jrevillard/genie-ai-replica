@@ -49,7 +49,7 @@ jest.mock('../services/ingest-service', () => ({
 const fs = require('fs');
 const path = require('path');
 const request = require('supertest');
-const { createApp } = require('../index');
+const { createApp } = require('../src/host/main');
 const keycloakAuthService = require('../shared-lib/keycloak-auth-service');
 const draftService = require('../services/studio-draft-service');
 

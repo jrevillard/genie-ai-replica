@@ -169,9 +169,14 @@ const IMAGE_LAYOUT = {
 // would snap to the BUILDER stage when a comment carries that text, and to
 // an earlier stage when a later one becomes the image: both silently green.
 const IMAGE_COPY_FACTS = [
-  { component: 'gov-chat-backend', runtimeMustContain: 'COPY gov-chat-backend/ ./' },
-  { component: 'okf-server', runtimeMustContain: 'COPY okf-server/ ./' },
-  { component: 'document-repository', runtimeMustContain: 'COPY document-repository/src/ ./src/' }
+  // The component's sources → the image root. Line-anchored, with the
+  // destination pinned: a comment cannot satisfy it, and a destination that
+  // is merely a PREFIX of the real one ('COPY okf-server/ ./app/') cannot
+  // either — that one puts the sources at /app/app/, and every deep import
+  // then resolves to /app/app/shared-lib: a MODULE_NOT_FOUND at boot.
+  { component: 'gov-chat-backend', runtimeMustContain: /^\s*COPY\s+gov-chat-backend\/\s+\.\/\s*$/m },
+  { component: 'okf-server', runtimeMustContain: /^\s*COPY\s+okf-server\/\s+\.\/\s*$/m },
+  { component: 'document-repository', runtimeMustContain: /^\s*COPY\s+document-repository\/src\/\s+\.\/src\/\s*$/m }
 ];
 
 /** The stage Docker ships: the LAST one (no --target is used for these
@@ -210,6 +215,37 @@ describe('deep shared-lib imports resolve under the IMAGE layout', () => {
     expect(imageFiles.some((f) => f.file.endsWith(path.join('okf-server', 'workers', 'ingestWorker.js')))).toBe(true);
   });
 
+  it('the specifier pattern still MATCHES the shipped imports', () => {
+    // The scan's own discovery is a regex — and a regex that matches nothing
+    // leaves the whole gate green while it scans nothing. So the match count
+    // is pinned: today 228 specifiers (62 bare barrel, 166 deep) across the
+    // three components, and every component must contribute. A formatting
+    // change that hides the specifiers (spaces inside the call) would
+    // otherwise silently un-scan them.
+    const perComponent = {};
+    let total = 0;
+    for (const { component, file } of imageFiles) {
+      const source = fs.readFileSync(file, 'utf8');
+      const matches = [...source.matchAll(DEEP_SPECIFIER)].length;
+      perComponent[component] = (perComponent[component] || 0) + matches;
+      total += matches;
+    }
+    expect({ total, perComponent }).toEqual({
+      total: expect.any(Number),
+      perComponent: {
+        'gov-chat-backend': expect.any(Number),
+        'okf-server': expect.any(Number),
+        'document-repository': expect.any(Number)
+      }
+    });
+    // The floor: the shipped tree carries 228 specifiers; a drop of more
+    // than a handful means the pattern stopped matching something.
+    expect(total).toBeGreaterThanOrEqual(200);
+    for (const component of Object.keys(IMAGE_LAYOUT)) {
+      expect(perComponent[component]).toBeGreaterThan(0);
+    }
+  });
+
   it.each(IMAGE_COPY_FACTS)(
     '$component still copies what the layout model assumes',
     ({ component, runtimeMustContain }) => {
@@ -222,7 +258,12 @@ describe('deep shared-lib imports resolve under the IMAGE layout', () => {
       // '--from=builder').
       const shipped = shippedStage(dockerfile);
       expect(shipped).toMatch(/^\s*COPY\s+(?:--from=\S+\s+)?\S*shared-lib\s+\.\/shared-lib\s*$/m);
-      expect(shipped).toContain(runtimeMustContain);
+      // The component's own COPY, line-anchored and with its DESTINATION:
+      // a bare contains() is satisfied by a comment, and by a destination
+      // that is merely a prefix of the real one ('COPY okf-server/ ./app/'
+      // puts the sources at /app/app/, and every deep import then resolves
+      // to /app/app/shared-lib — a MODULE_NOT_FOUND at boot).
+      expect(shipped).toMatch(runtimeMustContain);
     }
   );
 

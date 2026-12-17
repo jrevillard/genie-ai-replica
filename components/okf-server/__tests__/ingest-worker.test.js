@@ -1238,17 +1238,19 @@ describe('kick-409 already-running (#1259 — dataprep idempotency guard is not 
     expect(res.outcome).toBe('deferred');
   });
 
-  test.each([
-    ['a coded 409 with a foreign code', { detail: 'write conflict', code: 'write_conflict' }],
-    [
-      'an uncoded 409 about a DIFFERENT file',
-      { detail: "An ingest task for fileId 'some-other-file' is already running" }
-    ],
-    ['an uncoded 409 that carries no guard meaning', { detail: 'schema version mismatch' }]
-  ])('fails closed: %s stays on the error path', async (_case, data) => {
+  test('fails closed: a 409 carrying an unrecognized code stays on the error path', async () => {
+    // The discriminating payload: guard-MATCHING prose (naming THIS concept)
+    // plus a foreign code. The classifier's code precedence must win — or the
+    // worker would defer a conflict that means something else, and the drain
+    // would stall on a concept dataprep never took.
+    // The CLASSIFICATION matrix itself is owned by shared/lib's
+    // dataprep-ingest-contract test; what this pins is the WORKER's effect:
+    // the error path and the ERROR row the operator reads.
     programQueries([{ ...JOB, concept_id: 'bk409x' }]);
     authedAxios.post.mockImplementation(async (url) => {
-      if (String(url).includes('/v1/dataprep/ingest_file')) throw conflict409(data);
+      if (String(url).includes('/v1/dataprep/ingest_file')) {
+        throw conflict409({ detail: "An ingest task for fileId 'bk409x' is already running", code: 'file_locked' });
+      }
       return { status: 200 };
     });
     const res = await worker._processOneJob();

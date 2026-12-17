@@ -433,16 +433,18 @@ def resolve_serving_window(
     ``source`` names the tier that answered — ``"override"``, ``"named"``
     (the named model's OWN entry), ``"first-listed"`` (the payload's first
     entry, reached either with no model named or because the named model is
-    unlisted / has an unusable value / nothing is known about the
-    endpoint), ``"ambiguous"`` (the named model's
+    unlisted / has an unusable value), ``"ambiguous"`` (the named model's
     name fits several ids — the first-listed entry's window served, and
-    the consumer must say so), ``"fallback"`` — so a consumer that must
+    the consumer must say so), ``"fallback"`` (nothing answered at all) —
+    so a consumer that must
     warn "this window may not be your model's" keys on the fact, not on a
-    value comparison. The source does not distinguish the three gaps that
-    fall back to the first-listed entry (unlisted, unusable, unknown): all
-    three mean the same thing to the consumer — the window served is not
-    the named model's own — and each names its own remedy in
-    core.model_cache's warning. The no-answer POSTURE is the caller's,
+    value comparison. The source does not distinguish the two gaps that
+    fall back to the first-listed entry (unlisted, unusable): both mean
+    the same thing to the consumer — the window served is not the named
+    model's own — and each names its own remedy in core.model_cache's
+    warning. A third gap, "unknown" (nothing is known about the endpoint:
+    the probe failed), cannot reach "first-listed" — the first-listed
+    window is unknown too — so it lands in the "fallback" tier. The no-answer POSTURE is the caller's,
     parameterized by the ``fallback`` value plus the flags — dataprep fails
     closed (the smallest supported profile) and refuses to cap an operator's
     budget against a non-authoritative answer; chatqna falls back to the

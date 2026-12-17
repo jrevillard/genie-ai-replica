@@ -1113,6 +1113,7 @@ class TestPerModelWindow:
         raises "Set changed size during iteration" inside the probe path —
         aborting a document's client build (raw chunks) or failing a chat
         request."""
+        import sys
         import threading
 
         errors: list[Exception] = []
@@ -1131,12 +1132,21 @@ class TestPerModelWindow:
             except Exception as exc:  # noqa: BLE001 — the point of the test
                 errors.append(exc)
 
-        with patch("httpx.get", return_value=resp):
-            threads = [threading.Thread(target=worker, args=(n,)) for n in range(8)]
-            for thread in threads:
-                thread.start()
-            for thread in threads:
-                thread.join()
+        # The race window is microseconds wide: with the default 5 ms GIL
+        # switch interval it is unreachable and the test would pass against
+        # the unlocked code too. A microsecond switch interval makes the
+        # threads interleave inside the iteration.
+        previous_interval = sys.getswitchinterval()
+        sys.setswitchinterval(1e-6)
+        try:
+            with patch("httpx.get", return_value=resp):
+                threads = [threading.Thread(target=worker, args=(n,)) for n in range(8)]
+                for thread in threads:
+                    thread.start()
+                for thread in threads:
+                    thread.join()
+        finally:
+            sys.setswitchinterval(previous_interval)
         assert errors == [], errors
 
     def test_the_missing_model_warning_ships_once_per_endpoint_and_model(self, caplog):

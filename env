@@ -1824,10 +1824,11 @@ KC_MOBILE_REDIRECT_SCHEME=com.<institution>.genieai
 # AGENT_RETRIEVAL_TIMEOUT_SECONDS:
 #   the retrieval client's per-call HTTP bound in seconds (the
 #   RetrievalServiceConfig timeout; the run's own operation budget still
-#   bounds the whole run around it). Default 120. The chart renders the
-#   same default; on Kubernetes an override rides the tier's own
-#   operator rows (agent.server.env).
-AGENT_RETRIEVAL_TIMEOUT_SECONDS=120
+#   bounds the whole run around it). Default 120 — Compose carries it in
+#   the agent-service block's `${...:-120}`; the chart renders the same
+#   default. On Kubernetes an override rides the tier's own operator
+#   rows (agent.server.env).
+# AGENT_RETRIEVAL_TIMEOUT_SECONDS=120
 # ARANGO_URL=
 # ARANGO_USERNAME=
 # AGENT_AUTHORIZED_GRAPHS=GRAPH

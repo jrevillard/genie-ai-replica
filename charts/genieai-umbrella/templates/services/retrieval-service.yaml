@@ -171,9 +171,12 @@
 {{- end -}}
 {{- /* Presence check, not Sprig `default`: default treats 0 as empty, so
   the documented scale-off (retrieval.server.replicas: 0 — the schema's
-  own minimum) silently rendered one pod. The same contract
-  resolveReplicas enforces for the core tiers (_lib/_replicas.tpl): only
-  an ABSENT key falls back to 1. */ -}}
+  own minimum) silently rendered one pod. The same explicit-wins
+  contract resolveReplicas enforces for the core tiers
+  (_lib/_replicas.tpl): only an ABSENT key falls back to 1. The tier
+  deliberately has NO clusterProfileReplicas leg: its operator surface
+  is retrieval.server.* ONLY (the block below), so a profile entry
+  cannot silently override what the operator pinned here. */ -}}
 {{- $retrievalReplicas := $retrievalServer.replicas -}}
 {{- if kindIs "invalid" $retrievalReplicas -}}{{- $retrievalReplicas = 1 -}}{{- end -}}
 {{- $svcVals := dict

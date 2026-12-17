@@ -97,7 +97,10 @@ function createCatalogStore({ getDb }) {
       // A probe: no cause, there is no race to name.
       throw notFoundOr(error, `${label} ${key} not found`);
     }
-    // A driver may resolve a missing row as undefined instead of raising.
+    // Belt-and-braces: the arangojs driver raises an absence error, which the
+    // catch above turns into this same NotFoundError. The guard stays because a
+    // driver that resolved an absence silently would report it as an existing
+    // record.
     if (!document) throw new NotFoundError(`${label} ${key} not found`);
     return document;
   };

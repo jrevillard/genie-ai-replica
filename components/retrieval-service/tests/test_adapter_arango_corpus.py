@@ -216,19 +216,21 @@ def test_bm25_query_failure_reports_degradation():
     assert bm25_degraded is True
 
 
-def test_view_missing_degrades_dense_only_with_one_warning():
+def test_view_missing_degrades_dense_only_with_one_warning(caplog):
     db = FakeDb(view_error=ViewNotFound())
     db.aql = FakeAql(db)
     adapter = ArangoCorpusAdapter(db)
-    out, bm25_degraded = asyncio.run(adapter.bm25_search("GRAPH", "q", [], "OR", k=5))
-    assert out == []
-    assert bm25_degraded is True
-    out2, bm25_degraded2 = asyncio.run(adapter.bm25_search("GRAPH", "q", [], "OR", k=5))
-    assert out2 == []
-    assert bm25_degraded2 is True
-    # One warning per episode, not one per request (assert via caplog if
-    # needed; here the observable contract is the [] shape + the verdict
-    # + no raise).
+    with caplog.at_level("WARNING"):
+        out, bm25_degraded = asyncio.run(adapter.bm25_search("GRAPH", "q", [], "OR", k=5))
+        assert out == []
+        assert bm25_degraded is True
+        out2, bm25_degraded2 = asyncio.run(adapter.bm25_search("GRAPH", "q", [], "OR", k=5))
+        assert out2 == []
+        assert bm25_degraded2 is True
+    # One warning per episode, not one per request: the observable contract
+    # is the [] shape + the verdict + the single named warning.
+    warnings = [r for r in caplog.records if "does not exist yet" in r.message]
+    assert len(warnings) == 1
 
 
 class ViewNotFound(Exception):

@@ -34,8 +34,8 @@ function build() {
     isArangoNotFound,
     auditService,
     modelCache,
-    openAiModelsUrl: (base) => require('./llm-url').openAiModelsUrl(base),
-    openAiChatUrl: (base) => require('./llm-url').openAiChatUrl(base),
+    openAiModelsUrl: (base) => require('../src/domain/model-config/llm-url').openAiModelsUrl(base),
+    openAiChatUrl: (base) => require('../src/domain/model-config/llm-url').openAiChatUrl(base),
     adaptiveChatCompletion: (...a) => require('./adaptive-llm-call').adaptiveChatCompletion(...a),
     withSpan,
     env: process.env

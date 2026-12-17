@@ -59,7 +59,7 @@ function build() {
     modelCache,
     conceptMeta: () => require('./concept-meta-service'),
     adaptiveChatCompletion: (...a) => require('./adaptive-llm-call').adaptiveChatCompletion(...a),
-    openAiChatUrl: (...a) => require('./llm-url').openAiChatUrl(...a),
+    openAiChatUrl: (...a) => require('../src/domain/model-config/llm-url').openAiChatUrl(...a),
     env: process.env,
     knobs
   });

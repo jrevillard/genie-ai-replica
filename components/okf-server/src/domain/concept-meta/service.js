@@ -996,7 +996,7 @@ function createConceptMetaService(deps) {
     // deploymentKey probe, same Authorization, same llm-url URL rule) was
     // missed. One client: reasoning-model 400s negotiate here too.
     const r = await adaptiveChatCompletion({
-      // Shared URL rule (services/llm-url.js, via the injected thunk).
+      // Shared URL rule (src/domain/model-config/llm-url.js, via the injected thunk).
       url: openAiChatUrl(rawBase),
       headers,
       body: {

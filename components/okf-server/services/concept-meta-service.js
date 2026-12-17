@@ -102,7 +102,7 @@ function build() {
     composeIngestLabels: (repoDoc, labels) => require('./ingest-service').composeIngestLabels(repoDoc, labels),
     validateConcept: (parsed) => require('./conformance-service').validateConcept(parsed),
     adaptiveChatCompletion: (arg) => require('./adaptive-llm-call').adaptiveChatCompletion(arg),
-    openAiChatUrl: (host) => require('./llm-url').openAiChatUrl(host)
+    openAiChatUrl: (host) => require('../src/domain/model-config/llm-url').openAiChatUrl(host)
   });
   return _svc;
 }

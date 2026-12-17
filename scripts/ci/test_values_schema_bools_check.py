@@ -1054,16 +1054,10 @@ def _chart_with_tarballs(tmp_path, tarballs, pinned_version):
     triples. `pinned_version` is what the manifest (and the lock, when
     one is written) declares."""
     chart = _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]), "")
-    manifest = (
-        "apiVersion: v2\n"
-        "name: umbrella\n"
-        "version: 0.0.0\n"
-        "dependencies:\n"
-        "  - name: foreign\n"
-        "    repository: oci://registry.example/foreign\n"
-        f"    version: {pinned_version}\n"
+    (chart / "Chart.yaml").write_text(
+        REGISTRY_MANIFEST.replace("version: 1.0.0", f"version: {pinned_version}"),
+        encoding="utf-8",
     )
-    (chart / "Chart.yaml").write_text(manifest, encoding="utf-8")
     (chart / "charts").mkdir()
     for filename, packaged, helper in tarballs:
         members = {

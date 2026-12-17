@@ -119,6 +119,10 @@ GO_COMMENT = re.compile(r"\{\{-?\s*/\*.*?\*/\s*-?\}\}", re.S)
 # exactly and the gate says so rather than guessing.
 EXACT_VERSION = re.compile(r"^v?\d+(\.\d+){0,3}([-+].*)?$")
 
+# The manifest member a packaged chart carries: one top-level directory
+# holding `Chart.yaml` — the member path the tarball reader matches.
+PACKAGED_MANIFEST = re.compile(r"^[^/]+/Chart\.yaml$")
+
 
 def strip_go_comments(text):
     return GO_COMMENT.sub("", text)
@@ -392,12 +396,11 @@ def _packaged_chart_identity(tar_path):
     The identity is read from the package's manifest — the same source
     Helm compiles — not from the filename: a renamed or hand-dropped
     file still declares what it packages."""
-    manifest_pattern = re.compile(r"^[^/]+/Chart\.yaml$")
     try:
         with tarfile.open(tar_path, "r:*") as tar:
             for member in sorted(tar.getmembers(), key=lambda m: m.name):
                 name = member.name.removeprefix("./")
-                if not member.isfile() or not manifest_pattern.match(name):
+                if not member.isfile() or not PACKAGED_MANIFEST.match(name):
                     continue
                 handle = tar.extractfile(member)
                 if handle is None:
@@ -527,32 +530,35 @@ def _resolved_versions(chart_dir):
     return resolved
 
 
-def _tarball_scan_target(chart_dir, name, pinned, same_name, unreadable):
-    """(scan target, skip reason) for one registry dependency's built
-    side.
+def _tarball_scan_target(pinned, same_name, unreadable):
+    """(scan target, skip reason, stale siblings) for one registry
+    dependency's built side.
 
     `same_name` holds (path, packaged version) for every tarball whose
-    OWN Chart.yaml names `name`; `unreadable` holds the tarballs whose
-    manifest cannot be read but whose filename carries `name-` — a
-    corrupt package of this chart is still this chart's side, and it
+    OWN Chart.yaml names the dependency; `unreadable` holds the tarballs
+    whose manifest cannot be read but whose filename carries `<name>-` —
+    a corrupt package of this chart is still this chart's side, and it
     fails loudly at the scan rather than passing over. When an exact
     `pinned` version is known, only a tarball packaged at that version
     is scanned: a stale sibling deciding the verdict would judge
-    templates the pinned install does not compile. Without an exact pin
-    (no lock, a range) the content match alone decides, first in
-    filename order, as it always has."""
+    templates the pinned install does not compile, and every same-name
+    sibling OUTSIDE the pin comes back as `stale` for the caller to
+    name. Without an exact pin (no lock, a range) the content match
+    alone decides, first in filename order, as it always has."""
     if pinned:
+        stale = []
         for tarball, packaged in same_name:
             if packaged == pinned:
-                return tarball, ""
+                return tarball, "", stale
+            stale.append((tarball, packaged))
         if unreadable:
-            return unreadable[0], ""
-        return None, f" — no tarball packages the pinned {pinned}"
+            return unreadable[0], "", stale
+        return None, f" — no tarball packages the pinned {pinned}", stale
     if same_name:
-        return same_name[0][0], ""
+        return same_name[0][0], "", []
     if unreadable:
-        return unreadable[0], ""
-    return None, ""
+        return unreadable[0], "", []
+    return None, "", []
 
 
 def dependency_scan_targets(chart_dir):
@@ -598,6 +604,7 @@ def dependency_scan_targets(chart_dir):
     found = []
     skipped = []
     resolved_versions = _resolved_versions(chart_dir)
+    tarball_identities = None  # one identity pass per tarball, on first need
     for dep in declared.get("dependencies") or []:
         if not isinstance(dep, dict):
             raise ValueError(f"malformed dependency entry in {manifest}: {dep!r}")
@@ -625,12 +632,16 @@ def dependency_scan_targets(chart_dir):
             # (a cargo shape), found and empty. Never named as unread.
             found.append((template_texts_from_chart_dir(vendored), name))
             continue
+        if tarball_identities is None:
+            tarball_identities = {
+                tarball: _packaged_chart_identity(tarball)
+                for tarball in sorted((chart_dir / "charts").glob("*.tgz"))
+            }
         resolved = resolved_versions.get((name, repository)) or dep.get("version") or ""
         pinned = resolved if EXACT_VERSION.match(resolved) else None
         same_name = []
         unreadable = []
-        for tarball in sorted((chart_dir / "charts").glob("*.tgz")):
-            identity = _packaged_chart_identity(tarball)
+        for tarball, identity in tarball_identities.items():
             if identity is None:
                 # An unreadable manifest: still this chart's side when
                 # the filename says so, and the scan fails loudly on it.
@@ -639,32 +650,27 @@ def dependency_scan_targets(chart_dir):
                 continue
             if identity[0] == name:
                 same_name.append((tarball, identity[1]))
-        target, reason = _tarball_scan_target(
-            chart_dir, name, pinned, same_name, unreadable
-        )
-        if pinned is not None:
+        target, reason, stale = _tarball_scan_target(pinned, same_name, unreadable)
+        for tarball, packaged in stale:
             # Every same-name tarball outside the pin is a printed fact
             # even when the pinned one WAS found and scanned: the side
             # the pin selects is scanned; the others are named out.
-            for tarball, packaged in same_name:
-                if packaged != pinned:
-                    skipped.append(
-                        (
-                            name,
-                            repository,
-                            f" — {tarball.relative_to(chart_dir)} packages {packaged},"
-                            f" the manifest pins {pinned}",
-                        )
-                    )
+            skipped.append(
+                (
+                    name,
+                    repository,
+                    f" — {tarball.relative_to(chart_dir)} packages {packaged},"
+                    f" the manifest pins {pinned}",
+                )
+            )
         if target is None:
             skipped.append((name, repository, reason))
         else:
             texts = template_texts_from_tarball(target, name)
             if texts is None:
-                # The filename named the tarball as this chart's
-                # package and the scan could not read it as one: a
-                # side the gate cannot read, named — never a None
-                # handed to the template scan.
+                # The scan found no readable `{name}/Chart.yaml` member
+                # in it — a side the gate cannot read, named — never a
+                # None handed to the template scan.
                 skipped.append(
                     (
                         name,

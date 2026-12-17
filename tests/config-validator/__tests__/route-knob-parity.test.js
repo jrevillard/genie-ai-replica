@@ -206,6 +206,10 @@ describe("#2061 — the Lab's route knobs and the retriever's authority do not d
         '(dict "name" "RETRIEVER_ROUTE_TOP_K" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverRouteTopK "default" "40")))',
         '(dict "name" "RETRIEVER_ROUTE_TOP_K" "value" ($opeaRetriever.retrieverRouteTopK | default "40" | toString))'
       );
+      // The rewrite must have LANDED: if the live row ever drifts from
+      // the anchor, replace() no-ops silently and this fixture would
+      // prove nothing while staying green.
+      expect(files[CHART_OKF_SERVER_FILE]).toContain('| default "40" | toString');
       withTree('route-knob-plain-form-', files, (root) => {
         const { errors } = validateRouteKnobParity(root);
         expect(errors).toEqual([]);

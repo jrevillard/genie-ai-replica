@@ -406,13 +406,19 @@ expect_doc_contains_all() {
 #   render cases: a chart carrying one of these rows fails in one
 #   poll instead of after the render machinery.
 scan_bare_stringify() {
+  # POSIX ERE only, and no GNU-only flags: the CI image carries busybox
+  # grep (no --include, no \s). The file filter is a find; `$` is spelled
+  # [$] because a mid-pattern $ is an anchor to some engines; \s is
+  # [[:space:]]. Output order is sorted, so the verdict does not depend
+  # on the directory walk's order.
   local dir="${1:-${CHART}/templates}"
-  grep -rnE --include='*.yaml' --include='*.yml' --include='*.tpl' \
-    '\(dict "name" "[A-Za-z0-9_]+" "value" ' "${dir}" \
+  find "${dir}" -type f \( -name '*.yaml' -o -name '*.yml' -o -name '*.tpl' \) \
+    | LC_ALL=C sort \
+    | xargs -r grep -nE '\(dict "name" "[A-Za-z0-9_]+" "value" ' \
     | grep -E 'toString|printf "%v"' \
     | grep -v 'numEnvValue' \
-    | grep -vE '\| int \| toString|int \$[A-Za-z_][A-Za-z0-9_]*\s*\|\s*toString|int \([^)]*\)\s*\|\s*toString' \
-    | grep -E '\$[A-Za-z_][A-Za-z0-9_]*|\.Values\.' \
+    | grep -vE '\| int \| toString|int [$][A-Za-z_][A-Za-z0-9_]*[[:space:]]*\|[[:space:]]*toString|int \([^)]*\)[[:space:]]*\|[[:space:]]*toString' \
+    | grep -E '[$][A-Za-z_][A-Za-z0-9_]*|\.Values\.' \
     | grep -E '\| default "?[0-9][0-9.]*"?|printf "%v"' \
     || true
 }

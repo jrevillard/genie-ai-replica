@@ -68,8 +68,20 @@ _NEGATIVELY_CACHED_FIELDS = ("max_model_len", "windows")
 _WARNED_MISSING_MODEL: set[tuple[str, str, str]] = set()
 
 
-def _warn_missing_model(endpoint_url: str, model: str, reason: str) -> None:
-    """Log a per-model discovery gap once per endpoint and model."""
+def _forget_endpoint_warnings(endpoint_url: str) -> None:
+    """Drop an endpoint's guarded discovery warnings.
+
+    Called when the endpoint's payload is rebuilt: the gap the warning
+    described may be gone (or a new one appeared), and the next gap must
+    warn again. The latch is per payload, not for the process lifetime —
+    production never calls :func:`clear_cache`.
+    """
+    for key in [k for k in _WARNED_MISSING_MODEL if k[0] == endpoint_url]:
+        _WARNED_MISSING_MODEL.discard(key)
+
+
+def _warn_missing_model(endpoint_url: str, model: str, reason: str, candidates: list[str] | None = None) -> None:
+    """Log a per-model discovery gap once per endpoint, model and reason."""
     key = (endpoint_url, model, reason)
     if key in _WARNED_MISSING_MODEL:
         return
@@ -81,6 +93,14 @@ def _warn_missing_model(endpoint_url: str, model: str, reason: str) -> None:
             endpoint_url,
             model,
         )
+    elif reason == "ambiguous":
+        logger.warning(
+            "model_cache: %s/v1/models lists %r under several ids (%s) — no per-model window "
+            "(callers fall back to the first-listed window or their override)",
+            endpoint_url,
+            model,
+            ", ".join(candidates or []),
+        )
     else:
         logger.warning(
             "model_cache: %s/v1/models lists %r but its max_model_len cannot "
@@ -91,23 +111,37 @@ def _warn_missing_model(endpoint_url: str, model: str, reason: str) -> None:
         )
 
 
-def _resolve_window_key(windows: dict, model: str) -> str | None:
-    """The key naming *model* in the windows map, or None when it names none.
+def _alias_candidates(windows: dict, model: str) -> list[str]:
+    """The ids whose base name is *model* (the alias matches, if any)."""
+    if "/" in model:
+        return []
+    return sorted(mid for mid in windows if mid.rpartition("/")[2] == model)
 
-    The exact id first. Then the alias the repo tolerates elsewhere: a
-    deployment names a model without its namespace ("granite-4.1-8b") while
-    the payload lists it namespaced ("ibm-granite/granite-4.1-8b") — the
-    same rule ``_warn_on_contextual_model_mismatch`` compares names by. A
+
+def _resolve_window_key(windows: dict, model: str) -> tuple[str | None, str]:
+    """The key naming *model* in the windows map, and why it resolved.
+
+    The exact id first. Then the alias a deployment's naming produces: it
+    names a model without its namespace ("granite-4.1-8b") while the
+    payload lists it namespaced ("ibm-granite/granite-4.1-8b"). A
     namespaced request matches only its exact id (two namespaces are two
-    models), and an un-namespaced request that fits several ids is
-    ambiguous: no key, no guess.
+    models — the repo's mismatch guard compares NAMES by base name when
+    either side lacks a namespace, so it tolerates a namespaced request
+    against a bare payload id where this lookup does not; the difference
+    changes no served window, the fallback landing on that same
+    first-listed entry), and an un-namespaced request fitting several ids
+    is ambiguous: no key, no guess.
     """
     if model in windows:
-        return model
+        return model, "exact"
     if "/" in model:
-        return None
-    candidates = [mid for mid in windows if mid.rpartition("/")[2] == model]
-    return candidates[0] if len(candidates) == 1 else None
+        return None, "unlisted"
+    candidates = _alias_candidates(windows, model)
+    if len(candidates) == 1:
+        return candidates[0], "alias"
+    if len(candidates) > 1:
+        return None, "ambiguous"
+    return None, "unlisted"
 
 
 def _resolve_ttl(ttl_seconds: int | None) -> int:
@@ -231,6 +265,10 @@ def _cached_field(endpoint_url: str, ttl_seconds: int | None, field: str):
     # Cache miss or expired — re-probe.
     probed = _probe(endpoint_url)
     if probed is not None and probed.get("id") is not None:
+        # The payload was rebuilt: its discovery gaps are re-evaluated, so
+        # this endpoint's guarded warnings are dropped (a gap that is gone
+        # must not silence a new one).
+        _forget_endpoint_warnings(endpoint_url)
         _cache[endpoint_url] = {
             "model_id": probed.get("id"),
             "max_model_len": _coerce_max_model_len(probed.get("max_model_len")),
@@ -320,9 +358,9 @@ def get_max_model_len(endpoint_url: str, ttl_seconds: int | None = None, model: 
     windows = _cached_field(endpoint_url, ttl_seconds, "windows")
     if not windows:
         return None
-    key = _resolve_window_key(windows, model)
+    key, reason = _resolve_window_key(windows, model)
     if key is None:
-        _warn_missing_model(endpoint_url, model, "unlisted")
+        _warn_missing_model(endpoint_url, model, reason, _alias_candidates(windows, model))
         return None
     window_value = windows[key]
     if window_value is None:

@@ -1059,7 +1059,7 @@ class TestPerModelWindow:
         ("ibm-granite/granite-4.1-8b") — the alias the repo's mismatch
         guard already tolerates. The lookup must resolve it, or the window
         silently comes from another model."""
-        with patch("httpx.get", return_value=_models_resp(("ibm-granite/granite-4.1-8b", 65536), ("small", 2048))):
+        with patch("httpx.get", return_value=_models_resp(("small", 2048), ("ibm-granite/granite-4.1-8b", 65536))):
             assert get_max_model_len("https://gpu-host/llm", model="granite-4.1-8b") == 65536
 
     def test_a_namespaced_name_does_not_match_another_namespace(self):
@@ -1068,12 +1068,31 @@ class TestPerModelWindow:
         with patch("httpx.get", return_value=_models_resp(("org-a/granite", 2048))):
             assert get_max_model_len("https://gpu-host/llm", model="org-b/granite") is None
 
-    def test_an_ambiguous_base_name_matches_nothing(self):
+    def test_an_ambiguous_base_name_matches_nothing(self, caplog):
         """Two ids sharing the base name ("org-a/granite", "org-b/granite"):
         an un-namespaced request cannot name which one it means — no
-        per-model window, rather than a coin flip."""
-        with patch("httpx.get", return_value=_models_resp(("org-a/granite", 2048), ("org-b/granite", 65536))):
+        per-model window, rather than a coin flip. The warning says so (and
+        names the two ids): "the endpoint does not list it" would send the
+        operator to fix a name that is not wrong."""
+        with (
+            patch("httpx.get", return_value=_models_resp(("org-a/granite", 2048), ("org-b/granite", 65536))),
+            caplog.at_level(logging.WARNING, logger="core.model_cache"),
+        ):
             assert get_max_model_len("https://gpu-host/llm", model="granite") is None
+        messages = [r.getMessage() for r in caplog.records]
+        assert any("org-a/granite" in m and "org-b/granite" in m for m in messages), messages
+
+    def test_the_missing_model_warning_comes_back_after_a_payload_rebuild(self, caplog):
+        """The guard is latched per endpoint+model, not for the process
+        lifetime: when the endpoint's payload is re-probed, the gap may be
+        gone (or new) — the next gap must warn again."""
+        with (
+            patch("httpx.get", return_value=_models_resp(("small", 2048))),
+            caplog.at_level(logging.WARNING, logger="core.model_cache"),
+        ):
+            get_max_model_len("https://gpu-host/llm", model="other")
+            get_max_model_len("https://gpu-host/llm", model="other", ttl_seconds=0)  # payload rebuilt
+        assert len([r for r in caplog.records if "does not list" in r.getMessage()]) == 2
 
     def test_the_missing_model_warning_ships_once_per_endpoint_and_model(self, caplog):
         """A bulk ingest resolves the window per document: an unguarded

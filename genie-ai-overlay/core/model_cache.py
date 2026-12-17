@@ -3,9 +3,10 @@
 
 """TTL-cached model auto-detection for remote vLLM endpoints.
 
-Provides ``get_model_id()`` and ``get_max_model_len()`` — the vLLM
-``/v1/models`` endpoint is probed once and both values (model id and
-``max_model_len``) are served from the same in-memory cache entry for
+Provides ``get_model_id()``, ``get_max_model_len()`` and
+``resolve_serving_window()`` — the vLLM ``/v1/models`` endpoint is probed
+once and the values (model id, the first-listed ``max_model_len``, the
+per-model window map) are served from the same in-memory cache entry for
 ``MODEL_DETECT_TTL`` seconds (default 60s). On cache expiry the endpoint
 is re-probed; on probe failure the last known values are returned (stale
 is better than broken). This lets services pick up model changes on the
@@ -253,9 +254,9 @@ def get_max_model_len(endpoint_url: str, ttl_seconds: int | None = None, model: 
     With *model* set, the window of THAT model is returned instead of the
     payload's first entry (a multi-model endpoint lists several): the map is
     read from the same cache entry, so the per-model lookup costs no extra
-    HTTP call. A model the payload does not list (or whose value cannot serve
-    as a window) answers None with a warning — no knowledge, not the first
-    model's window.
+    HTTP call. A model the payload does not list answers None with a warning;
+    a listed model whose value cannot serve as a window answers None with its
+    own warning — no knowledge either way, never the first model's window.
 
     Returns:
         Context window in tokens, or None when the endpoint does not expose
@@ -275,7 +276,16 @@ def get_max_model_len(endpoint_url: str, ttl_seconds: int | None = None, model: 
             model,
         )
         return None
-    return windows[model]
+    window_value = windows[model]
+    if window_value is None:
+        logger.warning(
+            "model_cache: %s/v1/models lists %r but its max_model_len cannot "
+            "serve as a window — no per-model window (callers fall back to the "
+            "first-listed window or their override)",
+            endpoint_url,
+            model,
+        )
+    return window_value
 
 
 def resolve_serving_window(
@@ -302,8 +312,10 @@ def resolve_serving_window(
 
     Args:
         endpoint_url: Base URL of the vLLM server; empty = no discovery.
-        override: The deployer's explicit window; ``<= 0`` means unset (the
-            sentinel spellings: ``0`` = "not set", negative = "disabled").
+        override: The deployer's explicit window; ``<= 0`` means unset and
+            discovery answers — both sentinel spellings (``0`` = "not set", a
+            negative = the caller's disable marker). There is no tier that
+            skips discovery.
         fallback: The value returned when nothing answers.
         model: The model the consumer's requests actually name; its own
             window is preferred over the first-listed entry when the

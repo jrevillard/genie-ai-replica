@@ -1060,11 +1060,17 @@ class TestPerModelWindow:
             assert get_max_model_len("https://gpu-host/llm", model="other") is None
         assert any("other" in r.getMessage() for r in caplog.records)
 
-    def test_listed_model_with_unusable_window_returns_none(self):
+    def test_listed_model_with_unusable_window_warns_and_returns_none(self, caplog):
         """The entry exists but its max_model_len cannot serve as a window —
-        the lookup answers None (no knowledge), never the first model's."""
-        with patch("httpx.get", return_value=self._resp(small=2048, big=-1)):
+        the lookup answers None (no knowledge), never the first model's, and
+        says so: a silently ignored per-model entry gives the debugger no
+        core-level trace of why the named window was not used."""
+        with (
+            patch("httpx.get", return_value=self._resp(small=2048, big=-1)),
+            caplog.at_level(logging.WARNING, logger="core.model_cache"),
+        ):
             assert get_max_model_len("https://gpu-host/llm", model="big") is None
+        assert any("big" in r.getMessage() for r in caplog.records)
 
     def test_one_probe_serves_id_first_window_and_per_model(self):
         resp = self._resp(small=2048, big=65536)

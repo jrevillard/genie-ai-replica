@@ -32,7 +32,6 @@ from core.embedding_backend import (
 from core.env import int_env
 from core.model_cache import (
     MAX_SANE_MODEL_WINDOW_TOKENS,
-    discover_model_id,
     get_max_model_len,
     get_model_id,
     resolve_model_id,
@@ -1142,20 +1141,20 @@ def _build_vllm_client_and_window() -> tuple[AsyncOpenAI, str, int, bool]:
     both.
 
     The model the generation requests name — DATAPREP_CONTEXTUAL_MODEL when
-    set, the resolved model id otherwise — is what the window has to match,
-    and it is computed here.
+    set, VLLM_MODEL_ID otherwise — is what the window has to match, and it
+    is computed here WITHOUT a model-id read: when neither knob is set the
+    generation names the first-listed model anyway (the one plain discovery
+    answers for), and model_id is the field with no negative cache — a read
+    here would add an un-negatively-cached probe per client build on a down
+    endpoint (#1127's territory).
     """
     endpoint = os.getenv("VLLM_ENDPOINT", "")
-    # The name the generation requests carry: the explicit contextual model
-    # when it is set, the resolved model id otherwise — the SOFT read. The
-    # name is an optimization (per-model discovery), never a blocker: any
-    # failure here degrades to plain first-listed discovery, because the
-    # window resolution below must still run — and still report its own
-    # failure — before the client build raises.
-    try:
-        named_model = DATAPREP_CONTEXTUAL_MODEL.strip() or discover_model_id(endpoint) or None
-    except Exception:  # noqa: BLE001 — the name must never gate the window report
-        named_model = None
+    # The name the generation requests carry: env knobs only, never a probe.
+    # The name is an optimization (per-model discovery), never a blocker —
+    # None falls through to plain first-listed discovery, and the window
+    # resolution below still runs (and still reports its own failure) before
+    # the client build raises.
+    named_model = DATAPREP_CONTEXTUAL_MODEL.strip() or os.getenv("VLLM_MODEL_ID", "") or None
     # The window FIRST: its own failure (no answer, no max_model_len) must
     # still be reported even when the client build below fails — otherwise
     # the loud fallback warning is unreachable exactly when the endpoint is
@@ -1293,11 +1292,13 @@ def _serving_model_window(endpoint: str, model: str | None = None) -> tuple[int,
             f"DATAPREP_CONTEXTUAL_DOC_BUDGET_DOC_LEVEL under the doc_level strategy).",
         )
         return window, False
-    if model and not get_max_model_len(endpoint, model=model):
-        # Discovery answered with a window that is not the named model's own
-        # (it is unlisted or its value was unusable) — the first-listed entry
-        # served instead. The guard compares the names and points at the
-        # override; a listed named model never reaches here.
+    if model and window == discovered:
+        # The window came from the FIRST-listed entry, not from the named
+        # model's own (it is unlisted, or its value was unusable — a listed
+        # named model carries its own window, which on a multi-model endpoint
+        # differs from the first entry's; when it IS the first entry the
+        # guard's name comparison answers "same model" and stays silent).
+        # The guard compares the names and points at the override.
         _warn_on_contextual_model_mismatch(endpoint, window, model)
     return window, True
 

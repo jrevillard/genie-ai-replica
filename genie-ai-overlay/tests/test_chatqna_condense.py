@@ -109,9 +109,10 @@ class TestParseCondenseResponse:
 
     def test_tolerant_env_int_helper_falls_back_on_empty(self):
         """Finding #3: the bare ``int(os.getenv(...))`` form crashed the
-        service at import when the condense knob was set to empty.
-        ``_env_int`` (now defined above the MULTI_TURN_* constants) must
-        return the default for empty / unset / non-numeric values."""
+        service at import when the condense knob was set to empty. The shared
+        tolerant parser ``core.env.int_env`` (which the chatqna knobs read
+        through) must return the default for empty / unset / non-numeric
+        values."""
         from core.env import int_env as _env_int
 
         # Default path (unset).

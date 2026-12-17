@@ -17,6 +17,8 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import logging
+
 import pytest
 from fastapi import HTTPException
 
@@ -3847,6 +3849,44 @@ class TestContextualRetrieval:
         _client, _model, window, _authoritative = dp_module._build_vllm_client_and_window()
         assert window == 65536
         assert dp_module.logger.warning.call_args_list == []
+
+    def test_the_named_model_read_adds_no_model_id_lookup(self, monkeypatch):
+        """The name the generation requests carry is read from the env only:
+        with no DATAPREP_CONTEXTUAL_MODEL and no VLLM_MODEL_ID, the generation
+        names the first-listed model anyway — the one plain discovery answers
+        for — so a model-id read here would add an un-negatively-cached probe
+        per client build on a down endpoint (#1127's territory). One client
+        build costs exactly ONE model-id lookup: the client build's own."""
+        _model_endpoint(monkeypatch, dead=True)
+        monkeypatch.delenv("VLLM_MODEL_ID", raising=False)
+        monkeypatch.setattr(dp_module, "DATAPREP_CONTEXTUAL_MODEL", "")
+        import core.model_cache as core_mc
+        from core.model_cache import ModelDiscoveryError
+
+        reads = {"n": 0}
+
+        def _counting_get_model_id(*_args, **_kwargs):
+            reads["n"] += 1
+            return None  # a probe with no answer: require_model_id raises
+
+        monkeypatch.setattr(core_mc, "get_model_id", _counting_get_model_id)
+        dp_module.logger.warning.reset_mock()
+        with pytest.raises(ModelDiscoveryError):
+            dp_module._build_vllm_client_and_window()
+        assert reads["n"] == 1, reads["n"]
+
+    def test_the_unlisted_model_warning_ships_once_per_ingest(self, monkeypatch, caplog):
+        """DATAPREP_CONTEXTUAL_MODEL names a model the payload does not list:
+        the per-model fallback warns once (core.model_cache) plus the mismatch
+        alarm — not the same 'does not list' line twice, which is exactly the
+        volume that trains operators to skip log lines."""
+        _model_endpoint(monkeypatch, 65536)
+        monkeypatch.setattr(dp_module, "DATAPREP_CONTEXTUAL_MODEL", "other-model")
+        dp_module.logger.warning.reset_mock()
+        with caplog.at_level(logging.WARNING, logger="core.model_cache"):
+            dp_module._build_vllm_client_and_window()
+        does_not_list = [r for r in caplog.records if "does not list" in r.getMessage()]
+        assert len(does_not_list) == 1, [r.getMessage() for r in does_not_list]
 
     def test_named_contextual_model_listed_first_is_still_served_from_the_map(self, monkeypatch):
         """The no-alarm case now rides the same per-model lookup: the named

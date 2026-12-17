@@ -2815,11 +2815,12 @@ describe('AdminDashboard', () => {
       const toasts = mockEventBusEmit.mock.calls.filter((c) => c[0] === 'notification:show');
       const successToast = toasts.find(([, p]) => p.type === 'success');
       expect(successToast).toBeTruthy();
-      // The aggregate must distinguish the two facts: 2 newly queued, 1
-      // already in flight — and no raw placeholder may survive either.
-      expect(successToast[1].message).toMatch(/already in flight/);
-      expect(successToast[1].message).toContain('2');
-      expect(successToast[1].message).toContain('1');
+      // The aggregate must distinguish the two facts — 2 newly queued, 1
+      // already in flight — and no raw placeholder may survive either. Each
+      // number is anchored to ITS slot: a bare contains('2')/contains('1')
+      // passes on the inverted message ("1 queued; 2 in flight").
+      expect(successToast[1].message).toMatch(/^2 file\(s\) queued/);
+      expect(successToast[1].message).toMatch(/; 1 already in flight\.$/);
       expect(successToast[1].message).not.toMatch(/\{count\}|\{duplicates\}/);
     });
 

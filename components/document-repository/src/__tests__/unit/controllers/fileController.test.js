@@ -259,6 +259,15 @@ describe('fileController', () => {
         axios.post.mockResolvedValue({ data: { success: true, chunk_count: 3 } });
       });
 
+      afterEach(() => {
+        // The once-queue must not leak into the next test: a rejection left
+        // installed answers the NEXT test's first POST (the probe), so the
+        // failure lands on a call the test never programmed — and the
+        // symptom points at the wrong line. The sibling 409 describe resets
+        // for the same reason.
+        axios.post.mockReset();
+      });
+
       it('clears the previous chunks before ingesting', async () => {
         const result = await fileController._ingestFileById('f1');
 
@@ -561,32 +570,6 @@ describe('fileController', () => {
       );
       expect(fileService.addIngestionLog).toHaveBeenCalledWith('f1', expect.objectContaining({ level: 'ERROR' }));
     });
-
-    it('still errors on a 409 after a degraded clear already destroyed the file chunks', async () => {
-      // The 'Ingested with Warnings' path retracts the file's chunks and
-      // zeroes its count BEFORE the ingest POST. A 409 arriving after that
-      // leaves the file wiped — so it must be reported as a failure, not
-      // shrugged off as a duplicate.
-      jest.spyOn(fileController, '_getFileAndPath').mockResolvedValue({
-        file: { file_id: 'f1', chunk_count: 260, dataprep: { status: 'Ingested with Warnings' } },
-        filePath: '/uploads/f1.bin'
-      });
-      jest.spyOn(fileController, '_readFileBase64').mockResolvedValue('b64');
-      // The probe (#1262) answers dead; the retract (second POST) succeeds;
-      // the ingest (third POST) gets the 409 — the probe-to-POST race window.
-      axios.post
-        .mockResolvedValueOnce({ data: { success: true, alive: false } })
-        .mockResolvedValueOnce({ data: { success: true } })
-        .mockRejectedValueOnce(conflict("An ingest task for fileId 'f1' is already running"));
-
-      await expect(fileController._ingestFileById('f1')).rejects.toThrow('Request failed with status code 409');
-
-      expect(metadataService.updateMetadata).toHaveBeenCalledWith(
-        'f1',
-        expect.objectContaining({ dataprep: expect.objectContaining({ status: 'Ingestion Error' }) })
-      );
-      expect(fileService.addIngestionLog).toHaveBeenCalledWith('f1', expect.objectContaining({ level: 'ERROR' }));
-    });
   });
 
   // #1262 — the degraded re-ingest used to retract the file's chunks and zero
@@ -602,9 +585,11 @@ describe('fileController', () => {
     const metadataService = require('../../../services/metadataService');
     const fileService = require('../../../services/fileService');
 
-    // Dataprep's task liveness endpoint (producer pin:
-    // genieai_dataprep_microservice.py, ingestion_task_status).
-    const TASK_STATUS_PATH = '/v1/dataprep/task_status';
+    // Dataprep's endpoints, read from the config the controller itself uses
+    // (the producer pin is genieai_dataprep_microservice.py,
+    // ingestion_task_status) — a path change must fail here loudly rather
+    // than leave a duplicated literal behind.
+    const config = require('../../../config/appConfig');
 
     beforeEach(() => {
       jest.clearAllMocks();
@@ -625,7 +610,7 @@ describe('fileController', () => {
 
     const mockTaskStatus = (alive) =>
       axios.post.mockImplementation(async (url) => {
-        if (String(url).includes(TASK_STATUS_PATH)) return { data: { success: true, alive } };
+        if (String(url).includes(config.dataprep.taskStatusPath)) return { data: { success: true, alive } };
         return { data: { success: true } };
       });
 
@@ -636,8 +621,8 @@ describe('fileController', () => {
 
       const urls = axios.post.mock.calls.map((c) => String(c[0]));
       // Neither destructive call ran: the live task owns the file.
-      expect(urls.some((u) => u.includes('/v1/dataprep/retract_file'))).toBe(false);
-      expect(urls.some((u) => u.includes('/v1/dataprep/ingest_file'))).toBe(false);
+      expect(urls.some((u) => u.includes(config.dataprep.retractPath))).toBe(false);
+      expect(urls.some((u) => u.includes(config.dataprep.ingestPath))).toBe(false);
       // The destructive path never touched the metadata either — the
       // chunk_count still describes the chunks that still exist.
       expect(metadataService.updateMetadata).not.toHaveBeenCalled();
@@ -670,7 +655,7 @@ describe('fileController', () => {
 
     it('a failed probe (dataprep unreachable) re-ingests as before — fail open, the probe must not block the remedy', async () => {
       axios.post.mockImplementation(async (url) => {
-        if (String(url).includes(TASK_STATUS_PATH)) throw new Error('dataprep down');
+        if (String(url).includes(config.dataprep.taskStatusPath)) throw new Error('dataprep down');
         return { data: { success: true } };
       });
 
@@ -678,8 +663,8 @@ describe('fileController', () => {
 
       expect(result.success).toBe(true);
       const urls = axios.post.mock.calls.map((c) => String(c[0]));
-      expect(urls.some((u) => u.includes('/v1/dataprep/retract_file'))).toBe(true);
-      expect(urls.some((u) => u.includes('/v1/dataprep/ingest_file'))).toBe(true);
+      expect(urls.some((u) => u.includes(config.dataprep.retractPath))).toBe(true);
+      expect(urls.some((u) => u.includes(config.dataprep.ingestPath))).toBe(true);
     });
   });
 

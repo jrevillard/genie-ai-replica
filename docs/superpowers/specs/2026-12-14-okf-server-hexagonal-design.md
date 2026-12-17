@@ -55,7 +55,7 @@ pass against the new wiring.
 
 | Level            | Mechanism                                                                                              |
 | ---------------- | ------------------------------------------------------------------------------------------------------ |
-| Unit/integration | the 125 existing jest suites, unchanged during migration                                               |
+| Unit/integration | the 125 existing jest suites keep their INTENT during migration; a suite MAY be edited when the module surface it drives changes (mock heads re-pointed at the deps-injected factory), never to weaken an assertion. 10 suites were edited in the merged series (repository, concept-rename, model-config, ragas-suite, studio-draft, retrieval-config, draft-route-contract, conversion-terminal-states, bundle-export, history-keys) |
 | Architecture     | the gate's ratchets (equality-pinned: a new forbidden edge is red, a stale ratchet line is red)        |
 | Coverage         | never decreases (standing rule); a poorly covered domain gets a characterization test BEFORE its slice |
 | Review           | slice-by-slice diffs                                                                                   |

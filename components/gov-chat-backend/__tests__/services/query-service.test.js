@@ -1374,6 +1374,21 @@ describe('QueryService', () => {
       );
     });
 
+    it('an interrupted turn persists isAnswered:false — partial text is not a complete answer', async () => {
+      // The truncation marker (a cut agent stream, a client disconnect) on
+      // a doc that analytics filters by isAnswered would otherwise count a
+      // partial answer as complete.
+      await queryService.finalizeStreamQuery('q1', 'partial', 100, {
+        answer_interrupted: true,
+        abstained: null,
+        agent_run: { outcome: 'interrupted' }
+      });
+      expect(mockQueriesCollection.update).toHaveBeenCalledWith(
+        'q1',
+        expect.objectContaining({ response: 'partial', isAnswered: false })
+      );
+    });
+
     it('an agentic answer leaves the session sticky set untouched (no okfRoutedGraphs on the update)', async () => {
       // The agent citation envelope carries no graph_name by
       // contract, so an agentic finalize cannot name routed graphs. The

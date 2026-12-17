@@ -166,6 +166,17 @@ function agentRunTurns(messages) {
   return buildConversationTurns(messages, turnsBounds());
 }
 
+// The answered-ness rule BOTH persistence tails share (the streaming
+// finalize and the JSON createQuery tail): a paused turn is not answered
+// (the metadata's pause block is the truth — response '' + isAnswered true
+// would read as an empty answered turn), and neither is an interrupted one
+// (the marker says the text was partial — a truncated agent stream, a
+// client disconnect — and analytics filtering on isAnswered must not count
+// it as complete). ONE home so the two tails cannot drift.
+function isAnsweredMetadata(metadata) {
+  return !(metadata && metadata.agent_run && metadata.agent_run.pause) && !(metadata && metadata.answer_interrupted);
+}
+
 // The typed refusal an agent-pause endpoint answers with: the route's
 // catch reads statusCode + code and renders the machine-readable body —
 // the same typed-error contract the streaming entry maps.
@@ -1381,11 +1392,9 @@ class QueryService {
     const updateData = {
       response: responseText,
       responseTime,
-      // A paused turn is not an answered one: the metadata's pause block is
-      // the truth (the outcome 'paused' rides beside it), and the boolean
-      // must agree — response '' + isAnswered true would read as an empty
-      // answered turn.
-      isAnswered: !(metadata && metadata.agent_run && metadata.agent_run.pause),
+      // A paused turn is not an answered one, and neither is an interrupted
+      // one (see isAnsweredMetadata).
+      isAnswered: isAnsweredMetadata(metadata),
       metadata
     };
     // Persist the routed set (empty persists too: it RESETS stickiness).
@@ -1520,12 +1529,14 @@ class QueryService {
    * @param {string} queryId - The `queries` doc key the caller addresses.
    * @param {string} userId - The authenticated caller (the doc's userId).
    * @param {string} pauseId - The pause the caller names in the path.
-   * @returns {Promise<Object>} `{sessionId, question, plan, messages, pause}` —
+   * @returns {Promise<Object>} `{sessionId, question, plan, messages, context, pause}` —
    *   `pause` is the persisted DISPLAY block (`agentPauseBlock`'s shape —
    *   the decision surface; the continuation itself lives in the agent's
    *   own store now, keyed by `pause_id`, and the route's resume body
-   *   names only the id, ADR-017 D3); `plan` is undefined on a simple run;
-   *   `messages`
+   *   names only the id, ADR-017 D3); `context` is the request's narrowing
+   *   (basicQueryDoc.context), replayed into the resumed run body so the
+   *   scope the turn was narrowed by survives the pause; `plan` is
+   *   undefined on a simple run; `messages`
    *   is the ORIGINAL request's dialogue (basicQueryDoc.messages — the
    *   prior turns plus the current question, what the run body's `turns`
    *   pre-trim reads) or null when the doc predates the persisted
@@ -1557,6 +1568,11 @@ class QueryService {
       // the bounded prior dialogue. null on a doc that predates the
       // persisted messages — the route falls back to the question alone.
       messages: Array.isArray(doc.messages) && doc.messages.length > 0 ? doc.messages : null,
+      // The original request's narrowing (basicQueryDoc.context), replayed
+      // into the resume body the same way: the resumed run's CallerContext
+      // derives `requested_labels` from it, so the scope the turn was
+      // narrowed by survives the pause. null keeps the route's {} fallback.
+      context: doc.context && typeof doc.context === 'object' && !Array.isArray(doc.context) ? doc.context : null,
       pause
     };
   }
@@ -1817,8 +1833,9 @@ class QueryService {
         response: opeaResponseContent,
         responseTime: opeaResponseTime,
         // The finalize's rule (the stream lane's twin): a paused turn is not
-        // an answered one — the metadata's pause block decides the boolean.
-        isAnswered: !(opeaMetadata && opeaMetadata.agent_run && opeaMetadata.agent_run.pause),
+        // an answered one, and neither is an interrupted one (see
+        // isAnsweredMetadata).
+        isAnswered: isAnsweredMetadata(opeaMetadata),
         metadata: opeaMetadata
       };
       // Sticky persistence (empty persists too: RESETS stickiness).

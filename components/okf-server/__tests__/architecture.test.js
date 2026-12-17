@@ -100,6 +100,19 @@ const KNOWN_HOST_LEGACY_IMPORTS = [
 // services by name) that exist under src today, one file per line. Shrinks
 // only: convert a loader to a static map and remove its line.
 const KNOWN_DYNAMIC_REQUIRES = [];
+// C3-P ratchet: the packages each adapter tool directory imports today,
+// equality-pinned like KNOWN_ADAPTER_IMPORTERS. Every shared-lib spelling
+// (barrel or deep) collapses to one token. A new package is one visible MR
+// edit here; a removed package must be edited out too. This closes the one
+// silent lane C3 leaves: bare specs are skipped there by directory rule.
+const KNOWN_ADAPTER_PACKAGES = {
+  'adapters/arangodb': ['arangojs', 'shared-lib'],
+  'adapters/crawl': ['fs', 'os', 'path', 'readline'],
+  'adapters/doc-repo': [],
+  'adapters/documents': ['mammoth', 'pdf-parse', 'turndown'],
+  'adapters/http': [],
+  'adapters/zip': ['adm-zip']
+};
 
 const SKIP = new Set(['node_modules', 'coverage', 'coverage-json', 'logs', 'reports']);
 
@@ -235,7 +248,7 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
       // only ports/ is legal for it.
       const tool = parts.length > 1 ? `adapters/${parts[0]}` : null;
       for (const { target } of scan(file).imports) {
-        if (target === null) continue; // its tool libraries are the adapter's job
+        if (target === null) continue; // packages: pinned by C3-P instead
         const r = relSrc(target);
         if (inZone(r, 'ports') || inZone(r, 'domain')) continue;
         if (tool && inZone(r, tool)) continue;
@@ -243,6 +256,25 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
       }
     }
     return v;
+  }
+
+  // C3-P: the packages each adapter tool directory imports. The same lane
+  // C3 skips (target null) - shared-lib collapses to one logical token.
+  function adapterPackages() {
+    const out = {};
+    const adapters = path.join(src, 'adapters');
+    for (const file of walk(adapters)) {
+      const parts = path.relative(adapters, file).split(path.sep);
+      if (parts.length < 2) continue; // a root-level file has no tool dir
+      const key = `adapters/${parts[0]}`;
+      const set = new Set(out[key] || []);
+      for (const { spec, target } of scan(file).imports) {
+        if (/(^|\/)shared(-lib|\/lib)(\/|$)/.test(spec)) set.add('shared-lib');
+        else if (target === null && !spec.startsWith('.')) set.add(spec);
+      }
+      out[key] = [...set].sort();
+    }
+    return out;
   }
 
   // The legacy edges a connector still needs today. c3() reports every
@@ -291,7 +323,7 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
     return v;
   }
 
-  return { c1, r1, c2, c3, c4, dynamicRequires, adapterLegacyEdges };
+  return { c1, r1, c2, c3, c4, dynamicRequires, adapterLegacyEdges, adapterPackages };
 }
 
 const gate = makeGate(ROOT);
@@ -348,6 +380,10 @@ describe('architecture: import boundaries', () => {
 
   test('C4: host reaches legacy only through the ratchet', () => {
     expect([...gate.c4()].sort()).toEqual([...KNOWN_HOST_LEGACY_IMPORTS].sort());
+  });
+
+  test('C3-P: adapter packages are exactly the pinned ones', () => {
+    expect(gate.adapterPackages()).toEqual(KNOWN_ADAPTER_PACKAGES);
   });
 
   test('non-literal requires under src are the known ones only', () => {

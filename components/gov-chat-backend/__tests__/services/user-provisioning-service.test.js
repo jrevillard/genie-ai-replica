@@ -668,9 +668,7 @@ describe('UserProvisioningService', () => {
         .mockResolvedValueOnce(createMockCursor([])) // tombstone — miss
         .mockResolvedValueOnce(createMockCursor([])) // iss_sub read — miss (#2679)
         .mockResolvedValueOnce(createMockCursor([legacyUser])) // legacy email lookup
-        .mockResolvedValueOnce(
-          createMockCursor([{ ...legacyUser, iss_sub: 'iss/sub-1' }])
-        ) // migration UPDATE … RETURN NEW
+        .mockResolvedValueOnce(createMockCursor([{ ...legacyUser, iss_sub: 'iss/sub-1' }])) // migration UPDATE … RETURN NEW
         .mockResolvedValueOnce(createMockCursor([{ new: newUser, old: legacyUser }])) // UPDATE by the migrated _key
         .mockResolvedValueOnce(createMockCursor([])); // post-write re-check — miss
 
@@ -1301,9 +1299,7 @@ describe('UserProvisioningService', () => {
       mockDb.query
         .mockResolvedValueOnce(createMockCursor([])) // tombstone — miss
         .mockResolvedValueOnce(createMockCursor([provisionedUser])) // iss_sub read — the deterministic pick
-        .mockResolvedValueOnce(
-          createMockCursor([{ new: updatedUser, old: provisionedUser }])
-        ) // UPDATE by the read's _key
+        .mockResolvedValueOnce(createMockCursor([{ new: updatedUser, old: provisionedUser }])) // UPDATE by the read's _key
         .mockResolvedValueOnce(createMockCursor([])); // post-write re-check — miss
 
       const result = await userProvisioningService.provisionUser(token);
@@ -1369,9 +1365,7 @@ describe('UserProvisioningService', () => {
         // provision claimed the iss_sub between the read and this write
         .mockRejectedValueOnce(Object.assign(new Error('unique constraint violated'), { errorNum: 1210, code: 409 }))
         .mockResolvedValueOnce(createMockCursor([migratedTarget])) // the re-read names the provisioned document
-        .mockResolvedValueOnce(
-          createMockCursor([{ new: migratedTarget, old: migratedTarget }])
-        ) // UPDATE by the provisioned document's _key
+        .mockResolvedValueOnce(createMockCursor([{ new: migratedTarget, old: migratedTarget }])) // UPDATE by the provisioned document's _key
         .mockResolvedValueOnce(createMockCursor([])); // post-write re-check — miss
 
       const result = await userProvisioningService.provisionUser(token);
@@ -1391,9 +1385,7 @@ describe('UserProvisioningService', () => {
         .mockResolvedValueOnce(createMockCursor([])) // iss_sub read — none yet
         .mockResolvedValueOnce(createMockCursor([legacyDoc])) // legacy lookup — hit
         .mockResolvedValueOnce(createMockCursor([migratedDoc])) // migration UPDATE … RETURN NEW
-        .mockResolvedValueOnce(
-          createMockCursor([{ new: refreshedDoc, old: migratedDoc }])
-        ) // the write updates the MIGRATED document by its _key
+        .mockResolvedValueOnce(createMockCursor([{ new: refreshedDoc, old: migratedDoc }])) // the write updates the MIGRATED document by its _key
         .mockResolvedValueOnce(createMockCursor([])); // post-write re-check — miss
 
       const result = await userProvisioningService.provisionUser(token);

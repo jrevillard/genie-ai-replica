@@ -1194,6 +1194,13 @@
           "cacheEnabled": false,
           "storedValues": [],
           "inBackground": false
+        },
+        {
+          "type": "persistent",
+          "fields": ["timestamp"],
+          "unique": false,
+          "sparse": false,
+          "name": "idx_analytics_timestamp"
         }
       ]
     },
@@ -2261,6 +2268,13 @@
           "cacheEnabled": false,
           "storedValues": [],
           "inBackground": false
+        },
+        {
+          "type": "persistent",
+          "fields": ["startTime"],
+          "unique": false,
+          "sparse": false,
+          "name": "idx_sessions_startTime"
         }
       ]
     },

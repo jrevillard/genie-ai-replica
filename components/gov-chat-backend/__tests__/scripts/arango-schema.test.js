@@ -53,3 +53,69 @@ describe('arango-schema.json — the queries sticky index (#2434)', () => {
     }).toEqual(migEntry.def);
   });
 });
+
+describe('arango-schema.json — the index surfaces of the #2652 wave', () => {
+  const schemaKey = (idx) => ({
+    type: idx.type,
+    fields: idx.fields,
+    unique: idx.unique,
+    sparse: idx.sparse,
+    name: idx.name
+  });
+
+  function captureMigration() {
+    const migration = require('../../scripts/migrations/002-create-indexes');
+    const captured = [];
+    const fakeDb = {
+      collection: (name) => ({
+        ensureIndex: async (def) => {
+          captured.push({ name, def });
+        }
+      })
+    };
+    return migration.up(fakeDb).then(() => captured);
+  }
+
+  it('users carries the unique sparse iss_sub index on both surfaces (#2679)', async () => {
+    const captured = await captureMigration();
+    const migEntry = captured.find((c) => c.name === 'users' && c.def.name === 'idx_users_iss_sub_unique');
+    expect(migEntry).toBeTruthy();
+    const users = schema.collections.find((c) => c.name === 'users');
+    const idx = users.indexes.find((i) => i.name === 'idx_users_iss_sub_unique');
+    expect(idx).toBeTruthy();
+    expect(schemaKey(idx)).toEqual(migEntry.def);
+  });
+
+  it('sessions carries a persistent startTime index on both surfaces (#2677)', async () => {
+    // The five MAU/CAU scans (getSystemHealth ×2, getUserStats ×2) and
+    // cleanupExpiredSessions all filter sessions.startTime; sessions are
+    // never purged, so the scans grow with collection age. NOT sparse: the
+    // optimizer cannot prove a range bound non-null, and a sparse index may
+    // be skipped (the erased_key rule, 002-create-indexes.js).
+    const captured = await captureMigration();
+    const migEntry = captured.find((c) => c.name === 'sessions' && c.def.name === 'idx_sessions_startTime');
+    expect(migEntry).toBeTruthy();
+    expect(migEntry.def.type).toBe('persistent');
+    expect(migEntry.def.fields).toEqual(['startTime']);
+    expect(migEntry.def.sparse).toBe(false);
+    const sessions = schema.collections.find((c) => c.name === 'sessions');
+    const idx = sessions.indexes.find((i) => i.name === 'idx_sessions_startTime');
+    expect(idx).toBeTruthy();
+    expect(schemaKey(idx)).toEqual(migEntry.def);
+  });
+
+  it('analytics carries a persistent timestamp index on both surfaces (#2678)', async () => {
+    // The service writes a.timestamp (never createdAt) and every window
+    // filter reads it; without the index all of them full-scan.
+    const captured = await captureMigration();
+    const migEntry = captured.find((c) => c.name === 'analytics' && c.def.name === 'idx_analytics_timestamp');
+    expect(migEntry).toBeTruthy();
+    expect(migEntry.def.type).toBe('persistent');
+    expect(migEntry.def.fields).toEqual(['timestamp']);
+    expect(migEntry.def.sparse).toBe(false);
+    const analytics = schema.collections.find((c) => c.name === 'analytics');
+    const idx = analytics.indexes.find((i) => i.name === 'idx_analytics_timestamp');
+    expect(idx).toBeTruthy();
+    expect(schemaKey(idx)).toEqual(migEntry.def);
+  });
+});

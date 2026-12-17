@@ -145,8 +145,10 @@ class CpuTranslateBackend {
         // re-spawn, bounded, so a crash loop cannot reload the model forever
         // (#2739 facet 2).
         if (this.respawnAttempts >= MAX_RESPAWN_ATTEMPTS) {
+          // respawnAttempts counts RE-SPAWNS; the deaths in the row include
+          // the initial worker.
           logger.error(
-            `[CPU-BACKEND] Worker died ${this.respawnAttempts} times in a row; giving up on re-spawning. ` +
+            `[CPU-BACKEND] Worker died ${this.respawnAttempts + 1} times in a row; giving up on re-spawning. ` +
               'CPU translation stays unavailable until the process restarts.'
           );
           return;
@@ -205,13 +207,16 @@ class CpuTranslateBackend {
         logger.info('[CPU-BACKEND] Worker initialized and ready');
       } else {
         // ONE message home: the log line and the latch carry the same
-        // wording, so a reword cannot make them diverge.
+        // wording, so a reword cannot make them diverge — and the latch
+        // always carries THIS worker's failure, never a predecessor's
+        // latched error (the live worker reporting its own init failure
+        // is the current truth).
         const failure = new Error(`[CPU-BACKEND] Worker initialization failed: ${error}`);
         logger.error(failure.message);
         this.workerReady = false;
         // The worker is alive but will never serve: init() throws this
         // instead of polling until the 20-minute timeout.
-        this.workerError ||= failure;
+        this.workerError = failure;
       }
       return;
     }

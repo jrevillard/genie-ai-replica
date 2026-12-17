@@ -931,6 +931,22 @@ describe('CpuTranslateBackend', () => {
       const error = await settled;
       expect(error.message).toMatch(/Worker initialization failed: model weights not found/);
     });
+
+    it('a live worker reporting its own init failure replaces a latched thread error', async () => {
+      backend.initialized = false;
+      backend.workerReady = false;
+      const settled = backend.init(60000).catch((error) => error);
+
+      // During init's poll, a thread-level error latches its cause; the
+      // worker then reports ITS OWN init failure. The latch must carry the
+      // live worker's failure — the current truth — not the stale thread
+      // error the poll tick would otherwise report.
+      lastHandler('error')(new Error('thread-level failure'));
+      lastHandler('message')({ type: 'init', success: false, error: 'model weights not found' });
+
+      const error = await settled;
+      expect(error.message).toMatch(/Worker initialization failed: model weights not found/);
+    });
   });
 
   describe('getBackendInfo', () => {

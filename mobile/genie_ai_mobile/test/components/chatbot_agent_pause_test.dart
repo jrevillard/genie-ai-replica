@@ -578,20 +578,28 @@ void main() {
   );
 
   testWidgets(
-    'an already-decided refusal takes the card back — the winning decision owns the turn',
+    'an already-decided refusal stamps its reason on the card that stays',
     (tester) async {
       // A retried send after a timed-out one (or the double-tap that
       // raced the disabled pair) answers 409 PAUSE_ALREADY_DECIDED: a
-      // decision LANDED. The web twin terminates silently — the mobile
-      // twin does the same, the card leaves the transcript instead of
-      // answering every retry with the same refusal.
+      // decision LANDED and no retry can change it. In the retried-send
+      // flow the winning decision's answer may never render anywhere
+      // (it streamed into the abandoned first connection), so the card
+      // STAYS as the visible trace of the turn's outcome, carrying the
+      // server's reason — a further tap re-answers with the same
+      // visible refusal.
       final mock = _AlreadyDecidedMockClient(tree);
       await mountPaused(tester, mock);
 
       await tester.tap(find.byKey(const ValueKey('agent_pause_approve')));
       await tester.pumpAndSettle();
 
-      expect(find.byKey(const ValueKey('agent_pause_card')), findsNothing);
+      expect(find.byKey(const ValueKey('agent_pause_card')), findsOneWidget);
+      expect(find.byKey(const ValueKey('agent_pause_refusal')), findsOneWidget);
+      expect(
+        find.text('this pause was already decided — single use'),
+        findsOneWidget,
+      );
       expect(mock.decisionPaths, hasLength(1));
     },
   );

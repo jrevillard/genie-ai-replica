@@ -80,6 +80,21 @@ class AgentPauseCard extends StatelessWidget {
           ),
           const SizedBox(height: DsSpacing.sm),
           ...items.map(_itemRow),
+          // A refusal the endpoint wrote a reason for: the reason renders
+          // HERE, on the card. The already-decided answer stamps it from
+          // the decision POST's refusal body — the decision cannot be
+          // changed, so the card stays as the visible trace of the
+          // turn's outcome rather than vanishing with it.
+          if (pause['refusal'] is String &&
+              (pause['refusal'] as String).isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: DsSpacing.sm),
+              child: Text(
+                pause['refusal'] as String,
+                key: const ValueKey('agent_pause_refusal'),
+                style: TextStyle(fontSize: tokens.textSm, color: tokens.danger),
+              ),
+            ),
           const SizedBox(height: DsSpacing.sm),
           Wrap(
             spacing: DsSpacing.sm,

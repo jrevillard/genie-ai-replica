@@ -90,10 +90,16 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   // pinning the caller's window forever. The decision POST's bound is
   // tight — its deciding flag only clears when its future settles, and
   // the endpoints answer in one round trip. The question send's bound
-  // matches the web idle watch's budget: the backend legitimately spends
+  // matches the web idle watch's DEFAULT budget (chatbotService's
+  // streamIdleTimeoutMs, 300000): the backend legitimately spends
   // unbounded-but-finite time before the headers (language resolution,
   // the query insert, the upstream's accept), and failing a slow-but-
   // alive question early would record a duplicate on the user's resend.
+  // DELIBERATE divergence: the web budget is a deployment knob
+  // (streamIdleTimeoutMs), the mobile constant is not — a deployment
+  // that raises the web budget above 300 s leaves mobile failing sends
+  // the web still tolerates. Making it a knob is filed with the mobile
+  // idle-watch work.
   static const Duration _decisionOpenTimeout = Duration(seconds: 15);
   static const Duration _questionOpenTimeout = Duration(seconds: 300);
 
@@ -1905,22 +1911,29 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
           // An "already decided" answer means a decision LANDED server
           // side — a retried send after a timed-out one, or the
           // double-tap that raced the disabled pair. The winning
-          // decision owns the turn: the card leaves the transcript. The
-          // server's reason rides the notification service beside the
-          // removal — in the retried-send flow the first, timed-out
-          // decision's answer may never render anywhere, so the outcome
-          // is recorded even though no mobile surface draws the
-          // service's events today (every producer on this service is
-          // in that state; wiring a consumer is filed separately).
-          // Every other refusal names its reason and the card stays for
-          // another attempt where one is possible.
+          // decision owns the turn: no retry can change it. The card
+          // STAYS, carrying the server's reason: in the retried-send
+          // flow the first, timed-out decision's answer may never
+          // render anywhere (it streamed into the abandoned first
+          // connection), so removing the card would leave the user's
+          // question without any visible trace or explanation. The
+          // reason also rides the notification service beside the
+          // card — no mobile surface draws the service's events today
+          // (every producer on this service is in that state; wiring a
+          // consumer is filed separately). A further tap re-answers
+          // with the same visible refusal; every other refusal names
+          // its reason the same way and the card stays for another
+          // attempt where one is possible.
           if (languageRefusalCode(body) == 'PAUSE_ALREADY_DECIDED') {
             if (!mounted) return;
+            final String reason = _decisionFailureMessage(body);
             setState(() {
-              _messages.remove(message);
-              _resetAgentActivityLine();
+              final pause = message['agentPause'];
+              if (pause is Map<String, dynamic>) {
+                pause['refusal'] = reason;
+              }
             });
-            NotificationService.info(_decisionFailureMessage(body));
+            NotificationService.info(reason);
             return;
           }
           NotificationService.error(_decisionFailureMessage(body));

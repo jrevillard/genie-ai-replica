@@ -18,6 +18,7 @@ const {
   legLocator,
   leasePredicate,
   requireCandidateFilter,
+  scannedCollection,
   statementUpdate,
   updatedCollection,
   wholeFilter
@@ -520,5 +521,45 @@ describe('the lease-payload pin reads the payload top level (#2801)', () => {
 
   test('a whole-identifier key only: liveness does not match lease_liveness', () => {
     expect(payloadValue('UPDATE d WITH { lease_liveness: null } IN c', 'liveness')).toBeNull();
+  });
+});
+
+// #2804 — a keyword-shaped VALUE is not a clause keyword. The clause scanner
+// reads clause keywords at depth 0; a word in a VALUE position (after an
+// operator or an object key's colon) is a value, whatever it spells.
+describe('a keyword-shaped value is a value (#2804)', () => {
+  test('a bare keyword value does not truncate the FILTER clause', () => {
+    // The conflation the truncation caused: two different predicates, one form.
+    expect(wholeFilter('FILTER d.x == options')).toBe('d.x == options');
+    expect(wholeFilter('FILTER d.x == window')).toBe('d.x == window');
+    expect(wholeFilter('FILTER d.x == options')).not.toBe(wholeFilter('FILTER d.x == window'));
+  });
+
+  test('a keyword-shaped object value keeps its value', () => {
+    expect(canonicalClauseSet('FILTER d.m == { a: and }')).toBe('d.m == { a: and }');
+    expect(canonicalClauseSet('FILTER d.m == { a: and }')).not.toBe('d.m == { a: && }');
+  });
+
+  test('the operator keywords still normalise outside a value position', () => {
+    expect(canonicalClauseSet('FILTER d.a == 1 and d.b == 2')).toBe(canonicalClauseSet('FILTER d.a == 1 && d.b == 2'));
+  });
+
+  test('updatedCollection reads the collection through the clause-keyword table, and accepts @@name', () => {
+    // The private regex omitted OPTIONS (and SORT/LIMIT/COLLECT/WINDOW): the
+    // name read as everything up to RETURN and failed the identifier test.
+    expect(updatedCollection('UPDATE d WITH { keepNull: false } IN c OPTIONS { keepNull: true } RETURN NEW')).toBe('c');
+    expect(updatedCollection('UPDATE d WITH { x: 1 } IN @@col')).toBe('@@col');
+    expect(updatedCollection('UPDATE d WITH { x: 1 } IN c RETURN NEW')).toBe('c');
+    expect(updatedCollection('UPDATE d WITH { x: 1 } IN c')).toBe('c');
+  });
+
+  test('scannedCollection anchors on the statement-level FOR, not the first FOR', () => {
+    // A leading subquery's FOR is another scope's: its collection is not
+    // the one the statement scans.
+    expect(scannedCollection('LET x = (FOR e IN edges FILTER e.ok RETURN e) FOR d IN c FILTER d.ok RETURN d')).toBe(
+      'c'
+    );
+    expect(scannedCollection('[FOR m IN y FILTER m.ok RETURN m] FOR d IN c FILTER d.ok RETURN d')).toBe('c');
+    expect(scannedCollection('FOR d IN c FILTER d.ok RETURN d')).toBe('c');
   });
 });

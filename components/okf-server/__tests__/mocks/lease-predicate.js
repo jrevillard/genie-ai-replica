@@ -540,12 +540,23 @@ const CLAUSE_KEYWORDS = [
  * operator normaliser reads - after `@`, or before `:` or `=`, the word is
  * a name and the clause must keep going.
  *
+ * A VALUE position is not a clause either (#2804): after `=` (the last
+ * character of `==`, `!=`, `<=`, `>=`, `=~`, `!~`), `<`, `>` or `:` (an
+ * object key's), the word is what the expression compares or writes, not
+ * the clause it states — `FILTER d.x == options` states `d.x == options`,
+ * not a clause cut at `d.x ==`.
+ *
  * @param {string} text the text to read
  * @param {number} i the position to test
  * @returns {string|null} the keyword as spelled in the table, or null
  */
 function clauseKeywordAt(text, i) {
   if (i > 0 && /[A-Za-z0-9_.@]/.test(text[i - 1])) return null;
+  // The last non-space character before the word: an operator or an object
+  // key's colon puts the word in a VALUE position.
+  let prev = i - 1;
+  while (prev >= 0 && /\s/.test(text[prev])) prev -= 1;
+  if (prev >= 0 && /[=<>:]/.test(text[prev])) return null;
   for (const keyword of CLAUSE_KEYWORDS) {
     if (text.slice(i, i + keyword.length).toUpperCase() !== keyword) continue;
     // A whole word: the character right after it is not part of a name.
@@ -1013,9 +1024,56 @@ function statementUpdate(text) {
  */
 function scannedCollection(text) {
   const flat = normaliseSpaces(text);
-  const at = /FOR\s+\S+\s+IN\s+/i.exec(flat);
+  // The statement's own FOR: the FIRST one at depth 0 (#2804). A raw
+  // first-match read a leading SUBQUERY's FOR and reported the subquery's
+  // collection — a collection the statement never scans.
+  let quote = null;
+  let regex = false;
+  let depth = 0;
+  let forAt = -1;
+  for (let i = 0; i < flat.length; i += 1) {
+    const ch = flat[i];
+    if (quote) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (regex) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
+      if (ch === '/') regex = false;
+      continue;
+    }
+    if (ch === '/' && opensRegex(flat, i)) {
+      regex = true;
+      continue;
+    }
+    if (isQuote(ch)) {
+      quote = ch;
+      continue;
+    }
+    if (ch === '(' || ch === '[' || ch === '{') {
+      depth += 1;
+      continue;
+    }
+    if (ch === ')' || ch === ']' || ch === '}') {
+      if (depth > 0) depth -= 1;
+      continue;
+    }
+    if (depth === 0 && clauseKeywordAt(flat, i) === 'FOR') {
+      forAt = i;
+      break;
+    }
+  }
+  if (forAt < 0) return null;
+  const at = /^\s+\S+\s+IN\s+/i.exec(flat.slice(forAt + 'FOR'.length));
   if (!at) return null;
-  const rest = flat.slice(at.index + at[0].length);
+  const rest = flat.slice(forAt + 'FOR'.length + at.index + at[0].length);
   // The name ends at the next clause keyword, whatever it is.
   let end = rest.length;
   for (let i = 0; i < rest.length; i += 1) {
@@ -1075,9 +1133,22 @@ function updatedCollection(text) {
       !/[A-Za-z0-9_]/.test(update[i + 3] || '');
     if (depth !== 0 || !inKeyword) continue;
     const rest = update.slice(i + ' IN '.length);
-    const end = rest.search(/ (RETURN|LET|FILTER|WITH) /i);
-    const name = (end < 0 ? rest : rest.slice(0, end)).trim();
-    return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : null;
+    // The name ends at the next CLAUSE keyword — read through the table the
+    // whole file reads (#2804): the private ` (RETURN|LET|FILTER|WITH) `
+    // regex omitted OPTIONS (and SORT/LIMIT/COLLECT/WINDOW), so the name
+    // read as `c OPTIONS { ... }` and failed the identifier test — a false
+    // red, the check silently skipped.
+    let end = rest.length;
+    for (let j = 0; j < rest.length; j += 1) {
+      if (clauseKeywordAt(rest, j)) {
+        end = j;
+        break;
+      }
+    }
+    const name = rest.slice(0, end).trim();
+    // A dynamic collection (@@bind) is a NAME too: it states which
+    // collection the statement updates as literally as a static one.
+    return /^(?:@@)?[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : null;
   }
   return null;
 }
@@ -1138,7 +1209,9 @@ function normaliseOperators(text) {
       // `{ and : 1 }` after `{`/`(`/`,`, or before `:`/`=`.
       const before = text.slice(0, i).replace(/\s+$/, '').slice(-1);
       const after = text.slice(i + keyword[0].length).replace(/^\s+/, '')[0] || '';
-      if (!/[{(,]/.test(before) && !/[:=]/.test(after)) {
+      // A VALUE is not the operator either (#2804): `{ a: and }` compares
+      // or writes the word — rewriting it would corrupt the value.
+      if (!/[{(,]/.test(before) && !/[=<>:]/.test(before) && !/[:=]/.test(after)) {
         out += `${keyword[1]}${keyword[2].toUpperCase() === 'AND' ? '&&' : '||'}`;
         i += keyword[0].length - 1;
         continue;

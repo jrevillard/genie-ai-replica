@@ -754,7 +754,7 @@ import {
   X
 } from '@lucide/vue';
 import { formatFileSize } from '../utils/fileUtils.js';
-import { isStorableTurn, translateSources } from '../store/modules/conversation';
+import { isStorableTurn, markPersistedInterruptions, translateSources } from '../store/modules/conversation';
 import {
   isExternalUrl,
   openRepositoryDocument,
@@ -3291,6 +3291,11 @@ export default {
             isSaved: true
           });
         }
+        // #2830 — the third reload arm: a truncated answer persists as a
+        // complete turn whose metadata carries the marker; the derivation
+        // is the ONE shared one (the store's markPersistedInterruptions),
+        // so this surface cannot drift from the other two.
+        markPersistedInterruptions(restoredMessages);
         this.$store.commit('conversation/setMessages', restoredMessages);
 
         // #1817: graft the raw identity onto the rebuilt rows and repair the

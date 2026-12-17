@@ -186,6 +186,19 @@ const attributionPatch = (callIndex = 0) => {
   expect(arg.bindVars.value0).toBe('q1');
   return arg.bindVars.value1;
 };
+// The RELAY patch (ADR-017 D5, #2409): merges at the metadata ROOT — the
+// agent_run block is never merged into by a relay write.
+const relayPatch = (callIndex = 0) => {
+  const arg = queryService.db.query.mock.calls[callIndex][0];
+  expect(arg.query).toContain('MERGE(doc.metadata || {}');
+  expect(arg.query).not.toContain('agent_run');
+  expect(arg.bindVars.value0).toBe('q1');
+  expect(arg.bindVars.value1).toEqual({
+    relay_outcome: expect.any(String),
+    relay_finished_at: expect.any(String)
+  });
+  return arg.bindVars.value1;
+};
 let analytics;
 
 beforeEach(() => {
@@ -273,11 +286,12 @@ describe('POST /api/queries — the agentic success contract', () => {
         // grounding_status, live and restored alike.
         insufficient_evidence: { required: false, reasons: [] },
         agent_run: {
+          // No finished_at: the terminal-arrival timestamp is a relay
+          // fact (ADR-017 D5) and lives beside relay_outcome at the root.
           run_id: 'run-abc',
           started_at: expect.any(String),
           usage_record: USAGE_RECORD,
-          outcome: 'answered',
-          finished_at: expect.any(String)
+          outcome: 'answered'
         }
       },
       responseTime: expect.any(Number)
@@ -569,18 +583,15 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
 
     expect(response.status).toBe(502);
     expect(response.body).toEqual({ error: 'AGENT_RUN_ERROR', message: 'token budget exhausted' });
-    // The doc was minted but never finalized: the ONLY write is the honest
-    // outcome patch (the agent's own verdict, verbatim) — no
-    // answer, no analytics; the trailing usage record is ignored.
+    // The doc was minted but never finalized, and the BFF writes NO
+    // outcome (ADR-017 D5, #2409): the failed run's outcome and spend are
+    // the AGENT's authorship — its store record and usage ledger carry
+    // them — and a relay patch would launder an agent fact into the read
+    // model. No answer, no analytics; the trailing usage record is
+    // ignored.
     expect(collections.save).toHaveBeenCalledTimes(1);
-    // The ONE write is the server-side outcome patch — the
-    // tail update never runs, no analytics.
     expect(collections.update).not.toHaveBeenCalled();
-    expect(queryService.db.query).toHaveBeenCalledTimes(1);
-    expect(attributionPatch()).toEqual({
-      outcome: 'budget_exhausted',
-      finished_at: expect.any(String)
-    });
+    expect(queryService.db.query).not.toHaveBeenCalled();
     expect(analytics.recordQuery).not.toHaveBeenCalled();
   });
 
@@ -852,7 +863,7 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
     // the latch keeps the fact that actually ended the run (the write is
     // the server-side patch — the tail update never runs).
     expect(collections.update).not.toHaveBeenCalled();
-    expect(attributionPatch()).toEqual({ outcome: 'timed_out', finished_at: expect.any(String) });
+    expect(relayPatch().relay_outcome).toBe('timed_out');
   });
 
   it('a deadline that fires after the run completed does not discard the answer', async () => {
@@ -1040,7 +1051,7 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
     // The truncated text never became a complete answer — the doc keeps the
     // deadline's honest outcome only (the server-side patch).
     expect(collections.update).not.toHaveBeenCalled();
-    expect(attributionPatch()).toEqual({ outcome: 'timed_out', finished_at: expect.any(String) });
+    expect(relayPatch().relay_outcome).toBe('timed_out');
   });
 
   it('a posture 401 propagates as 401 UNAUTHENTICATED — no run starts', async () => {
@@ -1102,6 +1113,51 @@ describe('POST /api/queries — whole-answer translation (the agentic translatio
   beforeEach(() => {
     // Default: a translated answer. Individual tests override the shape.
     createWholeAnswerTranslator.mockImplementation(() => jest.fn().mockResolvedValue(deliveryShape()));
+  });
+
+  it("persists the leg's own spend as metadata.translation_usage (ADR-017 D5, #2409)", async () => {
+    // The leg's spend was persisted nowhere: the accounting rode the log
+    // line only. The datum is BFF-owned, at the metadata root beside the
+    // block, presence-keyed like the status rows.
+    createWholeAnswerTranslator.mockImplementation(() =>
+      jest.fn().mockResolvedValue(
+        deliveryShape({
+          accounting: {
+            outcome: 'translated',
+            queryTranslationStatus: 'translated',
+            leg_usage: { prompt_tokens: 120, completion_tokens: 45, model_calls: 3 },
+            configError: null,
+            mode: 'full-answer'
+          }
+        })
+      )
+    );
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: answeredRunStream() });
+
+    const response = await postQuery({ context: { language: 'FR' } });
+
+    expect(response.status).toBe(201);
+    expect(response.body.metadata.translation_usage).toEqual({
+      prompt_tokens: 120,
+      completion_tokens: 45,
+      model_calls: 3
+    });
+  });
+
+  it('a skipped leg persists no translation_usage (presence-keyed)', async () => {
+    createWholeAnswerTranslator.mockImplementation(() =>
+      jest
+        .fn()
+        .mockResolvedValue(
+          deliveryShape({ outcome: 'skipped', text: null, queryTranslationStatus: 'passthrough_english' })
+        )
+    );
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: answeredRunStream() });
+
+    const response = await postQuery({ context: { language: 'FR' } });
+
+    expect(response.status).toBe(201);
+    expect(response.body.metadata.translation_usage).toBeUndefined();
   });
 
   it('translates the whole answer post-run through the leg; no translationFailed key on success', async () => {
@@ -1381,8 +1437,7 @@ describe('POST /api/queries — story 2.11, the run-start handshake', () => {
       execution_versions: EXECUTION_VERSIONS,
       started_at: expect.any(String),
       usage_record: USAGE_RECORD,
-      outcome: 'answered',
-      finished_at: expect.any(String)
+      outcome: 'answered'
     });
   });
 

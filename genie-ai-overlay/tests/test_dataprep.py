@@ -1566,6 +1566,65 @@ class TestLabelWithEmbedding:
 
         dp._initialize_embeddings.assert_called_once()
 
+    def test_over_ceiling_labels_truncated_for_the_embed_input_only(self):
+        # #2848: the label vocabulary rides embed_documents like every other
+        # embed input — a payload-supplied file_label over the embed window
+        # ceiling would 422 the whole file out of a path with no classifier.
+        # The EMBED input is truncated head-kept; label SELECTION keeps the
+        # full text.
+        dp = create_dataprep()
+        long_label = "L" * 600 + "TAIL"
+        captured = {}
+
+        embeddings = MagicMock()
+
+        def capture_embed_documents(labels):
+            captured["labels"] = list(labels)
+            return [[1.0, 0.0] for _ in labels]
+
+        embeddings.embed_documents.side_effect = capture_embed_documents
+        embeddings.embed_query.return_value = [0.9, 0.1]
+        dp.embeddings = embeddings
+
+        ceiling = (512 - dp_module.EMBED_INPUT_MARGIN) * dp_module.EMBED_CHARS_PER_TOKEN
+        with (
+            patch.object(dp_module, "resolve_embed_window", return_value=512),
+            patch.object(dp_module, "EMBEDDING_LABEL_THRESHOLD", 0.5),
+            patch.object(dp_module, "dot", return_value=0.95),
+            patch.object(dp_module, "norm", return_value=1.0),
+        ):
+            result = dp._label_with_embedding(["chunk"], [long_label, "Short"])
+
+        assert captured["labels"][0] == "L" * ceiling  # embed input truncated
+        assert captured["labels"][1] == "Short"  # under the ceiling untouched
+        assert long_label in result[0]["labels"]  # selection keeps the FULL text
+
+    def test_labels_pass_through_when_window_unknown(self):
+        # The kick gate refuses unknown windows at ingest; the label path
+        # must not guess a cap on a mid-pass discovery loss.
+        dp = create_dataprep()
+        captured = {}
+
+        embeddings = MagicMock()
+
+        def capture_embed_documents(labels):
+            captured["labels"] = list(labels)
+            return [[1.0, 0.0] for _ in labels]
+
+        embeddings.embed_documents.side_effect = capture_embed_documents
+        embeddings.embed_query.return_value = [0.9, 0.1]
+        dp.embeddings = embeddings
+
+        with (
+            patch.object(dp_module, "resolve_embed_window", return_value=None),
+            patch.object(dp_module, "EMBEDDING_LABEL_THRESHOLD", 0.5),
+            patch.object(dp_module, "dot", return_value=0.95),
+            patch.object(dp_module, "norm", return_value=1.0),
+        ):
+            dp._label_with_embedding(["chunk"], ["L" * 600])
+
+        assert captured["labels"] == ["L" * 600]
+
 
 # ---------------------------------------------------------------------------
 # TestLabelWithBm25
@@ -3239,6 +3298,10 @@ class TestDocRepoIngestPayload:
         tests can patch against it), the loader mock, and the module-wide
         fcntl.flock mock. ``tasks`` pre-seeds the idempotency-guard registry
         (default: empty) — the 409-contract tests plant a live task in it.
+        The #2844 embed-window gate is satisfied with a huge ceiling — these
+        tests exercise validation/lock mechanics, not window discovery, and
+        there is no embedding endpoint in the test env (the gate would 422
+        every kick before the code under test runs).
         """
         with (
             patch.object(ms, "loader") as mock_loader,
@@ -3247,6 +3310,7 @@ class TestDocRepoIngestPayload:
             patch.object(ms, "upload_folder", "/tmp/test-ingest"),
             patch("builtins.open", MagicMock()),
             patch("fcntl.flock") as flock_mock,
+            patch.object(dp_module, "ensure_embed_window_usable", return_value=1000000),
         ):
             mock_loader.ingest_file_with_guardrail = AsyncMock()
             yield ms, mock_loader, flock_mock

@@ -10,7 +10,7 @@ import json
 import sys
 
 import pytest
-from conftest import REQUIRED_KNOBS, FakePauseStore
+from conftest import REQUIRED_KNOBS, FakePauseStore, FakeRunStore
 from fixtures.local_lane import LocalLane
 
 import app as app_module
@@ -173,6 +173,7 @@ def test_the_assembly_carries_the_env_chosen_factory(monkeypatch, tmp_path):
     # test pins the runtime wiring, not the stores).
     monkeypatch.setattr(app_module, "build_admission_lane", lambda env=None: LocalLane(1))
     monkeypatch.setattr(app_module, "build_pause_store", lambda env=None: FakePauseStore())
+    monkeypatch.setattr(app_module, "build_run_store", lambda env=None: FakeRunStore())
 
     # The builder's env mapping carries EVERYTHING the assembly reads —
     # the knobs ride it too (the config load honors this mapping).

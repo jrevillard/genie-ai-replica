@@ -26,6 +26,7 @@ from agent.sources import EGRESS_EXTERNAL
 from capabilities.adapters.arangodb.lane import ArangoAdmissionLane
 from capabilities.adapters.arangodb.memory import ArangoMemoryStore
 from capabilities.adapters.arangodb.pause import ArangoPauseStore
+from capabilities.adapters.arangodb.run_store import ArangoRunStore
 from capabilities.adapters.docrepo.docrepo import DocRepoAdapter
 from capabilities.adapters.env.env_config import (
     ArangoConfig,
@@ -323,6 +324,32 @@ def build_pause_store(env=None) -> ArangoPauseStore:
     arango_config = ArangoConfig.load(source)
     store_factory = _arango_db_factory(arango_config, request_timeout=ARANGO_REQUEST_TIMEOUT_S)
     store = ArangoPauseStore(store_factory(), secret=secret)
+    store.require_provisioned()
+    return store
+
+
+def build_run_store(env=None) -> ArangoRunStore:
+    """The run store over the agent's own database (ADR-017 D4+D5, #2409):
+    the run record, the usage ledger and the insert-only tool audit — the
+    agent is the single writer of all three, and the integrity key is the
+    deployment's ``AGENT_AUDIT_KEY`` (a REQUIRED knob, distinct in
+    derivation domain from ``AGENT_PAUSE_SECRET``; R9). The three
+    collections and their TTL indexes are DEMANDED here, fail-closed at
+    build — the same posture as the lane and the pause store: a
+    misprovisioned store is the lazy assembly's 503 naming the migrations
+    tier. The store handle comes from the same factory the pause store
+    uses (the agent's OWN database, the ``ARANGO_REQUEST_TIMEOUT_S``
+    client)."""
+    source = os.environ if env is None else env
+    audit_key = str(source.get("AGENT_AUDIT_KEY", "")).strip()
+    if not audit_key:
+        raise ValueError(
+            "AGENT_AUDIT_KEY is unset: the run store's digest, MAC and "
+            "encrypted-argument material have no key (ADR-018 R9) - the knob is required"
+        )
+    arango_config = ArangoConfig.load(source)
+    store_factory = _arango_db_factory(arango_config, request_timeout=ARANGO_REQUEST_TIMEOUT_S)
+    store = ArangoRunStore(store_factory(), audit_key=audit_key)
     store.require_provisioned()
     return store
 

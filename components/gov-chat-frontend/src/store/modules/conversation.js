@@ -33,15 +33,14 @@ function emptyConversation() {
   };
 }
 
-// Shared by the abort path and rehydration: close the streaming turn
-// and surface the retry affordance through isError. The question that
-// triggered the dead answer is marked too — the failed exchange leaves
-// the transcript as a unit (the retry splices both), so no half of it
-// can leak into a later request's context.
-function markTriggeringQuestion(entry) {
-  for (let i = entry.messages.length - 2; i >= 0; i--) {
-    if (entry.messages[i].sender === 'user') {
-      entry.messages[i].isError = true;
+// Marks the question that triggered the dead answer sitting at
+// `fromExclusiveEnd` (exclusive): the nearest user message before it. The
+// failed exchange leaves the transcript as a unit (the retry splices both),
+// so no half of it can leak into a later request's context.
+function markTriggeringQuestion(messages, fromExclusiveEnd) {
+  for (let i = fromExclusiveEnd - 1; i >= 0; i--) {
+    if (messages[i].sender === 'user') {
+      messages[i].isError = true;
       break;
     }
   }
@@ -55,7 +54,27 @@ function markEntryInterrupted(entry) {
   if (last && last.sender === 'bot' && last.isStreaming) {
     last.isStreaming = false;
     last.isError = true;
-    markTriggeringQuestion(entry);
+    markTriggeringQuestion(entry.messages, entry.messages.length - 1);
+  }
+}
+
+// The reload twin of the live-path marker read (#2830): a truncated answer
+// PERSISTS as a complete turn whose metadata carries the backend's
+// `answer_interrupted` honesty marker — the conversation-load route serves
+// the metadata verbatim, the message-query route through clientFacingMetadata
+// — so every reload surface derives the retry affordance from it instead of
+// re-deriving per surface. Without this read the partial answer renders as a
+// normal final bubble on every reload — the defect #2830 names, surviving
+// the live-path fix entirely. Idempotent: an answer the live path already
+// marked simply re-marks.
+export function markPersistedInterruptions(messages) {
+  const list = Array.isArray(messages) ? messages : [];
+  for (let i = 0; i < list.length; i++) {
+    const m = list[i];
+    if (!m || m.sender !== 'bot' || !m.metadata || !m.metadata.answer_interrupted) continue;
+    m.isError = true;
+    m.errorKey = 'chatbot.streamingError';
+    markTriggeringQuestion(list, i);
   }
 }
 
@@ -158,6 +177,15 @@ const mutations = {
     // collapsed — the chip is the headline, the sources are diagnostics
     // one click away, never a basis claim beside the warning.
     last.sourcesOpen = Boolean(sources.length) && metadata.grounding_status !== 'ungrounded';
+    // #2830 — a truncated agent answer still arrives as a COMPLETE turn on
+    // the done frame; its metadata frame honestly carries the marker.
+    // Derive the interrupted state through the ONE shared derivation, so
+    // the live path, the rehydrate path and the server-history load cannot
+    // drift — the partial answer renders the existing retry affordance
+    // instead of reading as final.
+    if (metadata && metadata.answer_interrupted) {
+      markPersistedInterruptions(entry.messages);
+    }
   },
   setTranslation(st, text) {
     const entry = st.conversations[st.openId];
@@ -187,7 +215,7 @@ const mutations = {
       // the notification in its own translation context; null when the
       // reason is prose the server wrote.
       last.errorKey = errorKey || null;
-      markTriggeringQuestion(entry);
+      markTriggeringQuestion(entry.messages, entry.messages.length - 1);
     }
     st.agentActivity = freshAgentActivity();
   },
@@ -1019,6 +1047,9 @@ export function rehydrateConversation(moduleState) {
       // existing retry affordance.
       markEntryInterrupted(clean);
     }
+    // #2830 — any persisted truncated answer carries the marker on its
+    // metadata: derive the interrupted state from it.
+    markPersistedInterruptions(clean.messages);
     restored[id] = clean;
   }
   moduleState.conversations = restored;

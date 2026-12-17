@@ -1808,6 +1808,7 @@ opea:
     # no max_model_len. Read by dataprep AND okf-server, so one line tunes
     # both worlds — the okf-server mirrors the same value.
     dataprepMaxModelLen: "0"              # DATAPREP_MAX_MODEL_LEN
+    dataprepEmbedMaxInputLength: "0"      # DATAPREP_EMBED_MAX_INPUT_LENGTH (#2844)
     # OKF labeling round-trip tuning (retry backoff, second-round delay,
     # storm cooldown) — the tier's own defaults; see the OKF tier block.
     okfLlmRetryAttempts: "5"              # OKF_LLM_RETRY_ATTEMPTS

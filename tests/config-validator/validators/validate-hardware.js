@@ -109,7 +109,11 @@ const GPU_RANGES = {
   // invisible while this gate only scanned the ROCm overlays): the dataprep
   // completion window (0 = unset) and the textgen window override.
   DATAPREP_MAX_MODEL_LEN: { min: 0, max: 131072, type: 'int', optional: true },
-  MAX_MODEL_LEN_TEXTGEN: { min: 0, max: 131072, type: 'int', optional: true }
+  MAX_MODEL_LEN_TEXTGEN: { min: 0, max: 131072, type: 'int', optional: true },
+  // #2844 — the embed window override dataprep sizes chunks against when the
+  // embedding endpoint's /info does not answer (0 = derive from discovery).
+  // Same 0-means-derived shape as DATAPREP_MAX_MODEL_LEN above.
+  DATAPREP_EMBED_MAX_INPUT_LENGTH: { min: 0, max: 131072, type: 'int', optional: true }
 };
 
 /**

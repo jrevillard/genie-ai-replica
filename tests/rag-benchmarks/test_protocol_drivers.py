@@ -2230,6 +2230,10 @@ def test_the_config_b_driver_assembles_the_pipeline_it_ships(monkeypatch):
     monkeypatch.setenv("AGENT_PROBE_BEARER", "probe-bearer")
     monkeypatch.setenv("ARANGO_URL", "http://localhost:8529")
     monkeypatch.setenv("ARANGO_DB", "_system")
+    # The audit key is REQUIRED (ADR-017 D4 as amended by R9): the run
+    # evidence's digest and MAC have no key material without it, so the
+    # assembly refuses. Constructed, never called — like the store.
+    monkeypatch.setenv("AGENT_AUDIT_KEY", "bench-audit-key")
     # The admission lane is the STORE pool now (#2406, ADR-017 D7): the
     # assembly demands the lane collection at build. The driver is never
     # reached by a live store here: the client is constructed, not called,

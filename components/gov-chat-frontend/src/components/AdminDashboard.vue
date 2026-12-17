@@ -3932,14 +3932,12 @@ export default {
                   // The catalogue spells this key with the escaped braces
                   // ({'{'}count{'}'}) every other admin key uses, so t()
                   // answers literal tokens — the numbers go in post-hoc,
-                  // like the sibling branches. The named params serve the
-                  // OTHER path: without $i18n, translate() interpolates its
-                  // own fallback, and a later .replace finds no tokens (a
-                  // no-op). Both paths render numbers.
+                  // the sibling branches' shape. (The fallback carries the
+                  // numbers directly, so the no-$i18n path renders them too,
+                  // and its replaces are no-ops.)
                   const queued = successCount - duplicates;
-                  const dupToast = '{count} file(s) queued for ingestion; {duplicates} already in flight.';
-                  const dupNamed = { count: queued, duplicates };
-                  queuedMessage = this.translate('admin.documents.ingestQueuedWithDuplicates', dupToast, dupNamed)
+                  const dupToast = `${queued} file(s) queued for ingestion; ${duplicates} already in flight.`;
+                  queuedMessage = this.translate('admin.documents.ingestQueuedWithDuplicates', dupToast)
                     .replace('{count}', queued)
                     .replace('{duplicates}', duplicates);
                 } else {

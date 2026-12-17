@@ -23,6 +23,10 @@ const nodeCrypto = require('node:crypto');
 const { aql, literal } = require('arangojs/aql');
 const { stringify } = require('../services/safe-frontmatter');
 const { parsePositiveInt } = require('../shared-lib/validation-utils');
+// The dataprep ingest-already-running classifier — the ONE canonical copy
+// (doc-repo's ingest path consumes the same; a producer contract change is
+// one edit). Any other 409 fails CLOSED onto this worker's error path (#1259).
+const { isIngestAlreadyRunning } = require('../shared-lib/dataprep-ingest-contract');
 const dbService = require('../shared-lib/db-connection-service');
 const { logger } = require('../shared-lib/logger');
 const { withSpan } = require('../shared-lib/tracing');
@@ -246,25 +250,6 @@ async function dataprepTaskAlive(fileId) {
   }
 }
 
-/** Dataprep's ingest IDEMPOTENCY GUARD answers HTTP 409 when an ingest task
- * for the SAME fileId is already in flight — body {detail, code:
- * 'ingest_already_running'} (producer pin: genieai_dataprep_microservice.py,
- * the 409 CONTRACT block of TestDocRepoIngestPayload). That guard says the
- * live task OWNS the fileId, not that the kick failed. Same contract
- * doc-repo's isIngestAlreadyRunning consumes: `code` when present, else the
- * legacy prose match (the id named EXACTLY, plus the guard's meaning) for
- * producer images predating the field. Any other 409 fails CLOSED onto the
- * error path (#1259). */
-function isIngestAlreadyRunning(err, fileId) {
-  const response = err && err.response;
-  if (!response || response.status !== 409) return false;
-  const data = response.data || {};
-  if (data.code) return data.code === 'ingest_already_running';
-  const detail = String((data && (data.detail || data.message)) || (err && err.message) || '');
-  const named = detail.match(/fileId\s+'?([^'\s]+)'?/);
-  if (!named || !fileId || named[1] !== String(fileId)) return false;
-  return /already running/i.test(detail);
-}
 /** REVIEW FIX #5: the stuck-parsed reaper's claim-age grace must cover the
  * LONGEST legitimate in-flight wait — in adaptive mode that is the max
  * window (6 h), not the flat 1 h, or live chunk-heavy concepts get

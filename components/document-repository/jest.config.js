@@ -49,7 +49,8 @@ module.exports = {
     // SDK with them, and the mock barrel below exports only `logger` and
     // `dbService`, so a mocked `createGeniePropagator` would be `undefined`
     // and this component would fail to boot exactly the way the backend did.
-    '^\\.\\./shared-lib/(tracing-background|tracing-baggage|pii-span-processor)$': '<rootDir>/../shared/lib/$1.js',
+    '^\\.\\./shared-lib/(tracing-background|tracing-baggage|pii-span-processor|dataprep-ingest-contract)$':
+      '<rootDir>/../shared/lib/$1.js',
     // The auth middleware's verification core is the REAL shared verifier;
     // suites stand in for it at the module boundary
     // (jest.mock('../../shared-lib/keycloak-auth-service')), so it must

@@ -61,8 +61,7 @@ describe('documentFileService — batch + logs', () => {
   it('ingest / retract / delete-multiple hit the batch routes', async () => {
     httpService.post.mockResolvedValue(ok({}));
     await documentFileService.ingestFile('f1');
-    // #1261: the single ingest silences the global toast for the 409
-    // duplicate (the dialog owns that outcome's display).
+    // #1261: the 409 is silent (rationale pinned in documentFileService.test.js).
     expect(httpService.post).toHaveBeenCalledWith('/files/f1/ingest', {}, { silentStatuses: [409] });
     await documentFileService.ingestMultipleFiles(['f1', 'f2']);
     expect(httpService.post).toHaveBeenLastCalledWith('/files/ingest', { fileIds: ['f1', 'f2'] });

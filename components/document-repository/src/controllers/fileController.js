@@ -293,33 +293,14 @@ function errorDetail(err) {
   return String((data && (data.detail || data.message)) || (err && err.message) || '');
 }
 
-// Dataprep's ingest IDEMPOTENCY GUARD answers HTTP 409 when an ingest task
-// for the SAME fileId is already in flight (genieai_dataprep_microservice.py).
-// That is a SUCCESS signal for the running ingest — the live task owns the
-// file and writes its own final status — so doc-repo must not turn it into a
-// file failure.
-//
-// `code: 'ingest_already_running'` in the body is the contract (producer
-// pin: tests/test_dataprep.py, TestDocRepoIngestPayload). It names the condition, not
-// a file, so it carries no exact-fileId check — requiring the prose to still
-// name our id would reintroduce the wording dependence the code removes.
-// The prose match below is the backward-compat path for producer images
-// that predate the field, on BOTH halves: the id must be the one we
-// submitted, compared EXACTLY (a substring match would swallow a conflict
-// about a different file whose id merely contains ours), and the message
-// must carry the guard's meaning. Any other 409 stays on the error path.
-// Failure direction is deliberate: if both paths stop matching, the file
-// falls back to the visible failure path — never a silent fake success.
-function isIngestAlreadyRunning(err, fileId) {
-  const response = err && err.response;
-  if (!response || response.status !== 409) return false;
-  const data = response.data || {};
-  if (data.code) return data.code === 'ingest_already_running';
-  const detail = errorDetail(err);
-  const named = detail.match(/fileId\s+'?([^'\s]+)'?/);
-  if (!named || !fileId || named[1] !== String(fileId)) return false;
-  return /already running/i.test(detail);
-}
+// The dataprep ingest IDEMPOTENCY GUARD classifier — the ONE canonical copy
+// in shared-lib (okf-server's ingest worker consumes the same; a producer
+// contract change is one edit). It answers whether a 409 is dataprep saying
+// an ingest for THIS fileId is ALREADY running — a success signal for the
+// live task, which this path must carve out of the failure path rather than
+// turn into a file failure. Fails CLOSED: any other 409 stays on the error
+// path — never a silent fake success.
+const { isIngestAlreadyRunning } = require('../shared-lib/dataprep-ingest-contract');
 
 class FileController {
   constructor() {

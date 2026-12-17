@@ -181,10 +181,12 @@ function failReleases() {
 
 /** The messages the drain wrote to the BUNDLE ingestion log (the
  * operator-facing surface — every drain failure reaches it). */
+function bundleLogRows() {
+  return authedAxios.post.mock.calls.filter((c) => String(c[0]).includes('/ingestion-log')).map((c) => c[1] || {});
+}
+
 function bundleLogMessages() {
-  return authedAxios.post.mock.calls
-    .filter((c) => String(c[0]).includes('/ingestion-log'))
-    .map((c) => String((c[1] && c[1].message) || ''));
+  return bundleLogRows().map((r) => String(r.message || ''));
 }
 
 /** The bundle ingestion log is written FIRE-AND-FORGET (the drain does not
@@ -1188,17 +1190,12 @@ describe('kick-5xx backoff (spec #1020 §5.5 — OKF_KICK_BACKOFF_BASE_MS)', () 
 describe('kick-409 already-running (#1259 — dataprep idempotency guard is not a rejection)', () => {
   const JOB = { repo_id: REPO, concept_id: 'bk409', graph_name: `OKF_${REPO}`, frontmatter: {}, body: '# bk' };
   const patches = () => releasePatches();
-  const bundleLogRows = () =>
-    authedAxios.post.mock.calls.filter((c) => String(c[0]).includes('/ingestion-log')).map((c) => c[1] || {});
+  const conflict409 = (data) =>
+    Object.assign(new Error('Request failed with status code 409'), { response: { status: 409, data } });
   const coded409 = () =>
-    Object.assign(new Error('Request failed with status code 409'), {
-      response: {
-        status: 409,
-        data: {
-          detail: "An ingest task for fileId 'bk409' is already running",
-          code: 'ingest_already_running'
-        }
-      }
+    conflict409({
+      detail: "An ingest task for fileId 'bk409' is already running",
+      code: 'ingest_already_running'
     });
 
   test('a coded 409 defers: claim released + parked one window, no error anywhere', async () => {
@@ -1233,12 +1230,7 @@ describe('kick-409 already-running (#1259 — dataprep idempotency guard is not 
     programQueries([{ ...JOB, concept_id: 'bk409p' }]);
     authedAxios.post.mockImplementation(async (url) => {
       if (String(url).includes('/v1/dataprep/ingest_file')) {
-        throw Object.assign(new Error('Request failed with status code 409'), {
-          response: {
-            status: 409,
-            data: { detail: "An ingest task for fileId 'bk409p' is already running" }
-          }
-        });
+        throw conflict409({ detail: "An ingest task for fileId 'bk409p' is already running" });
       }
       return { status: 200 };
     });
@@ -1256,9 +1248,7 @@ describe('kick-409 already-running (#1259 — dataprep idempotency guard is not 
   ])('fails closed: %s stays on the error path', async (_case, data) => {
     programQueries([{ ...JOB, concept_id: 'bk409x' }]);
     authedAxios.post.mockImplementation(async (url) => {
-      if (String(url).includes('/v1/dataprep/ingest_file')) {
-        throw Object.assign(new Error('Request failed with status code 409'), { response: { status: 409, data } });
-      }
+      if (String(url).includes('/v1/dataprep/ingest_file')) throw conflict409(data);
       return { status: 200 };
     });
     const res = await worker._processOneJob();

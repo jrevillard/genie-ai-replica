@@ -205,15 +205,18 @@ describe('deep shared-lib imports resolve under the IMAGE layout', () => {
     expect(imageFiles.some((f) => f.file.endsWith(path.join('okf-server', 'workers', 'ingestWorker.js')))).toBe(true);
   });
 
-  it.each(IMAGE_COPY_FACTS)('$component still copies what the layout model assumes', ({ component, runtimeMustContain }) => {
-    const dockerfile = fs.readFileSync(path.join(COMPONENTS, component, 'Dockerfile'), 'utf8');
-    // The RUNTIME stage — the one carrying shared/lib in from the builder.
-    // Without it the image has no /app/shared-lib and every container
-    // crash-loops at boot; the builder's own copy proves nothing about it.
-    const runtime = runtimeStage(dockerfile);
-    expect(runtime).not.toBeNull();
-    expect(runtime).toContain(runtimeMustContain);
-  });
+  it.each(IMAGE_COPY_FACTS)(
+    '$component still copies what the layout model assumes',
+    ({ component, runtimeMustContain }) => {
+      const dockerfile = fs.readFileSync(path.join(COMPONENTS, component, 'Dockerfile'), 'utf8');
+      // The RUNTIME stage — the one carrying shared/lib in from the builder.
+      // Without it the image has no /app/shared-lib and every container
+      // crash-loops at boot; the builder's own copy proves nothing about it.
+      const runtime = runtimeStage(dockerfile);
+      expect(runtime).not.toBeNull();
+      expect(runtime).toContain(runtimeMustContain);
+    }
+  );
 
   it.each(imageFiles)('$component/$file', ({ component, file }) => {
     const source = fs.readFileSync(file, 'utf8');

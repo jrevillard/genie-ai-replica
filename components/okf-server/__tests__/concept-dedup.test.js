@@ -153,6 +153,24 @@ describe('groupDuplicates (#2232 — detect before publish)', () => {
     expect(caught.message).not.toContain('dup-11');
     expect(caught.message.length).toBeLessThan(500);
   });
+
+  test('the named slice is bounded in LENGTH, not only in count', async () => {
+    // A corrupt corpus can carry pathologically LONG ids too: the count cap
+    // alone does not bound the message.
+    const rows = [];
+    for (let i = 0; i < 3; i += 1) {
+      const longId = `very-long-corrupt-id-${'x'.repeat(200)}-${i}`;
+      rows.push(row(longId, PARA + `body ${i}a.`), row(longId, PARA + `body ${i}b.`));
+    }
+    let caught = null;
+    try {
+      await service.groupDuplicates(rows);
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught.code).toBe('DEDUP_DUPLICATE_IDS');
+    expect(caught.message.length).toBeLessThan(500);
+  });
 });
 
 describe('pruneDuplicates (#2232 — the cascade, one audit row per group)', () => {

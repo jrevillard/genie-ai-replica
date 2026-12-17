@@ -105,12 +105,16 @@ async function groupDuplicates(rows, opts = {}) {
   }
   if (duplicated.length) {
     // The message lands in the job doc and every poll response: the first
-    // ids name the corruption, the tail is counted, never spelled.
+    // ids name the corruption, and both the COUNT and the LENGTH are
+    // bounded — a corrupt corpus can carry thousands of ids, or a few
+    // pathologically long ones.
     const NAMED = 5;
-    const named = duplicated
+    const NAMED_MAX_CHARS = 200;
+    let named = duplicated
       .slice(0, NAMED)
       .map((id) => `'${id}'`)
       .join(', ');
+    if (named.length > NAMED_MAX_CHARS) named = `${named.slice(0, NAMED_MAX_CHARS).trimEnd()}…`;
     const more = duplicated.length > NAMED ? ` … (+${duplicated.length - NAMED} more)` : '';
     const err = new Error(
       `the dedup analysis refuses a corpus with duplicate concept_ids: ${named}${more} ` +

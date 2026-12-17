@@ -37,7 +37,7 @@ const { isPiiScanRunLive } = require('@/components/okf/piiReview');
 const { httpErrorStatus, httpErrorBody } = require('@/adapters/http/axios-instance');
 
 // The PII scan actions share one failure envelope (#2794): the error CODE
-// rides whichever shape the rejection carries (httpService envelope `.data`
+// rides whichever shape the rejection carries (the app envelope `.data`
 // or raw axios `.response.data`) — read both, through the helpers above.
 const piiScanFailure = (err) => ({
   ok: false,
@@ -1100,8 +1100,8 @@ const actions = {
    * the whole run when the create write was lost and the terminal one has
    * not landed yet. Only the controller's typed DEDUP_JOB_NOT_FOUND 404 is
    * tolerated; any other failure (a 404 for a missing route or a misroute,
-   * a 500) ends the scan at once. The rejection's shape (httpService
-   * envelope or raw axios error) is httpService's knowledge, read through
+   * a 500) ends the scan at once. The rejection's shape (app envelope or
+   * raw axios error) is the axios-instance helpers' knowledge, read through
    * its one helper (#2790).
    *
    * #2786 — the two ways to exhaust the budget are worded differently: a

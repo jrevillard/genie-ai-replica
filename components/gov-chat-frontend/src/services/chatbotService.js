@@ -34,8 +34,9 @@ function buildIdleWatch(controller, callbacks) {
 
 // The POST-open machinery both stream entry points share. #1820 (dead SSO
 // session on the chat surface): the stream rides native fetch, not the
-// axios instance — its 401s never reach httpService's 401→refresh→escalate
-// interceptor, so a session past its wall surfaced as endless processing
+// axios instance — its 401s never reach the axios-instance's
+// 401→refresh→escalate interceptor (adapters/http/axios-instance), so a
+// session past its wall surfaced as endless processing
 // errors with no login bounce. The contract, applied here: ONE silent
 // refresh on a 401, one retried stream, then the same escalation arm on
 // the terminal 401 — only a user the stored state reports gone/expired

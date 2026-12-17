@@ -36,24 +36,6 @@ function createUserDeletionStore({ getDb }) {
       return !!(await cursor.next());
     },
 
-    // Duplicates may share an iss_sub (the provisioning race handling
-    // acknowledges that state), so the match is pinned to one document: without
-    // an order, the reactivation gate could inspect one while the UPSERT
-    // updates another. What makes the two agree: users.iss_sub carries a
-    // UNIQUE and SPARSE index (idx_users_iss_sub_unique, migration 002).
-    // Without that index the read stays deterministic, but the write's
-    // target does not.
-    async findSoftDeletedUser(issSub) {
-      const cursor = await getDb().query(aql`
-        FOR u IN users
-          FILTER u.iss_sub == ${issSub} AND u.deleted == true
-          SORT u._key
-          LIMIT 1
-          RETURN u
-      `);
-      return (await cursor.next()) ?? null;
-    },
-
     async removeUser(userKey) {
       await getDb().query(aql`REMOVE { _key: ${userKey} } IN users`);
     },

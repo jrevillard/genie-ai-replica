@@ -466,8 +466,8 @@ export default {
     // Why a re-scan could not run. Never swallowed — the curator pressed a
     // button that does not work and must be told which way it failed.
     rescanErrorMessage(e) {
-      // The rejection's shape (httpService envelope or raw axios error) is
-      // httpService's knowledge, read through its one helper (#2790).
+      // The rejection's shape (app envelope or raw axios error) is
+      // the axios-instance helpers' knowledge, read through its one helper (#2790).
       const status = httpErrorStatus(e);
       const body = httpErrorBody(e);
       const serverMessage = body && body.message;
@@ -542,8 +542,8 @@ export default {
       } catch (e) {
         this.error = this.errorMessage(e);
         // A stale-offset 409 means content moved — refresh the findings.
-        // (The rejection's shape is httpService's knowledge, read through
-        // its helpers (#2790) — the axios-shape reads never matched the
+        // (The rejection's shape is the axios-instance helpers' knowledge,
+        // read through them (#2790) — the axios-shape reads never matched the
         // envelope, so the server message fell back to a generic one and
         // this refresh never fired (#2794).)
         if (httpErrorStatus(e) === 409) this.load();
@@ -602,9 +602,9 @@ export default {
         this.busy = null;
       }
     },
-    // The server's message, whichever rejection shape carries it (httpService
+    // The server's message, whichever rejection shape carries it (the app
     // envelope `.data.message` or raw axios `.response.data.message`) — read
-    // through httpService's helpers (#2790/#2794), never re-derived here.
+    // through the axios-instance helpers (#2790/#2794), never re-derived here.
     errorMessage(e) {
       const body = httpErrorBody(e);
       return (body && body.message) || (e && e.message) || 'Action failed';

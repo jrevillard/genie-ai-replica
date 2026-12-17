@@ -98,8 +98,8 @@ export async function resolveOkfRepoId(conceptId) {
     return { repoId: null, status: OKF_REPO_UNAVAILABLE };
   } catch {
     // A rejected session gets the generic error too: the login redirect is
-    // NOT guaranteed (httpService redirects only when the stored user is
-    // missing or expired), so silence here would be a dead click.
+    // NOT guaranteed (the axios-instance 401 interceptor redirects only when
+    // the stored user is missing or expired), so silence here would be a dead click.
     return { repoId: null, status: OKF_REPO_FAILED };
   }
 }

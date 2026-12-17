@@ -683,6 +683,7 @@ describe('adapters/arangodb conversation-store', () => {
 
   it('appends a message as the next sequence of its conversation', async () => {
     const db = fakeDb();
+    db.beginTransaction = jest.fn().mockResolvedValue(fakeTransaction());
     // The driver answers metadata plus `new` when asked (returnNew).
     const messages = {
       save: jest.fn((doc) => Promise.resolve({ _key: 'm2', _id: 'messages/m2', new: { _key: 'm2', ...doc } }))

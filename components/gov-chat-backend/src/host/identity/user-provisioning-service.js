@@ -113,7 +113,6 @@ function getDb() {
 const USER_DELETION_STORE_METHODS = [
   'findErasedTombstone',
   'isSoftDeleted',
-  'findSoftDeletedUser',
   'removeUser',
   'markDeleted'
 ];

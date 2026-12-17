@@ -16,7 +16,6 @@ shapes it returns are the port's.
 """
 
 import bisect
-import contextlib
 import json
 import logging
 import math
@@ -43,6 +42,11 @@ from capabilities.model import (
 )
 
 logger = logging.getLogger(__name__)
+
+# The core's failure-message cap (agent/events.py MESSAGE_TRUNCATION). The
+# adapter may not import the core (the layer rule), so the number is
+# re-declared here as mcp.py does: it must stay equal to the core's.
+_MESSAGE_TRUNCATION = 200
 
 # The decoder that reads a VALUE out of a text without demanding that the
 # text ends there: the probe needs to know where a body run ends, not
@@ -306,6 +310,17 @@ def _unread_note(count: int) -> str:
     return f"unread events: {count}; " if count else ""
 
 
+def _transport_failure_note(failure: BaseException) -> str:
+    """The ONE formatting home for a TRANSPORT failure's identity — the
+    class name plus the first _MESSAGE_TRUNCATION characters (the core
+    clamps there, so more is dead weight). Every `VllmTransientError` body
+    that wraps a transport exception rides on this helper: a change to the
+    cap or the shape is one edit, never five f-strings. The protocol-level
+    failures (a status error, a missing choice or finish reason, malformed
+    tool arguments) carry their own messages and do not."""
+    return f"{type(failure).__name__}: {str(failure)[:_MESSAGE_TRUNCATION]}"
+
+
 def _tool_request(call_id, name, raw_arguments: str) -> ToolCallRequest:
     """The ONE strictness home both completion paths map a tool call
     through: the assembled arguments must parse to a JSON OBJECT and the
@@ -438,7 +453,7 @@ class VllmModelClient:
             try:
                 status, body = await self._transport.get_json(url, headers, self._config.discovery_timeout_seconds)
             except Exception as e:  # noqa: BLE001 — every discovery failure is transient
-                raise VllmTransientError(f"the model discovery failed: {type(e).__name__}: {str(e)[:200]}") from e
+                raise VllmTransientError(f"the model discovery failed: {_transport_failure_note(e)}") from e
             if status >= 400:
                 raise VllmTransientError(f"the model discovery answered {status}: {str(body)[:200]}")
             data = body.get("data") if isinstance(body, dict) else None
@@ -566,7 +581,7 @@ class VllmModelClient:
         try:
             status, body = await self._transport.post_json(url, headers, payload, self._config.llm_timeout_seconds)
         except Exception as e:  # noqa: BLE001 — every transport failure is transient
-            raise VllmTransientError(f"the generation call failed: {type(e).__name__}: {str(e)[:200]}") from e
+            raise VllmTransientError(f"the generation call failed: {_transport_failure_note(e)}") from e
         if status >= 400:
             raise VllmTransientError(f"the generation endpoint answered {status}: {str(body)[:200]}")
         if not isinstance(body, dict):
@@ -612,47 +627,100 @@ class VllmModelClient:
         payload["stream_options"] = {"include_usage": True}
         assembler = _StreamAssembler()
         unread_events = 0
+        # The stream's deterministic close: a consumer that breaks out of the
+        # loop (the [DONE] sentinel) never calls aclose() itself — without
+        # this, the transport's connection closes only when the async
+        # generator finalizer happens to run (a GC-timed release of a pooled
+        # connection, not a deterministic close). The close runs in the
+        # `finally` below so its failure is CLASSIFIED like every other
+        # transport failure (#2751) instead of escaping `complete()` raw.
+        # The factory call is guarded like the reads: a transport whose
+        # post_stream raises before returning its iterator is a transport
+        # failure like any other (#2751). Guarded BEFORE the stream loop so
+        # the teardown below only ever sees a bound stream.
         try:
-            # aclosing: a consumer that breaks out of the loop (the [DONE]
-            # sentinel) never calls aclose() itself — without this, the
-            # transport's connection closes only when the async generator
-            # finalizer happens to run (a GC-timed release of a pooled
-            # connection, not a deterministic close).
-            async with contextlib.aclosing(
-                self._transport.post_stream(url, headers, payload, self._config.llm_timeout_seconds)
-            ) as stream:
-                while True:
-                    try:
-                        data = await anext(stream)
-                    except StopAsyncIteration:
-                        break
-                    except TransportStreamStatusError as failure:
-                        # The transport raises the status error BEFORE the
-                        # first event, so no event was lost here: the note
-                        # would always be empty.
-                        raise VllmTransientError(
-                            f"the generation endpoint answered {failure.status}: {failure.body[:200]}"
-                        ) from failure
-                    except Exception as failure:  # noqa: BLE001 — every transport failure is transient
-                        raise VllmTransientError(
-                            f"{_unread_note(unread_events)}the generation call failed: "
-                            f"{type(failure).__name__}: {str(failure)[:200]}"
-                        ) from failure
-                    chunks, unread, done = _read_event(data)
-                    unread_events += unread
-                    for chunk in chunks:
-                        for delta in assembler.feed(chunk):
-                            on_delta(delta)
-                    if done:
-                        break
+            stream = self._transport.post_stream(url, headers, payload, self._config.llm_timeout_seconds)
+        except Exception as failure:  # noqa: BLE001 — every transport failure is transient
+            raise VllmTransientError(f"the generation call failed: {_transport_failure_note(failure)}") from failure
+        # This frame's OWN in-flight exception, recorded only from THIS try's
+        # propagation (the except below): the thread's innermost HANDLED
+        # exception would be the caller's when complete() is awaited inside
+        # its own except block - a close failure would then be demoted to a
+        # warning under an unrelated exception.
+        in_flight = None
+        try:
+            while True:
+                try:
+                    data = await anext(stream)
+                except StopAsyncIteration:
+                    break
+                except TransportStreamStatusError as failure:
+                    # The transport raises the status error BEFORE the
+                    # first event, so no event was lost here: the note
+                    # would always be empty.
+                    raise VllmTransientError(
+                        f"the generation endpoint answered {failure.status}: {failure.body[:200]}"
+                    ) from failure
+                except Exception as failure:  # noqa: BLE001 — every transport failure is transient
+                    raise VllmTransientError(
+                        f"{_unread_note(unread_events)}the generation call failed: {_transport_failure_note(failure)}"
+                    ) from failure
+                chunks, unread, done = _read_event(data)
+                unread_events += unread
+                for chunk in chunks:
+                    for delta in assembler.feed(chunk):
+                        on_delta(delta)
+                if done:
+                    break
+        except BaseException as failure:
+            # Recorded, then re-raised: BaseException-wide so a cancellation
+            # is seen too, and never swallowed.
+            in_flight = failure
+            raise
         finally:
+            # The teardown's failure is a transport failure, with two
+            # exceptions: an exception already propagating from THIS call
+            # (the sink's abort, the wrapped transport failure above, a
+            # cancellation) is the one that must win, and so is an engine
+            # error the stream already delivered (assembler.error — the
+            # check below raises with the ENGINE's message). The close
+            # failure is logged, never raised over either. The catch below
+            # stays Exception, so a BaseException raised BY the close still
+            # propagates as itself. A close that raises while nothing else
+            # did becomes the typed transient the port promises.
             if unread_events:
                 # One line per stream, and the COUNT only: a body can
                 # carry personal data, and a per-body line would flood the
                 # log the way the near-duplicate scan's did. The level is
                 # INFO, not WARNING: an endpoint that keeps its framing
-                # must not raise a warning on every call.
+                # must not raise a warning on every call. Logged BEFORE the
+                # close attempt: a close failure below raises, and this
+                # line must not be lost to it.
                 logger.info("the generation stream left unread events: %d", unread_events)
+            try:
+                await stream.aclose()
+            except Exception as close_failure:  # noqa: BLE001 — every transport failure is transient
+                # ONE logged close failure, two precedence reasons: an
+                # in-flight exception from THIS call, or an engine error
+                # the stream already delivered (the error check below
+                # raises with the ENGINE's message — a teardown symptom
+                # must not raise over the diagnosis it would mask).
+                if in_flight is not None or assembler.error is not None:
+                    reason = (
+                        f"under an in-flight {type(in_flight).__name__}"
+                        if in_flight is not None
+                        else "after an engine error"
+                    )
+                    logger.warning(
+                        "the generation stream's close failed %s: %s",
+                        reason,
+                        _transport_failure_note(close_failure),
+                    )
+                else:
+                    raise VllmTransientError(
+                        f"{_unread_note(unread_events)}the generation call failed closing the stream: "
+                        f"{_transport_failure_note(close_failure)}"
+                    ) from close_failure
         # The classification guard above covers ONLY the transport read
         # (``anext``): the caller's ``on_delta`` exceptions never enter it.
         # The stream's honesty checks — a failed generation must never

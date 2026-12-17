@@ -90,4 +90,17 @@ function withoutProto(obj) {
   return copy;
 }
 
-module.exports = { parseAgentSeamLine };
+/**
+ * Whether a parsed seam line carries CONTENT — an event or the terminal
+ * usage record. The ONE predicate both seam consumers use to answer "did
+ * the stream speak?" (#2570/#2732): the streaming frame writer and the
+ * non-streaming JSON consumer must not drift on it.
+ *
+ * @param {Object} parsed - A `parseAgentSeamLine` result.
+ * @returns {boolean}
+ */
+function seamSpoke(parsed) {
+  return parsed.type === 'event' || parsed.type === 'usage_record';
+}
+
+module.exports = { parseAgentSeamLine, seamSpoke };

@@ -417,6 +417,14 @@ function seamRunOutcome(event, usageRecord) {
   return typeof code === 'string' && code ? code : 'error';
 }
 
+// The event-less stream's pinned message (#2570): ONE home for every lane
+// that ends a stream with no answer. Its consumers are the streaming frame
+// writer and the non-streaming JSON consumer (the agent seam) AND the
+// legacy chatqna stream-end error in query-routes.js (the CHATQNA_STREAM_ERROR
+// frame) - the wording is deliberately shared across protocols, so a reword
+// here changes the legacy lane's text too.
+const SEAM_NO_ANSWER_MESSAGE = 'the upstream stream ended without an answer';
+
 /**
  * The per-run attribution writer pair both consumers share — ONE home for
  * the fire-and-forget discipline (an attribution write failure must never
@@ -574,6 +582,7 @@ module.exports = {
   clientFacingMetadata,
   captureRunStart,
   seamRunOutcome,
+  SEAM_NO_ANSWER_MESSAGE,
   createAgentRunAttribution,
   passthroughBody,
   readUpstreamBody,

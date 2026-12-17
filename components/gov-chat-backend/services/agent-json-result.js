@@ -3,13 +3,14 @@
 const axios = require('axios');
 const { logger } = require('../shared-lib');
 const { agentRunUrl } = require('./agent-routing');
-const { parseAgentSeamLine } = require('./agent-seam-parser');
+const { parseAgentSeamLine, seamSpoke } = require('./agent-seam-parser');
 const {
   resolveUpstreamTimeoutMs,
   deriveDeadlineMs,
   RELAY_OUTCOMES,
   assembleAgentMetadata,
   captureRunStart,
+  SEAM_NO_ANSWER_MESSAGE,
   createAgentRunAttribution,
   readUpstreamBody,
   passthroughBody,
@@ -60,6 +61,12 @@ class AgentJsonTurnError extends Error {
     this.headers = headers;
   }
 }
+
+// The agent-unavailable error code has several sites in this file, at two
+// statuses (504 for a timeout or a silent run, 502 for an upstream failure):
+// the reusable unit is the code, the status and the message are the caller's.
+const unavailable = (message, statusCode = 504) =>
+  new AgentJsonTurnError(statusCode, { error: 'AGENT_SERVICE_UNAVAILABLE', message });
 
 /**
  * The V05-derived abstention overlay — a small pure function over the
@@ -255,13 +262,10 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     });
   } catch (error) {
     if (error?.code === 'ECONNABORTED' || error?.code === 'ERR_CANCELED') {
-      throw new AgentJsonTurnError(504, {
-        error: 'AGENT_SERVICE_UNAVAILABLE',
-        message: 'Agent service unavailable or timed out'
-      });
+      throw unavailable('Agent service unavailable or timed out');
     }
     logger.error('AgentJsonResult.upstream_request_failed', { queryId, error: error?.message });
-    throw new AgentJsonTurnError(502, { error: 'AGENT_SERVICE_UNAVAILABLE', message: error?.message });
+    throw unavailable(error?.message, 502);
   }
 
   // The wall-clock bound arms HERE — before the status ladder: the axios
@@ -336,10 +340,7 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     const { parsed } = await readUpstreamBody(response.data, status);
     clearDeadline();
     logger.error('AgentJsonResult.upstream_status_error', { queryId, status });
-    throw new AgentJsonTurnError(502, {
-      error: 'AGENT_SERVICE_UNAVAILABLE',
-      message: parsed?.message || `agent service answered ${status}`
-    });
+    throw unavailable(parsed?.message || `agent service answered ${status}`, 502);
   }
 
   // ── seam aggregation. The stream is finished from the BFF's perspective
@@ -357,6 +358,11 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
   let capturedPause = null;
   let usageRecord = null;
   let failure = null;
+  // Whether the stream delivered ANY parsed seam content (a seam event or
+  // the terminal usage record). The event-less end below reads it: a stream
+  // that spoke never took the error contract, whatever it carried (the
+  // frame writer's same flag, #2570/#2732).
+  let seamContentSeen = false;
 
   stream.setEncoding('utf8');
 
@@ -365,6 +371,8 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
   // same idiom: a trailing line that never got its newline is still a frame).
   const handleSeamDataLine = (dataContent) => {
     const parsed = parseAgentSeamLine(dataContent);
+    // The shared depth predicate: ANY parsed seam content counts as spoken.
+    seamContentSeen = seamContentSeen || seamSpoke(parsed);
     if (parsed.type === 'event') {
       const event = parsed.event;
       runId = event.run_id;
@@ -501,10 +509,7 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
       return;
     }
     logger.error('AgentJsonResult.agent_stream_error', { error: error.message, queryId });
-    failure = new AgentJsonTurnError(504, {
-      error: 'AGENT_SERVICE_UNAVAILABLE',
-      message: error.message
-    });
+    failure = unavailable(error.message);
     // The upstream died before the final metadata: the doc
     // keeps its versions and reads `interrupted`. Latched — a deadline
     // fire's `timed_out` is never overwritten by the abort's teardown.
@@ -545,10 +550,26 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     // truncated-but-complete answer. A run that already reached its terminal
     // is NOT that case: the abort fired after the answer was complete (the
     // end tick), and it must not discard it.
-    throw new AgentJsonTurnError(504, {
-      error: 'AGENT_SERVICE_UNAVAILABLE',
-      message: 'Agent service unavailable or timed out'
-    });
+    throw unavailable('Agent service unavailable or timed out');
+  }
+  if (!seamContentSeen) {
+    // An event-less stream — no PARSEABLE seam content arrived (a stream of
+    // nothing but unparseable lines counts: nothing usable was delivered) —
+    // means the agent service crashed after the 200 headers, or a proxy
+    // returned 200 with an empty body. The legacy lane's contract applies
+    // (#2570's pinned wording): the turn fails honestly and the doc stays
+    // unanswered, because a terminal here would persist an ANSWERED turn
+    // whose answer is the empty string. A run established but silent
+    // (lifecycle events seen, no text) stays the answered-empty-shaped 201
+    // below, with the truncation contract's interrupted outcome: the stream
+    // SPOKE, so this crash gate does not claim it — but no terminal fact
+    // arrived, so the turn is truncated, not a completed run.
+    logger.error('AgentJsonResult.agent_stream_ended_without_answer', { queryId });
+    persistRelayOutcome('interrupted');
+    // Idempotent, like the run_error path: the agent must not keep
+    // working behind a consumer that gave up on the stream.
+    controller.abort();
+    throw unavailable(SEAM_NO_ANSWER_MESSAGE);
   }
   // A stream that settled with text but no terminal fact is TRUNCATED (the
   // abort gate above only covers an aborted leg): persisted as a complete

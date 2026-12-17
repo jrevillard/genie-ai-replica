@@ -249,3 +249,23 @@ Signature: {{ include "genieai-umbrella.opeaGate" (dict "name" "<node>" "Values"
 {{- if $opea.enabled }}true{{ else }}false{{ end -}}
 {{- end -}}
 {{- end -}}
+
+{{/*
+genieai-umbrella.piiServiceEnabledFlag — "true" when the pii-service is
+DEPLOYED: the union of its two consumers (the OKF pillar or the agent's
+web search). ONE definition for every template that gates on it - the
+Deployment (opea/pii-service.yaml), the NetworkPolicy and its peer rows
+(opea/networkpolicies.yaml) and the agent's URL/egress rows
+(services/agent-service.yaml). A gate copied per template drifts; a
+third consumer added to the sidecar then renders a policy for a pod
+that does not exist, or drops traffic for one that does, with every
+render gate green.
+
+Signature: {{ include "genieai-umbrella.piiServiceEnabledFlag" . }}
+*/}}
+{{- define "genieai-umbrella.piiServiceEnabledFlag" -}}
+{{- $okf := and (kindIs "bool" (index (.Values.okf | default dict) "enabled")) (index (.Values.okf | default dict) "enabled") -}}
+{{- $ws := index (index (.Values.agent | default dict) "webSearch" | default dict) "enabled" -}}
+{{- $ws := and (kindIs "bool" $ws) $ws -}}
+{{- ternary "true" "false" (or $okf $ws) -}}
+{{- end -}}

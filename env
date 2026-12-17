@@ -2208,6 +2208,11 @@ GENIE_AI_TEMPO_PROXY_IMAGE_TAG=${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-late
 #   NVIDIA GPU-node deployment publishes.
 #
 # VLLM_ENDPOINT=https://${GPU_NODE_HOST}/llm
+#   Also read by ragas-service as its credential-scoping anchor (#1209,
+#   #2771): the deployment bearer is sent to a judge base ONLY when that
+#   base shares this endpoint's origin. Repoint the judge at another
+#   gateway and set RAGAS_JUDGE_API_KEY explicitly, or the bearer is
+#   withheld (the scoped-out call sends a junk header instead).
 # VLLM_TRANSLATION_ENDPOINT=https://${GPU_NODE_HOST}/translation
 # EMBEDDING_SERVICE_URL=https://${GPU_NODE_HOST}/embed
 # RERANKER_SERVICE_URL=https://${GPU_NODE_HOST}/rerank

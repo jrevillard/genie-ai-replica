@@ -1,5 +1,10 @@
 'use strict';
 
+// The cross-surface sweep requires scripts that run `dotenv.config()` at
+// module load (keycloak-user-migration.js) — keep a local .env out of the
+// unit-test worker, per the suite convention.
+jest.mock('dotenv', () => ({ config: jest.fn() }));
+
 /**
  * #2434 — the schema snapshot is what arango-schema-creator.js builds FRESH
  * databases from: a queries collection without the sticky index would put
@@ -151,8 +156,10 @@ describe('arango-schema.json — the index surfaces of the #2652 wave', () => {
       expect(schemaKey(entry.def)).toEqual(expected); // a mismatch names the surface that drifted
       swept.push(surface);
     }
-    // The sweep itself is complete: a surface added later and not swept
-    // fails here instead of drifting unobserved.
+    // The swept set stays explicit: editing the surfaces array without
+    // updating this pin fails here. (A production surface nobody ADDS to
+    // this test drifts unobserved — no test can detect code it never
+    // references; the pin is the maintenance tripwire, not a detector.)
     expect(swept.sort()).toEqual(['002-create-indexes', 'keycloak-user-migration', 'provision/ddl/backend']);
   });
 });

@@ -545,13 +545,13 @@ class TranslationService {
    * @param {string} label - What the refusal names: the markdown path
    *   passes its in-flight key, the plain-text path its language pair and
    *   text count.
-   *   not own the work (the markdown in-flight waiter) — its deadline
-   *   refuses the waiter alone.
    * @param {Object} [options] - Trailing options; both fields optional.
    * @param {Function} [options.onTimeout] - Cleanup fired before the
    *   rejection resolves (the markdown path drops its in-flight entry).
    * @param {AbortController} [options.controller] - The owner of the work's
-   *   controller: aborting it stops the work.
+   *   controller: aborting it stops the work. Absent when the caller does
+   *   not own the work (the markdown in-flight waiter) — its deadline
+   *   refuses the waiter alone.
    * @returns {Promise} The translation's settlement, or the deadline
    *   refusal.
    */

@@ -27,19 +27,9 @@ const { assertPort } = require('../port-check');
 const { PORT_MEMBERS, DRAFTS_COLLECTION } = require('../../ports/studio-draft-store');
 
 function createStudioDraftService(deps) {
-  const {
-    draftStore,
-    isArangoNotFound,
-    repositoryGetById,
-    logger,
-    withSpan,
-    env,
-    stampSweep,
-    onDraftWritten,
-    // the clock is injected; the default is the real one (the sibling
-    // domains' convention)
-    clock: clockNow = () => new Date()
-  } = deps;
+  const { draftStore, isArangoNotFound, repositoryGetById, logger, withSpan, env, stampSweep, onDraftWritten } = deps;
+  // the clock: one read point, so a future injected clock has one home
+  const clockNow = () => new Date();
   assertPort(draftStore, 'studio-draft-store', PORT_MEMBERS);
 
   // ---------- constants ----------

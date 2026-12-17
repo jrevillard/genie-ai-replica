@@ -252,37 +252,6 @@ describe('fetchModelList (the probe)', () => {
       global.fetch = origFetch;
     }
   });
-  test('a NULL fetchImpl falls back to the global (never a transport-looking error)', async () => {
-    const origFetch = global.fetch;
-    global.fetch = jest.fn(async () => ({ ok: true, json: async () => ({ data: [{ id: 'n' }] }) }));
-    try {
-      const svc = createModelConfigService(makeDeps({ fetchImpl: null }));
-      await expect(svc.fetchModelList({ provider: 'openai', base_url: 'https://x/v1', api_key: 'k' })).resolves.toEqual(
-        ['n']
-      );
-    } finally {
-      global.fetch = origFetch;
-    }
-  });
-
-  test('the HTTP leg is the INJECTED fetchImpl, not the global', async () => {
-    const origFetch = global.fetch;
-    global.fetch = jest.fn(async () => {
-      throw new Error('the global must not be used when fetchImpl is injected');
-    });
-    const fetchImpl = jest.fn(async () => ({ ok: true, json: async () => ({ data: [{ id: 'a' }] }) }));
-    try {
-      const svc = createModelConfigService(makeDeps({ fetchImpl }));
-      await expect(svc.fetchModelList({ provider: 'openai', base_url: 'https://x/v1', api_key: 'k' })).resolves.toEqual(
-        ['a']
-      );
-      expect(fetchImpl).toHaveBeenCalledTimes(1);
-      expect(global.fetch).not.toHaveBeenCalled();
-    } finally {
-      global.fetch = origFetch;
-    }
-  });
-
   test('a good listing maps ids/models/name entries and sorts them', async () => {
     const origFetch = global.fetch;
     global.fetch = jest.fn(async () => ({

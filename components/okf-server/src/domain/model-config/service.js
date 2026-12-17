@@ -55,14 +55,11 @@ function createModelConfigService(deps) {
     openAiChatUrl,
     adaptiveChatCompletion,
     withSpan,
-    env,
-    // The HTTP leg is injected like every other effect (the BFF pattern):
-    // the default is the platform fetch, an adapter can replace it. A null
-    // (not undefined) must not become a 'fetchImpl is not a function' that
-    // reads like a transport error.
-    fetchImpl
+    env
   } = deps;
-  const httpFetch = typeof fetchImpl === 'function' ? fetchImpl : (...args) => fetch(...args);
+  // the HTTP leg: one read point (the platform fetch), so a future injected
+  // transport has one home
+  const httpFetch = (...args) => fetch(...args);
   assertPort(store, 'model-config-store', PORT_MEMBERS);
 
   /** Strip the key for ANY read path — the UI sees a hint, never the secret.

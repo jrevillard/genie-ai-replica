@@ -8,23 +8,11 @@
 const {
   createTopicLinkStore,
   CONCEPTS_AQL,
-  RUN_STATE_AQL,
-  RUN_STATE_READ_AQL,
-  LEASE_READ_AQL,
   LEASE_TAKE_AQL,
   LEASE_REFRESH_AQL,
   LEASE_RELEASE_AQL
 } = require('../../src/adapters/arangodb/topic-link-store');
 const { PORT_MEMBERS } = require('../../src/ports/topic-link-store');
-
-const ALL_AQL = {
-  RUN_STATE_AQL,
-  RUN_STATE_READ_AQL,
-  LEASE_READ_AQL,
-  LEASE_TAKE_AQL,
-  LEASE_REFRESH_AQL,
-  LEASE_RELEASE_AQL
-};
 
 test('loadConcepts projects every field the domain tokenizes and excerpts', () => {
   // the domain reads summary/labels for tokens and body||summary for the
@@ -35,16 +23,28 @@ test('loadConcepts projects every field the domain tokenizes and excerpts', () =
   expect(CONCEPTS_AQL).not.toContain('frontmatter');
 });
 
-test('DOCUMENT() binds a collection identifier and a key, never the same value twice', () => {
-  for (const aql of Object.values(ALL_AQL)) {
-    const args = aql
+test('DOCUMENT() gets the COLLECTION name and the repo id - never the same value twice', async () => {
+  // driven, not textual: the live-caught bug was the repo id bound to BOTH
+  // slots (the lookup silently matched nothing, no error). The bind test
+  // above only compares keys to placeholders, so it cannot see a wrong VALUE.
+  const calls = [];
+  const getDb = async () => ({
+    query: async (q, binds) => {
+      calls.push({ aql: String(q), binds: binds || {} });
+      return { all: async () => [] };
+    }
+  });
+  const store = createTopicLinkStore({ getDb });
+  await store.patchRunState('repo-abc', {});
+  await store.readRunState('repo-abc');
+  await store.readLease('repo-abc');
+  for (const { aql, binds } of calls) {
+    const [slot1, slot2] = aql
       .match(/DOCUMENT\(([^)]*)\)/)[1]
       .split(',')
       .map((s) => s.trim());
-    expect(args).toHaveLength(2);
-    expect(args[0]).toMatch(/^@\w+$/);
-    expect(args[1]).toMatch(/^@\w+$/);
-    expect(args[0]).not.toBe(args[1]);
+    expect(binds[slot1.slice(1)]).toBe('okf_repositories'); // the collection
+    expect(binds[slot2.slice(1)]).toBe('repo-abc'); // the key
   }
 });
 

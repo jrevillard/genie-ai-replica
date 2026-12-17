@@ -409,8 +409,12 @@ HUGGING_FACE_HUB_TOKEN=
 #                                      #   OpenAI-compatible provider, whose /v1/models carries
 #                                      #   no max_model_len (there, discovery has no answer and
 #                                      #   dataprep fails closed to 2048 tokens with a warning).
-#                                      #   Also state it when DATAPREP_CONTEXTUAL_MODEL points at
-#                                      #   a model other than the one the endpoint lists first.
+#                                      #   Discovery resolves the window of the model the requests
+#                                      #   name (DATAPREP_CONTEXTUAL_MODEL, else VLLM_MODEL_ID),
+#                                      #   even when the endpoint lists that model after another
+#                                      #   one — so state the window only when discovery cannot
+#                                      #   answer: an override wins over discovery and therefore
+#                                      #   disables that lookup.
 #                                      #   NOT the vLLM memory knob: that is VLLM_MAX_MODEL_LEN.
 # DATAPREP_CONTEXTUAL_MAX_TOKENS=512   # max OUTPUT tokens per chunk in the batch. Model writes ~196
 #                                      #   tokens; the legacy cap of 200 truncated the JSON under
@@ -463,9 +467,10 @@ HUGGING_FACE_HUB_TOKEN=
 #                                      #   discover it from the endpoint's /v1/models (what dataprep
 #                                      #   does). Set = the window the endpoint serves — the only
 #                                      #   lever on a strict OpenAI-compatible provider whose
-#                                      #   /v1/models carries no max_model_len, and the way to state
-#                                      #   the window of a context model the endpoint does not list
-#                                      #   first. Read by BOTH dataprep and okf-server, so one line
+#                                      #   /v1/models carries no max_model_len. An override wins
+#                                      #   over discovery, so it also disables the per-model
+#                                      #   lookup: state it only when discovery cannot answer.
+#                                      #   Read by BOTH dataprep and okf-server, so one line
 #                                      #   tunes both worlds.
 # VLLM_MAX_MODEL_LEN                   # the serving model's context window (vLLM --max-model-len).
 #                                      #   Set by env.t4 (2048), env.rtx6000 (65536) or the compose

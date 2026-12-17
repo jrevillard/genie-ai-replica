@@ -1105,6 +1105,40 @@ class TestPerModelWindow:
             r.getMessage() for r in caplog.records
         ]
 
+    def test_concurrent_discovery_gaps_do_not_raise(self):
+        """dataprep resolves the window from a worker thread (asyncio.
+        to_thread) once per ingested document, and chatqna from the request
+        thread: the guarded-warning set is ADDED to by one thread while
+        another ITERATES it (the payload refresh). An unlocked iteration
+        raises "Set changed size during iteration" inside the probe path —
+        aborting a document's client build (raw chunks) or failing a chat
+        request."""
+        import threading
+
+        errors: list[Exception] = []
+        resp = MagicMock()
+        resp.json.return_value = {"data": [{"id": "m", "max_model_len": 2048}]}
+
+        def worker(n: int) -> None:
+            try:
+                for i in range(40):
+                    # A distinct model per iteration: every lookup adds to
+                    # the guarded set while the others iterate it.
+                    get_max_model_len("https://gpu-host/llm", model=f"missing-{n}-{i}")
+                    # ttl 0 forces the re-probe, so the refresh pass (the
+                    # iteration) runs on every call.
+                    get_max_model_len("https://gpu-host/llm", ttl_seconds=0, model=f"missing-{n}-{i}")
+            except Exception as exc:  # noqa: BLE001 — the point of the test
+                errors.append(exc)
+
+        with patch("httpx.get", return_value=resp):
+            threads = [threading.Thread(target=worker, args=(n,)) for n in range(8)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        assert errors == [], errors
+
     def test_the_missing_model_warning_ships_once_per_endpoint_and_model(self, caplog):
         """A bulk ingest resolves the window per document: an unguarded
         warning would ship one identical line per document — the volume

@@ -29,6 +29,7 @@ Usage::
 import logging
 import math
 import os
+import threading
 import time
 
 import httpx
@@ -67,6 +68,14 @@ _NEGATIVELY_CACHED_FIELDS = ("max_model_len", "windows")
 # exist to prevent.
 _WARNED_MISSING_MODEL: set[tuple[str, str, str]] = set()
 
+# The set is mutated from several threads: dataprep resolves the window
+# from a worker thread (asyncio.to_thread) once per ingested document, and
+# chatqna from the request thread. Without the lock, the refresh pass
+# iterating the set while another thread adds to it raises "Set changed
+# size during iteration" — inside the probe path, so it would abort a
+# document's client build (raw chunks) or fail a chat request.
+_WARNED_MISSING_MODEL_LOCK = threading.Lock()
+
 
 def _refresh_endpoint_warnings(endpoint_url: str, windows: dict) -> None:
     """Drop the guarded warnings whose gap is GONE.
@@ -77,11 +86,12 @@ def _refresh_endpoint_warnings(endpoint_url: str, windows: dict) -> None:
     window. When the model resolves to a usable window again, the gap is
     gone: the entry is dropped, so a gap that comes back warns again.
     """
-    for key in [k for k in _WARNED_MISSING_MODEL if k[0] == endpoint_url]:
-        _endpoint, model, _reason = key
-        window_key, _lookup_reason = _resolve_window_key(windows, model)
-        if window_key is not None and windows[window_key] is not None:
-            _WARNED_MISSING_MODEL.discard(key)
+    with _WARNED_MISSING_MODEL_LOCK:
+        for key in [k for k in _WARNED_MISSING_MODEL if k[0] == endpoint_url]:
+            _endpoint, model, _reason = key
+            window_key, _lookup_reason = _resolve_window_key(windows, model)
+            if window_key is not None and windows[window_key] is not None:
+                _WARNED_MISSING_MODEL.discard(key)
 
 
 def _warn_missing_model(endpoint_url: str, model: str, reason: str, candidates: list[str] | None = None) -> None:
@@ -94,9 +104,10 @@ def _warn_missing_model(endpoint_url: str, model: str, reason: str, candidates: 
     """
 
     key = (endpoint_url, model, reason)
-    if key in _WARNED_MISSING_MODEL:
-        return
-    _WARNED_MISSING_MODEL.add(key)
+    with _WARNED_MISSING_MODEL_LOCK:
+        if key in _WARNED_MISSING_MODEL:
+            return
+        _WARNED_MISSING_MODEL.add(key)
     if reason == "unlisted":
         logger.warning(
             "model_cache: %s/v1/models does not list %r — no per-model window "
@@ -384,11 +395,16 @@ def _model_window(endpoint_url: str, ttl_seconds: int | None, model: str) -> tup
     ``reason`` is "exact" or "alias" when the window was found, and the
     reason it was not otherwise: "unlisted" (the payload does not carry
     the name), "ambiguous" (the name fits several ids — no coin flip),
-    "unusable" (the entry's window cannot serve as a window).
+    "unusable" (the entry's window cannot serve as a window), "unknown"
+    (nothing is known about the endpoint — the probe failed or the payload
+    carried no usable entry).
     """
     windows = _cached_field(endpoint_url, ttl_seconds, "windows")
     if not windows:
-        return None, "unlisted"
+        # Nothing is known about this endpoint: the probe failed, or the
+        # payload carried no usable entry. NOT "the payload does not list
+        # this model" — the name may be perfectly right.
+        return None, "unknown"
     key, reason = _resolve_window_key(windows, model)
     if key is None:
         _warn_missing_model(endpoint_url, model, reason, _alias_candidates(windows, model))
@@ -417,11 +433,16 @@ def resolve_serving_window(
     ``source`` names the tier that answered — ``"override"``, ``"named"``
     (the named model's OWN entry), ``"first-listed"`` (the payload's first
     entry, reached either with no model named or because the named model is
-    unlisted / has an unusable value), ``"ambiguous"`` (the named model's
+    unlisted / has an unusable value / nothing is known about the
+    endpoint), ``"ambiguous"`` (the named model's
     name fits several ids — the first-listed entry's window served, and
     the consumer must say so), ``"fallback"`` — so a consumer that must
     warn "this window may not be your model's" keys on the fact, not on a
-    value comparison. The no-answer POSTURE is the caller's,
+    value comparison. The source does not distinguish the three gaps that
+    fall back to the first-listed entry (unlisted, unusable, unknown): all
+    three mean the same thing to the consumer — the window served is not
+    the named model's own — and each names its own remedy in
+    core.model_cache's warning. The no-answer POSTURE is the caller's,
     parameterized by the ``fallback`` value plus the flags — dataprep fails
     closed (the smallest supported profile) and refuses to cap an operator's
     budget against a non-authoritative answer; chatqna falls back to the
@@ -528,4 +549,5 @@ def clear_cache() -> None:
     fresh warning.
     """
     _cache.clear()
-    _WARNED_MISSING_MODEL.clear()
+    with _WARNED_MISSING_MODEL_LOCK:
+        _WARNED_MISSING_MODEL.clear()

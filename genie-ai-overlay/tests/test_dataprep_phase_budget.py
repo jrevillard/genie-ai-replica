@@ -61,6 +61,10 @@ def _workable_contextual_window(monkeypatch):
     extra ``model=None`` keyword is the #1202 per-model lookup parameter.
     """
     monkeypatch.setattr(core_model_cache, "get_max_model_len", lambda _url, _ttl=None, model=None: 65536)
+    # The per-model path reads the "windows" field through _cached_field, not
+    # through get_max_model_len: stub it too, or a deployment that names a
+    # model (VLLM_MODEL_ID) makes the lookup probe VLLM_ENDPOINT for real.
+    monkeypatch.setattr(core_model_cache, "_model_window", lambda _url, _ttl, _model: (65536, "exact"))
     # The model id comes from the same probe; stubbing it too keeps the suite
     # from making real outbound HTTP calls (a probe that answers, or hangs,
     # would decide what these tests measure) — core's because the client

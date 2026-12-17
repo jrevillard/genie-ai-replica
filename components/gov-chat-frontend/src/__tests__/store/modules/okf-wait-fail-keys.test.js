@@ -69,10 +69,9 @@ const operationWait = require('@/services/operationWaitService').default;
 function buildStore() {
   return new Vuex.Store({
     modules: {
-      okf: {
-        ...okfModule,
-        state: () => JSON.parse(JSON.stringify(okfModule.state()))
-      }
+      // The module exports `state: initialState` — a FACTORY Vuex calls per
+      // store (Round 21), so each buildStore() gets its own fresh state.
+      okf: { ...okfModule }
     }
   });
 }

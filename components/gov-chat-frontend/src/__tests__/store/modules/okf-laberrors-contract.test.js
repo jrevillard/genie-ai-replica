@@ -139,13 +139,23 @@ describe('okf.labErrors.* message contract (G1 — the store keys have a mutatio
         i++;
       }
       const arg = src.slice(start, i - 1);
+      // The overlay resolves only the okf.labErrors. prefix (this file's
+      // header), and keys must be STATIC literals: a backtick in the
+      // argument is a computed form the scan cannot own — flagged like the
+      // template-literal detector above, not parsed.
       for (const lit of arg.match(/'[^']*'|"[^"]*"/g) || []) {
-        if (!lit.slice(1, -1).startsWith('okf.')) {
+        if (!lit.slice(1, -1).startsWith('okf.labErrors.')) {
           offenders.push({
             line: src.slice(0, m.index).split('\n').length,
             literal: lit
           });
         }
+      }
+      if (arg.includes('`')) {
+        offenders.push({
+          line: src.slice(0, m.index).split('\n').length,
+          literal: '<template literal>'
+        });
       }
     }
     expect(sites).toBe(12);

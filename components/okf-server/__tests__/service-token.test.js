@@ -262,7 +262,7 @@ describe('service-token (client_credentials, cached, single-flight)', () => {
       delete process.env.DOCUMENT_REPOSITORY_URL;
       jest.resetModules();
       const fresh = require('../services/service-token');
-      const freshConfig = require('../config');
+      const freshConfig = require('../src/host/config');
       const dp = freshConfig.dataprep.url;
       const dr = freshConfig.documentRepository.url;
       // The three drain URLs exactly as ingestWorker.js builds them (:159/:873/:921).

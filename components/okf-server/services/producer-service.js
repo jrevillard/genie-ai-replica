@@ -14,7 +14,7 @@
 // injected siblings; authedAxios/config/logger/tracing are this shim's
 // wiring.
 
-const config = require('../config');
+const config = require('../src/host/config');
 const dbService = require('../shared-lib/db-connection-service');
 const { logger } = require('../shared-lib/logger');
 const { authedAxios } = require('./service-token');

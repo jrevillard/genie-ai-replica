@@ -14,7 +14,7 @@
 // wiring. The llm-curation and crawl-conversion lookups stay LAZY (both
 // require THIS module — the dependency stays one-way).
 
-const config = require('../config');
+const config = require('../src/host/config');
 const dbService = require('../shared-lib/db-connection-service');
 const { logger } = require('../shared-lib/logger');
 const { withSpan } = require('../shared-lib/tracing');

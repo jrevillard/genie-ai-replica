@@ -3,26 +3,26 @@
 // Repository CRUD controller — thin HTTP layer: joi validate → call service → shape
 // snake_case response → next(err) on failure. No business logic.
 
-const repoService = require('../services/repository-service');
-const sendConditional = require('../lib/conditional-get'); // #2191 — explicit 304 on matched If-None-Match
+const repoService = require('../../../../services/repository-service');
+const sendConditional = require('../lib/conditional-get.js'); // #2191 — explicit 304 on matched If-None-Match
 const { RepoError } = repoService;
-const accessControlService = require('../services/access-control-service');
-const conceptMetaService = require('../services/concept-meta-service');
-const piiService = require('../services/pii-service');
-const ingestService = require('../services/ingest-service');
-const dedupService = require('../services/concept-dedup-service');
-const splitOperation = require('../services/concept-split-operation');
-const versionService = require('../services/version-service');
-const auditService = require('../services/audit-service');
-const conceptRenameService = require('../services/concept-rename-service');
-const parserService = require('../services/parser-service');
-const scopeAuthzService = require('../services/scope-authz-service');
-const { getMeter } = require('../shared-lib/metrics');
-const { logger } = require('../shared-lib/logger');
+const accessControlService = require('../../../../services/access-control-service');
+const conceptMetaService = require('../../../../services/concept-meta-service');
+const piiService = require('../../../../services/pii-service');
+const ingestService = require('../../../../services/ingest-service');
+const dedupService = require('../../../../services/concept-dedup-service');
+const splitOperation = require('../../../../services/concept-split-operation');
+const versionService = require('../../../../services/version-service');
+const auditService = require('../../../../services/audit-service');
+const conceptRenameService = require('../../../../services/concept-rename-service');
+const parserService = require('../../../../services/parser-service');
+const scopeAuthzService = require('../../../../services/scope-authz-service');
+const { getMeter } = require('../../../../shared-lib/metrics');
+const { logger } = require('../../../../shared-lib/logger');
 // W9 (concept tree browse): the serving-read route's OTel span. The shared
 // tracing lib is a no-op unless observability is on — safe to require at the
 // top like okf-routes does.
-const { withSpan } = require('../shared-lib/tracing');
+const { withSpan } = require('../../../../shared-lib/tracing');
 const {
   createSchema,
   updateSchema,
@@ -30,37 +30,37 @@ const {
   lifecycleSchema,
   piiAckSchema,
   sinceQuerySchema
-} = require('../validators/repository-validator');
-const lifecycleService = require('../services/lifecycle-service');
-const { intentName, nameFromSource, slugFor } = require('../services/slug');
+} = require('../validators/repository-validator.js');
+const lifecycleService = require('../../../../services/lifecycle-service');
+const { intentName, nameFromSource, slugFor } = require('../../../../services/slug');
 const { assertWritable, withRepoTransition } = lifecycleService; // #2537 — the direct-mint wrap
-const bundleExportService = require('../services/bundle-export-service');
-const conformanceService = require('../services/conformance-service');
-const docRepoClient = require('../services/doc-repo-client');
-const typeInference = require('../services/type-inference-service');
-const crawlConversionService = require('../services/crawl-conversion-service');
-const producerService = require('../services/producer-service'); // Story 7.7 documents import
+const bundleExportService = require('../../../../services/bundle-export-service');
+const conformanceService = require('../../../../services/conformance-service');
+const docRepoClient = require('../../../../services/doc-repo-client');
+const typeInference = require('../../../../services/type-inference-service');
+const crawlConversionService = require('../../../../services/crawl-conversion-service');
+const producerService = require('../../../../services/producer-service'); // Story 7.7 documents import
 // The concept-document ceiling (the plan's §4 single authority). The editor
 // save is one of the three paths that enforce it — the import path splits,
 // the editor refuses, the publish gate refuses — so all three read the SAME
 // number from this module (never a local copy).
-const { maxConceptDocChars, conceptTooLargeError } = require('../services/concept-ceiling');
+const { maxConceptDocChars, conceptTooLargeError } = require('../../../../services/concept-ceiling');
 // Review !622 round 9, #78670: the suite/studio/head handlers call these
 // modules — required ONCE here instead of inside every handler (61
 // in-handler requires). The services never require this controller, so
 // there is no import cycle to defer.
-const headTestService = require('../services/head-test-service');
+const headTestService = require('../../../../services/head-test-service');
 // #2061 phase 2 (E-2): the Evaluation Context catalogue — the carrier a
 // scoped run is measured against.
-const evaluationContextService = require('../services/evaluation-context-service');
-const headSuiteService = require('../services/head-suite-service');
-const studioDraftService = require('../services/studio-draft-service');
-const ragasSuiteService = require('../services/ragas-suite-service');
+const evaluationContextService = require('../../../../services/evaluation-context-service');
+const headSuiteService = require('../../../../services/head-suite-service');
+const studioDraftService = require('../../../../services/studio-draft-service');
+const ragasSuiteService = require('../../../../services/ragas-suite-service');
 // ...and the three the topic-link/validation/autocorrect handlers called
 // for — same rule: no cycle, no reason to defer.
-const validationService = require('../services/validation-service');
-const topicLinks = require('../services/topic-link-authoring-service');
-const llmCuration = require('../services/llm-curation-service');
+const validationService = require('../../../../services/validation-service');
+const topicLinks = require('../../../../services/topic-link-authoring-service');
+const llmCuration = require('../../../../services/llm-curation-service');
 
 // Story #978 — metrics helpers (fail-soft if OTel collector is unavailable).
 // Lazy + try/catch because getMeter() may throw at module-load when the SDK
@@ -84,7 +84,7 @@ class ValidationError extends Error {
 /** Extract the acting principal + request IP for audit/metadata — the shared
  * helper (controllers/actor-from.js); the local byte-identical copy was the
  * exact duplication that file exists to prevent (review !622 wave 2, #78671). */
-const { actorFrom } = require('./actor-from');
+const { actorFrom } = require('./actor-from.js');
 
 /**
  * Default-deny authorization context (Story 6.1 — replaces the no-op
@@ -198,7 +198,7 @@ const call =
 const adminOpts = (req) => ({ authz: authzForService(req), actor: actorFrom(req) });
 const readOpts = (req) => ({ authz: authzForService(req) });
 // #2335 WI-4a — the bulk ledger's gate reuses the ONE superadmin authority.
-const { requireSuperadminGate } = require('./evaluation-context-controller');
+const { requireSuperadminGate } = require('./evaluation-context-controller.js');
 
 async function createRepo(req, res, next) {
   try {

@@ -20,7 +20,7 @@ const mockDb = require('../shared-lib/db-connection-service').__mockDb;
 const retrievalConfigService = require('../services/retrieval-config-service');
 const { resolveGraphSet } = require('../services/authz-resolver-service');
 const { callerMayTraverseRepo, filterServingByAcl, scopeSatisfies } = require('../services/access-control-service');
-const { createSchema } = require('../validators/repository-validator');
+const { createSchema } = require('../src/host/http/validators/repository-validator');
 
 const REPO = { repo_id: 'r-bali', acl: { restricted: true, required_scopes: ['okf:t:island-tourism:admin'] } };
 

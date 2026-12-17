@@ -1153,7 +1153,7 @@ function createFrontmatterService(deps) {
         });
       }
       span.setAttribute('okf.forbidden_rejected', screened.rejected.length);
-      // Ceilings are the WRITE path's (validators/repository-validator.js
+      // Ceilings are the WRITE path's (src/host/http/validators/repository-validator.js
       // TAG_LIMITS). The suggester must respect the same bounds, or it returns
       // payloads the API rejects — and because Joi rejects the whole body, a
       // curator accepting a 22-entity suggestion against a 20 ceiling loses the
@@ -1364,7 +1364,7 @@ function createFrontmatterService(deps) {
   // index.md YAML is the curator-facing projection; this function
   // is the source of truth.
   //
-  // `payload` shape (matches validators/repository-validator.js
+  // `payload` shape (matches src/host/http/validators/repository-validator.js
   // frontmatterSchema):
   //   { topic:[], entity:[], scope:'', forbidden:[], summary:'',
   //     keyword:[], _approved:[{field,value,approved_at,approved_by}],

@@ -1642,7 +1642,7 @@ describe('head-tuning ledger (#2335 review round — the regressions)', () => {
   });
 
   test('the collection bootstrap knows okf_head_tuning_ledger (deploy safety)', () => {
-    const collections = require('../db/collections');
+    const collections = require('../src/host/db/collections');
     expect(collections.COLLECTIONS).toContain('okf_head_tuning_ledger');
     expect(collections.INDEXES.okf_head_tuning_ledger).toEqual(
       expect.arrayContaining([

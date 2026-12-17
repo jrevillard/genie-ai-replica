@@ -684,7 +684,19 @@ describe('Configuration Validation Suite', () => {
       const repo = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
       const dockerfile = repo('components/pii-service/Dockerfile');
       const appPy = repo('components/pii-service/app.py');
-      const okfConfig = repo('components/okf-server/config.js');
+      // The host move (MR 4cleanup, #2711) relocated config.js into
+      // src/host/ — read whichever layout this tree carries (the same
+      // convergence doctrine the okfPii probe below applies).
+      const okfConfig =
+        ['components/okf-server/src/host/config.js', 'components/okf-server/config.js']
+          .map((p) => {
+            try {
+              return fs.readFileSync(path.join(ROOT, p), 'utf8');
+            } catch {
+              return '';
+            }
+          })
+          .find((probe) => /PII_SERVICE_URL\s*\|\|\s*'[^']+'/.test(probe)) || '';
       // The PII default moved into the hexagon (MR 4pi, #2711): the legacy
       // path is a lazy Proxy shim and carries no default. Read whichever file
       // holds it — the convergence of the two trees is still open, so either
@@ -716,7 +728,7 @@ describe('Configuration Validation Suite', () => {
       if (!pause) throw new Error('PII_CONCEPT_RETRY_PAUSE_MS default not found in okf-server pii-service.js');
       out.PII_CONCEPT_RETRY_PAUSE_MS = pause[1];
 
-      // okf-server/config.js: url || '...', parseInt(env || '...', 10)
+      // okf-server config.js (src/host or legacy root): url || '...', parseInt(env || '...', 10)
       const url = okfConfig.match(/PII_SERVICE_URL\s*\|\|\s*'([^']+)'/);
       const timeout = okfConfig.match(/PII_TIMEOUT_MS\s*\|\|\s*'(\d+)'/);
       const retries = okfConfig.match(/PII_RETRIES\s*\|\|\s*'(\d+)'/);

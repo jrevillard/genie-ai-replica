@@ -149,7 +149,7 @@ function createPiiStore({ getDb, aql }) {
       return rows.map((r) => (r && typeof r === 'object' ? r.concept_id : r)).filter((c) => typeof c === 'string');
     },
     // Lazily create the run collection + its indexes (mirrors head-suite's
-    // ensureCollection; the boot path in db/collections.js creates it too).
+    // ensureCollection; the boot path in src/host/db/collections.js creates it too).
     // The once-per-process memo lives HERE (adapter-side).
     ensureScanRuns: (() => {
       let ensured = false;

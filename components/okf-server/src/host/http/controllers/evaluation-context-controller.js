@@ -12,9 +12,9 @@
 // are the operator-facing catalogue, and a curator CONSUMES a context by
 // name, never by editing one.
 
-const evalCtxService = require('../services/evaluation-context-service');
-const { deriveScopeAuthz } = require('../services/scope-authz-service');
-const { actorFrom } = require('./actor-from');
+const evalCtxService = require('../../../../services/evaluation-context-service');
+const { deriveScopeAuthz } = require('../../../../services/scope-authz-service');
+const { actorFrom } = require('./actor-from.js');
 
 /**
  * The superadmin gate for the context write surface: the `tools-admin`

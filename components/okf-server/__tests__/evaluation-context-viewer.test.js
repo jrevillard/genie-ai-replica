@@ -72,7 +72,7 @@ const mockDb = require('../shared-lib/db-connection-service').__mockDb;
 const retrievalConfigService = require('../services/retrieval-config-service');
 const keycloakAccess = require('../services/keycloak-access-service');
 const evalCtx = require('../services/evaluation-context-service');
-const evalCtxController = require('../controllers/evaluation-context-controller');
+const evalCtxController = require('../src/host/http/controllers/evaluation-context-controller');
 
 function servingRow(overrides = {}) {
   const row = Object.assign(
@@ -248,7 +248,7 @@ describe("#2061 E-5: the composer's reads are deployment-wide powers", () => {
     // The ORDER is the contract: `/eval-contexts/groups` parsed by
     // `/eval-contexts/:id` would answer "context not found" for the
     // deployment\'s group list, and the composer would show nothing.
-    const router = require('../routes/okf-routes');
+    const router = require('../src/host/http/routers/okf-routes');
     const layers = router.stack
       .filter((l) => l.route)
       .map((l) => ({

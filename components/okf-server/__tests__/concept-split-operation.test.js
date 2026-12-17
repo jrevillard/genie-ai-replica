@@ -650,7 +650,7 @@ describe('splitConcept controller — CAP-4: the write surface holds', () => {
     auditService = { writeAudit: jest.fn().mockResolvedValue(null) };
     jest.doMock('../services/repository-service', () => repoService);
     jest.doMock('../services/audit-service', () => auditService);
-    const controller = require('../controllers/repository-controller');
+    const controller = require('../src/host/http/controllers/repository-controller');
     splitConceptHandler = controller.splitConcept;
   });
 

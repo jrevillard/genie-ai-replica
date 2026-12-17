@@ -24,7 +24,7 @@ jest.mock('../shared-lib/tracing', () => ({
 jest.mock('../services/model-config-service');
 
 const request = require('supertest');
-const { createApp } = require('../index');
+const { createApp } = require('../src/host/main');
 const keycloakAuthService = require('../shared-lib/keycloak-auth-service');
 const modelConfigService = require('../services/model-config-service');
 

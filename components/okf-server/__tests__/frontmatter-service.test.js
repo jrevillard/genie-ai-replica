@@ -31,7 +31,7 @@ const axios = require('axios');
 const modelCache = require('../services/vllm-model-cache');
 const { isolateVllmEnv } = require('./vllm-env-helper');
 const { __mockDb } = require('../shared-lib/db-connection-service');
-const { updateSchema, TAG_LIMITS } = require('../validators/repository-validator');
+const { updateSchema, TAG_LIMITS } = require('../src/host/http/validators/repository-validator');
 
 const REPO_ID = 'repo-ncd';
 

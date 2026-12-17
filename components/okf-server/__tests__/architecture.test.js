@@ -15,16 +15,11 @@ const ROOT = path.resolve(__dirname, '..');
 // Legacy areas not yet migrated into src/. One line per area; each line is
 // removed by the MR that migrates it. Empty is the final state.
 const LEGACY_ALLOWLIST = [
-  'config.js',
-  'controllers',
-  'db',
-  'index.js',
-  'lib',
-  'middleware',
-  'routes',
-  'services',
-  'validators',
-  'workers'
+  // The deferred-leaf dissolution (okf-vocabulary, arango-errors, slug,
+  // job-registry, llm-url, vllm-model-cache, the converters, and the ~20
+  // composition shims) is its own wave — #2612's consolidator scope. Every
+  // other area moved under src/host in the cleanup MR.
+  'services'
 ];
 
 // C3 ratchet: adapter -> legacy helper edges that exist today, one per line,
@@ -36,7 +31,73 @@ const LEGACY_ALLOWLIST = [
 const KNOWN_ADAPTER_IMPORTERS = [];
 // C4 ratchet: host -> legacy edges that exist today, one per line, each
 // removed by the MR that migrates the target. Equality-pinned like C3.
-const KNOWN_HOST_LEGACY_IMPORTS = [];
+const KNOWN_HOST_LEGACY_IMPORTS = [
+  // The host move's own edges onto the unmigrated services area — the
+  // ratchet shrinks as the deferred-leaf wave dissolves them.
+  'src/host/http/controllers/access-controller.js -> services/access-control-service',
+  'src/host/http/controllers/access-controller.js -> services/access-holders-service',
+  'src/host/http/controllers/access-controller.js -> services/audit-service',
+  'src/host/http/controllers/access-controller.js -> services/keycloak-access-service',
+  'src/host/http/controllers/access-controller.js -> services/producer-service',
+  'src/host/http/controllers/access-controller.js -> services/scope-authz-service',
+  'src/host/http/controllers/authz-resolver-controller.js -> services/authz-resolver-service',
+  'src/host/http/controllers/ceiling-controller.js -> services/concept-ceiling',
+  'src/host/http/controllers/ceiling-controller.js -> services/contextual-budget-mirror',
+  'src/host/http/controllers/ceiling-controller.js -> services/llm-window',
+  'src/host/http/controllers/evaluation-context-controller.js -> services/evaluation-context-service',
+  'src/host/http/controllers/evaluation-context-controller.js -> services/scope-authz-service',
+  'src/host/http/controllers/internal-controller.js -> services/concept-meta-service',
+  'src/host/http/controllers/internal-controller.js -> services/edge-service',
+  'src/host/http/controllers/internal-controller.js -> services/service-token',
+  'src/host/http/controllers/model-config-controller.js -> services/model-config-service',
+  'src/host/http/controllers/repository-controller.js -> services/access-control-service',
+  'src/host/http/controllers/repository-controller.js -> services/audit-service',
+  'src/host/http/controllers/repository-controller.js -> services/bundle-export-service',
+  'src/host/http/controllers/repository-controller.js -> services/concept-ceiling',
+  'src/host/http/controllers/repository-controller.js -> services/concept-dedup-service',
+  'src/host/http/controllers/repository-controller.js -> services/concept-meta-service',
+  'src/host/http/controllers/repository-controller.js -> services/concept-rename-service',
+  'src/host/http/controllers/repository-controller.js -> services/concept-split-operation',
+  'src/host/http/controllers/repository-controller.js -> services/conformance-service',
+  'src/host/http/controllers/repository-controller.js -> services/crawl-conversion-service',
+  'src/host/http/controllers/repository-controller.js -> services/doc-repo-client',
+  'src/host/http/controllers/repository-controller.js -> services/evaluation-context-service',
+  'src/host/http/controllers/repository-controller.js -> services/head-suite-service',
+  'src/host/http/controllers/repository-controller.js -> services/head-test-service',
+  'src/host/http/controllers/repository-controller.js -> services/ingest-service',
+  'src/host/http/controllers/repository-controller.js -> services/lifecycle-service',
+  'src/host/http/controllers/repository-controller.js -> services/llm-curation-service',
+  'src/host/http/controllers/repository-controller.js -> services/parser-service',
+  'src/host/http/controllers/repository-controller.js -> services/pii-service',
+  'src/host/http/controllers/repository-controller.js -> services/producer-service',
+  'src/host/http/controllers/repository-controller.js -> services/ragas-suite-service',
+  'src/host/http/controllers/repository-controller.js -> services/repository-service',
+  'src/host/http/controllers/repository-controller.js -> services/scope-authz-service',
+  'src/host/http/controllers/repository-controller.js -> services/slug',
+  'src/host/http/controllers/repository-controller.js -> services/studio-draft-service',
+  'src/host/http/controllers/repository-controller.js -> services/topic-link-authoring-service',
+  'src/host/http/controllers/repository-controller.js -> services/type-inference-service',
+  'src/host/http/controllers/repository-controller.js -> services/validation-service',
+  'src/host/http/controllers/repository-controller.js -> services/version-service',
+  'src/host/http/controllers/retrieval-config-controller.js -> services/retrieval-config-service',
+  'src/host/http/middleware/require-scope.js -> services/audit-service',
+  'src/host/http/middleware/require-scope.js -> services/scope-authz-service',
+  'src/host/http/routers/okf-routes.js -> services/frontmatter-service',
+  'src/host/main.js -> services/crawl-conversion-service',
+  'src/host/main.js -> services/head-suite-service',
+  'src/host/main.js -> services/llm-window',
+  'src/host/main.js -> services/pii-service',
+  'src/host/main.js -> services/ragas-suite-service',
+  'src/host/main.js -> services/studio-draft-service',
+  'src/host/workers/ingestWorker.js -> services/arango-errors',
+  'src/host/workers/ingestWorker.js -> services/audit-service',
+  'src/host/workers/ingestWorker.js -> services/concept-meta-service',
+  'src/host/workers/ingestWorker.js -> services/graph-lifecycle-service',
+  'src/host/workers/ingestWorker.js -> services/keyed-gate',
+  'src/host/workers/ingestWorker.js -> services/lifecycle-service',
+  'src/host/workers/ingestWorker.js -> services/safe-frontmatter',
+  'src/host/workers/ingestWorker.js -> services/service-token'
+];
 // Non-literal requires (deliberate plugin-style loading of routes and
 // services by name) that exist under src today, one file per line. Shrinks
 // only: convert a loader to a static map and remove its line.

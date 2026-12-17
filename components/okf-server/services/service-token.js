@@ -27,7 +27,7 @@ function build() {
   const { logger } = require('../shared-lib/logger');
   _svc = createServiceTokenClient({
     env: process.env,
-    config: () => require('../config'),
+    config: () => require('../src/host/config'),
     logger,
     createMinter: createClientCredentialsMinter,
     transport: createTokenTransport({

@@ -2,20 +2,20 @@
 // SPDX-License-Identifier: Apache-2.0
 // OKF Server — GENIE.AI Open Knowledge Format governed serving layer (skeleton).
 // Shared observability modules (tracing/metrics) MUST be required first for OTel auto-instrumentation.
-require('./shared-lib/tracing');
-require('./shared-lib/metrics');
+require('../../shared-lib/tracing');
+require('../../shared-lib/metrics');
 require('dotenv').config();
 
 const express = require('express');
 const helmet = require('helmet');
 const cors = require('cors');
 const rateLimit = require('express-rate-limit');
-const { logger } = require('./shared-lib/logger'); // shared logger — imported directly, not the full index
-const metricsMiddleware = require('./shared-lib/metrics-middleware'); // shared OTel HTTP metrics → OTLP (MELT)
-const healthRoutes = require('./routes/health-routes');
-const okfRoutes = require('./routes/okf-routes');
-const internalRoutes = require('./routes/internal-routes');
-const errorHandler = require('./middleware/error-handler');
+const { logger } = require('../../shared-lib/logger'); // shared logger — imported directly, not the full index
+const metricsMiddleware = require('../../shared-lib/metrics-middleware'); // shared OTel HTTP metrics → OTLP (MELT)
+const healthRoutes = require('./http/routers/health-routes.js');
+const okfRoutes = require('./http/routers/okf-routes.js');
+const internalRoutes = require('./http/routers/internal-routes.js');
+const errorHandler = require('./http/middleware/error-handler.js');
 
 /**
  * Create an isolated Express app (createApp pattern for testability).
@@ -58,7 +58,7 @@ function createApp() {
 if (require.main === module) {
   const app = createApp();
   const PORT = process.env.PORT || 3002;
-  const { ensureCollections } = require('./db/collections');
+  const { ensureCollections } = require('./db/collections.js');
   // Ensure the four OKF control-plane collections exist BEFORE accepting requests
   // (settles first; non-fatal — logged on failure so boot doesn't hang). The shared
   // db-connection-service retries transient failures.
@@ -68,24 +68,24 @@ if (require.main === module) {
       app.listen(PORT, () => logger.info(`OKF Server listening on port ${PORT}`));
       // Story 2.9.4: the ingestion worker drains Pending OKF files docs
       // (crawlWorker pattern). Opt-out via OKF_INGEST_WORKER_ENABLED=false.
-      const ingestWorker = require('./workers/ingestWorker');
+      const ingestWorker = require('./workers/ingestWorker.js');
       ingestWorker.start();
       // (David, 2026-09-04) stale conversions self-heal on EVERY restart —
       // the sweep was lazy (first startConversion) and dead jobs sat in the
       // UI lanes until someone started a new conversion. Boot-time, one-shot.
-      require('./services/crawl-conversion-service')
+      require('../../services/crawl-conversion-service')
         .sweepInterruptedOnce()
         .catch((err) => logger.error('Conversion boot sweep failed (non-fatal)', { error: err.message }));
       // 1-8g-w (2026-10-11): same self-heal for async suite runs — the
       // in-memory run lock dies with the process, so every 'running'
       // placeholder after a restart is an orphan. Mark them failed (the
       // poll-side lazy reap in getRunSuite covers the no-restart crash).
-      require('./services/head-suite-service')
+      require('../../services/head-suite-service')
         .sweepInterruptedRuns()
         .catch((err) => logger.error('Head-suite run boot sweep failed (non-fatal)', { error: err.message }));
       // Story 8-6: same orphan self-heal for async RAGAS benchmark runs
       // (ragas_run placeholders share the okf_head_test_runs collection).
-      require('./services/ragas-suite-service')
+      require('../../services/ragas-suite-service')
         .sweepInterruptedRuns()
         .catch((err) => logger.error('RAGAS run boot sweep failed (non-fatal)', { error: err.message }));
       // Story 10.5: same shape for the Studio wizard's resumable curation draft —
@@ -93,13 +93,13 @@ if (require.main === module) {
       // is gone (incl. repos deleted before the cascade shipped). Boot-only
       // would never reap in a quiet studio, so saveDraft also triggers this
       // through the same throttled entry point.
-      require('./services/studio-draft-service')
+      require('../../services/studio-draft-service')
         .sweepStaleDrafts()
         .catch((err) => logger.error('Studio draft boot sweep failed (non-fatal)', { error: err.message }));
       // Same self-heal for async repo-wide PII concept rescans: the in-memory
       // scan lock dies with the process, so every 'running' placeholder after
       // a restart is an orphan whose poll would otherwise spin forever.
-      require('./services/pii-service')
+      require('../../services/pii-service')
         .sweepInterruptedScans()
         .catch((err) => logger.error('PII scan boot sweep failed (non-fatal)', { error: err.message }));
       // #1205: the concept-document CEILING is derived from the serving-model
@@ -108,7 +108,7 @@ if (require.main === module) {
       // here and refreshed on the cache's TTL; until the first probe
       // settles, the ceiling falls back to its static default. Non-fatal:
       // an endpoint that cannot be reached must not stop the server.
-      const windowRefresh = require('./services/llm-window').startWindowRefresh();
+      const windowRefresh = require('../../services/llm-window').startWindowRefresh();
       // The SUCCESS line is applyWindow's own state-change log
       // (ceiling.window.discovered / .overridden) — logging it again here
       // was one incident, two lines. The boot path keeps only the failure

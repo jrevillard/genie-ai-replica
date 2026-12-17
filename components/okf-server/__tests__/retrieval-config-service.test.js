@@ -23,7 +23,7 @@ jest.mock('../services/audit-service', () => ({
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
 const auditService = require('../services/audit-service');
 const svc = require('../services/retrieval-config-service');
-const validator = require('../validators/retrieval-config-validator');
+const validator = require('../src/host/http/validators/retrieval-config-validator');
 
 function repoRow(overrides) {
   return Object.assign(

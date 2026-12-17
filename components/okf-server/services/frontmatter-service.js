@@ -18,7 +18,7 @@ const axios = require('axios');
 // Single source of truth for the tag ceilings — the SAME constants the write
 // path validates against. See the domain cap() definition for why the
 // suggester cannot be allowed to exceed them.
-const { TAG_LIMITS } = require('../validators/repository-validator');
+const { TAG_LIMITS } = require('../src/host/http/validators/repository-validator');
 const { createJobRegistry } = require('./job-registry');
 
 // ---------- Config (env-driven; env vars match the docker-compose template) ----------

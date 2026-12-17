@@ -8,7 +8,7 @@
 
 const express = require('express');
 const router = express.Router();
-const ctrl = require('../controllers/internal-controller');
+const ctrl = require('../controllers/internal-controller.js');
 
 // Dataprep completion callback for a concept (indexed|failed + edges).
 // BOTH methods: dataprep's _update_doc_status issues a PATCH (mirroring the

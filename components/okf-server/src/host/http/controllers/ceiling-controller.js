@@ -15,9 +15,9 @@
 // LIVE effective ceiling, read from the LIVE server — not a second
 // derivation in the smoke (which would be the drift the spec forbids).
 
-const { effectiveCeiling } = require('../services/concept-ceiling');
-const llmWindow = require('../services/llm-window');
-const { budgetTerms, deriveCeiling, CHARS_PER_TOKEN } = require('../services/contextual-budget-mirror');
+const { effectiveCeiling } = require('../../../../services/concept-ceiling');
+const llmWindow = require('../../../../services/llm-window');
+const { budgetTerms, deriveCeiling, CHARS_PER_TOKEN } = require('../../../../services/contextual-budget-mirror');
 
 /**
  * GET /api/okf/admin/ceiling — the effective ceiling and its provenance.

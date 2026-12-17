@@ -3,7 +3,7 @@
 // #2431 — the PII ack-currency rule, server-side. Deliberately its OWN module:
 // lifecycle consumes it at module load, and pulling it from pii-service would
 // drag the sidecar HTTP client (and the whole config surface) into every
-// consumer — suites that jest.mock('../config') without piiService would fail
+// consumer — suites that jest.mock('../src/host/config') without piiService would fail
 // at load (measured: producer-documents, ingest-worker). Db + logger only.
 //
 // Mirrors piiReview.js isAckCurrent exactly: the ack must cover the CURRENT

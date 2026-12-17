@@ -7,7 +7,6 @@
  * adapter concerns — the domain passes repo ids and the UTC date only.
  */
 const PORT_MEMBERS = ['repoMetrics', 'debtByRepos'];
-module.exports = { PORT_MEMBERS };
 
 /**
  * @callback repoMetrics — the per-repo COLLECT AGGREGATE projection
@@ -15,3 +14,4 @@ module.exports = { PORT_MEMBERS };
  * @callback debtByRepos — the cross-repo COLLECT-INTO aggregation (#948);
  *   mirrors repoMetrics' field names exactly.
  */
+module.exports = { PORT_MEMBERS };

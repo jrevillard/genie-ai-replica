@@ -5,7 +5,7 @@
 // write-through MUTABLE STATIC_VALUES, ownKeys dedupe, gOPD VALUE
 // descriptors, NO bind in the get trap.
 
-const STATIC_VALUES = { HARD_ERROR_CODES: require('../src/domain/conformance/service').HARD_ERROR_CODES };
+const STATIC_VALUES = {};
 let cached = null;
 const promote = (name) =>
   function () {
@@ -46,6 +46,7 @@ function build() {
     logger
   });
   Object.assign(STATIC_VALUES, {
+    HARD_ERROR_CODES: domain.HARD_ERROR_CODES,
     validateConcept: promote('validateConcept'),
     persistConformanceIssues: promote('persistConformanceIssues'),
     getRepoMetrics: promote('getRepoMetrics'),

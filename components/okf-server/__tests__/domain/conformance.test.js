@@ -153,16 +153,24 @@ describe('the metric aggregations', () => {
 describe('the arangodb adapter', () => {
   test('asserts the port and answers the awaited-cursor shape', async () => {
     const cursor = { all: async () => [{ concept_count: 5, has_reserved_index: false }] };
+    const query = jest.fn(async () => cursor);
     const getDb = async () => ({
       collection: () => ({}),
-      query: jest.fn(async () => cursor)
+      query
     });
     const store = createConformanceStore({ getDb, aql: (strings, ...vals) => ({ strings, vals }) });
     for (const op of PORT_OPS) expect(typeof store[op]).toBe('function');
     expect(await store.repoMetrics('r1', '2026-12-17')).toEqual([{ concept_count: 5, has_reserved_index: false }]);
     expect(await store.debtByRepos(['a'], '2026-12-17')).toEqual([{ concept_count: 5, has_reserved_index: false }]);
-    // the collection + repo filter + the injected today are IN the rendered query
-    const q = getDb ? null : null;
-    void q;
+    // the repo filter + the injected today ride the rendered binds; the
+    // aggregation shape is IN the template strings
+    const rendered = query.mock.calls[0][0];
+    expect(rendered.vals[1]).toBe('r1');
+    expect(rendered.vals[2]).toBe('2026-12-17');
+    expect(rendered.strings.join('')).toContain('COLLECT AGGREGATE');
+    expect(rendered.strings.join('')).toContain('FILTER d.repo_id ==');
+    const debt = query.mock.calls[1][0];
+    expect(debt.vals[0]).toEqual(['a']);
+    expect(debt.strings.join('')).toContain('COLLECT repo = d.repo_id');
   });
 });

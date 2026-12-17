@@ -561,11 +561,10 @@ _GRAPH_CALL_CEILING_SECONDS = _GRAPH_CALL_ATTEMPTS * _GRAPH_CALL_ATTEMPT_SECONDS
 # ladder still fails gets two more full passes — per-document rounds r1 and
 # r2, each document through the same resilient ladder. The derivation prices
 # that WHOLE designed envelope per chunk: the rounds x the retry attempts x
-# the SDK ladder. Pricing the SDK ladder alone re-created the #2522 shape one
-# ladder up: the derived default expired on a sustained gateway storm the
-# resilience ladder exists to absorb — the ingest failed and retracted the
-# partial graph while the startup warning considered the budget sufficient.
-# The backoff and storm-wait seconds ride in the headroom. They DO stack on
+# the SDK ladder. (Why: pricing the SDK ladder alone expired the derived
+# default on a sustained gateway storm — the #2522 shape one ladder up; the
+# derivation-history comment at the default carries the full story.) The
+# backoff and storm-wait seconds ride in the headroom. They DO stack on
 # the ladder — the storm wait runs before each attempt, and the cooldown one
 # failure arms is waited out in full before the next attempt starts — but at
 # the shipped caps the whole phase's waits and backoffs stay under ~41,000 s
@@ -579,18 +578,20 @@ _GRAPH_LLM_RESILIENCE_ROUNDS = 3  # forward + r1 + r2 (see _process_batch)
 def _llm_retry_attempts() -> int:
     """``OKF_LLM_RETRY_ATTEMPTS`` through ONE shared read.
 
-    Two import-time sites in this module read it — the envelope derivation
-    below and the resilience block's ``_LLM_RETRY_ATTEMPTS`` global — and
-    a second parser would drift (the #1588 shape: a site that misses the
-    shared value silently falls back to its code default while its sibling
-    uses the deployment's). An unusable value fails the import loudly here,
-    exactly as the resilience block's own read always has.
+    Both import-time readers bind straight under this parser — the
+    ``_LLM_RETRY_ATTEMPTS`` global below (the envelope and the startup
+    warning print it; the resilient ladder at the bottom of the module runs
+    on the same global) — and a second parser would drift (the #1588 shape:
+    a site that misses the shared value silently falls back to its code
+    default while its sibling uses the deployment's). An unusable value
+    fails the import loudly here, exactly as the resilience block's own
+    read always has.
     """
     return max(1, int(os.getenv("OKF_LLM_RETRY_ATTEMPTS", "5") or 5))
 
 
-_GRAPH_RESILIENT_ATTEMPTS = _llm_retry_attempts()
-_GRAPH_CHUNK_ENVELOPE_SECONDS = _GRAPH_LLM_RESILIENCE_ROUNDS * _GRAPH_RESILIENT_ATTEMPTS * _GRAPH_CALL_CEILING_SECONDS
+_LLM_RETRY_ATTEMPTS = _llm_retry_attempts()  # ONE import-time read — see the parser above
+_GRAPH_CHUNK_ENVELOPE_SECONDS = _GRAPH_LLM_RESILIENCE_ROUNDS * _LLM_RETRY_ATTEMPTS * _GRAPH_CALL_CEILING_SECONDS
 
 
 # The DATAPREP_GRAPH_BATCH_SIZE fallback (unset/empty/non-numeric) — one
@@ -847,7 +848,7 @@ def _warn_if_phase_ceiling_too_low(
             f"{_PHASE_REFERENCE_CHUNKS} chunks / DATAPREP_GRAPH_BATCH_SIZE ({ref_batch_size}) = "
             f"{ref_batches} batches / the batch gate ({MAX_CONCURRENT_BATCHES}) = "
             f"{ref_waves} waves x {ref_batch_size} chunks x the graph call's envelope "
-            f"({_GRAPH_LLM_RESILIENCE_ROUNDS} rounds x {_GRAPH_RESILIENT_ATTEMPTS} resilient attempts x "
+            f"({_GRAPH_LLM_RESILIENCE_ROUNDS} rounds x {_LLM_RETRY_ATTEMPTS} resilient attempts x "
             f"{_GRAPH_CALL_ATTEMPTS:.0f} SDK attempts x {_GRAPH_CALL_ATTEMPT_SECONDS:.0f} s) = "
             f"{graph_needed:.0f} s. "
             "A graph phase that expires FAILS the ingest and retracts the partial graph (it has "
@@ -1925,7 +1926,8 @@ async def _safe_log(write_ingestion_log, file_id, level, component, message):
 # 4xx (auth/model errors) fail fast. Honest accounting is untouched: when
 # retries exhaust, the row fails loudly through the 'Ingestion Error' path —
 # resilience must NEVER reintroduce silent success (the P0 lesson).
-_LLM_RETRY_ATTEMPTS = _llm_retry_attempts()  # ONE shared parser with the envelope derivation (#2809)
+# (_LLM_RETRY_ATTEMPTS binds beside the shared parser, at the envelope
+# derivation — the only knob of this block defined off-block.)
 _LLM_RETRY_BASE_MS = max(250, int(os.getenv("OKF_LLM_RETRY_BASE_MS", "2000") or 2000))
 _LLM_RETRY_MAX_MS = max(_LLM_RETRY_BASE_MS, int(os.getenv("OKF_LLM_RETRY_MAX_MS", "90000") or 90000))
 _LLM_STORM_COOLDOWN_S = max(0, int(os.getenv("OKF_LLM_STORM_COOLDOWN_S", "20") or 20))

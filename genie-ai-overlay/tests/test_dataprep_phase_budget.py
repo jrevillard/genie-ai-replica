@@ -17,8 +17,10 @@ import ast
 import asyncio
 import contextlib
 import gc
+import inspect
 import json
 import sys
+import textwrap
 import time
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -1177,20 +1179,27 @@ class TestThePhaseCeilingMustOutliveTheRetryLadder:
     def test_the_graph_envelope_prices_the_resilience_ladder_and_both_retry_rounds(self):
         """The derived budget prices what the phase actually runs (#2809).
 
-        The two graph call sites run inside ``_call_llm_resilient``, which
-        re-runs a transient-failed batch call up to ``OKF_LLM_RETRY_ATTEMPTS``
-        times (each attempt burning the vendored SDK ladder per chunk), and
-        a batch whose forward ladder still fails gets two more full passes —
-        per-document rounds r1 and r2, each document through the same
-        resilient ladder. Excluding those rounds re-created the #2522 shape
-        one ladder up: the derived default expired on a sustained gateway
-        storm the resilience design exists to absorb, failing the ingest and
-        retracting the partial graph while the startup warning considered the
-        budget sufficient.
+        The per-chunk envelope composes from the resilient retry attempts
+        and the vendored SDK ladder, multiplied by the forward + r1 + r2
+        rounds — the ``_GRAPH_LLM_RESILIENCE_ROUNDS`` comment in the module
+        carries the mechanics and the headroom arithmetic. This test pins
+        the two halves a prose pin cannot: the round count against the
+        ACTUAL call structure of ``_process_batch`` (the file's contract-scan
+        precedent — a mirrored constant is guarded by a mechanism, not a
+        discipline sentence), and the envelope against its composition, so
+        a restated literal fails here instead of silently re-narrowing the
+        budget.
         """
-        assert dataprep._GRAPH_LLM_RESILIENCE_ROUNDS == 3, (
-            "the envelope's round count is forward + r1 + r2 — a change to the retry "
-            "rounds in _process_batch moves this constant with it"
+        source = ast.parse(textwrap.dedent(inspect.getsource(dataprep.GenieArangoDataprep._process_batch)))
+        retry_round_calls = sum(
+            isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "_retry_round"
+            for node in ast.walk(source)
+        )
+        assert retry_round_calls == dataprep._GRAPH_LLM_RESILIENCE_ROUNDS - 1, (
+            "_process_batch's post-forward retry rounds moved but _GRAPH_LLM_RESILIENCE_ROUNDS "
+            "still prices the old structure — move the constant with it (forward + rounds). "
+            "A retry re-gated behind a new condition stays invisible here: that is a gate "
+            "knob's axis, not the round count's."
         )
         envelope = dataprep._GRAPH_CHUNK_ENVELOPE_SECONDS
         assert envelope == (
@@ -1198,14 +1207,6 @@ class TestThePhaseCeilingMustOutliveTheRetryLadder:
             * dataprep._llm_retry_attempts()
             * dataprep._GRAPH_CALL_CEILING_SECONDS
         ), "the envelope must compose from the resilient attempts and the SDK ladder, not restate a number"
-        assert dataprep._llm_retry_attempts() == dataprep._LLM_RETRY_ATTEMPTS, (
-            "the derivation and the resilient wrapper must read OKF_LLM_RETRY_ATTEMPTS through "
-            "the one parser — two parsers drift (the #1588 shape)"
-        )
-        assert dataprep._GRAPH_RESILIENT_ATTEMPTS == dataprep._LLM_RETRY_ATTEMPTS, (
-            "the startup warning prints _GRAPH_RESILIENT_ATTEMPTS while the phase runs on "
-            "_LLM_RETRY_ATTEMPTS — the printed arithmetic must describe what actually runs"
-        )
 
     def test_the_wave_count_is_what_binds_at_the_defaults(self):
         """The single-call constraint is necessary and NOT sufficient.

@@ -145,6 +145,19 @@ describe('TranslationService', () => {
     ...overrides
   });
 
+  // A service whose bound is read from the env at load: the deadline knob is
+  // read at module load, so changing it means re-requiring under isolation.
+  // Shared by the plain-text bound tests and the in-flight waiter tests.
+  const svcWithBound = (timeoutMs) => {
+    setEnv('TRANSLATION_TIMEOUT_MS', timeoutMs);
+    jest.isolateModules(() => {
+      translationService = require('../../services/translation-service');
+    });
+    translationService.initialized = true;
+    translationService.backend = new CpuTranslateBackend();
+    return translationService;
+  };
+
   describe('constructor', () => {
     it('should create instance with correct defaults', () => {
       expect(translationService.backend).toBeNull();
@@ -525,6 +538,93 @@ describe('TranslationService', () => {
       const result = await translationService.translate(['hello', 'world'], 'en', 'fr');
       expect(translationService.backend.translate).toHaveBeenCalledWith(['hello', 'world'], 'en', 'fr');
       expect(result).toEqual(['translated text']);
+    });
+  });
+
+  describe('the plain-text translation bound (#2797)', () => {
+    // translate() had no deadline of its own: the #2666 knob bounded only the
+    // markdown pipeline, so a POST /api/translate against a backend that never
+    // answered pended forever (on the GPU backend, for N×30s across the
+    // sequential per-text loop). The plain-text path now races the SAME knob.
+
+    it('refuses a plain-text translation that runs past TRANSLATION_TIMEOUT_MS', async () => {
+      // The bound is wired to the KNOB, not to a constant: 50 ms is far inside
+      // the shipped one-hour default, so a rejection this early proves the env
+      // value armed the timer. The catch is attached before the clock moves,
+      // so a rejection never surfaces as an unhandled rejection.
+      const svc = svcWithBound('50');
+      svc.backend.translate.mockImplementation(() => new Promise(() => {}));
+      jest.useFakeTimers();
+      const settled = svc.translate(['hello'], 'en', 'fr').catch((error) => error);
+      // The advance is ASYNC on purpose: the rejection travels through the
+      // race's internals and the async method's own await before it reaches
+      // `settled`, and a sync advance leaves that chain queued behind the
+      // PENDING sentinel below. Flushing the microtasks inside the advance
+      // lets the sentinel mean what it claims — "nothing settled at all".
+      await jest.advanceTimersByTimeAsync(51);
+      const error = await Promise.race([settled, Promise.resolve('PENDING')]);
+      expect(error).not.toBe('PENDING');
+      expect(error.message).toMatch(/Translation timeout after 50ms/);
+    });
+
+    it('resolves a plain-text translation that finishes within the bound', async () => {
+      jest.useFakeTimers();
+      const svc = svcWithBound('5000');
+      svc.backend.translate.mockResolvedValue(['translated text']);
+      const result = await svc.translate(['hello'], 'en', 'fr');
+      expect(result).toEqual(['translated text']);
+    });
+
+    it('clears the deadline timer once the plain-text translation settles', async () => {
+      // Left pending, every translation would keep the bound's timer alive and
+      // the process could not exit while one was outstanding — the same
+      // discipline the markdown race follows.
+      jest.useFakeTimers();
+      const timersBefore = jest.getTimerCount();
+      const svc = svcWithBound('5000');
+      svc.backend.translate.mockResolvedValue(['translated text']);
+      await svc.translate(['hello'], 'en', 'fr');
+      expect(jest.getTimerCount()).toBe(timersBefore);
+    });
+  });
+
+  describe('the markdown in-flight waiter bound (#2797)', () => {
+    // A second request for the same document waits on the in-flight promise.
+    // It used to take that promise RAW: only the request that created the
+    // entry carried the deadline, so every waiter could outlive the knob
+    // (the exact failure class #2797 fixes for the plain-text route).
+    const svcWithHangingMarkdown = (timeoutMs) => {
+      const svc = svcWithBound(timeoutMs);
+      svc.backendType = 'stub';
+      svc.backend.translate.mockImplementation(() => new Promise(() => {}));
+      // The markdown pipeline is injected: the service loads unified and
+      // remark through a dynamic import, which Jest cannot intercept (see
+      // the TODO at the top).
+      svc.unified = () => ({
+        use: () => ({
+          parse: () => ({ type: 'root' }),
+          stringify: () => 'TRANSLATED'
+        })
+      });
+      svc.remarkParse = {};
+      svc.remarkStringify = {};
+      svc.visit = (tree, type, callback) => callback({ value: 'hello' });
+      return svc;
+    };
+
+    it('bounds a waiter on an in-flight translation at the deadline too', async () => {
+      const svc = svcWithHangingMarkdown('50');
+      jest.useFakeTimers();
+      const creator = svc.translateMarkdown('hello', 'en', 'fr').catch((error) => error);
+      const waiter = svc.translateMarkdown('hello', 'en', 'fr').catch((error) => error);
+      // Same flush discipline as the plain-text bound test above: the sync
+      // advance would leave the rejection chain queued behind the sentinel.
+      await jest.advanceTimersByTimeAsync(51);
+      const creatorError = await Promise.race([creator, Promise.resolve('PENDING')]);
+      expect(creatorError).not.toBe('PENDING');
+      const waiterError = await Promise.race([waiter, Promise.resolve('PENDING')]);
+      expect(waiterError).not.toBe('PENDING');
+      expect(waiterError.message).toMatch(/Translation timeout after 50ms/);
     });
   });
 

@@ -107,6 +107,10 @@ COPY genie-ai-overlay/tracing.py /app/tracing.py
 # Copy shared TTL-cached model probe (importable as core.model_cache from PYTHONPATH=/app)
 COPY genie-ai-overlay/core/model_cache.py /app/core/model_cache.py
 
+# Copy the shared tolerant int env parser (importable as core.env).
+# core.model_cache's TTL resolution reads MODEL_DETECT_TTL through it.
+COPY genie-ai-overlay/core/env.py /app/core/env.py
+
 # Copy the shared model-endpoint HTTP budget policy (importable as
 # core.model_http_policy). Retriever's config resolves both the LLM budget (for
 # the ChatOpenAI summarizer) and the TEI budget (for the embedding client)

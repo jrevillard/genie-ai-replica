@@ -35,6 +35,7 @@ sys.path.insert(0, str(OVERLAY_ROOT))
 # pytest.ini collects this directory alongside tests/, so the stubs are already
 # in place by the time this module is imported.
 import dataprep.genieai_dataprep_arangodb as dataprep  # noqa: E402
+from core import model_cache as core_model_cache  # noqa: E402
 from tests.test_model_http_policy import _called_name  # noqa: E402
 
 
@@ -49,13 +50,31 @@ def _workable_contextual_window(monkeypatch):
     the per-chunk output reservation (512 x batch 4), so every
     real-contextualization test below would be gated out at the derivation
     with DEGRADED_WINDOW_TOO_SMALL before the phase logic it exists to test
-    runs. Stub the discovery seam (dataprep's from-import binding) with a
-    default-profile window instead.
+    runs. Stub the discovery seam with a default-profile window instead.
+
+    Since #1202 the discovery RUN in core.model_cache
+    (``resolve_serving_window``), so the core binding is stubbed too — a
+    one-seam stub would leave the per-model lookup probing the real
+    VLLM_ENDPOINT (localhost:8000) and decide these tests' window by what
+    that host answers. dataprep's own from-import binding keeps its stub for
+    the module-local reads (override-mismatch compare, per-model guard). The
+    extra ``model=None`` keyword is the #1202 per-model lookup parameter.
     """
-    monkeypatch.setattr(dataprep, "get_max_model_len", lambda _url, _ttl=None: 65536)
+    monkeypatch.setattr(core_model_cache, "get_max_model_len", lambda _url, _ttl=None, model=None: 65536)
+    # The per-model path reads the "windows" field through _cached_field, not
+    # through get_max_model_len: stub it too, or a deployment that names a
+    # model (VLLM_MODEL_ID) makes the lookup probe VLLM_ENDPOINT for real.
+    monkeypatch.setattr(core_model_cache, "_model_window", lambda _url, _ttl, _model: (65536, "exact"))
     # The model id comes from the same probe; stubbing it too keeps the suite
     # from making real outbound HTTP calls (a probe that answers, or hangs,
-    # would decide what these tests measure).
+    # would decide what these tests measure) — core's because the client
+    # build's require_model_id resolves through the core binding.
+    monkeypatch.setattr(core_model_cache, "get_model_id", lambda _url, _ttl=None: "test-model")
+    # dataprep's own from-import bindings are stubbed as well: the module
+    # reads them for the override tier's discovered-window comparison and for
+    # the mismatch guard's model id. Neither is reached by the current tests,
+    # but an unbound read there would probe VLLM_ENDPOINT for real.
+    monkeypatch.setattr(dataprep, "get_max_model_len", lambda _url, _ttl=None, model=None: 65536)
     monkeypatch.setattr(dataprep, "get_model_id", lambda _url, _ttl=None: "test-model")
 
 
@@ -1402,9 +1421,12 @@ class TestTheEnvReferencePageKeepsEveryReadRow:
         the subscript branch matches nothing there — deleting it would keep
         every green test green. This fixture pins each shape the walk claims:
         the four call shapes (os.getenv, an ``os.environ.get`` attribute
-        call, a ``*_env``-suffixed parser, an ``_env``-prefixed parser such
-        as the module's ``_env_int``), the subscript read, and the two
-        non-reads (a subscript WRITE and a non-os subscript).
+        call, a ``*_env``-suffixed parser such as ``core.env.int_env`` —
+        the shape the module's int knobs read through since #1203 — and an
+        ``_env``-prefixed parser, pinned by the synthetic module below: no
+        production reader uses that shape since the consolidation), the
+        subscript read, and the two non-reads (a subscript WRITE and a
+        non-os subscript).
         """
         synthetic = (
             "A = os.getenv('DATAPREP_GETENV_SHAPE', 'x')\n"

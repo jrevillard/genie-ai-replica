@@ -168,7 +168,11 @@ const documentFileService = {
   async ingestFile(fileId) {
     try {
       // This corresponds to the backend route: POST /api/files/:fileId/ingest
-      const response = await apiClient.create(`/files/${fileId}/ingest`);
+      // #1261: a 409 is dataprep's idempotency guard — an ingest for this
+      // file is ALREADY running, so the caller (FileDetailsDialog) owns the
+      // display of that outcome and the global error toast must stay silent
+      // for exactly that status.
+      const response = await apiClient.create(`/files/${fileId}/ingest`, {}, { silentStatuses: [409] });
       return response.data;
     } catch (error) {
       console.error(`Error ingesting file ${fileId}:`, error);

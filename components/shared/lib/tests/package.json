@@ -1,7 +1,7 @@
 {
     "name": "shared-lib-test",
     "version": "1.0.0",
-    "description": "Test suite for the polyglot db connection service.",
+    "description": "Test suite for the db connection service.",
     "main": "index.js",
     "scripts": {
         "test": "jest --verbose"

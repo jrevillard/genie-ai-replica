@@ -534,6 +534,8 @@ export default {
       ingest: 'Proses',
       confirmIngestSelected: "Apakah Anda yakin ingin memproses {'{'}count{'}'} file yang dipilih?",
       ingestQueuedSuccess: "{'{'}count{'}'} file telah dimasukkan ke antrian untuk diproses.",
+      ingestQueuedWithDuplicates:
+        "{'{'}count{'}'} file telah dimasukkan ke antrian untuk diproses; {'{'}duplicates{'}'} sedang berjalan.",
       ingestQueuedError: 'Terjadi kesalahan selama proses pemrosesan batch.',
       ingestPartialFailure:
         "{'{'}successCount{'}'} dari {'{'}count{'}'} file berhasil diproses. Gagal: {'{'}detail{'}'}",
@@ -1600,6 +1602,7 @@ export default {
       viewError: 'Tidak dapat memuat file untuk ditampilkan.',
       ingestSuccess: 'File telah berhasil dimasukkan antrian untuk diproses.',
       ingestError: 'Gagal memulai proses ingest.',
+      ingestAlreadyRunning: 'File ini sedang dalam proses ingest.',
       retractSuccess: 'File telah berhasil ditarik kembali.',
       retractError: 'Gagal menarik kembali file.',
       deleteSuccess: 'File berhasil dihapus.',
@@ -1841,7 +1844,11 @@ export default {
       dedupFailed: 'Pemindaian duplikat gagal.',
       dedupJobVanished: 'Tugas deduplikasi menghilang sebelum menjawab.',
       dedupStillRunning: 'Analisis masih berjalan di server — buka kembali Studio nanti untuk melihat hasilnya.',
-      dedupJobNotVisible: 'Tugas analisis tidak pernah terlihat — coba lagi.'
+      dedupJobNotVisible: 'Tugas analisis tidak pernah terlihat — coba lagi.',
+      fetchReposFailed: 'Pengambilan repositori gagal.',
+      fetchConceptsFailed: 'Pengambilan konsep gagal.',
+      dedupPruneFailed: 'Penghapusan duplikat gagal.',
+      topicLinkStartFailed: 'Memulai proses penautan topik gagal.'
     },
     models: {
       title: 'Konfigurasi model',

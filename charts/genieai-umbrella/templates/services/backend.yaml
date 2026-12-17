@@ -126,8 +126,12 @@ application parses the value with a minimum of 1 and falls back to its
 own 30 s default for anything below, so a 0 in the manifest buys the
 default, not an immediate failure. */ -}}
 {{- if not (kindIs "invalid" $probeTimeout) -}}
+{{- /* int before toString, like the sibling ms bound below: values-sourced
+numbers decode as float64 and printf "%v"/toString would spell 1000000
+as "1e+06", which parseInt reads as 1 (#2800). The application's own
+parse truncates a fraction the same way. */ -}}
 {{- $translationEnv = concat $translationEnv (list
-    (dict "name" "TRANSLATION_PROBE_TIMEOUT_SECONDS" "value" (printf "%v" $probeTimeout))) -}}
+    (dict "name" "TRANSLATION_PROBE_TIMEOUT_SECONDS" "value" ($probeTimeout | int | toString))) -}}
 {{- end -}}
 {{- $translationTimeoutMs := $translation.timeoutMs -}}
 {{- /* Same presence check as the probe budget above: Sprig truthiness
@@ -137,8 +141,7 @@ back to its own 1 h default for anything below, and values above
 2147483647 saturate at that ceiling (#2666). */ -}}
 {{- if not (kindIs "invalid" $translationTimeoutMs) -}}
 {{- /* int before toString: values-sourced numbers decode as float64 and
-printf "%v"/toString would spell 3600000 as "3.6e+06" (the sibling probe
-budget only got away with %v because 30 < 1e6). */ -}}
+printf "%v"/toString would spell 3600000 as "3.6e+06". */ -}}
 {{- $translationEnv = concat $translationEnv (list
     (dict "name" "TRANSLATION_TIMEOUT_MS" "value" ($translationTimeoutMs | int | toString))) -}}
 {{- end -}}
@@ -182,13 +185,13 @@ in hybrid mode — MUST match the retriever's own ARANGO_GRAPH_NAME
     (dict "name" "KEYCLOAK_BROWSER_ISSUER" "value" (index ($dataKeycloak | default dict) "browserIssuer" | default "" | toString))
     (dict "name" "OKF_ENABLED" "value" (ternary "1" "0" (eq true (index $okf "enabled"))))
     (dict "name" "OKF_SERVER_URL" "value" (include "genieai-umbrella.okfServerURL" .))
-    (dict "name" "OKF_RETRIEVAL_CONFIG_TTL_MS" "value" (index ($okf.retrievalConfig | default dict) "ttlMs" | default "30000" | toString))
-    (dict "name" "OKF_RETRIEVAL_CONFIG_TIMEOUT_MS" "value" (index ($okf.retrievalConfig | default dict) "timeoutMs" | default "3000" | toString))
+    (dict "name" "OKF_RETRIEVAL_CONFIG_TTL_MS" "value" (include "genieai-umbrella.numEnvValue" (dict "value" (index ($okf.retrievalConfig | default dict) "ttlMs") "default" "30000")))
+    (dict "name" "OKF_RETRIEVAL_CONFIG_TIMEOUT_MS" "value" (include "genieai-umbrella.numEnvValue" (dict "value" (index ($okf.retrievalConfig | default dict) "timeoutMs") "default" "3000")))
     (dict "name" "OTEL_EXPORTER_OTLP_ENDPOINT" "value" (include "genieai-umbrella.otlpEndpoint" .))
     (dict "name" "ENABLE_OBSERVABILITY" "value" (include "genieai-umbrella.observabilityEnabledFlag" .))
     (dict "name" "TRANSLATION_CACHE" "value" "on")
     (dict "name" "TRANSLATION_CACHE_HOST" "value" (printf "redis-cache.%s.svc.cluster.local" $ns))
-    (dict "name" "TRANSLATION_CACHE_PORT" "value" ($servicesRedisCache.port | default 6379 | toString))
+    (dict "name" "TRANSLATION_CACHE_PORT" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $servicesRedisCache.port "default" "6379")))
     (dict "name" "STREAMING_TRANSLATION_ENABLED" "value" (include "genieai-umbrella.strictBoolEnvValue" (dict "value" $translation.streamingEnabled "default" true "path" "services.backend.translation.streamingEnabled")))
     (dict "name" "AGENT_ENABLED" "value" (ternary "1" "0" (eq true (index $agent "enabled"))))
     (dict "name" "AGENT_SERVICE_URL" "value" (printf "http://agent-service:%d" $agentPort))

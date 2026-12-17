@@ -149,6 +149,32 @@ describe('TranslationService', () => {
     return translationService;
   };
 
+  // An endpoint of its own says "GPU API configured" even with no GPU node
+  // host — a deployment may route through a proxy that sets only this.
+  const gpuApi = (overrides = {}) => ({
+    endpointExplicit: true,
+    init: jest.fn().mockResolvedValue(undefined),
+    getLanguageCode: (l) => l,
+    translate: mockGpuTranslate,
+    ...overrides
+  });
+
+  // A service whose bound is read from the env at load: the deadline knob is
+  // read at module load, so changing it means re-requiring under isolation.
+  // Shared by the plain-text bound tests and the in-flight waiter tests.
+  const svcWithBound = (timeoutMs) => {
+    setEnv('TRANSLATION_TIMEOUT_MS', timeoutMs);
+    jest.isolateModules(() => {
+      translationService = require('../../src/host/chat/translation-service').setAdapterDeps({
+        createRedisCacheClient: require('../../src/adapters/redis/cache-client').createRedisCacheClient,
+        CpuTranslateBackend,
+        GpuTranslateBackend
+      });
+    });
+    translationService.initialized = true;
+    translationService.backend = new CpuTranslateBackend();
+    return translationService;
+  };
   describe('constructor', () => {
     it('should create instance with correct defaults', () => {
       expect(translationService.backend).toBeNull();
@@ -669,20 +695,6 @@ describe('TranslationService', () => {
     // markdown pipeline, so a POST /api/translate against a backend that never
     // answered pended forever (on the GPU backend, for N×30s across the
     // sequential per-text loop). The plain-text path now races the SAME knob.
-    const svcWithBound = (timeoutMs) => {
-      setEnv('TRANSLATION_TIMEOUT_MS', timeoutMs);
-      let svc;
-      jest.isolateModules(() => {
-        svc = require('../../src/host/chat/translation-service').setAdapterDeps({
-          createRedisCacheClient: require('../../src/adapters/redis/cache-client').createRedisCacheClient,
-          CpuTranslateBackend,
-          GpuTranslateBackend
-        });
-      });
-      svc.initialized = true;
-      svc.backend = new CpuTranslateBackend();
-      return svc;
-    };
 
     it('refuses a plain-text translation that runs past TRANSLATION_TIMEOUT_MS', async () => {
       // The bound is wired to the KNOB, not to a constant: 50 ms is far inside
@@ -731,17 +743,7 @@ describe('TranslationService', () => {
     // entry carried the deadline, so every waiter could outlive the knob
     // (the exact failure class #2797 fixes for the plain-text route).
     const svcWithHangingMarkdown = (timeoutMs) => {
-      setEnv('TRANSLATION_TIMEOUT_MS', timeoutMs);
-      let svc;
-      jest.isolateModules(() => {
-        svc = require('../../src/host/chat/translation-service').setAdapterDeps({
-          createRedisCacheClient: require('../../src/adapters/redis/cache-client').createRedisCacheClient,
-          CpuTranslateBackend,
-          GpuTranslateBackend
-        });
-      });
-      svc.initialized = true;
-      svc.backend = new CpuTranslateBackend();
+      const svc = svcWithBound(timeoutMs);
       svc.backendType = 'stub';
       svc.backend.translate.mockImplementation(() => new Promise(() => {}));
       // The markdown pipeline is injected: the service loads unified and

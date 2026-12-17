@@ -1918,6 +1918,11 @@ services:
       # its own store's. Unset = the run surface refuses (503 naming the
       # knob).
       - AGENT_RETRIEVAL_SERVICE_URL=${AGENT_RETRIEVAL_SERVICE_URL:-}
+      # The retrieval client's per-call HTTP bound in seconds (the
+      # RetrievalServiceConfig timeout; the operation budget still bounds
+      # the whole run around it). The parity manifest pins the same
+      # default on the chart side.
+      - AGENT_RETRIEVAL_TIMEOUT_SECONDS=${AGENT_RETRIEVAL_TIMEOUT_SECONDS:-120}
       # The least-privilege user the migrate tier created: never root.
       - ARANGO_USERNAME=${AGENT_ARANGO_USERNAME:-agent-service}
       - ARANGO_PASSWORD=${AGENT_ARANGO_PASSWORD}

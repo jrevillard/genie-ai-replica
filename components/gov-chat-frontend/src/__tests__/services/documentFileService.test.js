@@ -188,8 +188,19 @@ describe('documentFileService', () => {
 
       const result = await documentFileService.ingestFile('file-1');
 
-      expect(mockPost).toHaveBeenCalledWith('/files/file-1/ingest');
       expect(result).toEqual({ success: true });
+    });
+
+    it('silences the global error toast for a 409 duplicate (#1261 — the caller owns the display)', async () => {
+      mockPost.mockResolvedValue({ data: { success: true } });
+
+      await documentFileService.ingestFile('file-1');
+
+      // A 409 (an ingest already running) is an expected, handled outcome for
+      // this call — the dialog shows its own informational message, so the
+      // global handler must stay silent for exactly that status (a 500 must
+      // still toast).
+      expect(mockPost).toHaveBeenCalledWith('/files/file-1/ingest', {}, { silentStatuses: [409] });
     });
   });
 

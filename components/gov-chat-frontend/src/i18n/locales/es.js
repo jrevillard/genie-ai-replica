@@ -535,6 +535,8 @@ export default {
       ingest: 'Ingerir',
       confirmIngestSelected: "¿Está seguro de que desea ingerir {'{'}count{'}'} archivo(s) seleccionado(s)?",
       ingestQueuedSuccess: "{'{'}count{'}'} archivo(s) ha(n) sido puesto(s) en cola para ingestión.",
+      ingestQueuedWithDuplicates:
+        "{'{'}count{'}'} archivo(s) puesto(s) en cola para ingestión; {'{'}duplicates{'}'} ya en curso.",
       ingestQueuedError: 'Ocurrió un error durante el proceso de ingestión por lotes.',
       ingestPartialFailure: "{'{'}successCount{'}'} de {'{'}count{'}'} ingerido(s). Fallaron: {'{'}detail{'}'}",
       ingestAllFailed: "Todos los {'{'}count{'}'} archivo(s) fallaron: {'{'}detail{'}'}",
@@ -1604,6 +1606,7 @@ export default {
       viewError: 'No se pudo cargar el archivo para su visualización.',
       ingestSuccess: 'El archivo se ha puesto en cola para su ingestión correctamente.',
       ingestError: 'Error al iniciar el proceso de ingestión.',
+      ingestAlreadyRunning: 'Este archivo ya se está ingiriendo.',
       retractSuccess: 'El archivo ha sido retractado correctamente.',
       retractError: 'Error al retractar el archivo.',
       deleteSuccess: 'Archivo eliminado correctamente.',
@@ -1850,7 +1853,11 @@ export default {
       dedupJobVanished: 'La tarea de deduplicación desapareció antes de responder.',
       dedupStillRunning:
         'El análisis sigue ejecutándose en el servidor: vuelva a abrir el Studio más tarde para ver su resultado.',
-      dedupJobNotVisible: 'La tarea de análisis nunca se hizo visible: inténtelo de nuevo.'
+      dedupJobNotVisible: 'La tarea de análisis nunca se hizo visible: inténtelo de nuevo.',
+      fetchReposFailed: 'No se pudieron obtener los repositorios.',
+      fetchConceptsFailed: 'No se pudieron obtener los conceptos.',
+      dedupPruneFailed: 'La eliminación de duplicados ha fallado.',
+      topicLinkStartFailed: 'No se pudo iniciar el pase de enlace de temas.'
     },
     models: {
       title: 'Configuraciones de modelo',

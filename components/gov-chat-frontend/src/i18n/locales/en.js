@@ -532,6 +532,8 @@ export default {
       ingest: 'Ingest',
       confirmIngestSelected: "Are you sure you want to ingest {'{'}count{'}'} selected file(s)?",
       ingestQueuedSuccess: "{'{'}count{'}'} file(s) have been queued for ingestion.",
+      ingestQueuedWithDuplicates:
+        "{'{'}count{'}'} file(s) queued for ingestion; {'{'}duplicates{'}'} already in flight.",
       ingestQueuedError: 'An error occurred during the batch ingestion process.',
       ingestPartialFailure: "{'{'}successCount{'}'} of {'{'}count{'}'} ingested. Failed: {'{'}detail{'}'}",
       ingestAllFailed: "All {'{'}count{'}'} file(s) failed: {'{'}detail{'}'}",
@@ -1596,6 +1598,7 @@ export default {
       viewError: 'Could not load file for viewing.',
       ingestSuccess: 'File has been successfully queued for ingestion.',
       ingestError: 'Failed to start ingestion process.',
+      ingestAlreadyRunning: 'This file is already being ingested.',
       retractSuccess: 'File has been retracted.',
       retractError: 'Failed to retract file.',
       deleteSuccess: 'File deleted successfully.',
@@ -1834,7 +1837,11 @@ export default {
       dedupFailed: 'The de-duplication scan failed.',
       dedupJobVanished: 'The de-duplication job disappeared before it answered.',
       dedupStillRunning: 'The analysis is still running on the server — reopen the Studio later to see its result.',
-      dedupJobNotVisible: 'The analysis job never became visible — try again.'
+      dedupJobNotVisible: 'The analysis job never became visible — try again.',
+      fetchReposFailed: 'Fetching repositories failed.',
+      fetchConceptsFailed: 'Fetching concepts failed.',
+      dedupPruneFailed: 'The de-duplication prune failed.',
+      topicLinkStartFailed: 'Starting topic linking failed.'
     },
     models: {
       title: 'Model configurations',

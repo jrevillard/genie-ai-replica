@@ -419,6 +419,47 @@ class TestReadIndexParams:
         assert n_lists == 8
         assert n_probe == 4
 
+    @pytest.mark.parametrize("raw_metric", ["COSIN", "dot", "EUCLIDEAN_DISTANCE", "", "   "])
+    def test_invalid_metric_falls_back_to_cosine(self, monkeypatch, raw_metric):
+        """Invalid values (incl. the retriever-valid EUCLIDEAN_DISTANCE
+        trap, #1253) warn and fall back to cosine; ingest still gets a
+        buildable index.
+        """
+        monkeypatch.setenv("RETRIEVER_ARANGO_DISTANCE_STRATEGY", raw_metric)
+        monkeypatch.delenv("RETRIEVER_ARANGO_NUM_CENTROIDS", raising=False)
+        monkeypatch.delenv("RETRIEVER_ARANGO_NPROBE", raising=False)
+        fake_logger = MagicMock()
+        monkeypatch.setattr(dp_module, "logger", fake_logger)
+        metric, n_lists, n_probe = dp_module._read_index_params()
+        assert metric == "cosine"
+        assert n_lists == 1
+        assert n_probe == 1
+        fake_logger.warning.assert_called_once()
+        assert "RETRIEVER_ARANGO_DISTANCE_STRATEGY" in fake_logger.warning.call_args.args[0]
+
+    @pytest.mark.parametrize(
+        "raw_metric,expected",
+        [
+            ("COSINE", "cosine"),
+            ("cosine", "cosine"),
+            ("L2", "l2"),
+            ("IP", "ip"),
+            (" l2 ", "l2"),
+        ],
+    )
+    def test_valid_metrics_pass_through(self, monkeypatch, raw_metric, expected):
+        """Every metric ArangoDB vector indexes accept (cosine / l2 / ip)
+        passes through case-insensitively, whitespace stripped — dataprep's
+        normalization. The legacy overlay retriever still compares the raw
+        value case-sensitively and rejects a lowercase or padded spelling at
+        query time; that reader-side divergence is tracked in #2881.
+        """
+        monkeypatch.setenv("RETRIEVER_ARANGO_DISTANCE_STRATEGY", raw_metric)
+        monkeypatch.delenv("RETRIEVER_ARANGO_NUM_CENTROIDS", raising=False)
+        monkeypatch.delenv("RETRIEVER_ARANGO_NPROBE", raising=False)
+        metric, _, _ = dp_module._read_index_params()
+        assert metric == expected
+
     @pytest.mark.parametrize("raw_n_probe", ["invalid", ""])
     def test_invalid_n_probe_falls_back(self, monkeypatch, raw_n_probe):
         """AC3: RETRIEVER_ARANGO_NPROBE=invalid logs a WARNING and falls back to 1.

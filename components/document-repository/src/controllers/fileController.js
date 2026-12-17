@@ -293,33 +293,14 @@ function errorDetail(err) {
   return String((data && (data.detail || data.message)) || (err && err.message) || '');
 }
 
-// Dataprep's ingest IDEMPOTENCY GUARD answers HTTP 409 when an ingest task
-// for the SAME fileId is already in flight (genieai_dataprep_microservice.py).
-// That is a SUCCESS signal for the running ingest — the live task owns the
-// file and writes its own final status — so doc-repo must not turn it into a
-// file failure.
-//
-// `code: 'ingest_already_running'` in the body is the contract (producer
-// pin: tests/test_dataprep.py, TestDocRepoIngestPayload). It names the condition, not
-// a file, so it carries no exact-fileId check — requiring the prose to still
-// name our id would reintroduce the wording dependence the code removes.
-// The prose match below is the backward-compat path for producer images
-// that predate the field, on BOTH halves: the id must be the one we
-// submitted, compared EXACTLY (a substring match would swallow a conflict
-// about a different file whose id merely contains ours), and the message
-// must carry the guard's meaning. Any other 409 stays on the error path.
-// Failure direction is deliberate: if both paths stop matching, the file
-// falls back to the visible failure path — never a silent fake success.
-function isIngestAlreadyRunning(err, fileId) {
-  const response = err && err.response;
-  if (!response || response.status !== 409) return false;
-  const data = response.data || {};
-  if (data.code) return data.code === 'ingest_already_running';
-  const detail = errorDetail(err);
-  const named = detail.match(/fileId\s+'?([^'\s]+)'?/);
-  if (!named || !fileId || named[1] !== String(fileId)) return false;
-  return /already running/i.test(detail);
-}
+// The dataprep ingest IDEMPOTENCY GUARD classifier — the ONE canonical copy
+// in shared-lib (okf-server's ingest worker consumes the same; a producer
+// contract change is one edit). It answers whether a 409 is dataprep saying
+// an ingest for THIS fileId is ALREADY running — a success signal for the
+// live task, which this path must carve out of the failure path rather than
+// turn into a file failure. Fails CLOSED: any other 409 stays on the error
+// path — never a silent fake success.
+const { isIngestAlreadyRunning } = require('../../shared-lib/dataprep-ingest-contract');
 
 class FileController {
   constructor() {
@@ -1343,6 +1324,30 @@ class FileController {
     // True only when this call cleared the document's existing chunks below.
     let clearedPreviously = false;
     if (status === 'ingested with warnings') {
+      // #1262: probe BEFORE the destructive retract. The clear below deletes a
+      // STILL-RUNNING task's in-flight chunks without cancelling it, and the
+      // 409 that then answered the ingest marked the file 'Ingestion Error'
+      // while the live task went on writing its own final status — two
+      // writers owning one status, and the re-ingest racing the very ingest
+      // that made the request redundant. When a task is alive, do neither:
+      // the live task owns the file; surface the duplicate exactly the way
+      // the normal path's 409 carve-out does (INFO log row, 409 to the
+      // client / `duplicate: true` in the batch). A failed probe (dataprep
+      // unreachable) fails OPEN — the degraded re-ingest is the operator's
+      // remedy for incomplete chunks, and an unreachable dataprep would fail
+      // the retract or the ingest on its own.
+      if (await this._dataprepTaskAlive(file.file_id)) {
+        await this._writeIngestionLog(
+          fileId,
+          'INFO',
+          'Re-ingest request ignored: an ingest for this file is already running — the live task owns the file'
+        );
+        const busyErr = new Error(
+          'An ingest for this file is already running. Wait for it to finish before starting another one.'
+        );
+        busyErr.ingestAlreadyRunning = true;
+        throw busyErr;
+      }
       const retractUrl = `${config.dataprep.host}:${config.dataprep.port}${config.dataprep.retractPath}`;
       logger.debug(
         `[FILE-CONTROLLER] Clearing previously ingested chunks for degraded file ${fileId} before re-ingest`
@@ -1570,6 +1575,27 @@ class FileController {
       });
     } catch (logErr) {
       logger.error(`Failed to write ingestion log for ${fileId}: ${logErr.message}`);
+    }
+  }
+
+  /** Dataprep task liveness probe (POST /v1/dataprep/task_status, body
+   * {fileId} → {alive}) — the same endpoint okf-server's dataprepTaskAlive
+   * consumes. False on ANY failure: dead/unknown = safe to proceed, so a
+   * dataprep outage never blocks the degraded re-ingest remedy (#1262). */
+  async _dataprepTaskAlive(fileId) {
+    try {
+      const probe = await axios.post(
+        `${config.dataprep.host}:${config.dataprep.port}${config.dataprep.taskStatusPath}`,
+        { fileId },
+        // Bound the probe like okf-server's dataprepTaskAlive does: a
+        // dataprep that accepts the connection but never answers must not
+        // hang the whole degraded re-ingest request.
+        { timeout: 10000 }
+      );
+      return !!(probe.data && probe.data.alive);
+    } catch (err) {
+      logger.warn(`[FILE-CONTROLLER] Task liveness probe failed for ${fileId} — treating task as dead: ${err.message}`);
+      return false;
     }
   }
 

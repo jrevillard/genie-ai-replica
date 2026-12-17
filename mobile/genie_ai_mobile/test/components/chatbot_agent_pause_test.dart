@@ -211,30 +211,110 @@ class _HangingDecisionMockClient extends _PauseMockClient {
   }
 }
 
-/// The mock whose FIRST decision is refused in-stream (the resumed run's
-/// terminal error frame carrying `code: AGENT_RESUME_REFUSED`, #2419): the
-/// pause is decidable again and the card must come back with the reason.
-/// A second decision answers normally.
-class _RefusingDecisionMockClient extends _PauseMockClient {
-  _RefusingDecisionMockClient(super.tree);
-
-  var _decisions = 0;
+/// The mock whose decision POST is accepted but whose resumed run ends on
+/// an in-stream error frame carrying `code: AGENT_RESUME_REFUSED`: the
+/// frame must end the turn like any error frame — the dismissed card stays
+/// dismissed (no server writes this marker anymore; the endpoints'
+/// refusals arrive as the decision POST's own non-200 answers, which the
+/// caller's refusal policy handles).
+class _RefusedResumeMockClient extends _PauseMockClient {
+  _RefusedResumeMockClient(super.tree);
 
   @override
-  http.StreamedResponse decisionResponse() {
-    _decisions++;
-    if (_decisions == 1) {
-      return _sse(
-        _frames([
-          {
-            'type': 'error',
-            'code': 'AGENT_RESUME_REFUSED',
-            'message': 'the pause path is not served by this deployment',
-          },
-        ]),
-      );
+  http.StreamedResponse decisionResponse() => _sse(
+    _frames([
+      {
+        'type': 'error',
+        'code': 'AGENT_RESUME_REFUSED',
+        'message': 'the pause path is not served by this deployment',
+      },
+    ]),
+  );
+}
+
+/// The mock whose decision POST answers the store's already-decided
+/// refusal: a decision LANDED server side (the retried send after a
+/// timed-out one, or the double-tap that raced the disabled pair), so
+/// the winning decision owns the turn — no retry can change it — and
+/// the card stays carrying the server's reason as the turn's visible
+/// trace.
+class _AlreadyDecidedMockClient extends _PauseMockClient {
+  _AlreadyDecidedMockClient(super.tree);
+
+  @override
+  http.StreamedResponse decisionResponse() =>
+      httpResponseJson(<String, dynamic>{
+        'error': 'PAUSE_ALREADY_DECIDED',
+        'message': 'this pause was already decided — single use',
+      }, 409);
+}
+
+/// The mock whose decision POST answers non-200 headers and then stalls
+/// the refusal body forever: the body read must carry the send's own
+/// bound, or the deciding window re-wedges past the send timeout.
+class _StallingRefusalMockClient extends _PauseMockClient {
+  _StallingRefusalMockClient(super.tree);
+
+  final StreamController<List<int>> _body = StreamController<List<int>>();
+
+  void closeBody() {
+    _body.close();
+  }
+
+  @override
+  http.StreamedResponse decisionResponse() =>
+      http.StreamedResponse(_body.stream, 409);
+}
+
+/// The mock whose resumed run's stream opens and then dies mid-answer:
+/// the ordinary transport failure after the acceptance — the card is
+/// already gone and stays gone, and the chunk that landed before the
+/// death stays on screen.
+class _DyingResumeMockClient extends _PauseMockClient {
+  _DyingResumeMockClient(super.tree);
+
+  @override
+  http.StreamedResponse decisionResponse() => http.StreamedResponse(
+    http.ByteStream(() async* {
+      yield _frames([
+        {'type': 'chunk', 'content': 'Booked. '},
+      ]);
+      throw http.ClientException('the connection died mid-answer');
+    }()),
+    200,
+    headers: {'content-type': 'text/event-stream'},
+  );
+}
+
+/// The mock whose QUESTION stream never opens: the open carries the
+/// question send's own budget (the web idle watch's), not the decision
+/// POST's tight one — a slow-but-alive backend must not fail the
+/// question early.
+class _HangingQuestionMockClient extends QuickHelpTreeMockClient {
+  _HangingQuestionMockClient(super.tree);
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.url.path.endsWith('/api/queries/stream')) {
+      return Completer<http.StreamedResponse>().future;
     }
-    return super.decisionResponse();
+    return super.send(request);
+  }
+}
+
+/// The hanging-decision mock that also counts the QUESTION stream POSTs,
+/// so the deciding-window send guard can pin that no question interleaves.
+class _CountingPauseMockClient extends _HangingDecisionMockClient {
+  _CountingPauseMockClient(super.tree);
+
+  int questionStreams = 0;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.url.path.endsWith('/api/queries/stream')) {
+      questionStreams++;
+    }
+    return super.send(request);
   }
 }
 
@@ -441,36 +521,195 @@ void main() {
   );
 
   testWidgets(
-    'an in-stream resume refusal re-opens the pause card with its reason and the pause is decidable again',
+    'an in-stream error frame carrying AGENT_RESUME_REFUSED ends the turn — the card does not come back',
     (tester) async {
-      // #2419(b): the decision POST was accepted, then the resumed run
-      // refused in-stream (AGENT_RESUME_REFUSED). The server reverted the
-      // decision, so the client must offer it again instead of losing it.
-      final mock = _RefusingDecisionMockClient(tree);
+      // The single-use fact lives in the agent's store: no server relays a
+      // resume refusal as an in-stream frame anymore. The frame, whatever
+      // its code, must end the turn like any error frame — the dismissed
+      // card stays dismissed, and no retry POST fires itself.
+      final mock = _RefusedResumeMockClient(tree);
       await mountPaused(tester, mock);
 
       await tester.tap(find.byKey(const ValueKey('agent_pause_approve')));
       await tester.pumpAndSettle();
 
-      // The card is back on screen, carrying the refusal reason.
-      expect(find.byKey(const ValueKey('agent_pause_card')), findsOneWidget);
-      expect(find.byKey(const ValueKey('agent_pause_refusal')), findsOneWidget);
+      expect(find.byKey(const ValueKey('agent_pause_card')), findsNothing);
+      expect(find.byKey(const ValueKey('agent_pause_refusal')), findsNothing);
       expect(
         find.text('the pause path is not served by this deployment'),
-        findsOneWidget,
+        findsNothing,
       );
-      // The empty resumed bubble is gone: nothing of the refused run stays.
-      expect(find.textContaining('Booked.'), findsNothing);
-      // And the decision is possible again.
+      expect(mock.decisionPaths, hasLength(1));
+    },
+  );
+
+  testWidgets(
+    'a decision POST that never answers re-arms the controls when the send times out',
+    (tester) async {
+      // A hung connection must not pin the deciding window forever: the
+      // opener's send carries a timeout, the failure surfaces, and the
+      // finally re-arms the pair — the pause stays decidable for the rest
+      // of the session. Bounded pumps only: the decision POST's own
+      // future never completes, so a settle-driven wait would never
+      // return (and a NotificationService subscription must not be
+      // opened here — a stream subscription opened against the static
+      // controller inside the test's FakeAsync zone pins the harness's
+      // own teardown past the test's end).
+      final mock = _HangingDecisionMockClient(tree);
+      await mountPaused(tester, mock);
+
+      await tester.tap(find.byKey(const ValueKey('agent_pause_approve')));
+      await tester.pump();
+
+      // In flight: the pair is disabled.
+      expect(pauseButtonOf(tester, 'agent_pause_approve').onPressed, isNull);
+
+      // Past the opener's send timeout: the send failed and the controls
+      // re-armed — the pause is decidable again.
+      await tester.pump(const Duration(seconds: 16));
+      await tester.pump();
+
       expect(pauseButtonOf(tester, 'agent_pause_approve').onPressed, isNotNull);
+      expect(pauseButtonOf(tester, 'agent_pause_decline').onPressed, isNotNull);
+      // The never-answered POST was sent exactly once — no retry fired,
+      // and no resumed answer arrived behind the timed-out send.
+      expect(mock.decisionPaths, hasLength(1));
+      expect(find.textContaining('Booked.'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'an already-decided refusal stamps its reason on the card that stays',
+    (tester) async {
+      // A retried send after a timed-out one (or the double-tap that
+      // raced the disabled pair) answers 409 PAUSE_ALREADY_DECIDED: a
+      // decision LANDED and no retry can change it. In the retried-send
+      // flow the winning decision's answer may never render anywhere
+      // (it streamed into the abandoned first connection), so the card
+      // STAYS as the visible trace of the turn's outcome, carrying the
+      // server's reason — a further tap re-answers with the same
+      // visible refusal.
+      final mock = _AlreadyDecidedMockClient(tree);
+      await mountPaused(tester, mock);
 
       await tester.tap(find.byKey(const ValueKey('agent_pause_approve')));
       await tester.pumpAndSettle();
 
-      // The retried decision went out and its resumed answer rendered.
-      expect(mock.decisionPaths, hasLength(2));
+      expect(find.byKey(const ValueKey('agent_pause_card')), findsOneWidget);
+      expect(find.byKey(const ValueKey('agent_pause_refusal')), findsOneWidget);
+      expect(
+        find.text('this pause was already decided — single use'),
+        findsOneWidget,
+      );
+      expect(mock.decisionPaths, hasLength(1));
+    },
+  );
+
+  testWidgets(
+    'a refusal body that stalls past the send bound re-arms the controls too',
+    (tester) async {
+      // The send's timeout bounds the OPEN, but a server that flushes
+      // non-200 headers and then stalls the BODY holds the deciding
+      // window through the refusal-body read. The read carries the same
+      // bound: past it the failure surfaces and the pair re-arms.
+      final mock = _StallingRefusalMockClient(tree);
+      await mountPaused(tester, mock);
+
+      await tester.tap(find.byKey(const ValueKey('agent_pause_approve')));
+      await tester.pump();
+
+      expect(pauseButtonOf(tester, 'agent_pause_approve').onPressed, isNull);
+
+      await tester.pump(const Duration(seconds: 16));
+      await tester.pump();
+
+      expect(pauseButtonOf(tester, 'agent_pause_approve').onPressed, isNotNull);
+      expect(mock.decisionPaths, hasLength(1));
+
+      // The stalled body's stream must settle for the harness: a
+      // subscription that never closes pins the test's own teardown.
+      mock.closeBody();
+      await tester.pump();
+    },
+  );
+
+  testWidgets(
+    'a resumed stream that dies mid-answer keeps the partial answer and never resurfaces the card',
+    (tester) async {
+      // The ordinary transport failure after the acceptance: the card
+      // is already dismissed and stays dismissed, and the deciding
+      // window is long over. The chunk that landed before the
+      // connection died stays on screen — mobile renders no error
+      // marker on a mid-stream death today (the web failStream parity
+      // gap is filed separately), so what this pins is exactly: the
+      // partial answer is kept, nothing of the pause comes back.
+      final mock = _DyingResumeMockClient(tree);
+      await mountPaused(tester, mock);
+
+      await tester.tap(find.byKey(const ValueKey('agent_pause_approve')));
+      await tester.pumpAndSettle();
+
       expect(find.byKey(const ValueKey('agent_pause_card')), findsNothing);
-      expect(find.textContaining('Booked. Confirmed.'), findsOneWidget);
+      expect(find.textContaining('Booked.'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'the question send carries the idle budget, not the decision POST\'s tight bound',
+    (tester) async {
+      // The backend legitimately spends unbounded-but-finite time before
+      // the question's headers: failing it at the decision's bound would
+      // record a duplicate query on the user's resend. Past the budget
+      // the send fails into the generic failure bubble.
+      final mock = _HangingQuestionMockClient(tree);
+      usePhoneSurface(tester);
+      mockChatbotConfigAsset(tester, config);
+      await pumpChatBot(
+        tester,
+        mock,
+        httpClient: mock,
+        streamBaseUrl: 'http://mock',
+      );
+      await tester.tap(find.text('Births Card'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'book a slot');
+      await tester.tap(find.byIcon(Icons.send));
+      await tester.pump();
+
+      await tester.pump(const Duration(seconds: 16));
+      // Still streaming at the decision bound: the question send is not
+      // bound by it.
+      expect(find.text('Error processing your request.'), findsNothing);
+
+      await tester.pump(const Duration(seconds: 290));
+      await tester.pump();
+      expect(find.text('Error processing your request.'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'a send during the deciding window is refused — no question interleaves',
+    (tester) async {
+      // The web twin's composer guard: a question sent while the
+      // decision POST is in flight would interleave two answers into one
+      // transcript, and the resumed run's response would rebind the one
+      // stream subscription over the question's.
+      final mock = _CountingPauseMockClient(tree);
+      await mountPaused(tester, mock);
+
+      await tester.tap(find.byKey(const ValueKey('agent_pause_approve')));
+      await tester.pump();
+
+      await tester.enterText(find.byType(TextField).first, 'a racing question');
+      await tester.tap(find.byIcon(Icons.send));
+      await tester.pump();
+
+      // Only the original paused turn's stream POST exists: the racing
+      // send never reached the wire.
+      expect(mock.questionStreams, 1);
+
+      mock.releaseDecision();
+      await tester.pumpAndSettle();
     },
   );
 

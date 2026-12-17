@@ -535,6 +535,8 @@ export default {
       ingest: 'Kenya',
       confirmIngestSelected: "Na o na le bonnete ba hore o batla ho kenya difaele tse {'{'}count{'}'} tse kgethilweng?",
       ingestQueuedSuccess: "Difaele tse {'{'}count{'}'} di hlophisitswe molemong wa ho kenngwa.",
+      ingestQueuedWithDuplicates:
+        "Difaele tse {'{'}count{'}'} di hlophisitswe molemong wa ho kenngwa; {'{'}duplicates{'}'} di se di ntse di tsamaya.",
       ingestQueuedError: 'Ho bile le phoso nakong ya tshebetso ya ho kenya sehlopha.',
       ingestPartialFailure: "{'{'}count{'}'} ho tsoa {'{'}successCount{'}'} li kentswe. Li hlolehile: {'{'}detail{'}'}",
       ingestAllFailed: "Difaele tsohle tse {'{'}count{'}'} li hlolehile: {'{'}detail{'}'}",
@@ -1606,6 +1608,7 @@ export default {
       viewError: 'Ha e kgone ho kenya faele hore o e bone.',
       ingestSuccess: 'Faele e kentsoe moleng wa ho kentshwa ka katleho.',
       ingestError: 'Ho hlolehile ho qala tshebetso ya ho kenya.',
+      ingestAlreadyRunning: 'Faele eno e se e ntse e kenngwa.',
       retractSuccess: 'Faele e huletswe morao.',
       retractError: 'Ho hlolehile ho hulela faele morao.',
       deleteSuccess: 'Faele e hlakotswe ka katleho.',
@@ -1848,7 +1851,11 @@ export default {
       dedupFailed: 'Tlhahlobo ea likopi e hlotsoe.',
       dedupJobVanished: 'Mosebetsi oa ho tlosa likopi o ile oa nyamela pele o araba.',
       dedupStillRunning: 'Tlhahlobo e ntse e tsoela pele ho seva — bulela Studio hape hamorao ho bona sephetho.',
-      dedupJobNotVisible: 'Mosebetsi oa tlhahlobo ha oa ka oa bonahala — leka hape.'
+      dedupJobNotVisible: 'Mosebetsi oa tlhahlobo ha oa ka oa bonahala — leka hape.',
+      fetchReposFailed: 'Ho fumana ha lirepository ho hlolehile.',
+      fetchConceptsFailed: 'Ho fumana ha dikgopolo ho hlolehile.',
+      dedupPruneFailed: 'Ho tlosa ha dikopi ho hlotsoe.',
+      topicLinkStartFailed: 'Ho qala ha ho hokahanya lihlooho ho hlolehile.'
     },
     models: {
       title: 'Dipehelo tsa dimela',

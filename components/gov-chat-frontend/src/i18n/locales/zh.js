@@ -527,6 +527,7 @@ export default {
       ingest: '提取',
       confirmIngestSelected: "您确定要提取选中的 {'{'}count{'}'} 个文件吗？",
       ingestQueuedSuccess: "{'{'}count{'}'} 个文件已加入提取队列。",
+      ingestQueuedWithDuplicates: "{'{'}count{'}'} 个文件已加入提取队列；{'{'}duplicates{'}'} 个已在进行中。",
       ingestQueuedError: '批量提取过程中发生错误。',
       ingestPartialFailure: "已成功提取 {'{'}successCount{'}'}/{'{'}count{'}'} 个文件。失败：{'{'}detail{'}'}",
       ingestAllFailed: "全部 {'{'}count{'}'} 个文件提取失败：{'{'}detail{'}'}",
@@ -1561,6 +1562,7 @@ export default {
       viewError: '无法加载文件进行查看。',
       ingestSuccess: '文件已成功排队等待提取。',
       ingestError: '启动提取过程失败。',
+      ingestAlreadyRunning: '该文件已在提取中。',
       retractSuccess: '文件已成功撤回。',
       retractError: '撤回文件失败。',
       deleteSuccess: '文件删除成功。',
@@ -1778,7 +1780,11 @@ export default {
       dedupFailed: '重复项扫描失败。',
       dedupJobVanished: '去重任务在应答前消失了。',
       dedupStillRunning: '分析仍在服务器上运行——稍后重新打开工作室查看结果。',
-      dedupJobNotVisible: '分析任务始终不可见——请重试。'
+      dedupJobNotVisible: '分析任务始终不可见——请重试。',
+      fetchReposFailed: '获取仓库失败。',
+      fetchConceptsFailed: '获取概念失败。',
+      dedupPruneFailed: '删除重复项失败。',
+      topicLinkStartFailed: '启动主题关联失败。'
     },
     models: {
       title: '模型配置',

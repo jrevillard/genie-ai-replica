@@ -18,7 +18,7 @@ const SHARED_LIB = path.resolve(__dirname, '..', '..');
  * @param {string} options.tracingFile tracing.js path relative to componentDir
  * @returns {{booted: boolean, error?: string, sdkPresent?: boolean,
  *   tracerIsLive?: boolean, propagatorFields?: string[], carrierKeys?: string[],
- *   baggage?: string}}
+ *   baggage?: string, serviceName?: string|null}}
  */
 function runTracingBootProbe({ componentDir, tracingFile }) {
   // A hand-built env rather than `{ ...process.env }`: the parent is a Jest

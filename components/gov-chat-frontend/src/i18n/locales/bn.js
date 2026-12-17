@@ -534,6 +534,8 @@ export default {
       ingest: 'ইনজেস্ট করুন',
       confirmIngestSelected: "আপনি কি নিশ্চিত যে আপনি {'{'}count{'}'} টি নির্বাচিত ফাইল ইনজেস্ট করতে চান?",
       ingestQueuedSuccess: "{'{'}count{'}'} টি ফাইল ইনজেশনের জন্য সারিবদ্ধ করা হয়েছে।",
+      ingestQueuedWithDuplicates:
+        "{'{'}count{'}'} টি ফাইল ইনজেশনের জন্য সারিবদ্ধ করা হয়েছে; {'{'}duplicates{'}'} ইতিমধ্যে চলছে।",
       ingestQueuedError: 'ব্যাচ ইনজেশন প্রক্রিয়া চলাকালীন একটি ত্রুটি ঘটেছে।',
       ingestPartialFailure:
         "{'{'}count{'}'}টির মধ্যে {'{'}successCount{'}'}টি ইনজেস্ট করা হয়েছে। ব্যর্থ: {'{'}detail{'}'}",
@@ -1594,6 +1596,7 @@ export default {
       viewError: 'দেখার জন্য ফাইল লোড করা যায়নি।',
       ingestSuccess: 'ফাইল সফলভাবে ইনজেশনের জন্য সারিবদ্ধ করা হয়েছে।',
       ingestError: 'ইনজেশন প্রক্রিয়া শুরু করতে ব্যর্থ।',
+      ingestAlreadyRunning: 'এই ফাইলটি ইতিমধ্যে ইনজেশন হচ্ছে।',
       retractSuccess: 'ফাইল প্রত্যাহার করা হয়েছে।',
       retractError: 'ফাইল প্রত্যাহার করতে ব্যর্থ।',
       deleteSuccess: 'ফাইল সফলভাবে মুছে ফেলা হয়েছে।',
@@ -1830,7 +1833,11 @@ export default {
       dedupFailed: 'ডুপ্লিকেট স্ক্যানটি ব্যর্থ হয়েছে।',
       dedupJobVanished: 'উত্তর দেওয়ার আগেই ডিডুপ্লিকেশন কাজটি অদৃশ্য হয়ে গেছে।',
       dedupStillRunning: 'বিশ্লেষণটি এখনো সার্ভারে চলছে — ফলাফল দেখতে পরে স্টুডিও আবার খুলুন।',
-      dedupJobNotVisible: 'বিশ্লেষণ কাজটি কখনো দৃশ্যমান হয়নি — আবার চেষ্টা করুন।'
+      dedupJobNotVisible: 'বিশ্লেষণ কাজটি কখনো দৃশ্যমান হয়নি — আবার চেষ্টা করুন।',
+      fetchReposFailed: 'রিপোজিটরি আনতে ব্যর্থ হয়েছে।',
+      fetchConceptsFailed: 'ধারণা আনতে ব্যর্থ হয়েছে।',
+      dedupPruneFailed: 'ডুপ্লিকেট অপসারণ ব্যর্থ হয়েছে।',
+      topicLinkStartFailed: 'টপিক-লিংক পাস শুরু করতে ব্যর্থ হয়েছে।'
     },
     models: {
       title: 'মডেল কনফিগারেশন',

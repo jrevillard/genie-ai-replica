@@ -122,7 +122,15 @@ class AqlToSqlTranslator {
       },
       UNION: (args) => `UNIONALL(${args.join(', ')})`,
       RAND: () => 'RAND()',
-      MERGE: (args) => `${args.join(', ')}`,
+      MERGE: (args) => {
+        this._requireArgs(args, 1, 'MERGE');
+        if (args.length === 1) return args[0];
+        // AQL MERGE's "later entries override" is ArcadeDB's map.merge
+        // (the second map's entries override the first), nested left to
+        // right. The `||` operator is ARRAY concatenation in ArcadeDB,
+        // never a merge (#2822).
+        return args.reduceRight((merged, arg) => (merged === null ? arg : `map.merge(${arg}, ${merged})`), null);
+      },
       SUBSTRING: 'SUBSTRING'
     };
     this.intoVar = null;
@@ -239,37 +247,114 @@ class AqlToSqlTranslator {
       const filter1 = this._translateExpression(match[3]);
       const docVar = match[4];
       const docColl = match[5];
-      // The second FILTER stays RAW here: the join/AND/LIMIT/FILTER split
+      // The second FILTER stays RAW here: the join/AND/clause split
       // below works on AQL text, and translating first paid a full
       // expression pass whose result the per-clause translation then
       // recomputed anyway (simplify pass).
-      let filter2 = match[6];
+      const filter2 = match[6];
       const ret =
         match[7] || `{ _id: ${docVar}._id, nameEN: ${docVar}.nameEN, relevanceScore: ${edgeVar}.relevanceScore }`;
-      const joinCondition = filter2.match(
-        new RegExp(`${escapeRegExp(docVar)}\\._id\\s*==\\s*${escapeRegExp(edgeVar)}\\._(to|from)`, 'i') // nosemgrep: eslint.detect-non-literal-regexp
-      );
-      if (joinCondition) {
-        const direction = joinCondition[1];
-        // What follows the join inside the second FILTER is a sequence of
-        // further FILTER clauses, an optional SORT and/or a trailing
-        // LIMIT (#2445, #2511). The old translation concatenated that
-        // remainder verbatim — producing "AND  FILTER q.userId ==
-        // 'user-1' LIMIT 1" inside the WHERE — so the ownership filter
-        // was untranslatable SQL. Split the clauses instead: every
-        // FILTER becomes an AND of the WHERE, the SORT becomes the SQL
-        // ORDER BY, the LIMIT becomes the SQL LIMIT clause. The split is
+      // The join predicate the translation can carry into an ON clause:
+      // `doc._id == edge._to/_from` as whole words. An attribute that
+      // only STARTS with the join attribute (`q._tox`) is not the join —
+      // the old pattern matched it and the strip half-consumed the
+      // filter (#2827). The gate below is a plain test; every later read
+      // runs the literal-aware matcher.
+      const joinPattern = `${escapeRegExp(docVar)}\\._id\\s*==\\s*${escapeRegExp(edgeVar)}\\._(to|from)(?![\\w])`;
+      // One stateful finder serves the gate and every later read; the
+      // matcher resets the index each scan, and the gate resets it before
+      // its test (both test() and matchAll() inherit lastIndex).
+      const joinFinder = new RegExp(joinPattern, 'gi'); // nosemgrep: eslint.detect-non-literal-regexp
+      joinFinder.lastIndex = 0;
+      if (joinFinder.test(filter2)) {
+        // The remainder is split into its clauses FIRST, so the strip can
+        // never rewrite a SORT or a LIMIT, and a clause the join shape
+        // cannot carry (LET, COLLECT, OPTIONS) is seen as the clause it
+        // is instead of riding into the WHERE (#2840). The split is
         // quote-aware: a keyword inside a string literal is content.
-        filter2 = filter2.replace(joinCondition[0], '').trim();
-        if (/^AND\s/i.test(filter2)) {
-          filter2 = filter2.slice(4).trim();
+        const segments = this._splitClauses(filter2, ['FILTER', 'SORT', 'LIMIT', 'LET', 'COLLECT', 'OPTIONS']);
+        let joinSegment = null;
+        let joinMatch = null;
+        for (const segment of segments) {
+          if (segment.keyword !== null && segment.keyword !== 'FILTER') continue;
+          joinMatch = this._matchOutsideLiterals(segment.content, joinFinder);
+          if (joinMatch) {
+            joinSegment = segment;
+            break;
+          }
         }
-        const remainder = this._splitClauses(filter2, ['FILTER', 'SORT', 'LIMIT']);
+        if (!joinSegment) {
+          // The join pattern inside a clause the join shape cannot carry
+          // (a LET, COLLECT, OPTIONS) is refused: the join-less fallback
+          // would emit invalid SQL with no diagnostic, where the old
+          // strip's guard refused this shape with a typed error.
+          const clauseSegment = segments.find(
+            (segment) =>
+              (segment.keyword === 'LET' || segment.keyword === 'COLLECT' || segment.keyword === 'OPTIONS') &&
+              this._matchOutsideLiterals(segment.content, joinFinder)
+          );
+          if (clauseSegment) {
+            throw new AqlUnsupportedShapeError(
+              'A nested-FOR join condition inside ' +
+                `${/^[AEIOU]/i.test(clauseSegment.keyword) ? 'an' : 'a'} ${clauseSegment.keyword} clause cannot be ` +
+                'expressed: the join must be a FILTER conjunct.'
+            );
+          }
+          // Otherwise the pattern appears only outside a FILTER clause
+          // (in a SORT, say): there is no join to carry into the ON
+          // clause — the join-less nested-FOR family (#2561).
+          logger.warn(`[AQL_TRANSLATE_NESTED_FOR] Join pattern not in a FILTER clause: ${sql}`);
+          return this._translateCoreForLoop(sql, params);
+        }
+        const direction = joinMatch[1];
+        // AQL's second FOR is a CROSS PRODUCT, so the INNER JOIN is
+        // faithful only while the join is a whole top-level conjunct of
+        // the inner FILTER — the SQL is then the cross product filtered
+        // by the same conjunction. A top-level OR shares scope with the
+        // join in AQL (AND binds tighter), and moving the join into the
+        // ON clause would select different rows (#2839).
+        if (this._splitClauses(joinSegment.content, ['OR']).length > 1) {
+          throw new AqlUnsupportedShapeError(
+            'A nested-FOR inner FILTER with a top-level OR cannot be expressed as an INNER JOIN: ' +
+              'AQL applies the filter to the cross product, the INNER JOIN only to the joined rows.'
+          );
+        }
+        const unwrapParens = (text) => {
+          let unwrapped = text.trim();
+          while (this._isParenGroup(unwrapped)) unwrapped = unwrapped.slice(1, -1).trim();
+          return unwrapped;
+        };
+        // The strip removes the whole conjunct carrying the join, never
+        // the raw text: a literal holding the join text keeps its
+        // content, and a conjunct that only EXTENDS the join
+        // (`f(d._id == q._to)`, `d._id == q._to == 1`) is refused instead
+        // of leaving a mangled filter or a silently dropped predicate
+        // behind (#2827).
+        const joinParts = [];
+        const restParts = [];
+        for (const part of this._splitClauses(joinSegment.content, ['AND'])) {
+          if (this._matchOutsideLiterals(part.content, joinFinder)) joinParts.push(part);
+          else restParts.push(part);
+        }
+        for (const part of joinParts) {
+          if (unwrapParens(part.content) !== joinMatch[0].trim()) {
+            throw new AqlUnsupportedShapeError(
+              'A nested-FOR join condition must be a whole top-level conjunct of the inner FILTER: ' +
+                `'${part.content.trim()}' carries it inside a larger expression, where the strip would ` +
+                'corrupt the filter or drop a predicate.'
+            );
+          }
+        }
+        joinSegment.content = restParts
+          .map((part) => part.content.trim())
+          .filter(Boolean)
+          .join(' AND ');
         let sortClause = '';
         let limitClause = '';
         let limitSeen = false;
         const filterParts = [];
-        for (const segment of remainder) {
+        const withClauses = [];
+        for (const segment of segments) {
           if (segment.keyword === 'SORT') {
             if (limitSeen) this._refuseClauseAfterLimit('SORT');
             sortClause = ` ORDER BY ${this._translateExpression(segment.content)}`;
@@ -281,6 +366,59 @@ class AqlToSqlTranslator {
             if (limitSeen) this._refuseClauseAfterLimit('LIMIT');
             limitClause = this._limitClause(segment.content);
             limitSeen = true;
+          } else if (segment.keyword === 'LET') {
+            // A LET is row-wise, so hoisting it into a WITH clause returns
+            // the same rows. Only a COMPLETE one: the nested-FOR match
+            // itself cuts a LET's subquery at its first RETURN, and the
+            // service queries rely on that cut text translating — a cut
+            // fragment rides into the WHERE as it did before (#2840).
+            const letBody = segment.content.match(/^(\w+)\s*=\s*([\s\S]+)$/);
+            if (letBody && this._isCompleteExpression(segment.content)) {
+              const letVar = letBody[1];
+              let expr = letBody[2].trim();
+              let isArrayIndex = false;
+              if (expr.endsWith('[0]')) {
+                const inner = expr.slice(0, -3).trim();
+                // The trailing [0] is the value's OWN accessor only when
+                // what precedes it is one operand - a parenthesized
+                // subquery or an atom. On a compound value
+                // (`n = d.a[0] == d.b[0]`) the index belongs to the last
+                // sub-operand, and moving it would index the comparison.
+                if (this._isParenGroup(inner) || /^[A-Za-z_][\w.]*((\[[^\]]*\])|(\([^()]*\)))*$/.test(inner)) {
+                  isArrayIndex = true;
+                  expr = inner;
+                }
+              }
+              if (this._isParenGroup(expr)) {
+                expr = expr.slice(1, -1).trim();
+              }
+              let translatedExpr;
+              if (/^(FOR|LET|RETURN)\s+/i.test(expr)) {
+                translatedExpr = this.translateQuery(expr, params).sql;
+              } else {
+                // A value the operand scan cannot read (`n = d.a +`) is
+                // refused, never hoisted verbatim into the WITH clause.
+                this._requireReadableFilter(expr);
+                translatedExpr = this._translateExpression(expr);
+              }
+              if (isArrayIndex) {
+                translatedExpr = `(${translatedExpr})[0]`;
+              }
+              withClauses.push(`${letVar} = ${translatedExpr}`);
+            } else {
+              // The keyword was the split's boundary: the riding text
+              // carries it again, exactly as the pre-split translation
+              // emitted it (#2840).
+              filterParts.push(`LET ${segment.content}`);
+            }
+          } else if (segment.keyword === 'COLLECT' || segment.keyword === 'OPTIONS') {
+            // Like the UPDATE path (#2671): an OPTIONS changes how the
+            // statement behaves, and this join shape carries none; a
+            // COLLECT has no SQL reading in the join shape either (#2840).
+            const article = /^[AEIOU]/i.test(segment.keyword) ? 'An' : 'A';
+            throw new AqlUnsupportedShapeError(
+              `${article} ${segment.keyword} clause after a nested-FOR join cannot be expressed in the SQL form.`
+            );
           } else if (segment.content) {
             // A FILTER written after a LIMIT selects different rows once
             // the clauses are flattened into SQL (#2581).
@@ -305,7 +443,10 @@ class AqlToSqlTranslator {
         // keeps its own shape.
         const whereSql = this._whereSql([filter1, ...extraFilters]);
         const returnProcessed = this._translateReturnProjection(ret);
-        const finalSql = `SELECT ${returnProcessed} FROM ${edgeColl} AS ${edgeVar} JOIN ${docColl} AS ${docVar} ON ${docVar}._id = ${edgeVar}._${direction}${whereSql}${sortClause}${limitClause}`;
+        // A hoisted LET rides in front of the statement, the same clause
+        // order the core FOR loop emits (#2840).
+        const withPrefix = withClauses.length ? ` WITH ${withClauses.join(', ')} ` : '';
+        const finalSql = `${withPrefix}SELECT ${returnProcessed} FROM ${edgeColl} AS ${edgeVar} JOIN ${docColl} AS ${docVar} ON ${docVar}._id = ${edgeVar}._${direction}${whereSql}${sortClause}${limitClause}`;
         logger.debug(`[AQL_TRANSLATE_NESTED_FOR] Translated to: ${finalSql}`);
         return { sql: finalSql, params, type: 'select' };
       }
@@ -326,29 +467,37 @@ class AqlToSqlTranslator {
    * The scan is the file's literal-aware convention: a keyword inside a
    * string literal is content, and a keyword glued to surrounding text
    * (`q.and` an attribute, `:and` a bind variable) is not a keyword. It
-   * tracks operand position only - the shapes the strip leaves are a
-   * conjunction without an operand on either side of it, and an empty
-   * group. Balanced brackets and closed literals are NOT checked here:
-   * the nested-FOR match itself can hand this a text cut mid-subquery
-   * (a RETURN inside a LET value ends the match), and a real service
-   * query relies on the translation of that text today.
+   * tracks operand position, bracket balance and object-value position:
+   * a remainder with a stray closer, an unterminated literal, a dangling
+   * arithmetic operator or an emptied object value is not a complete
+   * expression and is refused (#2828). What is NOT checked is a bracket
+   * left OPEN at the end: the nested-FOR match itself can hand this a
+   * text cut mid-subquery (a RETURN inside a LET value ends the match),
+   * and a real service query relies on the translation of that text
+   * today.
    *
-   * @param {string} text - the filter remainder after the join strip
+   * @param {string} text - the filter remainder after the join strip, or
+   *   a LET value about to be hoisted into the WITH clause
    */
   _requireReadableFilter(text) {
     const refused = () => {
       throw new AqlUnsupportedShapeError(
-        `A nested-FOR join condition leaves an unreadable filter ('${text.trim()}'): ` +
+        `A nested-FOR join condition leaves an unreadable filter ('${original.trim()}'): ` +
           'the remainder is not a complete expression.'
       );
     };
+    // AQL array expansion `[*]` is content the expression translation
+    // rewrites to `[]`: the scan reads the rewritten form, so its `*` is
+    // never a dangling arithmetic operator. The message keeps the text
+    // the query wrote.
+    const original = text;
+    text = text.replace(/\[\*\]/g, '[]');
     const spans = this._literalSpans(text);
-    // An unterminated literal swallows the tail: scanning stops at the
-    // first quote after the last complete literal, and the end check is
-    // skipped (the tail is literal content, whatever it holds).
+    // An unterminated literal cannot be read: the scan would treat its
+    // tail as content and accept an expression that is not one - the
+    // emitted WHERE would hold an open quote (#2828).
     const tailStart = spans.length ? spans[spans.length - 1][1] : 0;
-    const tailQuote = text.slice(tailStart).search(/['"]/);
-    const limit = tailQuote === -1 ? text.length : tailStart + tailQuote;
+    if (/['"]/.test(text.slice(tailStart))) refused();
     // Sticky patterns anchored at the scan position: no substring copy per
     // character. XOR is absent from the conjunctions: AQL has no infix
     // XOR, it is only a function, so `XOR(a, b)` is an operand.
@@ -357,14 +506,21 @@ class AqlToSqlTranslator {
     // the join strip can leave one without either side. `NOT IN` and
     // `NOT LIKE` are one operator, not a prefix NOT plus another.
     const COMPARISON = /(?:==|!=|<=|>=|<>|=~|=|<|>|\bNOT\s+(?:IN|LIKE)\b|\b(?:IN|LIKE)\b)/iy;
+    // Arithmetic operators behave like the comparisons: they close an
+    // operand and open one, so a remainder that ends on one (`d.a +`)
+    // cannot pass the end check (#2828).
+    const ARITHMETIC = /[-+*/%]/y;
     let spanIndex = 0;
     let expectOperand = true;
     // The bracket depth of each unresolved `?`: its `:` only resolves at
     // the depth the `?` was seen at.
     const ternaryDepths = [];
-    let bracketDepth = 0;
+    // The kind of every open bracket: a `:` inside an object is the key
+    // separator, not a ternary resolution or bare text. The stack's
+    // length is the bracket depth.
+    const bracketStack = [];
     let i = 0;
-    while (i < limit) {
+    while (i < text.length) {
       while (spanIndex < spans.length && spans[spanIndex][1] <= i) spanIndex++;
       if (spanIndex < spans.length && spans[spanIndex][0] <= i) {
         // A complete literal is an operand.
@@ -386,6 +542,17 @@ class AqlToSqlTranslator {
         let j = i + 1;
         while (j < text.length && /\s/.test(text[j])) j++;
         if (text[j] === ',') refused();
+        // The star argument of COUNT(*) is an operand of its own, not a
+        // dangling arithmetic operator (#2828); spaces may surround it.
+        if (char === '(' && text[j] === '*') {
+          let k = j + 1;
+          while (k < text.length && /\s/.test(text[k])) k++;
+          if (text[k] === ')') {
+            expectOperand = false;
+            i = k + 1;
+            continue;
+          }
+        }
         if (text[j] === closer) {
           // An empty array/object literal and an empty argument list
           // (COUNT()) are operands; an empty parenthesized group in
@@ -395,7 +562,7 @@ class AqlToSqlTranslator {
           i = j + 1;
           continue;
         }
-        bracketDepth++;
+        bracketStack.push(char);
         expectOperand = true;
         i++;
         continue;
@@ -428,6 +595,14 @@ class AqlToSqlTranslator {
         i += conjunction[0].length;
         continue;
       }
+      // An arithmetic operator closes an operand and opens one. In operand
+      // position a sign opens its operand - a unary minus (`d.at >= -5`).
+      ARITHMETIC.lastIndex = i;
+      if (ARITHMETIC.test(text)) {
+        expectOperand = true;
+        i++;
+        continue;
+      }
       // A `?` opens a ternary branch, and only a `:` at the SAME bracket
       // depth resolves it: a join stripped out of a branch leaves it bare
       // (`? d.y :` / `?  : d.y`), which is not a complete expression. A `:`
@@ -438,12 +613,12 @@ class AqlToSqlTranslator {
       // branch closes nothing.
       if (char === '?') {
         if (expectOperand) refused();
-        ternaryDepths.push(bracketDepth);
+        ternaryDepths.push(bracketStack.length);
         expectOperand = true;
         i++;
         continue;
       }
-      if (char === ':' && ternaryDepths.length > 0 && ternaryDepths[ternaryDepths.length - 1] === bracketDepth) {
+      if (char === ':' && ternaryDepths.length > 0 && ternaryDepths[ternaryDepths.length - 1] === bracketStack.length) {
         // In operand position a `:` starts a bind variable (`? :x : d.y`):
         // its name is the operand. Anywhere else it is the separator.
         if (expectOperand && /\w/.test(text[i + 1] || '')) {
@@ -456,9 +631,22 @@ class AqlToSqlTranslator {
         i++;
         continue;
       }
+      if (char === ':' && bracketStack[bracketStack.length - 1] === '{') {
+        // An object key colon opens the VALUE position: a join stripped
+        // out of a value leaves `{ k: }`, which the closing brace must
+        // not accept (#2828).
+        expectOperand = true;
+        i++;
+        continue;
+      }
       if (char === ')' || char === ']' || char === '}' || char === ',') {
         if (expectOperand) refused();
-        if (char !== ',' && bracketDepth > 0) bracketDepth--;
+        if (char !== ',') {
+          // A closer with no opener behind it is an unbalanced remainder:
+          // invalid SQL the strip must not emit (#2828).
+          if (bracketStack.length === 0) refused();
+          bracketStack.pop();
+        }
         // A comma opens the next argument or element, an operand of its own.
         expectOperand = char === ',';
         i++;
@@ -467,7 +655,7 @@ class AqlToSqlTranslator {
       expectOperand = false;
       i++;
     }
-    if (tailQuote === -1 && (expectOperand || ternaryDepths.length > 0)) refused();
+    if (expectOperand || ternaryDepths.length > 0) refused();
   }
 
   /**
@@ -1206,11 +1394,18 @@ class AqlToSqlTranslator {
           aggVars.push(this.intoVar);
           isGlobalAgg = true;
         } else {
-          const collectMatch = collect.match(/(\w+)\s*=\s*([^ ]+)(?:\s+INTO\s+(\w+))?/i);
-          if (collectMatch) {
-            groupVar = collectMatch[1];
-            groupExpr = this._translateExpression(collectMatch[2]);
-            this.intoVar = collectMatch[3] || 'groups';
+          // The group expression is everything after `var =` up to an
+          // INTO clause, read with the file's clause scanner: the old
+          // `[^ ]+` cut it at the first space, so a group function call
+          // (DATE_FORMAT(u.ts, "%Y")) was truncated mid-call — both the
+          // projected alias and the GROUP BY were invalid SQL (#2823).
+          const intoSegments = this._splitClauses(collect, ['INTO']);
+          const assignMatch = intoSegments[0].content.match(/^(\w+)\s*=\s*([\s\S]+)$/);
+          if (assignMatch) {
+            groupVar = assignMatch[1];
+            groupExpr = this._translateExpression(assignMatch[2]);
+            const intoMatch = intoSegments[1] ? intoSegments[1].content.match(/^(\w+)/) : null;
+            this.intoVar = intoMatch ? intoMatch[1] : 'groups';
             groupByClause = ` GROUP BY ${groupExpr}`;
           }
         }
@@ -1546,6 +1741,58 @@ class AqlToSqlTranslator {
   }
 
   /**
+   * The first regex match that STARTS outside a string literal (the
+   * regex must carry the global flag for matchAll). A match inside a
+   * literal is literal content, never code — the join text inside a
+   * literal is a VALUE, not the join (#2827).
+   *
+   * @param {string} text - the text to scan
+   * @param {RegExp} regex - a global regex
+   * @returns {RegExpMatchArray|null} the first match outside the literals
+   */
+  _matchOutsideLiterals(text, regex) {
+    // The helper owns the stateful index: every caller wants a full scan,
+    // and a /g regex reused across texts would otherwise start where its
+    // last test stopped (matchAll inherits lastIndex).
+    regex.lastIndex = 0;
+    const spans = this._literalSpans(text);
+    for (const match of text.matchAll(regex)) {
+      const start = match.index;
+      if (spans.some(([from, to]) => start >= from && start < to)) continue;
+      return match;
+    }
+    return null;
+  }
+
+  /**
+   * Whether the text is one complete expression: brackets balanced and
+   * every literal closed. The nested-FOR match cuts a LET's subquery at
+   * its first RETURN — the cut fragment is NOT complete and must keep
+   * today's translation instead of being hoisted (#2840).
+   *
+   * @param {string} text - the text to test
+   * @returns {boolean} true when brackets balance and no literal is open
+   */
+  _isCompleteExpression(text) {
+    const spans = this._literalSpans(text);
+    const tail = text.slice(spans.length ? spans[spans.length - 1][1] : 0);
+    if (/['"]/.test(tail)) return false;
+    let spanIndex = 0;
+    let depth = 0;
+    for (let i = 0; i < text.length; i++) {
+      while (spanIndex < spans.length && spans[spanIndex][1] <= i) spanIndex++;
+      if (spanIndex < spans.length && spans[spanIndex][0] <= i) continue;
+      const char = text[i];
+      if (char === '(' || char === '[' || char === '{') depth++;
+      else if (char === ')' || char === ']' || char === '}') {
+        depth--;
+        if (depth < 0) return false;
+      }
+    }
+    return depth === 0;
+  }
+
+  /**
    * The content of the brace group that opens at `openIndex`, and the
    * index of the brace that closes it. The scan skips the string
    * literals: a `}` inside a literal is content, never the end of the
@@ -1678,6 +1925,85 @@ class AqlToSqlTranslator {
     return result;
   }
 
+  /**
+   * Translate every call of ONE function-map key in the expression. The
+   * name is matched whole — never as an attribute's tail, and never
+   * inside a translated call such as `map.merge`, which the old
+   * case-insensitive substring match rewrote into `map.map.merge…`
+   * forever (#2822) — and the argument span is read BALANCED: the old
+   * `[^)]*` cut a nested call of the same family
+   * (MERGE(a, MERGE(b, c))) at its inner closing parenthesis and
+   * translated the outer call from a fragment (#2822). The scan skips
+   * the string literals: a call named in a literal is a VALUE. A call
+   * whose argument span never closes passes through unchanged, like
+   * every degenerate shape (#2534).
+   *
+   * @param {string} expr - the expression to rewrite
+   * @param {string} key - the function-map key (the AQL call name)
+   * @param {Function|string} value - the function-map value
+   * @returns {string} the rewritten expression
+   */
+  _translateFunctionCalls(expr, key, value) {
+    const spans = this._literalSpans(expr);
+    const regex = new RegExp(`(?<![\\w.])${escapeRegExp(key)}\\s*\\(`, 'gi'); // nosemgrep: eslint.detect-non-literal-regexp
+    let result = '';
+    let last = 0;
+    for (const match of expr.matchAll(regex)) {
+      const start = match.index;
+      // A match inside an already-translated call's span (the nested call
+      // the outer one carried) is consumed: processing it again would
+      // duplicate its arguments.
+      if (start < last) continue;
+      if (spans.some(([from, to]) => start >= from && start < to)) continue;
+      const openIndex = start + match[0].length - 1;
+      const argsText = this._readCallArguments(expr, openIndex, spans);
+      if (argsText === null) continue;
+      const end = openIndex + 1 + argsText.length + 1;
+      const whole = expr.slice(start, end);
+      const argArr = this._splitTopLevel(argsText);
+      const translatedArgs = argArr.map((arg) => this._translateExpression(arg.trim()));
+      let replacement;
+      if (typeof value === 'function') {
+        replacement = this._applyFunction(value, translatedArgs, whole);
+      } else {
+        replacement = translatedArgs.length === 0 ? value : `${value}(${translatedArgs.join(', ')})`;
+      }
+      result += expr.slice(last, start) + replacement;
+      last = end;
+    }
+    return result + expr.slice(last);
+  }
+
+  /**
+   * The argument span of a call whose opening parenthesis sits at
+   * `openIndex`: the text between it and the parenthesis that CLOSES it,
+   * or null when the call is never closed. Nesting is counted — a nested
+   * call's arguments belong to it, not to this one — and the string
+   * literals are skipped, so a parenthesis inside a literal is content
+   * (#2822).
+   *
+   * @param {string} text - the expression holding the call
+   * @param {number} openIndex - the index of the opening parenthesis
+   * @param {number[][]} spans - the expression's literal spans, which the
+   *   caller already derived
+   * @returns {string|null} the argument text, or null when never closed
+   */
+  _readCallArguments(text, openIndex, spans) {
+    let spanIndex = 0;
+    let depth = 0;
+    for (let i = openIndex; i < text.length; i++) {
+      while (spanIndex < spans.length && spans[spanIndex][1] <= i) spanIndex++;
+      if (spanIndex < spans.length && spans[spanIndex][0] <= i) continue;
+      const char = text[i];
+      if (char === '(') depth++;
+      else if (char === ')') {
+        depth--;
+        if (depth === 0) return text.slice(openIndex + 1, i);
+      }
+    }
+    return null;
+  }
+
   _translateExpression(expr) {
     expr = this._replaceOutsideLiterals(expr, /\[\*\]/g, () => '[]');
     let oldExpr;
@@ -1686,17 +2012,7 @@ class AqlToSqlTranslator {
     do {
       oldExpr = expr;
       for (const [key, value] of Object.entries(this.functionMap)) {
-        const regex = new RegExp(`${escapeRegExp(key)}\\s*\\(\\s*([^)]*)\\s*\\)`, 'gi'); // nosemgrep: eslint.detect-non-literal-regexp
-        expr = this._replaceOutsideLiterals(expr, regex, (match) => {
-          const argArr = this._splitTopLevel(match[1]);
-          const translatedArgs = argArr.map((arg) => this._translateExpression(arg.trim()));
-          if (typeof value === 'function') {
-            return this._applyFunction(value, translatedArgs, match[0]);
-          } else {
-            if (translatedArgs.length === 0) return value;
-            return `${value}(${translatedArgs.join(', ')})`;
-          }
-        });
+        expr = this._translateFunctionCalls(expr, key, value);
       }
       iterations++;
       if (iterations > maxIterations) {

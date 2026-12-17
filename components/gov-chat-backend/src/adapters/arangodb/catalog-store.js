@@ -97,7 +97,7 @@ function createCatalogStore({ getDb }) {
       // A probe: no cause, there is no race to name.
       throw notFoundOr(error, `${label} ${key} not found`);
     }
-    // The ArcadeDB adapter resolves a missing row as undefined.
+    // A driver may resolve a missing row as undefined instead of raising.
     if (!document) throw new NotFoundError(`${label} ${key} not found`);
     return document;
   };
@@ -394,9 +394,8 @@ function createCatalogStore({ getDb }) {
       return documentOr404(COLLECTIONS.SERVICES, strictKey(serviceKey, COLLECTIONS.SERVICES, 'Service'), 'Service');
     },
 
-    // The collection and the field are literal on purpose: the ArcadeDB
-    // AQL-to-SQL translator cannot rewrite a dynamic collection or attribute
-    // (shared/lib/tests pins this form as translatable).
+    // The collection and the field are literal on purpose: an interpolated
+    // name becomes a bind value, and a bind value is not a collection name.
     async findCategoryTranslations(categoryKey) {
       return all(aql`
         FOR trans IN serviceCategoryTranslations

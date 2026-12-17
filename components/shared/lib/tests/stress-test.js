@@ -1,4 +1,4 @@
-// stress-test.js - a multi-threaded stress tester for the new polyglot database connecftion service
+// stress-test.js - a multi-threaded stress tester for the database connection service
 const { fork } = require('child_process');
 const path = require('path');
 
@@ -9,14 +9,8 @@ const TEST_DURATION_SECONDS = 1200; // How long the test should run
 
 console.log('--- Database Connection Service INTEGRATION Test ---');
 console.log(`!!! IMPORTANT: This test requires a LIVE database connection. !!!`);
-console.log(`Testing in '${process.env.DB_TYPE || 'arango'}' mode.`);
 console.log(`Simulating ${NUM_WORKERS} services for ${TEST_DURATION_SECONDS} seconds...`);
 console.log('--------------------------------------------------');
-
-if (!process.env.DB_TYPE) {
-  console.error('FATAL: DB_TYPE environment variable is not set. Exiting.');
-  process.exit(1);
-}
 
 const workers = [];
 const workerStats = {};
@@ -34,7 +28,6 @@ function printSummaryAndExit() {
 
   console.log('\n--------------------------------------------------');
   console.log('--- Test Summary ---');
-  console.log(`Database Mode: ${process.env.DB_TYPE}`);
   console.log(`Test Duration: ${TEST_DURATION_SECONDS} seconds`);
   console.log(`Total Health Checks Performed: ${totalChecks}`);
   console.log(`Successful Checks: ${successfulChecks}`);

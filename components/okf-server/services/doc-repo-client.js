@@ -2,7 +2,7 @@
 
 // services/doc-repo-client.js — the INTERIM wiring shim (MR 4a of the
 // hexagonal carry-over, #2711). Pure wiring: it constructs the hexagonal
-// client (src/domain/doc-repo/client) with the service-token hexagon's
+// client (src/adapters/doc-repo/client) with the service-token hexagon's
 // authedAxios (MR3c) and forwards member access. ZERO policy and zero HTTP
 // live here.
 
@@ -11,7 +11,7 @@ const config = require('../src/host/config');
 let _svc = null;
 function build() {
   if (_svc) return _svc;
-  const { createDocRepoClient } = require('../src/domain/doc-repo/client');
+  const { createDocRepoClient } = require('../src/adapters/doc-repo/client');
   const { authedAxios } = require('./service-token');
   _svc = createDocRepoClient({ authedAxios, config });
   return _svc;

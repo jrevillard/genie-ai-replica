@@ -885,9 +885,8 @@ class ChatHistoryService {
     try {
       const convKey = conversationId.includes('/') ? conversationId.split('/').pop() : conversationId;
       const cursor = await this.db.query(
-        // ONE FILTER clause: the arcade translator renders every FILTER as
-        // its own WHERE clause, and ArcadeDB rejects a second WHERE — the
-        // single-FILTER-with-AND form the ownership edges use.
+        // One FILTER clause carrying both ends of the edge — the ownership
+        // read is a single predicate over the two ends.
         `
         FOR edge IN userConversations
           FILTER edge._to == @conversationId AND edge._from == @userId

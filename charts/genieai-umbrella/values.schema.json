@@ -877,11 +877,11 @@
         "webSearch": {
           "type": "object",
           "additionalProperties": false,
-          "description": "The agent's web_search tool \u2014 the opt-in meta-search sub-tier. Dark by default: the flag decides whether the searxng/pii pair renders, whether the agent's env carries the web-search rows and whether the tool-catalog ConfigMap declares the web_search entry \u2014 the three pieces render together or not at all. Requires agent.enabled (the render refuses a sub-tier without its parent).",
+          "description": "The agent's web_search tool \u2014 the opt-in meta-search sub-tier. Dark by default: the flag decides whether the searxng workload renders, whether the agent's env carries the web-search rows and whether the tool-catalog ConfigMap declares the web_search entry \u2014 the pieces render together or not at all. PII_SERVICE_URL is not one of them: it follows the pii-service's deployment (this flag OR the OKF pillar). Requires agent.enabled (the render refuses a sub-tier without its parent).",
           "properties": {
             "enabled": {
               "type": "boolean",
-              "description": "THE sub-tier's switch: it renders the searxng/pii pair, the agent's web-search env rows and the tool-catalog entry together. Dark by default."
+              "description": "THE sub-tier's switch: it renders the searxng workload, the agent's web-search env rows and the tool-catalog entry together. Dark by default."
             },
             "externalApiCIDRs": {
               "type": "array",

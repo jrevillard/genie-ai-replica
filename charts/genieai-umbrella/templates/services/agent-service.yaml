@@ -165,8 +165,9 @@
 {{- /* The web-search sub-tier (issue #2349). It is the AGENT tier's:
   the adapter is fail-closed (the query passes the pii-service, only the
   redacted text reaches the meta-search), the catalog entry it needs
-  rides this tier's tool-catalog ConfigMap, and the searxng/pii pair it
-  dials are this template's own workloads. The parent check lives ABOVE
+  rides this tier's tool-catalog ConfigMap, and the searxng workload it
+  dials is this template's own (the pii-service follows the union of its
+  consumers, not this sub-tier - #2772). The parent check lives ABOVE
   the agent gate (a guard inside it would never see a parentless flag);
   the settings file rides the assets chart (the same contract the tool
   catalog follows): SearXNG ships its JSON output DISABLED upstream, and
@@ -595,7 +596,7 @@ spec:
 # and a dark deployment declares no web source - the shipped catalog
 # would log a refusal on every run. The entry (the shape
 # configs/README.md documents) is carried only when the sub-tier's flag
-# renders the searxng/pii pair with it.
+# renders the searxng workload with it.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -681,8 +682,10 @@ spec:
     # and no agent row exists on either policy half. Peer half of the
     # service's own ingress rule (opea/networkpolicies.yaml) — one without
     # the other passes every render gate and silently drops the traffic.
-    # The query passes it before any outbound search (POST /v1/pii/scan);
-    # the redaction pack fails closed when the scan fails.
+    # Its consumers: the redaction pack's redact_text call (always, when the
+    # pack is declared) and, only with the web-search sub-tier on, the
+    # query scan before any outbound search (POST /v1/pii/scan). Both fail
+    # closed when the sidecar does not answer.
     - to:
         - podSelector:
             matchLabels:

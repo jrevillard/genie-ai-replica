@@ -54,7 +54,8 @@
 # decoration): fixture harnesses citing the retired route and a nonexistent
 # route must FAIL naming both, and a live-only fixture must PASS, against the
 # real extracted table; a second pair runs against a SYNTHETIC okf source to
-# prove the inline-410 retired detection and the literal-segment matches.
+# prove the retired(...) marker and the literal-segment matches (and that a
+# bare 410 answer, with no marker, is NOT retired).
 
 set -euo pipefail
 cd "$(dirname "$0")/../.." # repo root

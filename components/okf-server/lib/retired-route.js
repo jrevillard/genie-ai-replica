@@ -29,11 +29,9 @@ function retired(handler) {
   if (typeof handler !== 'function') {
     throw new Error('retired(): expected an express handler function');
   }
-  const marked = function retiredRoute(req, res, next) {
-    return handler(req, res, next);
-  };
-  marked.retired = true;
-  return marked;
+  const retiredRoute = (req, res, next) => handler(req, res, next);
+  retiredRoute.retired = true;
+  return retiredRoute;
 }
 
 module.exports = { retired };

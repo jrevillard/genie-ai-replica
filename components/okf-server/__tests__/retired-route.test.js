@@ -11,13 +11,19 @@ test('retired() marks the middleware it returns', () => {
 });
 
 test('retired() keeps the handler behaviour: the 410 answer is unchanged', async () => {
-  const handler = jest.fn((req, res) => res.status(410).json({ error: 'ROUTE_RETIRED' }));
+  const handler = jest.fn(async (req, res) => {
+    res.status(410).json({ error: 'ROUTE_RETIRED' });
+    return 'handler-result';
+  });
   const marked = retired(handler);
   const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
-  await marked({ params: {} }, res, jest.fn());
+  const returned = await marked({ params: {} }, res, jest.fn());
   expect(handler).toHaveBeenCalledTimes(1);
   expect(res.status).toHaveBeenCalledWith(410);
   expect(res.json).toHaveBeenCalledWith({ error: 'ROUTE_RETIRED' });
+  // The wrapper returns what the handler returned: a fire-and-forget
+  // wrapper would resolve undefined here and hide a lost async completion.
+  expect(returned).toBe('handler-result');
 });
 
 test('retired() refuses a non-handler at wiring time', () => {

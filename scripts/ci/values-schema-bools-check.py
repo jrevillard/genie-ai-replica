@@ -354,27 +354,31 @@ def template_texts_from_tarball(tar_path, chart_name):
     unpacks NOTHING — the tarball is exactly what Helm compiles into
     the namespace. Its members sit under the name the chart was
     PACKAGED with, which is how the tarball is matched to the
-    dependency: by content, not by filename. Read-only: the tarball is
-    never extracted to disk.
+    dependency: by content, not by filename. A `./` top-level entry
+    (the tar -czf layout) is stripped the way Go's archive reader
+    strips it when Helm compiles the same tarball. Read-only: the
+    tarball is never extracted to disk.
     """
     prefix = f"{chart_name}/templates/"
     with tarfile.open(tar_path, "r:*") as tar:
-        names = tar.getnames()
+        names = [n[2:] if n.startswith("./") else n for n in tar.getnames()]
         if f"{chart_name}/Chart.yaml" not in names:
             return None
         found = []
-        members = sorted(
-            (m for m in tar.getmembers() if m.name.startswith(prefix)),
-            key=lambda m: m.name,
-        )
+        members = sorted(tar.getmembers(), key=lambda m: m.name)
         for member in members:
-            if not member.isfile():
+            name = member.name[2:] if member.name.startswith("./") else member.name
+            if (
+                not member.isfile()
+                or not name.startswith(prefix)
+                or not name.endswith(TEMPLATE_SUFFIXES)
+            ):
                 continue
             handle = tar.extractfile(member)
             if handle is None:
                 continue
             text = handle.read().decode("utf-8", errors="replace")
-            found.append((member.name[len(prefix) :], text))
+            found.append((name[len(prefix) :], text))
         return found
 
 
@@ -481,12 +485,26 @@ def dependency_scan_targets(chart_dir):
                 )
             continue
         vendored = chart_dir / "charts" / name
-        if (vendored / "templates").is_dir():
-            found.append((template_texts_from_dir(vendored / "templates"), name))
+        if vendored.is_dir():
+            # An unpacked registry dependency: whatever it carries is the
+            # side Helm compiles. With templates, scan them; without (a
+            # cargo shape), contribute nothing — FOUND and empty, not
+            # never built.
+            templates = vendored / "templates"
+            found.append(
+                (template_texts_from_dir(templates) if templates.is_dir() else [], name)
+            )
             continue
         built = None
         for tarball in sorted((chart_dir / "charts").glob("*.tgz")):
-            texts = template_texts_from_tarball(tarball, name)
+            try:
+                texts = template_texts_from_tarball(tarball, name)
+            except (tarfile.TarError, EOFError, OSError) as error:
+                # A partial download is a side the gate cannot read —
+                # the gate's own words, never a bare traceback.
+                raise ValueError(
+                    f"the gate cannot read the built dependency {tarball.name}: {error}"
+                ) from error
             if texts is not None:
                 built = texts
                 break
@@ -717,7 +735,7 @@ def main(argv):
         unresolved += dep_unresolved
     for name, repository in skipped:
         # The bound, named — why a side goes unscanned is
-        # local_dependency_templates' to explain; the line derives the
+        # dependency_scan_targets' to explain; the line derives the
         # reason from what discovery classified.
         print(f"not scanned ({repository}): {name}")
     narrowed = []

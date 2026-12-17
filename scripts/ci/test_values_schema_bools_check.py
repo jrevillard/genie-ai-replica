@@ -620,9 +620,11 @@ REGISTRY_MANIFEST = (
 def _chart_with_vendored_dependency(
     tmp_path, types, vendored_helper, template=""
 ):
-    """A chart plus a registry dependency's VENDORED tree — the
-    `<chart>/charts/<name>/templates` directory `helm dependency build`
-    unpacks, which is what Helm compiles into the namespace."""
+    """A chart plus a registry dependency's UNPACKED tree — the
+    `<chart>/charts/<name>/templates` directory of a committed or
+    hand-unpacked side. (`helm dependency build` itself unpacks
+    nothing; its artifact is the tarball, which
+    `_chart_with_built_dependency` shapes.)"""
     chart = _chart(tmp_path, types, template)
     (chart / "Chart.yaml").write_text(REGISTRY_MANIFEST, encoding="utf-8")
     vendored = chart / "charts" / "foreign" / "templates"
@@ -806,6 +808,90 @@ def test_a_built_dependency_tarball_without_templates_is_not_skipped(tmp_path):
     assert code == 0
     assert "admits the string half (0 knobs" in output
     assert "not scanned" not in output
+
+
+def test_a_corrupt_dependency_tarball_fails_in_the_gate_s_own_words(tmp_path):
+    """A partial download (interrupted fetch, hand-copied file) is not a
+    gate crash: a bare traceback in the CI log diagnoses nothing. The
+    gate converts the unreadable tarball to its own words, like it does
+    for an unreadable manifest."""
+    chart = _chart_with_built_dependency(
+        tmp_path, (["boolean", "string"], ["boolean", "string"]), COMMON_HELPER
+    )
+    (chart / "charts" / "foreign-1.0.0.tgz").write_bytes(b"not a tarball at all")
+    code, output = _run(chart)
+    assert code == 1
+    assert "cannot read" in output
+    assert "foreign-1.0.0.tgz" in output
+    assert "Traceback" not in output
+
+
+def test_a_non_template_member_in_a_tarball_is_not_a_call_site(tmp_path):
+    """The directory scanner reads only `.yaml` / `.yml` / `.tpl` files;
+    the tarball scanner must apply the same filter, or one chart flips
+    verdicts between its source checkout (green) and its built tarball
+    (red) — the packaging form deciding the gate's answer."""
+    chart = _chart_with_built_dependency(
+        tmp_path, (["boolean", "string"], ["boolean", "string"]), None
+    )
+    tarball = chart / "charts" / "foreign-1.0.0.tgz"
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        readme = COMMON_HELPER.encode("utf-8")
+        info = tarfile.TarInfo("foreign/templates/README.md")
+        info.size = len(readme)
+        tar.addfile(info, io.BytesIO(readme))
+        manifest = b"apiVersion: v2\nname: foreign\nversion: 1.0.0\n"
+        info = tarfile.TarInfo("foreign/Chart.yaml")
+        info.size = len(manifest)
+        tar.addfile(info, io.BytesIO(manifest))
+    tarball.write_bytes(buf.getvalue())
+    code, output = _run(chart)
+    assert code == 0
+    assert "admits the string half (0 knobs" in output
+
+
+def test_an_unpacked_registry_cargo_chart_is_not_named_as_unread(tmp_path):
+    """An unpacked registry dependency with no `templates/` directory is
+    a side that was FOUND and is empty — the cargo shape every other arm
+    of discovery honors. Naming it as never built would print a bound
+    the tree on disk disproves."""
+    chart = _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]), "")
+    (chart / "Chart.yaml").write_text(REGISTRY_MANIFEST, encoding="utf-8")
+    (chart / "charts" / "foreign" / "files").mkdir(parents=True)
+    (chart / "charts" / "foreign" / "files" / "placeholder.txt").write_text(
+        "cargo", encoding="utf-8"
+    )
+    code, output = _run(chart)
+    assert code == 0
+    assert "admits the string half (0 knobs" in output
+    assert "not scanned" not in output
+
+
+def test_a_tarball_with_a_dot_slash_top_level_is_still_matched(tmp_path):
+    """A tarball packaged with a `./` top-level entry carries members
+    named `./foreign/templates/...` — and Helm compiles that tarball
+    fine (Go's archive reader strips the entry). The gate must read the
+    same side Helm renders, not report a scannable side as never
+    built."""
+    chart = _chart(tmp_path, ("boolean", ["boolean", "string"]), "")
+    (chart / "Chart.yaml").write_text(REGISTRY_MANIFEST, encoding="utf-8")
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        manifest = b"apiVersion: v2\nname: foreign\nversion: 1.0.0\n"
+        info = tarfile.TarInfo("./foreign/Chart.yaml")
+        info.size = len(manifest)
+        tar.addfile(info, io.BytesIO(manifest))
+        text = COMMON_HELPER.encode("utf-8")
+        info = tarfile.TarInfo("./foreign/templates/_helpers.tpl")
+        info.size = len(text)
+        tar.addfile(info, io.BytesIO(text))
+    (chart / "charts").mkdir()
+    (chart / "charts" / "foreign-1.0.0.tgz").write_bytes(buf.getvalue())
+    code, output = _run(chart)
+    assert code == 1
+    assert "data.keycloak.verifyEmail" in output
+    assert "refuses the string half" in output
 
 
 def test_a_missing_dependency_manifest_leaves_the_gate_standalone(tmp_path):

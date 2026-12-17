@@ -273,8 +273,9 @@ operator override for the same name failed the install). */ -}}
   there, not a regression. */ -}}
 {{- $v := .value -}}
 {{- if kindIs "invalid" $v -}}{{- $v = .default -}}{{- end -}}
-{{- if and (kindIs "float64" $v) (eq $v (float64 (int $v))) -}}
-{{- int $v | toString -}}
+{{- $iv := int $v -}}
+{{- if and (kindIs "float64" $v) (eq $v (float64 $iv)) -}}
+{{- $iv | toString -}}
 {{- else -}}
 {{- $v | toString -}}
 {{- end -}}

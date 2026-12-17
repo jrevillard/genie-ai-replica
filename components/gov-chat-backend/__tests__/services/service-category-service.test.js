@@ -598,7 +598,7 @@ describe('ServiceCategoryService', () => {
     });
 
     it('should return false when the adapter resolves a missing row as undefined', async () => {
-      // The ArcadeDB adapter resolves absence instead of raising — the same
+      // The driver may resolve absence instead of raising — the same
       // shape _documentOr404 defends against in this file.
       mockServiceCategories.document.mockResolvedValue(undefined);
 

@@ -346,7 +346,7 @@ function createModelConfigService(deps) {
   }
   async function pingModel({ provider, base_url, api_key, model }) {
     const base = String(base_url || '').replace(/\/+$/, '');
-    // The shared URL rule (services/llm-url.js) — the ping and the real calls
+    // The shared URL rule (src/domain/model-config/llm-url.js) — the ping and the real calls
     // must never disagree on the path (2026-10-21: a versioned base pinged OK
     // while the benchmark answer leg force-appended /v1 and 404'd every row).
     const url = provider === 'anthropic' ? `${base.replace(/\/v1$/, '')}/v1/messages` : openAiChatUrl(base);

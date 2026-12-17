@@ -1593,8 +1593,18 @@ services:
       # Shared secret with okf-server (fail-closed when unset). Defaults to
       # the dataprep-callback secret — one deployment-wide internal secret.
       - RAGAS_INTERNAL_SECRET=${RAGAS_INTERNAL_SECRET:-${OKF_INTERNAL_SECRET:-}}
-      # Judge LLM (OpenAI-compatible) — the base defaults to the deployment's
-      # vLLM endpoint; override per endpoint freely (model-requirements minimums).
+      # The deployment's OWN vLLM endpoint and bearer (#2771): the anchor the
+      # #1209 credential-scoping rule compares the judge base against. Without
+      # them the rule is inert (its precondition is that the container knows
+      # the deployment base) and an injected RAGAS_JUDGE_API_KEY travels to
+      # whatever RAGAS_JUDGE_BASE_URL names. The endpoint default is this
+      # stack's own vLLM service on purpose - an empty default (okf-server's
+      # opt-in shape) would leave the rule inert on every deployment that
+      # does not set VLLM_ENDPOINT explicitly.
+      - VLLM_ENDPOINT=${VLLM_ENDPOINT:-http://vllm:8000}
+      - VLLM_API_KEY=${VLLM_API_KEY:-}
+      # Judge LLM (OpenAI-compatible) — defaults inherit the deployment's
+      # LLM config; override per endpoint freely (model-requirements minimums).
       - RAGAS_JUDGE_BASE_URL=${RAGAS_JUDGE_BASE_URL:-http://vllm:8000/v1}
       # NO model default (#1217 — the !640 policy mirrored to the sidecar): the
       # deployment's model name must never be sent to a judge base that serves

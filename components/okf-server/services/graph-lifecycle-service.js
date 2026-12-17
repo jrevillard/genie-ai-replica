@@ -19,7 +19,8 @@
 //   ingest  (promote): usually a NO-OP — the draft graph is already v{N};
 //           only a retracted-then-re-ingested repo (v{N+1} draft, content
 //           still v{N}) or a legacy OKF_{repo_id} graph needs the move.
-//   retract (demote):  v{N} -> v{N+1} (opens the next draft).
+//   demote:            v{N} -> v{N+1} (opens the next draft) — NO production
+//                      caller today (retract tears the graph down instead).
 // The edge-endpoint rewrite exists because a collection rename does NOT touch
 // the STORED _from/_to strings inside edge documents — without it every edge
 // dangles (live-caught 2026-08-31: single vertex, zero edges in the ArangoDB
@@ -38,11 +39,14 @@
 //   source missing, target exists -> skip (completes a partial rename)
 //   both missing                  -> skip
 //
-// CONSUMERS: only lifecycle-service calls this (ingest -> promoteGraph,
-// retract -> demoteGraph) — the single-owner rule of the state machine. The
-// editing path keeps using registry.graph_name (unchanged, immutable), and the
-// registry's ingested_graph_name is the authoritative serving name (shown in
-// the editor, available to any serving-side retrieval fan-out).
+// CONSUMERS (transitions): promoteGraph is called by lifecycle-service
+// (ingest) and renameForRepoNameChange by repository-service (repo rename) —
+// one owner per transition. Retract does NOT demote: it tears
+// the serving graph down via graph-retract-service, so demoteGraph carries no
+// production caller today. The editing path keeps using registry.graph_name
+// (unchanged, immutable), and the registry's ingested_graph_name is the
+// authoritative serving name (shown in the editor, available to any
+// serving-side retrieval fan-out).
 
 const dbService = require('../shared-lib/db-connection-service');
 const { logger } = require('../shared-lib/logger');
@@ -86,7 +90,7 @@ function workingGraphName(repo) {
 
 /**
  * The OPEN DRAFT name — always `v{version+1}` regardless of the repo's current
- * serving flags. demoteGraph must use this (not workingGraphName): at retract
+ * serving flags. demoteGraph must use this (not workingGraphName): at demote
  * time the repo doc still carries the serving state, but the rename TARGET is
  * the next draft. Deterministic because the version counter is monotonic —
  * the next publish mints exactly version+1.
@@ -361,94 +365,113 @@ async function drainedGraphNames(db, repoId) {
 }
 
 /**
- * INGEST side: the content becomes version N — the serving graph MUST be
- * `OKF_<slug>_v<N>`. With born-right naming the working graph is usually
- * ALREADY `v<N>` (renameGraph no-ops); only a draft opened at retract
- * (`v<N+1>`), a version-skewed drain, or a legacy pre-convention graph needs
- * the transition rename.
- * Called by lifecycle-service BEFORE the serving flags flip — a failed
- * rename leaves the repo un-serving and retryable.
- * @param {object} repo the registry doc (name, version, repo_id, ingested_graph_name?)
- * @returns {Promise<string>} the serving graph name
+ * The ONE transition body behind the three graph moves (DW-444, #1173):
+ * open the span, stamp the repo/graph attributes, resolve where the data
+ * ACTUALLY lives from `candidates` (drain authority) plus the legacy
+ * `OKF_{repo_id}` anchor appended last, then the rename -> meta re-point ->
+ * log -> audit tail. `noOpWhenSame` aborts the whole transition (no rename,
+ * meta re-point, log or audit) when the resolved source already IS the
+ * target — the unchanged-slug no-op. `beforeRename` is a validate-only
+ * guard (async, after resolution, before the rename) that refuses the
+ * transition by throwing — the fail-closed foreign-target guard.
+ * @returns {Promise<string>} toGraph
  */
-async function promoteGraph(repo, actor) {
-  return withSpan('okf.graph.promote', async (span) => {
-    const toGraph = versionedGraphName(repo);
+async function transitionGraph(
+  spanName,
+  repo,
+  toGraph,
+  { actor, candidates, allowDropTarget, action, description, logMessage, noOpWhenSame, beforeRename } = {}
+) {
+  return withSpan(spanName, async (span) => {
     span.setAttribute('okf.repo_id', repo.repo_id);
     span.setAttribute('okf.graph.to', toGraph);
-    // Resolve where the data ACTUALLY lives (a mid-rename crash leaves the
-    // collections at the target while the registry still names the source;
-    // the meta rows name whatever the drains actually wrote).
     const db = await getDb();
-    const fromGraph = await resolveGraphName(db, [
-      ...(await drainedGraphNames(db, repo.repo_id)),
-      repo.ingested_graph_name,
-      workingGraphName(repo),
-      versionedGraphName(repo),
-      `OKF_${repo.repo_id}` // the legacy pre-convention anchor
-    ]);
-    // Our own leftover from a crashed promote is drop-safe; anything else is a
-    // foreign graph (e.g. another repo with the same name) — refuse loudly.
-    const allowDropTarget = (repo.ingested_graph_name || null) === toGraph;
+    const fromGraph = await resolveGraphName(db, [...(await candidates(db)), `OKF_${repo.repo_id}`]);
+    if (noOpWhenSame && fromGraph === toGraph) return toGraph; // nothing to move
+    if (beforeRename) await beforeRename(db, fromGraph, toGraph);
+    // Build the audit copy BEFORE the first write: a malformed option must not
+    // leave a half-applied transition (collections renamed, no audit row).
+    const auditDescription = description(fromGraph, toGraph);
     const result = await renameGraph(repo, fromGraph, toGraph, { allowDropTarget });
     await refreshMetaGraphNames(repo.repo_id, toGraph);
     span.setAttribute('okf.graph.renamed', result.renamed.length);
-    logger.info('OKF graph promoted to versioned serving name', {
+    logger.info(logMessage, {
       repo_id: repo.repo_id,
       from: fromGraph,
       to: toGraph,
       renamed: result.renamed.length,
       skipped: result.skipped.length
     });
-    await audit('repo.graph_promote', repo.repo_id, actor, {
+    await audit(action, repo.repo_id, actor, {
       from: fromGraph,
       to: toGraph,
-      description: 'Serving graph name promoted: ' + fromGraph + ' -> ' + toGraph
+      description: auditDescription
     });
     return toGraph;
   });
 }
 
 /**
- * RETRACT side: serving `v<N>` -> the OPEN DRAFT `v<N+1>` — the repo becomes
- * editable again and every further write (dataprep drains, edges) lands in a
- * graph BORN named for the version it is building. The draft name is
- * repo-private, so a leftover is always our own and drop-safe.
+ * INGEST side: the content becomes version N — the serving graph MUST be
+ * `OKF_<slug>_v<N>`. With born-right naming the working graph is usually
+ * ALREADY `v<N>` (renameGraph no-ops); only a draft built at `v<N+1>` (the
+ * non-serving working name), a version-skewed drain, or a legacy
+ * pre-convention graph needs the transition rename.
+ * Called by lifecycle-service BEFORE the serving flags flip — a failed
+ * rename leaves the repo un-serving and retryable.
+ * @param {object} repo the registry doc (name, version, repo_id, ingested_graph_name?)
+ * @returns {Promise<string>} the serving graph name
+ */
+async function promoteGraph(repo, actor) {
+  const toGraph = versionedGraphName(repo);
+  return transitionGraph('okf.graph.promote', repo, toGraph, {
+    actor,
+    // Resolve where the data ACTUALLY lives (a mid-rename crash leaves the
+    // collections at the target while the registry still names the source;
+    // the meta rows name whatever the drains actually wrote).
+    candidates: async (db) => [
+      ...(await drainedGraphNames(db, repo.repo_id)),
+      repo.ingested_graph_name,
+      workingGraphName(repo),
+      versionedGraphName(repo)
+    ],
+    // Our own leftover from a crashed promote is drop-safe; anything else is a
+    // foreign graph (e.g. another repo with the same name) — refuse loudly.
+    allowDropTarget: (repo.ingested_graph_name || null) === toGraph,
+    action: 'repo.graph_promote',
+    logMessage: 'OKF graph promoted to versioned serving name',
+    description: (from, to) => 'Serving graph name promoted: ' + from + ' -> ' + to
+  });
+}
+
+/**
+ * DRAFT side (the demote arm): serving `v<N>` -> the OPEN DRAFT `v<N+1>` —
+ * the repo becomes editable again and every further write (dataprep drains,
+ * edges) lands in a graph BORN named for the version it is building. The
+ * draft name is repo-private, so a leftover is always our own and drop-safe.
+ * NO production caller today — retract tears the serving graph down via
+ * graph-retract-service; kept as the demote arm of the shared transitionGraph
+ * body (tests cover it).
  * @returns {Promise<string>} the draft graph name
  */
 async function demoteGraph(repo, actor) {
-  return withSpan('okf.graph.demote', async (span) => {
-    const toGraph = draftGraphName(repo); // the open draft v{version+1}
-    span.setAttribute('okf.repo_id', repo.repo_id);
-    span.setAttribute('okf.graph.to', toGraph);
+  const toGraph = draftGraphName(repo); // the open draft v{version+1}
+  return transitionGraph('okf.graph.demote', repo, toGraph, {
+    actor,
     // Resolve where the data ACTUALLY lives — a crashed prior demote leaves
     // the collections at this very draft name while the registry still names
     // the served version; the retry must no-op the rename, not fail. The meta
     // rows name whatever the drains actually wrote (drain authority).
-    const db = await getDb();
-    const fromGraph = await resolveGraphName(db, [
+    candidates: async (db) => [
       ...(await drainedGraphNames(db, repo.repo_id)),
       repo.ingested_graph_name,
       versionedGraphName(repo),
-      toGraph,
-      `OKF_${repo.repo_id}` // the legacy pre-convention anchor
-    ]);
-    const result = await renameGraph(repo, fromGraph, toGraph, { allowDropTarget: true });
-    await refreshMetaGraphNames(repo.repo_id, toGraph);
-    span.setAttribute('okf.graph.renamed', result.renamed.length);
-    logger.info('OKF graph demoted to the open draft version', {
-      repo_id: repo.repo_id,
-      from: fromGraph,
-      to: toGraph,
-      renamed: result.renamed.length,
-      skipped: result.skipped.length
-    });
-    await audit('repo.graph_demote', repo.repo_id, actor, {
-      from: fromGraph,
-      to: toGraph,
-      description: 'Graph demoted to the open draft: ' + fromGraph + ' -> ' + toGraph
-    });
-    return toGraph;
+      toGraph
+    ],
+    allowDropTarget: true, // the draft name is repo-private — a leftover is always our own
+    action: 'repo.graph_demote',
+    logMessage: 'OKF graph demoted to the open draft version',
+    description: (from, to) => 'Graph demoted to the open draft: ' + from + ' -> ' + to
   });
 }
 
@@ -465,46 +488,34 @@ async function demoteGraph(repo, actor) {
  * @returns {Promise<string>} the (possibly unchanged) graph name
  */
 async function renameForRepoNameChange(repo, oldName, actor) {
-  return withSpan('okf.graph.repoRename', async (span) => {
-    const toGraph = workingGraphName(repo); // derived from the NEW name
-    span.setAttribute('okf.repo_id', repo.repo_id);
-    span.setAttribute('okf.graph.to', toGraph);
-    const db = await getDb();
-    const fromGraph = await resolveGraphName(db, [
+  const toGraph = workingGraphName(repo); // derived from the NEW name
+  return transitionGraph('okf.graph.repoRename', repo, toGraph, {
+    actor,
+    candidates: async (db) => [
       workingGraphName({ ...repo, name: oldName }),
       versionedGraphName({ ...repo, name: oldName }),
-      ...(await drainedGraphNames(db, repo.repo_id)),
-      `OKF_${repo.repo_id}` // the legacy pre-convention anchor
-    ]);
-    if (fromGraph === toGraph) return toGraph; // slug unchanged — nothing to move
-    // NO SOURCE GRAPH (pure metadata rename): the target slug must still be
-    // FREE — a foreign graph at the new slug would swallow this repo's future
-    // drains into the wrong workspace (fail closed, live-caught in tests).
-    if (!(await graphExists(db, fromGraph)) && (await graphExists(db, toGraph))) {
-      throw new GraphLifecycleError(
-        'GRAPH_NAME_CONFLICT',
-        `graph '${toGraph}' already belongs to another repository — pick a name whose workspace is free`,
-        409
-      );
-    }
+      ...(await drainedGraphNames(db, repo.repo_id))
+    ],
     // A colliding target with BOTH graphs present is refused inside
     // renameGraph (GRAPH_NAME_CONFLICT); our own leftover is impossible for a
     // repo-rename target (a fresh slug).
-    const result = await renameGraph(repo, fromGraph, toGraph, { allowDropTarget: false });
-    await refreshMetaGraphNames(repo.repo_id, toGraph);
-    span.setAttribute('okf.graph.renamed', result.renamed.length);
-    logger.info('OKF graph renamed with its repository', {
-      repo_id: repo.repo_id,
-      from: fromGraph,
-      to: toGraph,
-      renamed: result.renamed.length
-    });
-    await audit('repo.graph_rename', repo.repo_id, actor, {
-      from: fromGraph,
-      to: toGraph,
-      description: 'Repository renamed — graph "' + fromGraph + '" -> "' + toGraph + '"'
-    });
-    return toGraph;
+    allowDropTarget: false,
+    noOpWhenSame: true, // slug unchanged — nothing to move
+    action: 'repo.graph_rename',
+    logMessage: 'OKF graph renamed with its repository',
+    description: (from, to) => 'Repository renamed — graph "' + from + '" -> "' + to + '"',
+    beforeRename: async (db, fromGraph, targetGraph) => {
+      // NO SOURCE GRAPH (pure metadata rename): the target slug must still be
+      // FREE — a foreign graph at the new slug would swallow this repo's future
+      // drains into the wrong workspace (fail closed, live-caught in tests).
+      if (!(await graphExists(db, fromGraph)) && (await graphExists(db, targetGraph))) {
+        throw new GraphLifecycleError(
+          'GRAPH_NAME_CONFLICT',
+          `graph '${targetGraph}' already belongs to another repository — pick a name whose workspace is free`,
+          409
+        );
+      }
+    }
   });
 }
 

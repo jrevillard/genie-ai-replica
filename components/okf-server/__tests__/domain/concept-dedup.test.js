@@ -141,7 +141,12 @@ describe('concept-dedup factory — the terminal mirror', () => {
     });
     const svc = createConceptDedup(deps);
     svc.startAnalysis('r-1');
-    await new Promise((r) => setTimeout(r, 20));
+    // Wait for the terminal settle instead of a fixed sleep: the analysis is
+    // async (store loads, then the awaited settle), and a loaded CI runner
+    // outruns 20 ms. Bounded like the settle helper above.
+    for (let i = 0; i < 200 && settleStub.mock.calls.length === 0; i += 1) {
+      await new Promise((r) => setTimeout(r, 5));
+    }
     // Without the terminal settle the doc keeps its initial 'running'
     // snapshot and a cross-replica poll past the lease window rewrites a
     // SUCCESSFUL job to failed.

@@ -41,9 +41,9 @@
 //
 // CONSUMERS (transitions): promoteGraph is called by lifecycle-service
 // (ingest) and renameForRepoNameChange by repository-service (repo rename) —
-// one owner per transition. Retract does NOT demote: it tears
-// the serving graph down via graph-retract-service, so demoteGraph carries no
-// production caller today. The editing path keeps using registry.graph_name
+// one owner per transition. Retract does NOT transition a graph: it tears
+// the serving graph down via graph-retract-service. The editing path keeps
+// using registry.graph_name
 // (unchanged, immutable), and the registry's ingested_graph_name is the
 // authoritative serving name (shown in the editor, available to any
 // serving-side retrieval fan-out).
@@ -90,10 +90,9 @@ function workingGraphName(repo) {
 
 /**
  * The OPEN DRAFT name — always `v{version+1}` regardless of the repo's current
- * serving flags. demoteGraph must use this (not workingGraphName): at demote
- * time the repo doc still carries the serving state, but the rename TARGET is
- * the next draft. Deterministic because the version counter is monotonic —
- * the next publish mints exactly version+1.
+ * serving flags. Deterministic because the version counter is monotonic —
+ * the next publish mints exactly version+1. Serves the lifecycle drain
+ * payload (the graph the next drain will build).
  */
 function draftGraphName(repo) {
   return `OKF_${slugFor(repo && repo.name)}_v${((repo && repo.version) || 0) + 1}`;
@@ -445,37 +444,6 @@ async function promoteGraph(repo, actor) {
 }
 
 /**
- * DRAFT side (the demote arm): serving `v<N>` -> the OPEN DRAFT `v<N+1>` —
- * the repo becomes editable again and every further write (dataprep drains,
- * edges) lands in a graph BORN named for the version it is building. The
- * draft name is repo-private, so a leftover is always our own and drop-safe.
- * NO production caller today — retract tears the serving graph down via
- * graph-retract-service; kept as the demote arm of the shared transitionGraph
- * body (tests cover it).
- * @returns {Promise<string>} the draft graph name
- */
-async function demoteGraph(repo, actor) {
-  const toGraph = draftGraphName(repo); // the open draft v{version+1}
-  return transitionGraph('okf.graph.demote', repo, toGraph, {
-    actor,
-    // Resolve where the data ACTUALLY lives — a crashed prior demote leaves
-    // the collections at this very draft name while the registry still names
-    // the served version; the retry must no-op the rename, not fail. The meta
-    // rows name whatever the drains actually wrote (drain authority).
-    candidates: async (db) => [
-      ...(await drainedGraphNames(db, repo.repo_id)),
-      repo.ingested_graph_name,
-      versionedGraphName(repo),
-      toGraph
-    ],
-    allowDropTarget: true, // the draft name is repo-private — a leftover is always our own
-    action: 'repo.graph_demote',
-    logMessage: 'OKF graph demoted to the open draft version',
-    description: (from, to) => 'Graph demoted to the open draft: ' + from + ' -> ' + to
-  });
-}
-
-/**
  * REPO RENAME (David, 2026-09-02): the repo's human NAME changed — and the
  * born-right graph name DERIVES from it (`OKF_<slug>_v{N}`). The graph must
  * MOVE with the name (same version numbers, new slug), or the next drain
@@ -521,7 +489,6 @@ async function renameForRepoNameChange(repo, oldName, actor) {
 
 module.exports = {
   promoteGraph,
-  demoteGraph,
   renameForRepoNameChange,
   versionedGraphName,
   workingGraphName,

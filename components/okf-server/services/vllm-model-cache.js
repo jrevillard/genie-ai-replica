@@ -68,7 +68,7 @@ const axios = require('axios');
 // rate limiting, geoip) — heavyweight for a leaf helper (see
 // components/CLAUDE.md "When deep imports are unavoidable").
 const { logger } = require('../shared-lib/logger');
-const { normalizedBase, openAiModelsUrl } = require('./llm-url');
+const { normalizedBase, openAiModelsUrl } = require('../src/domain/model-config/llm-url');
 
 const MODEL_TTL_DEFAULT_SECONDS = 60;
 const PROBE_TIMEOUT_DEFAULT_MS = 10000;
@@ -189,7 +189,7 @@ function probeTimeoutMs() {
 // services/llm-transient-errors.js): a probe that gives up on the first
 // blip would fail the whole LLM leg, while the chat call would have
 // recovered.
-const { isRetriableUpstreamError } = require('./llm-transient-errors');
+const { isRetriableUpstreamError } = require('../src/domain/model-config/llm-transient-errors');
 const PROBE_RETRY_DELAY_MS = 250;
 const PROBE_ATTEMPTS = 3;
 

@@ -52,7 +52,7 @@
 // stays a fault). repository-service.js ARANGO_NOT_FOUND / notFoundAsNull
 // remains the OLDER, LAXER control-flow twin (bare 404 and /not found/i
 // count), kept deliberately for the registry CRUD paths.
-const { isRetriableUpstreamError, RETRIABLE_STATUS } = require('./llm-transient-errors');
+const { isRetriableUpstreamError, RETRIABLE_STATUS } = require('../src/domain/model-config/llm-transient-errors');
 const { isExpectedAbsence, hasNotFoundStatus } = require('../shared-lib/arango-absence');
 
 function isArangoNotFound(err) {

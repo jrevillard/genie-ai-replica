@@ -108,7 +108,7 @@ const {
 // The transient-failure classifier (which upstream errors deserve another
 // attempt) is shared with the model-discovery probe — one home in
 // services/llm-transient-errors.js.
-const { isRetriableUpstreamError } = require('./llm-transient-errors');
+const { isRetriableUpstreamError } = require('../src/domain/model-config/llm-transient-errors');
 
 const STATICS = new Set([
   'FrontmatterError',
@@ -156,7 +156,7 @@ function build() {
     logger,
     modelCache,
     resolveModelOverride: (arg) => require('./model-config-service').resolveModelOverride(arg),
-    openAiChatUrl: (host) => require('./llm-url').openAiChatUrl(host),
+    openAiChatUrl: (host) => require('../src/domain/model-config/llm-url').openAiChatUrl(host),
     adaptiveChatCompletion: (arg) => require('./adaptive-llm-call').adaptiveChatCompletion(arg),
     isRetriableUpstreamError,
     createJobRegistry: (opts) =>

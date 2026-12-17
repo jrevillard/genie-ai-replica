@@ -126,7 +126,7 @@ async function callVllm(messages, { timeoutMs = CURATION_TIMEOUT_MS } = {}) {
   const r = await require('./adaptive-llm-call').adaptiveChatCompletion({
     // Shared URL rule (services/llm-url.js): a versioned base (…/v1,
     // …/paas/v4) takes /chat/completions directly; a bare host gets /v1.
-    url: require('./llm-url').openAiChatUrl(rawBase),
+    url: require('../src/domain/model-config/llm-url').openAiChatUrl(rawBase),
     headers,
     body,
     timeoutMs: chatTimeoutMs,

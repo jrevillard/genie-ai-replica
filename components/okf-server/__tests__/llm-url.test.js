@@ -8,7 +8,7 @@
 
 'use strict';
 
-const { openAiChatUrl } = require('../services/llm-url');
+const { openAiChatUrl } = require('../src/domain/model-config/llm-url');
 
 describe('openAiChatUrl', () => {
   test.each([
@@ -38,6 +38,6 @@ describe('openAiModelsUrl', () => {
     ['https://api.z.ai/api/coding/paas/v4', 'https://api.z.ai/api/coding/paas/v4/models'],
     ['https://frontier.example/v1/', 'https://frontier.example/v1/models']
   ])('%s → %s', (base, expected) => {
-    expect(require('../services/llm-url').openAiModelsUrl(base)).toBe(expected);
+    expect(require('../src/domain/model-config/llm-url').openAiModelsUrl(base)).toBe(expected);
   });
 });

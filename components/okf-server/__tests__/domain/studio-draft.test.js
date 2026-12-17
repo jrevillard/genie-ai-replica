@@ -339,6 +339,24 @@ describe('the arangodb studio-draft adapter', () => {
     expect(db.collection('okf_studio_drafts').indexes).toHaveBeenCalled();
   });
 
+  test('the create race (1207) is tolerated; any other create error propagates', async () => {
+    const race = fakeDb();
+    race.listCollections = async () => []; // absent -> the create runs
+    race.createCollection = jest.fn(async () => {
+      throw { errorNum: 1207, message: 'duplicate name' };
+    });
+    const store = createStudioDraftStore({ getDb: async () => race, logger });
+    await expect(store.ensureCollection(race)).resolves.toBeUndefined();
+
+    const broken = fakeDb();
+    broken.listCollections = async () => [];
+    broken.createCollection = jest.fn(async () => {
+      throw { errorNum: 1205, message: 'locked' };
+    });
+    const store2 = createStudioDraftStore({ getDb: async () => broken, logger });
+    await expect(store2.ensureCollection(broken)).rejects.toMatchObject({ errorNum: 1205 });
+  });
+
   test('ensureCollection is memoized; a fresh module graph re-ensures', async () => {
     const db = fakeDb();
     const store = createStudioDraftStore({ getDb: async () => db, logger });

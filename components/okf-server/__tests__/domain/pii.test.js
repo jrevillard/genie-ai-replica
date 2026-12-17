@@ -313,6 +313,23 @@ describe('the arangodb adapter', () => {
     expect(await store.countConceptsByState('r1')).toEqual([{ state: 'hit', n: 2 }]);
     expect(await store.ensureScanRuns()).toBe(true);
   });
+  test('ensureScanRuns tolerates the create race (1207) and rethrows anything else', async () => {
+    const race = fakeDb();
+    race.listCollections = async () => []; // the scan collection absent
+    race.createCollection = jest.fn(async () => {
+      throw { errorNum: 1207, message: 'duplicate name' };
+    });
+    const store = createPiiStore({ getDb: async () => race, aql: (s, ...v) => ({ s, v }) });
+    await expect(store.ensureScanRuns()).resolves.toBe(true);
+
+    const broken = fakeDb();
+    broken.listCollections = async () => [];
+    broken.createCollection = jest.fn(async () => {
+      throw { errorNum: 1205, message: 'locked' };
+    });
+    const store2 = createPiiStore({ getDb: async () => broken, aql: (s, ...v) => ({ s, v }) });
+    await expect(store2.ensureScanRuns()).rejects.toMatchObject({ errorNum: 1205 });
+  });
   test('findConceptRow treats a not-found as null and guards falsy ids', async () => {
     const db = fakeDb();
     const store = createPiiStore({ getDb: async () => db, aql: (s, ...v) => ({ s, v }) });

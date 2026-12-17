@@ -372,6 +372,31 @@ describe('the arangodb adapter', () => {
     await store.saveConfig({ _key: 'k', name: 'N' });
     expect(db.createCollection).toHaveBeenCalledWith('okf_model_configs');
   });
+  test('ensureCollection tolerates the create race (1207) and rethrows anything else', async () => {
+    const race = fakeDb();
+    race.listCollections = async () => []; // absent -> the create runs
+    race.createCollection = jest.fn(async () => {
+      throw { errorNum: 1207, message: 'duplicate name' };
+    });
+    const store = createModelConfigStore({
+      getDb: async () => race,
+      isArangoNotFound: (e) => !!e && e.errorNum === 404,
+      logger: fakeLogger()
+    });
+    await expect(store.ensureCollection()).resolves.toBe(true);
+
+    const broken = fakeDb();
+    broken.listCollections = async () => [];
+    broken.createCollection = jest.fn(async () => {
+      throw { errorNum: 1205, message: 'locked' };
+    });
+    const store2 = createModelConfigStore({
+      getDb: async () => broken,
+      isArangoNotFound: (e) => !!e && e.errorNum === 404,
+      logger: fakeLogger()
+    });
+    await expect(store2.ensureCollection()).rejects.toMatchObject({ errorNum: 1205 });
+  });
   test('getConfigDoc nulls a not-found doc', async () => {
     const db = fakeDb();
     const store = createModelConfigStore({

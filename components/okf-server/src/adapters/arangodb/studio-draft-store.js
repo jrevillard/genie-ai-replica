@@ -18,6 +18,7 @@ function createStudioDraftStore({ getDb, logger }) {
     logger.info('okf.studio_draft.ensure_collection', { name: COLLECTION });
     const existing = new Set((await db.listCollections()).map((c) => c.name));
     if (!existing.has(COLLECTION)) {
+      let created = true;
       try {
         await db.createCollection(COLLECTION);
       } catch (err) {
@@ -25,8 +26,9 @@ function createStudioDraftStore({ getDb, logger }) {
         // first, which is fine - the collection is there either way. Any
         // other failure is real and propagates.
         if (!isDuplicateCollection(err)) throw err;
+        created = false;
       }
-      logger.info('okf.studio_draft.collection_created', { name: COLLECTION });
+      if (created) logger.info('okf.studio_draft.collection_created', { name: COLLECTION });
     }
     const col = db.collection(COLLECTION);
     const idx = (await col.indexes()).map((i) => i.fields.join(','));

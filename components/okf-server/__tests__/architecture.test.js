@@ -133,7 +133,7 @@ function walk(dir, ancestors = new Set()) {
       return [];
     }
     if (st.isDirectory()) return SKIP.has(e.name) ? [] : walk(full, chain);
-    return st.isFile() && e.name.endsWith('.js') ? [full] : [];
+    return st.isFile() && /\.(js|cjs|mjs)$/.test(e.name) ? [full] : [];
   });
 }
 
@@ -165,7 +165,9 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
   function scan(file) {
     if (scanCache.has(file)) return scanCache.get(file);
     const code = stripComments(fs.readFileSync(file, 'utf8'));
-    const re = /require\(\s*['"]([^'"]+)['"]\s*\)/g;
+    // require() AND the literal import() - a dynamic import is a loading
+    // shape every boundary rule must see, not only the dynamicRequires count.
+    const re = /(?:require|import)\(\s*['"]([^'"]+)['"]\s*\)/g;
     const imports = [];
     let m;
     while ((m = re.exec(code))) {
@@ -265,8 +267,9 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
     const adapters = path.join(src, 'adapters');
     for (const file of walk(adapters)) {
       const parts = path.relative(adapters, file).split(path.sep);
-      if (parts.length < 2) continue; // a root-level file has no tool dir
-      const key = `adapters/${parts[0]}`;
+      // a root-level adapter file has no tool dir: it rides a synthetic key
+      // so its packages are pinned too (it may reach ports/ and nothing else).
+      const key = parts.length > 1 ? `adapters/${parts[0]}` : 'adapters/·root';
       const set = new Set(out[key] || []);
       for (const { spec, target } of scan(file).imports) {
         if (/(^|\/)shared(-lib|\/lib)(\/|$)/.test(spec)) set.add('shared-lib');
@@ -474,17 +477,32 @@ describe('architecture: import boundaries', () => {
     }
   });
 
-  test('a dynamic import() loader under src is reported too', () => {
-    // scan() only reads require('...') literals; an import( call is a
-    // loading shape the boundary rules cannot see — it must go loud here
-    // instead of passing silently (a loader that escapes every rule is the
-    // worst outcome this file exists to prevent).
+  test('a NON-literal dynamic import() loader under src is reported', () => {
+    // A literal import('./plugin') is now scanned like a require (it is a
+    // real edge, judged by the boundary rules). A COMPUTED specifier is
+    // invisible to every rule - it must go loud here instead of passing
+    // silently (a loader that escapes every rule is the worst outcome this
+    // file exists to prevent).
     const dir = fixture({
-      'src/host/h.js': "async function load() { return import('./plugin'); }\n"
+      'src/host/h.js': "async function load(name) { return import('./' + name); }\n"
     });
     try {
       const g = makeGate(dir);
       expect(g.dynamicRequires()).toEqual(['src/host/h.js']);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('a LITERAL dynamic import() is an edge the boundary rules judge', () => {
+    const dir = fixture({
+      'src/host/h.js': "async function load() { return import('../../services/plugin'); }\n",
+      'services/plugin.js': ''
+    });
+    try {
+      const g = makeGate(dir, ['services']);
+      expect(g.c4()).toEqual(['src/host/h.js -> services/plugin']);
+      expect(g.dynamicRequires()).toEqual([]);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

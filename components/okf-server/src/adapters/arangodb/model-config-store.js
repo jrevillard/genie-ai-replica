@@ -20,6 +20,7 @@ function createModelConfigStore({ getDb, isArangoNotFound, logger }) {
       const db = await getDb();
       const existing = new Set((await db.listCollections()).map((c) => c.name));
       if (!existing.has(COLLECTION)) {
+        let created = true;
         try {
           await db.createCollection(COLLECTION);
         } catch (e) {
@@ -28,8 +29,9 @@ function createModelConfigStore({ getDb, isArangoNotFound, logger }) {
           // lost the number.
           const code = e && (e.errorNum || e.code);
           if (Number(code) !== 1207 && !/conflict|duplicate|exists/i.test(String(e && e.message))) throw e;
+          created = false;
         }
-        logger.info('model_config.collection_created', { name: COLLECTION });
+        if (created) logger.info('model_config.collection_created', { name: COLLECTION });
       }
       const col = db.collection(COLLECTION);
       const idx = (await col.indexes()).map((i) => i.fields.join(','));

@@ -149,16 +149,6 @@ describe('TranslationService', () => {
     return translationService;
   };
 
-  // An endpoint of its own says "GPU API configured" even with no GPU node
-  // host — a deployment may route through a proxy that sets only this.
-  const gpuApi = (overrides = {}) => ({
-    endpointExplicit: true,
-    init: jest.fn().mockResolvedValue(undefined),
-    getLanguageCode: (l) => l,
-    translate: mockGpuTranslate,
-    ...overrides
-  });
-
   // A service whose bound is read from the env at load: the deadline knob is
   // read at module load, so changing it means re-requiring under isolation.
   // Shared by the plain-text bound tests and the in-flight waiter tests.

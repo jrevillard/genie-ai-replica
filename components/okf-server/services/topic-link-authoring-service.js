@@ -69,11 +69,6 @@ function build() {
   // the composition root).
   Object.assign(STATIC_VALUES, {
     LINK_TYPES: domain.LINK_TYPES,
-    RUN_STATE_AQL: domain.RUN_STATE_AQL,
-    LEASE_TAKE_AQL: domain.LEASE_TAKE_AQL,
-    LEASE_REFRESH_AQL: domain.LEASE_REFRESH_AQL,
-    LEASE_RELEASE_AQL: domain.LEASE_RELEASE_AQL,
-    REPOS_COLLECTION: domain.REPOS_COLLECTION,
     INSTANCE_ID,
     authorRepoTopicLinks: promote('authorRepoTopicLinks'),
     authorRepoTopicLinksGuarded: promote('authorRepoTopicLinksGuarded'),

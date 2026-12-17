@@ -45,7 +45,9 @@ test('dropGraphCascade deletes through the gharial endpoint with dropCollections
 });
 
 test('dropGraphCascade answers false for an already-gone graph, and rethrows anything else', async () => {
-  const gone = fakeDb({ routeError: { errorNum: 1202, message: 'document not found' } });
+  // the real absent-resource shape is a bare HTTP 404 (no errorNum) - the
+  // strict classifier's no-errorNum arm accepts it
+  const gone = fakeDb({ routeError: { statusCode: 404, message: 'not found' } });
   const store = createGraphRetractStore({ getDb: async () => gone });
   await expect(store.dropGraphCascade('g')).resolves.toBe(false);
   const locked = fakeDb({ routeError: { errorNum: 1205, message: 'locked' } });
@@ -57,7 +59,7 @@ test('dropCollection answers false for an absent collection, and rethrows anythi
   const db = fakeDb();
   db.collection = (name) => ({
     async drop() {
-      if (name === 'absent') throw { errorNum: 1202, message: 'document not found' };
+      if (name === 'absent') throw { statusCode: 404, message: 'not found' };
       if (name === 'locked') throw { errorNum: 1205, message: 'locked' };
       return {};
     }
@@ -66,6 +68,13 @@ test('dropCollection answers false for an absent collection, and rethrows anythi
   await expect(store.dropCollection('absent')).resolves.toBe(false);
   await expect(store.dropCollection('present')).resolves.toBe(true);
   await expect(store.dropCollection('locked')).rejects.toMatchObject({ errorNum: 1205 });
+  // 1203 is deliberately NOT absence for the strict classifier
+  db.collection = () => ({
+    async drop() {
+      throw { errorNum: 1203, message: 'collection or view not found' };
+    }
+  });
+  await expect(store.dropCollection('x')).rejects.toMatchObject({ errorNum: 1203 });
 });
 
 test('every per-repo sweep binds the repo id (never interpolates it) and returns the removed count', async () => {
@@ -78,6 +87,10 @@ test('every per-repo sweep binds the repo id (never interpolates it) and returns
   expect(db.calls.query).toHaveLength(ops.length);
   for (const { aql, binds } of db.calls.query) {
     expect(aql).not.toContain(REPO); // the id is a bind, never text
+    // the FILTER is on the repo, never on its complement (a != would sweep
+    // every OTHER repo's rows)
+    expect(aql).toMatch(/FILTER (m|f|v|d)\.\w+ == @\w+/);
+    expect(aql).not.toMatch(/!=/);
     expect(Object.values(binds || {})).toContain(REPO);
     for (const m of aql.matchAll(/@(\w+)/g)) {
       expect(Object.keys(binds || {})).toContain(m[1]);

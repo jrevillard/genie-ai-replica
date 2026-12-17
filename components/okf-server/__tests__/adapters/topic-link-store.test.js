@@ -7,6 +7,7 @@
 // and the declared-bind set.
 const {
   createTopicLinkStore,
+  CONCEPTS_AQL,
   RUN_STATE_AQL,
   RUN_STATE_READ_AQL,
   LEASE_READ_AQL,
@@ -25,6 +26,15 @@ const ALL_AQL = {
   LEASE_REFRESH_AQL,
   LEASE_RELEASE_AQL
 };
+
+test('loadConcepts projects every field the domain tokenizes and excerpts', () => {
+  // the domain reads summary/labels for tokens and body||summary for the
+  // excerpt - a projection that drops them silently empties the link map.
+  for (const f of ['concept_id', 'title', 'summary', 'labels', 'tags', 'links', 'is_index', 'body']) {
+    expect(CONCEPTS_AQL).toContain(`${f}: m.${f}`);
+  }
+  expect(CONCEPTS_AQL).not.toContain('frontmatter');
+});
 
 test('every statement exists (the pin is not vacuous)', () => {
   for (const [name, aql] of Object.entries(ALL_AQL)) {

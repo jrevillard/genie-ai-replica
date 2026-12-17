@@ -56,12 +56,39 @@ test('a duplicate-entry rejection at getEntries carries the structural dupNames 
 });
 
 test('a bare ARRAY of parser errors is accepted too', () => {
-  mockState.getEntriesError = [{ message: 'Duplicate entry name "a.md"' }, { message: 'Duplicate entry name "c.md"' }];
+  const errors = [{ message: 'Duplicate entry name "a.md"' }, { message: 'Duplicate entry name "c.md"' }];
+  mockState.getEntriesError = errors;
   const intake = createZipIntake();
+  // it MUST rethrow (the array itself), carrying the extracted names
+  let thrown;
   try {
     intake.parseZipEntries('x');
   } catch (err) {
-    expect(err.dupNames).toEqual(['a.md', 'c.md']);
+    thrown = err;
+  }
+  expect(thrown).toBe(errors);
+  expect(thrown.dupNames).toEqual(['a.md', 'c.md']);
+});
+
+test('a duplicate rejection at CONSTRUCTION carries dupNames too', () => {
+  const fn = require('adm-zip');
+  const orig = fn.getMockImplementation();
+  const err = new Error('Duplicate entry name "z.md" in the zip file');
+  fn.mockImplementationOnce(() => {
+    throw err;
+  });
+  try {
+    const intake = createZipIntake();
+    let thrown;
+    try {
+      intake.parseZipEntries('x');
+    } catch (e) {
+      thrown = e;
+    }
+    expect(thrown).toBe(err);
+    expect(thrown.dupNames).toEqual(['z.md']);
+  } finally {
+    fn.mockImplementation(orig);
   }
 });
 

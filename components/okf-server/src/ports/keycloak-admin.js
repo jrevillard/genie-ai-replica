@@ -1,7 +1,3 @@
-// The store port members. assertPort() checks this in the domain factory
-// and the adapter, so the single contract cannot drift per consumer.
-const PORT_MEMBERS = ['call', 'invalidateTokenCache'];
-
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
 // PORT — the Keycloak Admin API transport (MR 3d of the okf-server
@@ -19,5 +15,9 @@ const PORT_MEMBERS = ['call', 'invalidateTokenCache'];
 //   Transport errors REJECT; HTTP status errors DO NOT — reading them is
 //   the domain's policy (jsonOrThrow, the 404/502 mapping, the #2192
 //   negative cache).
+
+// The store port members. assertPort() checks this in the domain factory
+// and the adapter, so the single contract cannot drift per consumer.
+const PORT_MEMBERS = ['call', 'invalidateTokenCache'];
 
 module.exports = { PORT_MEMBERS };

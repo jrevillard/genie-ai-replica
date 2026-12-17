@@ -52,8 +52,9 @@ const nodeCrypto = require('node:crypto');
 const ACTOR = { sub: 'steward-1', name: 'Steward', source_ip: '127.0.0.1' };
 const FIXED = new Date('2026-12-14T12:00:00.000Z');
 
-function makeService() {
+function makeService(graceHours) {
   return createRepositoryService({
+    ...(graceHours ? { deleteGraceHours: graceHours } : {}),
     store: createRepositoryStore({
       ensureTreeIndex: (d, collection, fields) => conceptMetaService.ensureTreeIndex(d, collection, fields)
     }),
@@ -137,5 +138,16 @@ describe('repository-store construction', () => {
     expect(() => createRepositoryStore({ getDb: async () => ({}) })).toThrow(
       /repository-store requires deps\.ensureTreeIndex/
     );
+  });
+});
+
+describe('the delete grace window', () => {
+  beforeEach(() => db._reset());
+
+  test('the injected deleteGraceHours is honoured (not just the 168h default)', async () => {
+    const svc = makeService('2');
+    const repo = await svc.create({ name: 'Grace', domain: 'g', acl: { required_scopes: ['okf:t:g:admin'] } }, ACTOR);
+    const res = await svc.remove(repo.repo_id, ACTOR);
+    expect(Date.parse(res.delete_after) - Date.parse(res.deleted_at)).toBe(2 * 3600 * 1000);
   });
 });

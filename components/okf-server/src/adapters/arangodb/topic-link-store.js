@@ -13,7 +13,7 @@ const REPOS_COLLECTION = 'okf_repositories';
 
 const CONCEPTS_AQL =
   'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" SORT m.concept_id ' +
-  'RETURN { concept_id: m.concept_id, title: m.title, frontmatter: m.frontmatter, ' +
+  'RETURN { concept_id: m.concept_id, title: m.title, summary: m.summary, labels: m.labels, ' +
   'tags: m.tags, links: m.links, is_index: m.is_index, body: m.body }';
 
 /** DOCUMENT(collection, key) - BOTH arguments are bound, and they are NOT the
@@ -98,6 +98,7 @@ function createTopicLinkStore({ getDb }) {
 
 module.exports = {
   createTopicLinkStore,
+  CONCEPTS_AQL,
   // The statements, exported for the adapter's own tests (the domain no
   // longer sees them).
   RUN_STATE_AQL,

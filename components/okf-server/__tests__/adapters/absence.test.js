@@ -6,11 +6,14 @@
 const { isDuplicateCollection, fetchDocOrNull } = require('../../src/adapters/arangodb/absence');
 
 describe('isDuplicateCollection', () => {
-  test('1207 by errorNum, or by HTTP code when the errorNum was lost', () => {
+  test('1207 by errorNum (the arangojs shape carries it)', () => {
     expect(isDuplicateCollection({ errorNum: 1207 })).toBe(true);
-    expect(isDuplicateCollection({ code: 1207 })).toBe(true);
-    // the wrapped shape arangojs can give: HTTP 409 with the errorNum kept
+    // the full driver shape: errorNum plus the HTTP status
     expect(isDuplicateCollection({ errorNum: 1207, code: 409 })).toBe(true);
+    // WITHOUT the errorNum a 409 is NOT assumed to be the create race: it
+    // could be any conflict, and the caller rethrows what it cannot classify
+    expect(isDuplicateCollection({ code: 409 })).toBe(false);
+    expect(isDuplicateCollection({ statusCode: 409 })).toBe(false);
   });
 
   test('any other error is NOT swallowed', () => {

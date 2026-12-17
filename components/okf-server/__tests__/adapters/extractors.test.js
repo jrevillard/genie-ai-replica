@@ -39,7 +39,8 @@ test('docx delegates to mammoth.extractRawText with { buffer }', async () => {
 
 test('html decodes utf8 and configures turndown with atx/fenced styles', async () => {
   const ex = createDocumentExtractors();
-  await expect(ex.html(Buffer.from('<h1>x</h1>'))).resolves.toBe('md(<h1>x</h1>)');
+  // a non-ASCII char: a latin1 decode would garble it
+  await expect(ex.html(Buffer.from('<h1>é</h1>', 'utf8'))).resolves.toBe('md(<h1>é</h1>)');
   expect(mockTurndown).toHaveBeenCalledWith({ headingStyle: 'atx', codeBlockStyle: 'fenced' });
 });
 

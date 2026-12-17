@@ -78,11 +78,7 @@ describe('adapters/arangodb user-provisioning-store', () => {
     const { db, query } = fakeDb({ new: stored, old: { _key: 'u1' } });
 
     await expect(
-      createUserProvisioningStore({ getDb: () => db }).saveProvisionedUser(
-        { _key: 'u1' },
-        {},
-        { updatedAt: 'T' }
-      )
+      createUserProvisioningStore({ getDb: () => db }).saveProvisionedUser({ _key: 'u1' }, {}, { updatedAt: 'T' })
     ).resolves.toEqual({ user: stored, created: false });
 
     const [template] = query.mock.calls[0];

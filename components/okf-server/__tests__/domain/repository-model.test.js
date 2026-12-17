@@ -28,6 +28,24 @@ describe('repository model: the pure seams', () => {
     }
   });
 
+  test('an empty ts or id is INVALID, not "no filter" (the replay-page-1 guard)', () => {
+    // A cursor carrying '' would make the adapter skip its cursor predicate
+    // and replay page 1 forever (the !1491 review round).
+    for (const payload of [
+      { ts: '', id: 'repo-1' },
+      { ts: '2026-12-14T00:00:00.000Z', id: '' }
+    ]) {
+      try {
+        decodeCursor(Buffer.from(JSON.stringify(payload)).toString('base64url'));
+        throw new Error('should have thrown');
+      } catch (e) {
+        expect(e).toBeInstanceOf(RepoError);
+        expect(e.code).toBe('VALIDATION_ERROR');
+        expect(e.message).toBe('Invalid cursor payload');
+      }
+    }
+  });
+
   test('toResponse strips arango internals and the topic-link cursor/lease (#2196)', () => {
     const doc = {
       _id: 'okf_repositories/1',

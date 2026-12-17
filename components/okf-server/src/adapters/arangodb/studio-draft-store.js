@@ -7,10 +7,8 @@
 // memoised once per process. The bootstrap + sweep queries carry the
 // legacy text VERBATIM.
 
-const { PORT_MEMBERS } = require('../../ports/studio-draft-store');
+const { PORT_MEMBERS, DRAFTS_COLLECTION: COLLECTION } = require('../../ports/studio-draft-store');
 const { assertPort } = require('../../domain/port-check');
-
-const COLLECTION = 'okf_studio_drafts';
 
 function createStudioDraftStore({ getDb, logger }) {
   let ensured = false;

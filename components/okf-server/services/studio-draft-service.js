@@ -48,9 +48,10 @@ function maybeSweepStaleDrafts() {
   // writes could still queue two runners before the first lands — claim
   // the window now.
   _lastSweepAt = now;
-  const runner = build().svc.sweepStaleDrafts();
+  const { svc, logger } = build();
+  const runner = svc.sweepStaleDrafts();
   runner.catch(() => {}); // the runner never rejects; belt-and-braces
-  build().logger.info('okf.studio_draft.sweep_scheduled', { interval_ms: sweepIntervalMs() });
+  logger.info('okf.studio_draft.sweep_scheduled', { interval_ms: sweepIntervalMs() });
   return true;
 }
 

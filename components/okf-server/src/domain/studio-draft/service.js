@@ -24,16 +24,13 @@
 'use strict';
 
 const { assertPort } = require('../port-check');
-const { PORT_MEMBERS } = require('../../ports/studio-draft-store');
+const { PORT_MEMBERS, DRAFTS_COLLECTION } = require('../../ports/studio-draft-store');
 
 function createStudioDraftService(deps) {
   const { draftStore, isArangoNotFound, repositoryGetById, logger, withSpan, env, stampSweep, onDraftWritten } = deps;
   assertPort(draftStore, 'studio-draft-store', PORT_MEMBERS);
 
   // ---------- constants ----------
-
-  /** FIXED name (design decision 1): no plural/singular drift anywhere. */
-  const DRAFTS_COLLECTION = 'okf_studio_drafts';
 
   /** Bumped only on a breaking studio_state shape change — never per release. */
   const SCHEMA_VERSION = 1;

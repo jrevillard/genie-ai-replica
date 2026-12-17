@@ -24,6 +24,11 @@ const PORT_MEMBERS = [
   'listOrphanKeys'
 ];
 
+/** FIXED name (design decision 1): no plural/singular drift anywhere —
+ * one contract, owned here; the adapter stores by it and the service
+ * exports it to the wire surface. */
+const DRAFTS_COLLECTION = 'okf_studio_drafts';
+
 /**
  * @callback ensureCollection — create okf_studio_drafts on first use with
  *   ONE persistent index on updated_at (the sweep's only age signal);
@@ -38,4 +43,4 @@ const PORT_MEMBERS = [
  * @callback listOrphanKeys — pass 2: drafts whose _key has no live row in
  *   okf_repositories (one anti-join, bounded by repo count).
  */
-module.exports = { PORT_MEMBERS };
+module.exports = { PORT_MEMBERS, DRAFTS_COLLECTION };

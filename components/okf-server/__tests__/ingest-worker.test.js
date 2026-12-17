@@ -1185,6 +1185,84 @@ describe('kick-5xx backoff (spec #1020 §5.5 — OKF_KICK_BACKOFF_BASE_MS)', () 
   });
 });
 
+describe('kick-409 already-running (#1259 — dataprep idempotency guard is not a rejection)', () => {
+  const JOB = { repo_id: REPO, concept_id: 'bk409', graph_name: `OKF_${REPO}`, frontmatter: {}, body: '# bk' };
+  const patches = () => releasePatches();
+  const bundleLogRows = () =>
+    authedAxios.post.mock.calls.filter((c) => String(c[0]).includes('/ingestion-log')).map((c) => c[1] || {});
+  const coded409 = () =>
+    Object.assign(new Error('Request failed with status code 409'), {
+      response: {
+        status: 409,
+        data: {
+          detail: "An ingest task for fileId 'bk409' is already running",
+          code: 'ingest_already_running'
+        }
+      }
+    });
+
+  test('a coded 409 defers: claim released + parked one window, no error anywhere', async () => {
+    programQueries([JOB]);
+    authedAxios.post.mockImplementation(async (url) => {
+      if (String(url).includes('/v1/dataprep/ingest_file')) throw coded409();
+      return { status: 200 };
+    });
+    const t0 = Date.now();
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('deferred');
+    const parked = patches().find((p) => p.next_attempt_after);
+    expect(parked).toBeDefined();
+    // One window out (flat JOB_TIMEOUT_MS = 5000 in this suite) — the
+    // expired-park probe extends it for as long as the live task lives.
+    const delta = new Date(parked.next_attempt_after).getTime() - t0;
+    expect(delta).toBeGreaterThanOrEqual(4900);
+    expect(delta).toBeLessThanOrEqual(5100);
+    // The ingest is RUNNING, not failing: no last_worker_error stamp, no
+    // ERROR row in the operator-facing bundle log.
+    expect(patches().some((p) => p.last_worker_error !== undefined)).toBe(false);
+    await flushBundleLog();
+    expect(bundleLogRows().some((r) => r.level === 'ERROR')).toBe(false);
+  });
+
+  test('the prose 409 (no code field — producer predates the marker) defers too', async () => {
+    programQueries([{ ...JOB, concept_id: 'bk409p' }]);
+    authedAxios.post.mockImplementation(async (url) => {
+      if (String(url).includes('/v1/dataprep/ingest_file')) {
+        throw Object.assign(new Error('Request failed with status code 409'), {
+          response: {
+            status: 409,
+            data: { detail: "An ingest task for fileId 'bk409p' is already running" }
+          }
+        });
+      }
+      return { status: 200 };
+    });
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('deferred');
+  });
+
+  test.each([
+    ['a coded 409 with a foreign code', { detail: 'write conflict', code: 'write_conflict' }],
+    [
+      'an uncoded 409 about a DIFFERENT file',
+      { detail: "An ingest task for fileId 'some-other-file' is already running" }
+    ],
+    ['an uncoded 409 that carries no guard meaning', { detail: 'schema version mismatch' }]
+  ])('fails closed: %s stays on the error path', async (_case, data) => {
+    programQueries([{ ...JOB, concept_id: 'bk409x' }]);
+    authedAxios.post.mockImplementation(async (url) => {
+      if (String(url).includes('/v1/dataprep/ingest_file')) {
+        throw Object.assign(new Error('Request failed with status code 409'), { response: { status: 409, data } });
+      }
+      return { status: 200 };
+    });
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('error');
+    await flushBundleLog();
+    expect(bundleLogRows().some((r) => r.level === 'ERROR')).toBe(true);
+  });
+});
+
 describe('size-adaptive job windows (spec #1020 §5.9 — OKF_JOB_WINDOW_ADAPTIVE)', () => {
   afterEach(() => {
     delete process.env.OKF_JOB_WINDOW_ADAPTIVE;

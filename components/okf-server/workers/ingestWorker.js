@@ -245,6 +245,26 @@ async function dataprepTaskAlive(fileId) {
     return false;
   }
 }
+
+/** Dataprep's ingest IDEMPOTENCY GUARD answers HTTP 409 when an ingest task
+ * for the SAME fileId is already in flight — body {detail, code:
+ * 'ingest_already_running'} (producer pin: genieai_dataprep_microservice.py,
+ * the 409 CONTRACT block of TestDocRepoIngestPayload). That guard says the
+ * live task OWNS the fileId, not that the kick failed. Same contract
+ * doc-repo's isIngestAlreadyRunning consumes: `code` when present, else the
+ * legacy prose match (the id named EXACTLY, plus the guard's meaning) for
+ * producer images predating the field. Any other 409 fails CLOSED onto the
+ * error path (#1259). */
+function isIngestAlreadyRunning(err, fileId) {
+  const response = err && err.response;
+  if (!response || response.status !== 409) return false;
+  const data = response.data || {};
+  if (data.code) return data.code === 'ingest_already_running';
+  const detail = String((data && (data.detail || data.message)) || (err && err.message) || '');
+  const named = detail.match(/fileId\s+'?([^'\s]+)'?/);
+  if (!named || !fileId || named[1] !== String(fileId)) return false;
+  return /already running/i.test(detail);
+}
 /** REVIEW FIX #5: the stuck-parsed reaper's claim-age grace must cover the
  * LONGEST legitimate in-flight wait — in adaptive mode that is the max
  * window (6 h), not the flat 1 h, or live chunk-heavy concepts get
@@ -1531,6 +1551,39 @@ async function _processOneJob() {
         });
         recordJob('busy', job.repo_id);
         return { outcome: 'busy', concept_id: conceptId };
+      }
+      // #1259: dataprep's ingest IDEMPOTENCY GUARD (409 'ingest_already_running')
+      // is not a rejection — an ingest task for THIS concept is already
+      // running (a timed-out wait's re-kick, or the completion race); the
+      // live task owns the meta row and its callback settles it. The error
+      // path below stamped a false ERROR row and cleared the claim for an
+      // immediate re-POST — whose WS5 retract would destroy the live task's
+      // in-flight chunks. Defer instead (the expired-park extend's own
+      // response to an alive task): release the claim, park one window — the
+      // expired-park probe re-extends for as long as the task lives — and
+      // write NO error anywhere. Fails closed: any other 409 stays on the
+      // error path.
+      if (isIngestAlreadyRunning(err, fileId)) {
+        const parkMs = jobWindowMs(job);
+        const { release, landed: parked } = await _releaseDeferralAndCount(
+          db,
+          job,
+          conceptId,
+          { next_attempt_after: new Date(Date.now() + parkMs).toISOString() },
+          'deferred'
+        );
+        logger.info(
+          parked
+            ? 'Ingest worker: dataprep 409 already-running — deferred (the live task owns the concept)'
+            : `Ingest worker: dataprep 409 already-running — the defer did NOT land (${releaseLossReason(release)})`,
+          {
+            repo_id: job.repo_id,
+            concept_id: conceptId,
+            park_ms: parkMs,
+            parked
+          }
+        );
+        return { outcome: 'deferred', concept_id: conceptId };
       }
       // 2-9-5 atomicity pass (2026-08-24): TOUCH the row (the patch stamps
       // updated_at) so claimNextJob's SORT updated_at ASC advances to the NEXT

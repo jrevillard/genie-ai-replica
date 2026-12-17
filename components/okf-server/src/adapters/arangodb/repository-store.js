@@ -91,7 +91,7 @@ function scopeFilters({ domain, authzIds } = {}) {
  *   chat-history-service: on failure the cache stays empty, so the next call
  *   retries (a transient boot-time outage does NOT permanently wedge the
  *   store, unlike caching a rejected promise).
- * @param {(db: object, collection: string, fields: string[]) => Promise<void>} [deps.ensureTreeIndex]
+ * @param {(db: object, collection: string, fields: string[]) => Promise<void>} deps.ensureTreeIndex
  *   The concept-meta index guarantee the catalogueMarker's counts leg relies
  *   on (concept-meta-service.ensureTreeIndex today; the legacy lazy require
  *   dodged the load cycle with ingest-service). Injected — an adapter cannot

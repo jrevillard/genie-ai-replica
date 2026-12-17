@@ -96,10 +96,15 @@ describe('egress contract: every authedAxios call targets a configured internal 
     expect(callSites.length).toBeGreaterThanOrEqual(20);
     const drain = callSites.filter((c) => /dataprep\.url/.test(c.url));
     expect(drain.length).toBeGreaterThanOrEqual(3); // probe, retract, ingest POST
+    // The destructured ALIAS spelling is swept too: the pii /view GET is the
+    // one site that would silently leave the contract if the regex regressed.
+    expect(callSites.some((c) => c.file.endsWith('domain/pii/service.js') && c.url.startsWith('authedAxiosGet('))).toBe(
+      true
+    );
   });
 
   test.each(callSites.map((c) => [`${c.file}:${c.line}`, c]))(
-    '%s names config.documentRepository.url or config.dataprep.url as its base',
+    '%s names a configured internal service as its base (config.* or the docRepoUrl thunk)',
     (_label, site) => {
       const ok = BASE_MARKERS.some((marker) => site.url.includes(marker));
       // A one-line reason IN the failure: the guard admits exactly these two

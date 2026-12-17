@@ -205,13 +205,25 @@ EGRESS_EXTERNAL = "external"
 # The pipeline vocabulary a pack declares its pipeline row with (ADR
 # agentic-018 T3: "optionally, a pipeline row in a host-declared
 # registry"). The host's registry maps a plan name to a PipelineSpec, so
-# the spec types are part of what a pack writes against the kernel — and
-# they live HERE, beside the other seam types, because a pack imports the
-# kernel through this module only.
+# the spec types and the two constants a pause declaration is written with
+# are part of what a pack writes against the kernel — and they live HERE,
+# beside the other seam types, because a pack imports the kernel through
+# this module only.
 #
 # This module imports no pipeline module: the types are plain dataclasses
 # over the standard library, and the core's own home (pipelines/base.py)
 # re-exports them, so there is one declaration and no cycle.
+
+PAUSE_STEP_KIND = "pause"
+"""The step kind that pauses the segment for an input decision (ADR
+agentic-006 §5.4): the wiring dispatches it to the pause executor through
+the generic ``pause`` binding — the pipeline never wires it itself."""
+
+PAUSE_SLOT_MARKER = "{slot}"
+"""The ONE template value that marks the argument slot the decision's
+option fills at resume (``PendingCall.arguments_for``); a pause template
+carrying zero or several markers is a declaration error the pause step
+refuses."""
 
 
 @dataclass(frozen=True)
@@ -301,6 +313,8 @@ __all__ = [
     "CallerContext",
     "CapabilityError",
     "OperationBudget",
+    "PAUSE_SLOT_MARKER",
+    "PAUSE_STEP_KIND",
     "PauseSpec",
     "PipelineSpec",
     "StepBudget",

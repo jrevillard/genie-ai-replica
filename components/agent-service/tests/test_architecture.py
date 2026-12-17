@@ -1336,6 +1336,17 @@ def test_a_pack_imports_the_kernel_through_the_seam_only(internal: EvaluableArch
     assert _pack_import_violations(SERVICE.name, pack_modules, internal, _PACK_ALLOWED) == set()
 
 
+def test_the_seam_imports_no_pipeline_module(internal: EvaluableArchitecture) -> None:
+    """The seam sits BELOW the pipeline vocabulary that moved into it
+    (#2767): it declares the types, and imports no pipeline module back
+    (nor ``agent.runtime``, the edge that closed the cycle before the
+    move). A reverse edge would make a pack's single seam import drag the
+    kernel's internals in."""
+
+    assert not _violated(_imports_no_module(SERVICE.name, "agent.kernel_contracts", "pipelines"), internal)
+    assert not _violated(_imports_no_module(SERVICE.name, "agent.kernel_contracts", "agent.runtime"), internal)
+
+
 def test_leaf_adapters_access_only_the_ports(internal: EvaluableArchitecture) -> None:
     _accesses_only(SERVICE.name, "leaf adapters", ["ports"], LAYERS).assert_applies(internal)
 

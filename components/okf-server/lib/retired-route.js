@@ -12,26 +12,21 @@
  * count stayed green.
  *
  * The registration now SAYS it: `router.post('/path', gate, retired(handler))`.
- * The gate reads that call as the canonical signal, and the wrapper is the
- * runtime half of the same fact (it stamps `retired = true` on the
- * middleware it returns, so a reader at runtime sees what the source
- * reader sees).
+ * The gate reads that call as the canonical signal.
  */
 
 /**
  * Mark a route handler as retired (a 410 stub kept for API compatibility).
- * The handler still answers the request — the wrapper adds the declaration,
- * it does not change the answer.
+ * The handler still answers the request: the marker is the registration's
+ * declaration, and nothing at runtime reads it back.
  * @param {Function} handler the express handler answering 410
- * @returns {Function} the same behaviour, carrying `retired = true`
+ * @returns {Function} the handler itself
  */
 function retired(handler) {
   if (typeof handler !== 'function') {
     throw new Error('retired(): expected an express handler function');
   }
-  const retiredRoute = (req, res, next) => handler(req, res, next);
-  retiredRoute.retired = true;
-  return retiredRoute;
+  return handler;
 }
 
 module.exports = { retired };

@@ -244,7 +244,8 @@ egress and, optionally, a pipeline row in a host-declared registry and `SKILL.md
 The pack imports the kernel only through `kernel_contracts` — the types a tool source exchanges
 with the kernel (`ToolDefinition`, `ToolExecutor`, `ToolSource`, the refusal types), moved into
 one module, together with the pipeline vocabulary a pipeline row is declared in (`PipelineSpec`,
-`StepSpec`, `StepBudget`, `PauseSpec`). The single edit outside the pack is a `DeclaredSource` row in `app.py`. Two of the
+`StepSpec`, `StepBudget`, `PauseSpec`). The edits outside the pack are a `DeclaredSource` row in `app.py`, plus a row in
+the host's pipeline registry (`pipeline_registry.py`) for a pack that ships a pipeline. Two of the
 three host sets the loader receives are hardcoded today (`server_scoped_sources`,
 `approval_capable_sources` in `_build_orchestrator`; the third is already read off the source
 class — `McpToolSource.egress_classes`, `app.py`).

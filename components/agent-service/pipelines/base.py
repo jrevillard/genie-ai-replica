@@ -9,17 +9,18 @@ which the core's envelope turns into the honest terminal); an optional
 step is skipped and recorded. No silent fallback.
 
 The declaration types (:class:`StepBudget`, :class:`PauseSpec`,
-:class:`StepSpec`, :class:`PipelineSpec`) live in the seam
-(``agent.kernel_contracts``) because a pack declares its pipeline row
-against the kernel through that module only (ADR agentic-018 T3). They
-are re-exported here so the core's callers keep their names, and a
-second declaration cannot drift from the first because there is only
-one.
+:class:`StepSpec`, :class:`PipelineSpec`) and the two constants a pause
+declaration is written with (:data:`PAUSE_STEP_KIND`,
+:data:`PAUSE_SLOT_MARKER`) live in the seam (``agent.kernel_contracts``)
+because a pack declares its pipeline row against the kernel through that
+module only (ADR agentic-018 T3). They are re-exported here so the
+core's callers keep their names, and a second declaration cannot drift
+from the first because there is only one.
 """
 
 from dataclasses import dataclass
 
-from agent.kernel_contracts import PauseSpec, PipelineSpec, StepBudget, StepSpec  # noqa: F401 — re-export
+from agent.kernel_contracts import PAUSE_SLOT_MARKER, PAUSE_STEP_KIND, PauseSpec, PipelineSpec, StepBudget, StepSpec
 from agent.runtime import PauseTrigger
 
 __all__ = [
@@ -35,19 +36,6 @@ __all__ = [
     "StepRecord",
     "StepSpec",
 ]
-
-
-PAUSE_STEP_KIND = "pause"
-"""The step kind that pauses the segment for an input decision (ADR
-agentic-006 §5.4): the wiring dispatches it to ``pipelines.steps.
-run_pause_step`` through the generic ``pause`` binding — the pipeline
-never wires it itself."""
-
-PAUSE_SLOT_MARKER = "{slot}"
-"""The ONE template value that marks the argument slot the decision's
-option fills at resume (``PendingCall.arguments_for``); a pause template
-carrying zero or several markers is a declaration error the pause step
-refuses."""
 
 
 SEGMENT_STEP_RESERVE = 2

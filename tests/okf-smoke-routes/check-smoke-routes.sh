@@ -484,7 +484,7 @@ module.exports = function buildApp(app) { app.use('/api/okf', okfRoutes); };
 EOF
 cat > "$TMP/src-okf/routes/okf-routes.js" <<'EOF'
 const router = require('express').Router();
-function retired(handler) { const m = (req, res, next) => handler(req, res, next); m.retired = true; return m; }
+function retired(handler) { return handler; } // the fixture needs the call SHAPE, not the behaviour
 router.get('/things', (req, res) => res.json({ ok: true }));
 router.post('/things/:id', retired((req, res) => res.status(410).json({ error: 'gone' })));
 router.delete('/things/:id', (req, res) => res.status(410).json({ error: 'gone, but undeclared' }));

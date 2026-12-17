@@ -235,8 +235,9 @@ class _RefusedResumeMockClient extends _PauseMockClient {
 /// The mock whose decision POST answers the store's already-decided
 /// refusal: a decision LANDED server side (the retried send after a
 /// timed-out one, or the double-tap that raced the disabled pair), so
-/// the winning decision owns the turn and the card leaves the
-/// transcript like the web twin's silent no-op.
+/// the winning decision owns the turn — no retry can change it — and
+/// the card stays carrying the server's reason as the turn's visible
+/// trace.
 class _AlreadyDecidedMockClient extends _PauseMockClient {
   _AlreadyDecidedMockClient(super.tree);
 

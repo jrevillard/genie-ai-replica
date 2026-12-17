@@ -464,6 +464,36 @@ describe('POST /api/queries — the agentic success contract', () => {
     expect(response.body.metadata.agent_run.usage_record).toEqual(USAGE_RECORD);
   });
 
+  it('an event-less stream answers the error contract, never an answered-empty turn', async () => {
+    // The agent service crashed after the 200 headers (or a proxy answered
+    // 200 with an empty body): not one byte of seam content arrived. The
+    // legacy lane's contract applies (#2570's pinned wording, the streaming
+    // sibling's boundary test): the turn fails honestly and the doc stays
+    // unanswered — a terminal here would persist an ANSWERED turn whose
+    // answer is the empty string (#2732).
+    axios.post.mockImplementation(() => {
+      const emptyStream = new Readable({ read() {} });
+      emptyStream.push(null);
+      return Promise.resolve({ status: 200, headers: {}, data: emptyStream });
+    });
+
+    const response = await postQuery();
+
+    expect(response.status).toBe(504);
+    expect(response.body).toEqual({
+      error: 'AGENT_SERVICE_UNAVAILABLE',
+      message: 'the upstream stream ended without an answer'
+    });
+    // An empty answer is nothing to finalize: the doc keeps its minted
+    // state plus the honest RELAY outcome patch (the BFF's own
+    // classification at the metadata root, ADR-017 D5).
+    expect(collections.update).not.toHaveBeenCalled();
+    expect(analytics.recordQuery).not.toHaveBeenCalled();
+    // The LAST relay write is this branch's: an earlier error-path write
+    // records the same value, so the first call cannot discriminate it.
+    expect(relayPatch(queryService.db.query.mock.calls.length - 1).relay_outcome).toBe('interrupted');
+  });
+
   it('a run finishing with zero text events answers 201 with the empty response, doc answered', async () => {
     // Mirrors the streaming contract: lifecycle frames and the terminal
     // usage record without a single text_message_content — an honest empty
@@ -486,6 +516,22 @@ describe('POST /api/queries — the agentic success contract', () => {
     // The usage record whose outcome is visible rides the metadata — the
     // empty answer is still a completed, attributed run.
     expect(response.body.metadata.agent_run.usage_record.outcome).toBe('answered');
+  });
+
+  it('a stream of only the terminal usage record is a completed run, never the event-less contract', async () => {
+    // The boundary the "did the stream speak" predicate exists for: the
+    // terminal record ALONE is seam content (the run completed), so it must
+    // answer 201, not the 504 the crash path takes.
+    axios.post.mockResolvedValue({
+      status: 200,
+      headers: {},
+      data: seamStream([{ usage_record: USAGE_RECORD }])
+    });
+
+    const response = await postQuery();
+
+    expect(response.status).toBe(201);
+    expect(response.body.metadata.agent_run.usage_record).toEqual(USAGE_RECORD);
   });
 });
 

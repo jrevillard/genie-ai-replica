@@ -26,6 +26,10 @@ from capabilities.adapters.vllm.vllm import VllmModelClient, VllmTransientError
 from capabilities.model import TransportStreamStatusError, VllmModelConfig
 
 
+class _Abort(Exception):
+    """The caller's own abort (a governance stop): the sink raises it."""
+
+
 def _config():
     return VllmModelConfig(
         generation_endpoint="https://llm.invalid",
@@ -84,6 +88,22 @@ class _DyingStreamTransport:
             raise self._failure
         finally:
             self.closed = True
+
+
+class _CloseFailingStreamTransport(_FakeStreamTransport):
+    """The transport whose TEARDOWN fails: it serves its events like the
+    fake, and the generator's ``aclose`` raises the recorded failure."""
+
+    def __init__(self, events, close_failure):
+        super().__init__(events)
+        self._close_failure = close_failure
+
+    async def post_stream(self, url, headers, payload, timeout_s):
+        try:
+            async for event in super().post_stream(url, headers, payload, timeout_s):
+                yield event
+        finally:
+            raise self._close_failure
 
 
 def _content_chunk(text, finish_reason=None):
@@ -206,9 +226,6 @@ def test_on_delta_abort_closes_the_stream_and_propagates():
             ]
         )
     )
-
-    class _Abort(Exception):
-        pass
 
     async def _run():
         def on_delta(text):
@@ -436,6 +453,23 @@ def test_streamed_transport_failures_classify_like_the_whole_body_path(failure):
 
     assert str(streamed.value) == str(whole.value)
     assert streamed.value.__cause__ is failure
+
+
+def test_a_synchronous_factory_raise_is_classified_too():
+    """The parity above proves the failure raised at the FIRST read; a plain
+    ``post_stream`` that raises before returning its iterator is the other
+    half of the same promise ('every transport failure is transient') and
+    used to escape raw (#2751)."""
+
+    class _FactoryRaisingTransport:
+        def post_stream(self, url, headers, payload, timeout_s):
+            raise httpx.ConnectError("connection refused")
+
+    with pytest.raises(VllmTransientError) as streamed:
+        asyncio.run(_collect(_FactoryRaisingTransport(), lambda t: None))
+
+    assert "ConnectError" in str(streamed.value)
+    assert isinstance(streamed.value.__cause__, httpx.ConnectError)
 
 
 # ---------------------------------------------------------------------
@@ -1012,3 +1046,108 @@ def test_a_failure_without_an_unreadable_body_keeps_its_plain_message():
         asyncio.run(_collect(transport, lambda t: None))
 
     assert str(exc.value) == "the generation stream ended without a finish reason; the delivery is incomplete"
+
+
+# ---------------------------------------------------------------------
+# The close-time failure (#2751): a transport failure raised while the
+# stream generator is being CLOSED is a transport failure too
+# ---------------------------------------------------------------------
+
+
+def _close_failing():
+    """The transport whose TEARDOWN fails, over a stream that otherwise
+    completes: the close is the only failure the call can see."""
+    return _CloseFailingStreamTransport(
+        _sse([_content_chunk("first"), _content_chunk("second", finish_reason="stop"), "[DONE]"]),
+        httpx.ReadError("connection reset while closing"),
+    )
+
+
+def _abort_on_first(text):
+    """The caller's sink that aborts (governance) on the first delta."""
+    if text == "first":
+        raise _Abort()
+
+
+def test_a_close_time_transport_failure_is_the_typed_transient():
+    """A transport failure raised by the aclose teardown (never by an
+    ``anext`` read) escaped ``complete()`` raw: the port promises every
+    transport failure becomes a ``VllmTransientError``, whatever the
+    delivery path and wherever in the stream's life it is raised (#2751)."""
+    transport = _close_failing()
+
+    with pytest.raises(VllmTransientError) as exc:
+        asyncio.run(_collect(transport, lambda t: None))
+
+    assert "ReadError" in str(exc.value)
+    assert isinstance(exc.value.__cause__, httpx.ReadError)
+    assert transport.closed
+
+
+def test_a_close_time_failure_never_replaces_the_sink_abort():
+    """On a sink abort (the caller's ``on_delta`` raises, governance), the
+    teardown failure must not replace the exception the loop was already
+    handling: the caller's abort is the one that propagates (#2751)."""
+    transport = _close_failing()
+
+    with pytest.raises(_Abort):
+        asyncio.run(_collect(transport, _abort_on_first))
+    assert transport.closed
+
+
+def test_a_close_time_failure_under_an_abort_is_logged(caplog):
+    """The warning is the ONLY observable trace of a teardown failure that
+    must not be raised over an in-flight exception: a refactor that drops it
+    would leave a real connection-teardown defect with no signal anywhere
+    (#2751)."""
+    transport = _close_failing()
+
+    with caplog.at_level(logging.WARNING, logger=_VLLM_LOGGER), pytest.raises(_Abort):
+        asyncio.run(_collect(transport, _abort_on_first))
+
+    warnings = [r for r in caplog.records if "close failed under an in-flight" in r.getMessage()]
+    assert len(warnings) == 1
+    assert "_Abort" in warnings[0].getMessage()
+    assert "connection reset while closing" in warnings[0].getMessage()
+
+
+def test_a_close_failure_after_an_error_chunk_does_not_mask_the_engine_message(caplog):
+    """The engine's fault is the diagnosis; the teardown's failure is a
+    symptom. When the endpoint streamed an error chunk and the connection
+    dies during the close, the raised transient carries the ENGINE's
+    message — the close failure is logged, never raised over it (a fix
+    that raises the close transient here fails this test: the engine
+    message below would be replaced by the teardown wording)."""
+    transport = _CloseFailingStreamTransport(
+        _sse([_content_chunk("partial"), {"error": {"message": "engine died mid-generation"}}, "[DONE]"]),
+        httpx.ReadError("connection reset while closing"),
+    )
+
+    with caplog.at_level(logging.WARNING, logger=_VLLM_LOGGER), pytest.raises(VllmTransientError) as exc:
+        asyncio.run(_collect(transport, lambda t: None))
+
+    assert "engine died mid-generation" in str(exc.value)
+    assert "failed closing the stream" not in str(exc.value)
+    warnings = [r for r in caplog.records if "close failed after an engine error" in r.getMessage()]
+    assert len(warnings) == 1
+    assert "connection reset while closing" in warnings[0].getMessage()
+
+
+def test_a_close_failure_classifies_even_under_the_callers_handled_exception():
+    """The close failure must be classified from THIS call's own in-flight
+    exception, never from the thread's innermost HANDLED one: a caller that
+    awaits complete() inside its own except block must still get the typed
+    transient, not a warning and a silently truncated turn (#2751)."""
+    transport = _close_failing()
+
+    async def _run():
+        try:
+            raise _Abort()
+        except _Abort:
+            # The handled exception is still on the thread's exception stack.
+            await _collect(transport, lambda t: None)
+
+    with pytest.raises(VllmTransientError) as exc:
+        asyncio.run(_run())
+
+    assert isinstance(exc.value.__cause__, httpx.ReadError)

@@ -1848,47 +1848,57 @@ function piiScanInFlightError(scan_key) {
 async function takeRepoConceptScanClaim(db, repo_id, { scan_key, actor }) {
   const claimKey = SCAN_CLAIM_KEY_PREFIX + repo_id;
   const col = db.collection(PII_SCAN_RUNS_COLLECTION);
-  // Two attempts: the take, then the steal-and-take. A third conflict means
-  // another replica re-took between the steal and the take — the 409 is the
-  // honest answer.
-  for (let attempt = 0; attempt < 2; attempt += 1) {
-    try {
-      await col.save({
-        _key: claimKey,
-        repo_id,
-        kind: 'concept_scan_claim',
-        scan_key,
-        created_at: new Date().toISOString(),
-        created_by: (actor && actor.sub) || 'system',
-        liveness: runLease.leaseStamp()
-      });
-      return;
-    } catch (err) {
-      if (!isArangoUniqueViolation(err)) throw err;
-    }
-    // Held. The lease decides: a FRESH FOREIGN claim means a live holder —
-    // wait (409, adopt); anything else is stealable.
-    const held = await col.document(claimKey).catch(() => null);
-    if (held && runLease.isLeaseFresh(held.liveness, LEASE_FRESH_MS)) throw piiScanInFlightError(held.scan_key);
-    // The steal matched nothing (the holder refreshed between the read and
-    // the steal, or the claim vanished under us): answer with what the
-    // store last said held the repo.
-    let reaped;
-    try {
-      reaped = (
-        await (
-          await db.query(SCAN_CLAIM_STEAL_AQL, {
-            key: claimKey,
-            staleBefore: runLease.leaseStaleBefore(LEASE_FRESH_MS)
-          })
-        ).all()
-      ).length;
-    } catch {
-      reaped = 0;
-    }
-    if (!reaped) throw piiScanInFlightError(held && held.scan_key);
+  const saveClaim = () =>
+    col.save({
+      _key: claimKey,
+      repo_id,
+      kind: 'concept_scan_claim',
+      scan_key,
+      created_at: new Date().toISOString(),
+      created_by: (actor && actor.sub) || 'system',
+      liveness: runLease.leaseStamp()
+    });
+  // The take. On a unique violation the claim is held; the held claim's
+  // lease decides between "wait" and "steal" — one steal, then one re-take,
+  // unrolled (a third conflict is answered by the held read below, the 409
+  // the honest answer).
+  try {
+    await saveClaim();
+    return;
+  } catch (err) {
+    if (!isArangoUniqueViolation(err)) throw err;
   }
-  throw piiScanInFlightError(null);
+  // Held. A FRESH FOREIGN claim means a live holder — wait (409, adopt);
+  // anything else is stealable.
+  const held = await col.document(claimKey).catch(() => null);
+  if (held && runLease.isLeaseFresh(held.liveness, LEASE_FRESH_MS)) throw piiScanInFlightError(held.scan_key);
+  // The steal. It matched nothing (the holder refreshed between the read
+  // and the steal, or the claim vanished under us): answer with what the
+  // store last said held the repo.
+  let reaped;
+  try {
+    reaped = (
+      await (
+        await db.query(SCAN_CLAIM_STEAL_AQL, {
+          key: claimKey,
+          staleBefore: runLease.leaseStaleBefore(LEASE_FRESH_MS)
+        })
+      ).all()
+    ).length;
+  } catch {
+    reaped = 0;
+  }
+  if (!reaped) throw piiScanInFlightError(held && held.scan_key);
+  // The re-take. A conflict here means another replica re-took between the
+  // steal and the save — its claim names the holder to adopt (and its fresh
+  // stamp is exactly why the save lost).
+  try {
+    await saveClaim();
+  } catch (err) {
+    if (!isArangoUniqueViolation(err)) throw err;
+    const retaken = await col.document(claimKey).catch(() => null);
+    throw piiScanInFlightError(retaken && retaken.scan_key);
+  }
 }
 
 // The terminal release: keyed on the claim AND the releasing run's own
@@ -1937,7 +1947,6 @@ async function beginRepoConceptScan(repo_id, opts = {}) {
     // of reaping the scan.
     liveness: runLease.leaseStamp()
   };
-  let releaseClaimLease = null;
   try {
     await db.collection(PII_SCAN_RUNS_COLLECTION).save(placeholder);
   } catch (e) {
@@ -1951,7 +1960,7 @@ async function beginRepoConceptScan(repo_id, opts = {}) {
   // on the run doc AND on the claim (a peer reading the claim must see a
   // live holder, or it would steal a live scan's claim).
   const releaseLease = runLease.startLeaseHeartbeat(db, PII_SCAN_RUNS_COLLECTION, scanKey, LEASE_HEARTBEAT_MS);
-  releaseClaimLease = runLease.startLeaseHeartbeat(
+  const releaseClaimLease = runLease.startLeaseHeartbeat(
     db,
     PII_SCAN_RUNS_COLLECTION,
     SCAN_CLAIM_KEY_PREFIX + repo_id,
@@ -2024,7 +2033,7 @@ async function beginRepoConceptScan(repo_id, opts = {}) {
       // The claim's terminal release (#2816): the repo is scannable again,
       // on every replica.
       releaseRepoConceptScanClaim(db, repo_id, scanKey);
-      if (releaseClaimLease) releaseClaimLease();
+      releaseClaimLease();
     });
   done.catch((e) => logger.error('pii.concept_rescan.async_failed', { repo_id, scan_key: scanKey, error: e.message }));
   return { scan_key: scanKey, done };

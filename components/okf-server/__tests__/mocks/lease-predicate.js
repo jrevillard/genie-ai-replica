@@ -72,6 +72,25 @@ function opensRegex(text, i) {
 }
 
 /**
+ * The position just past a quoted literal or a regular expression that OPENS
+ * at `from`, or -1 when neither opens there. Inside one, a character is part
+ * of the literal — the walker that calls this never sees it, so the
+ * quote/regex state machine is stated ONCE instead of per walker.
+ *
+ * @param {string} text the scanned text
+ * @param {number} from the position to test
+ * @returns {number} the position past the literal, or -1
+ */
+function skipQuoted(text, from) {
+  const ch = text[from];
+  const closer = ch === '/' && opensRegex(text, from) ? '/' : isQuote(ch) ? ch : null;
+  if (!closer) return -1;
+  let j = from + 1;
+  while (j < text.length && text[j] !== closer) j += text[j] === '\\' ? 2 : 1;
+  return Math.min(j + 1, text.length);
+}
+
+/**
  * The text with every regular-expression metacharacter escaped: the value
  * interpolated into a pattern matches itself only. ONE spelling of the
  * escape, so a metacharacter added to one caller cannot go stale in another.
@@ -1009,6 +1028,21 @@ function statementUpdate(text) {
 }
 
 /**
+ * The position a NAME ends at: the next clause keyword, whatever it is.
+ * Both collection readers end the name this way — one shared walk, so the
+ * two readers cannot disagree about where a name stops.
+ *
+ * @param {string} text the text the name was read from
+ * @returns {number} the end position (the text length when no keyword follows)
+ */
+function nameEndAt(text) {
+  for (let j = 0; j < text.length; j += 1) {
+    if (clauseKeywordAt(text, j)) return j;
+  }
+  return text.length;
+}
+
+/**
  * The collection a statement SCANS (its FOR clause) and the one it
  * UPDATES (its UPDATE ... IN clause), whitespace normalized. They read a
  * FOR-shaped statement.
@@ -1027,62 +1061,37 @@ function scannedCollection(text) {
   // The statement's own FOR: the FIRST one at depth 0 (#2804). A raw
   // first-match read a leading SUBQUERY's FOR and reported the subquery's
   // collection — a collection the statement never scans.
-  let quote = null;
-  let regex = false;
   let depth = 0;
   let forAt = -1;
-  for (let i = 0; i < flat.length; i += 1) {
+  let i = 0;
+  while (i < flat.length) {
+    const skipped = skipQuoted(flat, i);
+    if (skipped >= 0) {
+      i = skipped;
+      continue;
+    }
     const ch = flat[i];
-    if (quote) {
-      if (ch === '\\') {
-        i += 1;
-        continue;
-      }
-      if (ch === quote) quote = null;
-      continue;
-    }
-    if (regex) {
-      if (ch === '\\') {
-        i += 1;
-        continue;
-      }
-      if (ch === '/') regex = false;
-      continue;
-    }
-    if (ch === '/' && opensRegex(flat, i)) {
-      regex = true;
-      continue;
-    }
-    if (isQuote(ch)) {
-      quote = ch;
-      continue;
-    }
     if (ch === '(' || ch === '[' || ch === '{') {
       depth += 1;
+      i += 1;
       continue;
     }
     if (ch === ')' || ch === ']' || ch === '}') {
       if (depth > 0) depth -= 1;
+      i += 1;
       continue;
     }
     if (depth === 0 && clauseKeywordAt(flat, i) === 'FOR') {
       forAt = i;
       break;
     }
+    i += 1;
   }
   if (forAt < 0) return null;
   const at = /^\s+\S+\s+IN\s+/i.exec(flat.slice(forAt + 'FOR'.length));
   if (!at) return null;
   const rest = flat.slice(forAt + 'FOR'.length + at.index + at[0].length);
-  // The name ends at the next clause keyword, whatever it is.
-  let end = rest.length;
-  for (let i = 0; i < rest.length; i += 1) {
-    if (clauseKeywordAt(rest, i)) {
-      end = i;
-      break;
-    }
-  }
-  const name = rest.slice(0, end).trim();
+  const name = rest.slice(0, nameEndAt(rest)).trim();
   return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : null;
 }
 
@@ -1138,14 +1147,7 @@ function updatedCollection(text) {
     // regex omitted OPTIONS (and SORT/LIMIT/COLLECT/WINDOW), so the name
     // read as `c OPTIONS { ... }` and failed the identifier test — a false
     // red, the check silently skipped.
-    let end = rest.length;
-    for (let j = 0; j < rest.length; j += 1) {
-      if (clauseKeywordAt(rest, j)) {
-        end = j;
-        break;
-      }
-    }
-    const name = rest.slice(0, end).trim();
+    const name = rest.slice(0, nameEndAt(rest)).trim();
     // A dynamic collection (@@bind) is a NAME too: it states which
     // collection the statement updates as literally as a static one.
     return /^(?:@@)?[A-Za-z_][A-Za-z0-9_]*$/.test(name) ? name : null;
@@ -1238,49 +1240,26 @@ function canonicalValue(value) {
   const inner = text.slice(1, text.lastIndexOf('}'));
   const entries = [];
   let current = '';
-  let quote = null;
-  let regex = false;
   let depth = 0;
-  for (let i = 0; i < inner.length; i += 1) {
+  let i = 0;
+  while (i < inner.length) {
+    const skipped = skipQuoted(inner, i);
+    if (skipped >= 0) {
+      current += inner.slice(i, skipped);
+      i = skipped;
+      continue;
+    }
     const ch = inner[i];
-    if (quote) {
-      current += ch;
-      if (ch === '\\' && i + 1 < inner.length) {
-        i += 1;
-        current += inner[i];
-        continue;
-      }
-      if (ch === quote) quote = null;
-      continue;
-    }
-    if (regex) {
-      current += ch;
-      if (ch === '\\' && i + 1 < inner.length) {
-        i += 1;
-        current += inner[i];
-        continue;
-      }
-      if (ch === '/') regex = false;
-      continue;
-    }
-    if (ch === '/' && opensRegex(inner, i)) {
-      regex = true;
-      current += ch;
-      continue;
-    }
-    if (isQuote(ch)) {
-      quote = ch;
-      current += ch;
-      continue;
-    }
     if (ch === '{' || ch === '[' || ch === '(') depth += 1;
     if (ch === '}' || ch === ']' || ch === ')') depth -= 1;
     if (depth === 0 && ch === ',') {
       entries.push(current);
       current = '';
+      i += 1;
       continue;
     }
     current += ch;
+    i += 1;
   }
   entries.push(current);
   return `{ ${entries
@@ -1310,35 +1289,15 @@ function payloadValue(text, key) {
   // The payload object: the first top-level '{' outside a quoted literal or
   // a regex, reached before the statement's IN clause (the payload is the
   // WITH object; a later object — a RETURN projection — is not it).
-  let quote = null;
-  let regex = false;
   let payloadAt = -1;
-  for (let i = 0; i < flat.length; i += 1) {
+  let i = 0;
+  while (i < flat.length) {
+    const skipped = skipQuoted(flat, i);
+    if (skipped >= 0) {
+      i = skipped;
+      continue;
+    }
     const ch = flat[i];
-    if (quote) {
-      if (ch === '\\') {
-        i += 1;
-        continue;
-      }
-      if (ch === quote) quote = null;
-      continue;
-    }
-    if (regex) {
-      if (ch === '\\') {
-        i += 1;
-        continue;
-      }
-      if (ch === '/') regex = false;
-      continue;
-    }
-    if (ch === '/' && opensRegex(flat, i)) {
-      regex = true;
-      continue;
-    }
-    if (isQuote(ch)) {
-      quote = ch;
-      continue;
-    }
     if (ch === '{') {
       payloadAt = i;
       break;
@@ -1349,44 +1308,22 @@ function payloadValue(text, key) {
     if (ch === ' ' && flat.slice(i + 1, i + 3).toUpperCase() === 'IN' && !/[A-Za-z0-9_]/.test(flat[i + 3] || '')) {
       return null;
     }
+    i += 1;
   }
   if (payloadAt < 0) return null;
   // The payload's OWN entries: depth 1 of this object. An entry starts at
   // the object's '{' or at a top-level ',', spells a whole-identifier key,
   // and its value runs BALANCED to the entry's ',' or the object's '}'.
-  let i = payloadAt + 1;
+  i = payloadAt + 1;
   let depth = 1;
   let atEntryStart = true;
   while (i < flat.length && depth > 0) {
+    const skipped = skipQuoted(flat, i);
+    if (skipped >= 0) {
+      i = skipped;
+      continue;
+    }
     const ch = flat[i];
-    if (quote) {
-      if (ch === '\\') {
-        i += 1;
-        continue;
-      }
-      if (ch === quote) quote = null;
-      i += 1;
-      continue;
-    }
-    if (regex) {
-      if (ch === '\\') {
-        i += 1;
-        continue;
-      }
-      if (ch === '/') regex = false;
-      i += 1;
-      continue;
-    }
-    if (ch === '/' && opensRegex(flat, i)) {
-      regex = true;
-      i += 1;
-      continue;
-    }
-    if (isQuote(ch)) {
-      quote = ch;
-      i += 1;
-      continue;
-    }
     if (ch === '{' || ch === '[' || ch === '(') {
       depth += 1;
       i += 1;
@@ -1420,31 +1357,12 @@ function payloadValue(text, key) {
       const start = i;
       let valueDepth = 0;
       while (i < flat.length) {
+        const vskip = skipQuoted(flat, i);
+        if (vskip >= 0) {
+          i = vskip;
+          continue;
+        }
         const vch = flat[i];
-        if (quote) {
-          if (vch === '\\') {
-            i += 1;
-          } else if (vch === quote) quote = null;
-          i += 1;
-          continue;
-        }
-        if (regex) {
-          if (vch === '\\') {
-            i += 1;
-          } else if (vch === '/') regex = false;
-          i += 1;
-          continue;
-        }
-        if (vch === '/' && opensRegex(flat, i)) {
-          regex = true;
-          i += 1;
-          continue;
-        }
-        if (isQuote(vch)) {
-          quote = vch;
-          i += 1;
-          continue;
-        }
         if (vch === '{' || vch === '[' || vch === '(') valueDepth += 1;
         else if (vch === '}' || vch === ']' || vch === ')') {
           if (valueDepth === 0) break;

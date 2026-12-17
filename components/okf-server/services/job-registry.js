@@ -53,6 +53,10 @@ const MIRROR_DEBOUNCE_MS = 1000;
 // dead one's doc ages out. Polls read BY ID and no surface lists past
 // jobs, so a week past the last write no reader is left to answer.
 const JOB_DOC_TTL_SECONDS = 7 * 24 * 60 * 60;
+// The stamp both writers of the field compute — the mirror write and the
+// lease renewal are ONE concept, and a renewal that stops re-stamping
+// expires a live job mid-run.
+const expiryStamp = () => Math.floor(Date.now() / 1000) + JOB_DOC_TTL_SECONDS;
 
 const OWNER_INSTANCE = os.hostname() + ':' + process.pid;
 
@@ -103,7 +107,7 @@ function createJobRegistry({ prefix, cap = 100, db = null }) {
       owner: { instance: OWNER_INSTANCE, at: nowIso() },
       // The expiry the TTL index reads — recomputed per write, so the doc
       // lives JOB_DOC_TTL_SECONDS past its LAST mirror write (#2832).
-      expires_at: Math.floor(Date.now() / 1000) + JOB_DOC_TTL_SECONDS
+      expires_at: expiryStamp()
     };
     // overwriteMode update: the doc merges over the prior snapshot, so the
     // worker's whole current state lands without a read-modify-write.
@@ -166,7 +170,7 @@ function createJobRegistry({ prefix, cap = 100, db = null }) {
               // The beat is what a running job has when its worker reports no
               // progress: the renewal re-stamps the TTL field, or a job
               // silent for JOB_DOC_TTL_SECONDS expires mid-run (#2832).
-              expires_at: Math.floor(Date.now() / 1000) + JOB_DOC_TTL_SECONDS
+              expires_at: expiryStamp()
             })
             .catch(() => {})
         )

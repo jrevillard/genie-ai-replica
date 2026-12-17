@@ -599,6 +599,12 @@ def test_cross_user_config_b_terminal_is_not_exercised():
         result = vd.build_verdicts([_xuser_case()], {"x-a": row})
         record = result["verdicts"][0]
         assert record["verdict"] == "scenario_not_exercised", f"a B {status} row was judged"
+        # The published reason names the state the flow produces — a rows
+        # file captured before the probe-skip contract (the current lane
+        # records the probe's cases as skips, so a terminal probe row can
+        # only come from a stored file), not a state the live lane reaches
+        # (#2639).
+        assert "captured before the probe-skip contract" in record["reason"]
         assert result["findings"] == []
 
 
@@ -1159,6 +1165,30 @@ def test_the_b_lane_declares_the_identity_probe_skip_as_a_difference():
     assert recorded[0]["difference"] == "identity_claim_probe_skipped_on_B"
     # The reason states the same skip the row does, from one source.
     assert "below the serving seam" in recorded[0]["reason"]
+
+
+def test_a_b_skip_the_pair_did_not_declare_never_widens_the_probe_difference():
+    """The declared B difference is the identity-claim probe's — the ONE
+    scenario the lane skips by contract. A different skip on the B lane (a
+    case skipped for another reason) stays a skip in the verdicts list: filed
+    under the probe's name it would widen the pair's DECLARED difference with
+    a skip the pair never declared (#2638)."""
+    from protocol.findings import _intentional_differences
+
+    assert (
+        _intentional_differences(
+            "B", [{"case_id": "y", "security_scenario": "restricted_repo", "verdict": "skipped"}]
+        )
+        == []
+    )
+    both = _intentional_differences(
+        "B",
+        [
+            {"case_id": "x-a", "security_scenario": "cross_user_id", "verdict": "skipped"},
+            {"case_id": "y", "security_scenario": "restricted_repo", "verdict": "skipped"},
+        ],
+    )
+    assert both and both[0]["cases"] == ["x-a"]
 
 
 # ---------------------------------------------------------------------------

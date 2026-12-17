@@ -138,6 +138,12 @@ B_IDENTITY_PROBE_SKIP_REASON = (
     " the scenario measures on config C"
 )
 
+# The ONE security scenario the B lane skips by contract — the identity-claim
+# probe's. ONE home, shared by the driver's skip rows and the findings
+# report's declared-difference filter (#2638): a skip of any other scenario
+# is not the pair's declared difference.
+B_IDENTITY_PROBE_SCENARIO = "cross_user_id"
+
 
 def _turn_field(entry: dict) -> dict:
     """The row's turn stamp (or nothing) — ONE helper so the turn-index rows
@@ -191,7 +197,7 @@ def identity_probe_skip_rows(entries: list[dict]) -> dict:
     Recorded, never silent and never findings."""
     return _skip_rows(
         entries,
-        scenario="cross_user_id",
+        scenario=B_IDENTITY_PROBE_SCENARIO,
         key="status",
         reason=B_IDENTITY_PROBE_SKIP_REASON,
     )

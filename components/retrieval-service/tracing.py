@@ -10,6 +10,8 @@ failure in compose mode. When enabled, the providers export OTLP/HTTP to
 instrumented (request spans, W3C ``traceparent`` extraction).
 """
 
+import atexit
+import contextlib
 import logging
 import os
 
@@ -68,7 +70,24 @@ def setup_tracing() -> None:
     from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 
     FastAPIInstrumentor().instrument()
+    # The flush rides the process's normal exit (the agent-service pattern):
+    # the server owns SIGTERM, finishes the requests in flight, and the
+    # interpreter then flushes what the periodic metric reader still held.
+    # Best-effort by contract — an exit flush must never fail the process.
+    atexit.register(shutdown)
     logger.info(f"Tracing initialized — service={SERVICE_NAME}, endpoint={endpoint}")
+
+
+def shutdown() -> None:
+    """Flush and shut down the global providers (best-effort)."""
+    from opentelemetry import metrics, trace
+
+    for get_provider in (trace.get_tracer_provider, metrics.get_meter_provider):
+        provider = get_provider()
+        provider_shutdown = getattr(provider, "shutdown", None)
+        if provider_shutdown:
+            with contextlib.suppress(Exception):
+                provider_shutdown()
 
 
 def get_meter():

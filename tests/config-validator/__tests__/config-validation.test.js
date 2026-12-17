@@ -5121,39 +5121,108 @@ describe('the root Playwright config has a lint home (#1716)', () => {
   });
 });
 
-// The gate's own triggers: every tree it READS must instantiate the job
-// on edit. A change that skips the gate does not fail — it fails LATER,
-// on the default branch, where the breakage is a red pipeline instead of
-// a red merge request. The okf-server hexagon is the proof of the cost:
-// the gate was triggered by ONE unrelated file under okf-server, so the
-// MRs that moved that tree never ran it, and the break surfaced only as a
-// red main pipeline — three merges deep, undetected.
-describe('the config:validate job triggers on every tree it reads', () => {
+// The gate's own triggers: every file it READS must be covered by one of
+// the job's trigger globs. A read that no trigger covers is a hole: the MR
+// that changes that file never runs the gate, and the break surfaces only
+// as a red default-branch pipeline — after the merge, where nobody is
+// watching the MR anymore. The okf-server hexagon is the proof of the
+// cost: the gate was triggered by ONE unrelated file under okf-server, so
+// the MRs that moved that tree never ran it, and the break surfaced only
+// as a red main pipeline — three merges deep, undetected.
+//
+// The read set is DERIVED from the suite's own reads, so a new read is
+// picked up without touching a list here: the coverage has to follow the
+// code, not a hand-maintained inventory of it.
+describe('the config:validate job triggers on every file the gate reads', () => {
   const ciFile = path.join(ROOT, '.gitlab-ci.yml');
+  const suiteDir = path.join(ROOT, 'tests/config-validator');
   let validateChanges;
+  let gateReads;
 
   beforeAll(() => {
-    const changes = parseGitlabCiJobChanges(ciFile, ['config:validate']);
-    validateChanges = changes.get('config:validate');
+    validateChanges = parseGitlabCiJobChanges(ciFile, ['config:validate']).get('config:validate');
+    gateReads = collectGateReads(suiteDir);
   });
 
-  test('the gate triggers on every tree it reads (config:validate)', () => {
-    // The gate READS these trees: the okf-server's own defaults (config.js
-    // and the PII service), the pii-service's (app.py, Dockerfile), the
-    // frontend's src tree (the stream-route gate), the realm source and the
-    // chart's copy of it, and the ROCm handoff documents. A change on any
-    // of them must run the gate in its OWN pipeline.
-    //
-    // The okf-server hexagon is the proof of the cost: the gate was
-    // triggered by ONE unrelated file under okf-server, so the MRs that
-    // moved that tree never ran it, and the break surfaced only as a red
-    // main pipeline — three merges deep, undetected.
+  test('every file the gate reads is covered by a trigger', () => {
+    const uncovered = gateReads.filter((read) => !coveredByTrigger(read, validateChanges));
+    expect(uncovered).toEqual([]);
+  });
+
+  test('the okf-server tree is covered — the hexagon witness', () => {
+    // The witness of the hole: the MRs that MOVED the okf-server tree
+    // never ran this gate. Its trigger is the whole tree, not the one
+    // unrelated file that used to stand for it.
     expect(validateChanges).toContain('components/okf-server/**/*');
-    expect(validateChanges).toContain('components/pii-service/**/*');
-    expect(validateChanges).toContain('components/gov-chat-frontend/src/**/*');
-    expect(validateChanges).toContain('configs/keycloak/genie-realm.yaml');
-    expect(validateChanges).toContain('charts/genieai-assets/**/*');
-    expect(validateChanges).toContain('site/content/en/docs/deploy/gpu.md');
-    expect(validateChanges).toContain('docs/helm-k8s-rocm-handoff.md');
   });
 });
+
+// The gate's reads, taken from the suite's own source: `repo('...')` and
+// `path.join(ROOT|REPO, '...')` are the two shapes that read a file. A glob
+// literal is not a read.
+const READ_CALL_SHAPES = [/repo\('([^']+)'\)/g, /path\.join\((?:ROOT|REPO), '([^']+)'\)/g];
+
+const collectGateReads = (suiteDir) => {
+  const found = new Set();
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === 'node_modules') continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+        continue;
+      }
+      if (!entry.name.endsWith('.js')) continue;
+      const src = fs.readFileSync(full, 'utf8');
+      for (const shape of READ_CALL_SHAPES) {
+        for (const match of src.matchAll(shape)) found.add(match[1]);
+      }
+    }
+  };
+  walk(suiteDir);
+  // A glob literal is not a read, and a placeholder ('...') names nothing.
+  return [...found].filter((p) => !p.includes('*') && !/^\.+$/.test(p)).sort();
+};
+
+// GitLab matches the triggers with File.fnmatch(FNM_PATHNAME): `*` stops
+// at a slash, `**` crosses them, `**/` opens zero-or-more directories, `?`
+// is one non-slash character.
+const globToRegExp = (glob) => {
+  let re = '';
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i];
+    if (c === '*' && glob[i + 1] === '*' && glob[i + 2] === '/') {
+      re += '(?:.*/)?';
+      i += 2;
+      continue;
+    }
+    if (c === '*') {
+      if (glob[i + 1] === '*') {
+        re += '.*';
+        i++;
+        continue;
+      }
+      re += '[^/]*';
+      continue;
+    }
+    if (c === '?') {
+      re += '[^/]';
+      continue;
+    }
+    re += c.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+  }
+  return new RegExp('^' + re + '$');
+};
+
+// A file read is covered when a trigger matches it exactly. A DIRECTORY
+// read — a scan root — is covered when a trigger names something inside
+// it: the gate reads files under that root, and the trigger reaches them.
+const coveredByTrigger = (readPath, triggers) => {
+  const abs = path.join(ROOT, readPath);
+  const readIsDir = fs.existsSync(abs) && fs.statSync(abs).isDirectory();
+  return triggers.some((trigger) => {
+    const re = globToRegExp(trigger);
+    if (re.test(readPath)) return true;
+    return readIsDir && triggers.some((t) => t.startsWith(readPath + '/'));
+  });
+};

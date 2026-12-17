@@ -6189,6 +6189,9 @@ config:validate:
         # by the tests/e2e glob above.
         - "playwright.config.js"
         - "package.json"
+        # The root lockfile: the config suite parses it (the dependency-free
+        # check reads it), so a lockfile edit runs the gate too.
+        - "package-lock.json"
         # The third file that can silence the gate: the shared rules are
         # spread into both gate entries, so a no-undef override there
         # blinds the gate without touching the other two files.

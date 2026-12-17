@@ -204,7 +204,7 @@ describe("#2061 — the Lab's route knobs and the retriever's authority do not d
       const files = repoFiles();
       files[CHART_OKF_SERVER_FILE] = files[CHART_OKF_SERVER_FILE].replace(
         '(dict "name" "RETRIEVER_ROUTE_TOP_K" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaRetriever.retrieverRouteTopK "default" "40")))',
-        '(dict "name" "RETRIEVER_ROUTE_TOP_K" "value" ($opeaRetriever.retrieverRouteTopK | default "40" | toString)))'
+        '(dict "name" "RETRIEVER_ROUTE_TOP_K" "value" ($opeaRetriever.retrieverRouteTopK | default "40" | toString))'
       );
       withTree('route-knob-plain-form-', files, (root) => {
         const { errors } = validateRouteKnobParity(root);

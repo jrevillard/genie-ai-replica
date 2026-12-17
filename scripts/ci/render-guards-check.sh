@@ -411,9 +411,9 @@ scan_bare_stringify() {
     '\(dict "name" "[A-Za-z0-9_]+" "value" ' "${dir}" \
     | grep -E 'toString|printf "%v"' \
     | grep -v 'numEnvValue' \
-    | grep -vE '\| int \| toString|int \$[A-Za-z_][A-Za-z0-9_]*\s*\|\s*toString' \
+    | grep -vE '\| int \| toString|int \$[A-Za-z_][A-Za-z0-9_]*\s*\|\s*toString|int \([^)]*\)\s*\|\s*toString' \
     | grep -E '\$[A-Za-z_][A-Za-z0-9_]*|\.Values\.' \
-    | grep -E '\| default "[0-9][0-9.]*"|printf "%v"' \
+    | grep -E '\| default "?[0-9][0-9.]*"?|printf "%v"' \
     || true
 }
 
@@ -430,23 +430,25 @@ mkdir "${stringify_fixture}/templates"
 cat > "${stringify_fixture}/templates/rows.yaml" <<'FIXTURE'
 rows:
   - (dict "name" "DANGER_TOSTRING" "value" ($svc.docBudget | default "2000000" | toString))
+  - (dict "name" "DANGER_UNQUOTED" "value" ($svc.docBudget | default 2000000 | toString))
   - (dict "name" "DANGER_PRINTF" "value" (printf "%v" $svc.docBudget))
   - (dict "name" "SAFE_NUM" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $svc.docBudget "default" "2000000")))
   - (dict "name" "SAFE_INT" "value" ($svc.timeout | int | toString))
   - (dict "name" "SAFE_INT_DEFAULT" "value" ($svc.timeout | default "30" | int | toString))
+  - (dict "name" "SAFE_INT_PAREN" "value" (int ($svc.timeout | default "30") | toString))
   - (dict "name" "SAFE_STR" "value" ($svc.realm | default "genie" | toString))
   - (dict "name" "SAFE_PRINTF" "value" (printf "%s" $svc.name))
   - (dict "name" "SAFE_NUM_TOSTRING" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $svc.docBudget "default" "2000000")) | toString)
 FIXTURE
 stringify_hits="$(scan_bare_stringify "${stringify_fixture}")"
 stringify_misses=0
-for expected in DANGER_TOSTRING DANGER_PRINTF; do
+for expected in DANGER_TOSTRING DANGER_UNQUOTED DANGER_PRINTF; do
   if ! printf '%s\n' "${stringify_hits}" | grep -cF -- "${expected}" >/dev/null; then
     echo "FAIL: the bare-stringify scan no longer flags ${expected} — the #2800 class is regrowable again"
     stringify_misses=1
   fi
 done
-for safe in SAFE_NUM SAFE_INT SAFE_INT_DEFAULT SAFE_STR SAFE_PRINTF SAFE_NUM_TOSTRING; do
+for safe in SAFE_NUM SAFE_INT SAFE_INT_DEFAULT SAFE_INT_PAREN SAFE_STR SAFE_PRINTF SAFE_NUM_TOSTRING; do
   if printf '%s\n' "${stringify_hits}" | grep -cF -- "${safe}" >/dev/null; then
     echo "FAIL: the bare-stringify scan flags the legal shape ${safe} — it is too wide to keep"
     stringify_misses=1

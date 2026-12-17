@@ -403,8 +403,11 @@ def _packaged_chart_identity(tar_path):
                 if handle is None:
                     continue
                 manifest = yaml.safe_load(handle.read().decode("utf-8", errors="replace"))
-                if isinstance(manifest, dict):
+                if isinstance(manifest, dict) and manifest.get("name"):
                     return manifest.get("name"), str(manifest.get("version") or "")
+                # A manifest without a usable name identifies nothing;
+                # the caller falls back to the filename, and the scan
+                # itself still matches the manifest MEMBER path.
                 return None
     except (tarfile.TarError, EOFError, OSError):
         return None
@@ -656,7 +659,22 @@ def dependency_scan_targets(chart_dir):
         if target is None:
             skipped.append((name, repository, reason))
         else:
-            found.append((template_texts_from_tarball(target, name), name))
+            texts = template_texts_from_tarball(target, name)
+            if texts is None:
+                # The filename named the tarball as this chart's
+                # package and the scan could not read it as one: a
+                # side the gate cannot read, named — never a None
+                # handed to the template scan.
+                skipped.append(
+                    (
+                        name,
+                        repository,
+                        f" — {target.relative_to(chart_dir)} carries no readable"
+                        f" {name}/Chart.yaml",
+                    )
+                )
+            else:
+                found.append((texts, name))
     return found, skipped
 
 

@@ -1152,3 +1152,47 @@ def test_a_tarball_whose_bytes_read_clean_but_trailer_is_corrupt_fails(tmp_path)
     assert "cannot read" in output
     assert "foreign-1.0.0.tgz" in output
     assert "Traceback" not in output
+
+
+def test_a_valid_tarball_that_is_not_a_chart_package_is_named_not_crashing(
+    tmp_path,
+):
+    """A tarball the filename names as this chart's package but that
+    carries no readable `<name>/Chart.yaml` is a side the gate cannot
+    read — it is reported as skipped, in the gate's own words. A bare
+    TypeError from the scan (the package's manifest member missing) is
+    the crash the no-traceback contract exists against."""
+    chart = _chart_with_built_dependency(
+        tmp_path, (["boolean", "string"], ["boolean", "string"]), COMMON_HELPER
+    )
+    _pack_tarball(
+        chart / "charts" / "foreign-1.0.0.tgz",
+        {"foreign/junk.yaml": "not a chart package\n"},
+    )
+    code, output = _run(chart)
+    assert code == 0, output
+    assert "foreign-1.0.0.tgz" in output
+    assert "Traceback" not in output
+
+
+def test_a_tarball_manifest_without_a_name_key_is_still_a_named_side(tmp_path):
+    """A packaged Chart.yaml that parses but declares no `name` is not a
+    tarball the gate cannot identify by content — the manifest MEMBER
+    path still matches the dependency, which is how the scan finds the
+    side. The side is scanned (and counted), never silently dropped: a
+    tarball that vanishes from the report is a dependency the gate
+    stopped checking without saying so."""
+    chart = _chart_with_built_dependency(
+        tmp_path, (["boolean", "string"], ["boolean", "string"]), COMMON_HELPER
+    )
+    _pack_tarball(
+        chart / "charts" / "foreign-1.0.0.tgz",
+        {
+            "foreign/Chart.yaml": "description: a manifest with no name key\n",
+            "foreign/templates/_helpers.tpl": COMMON_HELPER,
+        },
+    )
+    code, output = _run(chart)
+    assert code == 0, output
+    assert "admits the string half (1 knobs" in output
+    assert "not scanned" not in output

@@ -17,7 +17,15 @@ function createStudioDraftStore({ getDb, logger }) {
     logger.info('okf.studio_draft.ensure_collection', { name: COLLECTION });
     const existing = new Set((await db.listCollections()).map((c) => c.name));
     if (!existing.has(COLLECTION)) {
-      await db.createCollection(COLLECTION);
+      try {
+        await db.createCollection(COLLECTION);
+      } catch (err) {
+        // 1207 = duplicate collection: a concurrent first request created it
+        // first, which is fine — the collection is there either way. Any
+        // other failure is real and propagates.
+        const code = err && (err.errorNum || err.code);
+        if (Number(code) !== 1207) throw err;
+      }
       logger.info('okf.studio_draft.collection_created', { name: COLLECTION });
     }
     const col = db.collection(COLLECTION);

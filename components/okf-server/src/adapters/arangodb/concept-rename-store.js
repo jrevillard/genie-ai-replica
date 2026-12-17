@@ -57,7 +57,7 @@ function createConceptRenameStore({ getDb }) {
           'FILTER m.links != null AND LENGTH(FOR l IN m.links FILTER l.to_concept_id == @old RETURN 1) > 0 ' +
           'UPDATE m WITH { links: (FOR l IN m.links RETURN { to_concept_id: (l.to_concept_id == @old ? @new : l.to_concept_id), label: l.label }) } ' +
           'IN okf_concepts_meta RETURN m._key',
-        bindVars: { repo_id: repoId, new_id: newId, old: oldId }
+        bindVars: { repo_id: repoId, new_id: newId, new: newId, old: oldId }
       });
       return ((await r.all()) || []).length;
     },

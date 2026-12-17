@@ -39,15 +39,18 @@ const RENAME_ROW = {
 let mockDb;
 let service;
 let queryTexts;
+let bindVarsOf;
 
 beforeEach(() => {
   jest.clearAllMocks();
   queryTexts = [];
+  bindVarsOf = [];
   const dbService = require('../shared-lib/db-connection-service');
   mockDb = {
     query: jest.fn(async (q) => {
       const t = String((q && q.query) || '');
       queryTexts.push(t);
+      bindVarsOf.push({ query: t, bindVars: (q && q.bindVars) || {} });
       if (t.includes('okf_concepts_meta') && t.includes('COLLECT') === false && t.includes('RETURN m')) {
         // the row lookup — one row, then none (collision probe reuses this branch safely)
         return createMockCursor([RENAME_ROW]);
@@ -72,6 +75,15 @@ describe('renameConcept (#2231 — the id follows the filename, references follo
     // A reverse-links follow query ran (other rows' links[] old → new).
     const follow = queryTexts.find((t) => t.includes('to_concept_id') && t.includes('UPDATE'));
     expect(follow).toBeDefined();
+    // ...and every @placeholder it reads is actually bound: ArangoDB rejects
+    // an unreferenced bind AND an unbound placeholder, so a query that names
+    // @new without passing `new` always throws (swallowed by the rename's
+    // try/catch, reverse links silently never follow).
+    const binds = bindVarsOf.find((b) => b.query === follow);
+    const placeholders = new Set(follow.match(/@\w+/g));
+    for (const p of placeholders) {
+      expect(Object.keys(binds.bindVars)).toContain(p.slice(1));
+    }
   });
 
   test('the FIFO order survives: no query writes updated_at', async () => {

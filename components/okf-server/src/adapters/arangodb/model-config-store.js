@@ -23,7 +23,11 @@ function createModelConfigStore({ getDb, isArangoNotFound, logger }) {
         try {
           await db.createCollection(COLLECTION);
         } catch (e) {
-          if (!/conflict|duplicate|exists/i.test(String(e && e.message))) throw e;
+          // 1207 = duplicate collection (the same rule the other ensure-first
+          // twins use); the message regex stays for wrapped driver errors that
+          // lost the number.
+          const code = e && (e.errorNum || e.code);
+          if (Number(code) !== 1207 && !/conflict|duplicate|exists/i.test(String(e && e.message))) throw e;
         }
         logger.info('model_config.collection_created', { name: COLLECTION });
       }

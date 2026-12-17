@@ -109,7 +109,13 @@ function createRepositoryStore(deps = {}) {
         return _db;
       };
     })();
-  const ensureTreeIndex = deps.ensureTreeIndex || (async () => {});
+  // Required, not defaulted: the catalogueMarker's counts leg scales with the
+  // corpus without this index, and a silent no-op would hide a composition
+  // root that forgot to inject it. The error names the dep instead.
+  const ensureTreeIndex = deps.ensureTreeIndex;
+  if (typeof ensureTreeIndex !== 'function') {
+    throw new TypeError('repository-store requires deps.ensureTreeIndex (the concept-meta index guarantee)');
+  }
 
   const store = {
     async findDoc(repoId) {

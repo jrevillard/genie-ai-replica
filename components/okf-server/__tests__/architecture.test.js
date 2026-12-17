@@ -299,7 +299,7 @@ const gate = makeGate(ROOT);
 // A temporary project carrying one planted violation per rule (and a legal
 // import per rule that must NOT be flagged).
 function fixture(files) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bff-gate-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'okf-gate-'));
   for (const [p, content] of Object.entries(files)) {
     const full = path.join(dir, p);
     fs.mkdirSync(path.dirname(full), { recursive: true });
@@ -378,8 +378,8 @@ describe('architecture: import boundaries', () => {
       'src/host/h.js': "require('../../services/query-service');\nrequire('../../index');\nrequire('../ports/p');\n"
     });
     try {
-      // The real allowlist is empty (the migration is complete), so this
-      // fixture states its own to keep the legacy-classification branch
+      // The real allowlist carries only 'services' (the deferred leaves), so
+      // this fixture states its own to keep the legacy-classification branch
       // exercised: a legacy target is a root area (config.js, index.js,
       // services/) reached from the tree.
       const g = makeGate(dir, ['config.js', 'index.js', 'services']);

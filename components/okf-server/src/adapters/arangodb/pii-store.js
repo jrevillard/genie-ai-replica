@@ -158,7 +158,14 @@ function createPiiStore({ getDb, aql }) {
         const db = await getDb();
         const existing = new Set((await db.listCollections()).map((c) => c.name));
         if (!existing.has(PII_SCAN_RUNS_COLLECTION)) {
-          await db.createCollection(PII_SCAN_RUNS_COLLECTION);
+          try {
+            await db.createCollection(PII_SCAN_RUNS_COLLECTION);
+          } catch (err) {
+            // 1207 = duplicate collection: a concurrent first scan created it
+            // first. Any other failure is real and propagates.
+            const code = err && (err.errorNum || err.code);
+            if (Number(code) !== 1207) throw err;
+          }
         }
         const col = db.collection(PII_SCAN_RUNS_COLLECTION);
         const idx = (await col.indexes()).map((i) => i.fields.join(','));

@@ -707,15 +707,20 @@ HUGGING_FACE_HUB_TOKEN=
 #                                 #   deployment's own knobs (260 chunks /
 #                                 #   10 per graph batch / batch gate 20 =
 #                                 #   2 waves x 10 chunks x the graph call's
-#                                 #   (1 + 2 retries) x 600 s ladder =
-#                                 #   36,000 s at the shipped knobs, then
-#                                 #   x1.25 headroom = 45,000 s — the
-#                                 #   vendored transformer keeps its own
-#                                 #   600 s per attempt on the openai SDK's
-#                                 #   retry ladder (comps passes no
-#                                 #   max_retries, so the SDK applies its
-#                                 #   DEFAULT_MAX_RETRIES=2); MODEL_LLM
-#                                 #   budgets do not reach it). Set a
+#                                 #   envelope (3 rounds x 5 resilient
+#                                 #   attempts x (1 + 2 retries) x 600 s
+#                                 #   ladder = 540,000 s at the shipped
+#                                 #   knobs, then x1.25 headroom = 675,000
+#                                 #   s — the vendored transformer keeps
+#                                 #   its own 600 s per attempt on the
+#                                 #   openai SDK's retry ladder (comps
+#                                 #   passes no max_retries, so the SDK
+#                                 #   applies its DEFAULT_MAX_RETRIES=2),
+#                                 #   and the call sites re-run it through
+#                                 #   the resilient retry ladder plus the
+#                                 #   two per-document retry rounds
+#                                 #   (#2809); MODEL_LLM budgets do not
+#                                 #   reach it). Set a
 #                                 #   positive value to pin it. There is
 #                                 #   NO fallback: an expiry FAILS the ingest
 #                                 #   and retracts the partial graph — the

@@ -554,6 +554,45 @@ _GRAPH_CALL_ATTEMPTS = 1 + _GRAPH_CALL_RETRIES
 _GRAPH_CALL_ATTEMPT_SECONDS = 600.0  # comps' hardcoded ChatOpenAI timeout
 _GRAPH_CALL_CEILING_SECONDS = _GRAPH_CALL_ATTEMPTS * _GRAPH_CALL_ATTEMPT_SECONDS
 
+# The resilient ladder the graph call sites actually run under (#2809). The
+# batch extraction call sits inside ``_call_llm_resilient``, which re-runs
+# a transient-failed call up to ``OKF_LLM_RETRY_ATTEMPTS`` times (each
+# attempt burning the SDK ladder above per chunk), and a batch whose forward
+# ladder still fails gets two more full passes — per-document rounds r1 and
+# r2, each document through the same resilient ladder. The derivation prices
+# that WHOLE designed envelope per chunk: the rounds x the retry attempts x
+# the SDK ladder. (Why: pricing the SDK ladder alone expired the derived
+# default on a sustained gateway storm — the #2522 shape one ladder up; the
+# derivation-history comment at the default carries the full story.) The
+# backoff and storm-wait seconds ride in the headroom. They DO stack on
+# the ladder — the storm wait runs before each attempt, and the cooldown one
+# failure arms is waited out in full before the next attempt starts — but at
+# the shipped caps the whole phase's waits and backoffs stay under ~41,000 s
+# across the reference document, under a third of the 25 % headroom. Both
+# caps are env-tunable (OKF_LLM_STORM_COOLDOWN_MAX_S, OKF_LLM_RETRY_MAX_MS):
+# retuning them far above the shipped values grows that term — re-check the
+# budget, the same discipline as any knob retune.
+_GRAPH_LLM_RESILIENCE_ROUNDS = 3  # forward + r1 + r2 (see _process_batch)
+
+
+def _llm_retry_attempts() -> int:
+    """``OKF_LLM_RETRY_ATTEMPTS`` through ONE shared read.
+
+    Both import-time readers bind straight under this parser — the
+    ``_LLM_RETRY_ATTEMPTS`` global below (the envelope and the startup
+    warning print it; the resilient ladder at the bottom of the module runs
+    on the same global) — and a second parser would drift (the #1588 shape:
+    a site that misses the shared value silently falls back to its code
+    default while its sibling uses the deployment's). An unusable value
+    fails the import loudly here, exactly as the resilience block's own
+    read always has.
+    """
+    return max(1, int(os.getenv("OKF_LLM_RETRY_ATTEMPTS", "5") or 5))
+
+
+_LLM_RETRY_ATTEMPTS = _llm_retry_attempts()  # ONE import-time read — see the parser above
+_GRAPH_CHUNK_ENVELOPE_SECONDS = _GRAPH_LLM_RESILIENCE_ROUNDS * _LLM_RETRY_ATTEMPTS * _GRAPH_CALL_CEILING_SECONDS
+
 
 # The DATAPREP_GRAPH_BATCH_SIZE fallback (unset/empty/non-numeric) — one
 # literal so the two returns and the two warning strings cannot disagree.
@@ -599,23 +638,25 @@ def _graph_reference_arithmetic():
     """The batch/wave count behind one graph phase's worst case, spelled out.
 
     One copy of the two-level formula: chunks to graph batches, batches to
-    waves over the gate, waves x batch size x the per-chunk ladder. The phase
+    waves over the gate, waves x batch size x the per-chunk envelope. The phase
     function, the startup warning and the tests all read their numbers here,
     so the printed segments and the printed total cannot drift apart after an
     edit to any one of them.
 
-    The per-chunk ladder is the graph call's OWN, not the labelling one —
-    see ``_GRAPH_CALL_CEILING_SECONDS`` for what it carries and why it is
-    mirrored rather than configured.
+    The per-chunk envelope is the graph call's OWN, not the labelling one —
+    see ``_GRAPH_CHUNK_ENVELOPE_SECONDS`` for the resilient ladder and the
+    two retry rounds it prices (#2809), and ``_GRAPH_CALL_CEILING_SECONDS``
+    for the vendored SDK ladder it is built on and why that is mirrored
+    rather than configured.
     """
     batch_size = _graph_batch_size()
     batches = -(-_PHASE_REFERENCE_CHUNKS // batch_size)
     waves = -(-batches // max(1, MAX_CONCURRENT_BATCHES))
-    return batch_size, batches, waves, waves * batch_size * _GRAPH_CALL_CEILING_SECONDS
+    return batch_size, batches, waves, waves * batch_size * _GRAPH_CHUNK_ENVELOPE_SECONDS
 
 
 def _graph_phase_worst_case_seconds() -> float:
-    """What one graph-insertion phase can cost: every chunk call at its ladder.
+    """What one graph-insertion phase can cost: every chunk call at its designed envelope.
 
     Unlike labelling, the graph phase has NO degradation path: an expiry fails
     the ingest and retracts the partial graph. The gate bounds BATCHES, not
@@ -638,9 +679,14 @@ def _graph_phase_worst_case_seconds() -> float:
 # document needs 36,000 s at the shipped knobs (2 waves x 10 chunks x the
 # graph call's (1 + 2 retries) x 600 s ladder) — so the startup warning fired
 # on every stock deployment, and a contended GPU abandoned the phase at the
-# ceiling, failing the whole ingest (#2522). The derivation carries the same
-# headroom the labelling default carries over its own worst case (900 s over
-# 720 s), landing on 45,000 s. The surfaces (docker-compose.yaml, the
+# ceiling, failing the whole ingest (#2522). A second under-derivation hid
+# one ladder up (#2809): the call sites run the resilient retry ladder and
+# the two per-document retry rounds, which the 36,000 s arithmetic never
+# priced — a sustained gateway storm could still expire the budget and
+# retract the graph. The envelope now prices them: the reference document's
+# worst case is 540,000 s at the shipped knobs, and the same headroom the
+# labelling default carries over its own worst case (900 s over 720 s)
+# lands the default on 675,000 s. The surfaces (docker-compose.yaml, the
 # chart values) ship the 0-derive sentinel rather than a competing static — 0
 # does not parse as a positive budget, so positive_float_env falls back to the
 # derivation, and the derivation keeps adapting to retuned knobs; the suite
@@ -801,8 +847,9 @@ def _warn_if_phase_ceiling_too_low(
             f"phase needs for the {_PHASE_REFERENCE_CHUNKS}-chunk reference document: "
             f"{_PHASE_REFERENCE_CHUNKS} chunks / DATAPREP_GRAPH_BATCH_SIZE ({ref_batch_size}) = "
             f"{ref_batches} batches / the batch gate ({MAX_CONCURRENT_BATCHES}) = "
-            f"{ref_waves} waves x {ref_batch_size} chunks x the graph call's "
-            f"({_GRAPH_CALL_ATTEMPTS:.0f} attempts x {_GRAPH_CALL_ATTEMPT_SECONDS:.0f} s) = "
+            f"{ref_waves} waves x {ref_batch_size} chunks x the graph call's envelope "
+            f"({_GRAPH_LLM_RESILIENCE_ROUNDS} rounds x {_LLM_RETRY_ATTEMPTS} resilient attempts x "
+            f"{_GRAPH_CALL_ATTEMPTS:.0f} SDK attempts x {_GRAPH_CALL_ATTEMPT_SECONDS:.0f} s) = "
             f"{graph_needed:.0f} s. "
             "A graph phase that expires FAILS the ingest and retracts the partial graph (it has "
             f"no fallback) — raise DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS above {graph_needed:.0f} s, "
@@ -1879,7 +1926,8 @@ async def _safe_log(write_ingestion_log, file_id, level, component, message):
 # 4xx (auth/model errors) fail fast. Honest accounting is untouched: when
 # retries exhaust, the row fails loudly through the 'Ingestion Error' path —
 # resilience must NEVER reintroduce silent success (the P0 lesson).
-_LLM_RETRY_ATTEMPTS = max(1, int(os.getenv("OKF_LLM_RETRY_ATTEMPTS", "5") or 5))
+# (_LLM_RETRY_ATTEMPTS binds beside the shared parser, at the envelope
+# derivation — the only knob of this block defined off-block.)
 _LLM_RETRY_BASE_MS = max(250, int(os.getenv("OKF_LLM_RETRY_BASE_MS", "2000") or 2000))
 _LLM_RETRY_MAX_MS = max(_LLM_RETRY_BASE_MS, int(os.getenv("OKF_LLM_RETRY_MAX_MS", "90000") or 90000))
 _LLM_STORM_COOLDOWN_S = max(0, int(os.getenv("OKF_LLM_STORM_COOLDOWN_S", "20") or 20))
@@ -5604,9 +5652,10 @@ class GenieArangoDataprep(OpeaArangoDataprep):
                             "with batches still running — the ingest failed rather than degraded a "
                             "partial graph; the document is retracted and needs a re-kick (the "
                             "automatic re-ingest covers OKF re-indexes only). A batch makes one call per "
-                            "chunk sequentially (10 chunks per batch by default) and the retry "
-                            "ladder repeats it, so a wedged endpoint burns far more than the ceiling: "
-                            "fix the endpoint, or raise DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS."
+                            "chunk sequentially and the resilient retry rounds repeat it — the budget "
+                            "prices that envelope, so an expiry means the endpoint stayed wedged past "
+                            "every designed retry: fix the endpoint, or raise "
+                            "DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS."
                         )
 
                     # Empty-graph refusal (P0, David 2026-09-09): a batch/model

@@ -150,7 +150,23 @@ const IMAGE_LAYOUT = {
   'document-repository': { copied: 'src/' }
 };
 
-const DEEP_SPECIFIER = /require\(['"](\.\.?\/[^'"]*shared-lib\/[\w-]+)['"]\)/g;
+// The layout above is a TRANSCRIPTION of the Dockerfiles' COPY lines — and a
+// transcription that drifts would shrink the gate's coverage silently (the
+// files it stops scanning simply stop being scanned). So the transcription is
+// itself checked against the Dockerfiles: if a Dockerfile copies another
+// directory, this gate's model is wrong and the test says so instead of
+// quietly narrowing.
+const IMAGE_COPY_FACTS = [
+  { component: 'gov-chat-backend', mustContain: 'COPY gov-chat-backend/ ./' },
+  { component: 'okf-server', mustContain: 'COPY okf-server/ ./' },
+  { component: 'document-repository', mustContain: 'COPY document-repository/src/ ./src/' }
+];
+
+// A deep shared-lib import: a RELATIVE specifier naming shared-lib. The
+// module segment is optional — the bare barrel ('../shared-lib') is a
+// shipped import too, and a wrong depth on it crashes the image exactly like
+// a wrong depth on a module import.
+const DEEP_SPECIFIER = /require\(['"](\.\.?\/[^'"]*shared-lib(?:\/[^'"]*)?)['"]\)/g;
 
 function imageRelativePath(component, file) {
   const rel = path.relative(path.join(COMPONENTS, component), file);
@@ -175,6 +191,14 @@ describe('deep shared-lib imports resolve under the IMAGE layout', () => {
     expect(imageFiles.some((f) => f.file.endsWith(path.join('okf-server', 'workers', 'ingestWorker.js')))).toBe(true);
   });
 
+  it.each(IMAGE_COPY_FACTS)('$component still copies what the layout model assumes', ({ component, mustContain }) => {
+    const dockerfile = fs.readFileSync(path.join(COMPONENTS, component, 'Dockerfile'), 'utf8');
+    expect(dockerfile).toContain(mustContain);
+    // Every component in the model must ship shared/lib into its image —
+    // otherwise the whole premise (the image resolves it from /app) is void.
+    expect(dockerfile).toContain('COPY shared/lib ./shared-lib');
+  });
+
   it.each(imageFiles)('$component/$file', ({ component, file }) => {
     const source = fs.readFileSync(file, 'utf8');
     const imageRel = imageRelativePath(component, file);
@@ -193,8 +217,13 @@ describe('deep shared-lib imports resolve under the IMAGE layout', () => {
       }).toEqual({
         file: path.relative(COMPONENTS, file),
         specifier,
-        resolved: resolved.startsWith('shared-lib/') ? resolved : 'shared-lib/<module>'
+        resolved: resolved === 'shared-lib' || resolved.startsWith('shared-lib/') ? resolved : 'shared-lib/<module>'
       });
+      if (resolved === 'shared-lib') {
+        // The bare barrel: the directory itself must be there.
+        expect(fs.existsSync(SHARED_LIB)).toBe(true);
+        continue;
+      }
       const moduleName = resolved.slice('shared-lib/'.length);
       // A shared helper is either a single file or a directory with an index
       // (`melt` is the latter) — same shape Node resolves for a bare specifier.

@@ -44,6 +44,11 @@ module.exports = {
   isExpectedAbsence: require('../../../../shared/lib/arango-absence').isExpectedAbsence,
   // Same story for the shared bare-404 status literal the composite ORs in.
   hasNotFoundStatus: require('../../../../shared/lib/arango-absence').hasNotFoundStatus,
+  // The dataprep ingest-already-running classifier, same story: a pure
+  // function with no dependencies, re-exported from the REAL module so a
+  // barrel import of it inside this component binds the real predicate and
+  // not undefined (the real barrel exports it too).
+  isIngestAlreadyRunning: require('../../../../shared/lib/dataprep-ingest-contract').isIngestAlreadyRunning,
   setScopeName: jest.fn(),
   // Each of these INVOKES its callback rather than returning undefined. A bare
   // `jest.fn()` turns a wrong assumption into a silent no-op: the shutdown

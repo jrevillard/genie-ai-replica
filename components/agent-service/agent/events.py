@@ -195,6 +195,20 @@ class EventSink(Protocol):
     def __call__(self, event: AgentEvent) -> None: ...
 
 
+def tee_sinks(*sinks: EventSink | None) -> EventSink:
+    """One event, several sinks, in argument order — the run-event trace
+    rides BESIDE the stream sink (ADR-018 R2), and a ``None`` side drops
+    out (a run surface without a stream still traces; a probe without a
+    trace still streams)."""
+    live = [sink for sink in sinks if sink is not None]
+
+    def emit_to_all(event: AgentEvent) -> None:
+        for sink in live:
+            sink(event)
+
+    return emit_to_all
+
+
 class EventEmitter:
     """Stamps the envelope and assigns the monotonic ``seq``.
 
@@ -209,6 +223,13 @@ class EventEmitter:
         self._sink = sink
         self._seq = 0
         self._started_event: AgentEvent | None = None
+
+    @property
+    def last_seq(self) -> int | None:
+        """The seq of the LAST event this emitter stamped (``None`` when no
+        event was emitted) — the run record keeps it, so a lost trace does
+        not read as an empty one (ADR-018 R2)."""
+        return self._seq - 1 if self._seq > 0 else None
 
     def emit(self, kind: EventKind, payload: dict | None = None, *, call_id: str | None = None) -> AgentEvent:
         """Stamp one event and hand it to the sink.

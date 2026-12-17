@@ -26,6 +26,7 @@ from conftest import (
     FakeMemoryStore,
     FakeMetadataSource,
     FakePauseStore,
+    FakeRunStore,
     FakeScopeResolver,
     HangingLoopModel,
     ScriptedLoopModel,
@@ -729,6 +730,7 @@ def test_the_app_assembly_wires_preparation_into_the_run_surface(tmp_path, monke
     )
     monkeypatch.setattr(app_module, "build_admission_lane", lambda env=None: LocalLane(1))
     monkeypatch.setattr(app_module, "build_pause_store", lambda env=None: FakePauseStore())
+    monkeypatch.setattr(app_module, "build_run_store", lambda env=None: FakeRunStore())
     monkeypatch.setattr(
         app_module,
         "VllmModelClient",
@@ -945,7 +947,7 @@ def test_the_usage_frame_precedes_the_persist(tmp_path):
         assert order == ["frame"]
         assert store.written == []
         gate.set()
-        await orchestrator.drain_memory_persists()
+        await orchestrator.drain_background_persists()
         return frames
 
     asyncio.run(scenario())
@@ -961,7 +963,7 @@ def test_the_shutdown_drains_the_pending_persists(monkeypatch):
     drained: list[str] = []
 
     class _DrainingRuntime:
-        async def drain_memory_persists(self):
+        async def drain_background_persists(self):
             drained.append("drained")
 
     monkeypatch.setattr(app_module, "_RUNTIME", _DrainingRuntime())
@@ -1479,6 +1481,7 @@ def _assembled_app(monkeypatch, tmp_path, *, web_pair=False):
     )
     monkeypatch.setattr(app_module, "build_admission_lane", lambda env=None: LocalLane(1))
     monkeypatch.setattr(app_module, "build_pause_store", lambda env=None: FakePauseStore())
+    monkeypatch.setattr(app_module, "build_run_store", lambda env=None: FakeRunStore())
     monkeypatch.setattr(
         app_module,
         "VllmModelClient",
@@ -1608,6 +1611,7 @@ def test_a_half_wired_web_pair_answers_503_naming_the_missing_knob(monkeypatch):
     )
     monkeypatch.setattr(app_module, "build_admission_lane", lambda env=None: LocalLane(1))
     monkeypatch.setattr(app_module, "build_pause_store", lambda env=None: FakePauseStore())
+    monkeypatch.setattr(app_module, "build_run_store", lambda env=None: FakeRunStore())
     monkeypatch.setattr(app_module, "_RUNTIME", None)
     with TestClient(app_module.app) as client:
         response = client.post("/v1/runs", json=BODY)

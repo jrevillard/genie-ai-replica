@@ -7,9 +7,9 @@ const { parseAgentSeamLine } = require('./agent-seam-parser');
 const {
   resolveUpstreamTimeoutMs,
   deriveDeadlineMs,
+  RELAY_OUTCOMES,
   assembleAgentMetadata,
   captureRunStart,
-  seamRunOutcome,
   createAgentRunAttribution,
   readUpstreamBody,
   passthroughBody,
@@ -179,7 +179,13 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     logPrefix: 'AgentJsonResult',
     gate: () => legEstablished
   });
-  const persistRunOutcome = attribution.persistRunOutcome;
+  // The RELAY facts (ADR-017 D5, #2409): only the BFF's own
+  // classifications write `metadata.relay_outcome` — an agent outcome
+  // (the seam's vocabulary) is the agent's authorship, its store record
+  // carries it, and the block never hears it from the BFF.
+  const persistRelayOutcome = (outcome) => {
+    if (RELAY_OUTCOMES.has(outcome)) attribution.persistRelayOutcome(outcome);
+  };
 
   // The shared posture resolution (one home with the fan-out carrier — no
   // double upstream calls, no drift). Any resolver problem except a 401 (the
@@ -300,7 +306,7 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     // Latched: the abort's stream teardown must not overwrite it. The
     // pre-200 refusals (a slow 429/503 body under the armed deadline) wrote
     // nothing and still don't — the run never started.
-    persistRunOutcome('timed_out');
+    persistRelayOutcome('timed_out');
     controller.abort();
   }, effectiveTimeoutMs);
 
@@ -424,12 +430,12 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
               ? event.payload.message
               : 'the agent run failed';
           failure = new AgentJsonTurnError(502, { error: 'AGENT_RUN_ERROR', message });
-          // The agent's own verdict lands on the doc: the
-          // shared mapping — the usage record's outcome when it already
-          // arrived, else the event's code verbatim (the post-failure
-          // frames are ignored below, so the record is not consulted
-          // here).
-          persistRunOutcome(seamRunOutcome(event, usageRecord));
+          // The run's outcome has ONE author — the agent (ADR-017 D5,
+          // #2409): its store record and usage ledger carry the failed
+          // run's outcome and spend, and the BFF writes no agent fact
+          // into the read model. The BFF latches nothing here: an
+          // upstream run_error is not a relay anomaly, so no relay fact
+          // applies either.
           clearDeadline();
           // Idempotent: the leg must not keep working behind a dead consumer.
           controller.abort();
@@ -502,7 +508,7 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     // The upstream died before the final metadata: the doc
     // keeps its versions and reads `interrupted`. Latched — a deadline
     // fire's `timed_out` is never overwritten by the abort's teardown.
-    persistRunOutcome('interrupted');
+    persistRelayOutcome('interrupted');
   });
 
   // Multi-byte UTF-8 characters can split across chunk boundaries — decode on
@@ -564,6 +570,7 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
   // streaming path uses: 'post-stream' — the whole answer was translated
   // after the run. Null when no translation was delivered.
   let translationMode = null;
+  let legUsage = null;
   if (!capturedPause && wantsTranslation(targetLanguage) && fullResponseText) {
     // The bound translator: construction, deadline clock and fail-soft
     // delivery are the leg module's one home (the helper never raises).
@@ -577,6 +584,7 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     const legResult = await translateFullAnswer(fullResponseText);
     logger.info('AgentJsonResult.agentic_translation_accounting', { queryId, accounting: legResult.accounting });
     translationStatus = legResult.queryTranslationStatus;
+    legUsage = legResult.accounting?.leg_usage ?? null;
     if (legResult.failed) {
       logger.warn('AgentJsonResult.translation_failed', { queryId, status: legResult.queryTranslationStatus });
       translationFailed = true;
@@ -639,6 +647,13 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
   // docs (the streaming lane's twin rule).
   if (translationStatus) {
     metadata.answer_translation_status = translationStatus;
+  }
+  // The translation leg's own spend (ADR-017 D5, #2409): the datum was
+  // persisted nowhere — the leg's tokens never reached any store. BFF-
+  // owned, at the metadata root beside the block; presence-keyed like the
+  // status rows (a skipped or zero-call leg persisted nothing).
+  if (legUsage) {
+    metadata.translation_usage = legUsage;
   }
   // The delivery mode rides it too — the streaming path annotates it on the
   // verdict frame, and this entry has no frames: the metadata IS the

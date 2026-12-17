@@ -41,6 +41,7 @@ from .cancellation import CancellationToken
 from .dispatcher import ToolDispatcher
 from .events import EventEmitter
 from .registry import ToolRegistry
+from .run_store import RunAudit
 from .verification import VerificationPipeline
 
 # The outcome vocabulary of a run's evidence. ``cancelled`` is never
@@ -242,6 +243,7 @@ def build_run_inputs(
     emitter: EventEmitter,
     model_client: LoopModelClient,
     verifier: VerificationPipeline | None = None,
+    audit: "RunAudit | None" = None,
     turns: tuple[dict, ...] = (),
     memory_block: str = "",
     response_format: dict | None = None,
@@ -269,7 +271,9 @@ def build_run_inputs(
         instruction=instruction,
         tools=registry.definitions(),
         model=BoundedModelClient(model_client, monitor, stream_sink=stream_sink),
-        dispatcher=ToolDispatcher(registry=registry, monitor=monitor, token=token, emitter=emitter, verifier=verifier),
+        dispatcher=ToolDispatcher(
+            registry=registry, monitor=monitor, token=token, emitter=emitter, verifier=verifier, audit=audit
+        ),
         monitor=monitor,
         token=token,
         emitter=emitter,

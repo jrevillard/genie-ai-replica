@@ -36,6 +36,18 @@ def canonical_json(value: dict) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 
 
+def resolve_carry_key(keys: dict[str, list[str]], arguments: dict) -> str | None:
+    """The carried key for ONE dispatch identity — the ONE resolution
+    expression every consumer of the carry shares: the identity is the
+    arguments' canonical form, and the head is the key the NEXT success
+    consumes. The MCP executor (``agent/sources.py``) resolves under its
+    identity lock before the wire call; the tool-call audit resolves the
+    same head BEFORE the dispatch (a post-dispatch read would see the
+    popped state, #2307). One home, so the two can never drift apart."""
+    siblings = keys.get(canonical_json(arguments))
+    return siblings[0] if siblings else None
+
+
 def in_pending_order(decisions: "tuple[PauseDecision, ...]") -> "list[PauseDecision]":
     """The decisions in PENDING-CALL order — the ONE sort every resume
     surface shares. The carry builder lists the minted keys in this order

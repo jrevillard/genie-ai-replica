@@ -69,7 +69,7 @@ from .continuation import (
     parse_continuation,
     serialize_continuation,
 )
-from .events import MESSAGE_TRUNCATION, EventEmitter, EventKind, EventSink, run_started_payload
+from .events import MESSAGE_TRUNCATION, EventEmitter, EventKind, EventSink, run_started_payload, tee_sinks
 from .governance import governed_run
 from .lane import Lane, LaneBusyError, LaneLease
 from .loop import AgentLoop
@@ -79,6 +79,7 @@ from .pause_store import PAUSE_RECORD_GRACE_S, PauseCorrupt, PauseRecord
 from .prompt import PRODUCTION_SYSTEM_PROMPT
 from .registry import build_registry
 from .resume import SimpleResumeRuntime
+from .run_store import RunAudit, RunRecord, RunStore, RunUsageEntry
 from .runtime import (
     OUTCOME_ANSWERED,
     OUTCOME_CANCELLED,
@@ -93,6 +94,7 @@ from .runtime import (
 from .scope import ScopeKey, ScopeUnavailable, derive_caller_context
 from .sources import ToolSourceContext
 from .stream_sink import answer_stream_sink
+from .trace import RunEventTracer
 from .verification import (
     IMPLEMENTED_POLICIES,
     JUDGE_TIMEOUT_KNOB,
@@ -196,6 +198,7 @@ class OrchestratorConfig:
     turns_max_chars: int
     pause_ttl_s: int = 86400
     pause_secret: str = ""
+    run_retention_days: int = 90
     memory_recall_limit: int = 10
     memory_block_max_bytes: int = 4096
     memory_item_max_bytes: int = 1024
@@ -210,6 +213,13 @@ class OrchestratorConfig:
             max_results=self.operation_budget.max_results,
             max_result_bytes=self.operation_budget.max_result_bytes,
         )
+
+    @property
+    def retention_s(self) -> int:
+        """The per-run collections' retention in seconds (T10): the
+        ``expires_at`` every run record, usage entry and audit row
+        carries."""
+        return self.run_retention_days * 86400
 
     @classmethod
     def load(cls, env=None) -> "OrchestratorConfig":
@@ -237,6 +247,15 @@ class OrchestratorConfig:
         tool_max_results = required_positive_int(source, "AGENT_TOOL_MAX_RESULTS", failed)
         tool_max_result_bytes = required_positive_int(source, "AGENT_TOOL_MAX_RESULT_BYTES", failed)
         judge_timeout_ms = required_positive_int(source, JUDGE_TIMEOUT_KNOB, failed)
+        # The audit key is REQUIRED like the budget knobs (ADR-017 D4 as
+        # amended by R9): the rows' digest and MAC have no key material
+        # without it — an audit-key-less deployment would serve runs whose
+        # exactly-once evidence cannot be written or verified. The field
+        # itself is NOT config: the adapter derives its key material from
+        # it at assembly (build_run_store), so it is consumed where it is
+        # read and never carried on the config object.
+        if not str(source.get("AGENT_AUDIT_KEY", "")).strip():
+            failed.append("AGENT_AUDIT_KEY")
         if failed:
             # The knob refusal aggregates FIRST: a deployment with several
             # defects sees every missing knob named in one 503, not one at
@@ -253,6 +272,11 @@ class OrchestratorConfig:
         turns_max_chars = tolerant_positive_int(source, "AGENT_TURNS_MAX_CHARS", 12000)
         pause_ttl_s = tolerant_positive_int(source, "AGENT_PAUSE_TTL", 86400)
         pause_secret = str(source.get("AGENT_PAUSE_SECRET", "")).strip()
+        # The per-run collections' retention (ADR-018 T10): the audit at
+        # 90 days, the run record with it, the usage ledger at the same
+        # figure by default — one knob, raised by a deployment that
+        # reports cost over a longer window.
+        run_retention_days = tolerant_positive_int(source, "AGENT_RUN_RETENTION_DAYS", 90)
         memory_recall_limit = tolerant_positive_int(source, "AGENT_MEMORY_RECALL_LIMIT", 10)
         memory_block_max_bytes = tolerant_positive_int(source, "AGENT_MEMORY_BLOCK_MAX_BYTES", 4096)
         memory_item_max_bytes = tolerant_positive_int(source, "AGENT_MEMORY_ITEM_MAX_BYTES", 1024)
@@ -280,6 +304,7 @@ class OrchestratorConfig:
             turns_max_chars=turns_max_chars,
             pause_ttl_s=pause_ttl_s,
             pause_secret=pause_secret,
+            run_retention_days=run_retention_days,
             memory_recall_limit=memory_recall_limit,
             memory_block_max_bytes=memory_block_max_bytes,
             memory_item_max_bytes=memory_item_max_bytes,
@@ -776,6 +801,7 @@ class RequestOrchestrator:
         approval: Mapping[str, str | None] | None = None,
         memory_store=None,
         pause_store=None,
+        run_store: "RunStore | None" = None,
         legacy_graph_name: str = "",
         scope_resolver=None,
         pipelines: Mapping[str, PipelineSpec] | None = None,
@@ -847,11 +873,60 @@ class RequestOrchestrator:
         # bearer (OKF mode), or the deployment's declared graph set (legacy
         # mode). The core asks it; it never reaches for one itself.
         self._scope_resolver = scope_resolver
-        # The in-flight episodic persists (ADR agentic-011 §5): the run
-        # RETURNS while its persist may still be writing — the usage record
-        # must not wait on the store (the memory_timeout_ms contract). The
-        # set exists only to keep the scheduled tasks alive until they fire.
-        self._memory_persists: set[asyncio.Task] = set()
+        # The in-flight episodic persists (ADR agentic-011 §5) and the run
+        # evidence persists (ADR-017 D5, #2409): the run RETURNS while its
+        # persists may still be writing — the usage record must not wait on
+        # the store (the memory_timeout_ms contract). The set exists only
+        # to keep the scheduled tasks alive until they fire.
+        self._background_persists: set[asyncio.Task] = set()
+        # The run store (ADR-017 D4+D5, #2409) through the port: the run
+        # record, the usage ledger and the insert-only tool audit — the
+        # agent is the single writer. ``None`` keeps the path DARK (the
+        # tests, the probe); the governed assembly always wires one.
+        self._run_store = run_store
+
+    def _persist_run_evidence(
+        self, run_id: str, usage: RunUsageRecord, *, execution_versions: dict | None, emitter: EventEmitter
+    ) -> None:
+        """Schedule the run's terminal evidence writes: the MAC'd audit
+        count finalized onto the run record, the record's outcome/
+        finished_at/last_seq, and the usage-ledger row. SCHEDULED, not
+        awaited — the same discipline as the memory persists: the stream
+        tail must not wait on the store, and the drain joins the tasks at
+        shutdown. Fail-soft AFTER the run: a store that answers too late
+        logs — the evidence for a delivered answer is the audit rows,
+        already written fail-closed during the run."""
+        if self._run_store is None:
+            return
+        store, retention_s = self._run_store, self._config.retention_s
+
+        async def _write() -> None:
+            try:
+                count = await store.finalize_audit(run_id)
+                await store.finish_run(
+                    run_id,
+                    outcome=usage.outcome,
+                    finished_at=time.time(),
+                    last_seq=emitter.last_seq,
+                    execution_versions=execution_versions,
+                    audit_call_count=count,
+                )
+                await store.record_usage(
+                    RunUsageEntry(
+                        run_id=run_id,
+                        usage=usage.as_dict(),
+                        recorded_at=time.time(),
+                        expires_at=time.time() + retention_s,
+                    )
+                )
+            except Exception as failure:  # noqa: BLE001 — fail-soft after the run, logged
+                logger.warning(
+                    "the run %s terminal persistence failed: %s: %s", run_id, type(failure).__name__, failure
+                )
+
+        task = asyncio.ensure_future(_write())
+        self._background_persists.add(task)
+        task.add_done_callback(self._background_persists.discard)
 
     @property
     def lane(self) -> Lane:
@@ -995,7 +1070,35 @@ class RequestOrchestrator:
         budget = self._config.budget_for(request.deadline_ms)
         monitor = RunBudgetMonitor(budget)
         token = CancellationToken()
-        emitter = EventEmitter(run_id=run_id, sink=sink)
+        # The run-event trace rides BESIDE the stream sink (ADR-018 R2):
+        # every event the emitter stamps reaches both, the per-chunk kind
+        # filtered at the tracer.
+        tracer = RunEventTracer(run_id)
+        emitter = EventEmitter(run_id=run_id, sink=tee_sinks(sink, tracer.handle))
+        # The run store's start is fail-closed (D2/T10): a run whose record
+        # cannot start is a run whose evidence cannot be written — the
+        # refusal propagates before any stream byte.
+        now = time.time()
+        if self._run_store is not None:
+            await self._run_store.start_run(
+                RunRecord(
+                    run_id=run_id,
+                    started_at=now,
+                    pipeline=request.plan,
+                    expires_at=now + self._config.retention_s,
+                )
+            )
+        run_audit = (
+            RunAudit(
+                self._run_store,
+                run_id=run_id,
+                caller_identity=request.caller_identity,
+                idempotency_carry=resumed.idempotency_keys if resumed is not None else None,
+                retention_s=self._config.retention_s,
+            )
+            if self._run_store is not None
+            else None
+        )
         # The lease-loss watcher: the claim's heartbeat resolves
         # ``wait_lost`` when the slot was stolen or expired past claim;
         # this run cancels through its own token (never a second
@@ -1031,10 +1134,16 @@ class RequestOrchestrator:
         # as the noagent pipeline records it on its direct call.
         abstention_reasons: list[str] = []
 
+        evidence_persisted = False
+
         def record(outcome: str, *, error: str | None) -> RunUsageRecord:
             """This run's terminal usage record — every exit path below is
-            a one-liner over the same request, monitor and statuses."""
-            return self._record(
+            a one-liner over the same request, monitor and statuses. The
+            ONE record call per run schedules the terminal evidence writes
+            (the run record's finish, the usage ledger's row, the audit's
+            MAC'd count)."""
+            nonlocal evidence_persisted
+            usage = self._record(
                 run_id,
                 outcome,
                 monitor,
@@ -1043,6 +1152,10 @@ class RequestOrchestrator:
                 preparation_statuses=preparation_statuses,
                 abstention_reasons=abstention_reasons,
             )
+            if not evidence_persisted:
+                evidence_persisted = True
+                self._persist_run_evidence(run_id, usage, execution_versions=execution_versions, emitter=emitter)
+            return usage
 
         try:
             # The plan resolves before any wiring: an unknown name is a
@@ -1186,6 +1299,7 @@ class RequestOrchestrator:
                 emitter=emitter,
                 model_client=self._model_client,
                 verifier=verifier,
+                audit=run_audit,
                 turns=apply_turn_bounds(
                     request.turns,
                     max_messages=self._config.turns_max_messages,
@@ -1402,8 +1516,8 @@ class RequestOrchestrator:
                 persist = asyncio.create_task(
                     persist_run_episode(self._memory_store, episode, self._config.memory_budget())
                 )
-                self._memory_persists.add(persist)
-                persist.add_done_callback(self._memory_persists.discard)
+                self._background_persists.add(persist)
+                persist.add_done_callback(self._background_persists.discard)
         # A resumed path reaches here with the pause consumed and the
         # terminal DELIVERED: the re-arm on the cancel branch above is safe
         # precisely because there is NO await between the governed run's
@@ -1412,7 +1526,7 @@ class RequestOrchestrator:
         # usage` must keep that property or re-derive the re-arm's window.
         return usage
 
-    async def drain_memory_persists(self) -> None:
+    async def drain_background_persists(self) -> None:
         """Join the episodic persists this orchestrator left pending.
 
         The persist is SCHEDULED, not awaited: the run's answer must not
@@ -1441,7 +1555,7 @@ class RequestOrchestrator:
         best-effort by nature — but the drain's OWN cancellation travels.
         """
         while True:
-            pending = tuple(self._memory_persists)
+            pending = tuple(self._background_persists)
             if not pending:
                 return
             await asyncio.gather(*pending, return_exceptions=True)
@@ -1452,7 +1566,7 @@ class RequestOrchestrator:
             # drain that relied on that callback would spin on a pending
             # set it never shrinks.
             for task in pending:
-                self._memory_persists.discard(task)
+                self._background_persists.discard(task)
 
     async def _execution_versions(self, runtime_id: str) -> dict:
         """The record, fail-soft end to end: an unresolvable model id

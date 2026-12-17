@@ -155,25 +155,30 @@ const IMAGE_LAYOUT = {
 // files it stops scanning simply stop being scanned). So the transcription is
 // itself checked against the Dockerfiles.
 //
-// The RUNTIME stage is what matters, not the builder stage: the builder
+// The SHIPPED stage is what matters, not the builder stage: the builder
 // copies shared/lib from the build context, while the shipped image gets it
 // from the builder ('COPY --from=builder /app/shared-lib ./shared-lib'). A
 // fact-test that matched the file as a whole would be satisfied by the
-// BUILDER's lines and stay green when the RUNTIME stops carrying shared/lib
-// (every container crash-loops at boot) or when the runtime's component COPY
-// moves (the layout model is wrong). So the facts are asserted against the
-// stage that carries the --from=builder line.
+// BUILDER's lines and stay green when the shipped stage stops carrying
+// shared/lib (every container crash-loops at boot) or when that stage's
+// component COPY moves (the layout model is wrong).
+//
+// The shipped stage is the LAST one — Docker builds the last stage, and no
+// component here is built with --target. Anchoring on a literal string
+// instead ("the stage whose text mentions --from=builder … shared-lib")
+// would snap to the BUILDER stage when a comment carries that text, and to
+// an earlier stage when a later one becomes the image: both silently green.
 const IMAGE_COPY_FACTS = [
   { component: 'gov-chat-backend', runtimeMustContain: 'COPY gov-chat-backend/ ./' },
   { component: 'okf-server', runtimeMustContain: 'COPY okf-server/ ./' },
   { component: 'document-repository', runtimeMustContain: 'COPY document-repository/src/ ./src/' }
 ];
 
-/** The stage that carries shared/lib into the shipped image — the one whose
- * COPY --from=builder line proves it is the runtime stage. */
-function runtimeStage(dockerfileText) {
+/** The stage Docker ships: the LAST one (no --target is used for these
+ * components). */
+function shippedStage(dockerfileText) {
   const stages = dockerfileText.split(/^FROM\s+/m).slice(1);
-  return stages.find((stage) => stage.includes('COPY --from=builder /app/shared-lib ./shared-lib')) || null;
+  return stages.length ? stages[stages.length - 1] : null;
 }
 
 // A deep shared-lib import: a RELATIVE specifier naming shared-lib as a path
@@ -209,14 +214,24 @@ describe('deep shared-lib imports resolve under the IMAGE layout', () => {
     '$component still copies what the layout model assumes',
     ({ component, runtimeMustContain }) => {
       const dockerfile = fs.readFileSync(path.join(COMPONENTS, component, 'Dockerfile'), 'utf8');
-      // The RUNTIME stage — the one carrying shared/lib in from the builder.
-      // Without it the image has no /app/shared-lib and every container
-      // crash-loops at boot; the builder's own copy proves nothing about it.
-      const runtime = runtimeStage(dockerfile);
-      expect(runtime).not.toBeNull();
-      expect(runtime).toContain(runtimeMustContain);
+      // The SHIPPED stage (the last one) must carry shared/lib — without it
+      // the image has no /app/shared-lib and every container crash-loops at
+      // boot; the builder's own copy proves nothing about it. The pattern is
+      // line-anchored so a COMMENT carrying that text cannot satisfy it, and
+      // the builder stage name is free ('--from=build' is as valid as
+      // '--from=builder').
+      const shipped = shippedStage(dockerfile);
+      expect(shipped).toMatch(/^\s*COPY\s+(?:--from=\S+\s+)?\S*shared-lib\s+\.\/shared-lib\s*$/m);
+      expect(shipped).toContain(runtimeMustContain);
     }
   );
+
+  it('the shared-lib barrel resolves: Node resolves a directory require to its index.js', () => {
+    // The bare barrel ('../shared-lib') is imported 62 times across the three
+    // components; shared/lib's package.json declares no "main", so the INDEX
+    // is what every one of them resolves to. One fact, one assertion.
+    expect(fs.existsSync(path.join(SHARED_LIB, 'index.js'))).toBe(true);
+  });
 
   it.each(imageFiles)('$component/$file', ({ component, file }) => {
     const source = fs.readFileSync(file, 'utf8');
@@ -239,10 +254,7 @@ describe('deep shared-lib imports resolve under the IMAGE layout', () => {
         resolved: resolved === 'shared-lib' || resolved.startsWith('shared-lib/') ? resolved : 'shared-lib/<module>'
       });
       if (resolved === 'shared-lib') {
-        // The bare barrel: Node resolves a directory require to its index.js
-        // (shared/lib's package.json declares no "main") — so the INDEX must
-        // be there, not merely the directory (which holds this test file).
-        expect(fs.existsSync(path.join(SHARED_LIB, 'index.js'))).toBe(true);
+        // The bare barrel — its index is asserted once, above.
         continue;
       }
       const moduleName = resolved.slice('shared-lib/'.length);

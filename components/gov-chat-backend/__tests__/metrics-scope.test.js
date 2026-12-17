@@ -46,15 +46,13 @@ describe('the backend meter scope', () => {
   });
 
   it('is the name the OTel RESOURCE carries', () => {
-    // The resource's attributes are built in the SDK branch of tracing.js,
-    // which no in-process test can reach (the file no-ops under
-    // NODE_ENV=test). The shared out-of-process boot probe — the backend's
-    // own `trace-propagation.test.js` already boots it — reports the
-    // propagator, not the resource's attributes; extending it is a change
-    // in `components/shared/lib` (another component's). The binding is
-    // therefore asserted where it is written: the resource's `service.name`
-    // must be the shared constant, or the resource and the meter scope
-    // drift apart again — the exact defect #2519 fixed.
+    // A SECOND NET, not the primary observation: the runtime fact is
+    // asserted from the booted SDK by `trace-propagation.test.js` (the
+    // shared boot probe reports the resource's `service.name`). This
+    // source gate stays because it is cheap and fails at the write site:
+    // the resource's `service.name` must be the shared constant, or the
+    // resource and the meter scope drift apart — the exact defect #2519
+    // fixed.
     const source = readSource('../tracing.js');
 
     expect(source).toMatch(/^\s*\[ATTR_SERVICE_NAME\]:\s*\bSERVICE_NAME\b/m);

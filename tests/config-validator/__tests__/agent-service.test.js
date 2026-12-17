@@ -773,3 +773,44 @@ describe('the admission lane knobs are declared in the deployment surface', () =
     expect(problems).toEqual([]);
   });
 });
+
+describe('the run store knobs (#2409)', () => {
+  let agentBlock;
+  let envDocumented;
+  let envJ2;
+  let groupVars;
+
+  beforeAll(() => {
+    const composeText = fs.readFileSync(COMPOSE_PATH, 'utf-8');
+    agentBlock = parseComposeServiceBlock(composeText, 'agent-service');
+    envDocumented = parseEnvTemplate(ENV_PATH).documented;
+    envJ2 = fs.readFileSync(ENV_J2_PATH, 'utf-8');
+    groupVars = fs.readFileSync(GROUP_VARS_PATH, 'utf-8');
+  });
+
+  test('AGENT_AUDIT_KEY reaches the container fail-closed across the four deployment channels', () => {
+    // The audit rows' digest, MAC and encrypted-argument key (ADR-018 R9).
+    // REQUIRED at the config load — a run whose evidence cannot be keyed
+    // is refused — and the EMPTY shipped default is what every channel
+    // ships: the operator's per-venue secret is what turns the audit on,
+    // never a repo default.
+    expect(agentBlock).toMatch(/- AGENT_AUDIT_KEY=\$\{AGENT_AUDIT_KEY:-\}/);
+    const documented = envDocumented.find((entry) => entry.name === 'AGENT_AUDIT_KEY');
+    expect(documented).toBeDefined();
+    expect(documented.value).toBe('');
+    expect(envJ2).toMatch(/AGENT_AUDIT_KEY=\{\{ agent_audit_key \| default\(''\) \}\}/);
+    expect(groupVars).toMatch(/^agent_audit_key: ""$/m);
+  });
+
+  test('AGENT_RUN_RETENTION_DAYS ships the 90-day default across the four deployment channels', () => {
+    // ADR-018 T10: the audit, the run record and the usage ledger expire
+    // at the same figure by default; a deployment that reports cost over a
+    // longer window raises it.
+    expect(agentBlock).toMatch(/- AGENT_RUN_RETENTION_DAYS=\$\{AGENT_RUN_RETENTION_DAYS:-90\}/);
+    const documented = envDocumented.find((entry) => entry.name === 'AGENT_RUN_RETENTION_DAYS');
+    expect(documented).toBeDefined();
+    expect(documented.value).toBe('90');
+    expect(envJ2).toMatch(/AGENT_RUN_RETENTION_DAYS=\{\{ agent_run_retention_days \| default\('90'\) \}\}/);
+    expect(groupVars).toMatch(/^agent_run_retention_days: "90"$/m);
+  });
+});

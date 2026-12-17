@@ -29,8 +29,6 @@ dict by keyword (the driver's second positional parameter is ``count``).
 """
 
 import asyncio
-import base64
-import hashlib
 import logging
 import time
 from collections.abc import Callable
@@ -42,6 +40,7 @@ from agent.pause_store import (
     PauseRecord,
     PauseUnavailable,
 )
+from capabilities.adapters.arangodb.keys import fernet_key
 
 logger = logging.getLogger(__name__)
 
@@ -73,10 +72,11 @@ _UNCONSUME_AQL = (
 
 
 def _key_from_secret(secret: str) -> str:
-    """The Fernet key derived from the deployment's pause secret: a
-    32-byte key material from any secret string, deterministic so every
-    replica derives the same one."""
-    return base64.urlsafe_b64encode(hashlib.sha256(secret.encode("utf-8")).digest())
+    """The Fernet key derived from the deployment's pause secret: the
+    shared recipe (the arangodb package's :func:`derived_key`), domain
+    EMPTY — the pause path's own material, distinct from every domain'd
+    derivation another adapter makes of the same secret."""
+    return fernet_key(secret)
 
 
 class ArangoPauseStore:

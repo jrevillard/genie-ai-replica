@@ -8,6 +8,7 @@ const { parseAgentSeamLine } = require('./agent-seam-parser');
 const {
   resolveUpstreamTimeoutMs,
   deriveDeadlineMs,
+  RELAY_OUTCOMES,
   assembleAgentMetadata,
   captureRunStart,
   seamRunOutcome,
@@ -180,7 +181,15 @@ async function proxyAgentRun({
     logPrefix: 'AgentFrameWriter',
     gate: () => res.headersSent
   });
-  const persistRunOutcome = attribution.persistRunOutcome;
+  // The RELAY facts (ADR-017 D5, #2409): the disconnect, cancel and
+  // deadline classifications the BFF itself made while relaying. They
+  // write `metadata.relay_outcome` at the root, NEVER into the agent_run
+  // block. An agent outcome (the seam's own vocabulary) is the agent's
+  // authorship — its store record and the verbatim read model carry it;
+  // a relay patch would be the fact-laundering channel D5 closes.
+  const persistRelayOutcome = (outcome) => {
+    if (RELAY_OUTCOMES.has(outcome)) attribution.persistRelayOutcome(outcome);
+  };
   // The stream is finished from the BFF's perspective (completed, errored or
   // disconnected): no further frames, no partial save. One flag owns the
   // terminal state — every terminal path sets it, every guard reads it.
@@ -215,7 +224,7 @@ async function proxyAgentRun({
       // The BFF-attributed deadline is an honest terminal fact:
       // the run's doc keeps its versions and reads `timed_out`. Latched —
       // the abort's stream teardown below must not overwrite it.
-      persistRunOutcome('timed_out');
+      persistRelayOutcome('timed_out');
       if (!controller.signal.aborted) {
         controller.abort();
       }
@@ -228,10 +237,12 @@ async function proxyAgentRun({
       runId,
       usageRecord,
       runStart,
-      // The latched terminal fact wins: the assembled block REPLACES the
-      // doc's `metadata` field, so a block assembled as `answered` would
-      // overwrite a `timed_out` the deadline already declared.
-      outcome: attribution.latchedOutcome() ?? outcome,
+      // The outcome is the AGENT's, verbatim from the seam (the usage
+      // record's outcome, or the terminal the envelope announced). The
+      // latched RELAY fact (a deadline's `timed_out`) is NOT a block
+      // fact anymore (ADR-017 D5): the relay classification lives at the
+      // metadata root, and the block stays the read model of the seam.
+      outcome,
       // The scope the run applied (the request's own narrowing) — the doc
       // states it instead of the base's "not recorded" null.
       filterLabels: callerContext?.requested_labels,
@@ -263,17 +274,17 @@ async function proxyAgentRun({
     // (the verdict was never terminaled; the `false` rationale covers
     // COMPLETED turns only, and `answer_interrupted` already distinguishes
     // interrupted-ness). A disconnect before any text chunk leaves the
-    // at-start doc unanswered — nothing is fabricated. The `cancelled`
-    // outcome rides exactly ONE write: with partial text, the
-    // partial save's assembled metadata carries it (merging the run-start
-    // block instead of clobbering it) and the standalone patch stays
-    // latched OFF — a fire-and-forget patch racing the save would be a
-    // second read-merge-write whose stale metadata could overwrite the
-    // save's assembled block (losing `answer_interrupted`); the patch fires
-    // only as the save's failure fallback. Without partial text, the patch
-    // is the one write.
+    // at-start doc unanswered — nothing is fabricated. `cancelled` is a
+    // RELAY fact (ADR-017 D5): the block carries no outcome and the root
+    // patch lands after the save settles.
     if (fullResponseText) {
-      const metadata = assembleMetadata('cancelled');
+      // The block assembles WITHOUT an outcome: `cancelled` is a relay
+      // classification, not a seam fact (ADR-017 D5, #2409) — the agent's
+      // cancelled run has no terminal event, so the read model carries no
+      // outcome, and the fact lives at `relay_outcome` (written below,
+      // after the save settles: the finalize REPLACES metadata, and the
+      // root merge that follows it always lands).
+      const metadata = assembleMetadata(null);
       metadata.answer_interrupted = true;
       metadata.abstained = null;
       queryService
@@ -284,9 +295,9 @@ async function proxyAgentRun({
         })
         .catch((err) => {
           logger.error('QueryService.partial_save_failed', { queryId, error: err.message });
-          // The save failed: the standalone patch is still the doc's only
-          // chance to carry the honest outcome.
-          persistRunOutcome('cancelled');
+        })
+        .finally(() => {
+          persistRelayOutcome('cancelled');
         });
     } else if (capturedPause) {
       // A disconnect after pause_requested with NO text: the user SAW the
@@ -307,10 +318,10 @@ async function proxyAgentRun({
         })
         .catch((err) => {
           logger.error('QueryService.paused_disconnect_save_failed', { queryId, error: err.message });
-          persistRunOutcome('cancelled');
+          persistRelayOutcome('cancelled');
         });
     } else {
-      persistRunOutcome('cancelled');
+      persistRelayOutcome('cancelled');
     }
   });
 
@@ -553,12 +564,14 @@ async function proxyAgentRun({
     if (!controller.signal.aborted) {
       controller.abort();
     }
-    // The honest outcome rides the same terminal: the seam's
-    // own outcome code for a run_error, `interrupted` for an upstream
-    // stream that died before the final metadata. Latched — a deadline
-    // fire's `timed_out` (written at the abort) is never overwritten by the
-    // teardown it caused.
-    persistRunOutcome(outcome);
+    // Only a RELAY fact writes (ADR-017 D5, #2409): `interrupted` for an
+    // upstream stream that died before the final metadata — the BFF's own
+    // classification. A seam outcome (run_error's agent-authored
+    // vocabulary) is NOT a relay fact and writes nothing: the agent's
+    // store record owns the failed run's outcome and spend, and the
+    // latch keeps a deadline fire's `timed_out` (written at the abort)
+    // the one relay write the teardown never overwrites.
+    persistRelayOutcome(outcome);
     writeSSEFrame(res, { type: 'error', message, code });
     res.end();
   };
@@ -647,8 +660,15 @@ async function proxyAgentRun({
       // and NOT through run_error's finishWithErrorFrame: the segment's
       // usage record arrives after run_paused, and only this path persists
       // it alongside the pause block.
+      // The block's outcome is the AGENT's (ADR-017 D5, #2409): the
+      // terminal usage record's outcome when the seam delivered one,
+      // else the envelope-classified fallback for an older agent
+      // service that sends no record. EXCEPT when the run is truncated or
+      // paused: an agent outcome certifies a run that reached its own
+      // terminal, and a cut stream (no terminal fact) or a captured pause
+      // has no answer to certify whatever record preceded it.
       const metadata = applyAbstentionOverlay(
-        assembleMetadata(capturedPause ? 'paused' : truncated ? 'interrupted' : 'answered'),
+        assembleMetadata(truncated ? 'interrupted' : capturedPause ? 'paused' : (usageRecord?.outcome ?? 'answered')),
         capturedVerdict
       );
       // Neither a truncated turn nor a paused one has an answer, so a

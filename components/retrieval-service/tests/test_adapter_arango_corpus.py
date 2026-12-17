@@ -185,13 +185,14 @@ def test_bm25_aql_shape_and_binds():
         [{"key": "k1", "text": "t1", "chunk_labels": ["health"], "file_id": "f1", "score": 3.5}],
     ]
     adapter = ArangoCorpusAdapter(db)
-    out = asyncio.run(adapter.bm25_search("GRAPH", "renal failure", [], "OR", k=5, bm25_candidates=50))
+    out, bm25_degraded = asyncio.run(adapter.bm25_search("GRAPH", "renal failure", [], "OR", k=5, bm25_candidates=50))
     aql, binds = db.calls[1]
     assert "FOR doc IN `GRAPH_BM25_VIEW`" in aql
     assert "TOKENS(@query, @analyzer)" in aql
     assert binds == {"query": "renal failure", "analyzer": "text_en", "n": 50}
     assert out[0].score == 3.5
     assert out[0].chunk_labels == ["health"]
+    assert bm25_degraded is False
 
 
 def test_bm25_candidate_cap_is_max_k_candidates():
@@ -203,16 +204,33 @@ def test_bm25_candidate_cap_is_max_k_candidates():
     assert db.calls[1][1]["n"] == 80
 
 
-def test_view_missing_degrades_dense_only_with_one_warning():
+def test_bm25_query_failure_reports_degradation():
+    """A BM25 query that raises degrades the leg AND is reported: the rows
+    are [] and the verdict is True — never a silent dense-only answer."""
+    db = FakeDb(view_properties=_good_view_properties())
+    db.aql = FakeAql(db)
+    db.responses = [RuntimeError("query failed")]
+    adapter = ArangoCorpusAdapter(db)
+    out, bm25_degraded = asyncio.run(adapter.bm25_search("GRAPH", "q", [], "OR", k=5))
+    assert out == []
+    assert bm25_degraded is True
+
+
+def test_view_missing_degrades_dense_only_with_one_warning(caplog):
     db = FakeDb(view_error=ViewNotFound())
     db.aql = FakeAql(db)
     adapter = ArangoCorpusAdapter(db)
-    out = asyncio.run(adapter.bm25_search("GRAPH", "q", [], "OR", k=5))
-    assert out == []
-    out2 = asyncio.run(adapter.bm25_search("GRAPH", "q", [], "OR", k=5))
-    assert out2 == []
-    # One warning per episode, not one per request (assert via caplog if
-    # needed; here the observable contract is the [] shape + no raise).
+    with caplog.at_level("WARNING"):
+        out, bm25_degraded = asyncio.run(adapter.bm25_search("GRAPH", "q", [], "OR", k=5))
+        assert out == []
+        assert bm25_degraded is True
+        out2, bm25_degraded2 = asyncio.run(adapter.bm25_search("GRAPH", "q", [], "OR", k=5))
+        assert out2 == []
+        assert bm25_degraded2 is True
+    # One warning per episode, not one per request: the observable contract
+    # is the [] shape + the verdict + the single named warning.
+    warnings = [r for r in caplog.records if "does not exist yet" in r.message]
+    assert len(warnings) == 1
 
 
 class ViewNotFound(Exception):
@@ -236,8 +254,9 @@ def test_view_drifted_spec_degrades_naming_the_drift(caplog):
     db.aql = FakeAql(db)
     adapter = ArangoCorpusAdapter(db)
     with caplog.at_level("WARNING"):
-        out = asyncio.run(adapter.bm25_search("GRAPH", "q", [], "OR", k=5))
+        out, bm25_degraded = asyncio.run(adapter.bm25_search("GRAPH", "q", [], "OR", k=5))
     assert out == []
+    assert bm25_degraded is True
     assert any("drifted spec" in r.message for r in caplog.records)
 
 
@@ -249,8 +268,9 @@ def test_view_spec_404_shape_python_arango_http_code():
     db = FakeDb(view_error=ViewGetError())
     db.aql = FakeAql(db)
     adapter = ArangoCorpusAdapter(db)
-    out = asyncio.run(adapter.bm25_search("GRAPH", "q", [], "OR", k=5))
+    out, bm25_degraded = asyncio.run(adapter.bm25_search("GRAPH", "q", [], "OR", k=5))
     assert out == []
+    assert bm25_degraded is True
 
 
 def test_good_spec_cached_then_re_read_after_ttl(monkeypatch):
@@ -396,7 +416,7 @@ class StubCorpus(ArangoCorpusAdapter):
         return self._dense[:k]
 
     async def bm25_search(self, graph_name, query, labels, filter_strategy, k, bm25_candidates=50):
-        return self._bm25
+        return self._bm25, False
 
     async def enrich(self, graph_name, chunks):
         for c in chunks:
@@ -484,6 +504,39 @@ def test_retrieve_bm25_failure_reported():
     )
     assert chunks == []
     assert degraded.get("bm25") is True
+
+
+def test_retrieve_view_missing_reports_bm25_degradation():
+    """The silent case: a missing BM25 view serves the dense rows
+    AND the graph's degradation report names bm25 — never a bare degraded={}.
+    The fusion-level handler cannot see this path: the verdict comes from
+    the leg itself."""
+    db = FakeDb(view_error=ViewNotFound())
+    db.aql = FakeAql(db)
+    db.responses = [
+        [{"key": "d1", "text": "t1", "score": 0.9}],  # the dense leg
+        [],  # the file_id enrichment
+    ]
+    adapter = ArangoCorpusAdapter(db)
+    chunks, degraded = asyncio.run(
+        adapter.retrieve(
+            "GRAPH",
+            "q",
+            [0.1],
+            k=5,
+            score_threshold=None,
+            labels=[],
+            filter_strategy="OR",
+            hybrid_enabled=True,
+            rrf_k=60,
+            dense_weight=1.0,
+            lexical_weight=1.0,
+            bm25_candidates=50,
+            allowed_repos=None,
+        )
+    )
+    assert [c.key for c in chunks] == ["d1"]
+    assert degraded == {"bm25": True}
 
 
 def test_fetch_chunk_embeddings_fills_missing_rows_batched():

@@ -95,26 +95,55 @@ describe('persistAgentRunStart (story 2.11)', () => {
   });
 });
 
-describe('persistAgentRunOutcome (story 2.11)', () => {
-  it('merges outcome + finished_at server-side into the block the start write created', async () => {
-    await queryService.persistAgentRunOutcome('q1', 'timed_out');
+describe('persistRelayOutcome (ADR-017 D5, #2409)', () => {
+  // The relay facts are the BFF's OWN authorship (the disconnect/cancel/
+  // deadline classifications the stream surface made), and they live at
+  // the METADATA ROOT beside the block — the agent_run block is the
+  // verbatim read model of the seam events, and the BFF never authors
+  // into it.
+  const expectRootMerge = (arg) => {
+    const statement = arg.strings.join('');
+    expect(statement).toContain('MERGE(doc.metadata || {}');
+    // The block is NOT merged into: no agent_run MERGE in this statement.
+    expect(statement).not.toContain('agent_run');
+    expect(arg.values[0]).toBe('q1');
+    // The relay keys ride the patch bind object.
+    expect(arg.values[1]).toEqual({
+      relay_outcome: expect.any(String),
+      relay_finished_at: expect.any(String)
+    });
+    return arg;
+  };
 
-    const patch = expectServerSideMerge(queryArg());
-    expect(patch).toEqual({ outcome: 'timed_out', finished_at: expect.any(String) });
+  it('writes relay_outcome + relay_finished_at at the metadata root, never inside the block', async () => {
+    await queryService.persistRelayOutcome('q1', 'timed_out');
+
+    const arg = expectRootMerge(queryArg());
+    expect(arg.values[1].relay_outcome).toBe('timed_out');
   });
 
-  it('writes the outcome vocabulary verbatim (cancelled / interrupted / budget_exhausted)', async () => {
-    for (const outcome of ['cancelled', 'interrupted', 'budget_exhausted', 'error', 'timed_out']) {
+  it('writes the relay vocabulary verbatim (timed_out / cancelled / interrupted)', async () => {
+    for (const relayOutcome of ['timed_out', 'cancelled', 'interrupted']) {
       jest.clearAllMocks();
       dbQuery = jest.fn().mockResolvedValue({ forEach: jest.fn().mockResolvedValue(undefined) });
       queryService.db = { query: dbQuery };
 
-      await queryService.persistAgentRunOutcome('q1', outcome);
+      await queryService.persistRelayOutcome('q1', relayOutcome);
 
-      const patch = expectServerSideMerge(queryArg());
-      expect(patch.outcome).toBe(outcome);
-      expect(patch.finished_at).toEqual(expect.any(String));
+      const arg = expectRootMerge(queryArg());
+      expect(arg.values[1].relay_outcome).toBe(relayOutcome);
     }
+  });
+
+  it('refuses an agent outcome: the outcome has one author, and it is the agent', async () => {
+    // The agent's own outcomes live in the agent's store record and the
+    // verbatim read model — a relay write carrying one is the authorship
+    // violation D5 exists to close, so the write refuses by name instead
+    // of laundering the fact through the relay channel.
+    for (const agentOutcome of ['answered', 'error', 'budget_exhausted', 'paused']) {
+      await expect(queryService.persistRelayOutcome('q1', agentOutcome)).rejects.toThrow(/not a relay outcome/);
+    }
+    expect(dbQuery).not.toHaveBeenCalled();
   });
 });
 

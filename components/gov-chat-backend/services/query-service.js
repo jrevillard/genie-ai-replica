@@ -7,7 +7,7 @@ const { NotFoundError, ValidationError } = require('../middleware/errors');
 const { normalizeRequestedLanguage } = require('./translation/language-request');
 const { isAgentPathEnabled, agentRunUrl } = require('./agent-routing');
 const { runAgentJsonTurn } = require('./agent-json-result');
-const { clientFacingMetadata } = require('./agent-run-contract');
+const { clientFacingMetadata, RELAY_OUTCOMES } = require('./agent-run-contract');
 const api = require('@opentelemetry/api');
 
 // #2081 F5a — hard ceiling on the fan-out carrier (authorized_graph_names /
@@ -1441,28 +1441,43 @@ class QueryService {
     ) {
       patch.execution_versions = block.execution_versions;
     }
-    await this._mergeAgentRunMetadata(queryId, patch);
+    await this._mergeQueryMetadata(queryId, patch);
   }
 
   /**
-   * Persist the honest terminal outcome:
-   * `metadata.agent_run.outcome` + `finished_at`. Merges into the existing
-   * block without clobbering the versions the start write persisted (the
-   * success finalize carries its outcome inside the assembled metadata
-   * instead — this patch is the failure/terminal paths' write).
+   * Persist a RELAY fact: `metadata.relay_outcome` + `relay_finished_at`,
+   * at the METADATA ROOT, beside the agent_run block (ADR-017 D5, #2409).
+   *
+   * The relay facts are the BFF's OWN authorship — the disconnect, cancel
+   * and deadline classifications the stream surface made while relaying a
+   * run (`timed_out | cancelled | interrupted`). The agent_run block is
+   * the verbatim read model of the seam events, and the BFF never authors
+   * into it: the run's outcome has ONE author (the agent, in its own
+   * store record), so a write carrying an agent outcome is the authorship
+   * violation D5 closes and is refused by name here.
    *
    * @param {string} queryId - The `queries` doc key.
-   * @param {string} outcome - The outcome vocabulary (answered | error |
-   *   budget_exhausted | cancelled | timed_out | interrupted).
+   * @param {string} relayOutcome - The relay vocabulary (timed_out |
+   *   cancelled | interrupted).
    * @returns {Promise<void>}
    */
-  async persistAgentRunOutcome(queryId, outcome) {
-    logger.info('QueryService.agent_run_outcome_persist', { queryId, outcome });
-    await this._mergeAgentRunMetadata(queryId, { outcome, finished_at: new Date().toISOString() });
+  async persistRelayOutcome(queryId, relayOutcome) {
+    if (!RELAY_OUTCOMES.has(relayOutcome)) {
+      throw new Error(
+        `${relayOutcome} is not a relay outcome (timed_out | cancelled | interrupted): ` +
+          'the run outcome has one author - the agent - and the BFF never writes it into the read model'
+      );
+    }
+    logger.info('QueryService.relay_outcome_persist', { queryId, relayOutcome });
+    await this._mergeQueryMetadata(
+      queryId,
+      { relay_outcome: relayOutcome, relay_finished_at: new Date().toISOString() },
+      null
+    );
   }
 
   /**
-   * The read-merge-write home both attribution writes share: the doc may
+   * The read-merge-write home BOTH attribution writes share: the doc may
    * already carry other metadata, and the block itself may already carry
    * the start write — a patch replaces only the keys it names, never the
    * siblings. The merge runs SERVER-SIDE (one AQL UPDATE over the doc's
@@ -1471,10 +1486,23 @@ class QueryService {
    * pre-finalize metadata over the assembled answer (the client-side
    * read-merge-write had exactly that window).
    * @param {string} queryId - The `queries` doc key.
-   * @param {Object} patch - The `agent_run` keys to merge.
+   * @param {Object} patch - The keys to merge.
+   * @param {string|null} at - The metadata subtree: 'agent_run' (the
+   *   verbatim block) or null (the metadata ROOT — the relay facts' home,
+   *   ADR-017 D5).
    * @returns {Promise<void>}
    */
-  async _mergeAgentRunMetadata(queryId, patch) {
+  async _mergeQueryMetadata(queryId, patch, at = 'agent_run') {
+    if (at === null) {
+      await this.db.query(aql`
+        FOR doc IN queries
+          FILTER doc._key == ${queryId}
+          UPDATE doc WITH {
+            metadata: MERGE(doc.metadata || {}, ${patch})
+          } IN queries
+      `);
+      return;
+    }
     await this.db.query(aql`
       FOR doc IN queries
         FILTER doc._key == ${queryId}

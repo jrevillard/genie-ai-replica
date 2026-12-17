@@ -102,6 +102,30 @@ transform/extract_envelope_trace_context:
         # typed value from the hex string.
         - 'set(trace_id, TraceID(ExtractPatterns(body, "trace_id[\": ]+(?P<tid>[0-9a-f]{32})")["tid"])) where IsString(body) and IsMatch(body, "trace_id[\": ]+[0-9a-f]{32}")'
         - 'set(span_id, SpanID(ExtractPatterns(body, "span_id[\": ]+(?P<sid>[0-9a-f]{16})")["sid"])) where IsString(body) and IsMatch(body, "span_id[\": ]+[0-9a-f]{16}")'
+# The run-event trace's attributes (ADR-018 R2, #2409): the agent's
+# run-event lines are JSON envelopes whose inner `message` the stamp
+# transform below keeps as `_msg` — everything else in the envelope
+# would be DROPPED. This transform lifts the closed model's fields into
+# LogRecord attributes BEFORE that rewrite, so a run's trace is
+# reconstructable at the sink by `run_id` ordered by `seq`. The compose
+# config (configs/otel/otel-collector-config.yaml) carries the SAME
+# statements — the second copy R2 names;
+# tests/otel-collector/run-run-event-smoke.sh is the consumer-side gate
+# over both.
+transform/extract_run_event_attributes:
+  error_mode: ignore
+  log_statements:
+    - context: log
+      statements:
+        # OTTL has no statement-local variable binding (`let` is not in
+        # the grammar), so each statement parses the body once more; the
+        # guards keep a non-JSON body a no-op (error_mode: ignore skips
+        # the failed parse, the batch is never dropped).
+        - 'set(attributes["run_id"], ParseJSON(body)["run_id"]) where IsString(body) and Substring(body, 0, 1) == "{" and IsString(ParseJSON(body)["run_id"])'
+        - 'set(attributes["seq"], ParseJSON(body)["seq"]) where IsString(body) and Substring(body, 0, 1) == "{" and ParseJSON(body)["seq"] != nil'
+        - 'set(attributes["kind"], ParseJSON(body)["kind"]) where IsString(body) and Substring(body, 0, 1) == "{" and IsString(ParseJSON(body)["kind"])'
+        - 'set(attributes["call_id"], ParseJSON(body)["call_id"]) where IsString(body) and Substring(body, 0, 1) == "{" and IsString(ParseJSON(body)["call_id"])'
+        - 'set(attributes["tool"], ParseJSON(body)["tool"]) where IsString(body) and Substring(body, 0, 1) == "{" and IsString(ParseJSON(body)["tool"])'
 transform/stamp_log_metadata_from_msg:
   error_mode: ignore
   log_statements:

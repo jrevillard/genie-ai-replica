@@ -144,6 +144,7 @@ PYDANTIC_AI_DRIVER = "agent.runtimes.pydantic_ai"
 PORTS = (
     "agent.lane",
     "agent.pause_store",
+    "agent.run_store",
     "agent.scope",
     "capabilities.contract",
     "capabilities.identifiers",

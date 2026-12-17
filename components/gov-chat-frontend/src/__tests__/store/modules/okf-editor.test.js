@@ -80,10 +80,10 @@ function buildStore() {
   return new Vuex.Store({
     modules: {
       okf: {
-        ...okfModule,
-        // The module exports `state: initialState()` (an object, not a
-        // factory) — clone per store so tests don't share mutations.
-        state: () => JSON.parse(JSON.stringify(okfModule.state()))
+        ...okfModule
+        // The module exports `state: initialState` — a FACTORY Vuex calls
+        // per store (Round 21), so each buildStore() gets its own fresh
+        // state without a manual clone.
       }
     }
   });

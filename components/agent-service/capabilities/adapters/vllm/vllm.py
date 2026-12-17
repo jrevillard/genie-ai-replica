@@ -700,19 +700,20 @@ class VllmModelClient:
             try:
                 await stream.aclose()
             except Exception as close_failure:  # noqa: BLE001 — every transport failure is transient
-                if in_flight is not None:
-                    logger.warning(
-                        "the generation stream's close failed under an in-flight %s: %s",
-                        type(in_flight).__name__,
-                        _transport_failure_note(close_failure),
+                # ONE logged close failure, two precedence reasons: an
+                # in-flight exception from THIS call, or an engine error
+                # the stream already delivered (the error check below
+                # raises with the ENGINE's message — a teardown symptom
+                # must not raise over the diagnosis it would mask).
+                if in_flight is not None or assembler.error is not None:
+                    reason = (
+                        f"under an in-flight {type(in_flight).__name__}"
+                        if in_flight is not None
+                        else "after an engine error"
                     )
-                elif assembler.error is not None:
-                    # The engine's fault is already captured — the error
-                    # check below raises with ITS message, and a teardown
-                    # symptom must not raise over the diagnosis it would
-                    # mask. The close failure is logged, never raised here.
                     logger.warning(
-                        "the generation stream's close failed after an engine error: %s",
+                        "the generation stream's close failed %s: %s",
+                        reason,
                         _transport_failure_note(close_failure),
                     )
                 else:

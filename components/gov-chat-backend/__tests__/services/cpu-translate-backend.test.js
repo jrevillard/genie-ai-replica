@@ -60,6 +60,15 @@ describe('CpuTranslateBackend', () => {
   let mockWorker;
   const { Worker, __currentWorker } = require('worker_threads');
 
+  // The LIVE worker's LAST registered handler: a respawn creates a new
+  // worker with its own handlers, so the first worker's handler is stale
+  // once the worker was re-spawned. ONE accessor for every suite here —
+  // the death suites and the init-failure suite alike.
+  const lastHandler = (event) =>
+    __currentWorker()
+      .on.mock.calls.filter((call) => call[0] === event)
+      .pop()[1];
+
   beforeEach(() => {
     jest.clearAllMocks();
     backend = new CpuTranslateBackend();
@@ -166,14 +175,6 @@ describe('CpuTranslateBackend', () => {
       backend.initialized = true;
       backend.workerReady = true;
     });
-
-    // The LIVE worker's LAST registered handler: a respawn creates a new
-    // worker with its own handlers, so the first worker's handler is stale
-    // once the worker was re-spawned.
-    const lastHandler = (event) =>
-      __currentWorker()
-        .on.mock.calls.filter((call) => call[0] === event)
-        .pop()[1];
 
     // The live worker's answer to the pending translation: one home for
     // the shape, so a change to it is one edit, not four.
@@ -925,9 +926,7 @@ describe('CpuTranslateBackend', () => {
       // init() polls to its 20-minute default and reports a timeout
       // instead of the model's own error. The message goes through the
       // LIVE worker's handler (a stale one is ignored by identity).
-      __currentWorker()
-        .on.mock.calls.filter((call) => call[0] === 'message')
-        .pop()[1]({ type: 'init', success: false, error: 'model weights not found' });
+      lastHandler('message')({ type: 'init', success: false, error: 'model weights not found' });
 
       const error = await settled;
       expect(error.message).toMatch(/Worker initialization failed: model weights not found/);

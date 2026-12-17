@@ -204,11 +204,14 @@ class CpuTranslateBackend {
         this.workerError = null;
         logger.info('[CPU-BACKEND] Worker initialized and ready');
       } else {
-        logger.error(`[CPU-BACKEND] Worker initialization failed: ${error}`);
+        // ONE message home: the log line and the latch carry the same
+        // wording, so a reword cannot make them diverge.
+        const failure = new Error(`[CPU-BACKEND] Worker initialization failed: ${error}`);
+        logger.error(failure.message);
         this.workerReady = false;
         // The worker is alive but will never serve: init() throws this
         // instead of polling until the 20-minute timeout.
-        this.workerError ||= new Error(`[CPU-BACKEND] Worker initialization failed: ${error}`);
+        this.workerError ||= failure;
       }
       return;
     }

@@ -686,6 +686,17 @@ describe('repo-wide CONCEPT PII rescan (the pii_state=error unblock)', () => {
           return { all: async () => [1] };
         }
         if (text.includes('REMOVE') && text.includes('d._key == @key') && text.includes('staleBefore')) {
+          // The steal statement's contract is pinned canonically, like the
+          // sweep's: a needle-matched handler that computed the reap rule
+          // itself would pass even with the predicate dropped from the AQL.
+          const { requireLeasePredicate } = require('./mocks/lease-predicate');
+          requireLeasePredicate(
+            text,
+            'd.liveness',
+            'FILTER d.liveness == null || d.liveness.at == null || ' +
+              'd.liveness.instance == null || d.liveness.at <= @staleBefore',
+            'claim steal'
+          );
           const staleBefore = Date.parse(bind.staleBefore);
           const claim = mockDb._stores.okf_pii_scan_runs[claimKey];
           if (claim && !claimLeaseIsLive(claim, staleBefore)) {

@@ -1,7 +1,7 @@
 'use strict';
 
 // The pii domain seam tests (MR 4pi of the hexagonal carry-over, #2711).
-// Only factory-introduced contracts live here: the 16-op store-port
+// Only factory-introduced contracts live here: the 18-op store-port
 // assertion, the injected crypto/env/registry boundaries, the pure
 // suppression + span-locating rules the remediation flow leans on, and
 // the adapter's awaited-cursor/firstExample shapes. The behavioural

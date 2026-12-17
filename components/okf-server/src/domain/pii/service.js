@@ -1466,6 +1466,7 @@ function createPiiService(deps) {
    * @returns {Promise<{scan_key: string, done: Promise}>}
    */
   async function beginRepoConceptScan(repo_id, opts = {}) {
+    await store.ensureScanRuns();
     const inflight = conceptScanInFlight.get(repo_id);
     if (inflight) {
       const err = new Error('a concept PII rescan is already running for this repository');
@@ -1597,7 +1598,7 @@ function createPiiService(deps) {
   async function sweepInterruptedScans() {
     const swept = await store.sweepRunningScans();
     if (swept > 0) {
-      logger.warn('pii.concept_rescan.boot_sweep', { swept: swept.length });
+      logger.warn('pii.concept_rescan.boot_sweep', { swept });
     }
     return swept;
   }

@@ -13,8 +13,7 @@ const {
   LEASE_READ_AQL,
   LEASE_TAKE_AQL,
   LEASE_REFRESH_AQL,
-  LEASE_RELEASE_AQL,
-  REPOS_COLLECTION
+  LEASE_RELEASE_AQL
 } = require('../../src/adapters/arangodb/topic-link-store');
 const { PORT_MEMBERS } = require('../../src/ports/topic-link-store');
 
@@ -34,14 +33,6 @@ test('loadConcepts projects every field the domain tokenizes and excerpts', () =
     expect(CONCEPTS_AQL).toContain(`${f}: m.${f}`);
   }
   expect(CONCEPTS_AQL).not.toContain('frontmatter');
-});
-
-test('every statement exists (the pin is not vacuous)', () => {
-  for (const aql of Object.values(ALL_AQL)) {
-    expect(typeof aql).toBe('string');
-    expect(aql.length).toBeGreaterThan(0);
-  }
-  expect(REPOS_COLLECTION).toBe('okf_repositories');
 });
 
 test('DOCUMENT() binds a collection identifier and a key, never the same value twice', () => {

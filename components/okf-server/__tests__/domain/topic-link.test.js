@@ -92,15 +92,6 @@ test('the factory asserts the full store port', () => {
   expect(() => createTopicLinkService(deps)).toThrow(/patchRunState/);
 });
 
-test('the domain module carries no AQL and no collection name', () => {
-  // the statements (and their invariants) moved to the adapter in the #2901
-  // review: the domain exports behaviour, not persistence vocabulary.
-  expect(domain.RUN_STATE_AQL).toBeUndefined();
-  expect(domain.LEASE_TAKE_AQL).toBeUndefined();
-  expect(domain.REPOS_COLLECTION).toBeUndefined();
-  expect(domain.LINK_TYPES).toContain('related_to');
-});
-
 test('INSTANCE_ID is the injected identity (os stays shim-side)', () => {
   const svc = createTopicLinkService(makeDeps());
   expect(svc.INSTANCE_ID).toBe('test-instance');

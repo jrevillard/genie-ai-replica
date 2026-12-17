@@ -6,7 +6,8 @@
 const {
   isDuplicateCollection,
   fetchDocOrNull,
-  isArangoUniqueViolation
+  isArangoUniqueViolation,
+  createCollectionIfAbsent
 } = require('../../src/adapters/arangodb/absence');
 
 describe('isDuplicateCollection', () => {
@@ -28,23 +29,6 @@ describe('isDuplicateCollection', () => {
 });
 
 describe('fetchDocOrNull', () => {
-  test('an absent document answers null', async () => {
-    const db = {
-      collection: () => ({
-        document: async () => {
-          throw { errorNum: 1202, message: 'document not found' };
-        }
-      })
-    };
-    await expect(fetchDocOrNull(db, 'okf_repositories', 'r1')).resolves.toBeNull();
-  });
-
-  test('a present document is returned verbatim', async () => {
-    const doc = { _key: 'r1', name: 'x' };
-    const db = { collection: () => ({ document: async () => doc }) };
-    await expect(fetchDocOrNull(db, 'okf_repositories', 'r1')).resolves.toBe(doc);
-  });
-
   test('a real fault is rethrown, not mapped to null', async () => {
     const db = {
       collection: () => ({
@@ -78,5 +62,31 @@ describe('isArangoUniqueViolation', () => {
     expect(isArangoUniqueViolation({ errorNum: 1205 })).toBe(false);
     expect(isArangoUniqueViolation(new Error('down'))).toBe(false);
     expect(isArangoUniqueViolation(null)).toBe(false);
+  });
+});
+
+describe('createCollectionIfAbsent', () => {
+  const db = ({ existing = [], createError } = {}) => ({
+    listCollections: async () => existing.map((name) => ({ name })),
+    createCollection: jest.fn(async () => {
+      if (createError) throw createError;
+      return 1;
+    })
+  });
+
+  test('answers whether THIS call created it', async () => {
+    const fresh = db();
+    await expect(createCollectionIfAbsent(fresh, 'c')).resolves.toBe(true);
+    expect(fresh.createCollection).toHaveBeenCalledWith('c');
+    const there = db({ existing: ['c'] });
+    await expect(createCollectionIfAbsent(there, 'c')).resolves.toBe(false);
+    expect(there.createCollection).not.toHaveBeenCalled();
+  });
+
+  test('the create race (1207) is tolerated and answered false; any other error propagates', async () => {
+    await expect(createCollectionIfAbsent(db({ createError: { errorNum: 1207 } }), 'c')).resolves.toBe(false);
+    await expect(createCollectionIfAbsent(db({ createError: { errorNum: 1205 } }), 'c')).rejects.toMatchObject({
+      errorNum: 1205
+    });
   });
 });

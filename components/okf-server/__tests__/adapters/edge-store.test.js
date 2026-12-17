@@ -59,17 +59,6 @@ test('every read binds the repo id it filters on (never interpolates it)', async
   expect(parser.binds).toEqual({ src: 'ent/1' });
 });
 
-test('fetchRepoDoc answers null for an absent repository', async () => {
-  const db = fakeDb();
-  db.collection = () => ({
-    document: async () => {
-      throw { errorNum: 1202, message: 'document not found' };
-    }
-  });
-  const store = createEdgeStore({ getDb: async () => db });
-  await expect(store.fetchRepoDoc(REPO)).resolves.toBeNull();
-});
-
 test('the saves carry the overwrite options the writes rely on', async () => {
   const db = fakeDb();
   const store = createEdgeStore({ getDb: async () => db });

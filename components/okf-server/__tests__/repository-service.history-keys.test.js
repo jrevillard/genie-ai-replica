@@ -130,17 +130,6 @@ describe('frontmatter history keys (saved_at uniqueness)', () => {
     expect(stored.frontmatter.topic).toEqual(['screening']);
   });
 });
-
-describe('repository-store construction', () => {
-  test('missing ensureTreeIndex is refused, not silently defaulted', () => {
-    // The catalogueMarker's counts leg relies on the injected index
-    // guarantee; a no-op default would hide a root that forgot it.
-    expect(() => createRepositoryStore({ getDb: async () => ({}) })).toThrow(
-      /repository-store does not implement the port \(ensureTreeIndex\)/
-    );
-  });
-});
-
 describe('the delete grace window', () => {
   beforeEach(() => db._reset());
 

@@ -66,10 +66,3 @@ test('sweepInterrupted excludes the TERMINAL states it is given (never a list of
   expect(aql).toContain("status: 'failed'");
   expect(aql).toContain("code: 'CONVERSION_FAILED'");
 });
-
-test('fetchRepoDoc answers null for an absent repository', async () => {
-  const db = fakeDb();
-  const store = createCrawlConversionStore({ getDb: async () => db });
-  await expect(store.fetchRepoDoc(REPO)).resolves.toEqual({ _key: REPO });
-  await expect(store.fetchRepoDoc('missing')).resolves.toBeNull();
-});

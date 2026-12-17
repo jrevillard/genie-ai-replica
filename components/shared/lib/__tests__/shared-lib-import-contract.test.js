@@ -130,3 +130,86 @@ describe('deep shared-lib imports bind to real exports', () => {
     }
   });
 });
+
+// The IMAGE layout is what the runtime resolves — and it is the ONE thing the
+// gate above cannot see. Each image copies shared/lib to /app/shared-lib and
+// the component's sources into their own sub-tree; the image then DROPS the
+// component's node_modules/shared-lib (the dev-time resolution path). A deep
+// import spelled at the WRONG depth still resolves under Jest (this suite's
+// mapper rewrites the specifier) and under a dev server (node_modules is on
+// the resolution path) — and answers MODULE_NOT_FOUND in the image, where
+// the container crash-loops at boot with the whole pipeline green.
+//
+// So: resolve every deep shared-lib specifier against the IMAGE layout and
+// fail unless it lands exactly on /app/shared-lib/<module>.
+const IMAGE_LAYOUT = {
+  // sources → /app/<rel> (the whole component tree is copied)
+  'gov-chat-backend': { copied: null },
+  'okf-server': { copied: null },
+  // sources → /app/src/<rel> (only src/ is copied into the runtime image)
+  'document-repository': { copied: 'src/' }
+};
+
+const DEEP_SPECIFIER = /require\(['"](\.\.?\/[^'"]*shared-lib\/[\w-]+)['"]\)/g;
+
+function imageRelativePath(component, file) {
+  const rel = path.relative(path.join(COMPONENTS, component), file);
+  const copied = IMAGE_LAYOUT[component].copied;
+  if (copied && !rel.startsWith(copied)) return null; // not in the runtime image
+  return rel.split(path.sep).join('/');
+}
+
+const imageFiles = Object.keys(IMAGE_LAYOUT).flatMap((component) =>
+  shippedJsFiles(path.join(COMPONENTS, component)).map((file) => ({ component, file }))
+);
+
+describe('deep shared-lib imports resolve under the IMAGE layout', () => {
+  it('scans the components whose images carry shared/lib', () => {
+    // A silently empty scan would pass every other test in this file.
+    expect(imageFiles.length).toBeGreaterThan(50);
+    expect(
+      imageFiles.some((f) =>
+        f.file.endsWith(path.join('document-repository', 'src', 'controllers', 'fileController.js'))
+      )
+    ).toBe(true);
+    expect(imageFiles.some((f) => f.file.endsWith(path.join('okf-server', 'workers', 'ingestWorker.js')))).toBe(true);
+  });
+
+  it.each(imageFiles)('$component/$file', ({ component, file }) => {
+    const source = fs.readFileSync(file, 'utf8');
+    const imageRel = imageRelativePath(component, file);
+    if (!imageRel) return; // not copied into the runtime image
+    const imageDir = path.posix.dirname(imageRel);
+
+    for (const match of source.matchAll(DEEP_SPECIFIER)) {
+      const specifier = match[1];
+      const resolved = path.posix.normalize(path.posix.join(imageDir, specifier));
+      // The image carries shared/lib at its ROOT: any other landing (a level
+      // deeper, a level shallower) is a MODULE_NOT_FOUND at container start.
+      expect({
+        file: path.relative(COMPONENTS, file),
+        specifier,
+        resolved
+      }).toEqual({
+        file: path.relative(COMPONENTS, file),
+        specifier,
+        resolved: resolved.startsWith('shared-lib/') ? resolved : 'shared-lib/<module>'
+      });
+      const moduleName = resolved.slice('shared-lib/'.length);
+      // A shared helper is either a single file or a directory with an index
+      // (`melt` is the latter) — same shape Node resolves for a bare specifier.
+      const exists =
+        fs.existsSync(path.join(SHARED_LIB, `${moduleName}.js`)) ||
+        fs.existsSync(path.join(SHARED_LIB, moduleName, 'index.js'));
+      expect({
+        file: path.relative(COMPONENTS, file),
+        module: moduleName,
+        exists
+      }).toEqual({
+        file: path.relative(COMPONENTS, file),
+        module: moduleName,
+        exists: true
+      });
+    }
+  });
+});

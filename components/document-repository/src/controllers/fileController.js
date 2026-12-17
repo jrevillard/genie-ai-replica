@@ -300,7 +300,7 @@ function errorDetail(err) {
 // live task, which this path must carve out of the failure path rather than
 // turn into a file failure. Fails CLOSED: any other 409 stays on the error
 // path — never a silent fake success.
-const { isIngestAlreadyRunning } = require('../shared-lib/dataprep-ingest-contract');
+const { isIngestAlreadyRunning } = require('../../shared-lib/dataprep-ingest-contract');
 
 class FileController {
   constructor() {

@@ -538,6 +538,8 @@ export default {
       ingestQueuedSuccess: "{'{'}count{'}'} Datei(en) wurden zur Aufnahme in die Warteschlange gestellt.",
       ingestQueuedWithDuplicates:
         "{'{'}count{'}'} Datei(en) zur Aufnahme in die Warteschlange gestellt; {'{'}duplicates{'}'} bereits in Bearbeitung.",
+      ingestPartialQueuedWithDuplicates:
+        "{'{'}queued{'}'} von {'{'}count{'}'} Datei(en) zur Aufnahme in die Warteschlange gestellt; {'{'}duplicates{'}'} bereits in Bearbeitung. Fehlgeschlagen: {'{'}detail{'}'}",
       ingestQueuedError: 'Während des Batch-Aufnahmeprozesses ist ein Fehler aufgetreten.',
       ingestPartialFailure:
         "{'{'}successCount{'}'} von {'{'}count{'}'} Datei(en) aufgenommen. Fehlgeschlagen: {'{'}detail{'}'}",

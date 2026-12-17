@@ -1,8 +1,8 @@
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
 // Graph lifecycle (David, 2026-08-30): the serving graph is PHYSICALLY named
-// `OKF_<name-slug>_v<N>` while ingested — promote at ingest; the demote arm
-// has no production caller today (retract tears the graph down). Pins the
+// `OKF_<name-slug>_v<N>` while ingested — promote at ingest; retract never
+// transitions a graph (it tears the serving graph down). Pins the
 // rename/idempotency/conflict contract.
 
 jest.mock('../shared-lib/logger', () => ({
@@ -25,7 +25,6 @@ const { writeAudit } = require('../services/audit-service');
 const { logger } = require('../shared-lib/logger');
 const {
   promoteGraph,
-  demoteGraph,
   renameForRepoNameChange,
   versionedGraphName,
   workingGraphName,
@@ -277,33 +276,6 @@ describe('graph-lifecycle-service (versioned serving graph)', () => {
       toFrom: 'OKF_kenya-government-services_v2_ENTITY',
       toTo: 'OKF_kenya-government-services_v2_ENTITY'
     });
-  });
-
-  test('demoteGraph renames the serving graph to the OPEN DRAFT (v{n+1})', async () => {
-    const TARGET = 'OKF_kenya-government-services_v2';
-    const DRAFT = 'OKF_kenya-government-services_v3';
-    seedGraph(TARGET);
-    const out = await demoteGraph(repoDoc({ ingested_graph_name: TARGET }));
-    expect(out).toBe(DRAFT);
-    for (const s of SUFFIXES) {
-      expect(mockDb._stores[DRAFT + s]).toBeDefined();
-      expect(mockDb._stores[TARGET + s]).toBeUndefined();
-    }
-    expect(writeAudit).toHaveBeenCalledWith(
-      expect.objectContaining({ action: 'repo.graph_demote', from: TARGET, to: DRAFT })
-    );
-  });
-
-  test('demoteGraph heals a partial prior demote (leftover draft targets are drop-safe)', async () => {
-    const TARGET = 'OKF_kenya-government-services_v2';
-    const DRAFT = 'OKF_kenya-government-services_v3';
-    seedGraph(TARGET);
-    seedGraph(DRAFT); // leftover from a crashed demote — the draft name is repo-private
-    const out = await demoteGraph(repoDoc({ ingested_graph_name: TARGET }));
-    expect(out).toBe(DRAFT);
-    // The leftover draft collection was replaced by the serving data.
-    expect(mockDb._stores[DRAFT + '_SOURCE'].x1).toBeDefined();
-    expect(mockDb._stores[TARGET + '_SOURCE']).toBeUndefined();
   });
 
   test('renameForRepoNameChange moves the graph to the NEW slug (David, 2026-09-02)', async () => {

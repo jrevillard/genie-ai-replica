@@ -28,6 +28,9 @@ const { PORT_MEMBERS, DRAFTS_COLLECTION } = require('../../ports/studio-draft-st
 
 function createStudioDraftService(deps) {
   const { draftStore, isArangoNotFound, repositoryGetById, logger, withSpan, env, stampSweep, onDraftWritten } = deps;
+  // The clock is injected (the sibling domains' convention); the default is
+  // the real one.
+  const clockNow = deps.clock || (() => new Date());
   assertPort(draftStore, 'studio-draft-store', PORT_MEMBERS);
 
   // ---------- constants ----------
@@ -73,7 +76,7 @@ function createStudioDraftService(deps) {
     return Number.isFinite(n) && n > 0 ? n : DEFAULT_TTL_DAYS;
   }
   function nowIso() {
-    return new Date().toISOString();
+    return clockNow().toISOString();
   }
   /** Stored document → FLAT wire draft (exactly what the frontend already reads). */
   function toWire(doc) {
@@ -338,7 +341,7 @@ function createStudioDraftService(deps) {
    */
   async function sweepStaleDrafts() {
     const days = ttlDays();
-    const cutoff = new Date(Date.now() - days * 24 * 60 * 60 * 1000).toISOString();
+    const cutoff = new Date(clockNow().getTime() - days * 24 * 60 * 60 * 1000).toISOString();
     let removed = 0;
     let orphans = 0;
     try {

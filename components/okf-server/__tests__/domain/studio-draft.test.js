@@ -288,6 +288,15 @@ describe('the studio-draft domain', () => {
       expect(deps.draftStore.listAgedKeys).toHaveBeenCalledWith(cutoff);
     });
 
+    test('the cutoff rides the INJECTED clock, not the wall clock', async () => {
+      const fixed = new Date('2026-12-17T12:00:00.000Z');
+      const deps = makeDeps({ env: { OKF_STUDIO_DRAFT_TTL_DAYS: '7' }, clock: () => fixed });
+      deps.draftStore.listAgedKeys.mockResolvedValue([]);
+      deps.draftStore.listOrphanKeys.mockResolvedValue([]);
+      const { cutoff } = await createStudioDraftService(deps).sweepStaleDrafts();
+      expect(cutoff).toBe(new Date(fixed.getTime() - 7 * 24 * 60 * 60 * 1000).toISOString());
+    });
+
     test('a DB failure is logged and swallowed; the latch still stamps', async () => {
       const deps = makeDeps();
       deps.draftStore.listAgedKeys.mockRejectedValue(new Error('arango down'));

@@ -94,7 +94,12 @@ const INDEXES = {
   ],
   // E-1's catalogue: the name is the operator-facing key (not unique — two
   // contexts may share a name across tenants), so the index is non-unique.
-  okf_evaluation_contexts: [{ type: 'persistent', fields: ['name'] }]
+  okf_evaluation_contexts: [{ type: 'persistent', fields: ['name'] }],
+  // #2832: the job docs expire — every mirror write stamps a numeric
+  // unix-seconds `expires_at` (services/job-registry.js JOB_DOC_TTL_SECONDS
+  // past the write), and this TTL index (expireAfter 0 = expire AT the
+  // stamp) is what deletes the docs nobody polls anymore.
+  okf_async_jobs: [{ type: 'ttl', fields: ['expires_at'], expireAfter: 0 }]
 };
 
 // EXTERNAL collections (David, 2026-09-09: "create the required indexes and

@@ -48,7 +48,7 @@ async function getDb() {
 
 // Shared strict ArangoDB error classifiers (2026-08-15 review fix — was a
 // local copy with a message-regex that masked transient failures as doc-absent).
-const { isArangoNotFound } = require('./arango-errors');
+const { isArangoNotFound, isArangoUniqueViolation } = require('./arango-errors');
 const runLease = require('../lib/run-lease');
 
 /** firstExample that treats a not-found as null (real arangojs throws; the
@@ -1797,6 +1797,130 @@ async function scanRepoConcepts(repo_id, opts = {}) {
 // repo_id -> scan_key. Per-process, exactly like head-suite's RUN_IN_FLIGHT.
 const conceptScanInFlight = new Map();
 
+// #2816 — the store-backed claim. The map above dies at the replica border:
+// a second POST landing on ANOTHER replica passed its own empty map and ran
+// a second concurrent rescan — two workers overwriting pii_state on the same
+// concept rows, exactly the race the drain freeze exists to prevent. The
+// claim is ONE doc per repo (its _key carries the repo id), so the save is
+// the atomic step: on a taken claim the save throws the unique-constraint
+// violation and the caller answers 409 with the held scan's key.
+const SCAN_CLAIM_KEY_PREFIX = 'claim:concept_scan:';
+// The steal statement: the claim of a holder who stopped renewing is
+// removed — the lease reap rule, the sweep's own predicate (lib/run-lease).
+const SCAN_CLAIM_STEAL_AQL =
+  `FOR d IN ${PII_SCAN_RUNS_COLLECTION} FILTER d._key == @key ` +
+  `FILTER ${runLease.leaseReapPredicate('d', 'liveness')} REMOVE d IN ${PII_SCAN_RUNS_COLLECTION}`;
+// The boot sweep's claim half: a claim whose holder is gone leaves the repo
+// wedged behind a PII_SCAN_IN_FLIGHT nobody will answer — swept with the
+// interrupted scans, under the same reap rule.
+const SCAN_CLAIM_SWEEP_AQL =
+  `FOR d IN ${PII_SCAN_RUNS_COLLECTION} FILTER d.kind == 'concept_scan_claim' ` +
+  `FILTER ${runLease.leaseReapPredicate('d', 'liveness')} REMOVE d IN ${PII_SCAN_RUNS_COLLECTION}`;
+
+/**
+ * The 409 the in-process guard and the store claim answer with: the client
+ * adopts the running scan's key and resumes polling it.
+ * @param {string} scan_key the running scan's key
+ * @returns {Error} the PII_SCAN_IN_FLIGHT error
+ */
+function piiScanInFlightError(scan_key) {
+  const err = new Error('a concept PII rescan is already running for this repository');
+  err.code = 'PII_SCAN_IN_FLIGHT';
+  err.status = 409;
+  // The error-handler serializes `details` for client errors — the client
+  // needs the key to ADOPT the in-flight scan (resume polling).
+  err.details = { scan_key: scan_key || null };
+  return err;
+}
+
+/**
+ * Take the store claim for a repo's concept rescan (#2816). The save on a
+ * fresh key IS the atomic step: a racing replica's save throws the unique
+ * violation, and the held claim's lease decides between "wait" (409 with
+ * the held scan's key) and "steal" (the holder stopped renewing; the claim
+ * is removed and taken again).
+ *
+ * @param {object} db the ArangoDB connection
+ * @param {string} repo_id the repository
+ * @param {{scan_key: string, actor: object}} run the scan the claim names
+ * @throws the PII_SCAN_IN_FLIGHT 409 when another replica holds the repo
+ */
+async function takeRepoConceptScanClaim(db, repo_id, { scan_key, actor }) {
+  const claimKey = SCAN_CLAIM_KEY_PREFIX + repo_id;
+  const col = db.collection(PII_SCAN_RUNS_COLLECTION);
+  const saveClaim = () =>
+    col.save({
+      _key: claimKey,
+      repo_id,
+      kind: 'concept_scan_claim',
+      scan_key,
+      created_at: new Date().toISOString(),
+      created_by: (actor && actor.sub) || 'system',
+      liveness: runLease.leaseStamp()
+    });
+  // The take. On a unique violation the claim is held; the held claim's
+  // lease decides between "wait" and "steal" — one steal, then one re-take,
+  // unrolled (a third conflict is answered by the held read below, the 409
+  // the honest answer).
+  try {
+    await saveClaim();
+    return;
+  } catch (err) {
+    if (!isArangoUniqueViolation(err)) throw err;
+  }
+  // Held. A FRESH FOREIGN claim means a live holder — wait (409, adopt);
+  // anything else is stealable.
+  const held = await col.document(claimKey).catch(() => null);
+  if (held && runLease.isLeaseFresh(held.liveness, LEASE_FRESH_MS)) throw piiScanInFlightError(held.scan_key);
+  // The steal. It matched nothing (the holder refreshed between the read
+  // and the steal, or the claim vanished under us): answer with what the
+  // store last said held the repo.
+  let reaped;
+  try {
+    reaped = (
+      await (
+        await db.query(SCAN_CLAIM_STEAL_AQL, {
+          key: claimKey,
+          staleBefore: runLease.leaseStaleBefore(LEASE_FRESH_MS)
+        })
+      ).all()
+    ).length;
+  } catch {
+    reaped = 0;
+  }
+  if (!reaped) throw piiScanInFlightError(held && held.scan_key);
+  // The re-take. A conflict here means another replica re-took between the
+  // steal and the save — its claim names the holder to adopt (and its fresh
+  // stamp is exactly why the save lost).
+  try {
+    await saveClaim();
+  } catch (err) {
+    if (!isArangoUniqueViolation(err)) throw err;
+    const retaken = await col.document(claimKey).catch(() => null);
+    throw piiScanInFlightError(retaken && retaken.scan_key);
+  }
+}
+
+// The terminal release: keyed on the claim AND the releasing run's own
+// scan_key — a REMOVE by key alone would erase a PEER's live claim when our
+// lease went silent past the freshness window and a peer legitimately stole
+// the claim mid-scan (the run-lease own-instance rule: a finishing run must
+// not erase the claim of the replica that took over).
+const SCAN_CLAIM_RELEASE_AQL =
+  `FOR d IN ${PII_SCAN_RUNS_COLLECTION} FILTER d._key == @key && d.scan_key == @scan_key ` +
+  `REMOVE d IN ${PII_SCAN_RUNS_COLLECTION}`;
+
+/**
+ * Release the store claim (the scan's terminal state, on the replica that
+ * ran the scan). Only the claim naming OUR scan is removed.
+ * @param {object} db the ArangoDB connection
+ * @param {string} repo_id the repository
+ * @param {string} scan_key the releasing run's key
+ */
+function releaseRepoConceptScanClaim(db, repo_id, scan_key) {
+  return db.query(SCAN_CLAIM_RELEASE_AQL, { key: SCAN_CLAIM_KEY_PREFIX + repo_id, scan_key }).catch(() => {});
+}
+
 /**
  * ASYNC entry point (202 + poll). Mint the run key, persist the 'running'
  * placeholder, detach the worker, hand the caller the key.
@@ -1806,15 +1930,10 @@ async function beginRepoConceptScan(repo_id, opts = {}) {
   const db = await getDb();
   const inflight = conceptScanInFlight.get(repo_id);
   if (inflight) {
-    const err = new Error('a concept PII rescan is already running for this repository');
-    err.code = 'PII_SCAN_IN_FLIGHT';
-    err.status = 409;
-    // The error-handler serializes `details` for client errors — the client
-    // needs the key to ADOPT the in-flight scan (resume polling).
-    err.details = { scan_key: inflight };
-    throw err;
+    throw piiScanInFlightError(inflight);
   }
   const scanKey = `p${Date.now()}-${nodeCrypto.randomUUID().slice(0, 6)}`;
+  await takeRepoConceptScanClaim(db, repo_id, { scan_key: scanKey, actor: opts.actor });
   conceptScanInFlight.set(repo_id, scanKey);
   const placeholder = {
     _key: scanKey,
@@ -1834,10 +1953,19 @@ async function beginRepoConceptScan(repo_id, opts = {}) {
     // The lock is set BEFORE this awaited save — leaking it would wedge the
     // repo behind a permanent PII_SCAN_IN_FLIGHT with no doc behind the key.
     conceptScanInFlight.delete(repo_id);
+    await releaseRepoConceptScanClaim(db, repo_id, scanKey);
     throw e;
   }
-  // The heartbeat that keeps the lease fresh for as long as the scan runs.
+  // The heartbeat that keeps the lease fresh for as long as the scan runs —
+  // on the run doc AND on the claim (a peer reading the claim must see a
+  // live holder, or it would steal a live scan's claim).
   const releaseLease = runLease.startLeaseHeartbeat(db, PII_SCAN_RUNS_COLLECTION, scanKey, LEASE_HEARTBEAT_MS);
+  const releaseClaimLease = runLease.startLeaseHeartbeat(
+    db,
+    PII_SCAN_RUNS_COLLECTION,
+    SCAN_CLAIM_KEY_PREFIX + repo_id,
+    LEASE_HEARTBEAT_MS
+  );
   logger.info('PII concept rescan queued', { repo_id, scan_key: scanKey, actor: placeholder.created_by });
 
   // Progress reports land in the placeholder doc (throttled, never fatal).
@@ -1902,6 +2030,10 @@ async function beginRepoConceptScan(repo_id, opts = {}) {
     .finally(() => {
       conceptScanInFlight.delete(repo_id);
       releaseLease();
+      // The claim's terminal release (#2816): the repo is scannable again,
+      // on every replica.
+      releaseRepoConceptScanClaim(db, repo_id, scanKey);
+      releaseClaimLease();
     });
   done.catch((e) => logger.error('pii.concept_rescan.async_failed', { repo_id, scan_key: scanKey, error: e.message }));
   return { scan_key: scanKey, done };
@@ -1933,7 +2065,9 @@ async function getRepoConceptScan(repo_id, scan_key) {
     err.status = 404;
     throw err;
   }
-  if (doc.repo_id !== repo_id) {
+  if (doc.repo_id !== repo_id || doc.kind === 'concept_scan_claim') {
+    // A claim doc is internal bookkeeping (and its key is guessable): the
+    // poll answers for RUN docs only.
     const err = new Error(`PII concept scan ${scan_key} not found for repo ${repo_id}`);
     err.code = 'PII_SCAN_NOT_FOUND';
     err.status = 404;
@@ -1985,6 +2119,7 @@ async function getRepoConceptScan(repo_id, scan_key) {
  */
 async function sweepInterruptedScans() {
   const db = await getDb();
+  const staleBefore = runLease.leaseStaleBefore(LEASE_FRESH_MS);
   const swept = await (
     await db.query(
       `FOR d IN ${PII_SCAN_RUNS_COLLECTION} FILTER d.status == 'running' ` +
@@ -1994,11 +2129,15 @@ async function sweepInterruptedScans() {
         `{ status: 'failed', error: { code: 'PII_SCAN_INTERRUPTED', ` +
         `message: 'the server restarted while this rescan was executing — start a new one' }, ` +
         `liveness: null, completed_at: DATE_ISO8601(DATE_NOW()) } IN ${PII_SCAN_RUNS_COLLECTION} RETURN 1`,
-      { staleBefore: runLease.leaseStaleBefore(LEASE_FRESH_MS) }
+      { staleBefore }
     )
   ).all();
-  if (swept.length > 0) {
-    logger.warn('pii.concept_rescan.boot_sweep', { swept: swept.length });
+  // #2816 — the claim half: a claim whose holder is gone leaves the repo
+  // wedged behind a PII_SCAN_IN_FLIGHT nobody will answer. The same reap
+  // rule; a live holder's claim is left alone.
+  const claims = await (await db.query(SCAN_CLAIM_SWEEP_AQL, { staleBefore })).all();
+  if (swept.length > 0 || claims.length > 0) {
+    logger.warn('pii.concept_rescan.boot_sweep', { swept: swept.length, claims: claims.length });
   }
   return swept.length;
 }

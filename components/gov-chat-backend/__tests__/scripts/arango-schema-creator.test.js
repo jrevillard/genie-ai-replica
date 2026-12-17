@@ -19,8 +19,10 @@
 //   3. The loader's failure paths — in a REAL node process, in a fixture
 //      tree (see the note on the second block below).
 //
-// The graph, analyzer and AQL-function branches still classify inline: they
-// are other ArangoDB numbers on other objects, tracked in #2652.
+// #2652: the graph branch joins the shared rule (1925 = ERROR_GRAPH_DUPLICATE);
+// the analyzer and AQL-function dead arms are REMOVED — no duplicate answer
+// exists on either surface. The measured semantics live once in
+// components/shared/lib/arango-duplicate-name.js.
 
 const { execFileSync } = require('child_process');
 const fs = require('fs');
@@ -41,6 +43,7 @@ function arangoError(errorNum, code, message) {
 }
 
 const duplicateNameError = () => arangoError(1207, 409, 'duplicate name');
+const graphDuplicateError = () => arangoError(1925, 409, 'graph name already taken');
 const collectionAbsentError = () => arangoError(1203, 404, 'collection or view not found');
 
 function creatorWith(db) {
@@ -104,6 +107,51 @@ describe('arango-schema-creator — the duplicate-name branches', () => {
 
     expect(log.mock.calls.flat().join('\n')).toContain('View already exists: chunks_view');
     expect(errorLog.mock.calls.flat().join('\n')).not.toContain('Error creating view');
+  });
+
+  it('reads a graph name already taken as "already exists" (errorNum 1925, not the HTTP status)', async () => {
+    const creator = creatorWith({
+      graph: () => ({
+        create: async () => {
+          throw graphDuplicateError();
+        }
+      })
+    });
+
+    await creator.createGraphs([{ name: 'knows_graph', edgeDefinitions: [] }]);
+
+    expect(log.mock.calls.flat().join('\n')).toContain('Graph already exists: knows_graph');
+    expect(errorLog.mock.calls.flat().join('\n')).not.toContain('Error creating graph');
+  });
+
+  it('reports a conflicting analyzer redefinition as a fault — the server has no duplicate-analyzer answer', async () => {
+    // Measured semantics in shared/lib/arango-duplicate-name.js: no
+    // duplicate-analyzer number exists — any fault stays a fault.
+    const creator = creatorWith({
+      request: async () => {
+        throw arangoError(10, 400, 'Name collision detected while registering an arangosearch analyzer');
+      }
+    });
+
+    await creator.createAnalyzers([{ name: 'text_en_coll', type: 'text', properties: {}, features: [] }]);
+
+    expect(errorLog.mock.calls.flat().join('\n')).toContain('Error creating analyzer');
+    expect(log.mock.calls.flat().join('\n')).not.toContain('Analyzer already exists');
+  });
+
+  it('reports an AQL-function registration fault as a fault — the server replaces an existing function', async () => {
+    // The server replaces an existing function — no duplicate-function
+    // number exists; any fault stays a fault.
+    const creator = creatorWith({
+      request: async () => {
+        throw arangoError(10, 400, 'invalid function code');
+      }
+    });
+
+    await creator.createFunctions([{ name: 'MY::FN', code: 'RETURN 1', isDeterministic: true }]);
+
+    expect(errorLog.mock.calls.flat().join('\n')).toContain('Error creating function');
+    expect(log.mock.calls.flat().join('\n')).not.toContain('Function already exists');
   });
 
   it('still reports a fault as a fault — a missing collection is not a taken name', async () => {

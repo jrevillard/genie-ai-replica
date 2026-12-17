@@ -704,3 +704,41 @@ describe('GpuTranslateBackend usage-returning entry point and per-call options (
     });
   });
 });
+
+describe('GpuTranslateBackend translate — the deadline abort (#2878)', () => {
+  // The service's deadline race hands its own AbortSignal down with the
+  // texts. The legacy translate() used to drop it: an abort then destroyed
+  // nothing, and the sequential per-text loop kept issuing vLLM calls for
+  // minutes after the caller was refused.
+  let backend;
+  beforeAll(() => {
+    backend = new GpuTranslateBackend();
+    backend.initialized = true;
+  });
+  afterEach(() => jest.clearAllMocks());
+
+  it('threads the signal down to callVllmService for every text', async () => {
+    const spy = jest.spyOn(backend, 'callVllmService').mockResolvedValue('Hola');
+    const controller = new AbortController();
+
+    await backend.translate(['a', 'b'], 'en', 'es', { signal: controller.signal });
+
+    expect(spy).toHaveBeenCalledTimes(2);
+    for (const call of spy.mock.calls) {
+      expect(call[1]).toEqual({ signal: controller.signal });
+    }
+    spy.mockRestore();
+  });
+
+  it('ends the loop on an aborted signal — no further text starts', async () => {
+    // An already-aborted signal makes _postChatCompletion refuse before any
+    // request: the first text throws, and the loop must end there instead
+    // of issuing calls for the remaining texts.
+    const controller = new AbortController();
+    controller.abort();
+
+    await expect(backend.translate(['a', 'b', 'c'], 'en', 'es', { signal: controller.signal })).rejects.toThrow(
+      /aborted/i
+    );
+  });
+});

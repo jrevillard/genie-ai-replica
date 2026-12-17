@@ -55,18 +55,20 @@ describe('userProvisioningService', () => {
     mockCursor.next.mockReset();
     mockGetConnection.mockResolvedValue(mockDb);
     userProvisioningService._reset();
-    // Default: legacy check (no match), soft-delete check (not deleted), upsert returns user
-    // Legacy migration query is conditional (only runs when email is present).
-    // Use mockResolvedValue (reusable) for legacy so tests without email skip it.
+    // Default (the #2679 contract): the deterministic iss_sub read misses,
+    // the legacy lookup misses, so the write is an INSERT.
+    // The legacy lookup is conditional (only when the iss_sub read missed
+    // AND the token carries an email). Use mockResolvedValue (reusable) for
+    // legacy so tests without email skip it.
     const noLegacyCursor = { next: jest.fn().mockResolvedValue(undefined) };
     const noTombstoneCursor = { next: jest.fn().mockResolvedValue(undefined) };
     const noRecheckCursor = { next: jest.fn().mockResolvedValue(undefined) };
     mockQuery
       .mockResolvedValueOnce(noTombstoneCursor) // erasure tombstone: no match
-      .mockResolvedValueOnce(noLegacyCursor) // legacy migration: no legacy user (consumed when email present)
-      .mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(undefined) }) // soft-delete check: not deleted
-      .mockResolvedValueOnce(mockCursor) // upsert: returns { new, old } (per-test next())
-      .mockResolvedValueOnce(noRecheckCursor) // post-INSERT re-check: no match
+      .mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(undefined) }) // iss_sub read (#2679): no provisioned document
+      .mockResolvedValueOnce(noLegacyCursor) // legacy migration: no legacy user (consumed when the read missed and email present)
+      .mockResolvedValueOnce(mockCursor) // the write (INSERT here): returns { new } (per-test next())
+      .mockResolvedValueOnce(noRecheckCursor) // post-write re-check: no match
       .mockResolvedValue(mockCursor); // default for any further query
   });
 
@@ -95,7 +97,7 @@ describe('userProvisioningService', () => {
 
       const result = await userProvisioningService.provisionUser(decoded);
 
-      expect(mockQuery).toHaveBeenCalledTimes(5); // tombstone + legacy + soft-delete + upsert + INSERT re-check
+      expect(mockQuery).toHaveBeenCalledTimes(5); // tombstone + iss_sub read + legacy lookup + INSERT + re-check
       expect(mockCursor.next).toHaveBeenCalledTimes(1);
       expect(result).toEqual(newUser);
     });
@@ -114,6 +116,13 @@ describe('userProvisioningService', () => {
         createdAt: '2026-01-01T00:00:00.000Z',
         updatedAt: expect.any(String)
       };
+      mockQuery
+        .mockReset()
+        .mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(undefined) }) // tombstone: no match
+        .mockResolvedValueOnce({ next: jest.fn().mockResolvedValue({ ...existingUser, updatedAt: 'x' }) }) // iss_sub read: the provisioned document (#2679)
+        .mockResolvedValueOnce(mockCursor) // the UPDATE by _key
+        .mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(undefined) }) // post-write re-check: no match
+        .mockResolvedValue(mockCursor);
       mockCursor.next.mockResolvedValue({ new: existingUser, old: { _key: 'users/456' } });
 
       const decoded = {
@@ -125,21 +134,24 @@ describe('userProvisioningService', () => {
 
       expect(result).toEqual(existingUser);
       expect(result.createdAt).toBe('2026-01-01T00:00:00.000Z');
-      // Verify the UPSERT uses UPDATE (not REPLACE) — updateDoc is the 3rd interpolated value
-      // aql`UPSERT { iss_sub: ${issSub} } INSERT ${newDoc} UPDATE ${updateDoc} IN users`
-      // values: [issSub, newDoc, updateDoc]
-      const upsertCall = mockQuery.mock.calls[3][0];
-      const upsertValues = upsertCall.values;
-      const updateDoc = upsertValues[2]; // 3rd interpolated value
+      // The write is an UPDATE naming the read's _key (#2679) — the update
+      // doc is the 2nd interpolated value of that call
+      // aql`UPDATE { _key: ${targetUser._key} } WITH ${updateDoc} IN users …`
+      // values: [_key, updateDoc]
+      const writeCall = mockQuery.mock.calls[2][0];
+      const writeValues = writeCall.values;
+      const updateDoc = writeValues[1]; // 2nd interpolated value
       expect(updateDoc).toBeDefined();
       expect(updateDoc.createdAt).toBeUndefined();
+      // The legacy lookup never ran — the identity is already provisioned (#2659)
+      expect(mockQuery).toHaveBeenCalledTimes(4);
     });
 
     it('should write sub in both the INSERT and UPDATE docs unconditionally', async () => {
-      // The UPDATE doc is built solely from the decoded JWT — the stored doc
-      // does not influence it, so the write is unconditional (idempotent —
-      // the iss_sub match guarantees identity). The sub-less fixture stands
-      // for a doc that had lost (or never gained) the field.
+      // The write doc is built solely from the decoded JWT — the stored doc
+      // does not influence it, so the write is unconditional (idempotent).
+      // The sub-less fixture stands for a doc that had lost (or never
+      // gained) the field.
       const existingUserWithoutSub = {
         _key: 'users/789',
         iss_sub: ISS_SUB,
@@ -152,18 +164,28 @@ describe('userProvisioningService', () => {
         createdAt: '2026-01-01T00:00:00.000Z',
         updatedAt: '2026-01-02T00:00:00.000Z'
       };
-      mockCursor.next.mockResolvedValue({ new: existingUserWithoutSub, old: { _key: 'users/789' } });
-
       const decoded = {
         ...mockJwtPayload,
         iss_sub: ISS_SUB
       };
 
+      // INSERT branch (the iss_sub read missed)
+      mockCursor.next.mockResolvedValue({ new: existingUserWithoutSub, old: null });
       await userProvisioningService.provisionUser(decoded);
+      const insertCall = mockQuery.mock.calls[3][0];
+      expect(insertCall.values[0].sub).toBe(mockJwtPayload.sub); // INSERT doc
 
-      const upsertCall = mockQuery.mock.calls[3][0];
-      expect(upsertCall.values[1].sub).toBe(mockJwtPayload.sub); // INSERT doc
-      const updateDoc = upsertCall.values[2]; // 3rd interpolated value
+      // UPDATE branch (the iss_sub read named the document)
+      mockQuery
+        .mockReset()
+        .mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(undefined) }) // tombstone: no match
+        .mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(existingUserWithoutSub) }) // iss_sub read: the provisioned document
+        .mockResolvedValueOnce(mockCursor) // the UPDATE by _key
+        .mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(undefined) }) // post-write re-check: no match
+        .mockResolvedValue(mockCursor);
+      await userProvisioningService.provisionUser(decoded);
+      const writeCall = mockQuery.mock.calls[2][0];
+      const updateDoc = writeCall.values[1]; // 2nd interpolated value
       expect(updateDoc.sub).toBe(mockJwtPayload.sub);
     });
 
@@ -184,6 +206,16 @@ describe('userProvisioningService', () => {
         theme: 'dark',
         notificationPreferences: { email: true, push: false }
       };
+      mockQuery
+        .mockReset()
+        .mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(undefined) }) // tombstone: no match
+        .mockResolvedValueOnce({
+          // iss_sub read: the provisioned document, custom fields included
+          next: jest.fn().mockResolvedValue({ ...existingUserWithCustomFields, updatedAt: 'x' })
+        })
+        .mockResolvedValueOnce(mockCursor) // the UPDATE by _key
+        .mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(undefined) }) // post-write re-check: no match
+        .mockResolvedValue(mockCursor);
       mockCursor.next.mockResolvedValue({ new: existingUserWithCustomFields, old: { _key: 'users/456' } });
 
       const decoded = {
@@ -200,8 +232,8 @@ describe('userProvisioningService', () => {
       // createdAt also preserved
       expect(result.createdAt).toBe('2026-01-01T00:00:00.000Z');
       // Verify updateDoc does NOT contain custom fields — UPDATE only merges listed fields
-      const upsertCall = mockQuery.mock.calls[3][0];
-      const updateDoc = upsertCall.values[2];
+      const writeCall = mockQuery.mock.calls[2][0];
+      const updateDoc = writeCall.values[1];
       expect(updateDoc.personalIdentification).toBeUndefined();
       expect(updateDoc.theme).toBeUndefined();
       expect(updateDoc.notificationPreferences).toBeUndefined();
@@ -221,6 +253,15 @@ describe('userProvisioningService', () => {
         createdAt: '2026-01-01T00:00:00.000Z',
         updatedAt: expect.any(String)
       };
+      mockQuery
+        .mockReset()
+        .mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(undefined) }) // tombstone: no match
+        .mockResolvedValueOnce({
+          next: jest.fn().mockResolvedValue({ ...updatedUser, email: 'old@example.com', updatedAt: 'x' })
+        }) // iss_sub read: the provisioned document
+        .mockResolvedValueOnce(mockCursor) // the UPDATE by _key
+        .mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(undefined) }) // post-write re-check: no match
+        .mockResolvedValue(mockCursor);
       mockCursor.next.mockResolvedValue({ new: updatedUser, old: { _key: 'users/456' } });
 
       const decoded = {
@@ -235,8 +276,8 @@ describe('userProvisioningService', () => {
       });
 
       expect(result.email).toBe('newemail@example.com');
-      const upsertCall = mockQuery.mock.calls[3][0];
-      const updateDoc = upsertCall.values[2];
+      const writeCall = mockQuery.mock.calls[2][0];
+      const updateDoc = writeCall.values[1];
       expect(updateDoc.email).toBe('newemail@example.com');
     });
 
@@ -271,15 +312,15 @@ describe('userProvisioningService', () => {
         updatedAt: expect.any(String)
       };
 
-      // First query (soft-delete check) returns the deleted user
-      // Second query (upsert) returns the reactivated user
+      // The iss_sub read returns the soft-deleted document; the write is
+      // the reactivating UPDATE (#2679: the same read names the write's
+      // target, so the gate and the write decide on the same document)
       mockQuery
         .mockReset()
         .mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(undefined) }) // tombstone: no match
-        .mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(undefined) }) // legacy: no match
-        .mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(deletedUser) }) // check finds deleted user
-        .mockResolvedValueOnce(mockCursor) // upsert returns reactivated user
-        .mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(undefined) }) // post-UPSERT re-check: no match
+        .mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(deletedUser) }) // iss_sub read → reactivation pick
+        .mockResolvedValueOnce(mockCursor) // the UPDATE by _key returns the reactivated user
+        .mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(undefined) }) // post-write re-check: no match
         .mockResolvedValue(mockCursor); // default
       mockCursor.next.mockResolvedValue({ new: reactivatedUser, old: deletedUser });
 
@@ -297,9 +338,8 @@ describe('userProvisioningService', () => {
       expect(result.deleted).toBe(false);
       expect(result.deletedAt).toBeNull();
       expect(result.createdAt).toBe('2026-01-01T00:00:00.000Z');
-      // UPSERT should have been called after legacy + soft-delete check
-      // (+ unconditional post-UPSERT re-check)
-      expect(mockQuery).toHaveBeenCalledTimes(5); // tombstone + legacy + soft-delete + upsert + re-check
+      // The UPDATE follows the iss_sub read (+ unconditional post-write re-check)
+      expect(mockQuery).toHaveBeenCalledTimes(4); // tombstone + iss_sub read + UPDATE + re-check
     });
 
     it('should update JIT fields from JWT when re-activating soft-deleted user', async () => {
@@ -329,10 +369,9 @@ describe('userProvisioningService', () => {
       mockQuery
         .mockReset()
         .mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(undefined) }) // tombstone: no match
-        .mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(undefined) }) // legacy: no match
-        .mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(deletedUser) })
-        .mockResolvedValueOnce(mockCursor) // upsert returns reactivated user
-        .mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(undefined) }) // post-UPSERT re-check: no match
+        .mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(deletedUser) }) // iss_sub read → reactivation pick
+        .mockResolvedValueOnce(mockCursor) // the UPDATE by _key
+        .mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(undefined) }) // post-write re-check: no match
         .mockResolvedValue(mockCursor);
       mockCursor.next.mockResolvedValue({ new: reactivatedUser, old: deletedUser });
 
@@ -351,8 +390,8 @@ describe('userProvisioningService', () => {
       expect(result.email).toBe('newemail@example.com');
       expect(result.name).toBe('New Name');
       // Verify updateDoc includes re-activation fields
-      const upsertCall = mockQuery.mock.calls[3][0];
-      const updateDoc = upsertCall.values[2];
+      const writeCall = mockQuery.mock.calls[2][0];
+      const updateDoc = writeCall.values[1];
       expect(updateDoc.deleted).toBe(false);
       expect(updateDoc.deletedAt).toBeNull();
     });
@@ -375,10 +414,9 @@ describe('userProvisioningService', () => {
       mockQuery
         .mockReset()
         .mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(undefined) }) // tombstone: no match
-        .mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(undefined) }) // legacy: no match
-        .mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(deletedUser) })
-        .mockResolvedValueOnce(mockCursor) // upsert returns reactivated user
-        .mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(undefined) }) // post-UPSERT re-check: no match
+        .mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(deletedUser) }) // iss_sub read → reactivation pick
+        .mockResolvedValueOnce(mockCursor) // the UPDATE by _key
+        .mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(undefined) }) // post-write re-check: no match
         .mockResolvedValue(mockCursor);
       mockCursor.next.mockResolvedValue({ new: reactivatedUser, old: deletedUser });
 
@@ -433,7 +471,6 @@ describe('userProvisioningService', () => {
         createdAt: '2026-01-01T00:00:00.000Z',
         updatedAt: expect.any(String)
       };
-      mockCursor.next.mockResolvedValue({ new: userWithNewRoles, old: { _key: 'users/456' } });
 
       const decoded = {
         ...mockJwtPayload,
@@ -441,12 +478,26 @@ describe('userProvisioningService', () => {
         iss_sub: ISS_SUB
       };
 
+      // INSERT branch: the new doc carries the JWT roles
+      mockCursor.next.mockResolvedValue({ new: userWithNewRoles, old: null });
       await userProvisioningService.provisionUser(decoded);
+      const insertCall = mockQuery.mock.calls[3][0];
+      expect(insertCall.values[0].roles).toEqual(['super-admin']); // newDoc
 
-      const upsertCall = mockQuery.mock.calls[3][0];
-      const upsertValues = upsertCall.values;
-      expect(upsertValues[2].roles).toEqual(['super-admin']); // updateDoc
-      expect(upsertValues[1].roles).toEqual(['super-admin']); // newDoc
+      // UPDATE branch: the update doc carries them too
+      mockQuery
+        .mockReset()
+        .mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(undefined) }) // tombstone: no match
+        .mockResolvedValueOnce({
+          next: jest.fn().mockResolvedValue({ ...userWithNewRoles, roles: ['user'], updatedAt: 'x' })
+        }) // iss_sub read: the provisioned document
+        .mockResolvedValueOnce(mockCursor) // the UPDATE by _key
+        .mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(undefined) }) // post-write re-check: no match
+        .mockResolvedValue(mockCursor);
+      mockCursor.next.mockResolvedValue({ new: userWithNewRoles, old: { _key: 'users/456' } });
+      await userProvisioningService.provisionUser(decoded);
+      const writeCall = mockQuery.mock.calls[2][0];
+      expect(writeCall.values[1].roles).toEqual(['super-admin']); // updateDoc
     });
 
     it('should use preferred_username when name is not in JWT', async () => {
@@ -474,17 +525,18 @@ describe('userProvisioningService', () => {
 
       await userProvisioningService.provisionUser(decoded);
 
-      const upsertCall = mockQuery.mock.calls[3][0];
-      expect(upsertCall.values[1].name).toBe('testuser'); // newDoc
+      const writeCall = mockQuery.mock.calls[3][0];
+      expect(writeCall.values[0].name).toBe('testuser'); // INSERT doc
     });
 
     it('should set email and name to null when not in JWT', async () => {
-      // No email in decoded → legacy migration query is skipped (only 2 queries)
+      // No email in decoded → the legacy migration lookup is skipped, but the
+      // iss_sub read still runs (#2679) — the write is an INSERT when it misses
       mockQuery
         .mockReset()
         .mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(undefined) }) // tombstone: no match
-        .mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(undefined) }) // soft-delete check: not deleted
-        .mockResolvedValue(mockCursor); // upsert: returns { new, old }
+        .mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(undefined) }) // iss_sub read: no provisioned document
+        .mockResolvedValue(mockCursor); // the INSERT: returns { new }
       const user = {
         _key: 'users/123',
         iss_sub: ISS_SUB,
@@ -509,19 +561,20 @@ describe('userProvisioningService', () => {
 
       await userProvisioningService.provisionUser(decoded);
 
-      const upsertCall = mockQuery.mock.calls[2][0]; // no email → no legacy lookup
-      expect(upsertCall.values[1].email).toBeNull(); // newDoc
-      expect(upsertCall.values[1].name).toBeNull(); // newDoc
-      expect(upsertCall.values[1].roles).toEqual([]); // newDoc
+      const writeCall = mockQuery.mock.calls[2][0]; // no email → no legacy lookup
+      expect(writeCall.values[0].email).toBeNull(); // INSERT doc
+      expect(writeCall.values[0].name).toBeNull(); // INSERT doc
+      expect(writeCall.values[0].roles).toEqual([]); // INSERT doc
     });
 
     it('should set roles to empty array when realm_access is missing', async () => {
-      // No email in decoded → legacy migration query is skipped (only 2 queries)
+      // No email in decoded → the legacy migration lookup is skipped, but the
+      // iss_sub read still runs (#2679) — the write is an INSERT when it misses
       mockQuery
         .mockReset()
         .mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(undefined) }) // tombstone: no match
-        .mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(undefined) }) // soft-delete check: not deleted
-        .mockResolvedValue(mockCursor); // upsert: returns { new, old }
+        .mockResolvedValueOnce({ next: jest.fn().mockResolvedValue(undefined) }) // iss_sub read: no provisioned document
+        .mockResolvedValue(mockCursor); // the INSERT: returns { new }
       const user = {
         _key: 'users/123',
         iss_sub: ISS_SUB,
@@ -546,9 +599,8 @@ describe('userProvisioningService', () => {
 
       await userProvisioningService.provisionUser(decoded);
 
-      const upsertCall = mockQuery.mock.calls[2][0]; // no email → no legacy lookup
-      expect(upsertCall.values[1].roles).toEqual([]); // newDoc
-      expect(upsertCall.values[2].roles).toEqual([]); // updateDoc
+      const writeCall = mockQuery.mock.calls[2][0]; // no email → no legacy lookup
+      expect(writeCall.values[0].roles).toEqual([]); // INSERT doc
     });
 
     it('should throw when UPSERT returns no result', async () => {
@@ -643,16 +695,19 @@ describe('userProvisioningService', () => {
 
     it.each([
       [
-        'soft-deleted',
-        // The deleted-check is told apart by its own filters: it names
-        // the SUBJECT's iss_sub and the deleted flag. The tombstone
-        // lookup carries the deleted flag too (it is excluded by the
-        // tombstone's own filter), and the cache-revalidation query
-        // carries the deleted flag as well — but it filters on the
-        // document key and on `iss_sub != null`, so it cannot match the
-        // subject's iss_sub. Without that, the pin could latch onto the
-        // revalidation statement and pass on the wrong query.
-        (text) => /\w+\.iss_sub ==/.test(text) && /\w+\.deleted == true/.test(text) && !/\w+\.erased_key/.test(text)
+        'provisioned-identity',
+        // The iss_sub read (#2679) is told apart by its own filters: it
+        // names the SUBJECT's iss_sub alone — no deleted flag (the read
+        // must see the soft-deleted document the reactivation gate
+        // decides on), no erased_key (the tombstone's own filter), and
+        // the cache-revalidation query binds `iss_sub != null`, not the
+        // subject. Without those exclusions the pin could latch onto the
+        // revalidation or tombstone statement and pass on the wrong query.
+        (text) =>
+          /\w+\.iss_sub ==/.test(text) &&
+          !/\w+\.deleted ==/.test(text) &&
+          !/\w+\.erased_key/.test(text) &&
+          !/\w+\.iss_sub != null/.test(text)
       ],
       ['legacy', (text) => /\w+\.email ==/.test(text) && /\w+\.iss_sub == null/.test(text)]
     ])('reads one %s document, in _key order', async (_label, matches) => {

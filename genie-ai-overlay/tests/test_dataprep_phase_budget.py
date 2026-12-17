@@ -1202,6 +1202,10 @@ class TestThePhaseCeilingMustOutliveTheRetryLadder:
             "the derivation and the resilient wrapper must read OKF_LLM_RETRY_ATTEMPTS through "
             "the one parser — two parsers drift (the #1588 shape)"
         )
+        assert dataprep._GRAPH_RESILIENT_ATTEMPTS == dataprep._LLM_RETRY_ATTEMPTS, (
+            "the startup warning prints _GRAPH_RESILIENT_ATTEMPTS while the phase runs on "
+            "_LLM_RETRY_ATTEMPTS — the printed arithmetic must describe what actually runs"
+        )
 
     def test_the_wave_count_is_what_binds_at_the_defaults(self):
         """The single-call constraint is necessary and NOT sufficient.

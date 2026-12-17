@@ -565,10 +565,14 @@ _GRAPH_CALL_CEILING_SECONDS = _GRAPH_CALL_ATTEMPTS * _GRAPH_CALL_ATTEMPT_SECONDS
 # ladder up: the derived default expired on a sustained gateway storm the
 # resilience ladder exists to absorb — the ingest failed and retracted the
 # partial graph while the startup warning considered the budget sufficient.
-# The backoff and storm-wait seconds ride in the headroom: they only reach
-# their caps when calls fail FAST (the cooldown one failure sets expires
-# during the next attempt's own ladder), so they never stack on the
-# full-ladder worst case the envelope prices.
+# The backoff and storm-wait seconds ride in the headroom. They DO stack on
+# the ladder — the storm wait runs before each attempt, and the cooldown one
+# failure arms is waited out in full before the next attempt starts — but at
+# the shipped caps the whole phase's waits and backoffs stay under ~41,000 s
+# across the reference document, under a third of the 25 % headroom. Both
+# caps are env-tunable (OKF_LLM_STORM_COOLDOWN_MAX_S, OKF_LLM_RETRY_MAX_MS):
+# retuning them far above the shipped values grows that term — re-check the
+# budget, the same discipline as any knob retune.
 _GRAPH_LLM_RESILIENCE_ROUNDS = 3  # forward + r1 + r2 (see _process_batch)
 
 

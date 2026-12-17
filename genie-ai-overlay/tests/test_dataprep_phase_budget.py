@@ -17,8 +17,10 @@ import ast
 import asyncio
 import contextlib
 import gc
+import inspect
 import json
 import sys
+import textwrap
 import time
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -1148,10 +1150,11 @@ class TestThePhaseCeilingMustOutliveTheRetryLadder:
 
         A chunk-unit estimate (chunks / gate) under-counts by the batch size, so a
         budget between the two numbers passes the startup warning and still fails
-        the ingest. The per-chunk unit is the graph call's OWN ladder — the
-        vendored transformer's hardcoded 600 s per attempt on the openai SDK's
+        the ingest. The per-chunk unit is the graph call's OWN envelope (#2809):
+        the vendored transformer's hardcoded 600 s per attempt on the openai SDK's
         retry ladder (comps passes no max_retries, langchain-openai passes
-        nothing when it is None, openai applies DEFAULT_MAX_RETRIES=2); the
+        nothing when it is None, openai applies DEFAULT_MAX_RETRIES=2), re-run by
+        the resilient retry ladder and the two per-document retry rounds; the
         MODEL_LLM budgets do not reach it (OVERRIDES.yaml).
         """
         batch_size, batches, waves, total = dataprep._graph_reference_arithmetic()
@@ -1161,8 +1164,8 @@ class TestThePhaseCeilingMustOutliveTheRetryLadder:
         assert batch_size == dataprep._graph_batch_size()
         assert batches == -(-dataprep._PHASE_REFERENCE_CHUNKS // batch_size)
         assert waves == -(-batches // max(1, dataprep.MAX_CONCURRENT_BATCHES))
-        per_chunk_ladder = dataprep._GRAPH_CALL_CEILING_SECONDS
-        assert dataprep._graph_phase_worst_case_seconds() == total == waves * batch_size * per_chunk_ladder
+        per_chunk_envelope = dataprep._GRAPH_CHUNK_ENVELOPE_SECONDS
+        assert dataprep._graph_phase_worst_case_seconds() == total == waves * batch_size * per_chunk_envelope
         assert dataprep._GRAPH_CALL_ATTEMPTS == 3.0 and dataprep._GRAPH_CALL_ATTEMPT_SECONDS == 600.0, (
             "the vendored ladder moved: comps' ChatOpenAI timeout or the openai SDK's "
             "retry default is no longer what the derivation mirrors — re-verify against "
@@ -1172,6 +1175,38 @@ class TestThePhaseCeilingMustOutliveTheRetryLadder:
             -(-dataprep._PHASE_REFERENCE_CHUNKS // dataprep.MAX_CONCURRENT_BATCHES)
         ) * dataprep._GRAPH_CALL_ATTEMPT_SECONDS
         assert dataprep._graph_phase_worst_case_seconds() > chunk_unit_estimate
+
+    def test_the_graph_envelope_prices_the_resilience_ladder_and_both_retry_rounds(self):
+        """The derived budget prices what the phase actually runs (#2809).
+
+        The per-chunk envelope composes from the resilient retry attempts
+        and the vendored SDK ladder, multiplied by the forward + r1 + r2
+        rounds — the ``_GRAPH_LLM_RESILIENCE_ROUNDS`` comment in the module
+        carries the mechanics and the headroom arithmetic. This test pins
+        the two halves a prose pin cannot: the round count against the
+        ACTUAL call structure of ``_process_batch`` (the file's contract-scan
+        precedent — a mirrored constant is guarded by a mechanism, not a
+        discipline sentence), and the envelope against its composition, so
+        a restated literal fails here instead of silently re-narrowing the
+        budget.
+        """
+        source = ast.parse(textwrap.dedent(inspect.getsource(dataprep.GenieArangoDataprep._process_batch)))
+        retry_round_calls = sum(
+            isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "_retry_round"
+            for node in ast.walk(source)
+        )
+        assert retry_round_calls == dataprep._GRAPH_LLM_RESILIENCE_ROUNDS - 1, (
+            "_process_batch's post-forward retry rounds moved but _GRAPH_LLM_RESILIENCE_ROUNDS "
+            "still prices the old structure — move the constant with it (forward + rounds). "
+            "A retry re-gated behind a new condition stays invisible here: that is a gate "
+            "knob's axis, not the round count's."
+        )
+        envelope = dataprep._GRAPH_CHUNK_ENVELOPE_SECONDS
+        assert envelope == (
+            dataprep._GRAPH_LLM_RESILIENCE_ROUNDS
+            * dataprep._llm_retry_attempts()
+            * dataprep._GRAPH_CALL_CEILING_SECONDS
+        ), "the envelope must compose from the resilient attempts and the SDK ladder, not restate a number"
 
     def test_the_wave_count_is_what_binds_at_the_defaults(self):
         """The single-call constraint is necessary and NOT sufficient.
@@ -1239,7 +1274,11 @@ class TestThePhaseCeilingMustOutliveTheRetryLadder:
         the MODEL_LLM budgets do not reach it): the startup warning fired on
         EVERY stock deployment, and a contended GPU abandoned the phase at the
         ceiling — a FAILED ingest with the partial graph retracted, for a
-        document the shipped knobs claim to serve. The default is DERIVED from
+        document the shipped knobs claim to serve. A second under-derivation
+        (#2809) priced only that SDK ladder while the call sites re-run it
+        through the resilient retry ladder and the two per-document retry
+        rounds; the envelope now prices them and the worst case is 540,000 s.
+        The default is DERIVED from
         the same arithmetic the warning checks, carrying the same headroom the
         labelling default carries over its own worst case (900 s over 720 s).
         The surfaces that reach the container ship the 0-derive sentinel rather
@@ -1258,7 +1297,7 @@ class TestThePhaseCeilingMustOutliveTheRetryLadder:
             "headroom (the labelling default's ratio over its own worst case), not from a "
             "second hand-maintained number that can drift from the warning"
         )
-        assert round(headroom * needed) == 45000, (
+        assert round(headroom * needed) == 675000, (
             "the derivation no longer lands on the number the env / Ansible docs name — "
             "update those docs together with it"
         )
@@ -1281,12 +1320,12 @@ class TestThePhaseCeilingMustOutliveTheRetryLadder:
         # on the quality pass: the env template and the Ansible group_vars are
         # the surfaces an operator reads first).
         env_doc = (repo_root / "env").read_text(encoding="utf-8")
-        assert "36,000" in env_doc and "45,000" in env_doc, (
+        assert "540,000" in env_doc and "675,000" in env_doc, (
             "the env template's graph-budget entry no longer names the derivation's "
             "numbers — update the prose with the code"
         )
         ansible_doc = (repo_root / "deploy" / "ansible" / "group_vars" / "all.yml").read_text(encoding="utf-8")
-        assert "36,000" in ansible_doc and "45,000" in ansible_doc, (
+        assert "540,000" in ansible_doc and "675,000" in ansible_doc, (
             "the Ansible group_vars' graph-budget entry no longer names the derivation's "
             "numbers — update the prose with the code"
         )

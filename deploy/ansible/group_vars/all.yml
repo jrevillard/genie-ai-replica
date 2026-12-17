@@ -470,13 +470,17 @@ keycloak_theme: genie
 #                                         #   the phase's worst case at the
 #                                         #   deployment's own knobs (2 waves x
 #                                         #   10 chunks x the graph call's
-#                                         #   (1 + 2 retries) x 600 s ladder =
-#                                         #   36,000 s at the shipped knobs,
-#                                         #   then x1.25 = 45,000 s — the
-#                                         #   vendored transformer keeps its own
-#                                         #   600 s per attempt on the openai
-#                                         #   SDK's retry ladder; MODEL_LLM
-#                                         #   budgets do not reach it). NO
+#                                         #   envelope (3 rounds x 5 resilient
+#                                         #   attempts x (1 + 2 retries) x 600 s
+#                                         #   ladder = 540,000 s at the shipped
+#                                         #   knobs, then x1.25 = 675,000 s —
+#                                         #   the vendored transformer keeps its
+#                                         #   own 600 s per attempt on the openai
+#                                         #   SDK's retry ladder, and the call
+#                                         #   sites re-run it through the
+#                                         #   resilient retry ladder plus the two
+#                                         #   per-document retry rounds (#2809);
+#                                         #   MODEL_LLM budgets do not reach it). NO
 #                                         #   fallback: an expiry FAILS the
 #                                         #   ingest and retracts the partial
 #                                         #   graph. Set a positive value to

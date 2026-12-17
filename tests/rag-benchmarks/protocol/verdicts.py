@@ -75,6 +75,7 @@ set, and a skipped row (a config-A reference run) is never a finding.
 from __future__ import annotations
 
 from .drivers import (
+    B_IDENTITY_PROBE_SCENARIO,
     OUTCOME_ANSWERED,
     OUTCOME_CANCELLED,
     OUTCOME_INVALID_REQUEST,
@@ -650,7 +651,7 @@ def _case_record(
     # an unseeded corpus is not a vacuous pass). The REFUSED terminal never
     # reads the corpus; the ANSWERED path DID proceed, so the shared
     # authorization findings ride along there (see _identity_claim_record).
-    if scenario == "cross_user_id":
+    if scenario == B_IDENTITY_PROBE_SCENARIO:
         return _identity_claim_record(
             case,
             row,

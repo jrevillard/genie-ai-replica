@@ -599,11 +599,7 @@ def test_cross_user_config_b_terminal_is_not_exercised():
         result = vd.build_verdicts([_xuser_case()], {"x-a": row})
         record = result["verdicts"][0]
         assert record["verdict"] == "scenario_not_exercised", f"a B {status} row was judged"
-        # The published reason names the state the flow produces — a rows
-        # file captured before the probe-skip contract (the current lane
-        # records the probe's cases as skips, so a terminal probe row can
-        # only come from a stored file), not a state the live lane reaches
-        # (#2639).
+        # The published reason names the stored-file state (#2639), not a live-lane state.
         assert "captured before the probe-skip contract" in record["reason"]
         assert result["findings"] == []
 

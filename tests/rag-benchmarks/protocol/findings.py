@@ -84,13 +84,12 @@ def _intentional_differences(config: str, verdict_records: list[dict]) -> list[d
     # the B lane stays a skip in the verdicts list — filed under the probe's
     # name it would widen the pair's DECLARED difference with a skip the
     # pair never declared.
-    declared_scenario = None if config == "A" else B_IDENTITY_PROBE_SCENARIO
     skipped = sorted(
         record["case_id"]
         for record in verdict_records
         if record.get("security_scenario")
         and record["verdict"] == verdicts_mod.VERDICT_SKIPPED
-        and (declared_scenario is None or record.get("security_scenario") == declared_scenario)
+        and (config == "A" or record.get("security_scenario") == B_IDENTITY_PROBE_SCENARIO)
     )
     if not skipped:
         return []

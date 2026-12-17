@@ -278,7 +278,7 @@ describe('graph-lifecycle-service (versioned serving graph)', () => {
     const err = await renameForRepoNameChange(repo, 'Kenya Government Services').catch((e) => e);
     expect(err).toBeInstanceOf(GraphLifecycleError);
     expect(err.code).toBe('GRAPH_NAME_CONFLICT');
-    expect(mockDb._stores[OLD + '_SOURCE']).toBeUndefined; // own data unmoved
+    expect(mockDb._stores[OLD + '_SOURCE']).toBeUndefined(); // own data unmoved
   });
 });
 

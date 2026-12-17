@@ -1087,6 +1087,84 @@ const testSuite = [
     expectedErrorCode: 'aql_unsupported_shape'
   },
   {
+    description:
+      '[#2869-1] a FOR-loop UPDATE whose payload is read but whose IN target is a bind variable is refused (#2869)',
+    // The payload IS read, but the text after it is `IN :coll`: the
+    // target-collection match takes a collection NAME only, so a bind
+    // variable never matches - and the match used to leave the statement
+    // the SELECT the FOR-loop assembly produces: the write never happens
+    // and nothing says so.
+    aql: `FOR u IN users FILTER u.k == 1 UPDATE u WITH { deleted: true } IN :coll`,
+    expectedError: 'UPDATE target collection could not be read',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2869-2] a FOR-loop UPDATE truncated before its IN target is refused too (#2869)',
+    // The statement ends right after the payload: there is no target to
+    // read, and the same silent fall-through used to make the read look
+    // successful.
+    aql: `FOR u IN users FILTER u.k == 1 UPDATE u WITH { deleted: true }`,
+    expectedError: 'UPDATE target collection could not be read',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2869-3] a FOR-loop UPDATE with an INTO target is refused like the others (#2869)',
+    // `INTO` shares the `IN` prefix, but it is not the target form: the
+    // anchored match refuses it instead of silently degrading the write.
+    aql: `FOR u IN users UPDATE u WITH { deleted: true } INTO users`,
+    expectedError: 'UPDATE target collection could not be read',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2870-1] a FOR-loop REPLACE statement is refused, not ridden raw into the WHERE (#2870)',
+    // REPLACE is not a clause keyword of the scanner, so the whole
+    // statement rides into the FILTER clause and the emitted SQL mixes
+    // SELECT with raw AQL - the database rejects it with an opaque error
+    // naming SQL no caller wrote (the user-profile reset shape). Refusing
+    // is the honest floor; supporting REPLACE would be a feature.
+    aql: `FOR u IN users FILTER u._key == :k REPLACE u WITH MERGE(KEEP(u, ['a']), { updatedAt: DATE_NOW() }) IN users`,
+    expectedError: 'A REPLACE statement cannot be expressed',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2870-2] an attribute named replace is content, never the statement (#2870)',
+    // A keyword glued to an attribute (`u.replace`) is a field access:
+    // the clause scanner must not refuse the query for it.
+    aql: `FOR u IN users FILTER u.replace == 1 RETURN u`,
+    expectedSql: `SELECT u FROM users LET u = @this WHERE u.replace == 1`
+  },
+  {
+    description: '[#2870-3] REPLACE inside a literal is content, never the statement (#2870)',
+    // The word in a quoted value is text: the refusal must not fire on it.
+    aql: `FOR u IN users FILTER u.note == 'please REPLACE u WITH x' RETURN u`,
+    expectedSql: `SELECT u FROM users LET u = @this WHERE u.note == 'please REPLACE u WITH x'`
+  },
+  {
+    description: '[#2871-1] a WITH { in a literal before an expression payload is not the payload anchor (#2871)',
+    // The payload anchor used to match anywhere - inside a literal too:
+    // a value holding `see WITH { doc` anchored the reader there, the
+    // literal's closing quote then opened a phantom literal in the
+    // payload read, and the statement was refused with the WRONG cause
+    // ("closing brace is missing"). The anchor is literal-aware now, so
+    // the shape refuses with the expression-payload cause it really has.
+    aql: `FOR u IN users UPDATE u WITH MERGE(KEEP(u, ['a']), { note: 'see WITH { doc' }) IN users`,
+    expectedError: 'carries no `{ … }` payload literal',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2871-2] a payload value holding WITH { keeps its payload read literal-aware (#2871)',
+    // The real payload opens first (`u WITH {`), so the read is correct
+    // and the value keeps the text it holds - before and after the
+    // literal-aware anchor.
+    aql: `FOR u IN users UPDATE u WITH { note: 'a WITH { b' } IN users`,
+    expectedSql: `UPDATE users SET note = 'a WITH { b'`
+  },
+  {
     description: '[#2564-11] a REMOVE filter keeps the loop prefix its literal holds (#2564)',
     // The loop variable's prefix is stripped from the filter - but not
     // from inside a string literal: the literal is a VALUE, and

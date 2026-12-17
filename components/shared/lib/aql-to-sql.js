@@ -1422,8 +1422,10 @@ class AqlToSqlTranslator {
         // The payload is read outside the string literals: a `}` inside a
         // literal is content, not the end of the payload, and a nested
         // group is counted so the closing brace is the one that matches
-        // the opening one (#2564).
-        const withMatch = clause.content.match(/(\w+)\s+WITH\s+\{/i);
+        // the opening one (#2564). The payload ANCHOR is literal-aware too:
+        // a `WITH {` inside a value is literal content, never the anchor
+        // (#2871).
+        const withMatch = this._matchOutsideLiterals(clause.content, /(\w+)\s+WITH\s+\{/gi);
         const payload = withMatch
           ? this._readBracedPayload(clause.content, withMatch.index + withMatch[0].length - 1)
           : null;
@@ -1441,6 +1443,18 @@ class AqlToSqlTranslator {
               updateParts.filters.push(this._translateExpression(trailingWhere));
             }
             type = 'update';
+          } else {
+            // The payload was read but the target did not match: a
+            // bind-variable target (`IN :coll`), an `INTO`, or a statement
+            // truncated before the target. Degrading the statement into
+            // the SELECT the FOR-loop assembly produces would make the
+            // write a read - the write never happens and nothing says so
+            // (#2869).
+            throw new AqlUnsupportedShapeError(
+              'An UPDATE target collection could not be read: the statement carries no `IN <collection>` ' +
+                'after the payload, and a bind-variable target is not supported - ' +
+                'the write must not degrade into a read.'
+            );
           }
         } else if (withMatch) {
           // The payload is never closed: it cannot be read, and a WRITE
@@ -1495,19 +1509,9 @@ class AqlToSqlTranslator {
       return { sql: finalSql, params, type };
     }
     {
-      // An UPDATE clause that could not be assembled — the payload was
-      // read but no `IN <coll>` target matched — leaves the statement the
-      // SELECT it was: the filters it collected are put back as ONE WHERE
-      // so none is lost and the SQL stays valid (#2577 review). The
-      // unreadable-payload cases are refused above (#2564, #2860); the
-      // unmatched-target case is the filed defect #2869.
-      if (updateParts) {
-        // The RETURN-level filters are NOT re-added here: the SELECT
-        // projection already carries the RETURN text, WHERE included
-        // (re-adding them would duplicate the filter).
-        finalSql += this._whereSql(updateParts.filters);
-        finalSql += updateParts.tail;
-      }
+      // An UPDATE clause never reaches this block: the UPDATE branch
+      // either assembles the statement (returned above, in SQL clause
+      // order) or refuses it (#2564, #2860, #2869).
       if (groupByClause) {
         finalSql += groupByClause;
       }
@@ -1707,11 +1711,24 @@ class AqlToSqlTranslator {
    * (#2530) — the old hand-rolled scan tracked parentheses only and
    * corrupted both.
    *
+   * A REPLACE statement is not a keyword of the scanner, so it never
+   * becomes a clause - this parse refuses it instead of letting its text
+   * ride into the clause that holds it (#2870).
+   *
    * @param {string} sql - the AQL query
    * @returns {{type: string, content: string}[]} one entry per clause
    */
   _parseAqlClauses(sql) {
     const keywords = ['FOR', 'FILTER', 'LET', 'COLLECT', 'SORT', 'LIMIT', 'RETURN', 'REMOVE', 'UPDATE'];
+    // REPLACE is not among the keywords, so a REPLACE statement never
+    // becomes a clause: its text rides into the clause that holds it and
+    // the emitted SQL mixes SELECT with raw AQL - the database rejects it
+    // with an opaque error naming SQL no caller wrote (#2870). The scan
+    // is the file's clause scanner: a REPLACE inside a literal or glued
+    // to an attribute (`u.replace`) is content, never the statement.
+    if (this._splitClauses(sql, ['REPLACE']).some((segment) => segment.keyword === 'REPLACE')) {
+      throw new AqlUnsupportedShapeError('A REPLACE statement cannot be expressed in the SQL form.');
+    }
     return this._splitClauses(sql, keywords)
       .filter((segment) => segment.keyword !== null)
       .map((segment) => ({ type: segment.keyword, content: segment.content }));

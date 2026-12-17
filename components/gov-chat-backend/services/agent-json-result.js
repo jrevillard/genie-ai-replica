@@ -560,8 +560,10 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     // (#2570's pinned wording): the turn fails honestly and the doc stays
     // unanswered, because a terminal here would persist an ANSWERED turn
     // whose answer is the empty string. A run established but silent
-    // (lifecycle events seen, no text) stays the answered-empty turn
-    // below: the stream SPOKE, so it is a completed run, not a crash.
+    // (lifecycle events seen, no text) stays the answered-empty-shaped 201
+    // below, with the truncation contract's interrupted outcome: the stream
+    // SPOKE, so this crash gate does not claim it — but no terminal fact
+    // arrived, so the turn is truncated, not a completed run.
     logger.error('AgentJsonResult.agent_stream_ended_without_answer', { queryId });
     persistRelayOutcome('interrupted');
     // Idempotent, like the run_error path: the agent must not keep

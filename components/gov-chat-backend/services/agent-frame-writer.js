@@ -1046,8 +1046,9 @@ async function proxyAgentRun({
       handleSeamDataLine(remainder.slice(6));
     }
     buffer = '';
-    // An event-less stream — not one byte of seam content arrived — means
-    // the agent service crashed after the SSE 200 headers, or a proxy
+    // An event-less stream — no PARSEABLE seam content arrived (a stream of
+    // nothing but unparseable lines counts: nothing usable was delivered) —
+    // means the agent service crashed after the SSE 200 headers, or a proxy
     // returned 200 with an empty body. The legacy lane's contract applies —
     // the error frame ends it honestly ("the upstream stream ended without
     // an answer"), the doc stays unanswered — because a terminal here would

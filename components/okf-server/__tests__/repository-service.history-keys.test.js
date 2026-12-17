@@ -54,9 +54,7 @@ const FIXED = new Date('2026-12-14T12:00:00.000Z');
 
 function makeService() {
   return createRepositoryService({
-    store: createRepositoryStore({
-      ensureTreeIndex: (d, collection, fields) => conceptMetaService.ensureTreeIndex(d, collection, fields)
-    }),
+    store: createRepositoryStore(),
     logger: require('../shared-lib/logger').logger,
     withSpan: require('../shared-lib/tracing').withSpan,
     meter: require('../shared-lib/metrics').getMeter(),

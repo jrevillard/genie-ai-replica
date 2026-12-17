@@ -519,7 +519,50 @@ class TranslationService {
       `[TRANSLATION-SERVICE] Translating ${texts.length} texts from ${languageForLog(resolvedSourceLang)} to ${languageForLog(resolvedTargetLang)}`
     );
 
-    return this._translateWithBackend(texts, sourceLangCode, targetLangCode, resolvedSourceLang, resolvedTargetLang);
+    // The same deadline the markdown pipeline races (#2666): a plain-text
+    // request must not outlive the bound the operator set, whichever backend
+    // carries it (#2797) — the GPU backend loops its texts one call at a
+    // time, so without this race hundreds of texts run N×30s and blow the
+    // very HTTP deadline the knob was configured to meet.
+    return this._boundByDeadline(
+      this._translateWithBackend(texts, sourceLangCode, targetLangCode, resolvedSourceLang, resolvedTargetLang),
+      `${languageForLog(resolvedSourceLang)}->${languageForLog(resolvedTargetLang)} (${texts.length} texts)`
+    );
+  }
+
+  /**
+   * @method _boundByDeadline
+   * @description Races one translation against the TRANSLATION_TIMEOUT_MS
+   * deadline — the operator knob the whole translation family shares
+   * (#2666). The race covers BOTH routes: the markdown pipeline and the
+   * plain-text path (#2797). The timer is cleared once the race settles:
+   * left pending, every translation would keep an hour-long timer alive,
+   * and the process could not exit while one was outstanding.
+   * @param {Promise} translationPromise - The translation to bound.
+   * @param {string} label - What the refusal names: the markdown path
+   *   passes its in-flight key, the plain-text path its language pair and
+   *   text count.
+   * @param {Function} [onTimeout] - Cleanup fired before the rejection
+   *   resolves (the markdown path drops its in-flight entry there).
+   * @returns {Promise} The translation's settlement, or the deadline
+   *   refusal.
+   */
+  async _boundByDeadline(translationPromise, label, onTimeout) {
+    let timeoutHandle;
+    const timeoutPromise = new Promise((_, reject) => {
+      timeoutHandle = setTimeout(() => {
+        if (onTimeout) {
+          onTimeout();
+        }
+        reject(new Error(`[TRANSLATION-SERVICE] Translation timeout after ${TRANSLATION_TIMEOUT_MS}ms for ${label}`));
+      }, TRANSLATION_TIMEOUT_MS);
+    });
+
+    try {
+      return await Promise.race([translationPromise, timeoutPromise]);
+    } finally {
+      clearTimeout(timeoutHandle);
+    }
   }
 
   /**
@@ -648,7 +691,11 @@ class TranslationService {
         `[TRANSLATION-SERVICE] In-flight translation HIT for ${inFlightKey}. Waiting for existing promise...`
       );
       const existingPromise = this.inFlightTranslations.get(inFlightKey);
-      return await existingPromise;
+      // The waiter carries the deadline too: taking the raw promise let every
+      // later request for the same document outlive the knob (the bound held
+      // only for the request that created the entry — #2797). No onTimeout:
+      // the entry belongs to the creator, whose own timer deletes it.
+      return await this._boundByDeadline(existingPromise, inFlightKey);
     }
 
     // --- IN-FLIGHT TRACKING: Create new translation promise ---
@@ -804,27 +851,15 @@ class TranslationService {
         }
       });
 
-    // Add timeout to prevent hanging (default 1 hour for large documents;
-    // TRANSLATION_TIMEOUT_MS shortens it — #2666)
-    const timeoutMs = TRANSLATION_TIMEOUT_MS;
-    let timeoutHandle;
-    const timeoutPromise = new Promise((_, reject) => {
-      timeoutHandle = setTimeout(() => {
-        if (this.inFlightTranslations.get(inFlightKey) === translationPromise) {
-          this.inFlightTranslations.delete(inFlightKey);
-        }
-        reject(new Error(`[TRANSLATION-SERVICE] Translation timeout after ${timeoutMs}ms for ${inFlightKey}`));
-      }, timeoutMs);
+    // Return the promise with the deadline applied. The timeout drops the
+    // in-flight entry — only when the entry still holds THIS promise, since
+    // a later request for the same document may already have registered a
+    // new one under the same key.
+    return await this._boundByDeadline(translationPromise, inFlightKey, () => {
+      if (this.inFlightTranslations.get(inFlightKey) === translationPromise) {
+        this.inFlightTranslations.delete(inFlightKey);
+      }
     });
-
-    // Return the promise with timeout. The timer is cleared once the race is
-    // settled: left pending, every translation would keep an hour-long timer
-    // alive, and the process could not exit while one was outstanding.
-    try {
-      return await Promise.race([translationPromise, timeoutPromise]);
-    } finally {
-      clearTimeout(timeoutHandle);
-    }
   }
 
   /**

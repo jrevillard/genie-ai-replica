@@ -613,7 +613,9 @@ const withRepoTransition = (repoId, fn) => {
   // The count tracks the CHAIN, not the caller: it drops when the body
   // settles (the same moment the gate's tail releases), never when the hold
   // bound answers a caller whose work still runs - a successor queues behind
-  // the WORK.
+  // the WORK. Incremented HERE, not by each entrant, so every path through
+  // the gate (transition and the direct reingest) is counted.
+  repoTransitionsInFlight.set(repoId, (repoTransitionsInFlight.get(repoId) || 0) + 1);
   const leave = () => {
     const n = (repoTransitionsInFlight.get(repoId) || 1) - 1;
     if (n > 0) repoTransitionsInFlight.set(repoId, n);
@@ -668,7 +670,6 @@ async function transition(repoId, action, actor, opts = {}) {
   // is never removed, so it outlives every transition), hence the counter.
   const ahead = repoTransitionsInFlight.get(repoId) || 0;
   const queuedBehind = ahead > 0 ? Date.now() : 0;
-  repoTransitionsInFlight.set(repoId, ahead + 1);
   return withRepoTransition(repoId, () => {
     if (queuedBehind) {
       // (altitude): the wait is the mechanism's whole story — make it

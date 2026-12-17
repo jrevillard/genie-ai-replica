@@ -12,9 +12,6 @@
 // documented load cycles (concept-meta → ingest → repository; frontmatter;
 // graph-lifecycle — the original file dodged them with lazy requires), and
 // resolving the deps graph at MODULE LOAD would reintroduce them.
-//
-// ensureTreeIndex is injected from concept-meta-service (the catalogue
-// marker's index guarantee — an adapter cannot reach a legacy sibling, C3).
 
 let _svc = null;
 function build() {
@@ -37,9 +34,7 @@ function build() {
   const { v4: uuidv4 } = require('uuid');
   const nodeCrypto = require('node:crypto');
   _svc = createRepositoryService({
-    store: createRepositoryStore({
-      ensureTreeIndex: (db, collection, fields) => conceptMetaService.ensureTreeIndex(db, collection, fields)
-    }),
+    store: createRepositoryStore(),
     logger,
     withSpan,
     meter: getMeter(),

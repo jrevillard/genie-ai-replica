@@ -53,6 +53,7 @@ reads the PARENT's values — the ones this schema types. A registry
 dependency that was never built is named in the output instead.
 """
 
+import gzip
 import json
 import re
 import sys
@@ -110,6 +111,17 @@ BLOCK_END = re.compile(r"\{\{-?\s*end\b")
 # Go template comments are documentation, not reads — the same rule
 # scripts/ci/values-surface-check.py applies.
 GO_COMMENT = re.compile(r"\{\{-?\s*/\*.*?\*/\s*-?\}\}", re.S)
+
+# A dependency version the gate can pin a tarball against: an exact
+# semver, optionally `v`-prefixed (the envoy proxy tags its releases
+# `v1.9.2` and the manifest pins the same spelling). A RANGE (^1.2,
+# ~2.0, 1.x, *) names no single package, so there is nothing to match
+# exactly and the gate says so rather than guessing.
+EXACT_VERSION = re.compile(r"^v?\d+(\.\d+){0,3}([-+].*)?$")
+
+# The manifest member a packaged chart carries: one top-level directory
+# holding `Chart.yaml` — the member path the tarball reader matches.
+PACKAGED_MANIFEST = re.compile(r"^[^/]+/Chart\.yaml$")
 
 
 def strip_go_comments(text):
@@ -357,6 +369,54 @@ def template_texts_from_chart_dir(chart_root):
         )
 
 
+def _verify_archive_stream(tar_path):
+    """Read a tarball's decompressed stream to its end, so the archive's
+    own trailer is validated.
+
+    The gzip CRC and length trailer are checked only when a read
+    REACHES the stream's end, and the member reads stop at the last
+    template: a corruption past them (or inside member data the scan
+    reads without reaching the end) would flow into the template scan
+    unchecked. One bounded pass drains the stream and lets the
+    decompressor raise on a bad trailer — the same corrupt-package
+    taxonomy a partial download already takes.
+    """
+    try:
+        with gzip.open(tar_path, "rb") as handle:
+            while handle.read(1 << 20):
+                pass
+    except (tarfile.TarError, EOFError, OSError) as error:
+        raise ValueError(f"the gate cannot read {tar_path}: {error}") from error
+
+
+def _packaged_chart_identity(tar_path):
+    """(name, version) the tarball's own Chart.yaml declares, or None
+    when the tarball cannot be read as a chart package.
+
+    The identity is read from the package's manifest — the same source
+    Helm compiles — not from the filename: a renamed or hand-dropped
+    file still declares what it packages."""
+    try:
+        with tarfile.open(tar_path, "r:*") as tar:
+            for member in sorted(tar.getmembers(), key=lambda m: m.name):
+                name = member.name.removeprefix("./")
+                if not member.isfile() or not PACKAGED_MANIFEST.match(name):
+                    continue
+                handle = tar.extractfile(member)
+                if handle is None:
+                    continue
+                manifest = yaml.safe_load(handle.read().decode("utf-8", errors="replace"))
+                if isinstance(manifest, dict) and manifest.get("name"):
+                    return manifest.get("name"), str(manifest.get("version") or "")
+                # A manifest without a usable name identifies nothing;
+                # the caller falls back to the filename, and the scan
+                # itself still matches the manifest MEMBER path.
+                return None
+    except (tarfile.TarError, EOFError, OSError):
+        return None
+    return None
+
+
 def template_texts_from_tarball(tar_path, chart_name):
     """(relative name, text) for the templates a dependency tarball
     carries, or None when the tarball is not a package of `chart_name`.
@@ -368,10 +428,14 @@ def template_texts_from_tarball(tar_path, chart_name):
     dependency: by content, not by filename. A `./` top-level entry
     (the tar -czf layout) is stripped the way Go's archive reader
     strips it when Helm compiles the same tarball. Read-only: the
-    tarball is never extracted to disk. A tarball that cannot be read
-    at all (a partial download) raises the gate's own ValueError —
-    this reader owns the archive's exception taxonomy, not its caller.
+    tarball is never extracted to disk, and the whole decompressed
+    stream is validated first (_verify_archive_stream) so a corrupt
+    archive is a loud failure instead of junk in the scan. A tarball
+    that cannot be read at all (a partial download) raises the gate's
+    own ValueError — this reader owns the archive's exception taxonomy,
+    not its caller.
     """
+    _verify_archive_stream(tar_path)
     chart_manifest = f"{chart_name}/Chart.yaml"
     prefix = f"{chart_name}/templates/"
     try:
@@ -442,6 +506,68 @@ def served_bool_knobs(template_texts, label=""):
     return paths, unresolved
 
 
+def _resolved_versions(chart_dir):
+    """The version Chart.lock resolved for each (name, repository).
+
+    The lock is the checkout's own record of what `helm dependency
+    build` packages — the manifest may declare a range, but the lock
+    names the one version the built tarball carries. Unreadable, it is
+    a checkout defect and a loud one; absent, the manifest's own pin is
+    all the gate has."""
+    lock = chart_dir / "Chart.lock"
+    if not lock.is_file():
+        return {}
+    try:
+        parsed = yaml.safe_load(lock.read_text(encoding="utf-8")) or {}
+    except yaml.YAMLError as error:
+        raise ValueError(f"the gate cannot read {lock}: {error}") from error
+    resolved = {}
+    for dep in parsed.get("dependencies") or []:
+        if isinstance(dep, dict):
+            resolved[(dep.get("name") or "", dep.get("repository") or "")] = (
+                dep.get("version") or ""
+            )
+    return resolved
+
+
+def _tarball_scan_target(pinned, same_name, unreadable):
+    """(scan target, skip reason, stale siblings) for one registry
+    dependency's built side.
+
+    `same_name` holds (path, packaged version) for every tarball whose
+    OWN Chart.yaml names the dependency; `unreadable` holds the tarballs
+    whose manifest cannot be read but whose filename carries `<name>-` —
+    a corrupt package of this chart is still this chart's side, and it
+    fails loudly at the scan rather than passing over. When an exact
+    `pinned` version is known, only a tarball packaged at that version
+    is scanned: a stale sibling deciding the verdict would judge
+    templates the pinned install does not compile, and every same-name
+    sibling OUTSIDE the pin comes back as `stale` for the caller to
+    name. Without an exact pin (no lock, a range) the content match
+    alone decides, first in filename order, as it always has."""
+    if pinned:
+        # The stale set is the WHOLE inventory outside the pin, wherever
+        # it sorts: the pinned tarball may come first, and stopping at
+        # the first version match would silently drop every sibling
+        # after it.
+        stale = [
+            (tarball, packaged)
+            for tarball, packaged in same_name
+            if packaged != pinned
+        ]
+        for tarball, packaged in same_name:
+            if packaged == pinned:
+                return tarball, "", stale
+        if unreadable:
+            return unreadable[0], "", stale
+        return None, f" — no tarball packages the pinned {pinned}", stale
+    if same_name:
+        return same_name[0][0], "", []
+    if unreadable:
+        return unreadable[0], "", []
+    return None, "", []
+
+
 def dependency_scan_targets(chart_dir):
     """(scan sources, skipped) for the chart's dependencies.
 
@@ -461,11 +587,17 @@ def dependency_scan_targets(chart_dir):
     `<chart>/charts/` — the unpacked tree when one sits there, and
     otherwise the tarball `helm dependency build` leaves (which is what
     the chart:lint job builds before this gate runs, and what Helm
-    itself compiles). A built package without templates (a cargo chart
-    pulled from a registry) contributes nothing and is not a skipped
-    side. On a checkout that has not built the dependency at all the
-    side cannot be read, and it is reported as skipped so the caller
-    NAMES it — the bound is a printed fact, not a silence.
+    itself compiles). Which tarball is the dependency's is read from
+    each package's own Chart.yaml (name AND version): when the
+    dependency resolves to an exact version (Chart.lock's record, else
+    the manifest's own pin), only a tarball packaged at that version is
+    scanned, and same-name tarballs outside the pin are named in the
+    report instead of silently deciding the verdict by filename sort.
+    A built package without templates (a cargo chart pulled from a
+    registry) contributes nothing and is not a skipped side. On a
+    checkout that has not built the dependency at all the side cannot
+    be read, and it is reported as skipped so the caller NAMES it — the
+    bound is a printed fact, not a silence.
     """
     manifest = chart_dir / "Chart.yaml"
     if not manifest.is_file():
@@ -478,6 +610,8 @@ def dependency_scan_targets(chart_dir):
         raise ValueError(f"the gate cannot read {manifest}: not a mapping")
     found = []
     skipped = []
+    resolved_versions = _resolved_versions(chart_dir)
+    tarball_identities = None  # one identity pass per tarball, on first need
     for dep in declared.get("dependencies") or []:
         if not isinstance(dep, dict):
             raise ValueError(f"malformed dependency entry in {manifest}: {dep!r}")
@@ -505,13 +639,55 @@ def dependency_scan_targets(chart_dir):
             # (a cargo shape), found and empty. Never named as unread.
             found.append((template_texts_from_chart_dir(vendored), name))
             continue
-        for tarball in sorted((chart_dir / "charts").glob("*.tgz")):
-            texts = template_texts_from_tarball(tarball, name)
-            if texts is not None:
-                found.append((texts, name))
-                break
+        if tarball_identities is None:
+            tarball_identities = {
+                tarball: _packaged_chart_identity(tarball)
+                for tarball in sorted((chart_dir / "charts").glob("*.tgz"))
+            }
+        resolved = resolved_versions.get((name, repository)) or dep.get("version") or ""
+        pinned = resolved if EXACT_VERSION.match(resolved) else None
+        same_name = []
+        unreadable = []
+        for tarball, identity in tarball_identities.items():
+            if identity is None:
+                # An unreadable manifest: still this chart's side when
+                # the filename says so, and the scan fails loudly on it.
+                if tarball.name.startswith(f"{name}-"):
+                    unreadable.append(tarball)
+                continue
+            if identity[0] == name:
+                same_name.append((tarball, identity[1]))
+        target, reason, stale = _tarball_scan_target(pinned, same_name, unreadable)
+        for tarball, packaged in stale:
+            # Every same-name tarball outside the pin is a printed fact
+            # even when the pinned one WAS found and scanned: the side
+            # the pin selects is scanned; the others are named out.
+            skipped.append(
+                (
+                    name,
+                    repository,
+                    f" — {tarball.relative_to(chart_dir)} packages {packaged},"
+                    f" the manifest pins {pinned}",
+                )
+            )
+        if target is None:
+            skipped.append((name, repository, reason))
         else:
-            skipped.append((name, repository))
+            texts = template_texts_from_tarball(target, name)
+            if texts is None:
+                # The scan found no readable `{name}/Chart.yaml` member
+                # in it — a side the gate cannot read, named — never a
+                # None handed to the template scan.
+                skipped.append(
+                    (
+                        name,
+                        repository,
+                        f" — {target.relative_to(chart_dir)} carries no readable"
+                        f" {name}/Chart.yaml",
+                    )
+                )
+            else:
+                found.append((texts, name))
     return found, skipped
 
 
@@ -733,11 +909,11 @@ def main(argv):
         dep_served, dep_unresolved = served_bool_knobs(dep_templates, label)
         served |= dep_served
         unresolved += dep_unresolved
-    for name, repository in skipped:
+    for name, repository, reason in skipped:
         # The bound, named — why a side goes unscanned is
         # dependency_scan_targets' to explain; the line derives the
         # reason from what discovery classified.
-        print(f"not scanned ({repository}): {name}")
+        print(f"not scanned ({repository}): {name}{reason}")
     narrowed = []
     refused = []
     untyped = []

@@ -26,10 +26,9 @@ function createEvaluationContextStore({ getDb }) {
         await col.create();
       } catch (err) {
         // 1207 = duplicate collection: another request created it first, which
-        // is fine — the collection is there either way. Any other failure is
+        // is fine - the collection is there either way. Any other failure is
         // real and propagates.
-        const code = err && (err.errorNum || err.code);
-        if (Number(code) !== 1207) throw err;
+        if (!isDuplicateCollection(err)) throw err;
       }
     }
     return col;

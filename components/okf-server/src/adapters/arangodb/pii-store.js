@@ -7,7 +7,7 @@
 
 const { PORT_MEMBERS } = require('../../ports/pii-store');
 const { assertPort } = require('../../domain/port-check');
-const { isArangoNotFound } = require('./absence');
+const { isArangoNotFound, isArangoUniqueViolation, isDuplicateCollection } = require('./absence');
 
 const META = 'okf_concepts_meta';
 const REPOS = 'okf_repositories';
@@ -52,7 +52,7 @@ function createPiiStore({ getDb, aql }) {
         await col.save({ repo_id, concept_id, ...patch });
         return 'created';
       } catch (err) {
-        if (err && (err.errorNum === 1210 || err.errorNum === 1185 || err.code === 409)) {
+        if (isArangoUniqueViolation(err)) {
           const again = await out.findConceptRow(repo_id, concept_id);
           if (again) {
             await col.update(again._key, patch);
@@ -163,8 +163,7 @@ function createPiiStore({ getDb, aql }) {
           } catch (err) {
             // 1207 = duplicate collection: a concurrent first scan created it
             // first. Any other failure is real and propagates.
-            const code = err && (err.errorNum || err.code);
-            if (Number(code) !== 1207) throw err;
+            if (!isDuplicateCollection(err)) throw err;
           }
         }
         const col = db.collection(PII_SCAN_RUNS_COLLECTION);

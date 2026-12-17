@@ -9,6 +9,7 @@
 
 const { PORT_MEMBERS, DRAFTS_COLLECTION: COLLECTION } = require('../../ports/studio-draft-store');
 const { assertPort } = require('../../domain/port-check');
+const { isDuplicateCollection } = require('./absence');
 
 function createStudioDraftStore({ getDb, logger }) {
   let ensured = false;
@@ -21,10 +22,9 @@ function createStudioDraftStore({ getDb, logger }) {
         await db.createCollection(COLLECTION);
       } catch (err) {
         // 1207 = duplicate collection: a concurrent first request created it
-        // first, which is fine — the collection is there either way. Any
+        // first, which is fine - the collection is there either way. Any
         // other failure is real and propagates.
-        const code = err && (err.errorNum || err.code);
-        if (Number(code) !== 1207) throw err;
+        if (!isDuplicateCollection(err)) throw err;
       }
       logger.info('okf.studio_draft.collection_created', { name: COLLECTION });
     }

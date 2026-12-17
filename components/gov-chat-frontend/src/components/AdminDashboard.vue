@@ -3922,13 +3922,28 @@ export default {
               const failed = (res?.results || []).filter((r) => !r.success);
 
               if (failureCount === 0) {
-                this.showNotification(
-                  this.translate(
+                // #1261: the backend counts a duplicate (dataprep's 409
+                // already-running carve-out) as a QUEUED row carrying
+                // `duplicate: true` — so successCount alone would read
+                // "10 queued" for a batch of 6 duplicates. Name both facts.
+                const duplicates = (res?.results || []).filter((r) => r.duplicate).length;
+                let queuedMessage;
+                if (duplicates > 0) {
+                  // Named params go through translate()'s interpolation — a
+                  // post-hoc .replace would run on an already interpolated
+                  // string (EMPTY_NAMED strips the tokens).
+                  const dupToast = '{count} file(s) queued for ingestion; {duplicates} already in flight.';
+                  queuedMessage = this.translate('admin.documents.ingestQueuedWithDuplicates', dupToast, {
+                    count: successCount - duplicates,
+                    duplicates
+                  });
+                } else {
+                  queuedMessage = this.translate(
                     'admin.documents.ingestQueuedSuccess',
                     `${successCount} file(s) have been queued for ingestion.`
-                  ).replace('{count}', successCount),
-                  'success'
-                );
+                  ).replace('{count}', successCount);
+                }
+                this.showNotification(queuedMessage, 'success');
                 this.selectedDocuments = [];
               } else if (successCount === 0) {
                 const detail = failed.map((r) => r.error || 'unknown error').join('; ');

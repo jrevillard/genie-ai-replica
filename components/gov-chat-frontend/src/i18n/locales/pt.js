@@ -536,6 +536,8 @@ export default {
       ingest: 'Ingerir',
       confirmIngestSelected: "Tem certeza de que deseja ingerir {'{'}count{'}'} arquivo(s) selecionado(s)?",
       ingestQueuedSuccess: "{'{'}count{'}'} arquivo(s) foram enfileirados para ingestão.",
+      ingestQueuedWithDuplicates:
+        "{'{'}count{'}'} arquivo(s) enfileirados para ingestão; {'{'}duplicates{'}'} já em andamento.",
       ingestQueuedError: 'Ocorreu um erro durante o processo de ingestão em lote.',
       ingestPartialFailure:
         "{'{'}successCount{'}'} de {'{'}count{'}'} arquivo(s) ingerido(s). Falharam: {'{'}detail{'}'}",
@@ -1606,6 +1608,7 @@ export default {
       viewError: 'Não foi possível carregar o ficheiro para visualização.',
       ingestSuccess: 'Ficheiro colocado na fila para ingestão com sucesso.',
       ingestError: 'Falha ao iniciar o processo de ingestão.',
+      ingestAlreadyRunning: 'Este ficheiro já está a ser ingerido.',
       retractSuccess: 'Ficheiro retirado com sucesso.',
       retractError: 'Falha ao retirar o ficheiro.',
       deleteSuccess: 'Ficheiro eliminado com sucesso.',

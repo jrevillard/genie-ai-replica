@@ -2778,6 +2778,43 @@ describe('AdminDashboard', () => {
       ]);
     });
 
+    it('ingest: the aggregate toast names the already-in-flight duplicates (#1261)', async () => {
+      // The backend counts a duplicate (409 already-running) as a QUEUED row
+      // with `duplicate: true` — so with 2 new files and 1 duplicate the old
+      // toast read "3 file(s) have been queued", telling the operator an
+      // ingest started for a file whose ingest was already running.
+      const wrapper = createAdminDashboardWrapper();
+      wrapper.vm.documents = [
+        { _key: 'k1', file_id: 'file-a', dataprep: { status: 'retracted' } },
+        { _key: 'k2', file_id: 'file-b', dataprep: { status: 'retracted' } },
+        { _key: 'k3', file_id: 'file-c', dataprep: { status: 'Ingesting' } }
+      ];
+      wrapper.vm.selectedDocuments = ['file-a', 'file-b', 'file-c'];
+      documentFileService.ingestMultipleFiles.mockResolvedValueOnce({
+        success: true,
+        successCount: 3, // the backend counts the duplicate as queued
+        failureCount: 0,
+        results: [
+          { fileId: 'file-a', success: true },
+          { fileId: 'file-b', success: true },
+          { fileId: 'file-c', success: true, duplicate: true, message: 'An ingest for this file is already running.' }
+        ]
+      });
+
+      await wrapper.vm.handleBatchAction('ingest');
+      expect(wrapper.vm.confirmDialogState.visible).toBe(true);
+      await wrapper.vm.confirmDialogState.onConfirm();
+      await new Promise((r) => setTimeout(r, 0));
+
+      const toasts = mockEventBusEmit.mock.calls.filter((c) => c[0] === 'notification:show');
+      const successToast = toasts.find(([, p]) => p.type === 'success');
+      expect(successToast).toBeTruthy();
+      // The aggregate must distinguish the two facts: 2 newly queued, 1
+      // already in flight.
+      expect(successToast[1].message).toMatch(/already in flight/);
+      expect(successToast[1].message).toContain('2');
+    });
+
     it('retract: passes file_id values to documentFileService.retractMultipleFiles', async () => {
       const wrapper = createAdminDashboardWrapper();
       wrapper.vm.documents = [

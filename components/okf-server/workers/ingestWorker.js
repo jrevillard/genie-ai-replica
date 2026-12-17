@@ -704,22 +704,38 @@ function deferralBucket(release, ownBucket) {
  * Release a DEFERRAL site's claim, COUNT the cycle under what the release
  * really did, and answer whether the defer landed.
  *
- * One shape for the three sites: a throwing release leaves the write's
+ * One shape for the deferral sites: a throwing release leaves the write's
  * state unknown, and the counter states what HAPPENED (see deferralBucket) —
  * a refused release did not defer the row, a token-less one was never
  * attempted, and counting either as the site's own bucket would hide it.
  *
+ * The patch also UN-COUNTS the claim-stamped attempt: a defer consumed NO
+ * kick, and the poison-pill reaper (>= OKF_INGEST_WORKER_MAX_CLAIMS real
+ * attempts) must not dead-letter a healthy row deferred cycle after cycle
+ * while its ingest is running. job.ingest_attempts is the POST-stamp value
+ * (both claim strategies stamp before the job is returned), floored at 0;
+ * the write rides the lease-token CAS, so it lands only while the row still
+ * carries this lane's claim — on a refused release nothing is written and
+ * the count is left to the owner that took the row.
+ *
  * @param {object} db
  * @param {object} job the claimed row (its lease token is the release's CAS)
  * @param {string} conceptId
- * @param {object} patch the defer's patch
+ * @param {object} patch the defer's patch (the attempt un-count is added here)
  * @param {string} ownBucket the site's bucket when the defer LANDED
  * @returns {Promise<{release: 'landed'|'refused'|'unknown'|'no_token', landed: boolean}>}
  */
 async function _releaseDeferralAndCount(db, job, conceptId, patch, ownBucket) {
   let release = 'unknown'; // a throwing release leaves the write's state unknown
   try {
-    release = await _releaseClaim(db, job.repo_id, conceptId, job.worker_claimed_by, patch);
+    release = await _releaseClaim(
+      db,
+      job.repo_id,
+      conceptId,
+      job.worker_claimed_by,
+      // The 429 path's _unclaimAttempt decrements the same way.
+      { ...patch, ingest_attempts: Math.max((job.ingest_attempts || 1) - 1, 0) }
+    );
   } catch {
     /* best-effort */
   }
@@ -1551,21 +1567,14 @@ async function _processOneJob() {
       // error path.
       if (isIngestAlreadyRunning(err, fileId)) {
         const parkMs = jobWindowMs(job);
+        // The attempt un-count rides _releaseDeferralAndCount's patch (the
+        // refused kick consumed no attempt — same accounting as the 429
+        // path's _unclaimAttempt).
         const { release, landed: parked } = await _releaseDeferralAndCount(
           db,
           job,
           conceptId,
-          {
-            next_attempt_after: new Date(Date.now() + parkMs).toISOString(),
-            // The claim stamp counted an attempt the REFUSED kick never
-            // consumed — un-count it so the reaper's attempt ceiling counts
-            // real kicks only (job.ingest_attempts is the POST-stamp value,
-            // the claim already bumped it; the 429 path's _unclaimAttempt
-            // decrements the same way, floored at 0). The lease-token CAS
-            // makes the write safe: the row cannot have moved under another
-            // claim.
-            ingest_attempts: Math.max((job.ingest_attempts || 1) - 1, 0)
-          },
+          { next_attempt_after: new Date(Date.now() + parkMs).toISOString() },
           'deferred'
         );
         logger.info(

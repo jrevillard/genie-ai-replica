@@ -537,6 +537,8 @@ export default {
       ingestQueuedSuccess: "{'{'}count{'}'} archivo(s) ha(n) sido puesto(s) en cola para ingestión.",
       ingestQueuedWithDuplicates:
         "{'{'}count{'}'} archivo(s) puesto(s) en cola para ingestión; {'{'}duplicates{'}'} ya en curso.",
+      ingestPartialQueuedWithDuplicates:
+        "{'{'}queued{'}'} de {'{'}count{'}'} archivo(s) puesto(s) en cola para ingestión; {'{'}duplicates{'}'} ya en curso. Fallaron: {'{'}detail{'}'}",
       ingestQueuedError: 'Ocurrió un error durante el proceso de ingestión por lotes.',
       ingestPartialFailure: "{'{'}successCount{'}'} de {'{'}count{'}'} ingerido(s). Fallaron: {'{'}detail{'}'}",
       ingestAllFailed: "Todos los {'{'}count{'}'} archivo(s) fallaron: {'{'}detail{'}'}",

@@ -534,6 +534,8 @@ export default {
       ingestQueuedSuccess: "ไฟล์ {'{'}count{'}'} ไฟล์ถูกจัดคิวเพื่อนำเข้าข้อมูลแล้ว",
       ingestQueuedWithDuplicates:
         "จัดคิว {'{'}count{'}'} ไฟล์เพื่อนำเข้าข้อมูลแล้ว; มี {'{'}duplicates{'}'} ไฟล์ที่กำลังดำเนินการอยู่แล้ว",
+      ingestPartialQueuedWithDuplicates:
+        "จัดคิว {'{'}queued{'}'} จาก {'{'}count{'}'} ไฟล์เพื่อนำเข้าข้อมูลแล้ว; มี {'{'}duplicates{'}'} ไฟล์ที่กำลังดำเนินการอยู่แล้ว ล้มเหลว: {'{'}detail{'}'}",
       ingestQueuedError: 'เกิดข้อผิดพลาดระหว่างกระบวนการนำเข้าข้อมูลเป็นชุด',
       ingestPartialFailure:
         "นำเข้าข้อมูลสำเร็จ {'{'}successCount{'}'} จาก {'{'}count{'}'} ไฟล์ ล้มเหลว: {'{'}detail{'}'}",

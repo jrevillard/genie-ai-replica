@@ -536,6 +536,8 @@ export default {
       ingestQueuedSuccess: "{'{'}count{'}'} টি ফাইল ইনজেশনের জন্য সারিবদ্ধ করা হয়েছে।",
       ingestQueuedWithDuplicates:
         "{'{'}count{'}'} টি ফাইল ইনজেশনের জন্য সারিবদ্ধ করা হয়েছে; {'{'}duplicates{'}'} ইতিমধ্যে চলছে।",
+      ingestPartialQueuedWithDuplicates:
+        "{'{'}count{'}'}টির মধ্যে {'{'}queued{'}'}টি ফাইল ইনজেশনের জন্য সারিবদ্ধ করা হয়েছে; {'{'}duplicates{'}'} ইতিমধ্যে চলছে। ব্যর্থ: {'{'}detail{'}'}",
       ingestQueuedError: 'ব্যাচ ইনজেশন প্রক্রিয়া চলাকালীন একটি ত্রুটি ঘটেছে।',
       ingestPartialFailure:
         "{'{'}count{'}'}টির মধ্যে {'{'}successCount{'}'}টি ইনজেস্ট করা হয়েছে। ব্যর্থ: {'{'}detail{'}'}",

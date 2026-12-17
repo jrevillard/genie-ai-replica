@@ -533,6 +533,8 @@ export default {
       ingestQueuedSuccess: "تم وضع {'{'}count{'}'} ملف(ات) في قائمة الانتظار للاستيعاب.",
       ingestQueuedWithDuplicates:
         "تم وضع {'{'}count{'}'} ملف(ات) في قائمة الانتظار للاستيعاب؛ {'{'}duplicates{'}'} قيد التنفيذ بالفعل.",
+      ingestPartialQueuedWithDuplicates:
+        "تم وضع {'{'}queued{'}'} من أصل {'{'}count{'}'} ملف(ات) في قائمة الانتظار للاستيعاب؛ {'{'}duplicates{'}'} قيد التنفيذ بالفعل. فشل: {'{'}detail{'}'}",
       ingestQueuedError: 'حدث خطأ أثناء عملية الاستيعاب الدفعي.',
       ingestPartialFailure: "تمت معالجة {'{'}successCount{'}'} من {'{'}count{'}'} ملفات. فشل: {'{'}detail{'}'}",
       ingestAllFailed: "فشل جميع الملفات {'{'}count{'}'}: {'{'}detail{'}'}",

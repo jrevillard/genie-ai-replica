@@ -536,6 +536,8 @@ export default {
       ingestQueuedSuccess: "{'{'}count{'}'} file telah dimasukkan ke antrian untuk diproses.",
       ingestQueuedWithDuplicates:
         "{'{'}count{'}'} file telah dimasukkan ke antrian untuk diproses; {'{'}duplicates{'}'} sedang berjalan.",
+      ingestPartialQueuedWithDuplicates:
+        "{'{'}queued{'}'} dari {'{'}count{'}'} file telah dimasukkan ke antrian untuk diproses; {'{'}duplicates{'}'} sedang berjalan. Gagal: {'{'}detail{'}'}",
       ingestQueuedError: 'Terjadi kesalahan selama proses pemrosesan batch.',
       ingestPartialFailure:
         "{'{'}successCount{'}'} dari {'{'}count{'}'} file berhasil diproses. Gagal: {'{'}detail{'}'}",

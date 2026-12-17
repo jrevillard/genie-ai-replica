@@ -536,6 +536,8 @@ export default {
       ingestQueuedSuccess: "{'{'}count{'}'} файл(ов) добавлен(ы) в очередь на обработку.",
       ingestQueuedWithDuplicates:
         "{'{'}count{'}'} файл(ов) добавлен(ы) в очередь на обработку; {'{'}duplicates{'}'} уже выполняется.",
+      ingestPartialQueuedWithDuplicates:
+        "{'{'}queued{'}'} из {'{'}count{'}'} файл(ов) добавлен(ы) в очередь на обработку; {'{'}duplicates{'}'} уже выполняется. Ошибки: {'{'}detail{'}'}",
       ingestQueuedError: 'Произошла ошибка во время процесса пакетной обработки.',
       ingestPartialFailure: "Обработано {'{'}successCount{'}'} из {'{'}count{'}'} файл(ов). Ошибки: {'{'}detail{'}'}",
       ingestAllFailed: "Обработка всех {'{'}count{'}'} файл(ов) завершилась ошибкой: {'{'}detail{'}'}",

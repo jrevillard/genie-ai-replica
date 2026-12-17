@@ -41,10 +41,9 @@ function workingGraphName(repo) {
 
 /**
  * The OPEN DRAFT name — always `v{version+1}` regardless of the repo's current
- * serving flags. demoteGraph must use this (not workingGraphName): at retract
- * time the repo doc still carries the serving state, but the rename TARGET is
- * the next draft. Deterministic because the version counter is monotonic —
- * the next publish mints exactly version+1.
+ * serving flags. Deterministic because the version counter is monotonic —
+ * the next publish mints exactly version+1. Serves the lifecycle drain
+ * payload (the graph the next drain will build).
  */
 function draftGraphName(repo) {
   return `OKF_${slugFor(repo && repo.name)}_v${((repo && repo.version) || 0) + 1}`;

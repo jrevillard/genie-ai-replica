@@ -84,6 +84,12 @@ describe('renameConcept (#2231 — the id follows the filename, references follo
     for (const p of placeholders) {
       expect(Object.keys(binds.bindVars)).toContain(p.slice(1));
     }
+    // Lossless projection: a matching row's EVERY link field survives the
+    // rewrite (legacy entries carry {target, label}, topic-link entries
+    // {to_concept_id, label, type}) - a rebuild from selected fields would
+    // silently drop the rest.
+    expect(follow).toMatch(/MERGE\(l,\s*\{\s*to_concept_id:\s*@new\s*\}\)/);
+    expect(follow).not.toMatch(/\{\s*to_concept_id:[^}]*label:[^}]*\}/);
   });
 
   test('the FIFO order survives: no query writes updated_at', async () => {

@@ -18,6 +18,7 @@ const {
   legLocator,
   leasePredicate,
   requireCandidateFilter,
+  scannedCollection,
   statementUpdate,
   updatedCollection,
   wholeFilter
@@ -476,5 +477,99 @@ describe('the canonical form of a lease-bearing clause set', () => {
     expect(leasePredicate('FILTER (d.liveness == null)', 'd.liveness')).toBe('d.liveness == null');
     expect(leasePredicate('FILTER { k: d.liveness } == 1', 'd.liveness')).toBe('{ k: d.liveness } == 1');
     expect(leasePredicate('FILTER d.arr[d.liveness] == 1', 'd.liveness')).toBe('d.arr[d.liveness] == 1');
+  });
+});
+
+// #2801 — the lease-payload pin reads the payload object's TOP level. The
+// key the lease is written under is a TOP-LEVEL entry of the WITH payload:
+// a key of the same NAME inside a nested object is a different entry (a
+// statement that writes no lease at all must never satisfy the pin), and a
+// nested object VALUE is read balanced (an object cut at its first inner
+// brace hides everything written after it).
+describe('the lease-payload pin reads the payload top level (#2801)', () => {
+  const { payloadValue, requireLeasePayload } = require('./lease-predicate');
+
+  test('a nested key never satisfies a pin on the top-level key', () => {
+    // No 'liveness' entry at the payload's top level: the pin must refuse.
+    expect(payloadValue('UPDATE d WITH { error: { liveness: null } } IN c', 'liveness')).toBeNull();
+    expect(() =>
+      requireLeasePayload('UPDATE d WITH { error: { liveness: null } } IN c', 'liveness', 'null', 't')
+    ).toThrow(/no 'liveness' key at all/);
+  });
+
+  test('a top-level key written after a nested object is still read', () => {
+    expect(payloadValue('UPDATE d WITH { error: { a: 1 }, liveness: null } IN c', 'liveness')).toBe('null');
+    expect(() =>
+      requireLeasePayload('UPDATE d WITH { error: { a: 1 }, liveness: null } IN c', 'liveness', 'null', 't')
+    ).not.toThrow();
+  });
+
+  test('an object value is read balanced, past its first inner brace', () => {
+    expect(payloadValue('UPDATE d WITH { lease: { inner: { deep: 1 }, tail: 2 } } IN c', 'lease')).toBe(
+      '{ inner: { deep: 1 }, tail: 2 }'
+    );
+    expect(payloadValue('UPDATE d WITH { lease: { a: 1, b: 2 } } IN c', 'lease')).toBe('{ a: 1, b: 2 }');
+  });
+
+  test('the pin accepts the honest flat statement, unchanged', () => {
+    expect(() => requireLeasePayload('UPDATE d WITH { liveness: null } IN c', 'liveness', 'null', 't')).not.toThrow();
+    expect(payloadValue('UPDATE d WITH { liveness: null } IN c', 'liveness')).toBe('null');
+    // The value's spelling is the pin's: the form reads the value by its TEXT
+    // (predicates are the literals-canonicalised surface, not payloads).
+    expect(payloadValue('UPDATE d WITH { liveness: "hold" } IN c', 'liveness')).toBe('"hold"');
+  });
+
+  test('a whole-identifier key only: liveness does not match lease_liveness', () => {
+    expect(payloadValue('UPDATE d WITH { lease_liveness: null } IN c', 'liveness')).toBeNull();
+  });
+
+  test('a quoted key is SKIPPED, not fatal — the plain key after it is still read', () => {
+    expect(payloadValue("UPDATE d WITH { 'error': { code: 'x' }, liveness: null } IN c", 'liveness')).toBe('null');
+  });
+
+  test('the payload search stops at the statement IN clause (a bind-var payload)', () => {
+    // No literal payload object: the first '{' in the text is the RETURN
+    // projection, and a projection key must never satisfy the pin.
+    expect(payloadValue('UPDATE d WITH @p IN c RETURN { liveness: 1 }', 'liveness')).toBeNull();
+  });
+});
+
+// #2804 — a keyword-shaped VALUE is not a clause keyword. The clause scanner
+// reads clause keywords at depth 0; a word in a VALUE position (after an
+// operator or an object key's colon) is a value, whatever it spells.
+describe('a keyword-shaped value is a value (#2804)', () => {
+  test('a bare keyword value does not truncate the FILTER clause', () => {
+    // The conflation the truncation caused: two different predicates, one form.
+    expect(wholeFilter('FILTER d.x == options')).toBe('d.x == options');
+    expect(wholeFilter('FILTER d.x == window')).toBe('d.x == window');
+    expect(wholeFilter('FILTER d.x == options')).not.toBe(wholeFilter('FILTER d.x == window'));
+  });
+
+  test('a keyword-shaped object value keeps its value', () => {
+    expect(canonicalClauseSet('FILTER d.m == { a: and }')).toBe('d.m == { a: and }');
+    expect(canonicalClauseSet('FILTER d.m == { a: and }')).not.toBe('d.m == { a: && }');
+  });
+
+  test('the operator keywords still normalise outside a value position', () => {
+    expect(canonicalClauseSet('FILTER d.a == 1 and d.b == 2')).toBe(canonicalClauseSet('FILTER d.a == 1 && d.b == 2'));
+  });
+
+  test('updatedCollection reads the collection through the clause-keyword table, and accepts @@name', () => {
+    // The private regex omitted OPTIONS (and SORT/LIMIT/COLLECT/WINDOW): the
+    // name read as everything up to RETURN and failed the identifier test.
+    expect(updatedCollection('UPDATE d WITH { keepNull: false } IN c OPTIONS { keepNull: true } RETURN NEW')).toBe('c');
+    expect(updatedCollection('UPDATE d WITH { x: 1 } IN @@col')).toBe('@@col');
+    expect(updatedCollection('UPDATE d WITH { x: 1 } IN c RETURN NEW')).toBe('c');
+    expect(updatedCollection('UPDATE d WITH { x: 1 } IN c')).toBe('c');
+  });
+
+  test('scannedCollection anchors on the statement-level FOR, not the first FOR', () => {
+    // A leading subquery's FOR is another scope's: its collection is not
+    // the one the statement scans.
+    expect(scannedCollection('LET x = (FOR e IN edges FILTER e.ok RETURN e) FOR d IN c FILTER d.ok RETURN d')).toBe(
+      'c'
+    );
+    expect(scannedCollection('[FOR m IN y FILTER m.ok RETURN m] FOR d IN c FILTER d.ok RETURN d')).toBe('c');
+    expect(scannedCollection('FOR d IN c FILTER d.ok RETURN d')).toBe('c');
   });
 });

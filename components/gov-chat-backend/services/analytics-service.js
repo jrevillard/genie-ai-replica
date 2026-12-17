@@ -22,6 +22,18 @@ function buildSatisfactionPeriods(endTimestamp) {
   }));
 }
 
+/**
+ * The ONE active-user predicate (#2661): every figure that counts "users"
+ * over the analytics collection reads it, so the dashboard's count and the
+ * unique-users metric cannot drift apart on an empty-string userId. An
+ * empty string is not a user identity — the metric has always excluded it.
+ * @type {String}
+ */
+// Scope note: this predicate covers the two `analytics`-collection sites in
+// this file. The `queries`-collection site (getTimeSeriesData's uniqueUsers)
+// still counts null and empty-string userIds — tracked in #2890.
+const ACTIVE_USER_PREDICATE = 'a.userId != null AND a.userId != ""';
+
 class AnalyticsService {
   constructor() {
     this.dbService = dbService;
@@ -188,10 +200,10 @@ class AnalyticsService {
           FOR a IN analytics
             FILTER a.type == 'query'
             FILTER a.timestamp >= @startDate AND a.timestamp <= @endDate
-            FILTER a.userId != null AND a.userId != ""
+            FILTER ${ACTIVE_USER_PREDICATE}
             RETURN DISTINCT a.userId
         )
-        
+
         RETURN LENGTH(usersList)
       `;
 
@@ -248,9 +260,12 @@ class AnalyticsService {
       //   scalars, unwrapped the same way; the two lists — the categories
       //   and the top queries — stay arrays.
       // - every loop that reads the analytics collection carries the same
-      //   window, including the inner top-query loop: a query's average
-      //   response time computed over ALL history does not answer the
-      //   question the window asks (#2602).
+      //   window (#2602): the average response time computed over ALL
+      //   history does not answer the question the window asks. The
+      //   top-queries block groups the window in ONE pass — group, count
+      //   and both response-time aggregates in a single COLLECT (#2678) —
+      //   the cost is one scan for the whole aggregate, not one scan per
+      //   distinct question text.
       const analyticsQuery = `
         LET totalQueriesCount = (
           FOR a IN analytics
@@ -332,39 +347,34 @@ class AnalyticsService {
             FOR a IN analytics
               FILTER a.type == 'query'
               FILTER a.timestamp >= @startDate AND a.timestamp <= @endDate
-              FILTER a.userId != null
-              
+              FILTER ${ACTIVE_USER_PREDICATE}
+
               COLLECT userId = a.userId
-              
+
               RETURN userId
           )
-          
+
           RETURN {
             activeCount: LENGTH(activeUsersData)
           }
         )[0]
-        
+
         LET topQueriesData = (
           FOR a IN analytics
             FILTER a.type == 'query'
             FILTER a.timestamp >= @startDate AND a.timestamp <= @endDate
-            
-            COLLECT queryText = a.data.text WITH COUNT INTO queryTextCount
-            LET responseTimeData = (
-              FOR q IN analytics
-                FILTER q.type == 'query'
-                FILTER q.data.text == queryText
-                FILTER q.timestamp >= @startDate AND q.timestamp <= @endDate
-                FILTER q.data.responseTime > 0
-                RETURN q.data.responseTime
-            )
-            
-            LET avgResponseTimeForQuery = LENGTH(responseTimeData) > 0 ? 
-              AVERAGE(responseTimeData) : 0
-              
+
+            COLLECT queryText = a.data.text AGGREGATE
+              queryTextCount = COUNT(),
+              responseTimeCount = SUM(a.data.responseTime > 0 ? 1 : 0),
+              responseTimeSum = SUM(a.data.responseTime > 0 ? a.data.responseTime : 0)
+
+            LET avgResponseTimeForQuery = responseTimeCount > 0 ?
+              responseTimeSum / responseTimeCount : 0
+
             SORT queryTextCount DESC
             LIMIT 5
-            
+
             RETURN {
               text: queryText,
               count: queryTextCount,

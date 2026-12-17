@@ -536,7 +536,14 @@ describe('TranslationService', () => {
       translationService.initialized = true;
       translationService.backend = new CpuTranslateBackend();
       const result = await translationService.translate(['hello', 'world'], 'en', 'fr');
-      expect(translationService.backend.translate).toHaveBeenCalledWith(['hello', 'world'], 'en', 'fr');
+      // The call carries the deadline's options carrier (the #2878 signal
+      // rides in it) as the fourth argument
+      expect(translationService.backend.translate).toHaveBeenCalledWith(
+        ['hello', 'world'],
+        'en',
+        'fr',
+        expect.objectContaining({ signal: expect.any(AbortSignal) })
+      );
       expect(result).toEqual(['translated text']);
     });
   });
@@ -585,6 +592,40 @@ describe('TranslationService', () => {
       svc.backend.translate.mockResolvedValue(['translated text']);
       await svc.translate(['hello'], 'en', 'fr');
       expect(jest.getTimerCount()).toBe(timersBefore);
+    });
+
+    it('the deadline that refuses the caller also ABORTS the work (#2878)', async () => {
+      // The raced promise is stopped, not abandoned: the signal the backend
+      // received is aborted when the bound elapses, so the GPU loop destroys
+      // its in-flight request and never starts the next text — instead of
+      // issuing calls for minutes after the caller saw the refusal.
+      const svc = svcWithBound('50');
+      let capturedSignal = null;
+      svc.backend.translate.mockImplementation((_texts, _src, _tgt, options) => {
+        capturedSignal = options && options.signal;
+        return new Promise(() => {});
+      });
+      jest.useFakeTimers();
+      const settled = svc.translate(['hello'], 'en', 'fr').catch((error) => error);
+      await jest.advanceTimersByTimeAsync(51);
+      const error = await Promise.race([settled, Promise.resolve('PENDING')]);
+      expect(error).not.toBe('PENDING');
+      expect(error.message).toMatch(/Translation timeout after 50ms/);
+      expect(capturedSignal).toBeTruthy();
+      expect(capturedSignal.aborted).toBe(true);
+    });
+
+    it('passes a signal down to the backend on the plain-text path (#2878)', async () => {
+      const svc = svcWithBound('5000');
+      let capturedOptions = null;
+      svc.backend.translate.mockImplementation((_texts, _src, _tgt, options) => {
+        capturedOptions = options;
+        return Promise.resolve(['translated text']);
+      });
+      await svc.translate(['hello'], 'en', 'fr');
+      expect(capturedOptions).toBeTruthy();
+      expect(capturedOptions.signal).toBeInstanceOf(AbortSignal);
+      expect(capturedOptions.signal.aborted).toBe(false);
     });
   });
 

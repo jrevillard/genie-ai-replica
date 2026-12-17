@@ -534,6 +534,10 @@ export default {
       ingest: 'Proses',
       confirmIngestSelected: "Apakah Anda yakin ingin memproses {'{'}count{'}'} file yang dipilih?",
       ingestQueuedSuccess: "{'{'}count{'}'} file telah dimasukkan ke antrian untuk diproses.",
+      ingestQueuedWithDuplicates:
+        "{'{'}count{'}'} file telah dimasukkan ke antrian untuk diproses; {'{'}duplicates{'}'} sedang berjalan.",
+      ingestPartialQueuedWithDuplicates:
+        "{'{'}queued{'}'} dari {'{'}count{'}'} file telah dimasukkan ke antrian untuk diproses; {'{'}duplicates{'}'} sedang berjalan. Gagal: {'{'}detail{'}'}",
       ingestQueuedError: 'Terjadi kesalahan selama proses pemrosesan batch.',
       ingestPartialFailure:
         "{'{'}successCount{'}'} dari {'{'}count{'}'} file berhasil diproses. Gagal: {'{'}detail{'}'}",
@@ -1599,6 +1603,7 @@ export default {
       viewError: 'Tidak dapat memuat file untuk ditampilkan.',
       ingestSuccess: 'File telah berhasil dimasukkan antrian untuk diproses.',
       ingestError: 'Gagal memulai proses ingest.',
+      ingestAlreadyRunning: 'File ini sedang dalam proses ingest.',
       retractSuccess: 'File telah berhasil ditarik kembali.',
       retractError: 'Gagal menarik kembali file.',
       deleteSuccess: 'File berhasil dihapus.',

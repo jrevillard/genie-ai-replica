@@ -7,12 +7,15 @@ const { createRedisCacheClient } = require('./redis-cache-client');
 const keycloakAuthService = require('./keycloak-auth-service');
 
 /**
- * User Provisioning Service — JIT user provisioning via ArangoDB UPSERT
+ * User Provisioning Service — JIT user provisioning via a keyed write
  *
  * Creates or updates a user record in ArangoDB on each successful
- * Keycloak authentication. Uses atomic UPSERT to prevent duplicates.
+ * Keycloak authentication. The write names its target by _key (#2679) —
+ * the deterministic iss_sub read picks the document, the write UPDATEs
+ * it (INSERT only when the read matched nothing) — and the unique index
+ * on iss_sub refuses a racing duplicate.
  *
- * An in-memory cache avoids re-running the UPSERT write on every
+ * An in-memory cache avoids re-running the write on every
  * authenticated request. A cache hit is revalidated before it is served:
  * the JWT claims are compared against the cached profile (a Keycloak
  * profile change must land on the next request, not within the TTL) and
@@ -54,7 +57,7 @@ const INSTANCE_ID = randomUUID();
  */
 let _cacheEpoch = 0;
 
-/** In-flight locks: iss_sub → Promise — prevents concurrent upserts for the same user */
+/** In-flight locks: iss_sub → Promise — prevents concurrent provision writes for the same user */
 const _locks = new Map();
 
 /**
@@ -77,7 +80,7 @@ function getDb() {
 }
 
 /**
- * Profile fields the UPSERT derives from the JWT claims.
+ * Profile fields the write derives from the JWT claims.
  */
 function profileFromToken(decodedToken) {
   return {
@@ -229,7 +232,7 @@ let _initialized = false;
 /**
  * The erasure tombstone lookup — the single definition of the filter that
  * recognizes an erased subject. Used both by the entry check in _doProvision
- * and its post-UPSERT re-check; the two MUST stay identical.
+ * and its post-write re-check; the two MUST stay identical.
  * @param {string} erasedKey - SHA-256 digest of the token's iss_sub
  * @returns {Object} aql query
  */
@@ -244,7 +247,7 @@ function tombstoneLookup(erasedKey) {
 /**
  * The reactivation gate (#1438) — the single statement of the policy shared
  * by both write paths that clear the deleted flag (the legacy-migration
- * UPDATE and the deleted-check UPSERT). Keycloak is the authoritative source
+ * UPDATE and the keyed write). Keycloak is the authoritative source
  * of account state: a soft-deleted document may mean an admin disabled the
  * account, and flipping it back on a still-valid JWT from another device
  * would silently undo the disable.
@@ -426,7 +429,7 @@ const userProvisioningService = {
         _cache.delete(issSub);
       } else if (await isSoftDeleted(cached.user)) {
         // The underlying document was soft-deleted out-of-band — fall
-        // through to the full UPSERT (reactivation)
+        // through to the full write (reactivation)
         _cache.delete(issSub);
       } else {
         return cached.user;
@@ -476,8 +479,8 @@ const userProvisioningService = {
 
     const now = new Date().toISOString();
 
-    // Erasure tombstone check — MUST run before the UPSERT: the GDPR erasure
-    // nulls iss_sub (the UPSERT key), so without this check the still-valid
+    // Erasure tombstone check — MUST run before the write: the GDPR erasure
+    // nulls iss_sub (the write's identity), so without this check the still-valid
     // token would re-INSERT the erased identity. Contract: erasure-tombstone.js.
     // The digest is bound from here (not computed in AQL) so the index on
     // erased_key serves the lookup (the index is deliberately not sparse —
@@ -500,13 +503,49 @@ const userProvisioningService = {
 
     // Derive the profile fields from the single claims→profile mapping —
     // the same one profileMatches compares against, so a new profile field
-    // cannot be written by the UPSERT while escaping cache revalidation
+    // cannot be written by the write while escaping cache revalidation
     const profile = profileFromToken(decodedToken);
 
+    // The ONE deterministic read of the provisioned identity (#2603 sort):
+    // it names the document every write below addresses. The write names
+    // THIS document by its _key (#2679) — the ArangoDB documentation is
+    // explicit that an UPSERT search expression matching more than one
+    // document updates an UNDEFINED one, and that "make sure by other
+    // means that at most one document matches". Naming the _key is that
+    // other means: no index is load-bearing for the write's target. The
+    // write's race recovery re-runs this same lookup (one home, so the two
+    // cannot drift).
+    const provisionIdentityLookup = () =>
+      aql`
+        FOR u IN users
+          FILTER u.iss_sub == ${issSub}
+          SORT u._key
+          LIMIT 1
+          RETURN u
+      `;
+    const existingCursor = await db.query(provisionIdentityLookup());
+    let targetUser = await existingCursor.next();
+
+    const isReactivation = !!targetUser && targetUser.deleted === true;
+    if (isReactivation) {
+      const refused = await gateReactivation(authContext, issSub, targetUser, epochAtStart, 'Reactivation');
+      if (refused) {
+        return refused;
+      }
+      logger.info(`[UserProvisioning] User re-activated: ${issSub}`);
+    }
+
     // Migrate legacy user: if a user without iss_sub shares the same email,
-    // update it with iss_sub so the UPSERT below finds and updates it
-    // instead of inserting a duplicate.
-    if (profile.email) {
+    // update it with iss_sub so the write below updates it instead of
+    // inserting a duplicate.
+    //
+    // The block runs ONLY when the identity is not already provisioned
+    // (#2659): the sparse unique index on iss_sub refuses a second document
+    // carrying the same value, so writing iss_sub onto a legacy document
+    // while a provisioned document already holds it fails the write — and
+    // the sign-in with it. The behaviour is explicit: the legacy document
+    // stays a legacy document; the provisioned document takes the update.
+    if (profile.email && !targetUser) {
       // The legacy documents are the ones WITHOUT iss_sub: the sparse
       // index on iss_sub skips them, so several of them may share one
       // email. The pick must name the same document on every run — the
@@ -532,63 +571,50 @@ const userProvisioningService = {
           }
         }
         logger.info(`[UserProvisioning] Migrating legacy user ${legacyUser._key} → iss_sub: ${issSub}`);
-        await db.query(
-          aql`
-            FOR u IN users
-              FILTER u._key == ${legacyUser._key}
-              UPDATE u WITH {
-                iss_sub: ${issSub},
-                iss: ${decodedToken.iss},
-                sub: ${decodedToken.sub},
-                name: ${profile.name || legacyUser.name || null},
-                emailVerified: ${profile.emailVerified},
-                roles: ${profile.roles},
-                active: true,
-                deleted: false,
-                deletedAt: null,
-                updatedAt: ${now}
-              } IN users
-          `
-        );
-        // Evict this iss_sub's cache line so the UPSERT's own cache write
+        try {
+          const migrationCursor = await db.query(
+            aql`
+              FOR u IN users
+                FILTER u._key == ${legacyUser._key}
+                UPDATE u WITH {
+                  iss_sub: ${issSub},
+                  iss: ${decodedToken.iss},
+                  sub: ${decodedToken.sub},
+                  name: ${profile.name || legacyUser.name || null},
+                  emailVerified: ${profile.emailVerified},
+                  roles: ${profile.roles},
+                  active: true,
+                  deleted: false,
+                  deletedAt: null,
+                  updatedAt: ${now}
+                } IN users
+                RETURN NEW
+            `
+          );
+          // The write below updates the MIGRATED document — the migration
+          // changed who carries the iss_sub, so the read above is stale.
+          targetUser = await migrationCursor.next();
+        } catch (migrationError) {
+          // The read and the write race a concurrent provision of the same
+          // identity: the unique index refuses the second write
+          // (ERROR_ARANGO_UNIQUE_CONSTRAINT_VIOLATED, errorNum 1210). The
+          // provisioned document wins the race; re-read it so the write
+          // below updates THAT document instead of inserting a duplicate.
+          if (!migrationError || migrationError.errorNum !== 1210) {
+            throw migrationError;
+          }
+          logger.info(
+            `[UserProvisioning] Legacy migration lost the iss_sub unique-index race — the provisioned document takes the update: ${issSub}`
+          );
+          const raceCursor = await db.query(provisionIdentityLookup());
+          targetUser = await raceCursor.next();
+        }
+        // Evict this iss_sub's cache line so the write's own cache write
         // reflects the migrated profile. Plain delete: this is the provision's
         // own eviction — no epoch bump, or the wrapper would treat its own
         // result as stale and re-provision needlessly.
         _cache.delete(issSub);
       }
-    }
-
-    // Check if user exists and is soft-deleted before upserting
-    // The gate below decides on the soft-deleted document, and the UPSERT
-    // after it updates the document the iss_sub lookup finds — the ArangoDB
-    // documentation is explicit that with more than one match it is
-    // UNDEFINED which document is updated. The read must therefore name the
-    // same document on every run, not whichever one the store happens to
-    // return first (#2603).
-    //
-    // What makes the two agree: users.iss_sub carries a UNIQUE and SPARSE
-    // index (idx_users_iss_sub_unique, created by migration 002), so at
-    // most one document carries a given NON-NULL iss_sub — the guarantee
-    // the documentation recommends ("make sure by other means ... that at
-    // most one document matches"). Without that index the read stays
-    // deterministic, but the write's target does not.
-    const checkCursor = await db.query(
-      aql`
-        FOR u IN users
-          FILTER u.iss_sub == ${issSub} AND u.deleted == true
-          SORT u._key
-          LIMIT 1
-          RETURN u
-      `
-    );
-    const deletedUser = await checkCursor.next();
-    const isReactivation = !!deletedUser;
-    if (isReactivation) {
-      const refused = await gateReactivation(authContext, issSub, deletedUser, epochAtStart, 'Reactivation');
-      if (refused) {
-        return refused;
-      }
-      logger.info(`[UserProvisioning] User re-activated: ${issSub}`);
     }
 
     const newDoc = {
@@ -609,14 +635,51 @@ const userProvisioningService = {
       ...(isReactivation ? { deleted: false, deletedAt: null, active: true } : {})
     };
 
-    const cursor = await db.query(
-      aql`
-        UPSERT { iss_sub: ${issSub} }
-        INSERT ${newDoc}
-        UPDATE ${updateDoc} IN users
-        RETURN { new: NEW, old: OLD }
-      `
-    );
+    // The write names its target by _key (#2679): UPDATE the document the
+    // read (or the migration) chose, INSERT only when the read matched
+    // nothing. INSERT carries no OLD — the shape both branches return keeps
+    // the { new } access below.
+    //
+    // The read and the write race other replicas (the in-flight lock is
+    // per-process): a concurrent provision of the same NEW identity wins the
+    // unique index (errorNum 1210), and a concurrent erasure cleanup can
+    // REMOVE the read's document before the keyed UPDATE runs (errorNum
+    // 1202). Either way the world changed between the read and the write —
+    // ONE re-read re-targets the write at what is there now (UPDATE what the
+    // re-read names, INSERT when it names nothing — what the old UPSERT
+    // would have done), and the tombstone re-check below still guards the
+    // erasure. A second refusal propagates: one recovery, no loop.
+    const write = () =>
+      db.query(
+        targetUser
+          ? aql`
+              UPDATE { _key: ${targetUser._key} } WITH ${updateDoc} IN users
+              RETURN { new: NEW, old: OLD }
+            `
+          : aql`
+              INSERT ${newDoc} IN users
+              RETURN { new: NEW }
+            `
+      );
+
+    let cursor;
+    try {
+      cursor = await write();
+    } catch (writeError) {
+      // "recoverable", not "refused": up the file the name means a
+      // gateReactivation refusal document; here it means the write raced
+      // the world and the recovery below may re-target it.
+      const recoverable = writeError && (writeError.errorNum === 1210 || writeError.errorNum === 1202);
+      if (!recoverable) {
+        throw writeError;
+      }
+      logger.info(
+        `[UserProvisioning] Provision write raced a concurrent replica (${writeError.errorNum}) — re-reading the provisioned identity: ${issSub}`
+      );
+      const retryCursor = await db.query(provisionIdentityLookup());
+      targetUser = await retryCursor.next();
+      cursor = await write();
+    }
 
     const result = await cursor.next();
 
@@ -627,7 +690,7 @@ const userProvisioningService = {
     const user = result.new;
 
     // Re-run the tombstone lookup on EVERY provision result: the erasure may
-    // have committed between the entry check and this UPSERT (the #1440 race
+    // have committed between the entry check and this write (the #1440 race
     // window) — on a fresh INSERT the result is a resurrected duplicate; on an
     // UPDATE it may have refreshed a racer's duplicate. Either way the result
     // document is removed (the erasure never sees it — it carries a new _key)

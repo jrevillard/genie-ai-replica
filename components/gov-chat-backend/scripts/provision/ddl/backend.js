@@ -23,6 +23,18 @@ module.exports = {
       unique: false,
       name: 'idx_users_erased_key'
     });
+    // The provisioned-identity lookup and the uniqueness guarantee behind
+    // it (#2679): every tier carries the same definition (002 migration,
+    // arango-schema.json, this file). NOT the write's load-bearing means —
+    // the provisioning write names its target's _key — but the race a
+    // concurrent provision loses must refuse, not silently duplicate.
+    await db.collection('users').ensureIndex({
+      type: 'persistent',
+      fields: ['iss_sub'],
+      unique: true,
+      sparse: true,
+      name: 'idx_users_iss_sub_unique'
+    });
     // The sticky lookup (#2434): equality on (sessionId, userId) + timestamp
     // DESC. NOT sparse - the AQL binds `userId || null`.
     await db.collection('queries').ensureIndex({

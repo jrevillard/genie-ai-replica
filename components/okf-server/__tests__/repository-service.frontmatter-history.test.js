@@ -32,7 +32,6 @@ jest.mock('../services/audit-service', () => ({ writeAudit: jest.fn().mockResolv
 jest.mock('../services/graph-lifecycle-service', () => ({
   renameForRepoNameChange: jest.fn().mockResolvedValue('OK_new-name_v1'),
   promoteGraph: jest.fn(),
-  demoteGraph: jest.fn(),
   versionedGraphName: jest.fn(),
   workingGraphName: jest.fn(),
   GraphLifecycleError: class extends Error {

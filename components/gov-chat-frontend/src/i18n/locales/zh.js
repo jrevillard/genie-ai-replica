@@ -527,6 +527,9 @@ export default {
       ingest: '提取',
       confirmIngestSelected: "您确定要提取选中的 {'{'}count{'}'} 个文件吗？",
       ingestQueuedSuccess: "{'{'}count{'}'} 个文件已加入提取队列。",
+      ingestQueuedWithDuplicates: "{'{'}count{'}'} 个文件已加入提取队列；{'{'}duplicates{'}'} 个已在进行中。",
+      ingestPartialQueuedWithDuplicates:
+        "已将 {'{'}queued{'}'}/{'{'}count{'}'} 个文件加入提取队列；{'{'}duplicates{'}'} 个已在进行中。失败：{'{'}detail{'}'}",
       ingestQueuedError: '批量提取过程中发生错误。',
       ingestPartialFailure: "已成功提取 {'{'}successCount{'}'}/{'{'}count{'}'} 个文件。失败：{'{'}detail{'}'}",
       ingestAllFailed: "全部 {'{'}count{'}'} 个文件提取失败：{'{'}detail{'}'}",
@@ -1560,6 +1563,7 @@ export default {
       viewError: '无法加载文件进行查看。',
       ingestSuccess: '文件已成功排队等待提取。',
       ingestError: '启动提取过程失败。',
+      ingestAlreadyRunning: '该文件已在提取中。',
       retractSuccess: '文件已成功撤回。',
       retractError: '撤回文件失败。',
       deleteSuccess: '文件删除成功。',

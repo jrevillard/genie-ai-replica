@@ -532,6 +532,10 @@ export default {
       ingest: 'Ingest',
       confirmIngestSelected: "Are you sure you want to ingest {'{'}count{'}'} selected file(s)?",
       ingestQueuedSuccess: "{'{'}count{'}'} file(s) have been queued for ingestion.",
+      ingestQueuedWithDuplicates:
+        "{'{'}count{'}'} file(s) queued for ingestion; {'{'}duplicates{'}'} already in flight.",
+      ingestPartialQueuedWithDuplicates:
+        "{'{'}queued{'}'} of {'{'}count{'}'} file(s) queued for ingestion; {'{'}duplicates{'}'} already in flight. Failed: {'{'}detail{'}'}",
       ingestQueuedError: 'An error occurred during the batch ingestion process.',
       ingestPartialFailure: "{'{'}successCount{'}'} of {'{'}count{'}'} ingested. Failed: {'{'}detail{'}'}",
       ingestAllFailed: "All {'{'}count{'}'} file(s) failed: {'{'}detail{'}'}",
@@ -1595,6 +1599,7 @@ export default {
       viewError: 'Could not load file for viewing.',
       ingestSuccess: 'File has been successfully queued for ingestion.',
       ingestError: 'Failed to start ingestion process.',
+      ingestAlreadyRunning: 'This file is already being ingested.',
       retractSuccess: 'File has been retracted.',
       retractError: 'Failed to retract file.',
       deleteSuccess: 'File deleted successfully.',

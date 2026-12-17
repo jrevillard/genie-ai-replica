@@ -531,6 +531,9 @@ export default {
       ingest: 'Dung',
       confirmIngestSelected: "I lafiya la ka fayil cengo {'{'}count{'}'} dung le ti?",
       ingestQueuedSuccess: "Fayil {'{'}count{'}'} laata ka dung.",
+      ingestQueuedWithDuplicates: "Fayil {'{'}count{'}'} laata ka dung; {'{'}duplicates{'}'} benta bila.",
+      ingestPartialQueuedWithDuplicates:
+        "Fayil {'{'}queued{'}'} to {'{'}count{'}'} laata ka dung; {'{'}duplicates{'}'} benta bila. Filita: {'{'}detail{'}'}",
       ingestQueuedError: 'Filiyata kafung-dung to.',
       ingestPartialFailure: "{'{'}count{'}'} to {'{'}successCount{'}'} laata ka dung. Filita: {'{'}detail{'}'}",
       ingestAllFailed: "Fayil {'{'}count{'}'} bee filita: {'{'}detail{'}'}",
@@ -1584,6 +1587,7 @@ export default {
       viewError: 'Filiyata fayil luka to.',
       ingestSuccess: 'Fayiloo laata ka dung benta.',
       ingestError: 'Filiyata dung damina to.',
+      ingestAlreadyRunning: 'Fayiloo dung benta.',
       retractSuccess: 'Fayiloo botata benta.',
       retractError: 'Filiyata fayiloo bota to.',
       deleteSuccess: 'Fayiloo fitita benta.',

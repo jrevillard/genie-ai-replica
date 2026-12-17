@@ -14,17 +14,15 @@
 # okf-server route citations from the harness sources, then fails when a
 # citation is not a LIVE route. A citation that matches only a RETIRED route
 # fails naming the route; a citation matching nothing fails as not-live. A
-# route is RETIRED when its registration statement names a handler
-# identifier starting with "retired" (the shipped convention,
-# ctrl.retiredIngestRoute) OR answers 410 inline (status(410) in the
-# statement — the retired answer per #2540). The document-repo and Keycloak
-# surfaces the same harnesses call are a DIFFERENT service's route table —
-# out of scope here by design (#2540's note).
+# route is RETIRED when its registration statement wraps its handler in
+# `retired(...)` (components/okf-server/lib/retired-route.js) — the ONE
+# declarative signal, read at the registration itself, so retirement is
+# never inferred from a handler's name or from where its 410 body lives.
+# The document-repo and Keycloak surfaces the same harnesses call are a
+# DIFFERENT service's route table — out of scope here by design (#2540's
+# note).
 #
-# KNOWN BLIND SPOTS: the retired detection reads the registration statement
-# AND the code up to the next registration, so a 410 answered inside a
-# REFERENCED controller's body is caught only through the retired*
-# identifier convention; strip_comments has no regex-literal awareness, so
+# KNOWN BLIND SPOTS: strip_comments has no regex-literal awareness, so
 # a regex literal holding //, /* or a quote in a scanned file could corrupt
 # the parse (a corrupted registration then fails loudly as not-live — never
 # silently; tests/config-validator/validators/js-files.js stripJsComments
@@ -56,7 +54,8 @@
 # decoration): fixture harnesses citing the retired route and a nonexistent
 # route must FAIL naming both, and a live-only fixture must PASS, against the
 # real extracted table; a second pair runs against a SYNTHETIC okf source to
-# prove the inline-410 retired detection and the literal-segment matches.
+# prove the retired(...) marker and the literal-segment matches (and that a
+# bare 410 answer, with no marker, is NOT retired).
 
 set -euo pipefail
 cd "$(dirname "$0")/../.." # repo root
@@ -163,11 +162,13 @@ def walk(basename, prefixes):
         verb, p = m.group(1), m.group(2)
         nxt = regs[i + 1].start() if i + 1 < len(regs) else len(src)
         # the statement after the path, up to the next registration — the
-        # retired detection reads exactly this span: the retired* handler
-        # convention, or a 410 answered inline (the retired answer #2540).
+        # retired detection reads exactly this span for the ONE declarative
+        # marker: the `retired(...)` wrapper around the handler
+        # (components/okf-server/lib/retired-route.js). A handler's name and
+        # a 410 answered inside a controller body are NOT signals: the
+        # marker is stated at the registration or the route is not retired.
         stmt = src[m.start():nxt]
-        retired = bool(re.search(r"\bretired\w*", stmt)
-                       or re.search(r"status\(\s*410\s*\)", stmt))
+        retired = bool(re.search(r"\bretired\s*\(", stmt))
         for pfx in prefixes:
             full = pfx.rstrip("/") + p
             # Citations are compared after their /api/okf prefix is stripped,
@@ -471,8 +472,11 @@ grep -q "/repos/{P}/frobnicate" "$TMP/gate.log" ||
 
 expect_gate_pass "$TMP/fixture-good" ""
 
-# The inline-410 retirement and the literal-segment match, against a
-# SYNTHETIC okf source (the real table carries no inline-410 stub today).
+# The retired(...) marker and the literal-segment match, against a
+# SYNTHETIC okf source. The fixture pins the two sides that matter: a
+# handler wrapped in retired(...) IS retired, and a 410 answered by an
+# UNWRAPPED handler is NOT (the blind spot #2729 closed: retirement is the
+# registration's declaration, not the body's behaviour).
 mkdir -p "$TMP/src-okf/routes" "$TMP/fixture-410"
 cat > "$TMP/src-okf/index.js" <<'EOF'
 const okfRoutes = require('./routes/okf-routes');
@@ -480,8 +484,10 @@ module.exports = function buildApp(app) { app.use('/api/okf', okfRoutes); };
 EOF
 cat > "$TMP/src-okf/routes/okf-routes.js" <<'EOF'
 const router = require('express').Router();
+function retired(handler) { return handler; } // the fixture needs the call SHAPE, not the behaviour
 router.get('/things', (req, res) => res.json({ ok: true }));
-router.post('/things/:id', (req, res) => res.status(410).json({ error: 'gone' }));
+router.post('/things/:id', retired((req, res) => res.status(410).json({ error: 'gone' })));
+router.delete('/things/:id', (req, res) => res.status(410).json({ error: 'gone, but undeclared' }));
 router.get('/things/live', (req, res) => res.status(200).json({ ok: true }));
 module.exports = router;
 EOF
@@ -489,13 +495,16 @@ cat > "$TMP/fixture-410/run-smoke-fixture.js" <<'EOF'
 const BASE = process.env.OKF_SMOKE_BASE_URL || 'http://localhost:3002/api/okf';
 async function call(method, url) { return fetch(BASE + url); }
 await call('GET', '/things/live');        // live, literal segment
-await call('POST', '/things/' + ID, {});  // retired: an INLINE 410 stub
+await call('POST', '/things/' + ID, {});  // retired: declared at the registration
+await call('DELETE', '/things/' + ID);    // answers 410 but is NOT declared retired
 await call('GET', '/things/missing');     // never existed
 EOF
 
 expect_gate_fail "$TMP/fixture-410" "$TMP/src-okf"
 grep -q "POST /api/okf/things/{P} — RETIRED route" "$TMP/gate.log" ||
-  fail "self-test: the inline-410 stub is not named as retired: $(tail -3 "$TMP/gate.log")"
+  fail "self-test: the retired(...) route is not named as retired: $(tail -3 "$TMP/gate.log")"
+! grep -q "DELETE /api/okf/things/{P} — RETIRED" "$TMP/gate.log" ||
+  fail "self-test: an undeclared 410 handler was guessed retired from its body"
 grep -q "GET /api/okf/things/missing — NOT a live" "$TMP/gate.log" ||
   fail "self-test: the nonexistent route is not named as not-live"
 ! grep -q "GET /api/okf/things/live" "$TMP/gate.log" ||

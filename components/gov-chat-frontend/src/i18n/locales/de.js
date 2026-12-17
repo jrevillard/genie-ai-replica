@@ -536,6 +536,10 @@ export default {
       ingest: 'Aufnehmen',
       confirmIngestSelected: "Sind Sie sicher, dass Sie {'{'}count{'}'} ausgewählte Datei(en) aufnehmen möchten?",
       ingestQueuedSuccess: "{'{'}count{'}'} Datei(en) wurden zur Aufnahme in die Warteschlange gestellt.",
+      ingestQueuedWithDuplicates:
+        "{'{'}count{'}'} Datei(en) zur Aufnahme in die Warteschlange gestellt; {'{'}duplicates{'}'} bereits in Bearbeitung.",
+      ingestPartialQueuedWithDuplicates:
+        "{'{'}queued{'}'} von {'{'}count{'}'} Datei(en) zur Aufnahme in die Warteschlange gestellt; {'{'}duplicates{'}'} bereits in Bearbeitung. Fehlgeschlagen: {'{'}detail{'}'}",
       ingestQueuedError: 'Während des Batch-Aufnahmeprozesses ist ein Fehler aufgetreten.',
       ingestPartialFailure:
         "{'{'}successCount{'}'} von {'{'}count{'}'} Datei(en) aufgenommen. Fehlgeschlagen: {'{'}detail{'}'}",
@@ -1608,6 +1612,7 @@ export default {
       viewError: 'Datei konnte nicht zur Ansicht geladen werden.',
       ingestSuccess: 'Datei wurde erfolgreich zur Aufnahme in die Warteschlange gestellt.',
       ingestError: 'Fehler beim Starten des Aufnahmeprozesses.',
+      ingestAlreadyRunning: 'Diese Datei wird bereits aufgenommen.',
       retractSuccess: 'Datei wurde erfolgreich zurückgezogen.',
       retractError: 'Fehler beim Zurückziehen der Datei.',
       deleteSuccess: 'Datei erfolgreich gelöscht.',

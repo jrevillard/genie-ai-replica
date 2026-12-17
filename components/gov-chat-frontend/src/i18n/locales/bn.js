@@ -534,6 +534,10 @@ export default {
       ingest: 'ইনজেস্ট করুন',
       confirmIngestSelected: "আপনি কি নিশ্চিত যে আপনি {'{'}count{'}'} টি নির্বাচিত ফাইল ইনজেস্ট করতে চান?",
       ingestQueuedSuccess: "{'{'}count{'}'} টি ফাইল ইনজেশনের জন্য সারিবদ্ধ করা হয়েছে।",
+      ingestQueuedWithDuplicates:
+        "{'{'}count{'}'} টি ফাইল ইনজেশনের জন্য সারিবদ্ধ করা হয়েছে; {'{'}duplicates{'}'} ইতিমধ্যে চলছে।",
+      ingestPartialQueuedWithDuplicates:
+        "{'{'}count{'}'}টির মধ্যে {'{'}queued{'}'}টি ফাইল ইনজেশনের জন্য সারিবদ্ধ করা হয়েছে; {'{'}duplicates{'}'} ইতিমধ্যে চলছে। ব্যর্থ: {'{'}detail{'}'}",
       ingestQueuedError: 'ব্যাচ ইনজেশন প্রক্রিয়া চলাকালীন একটি ত্রুটি ঘটেছে।',
       ingestPartialFailure:
         "{'{'}count{'}'}টির মধ্যে {'{'}successCount{'}'}টি ইনজেস্ট করা হয়েছে। ব্যর্থ: {'{'}detail{'}'}",
@@ -1593,6 +1597,7 @@ export default {
       viewError: 'দেখার জন্য ফাইল লোড করা যায়নি।',
       ingestSuccess: 'ফাইল সফলভাবে ইনজেশনের জন্য সারিবদ্ধ করা হয়েছে।',
       ingestError: 'ইনজেশন প্রক্রিয়া শুরু করতে ব্যর্থ।',
+      ingestAlreadyRunning: 'এই ফাইলটি ইতিমধ্যে ইনজেশন হচ্ছে।',
       retractSuccess: 'ফাইল প্রত্যাহার করা হয়েছে।',
       retractError: 'ফাইল প্রত্যাহার করতে ব্যর্থ।',
       deleteSuccess: 'ফাইল সফলভাবে মুছে ফেলা হয়েছে।',

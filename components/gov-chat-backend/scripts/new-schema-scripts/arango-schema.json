@@ -1010,6 +1010,13 @@
           "cacheEnabled": false,
           "storedValues": [],
           "inBackground": false
+        },
+        {
+          "type": "persistent",
+          "fields": ["iss_sub"],
+          "unique": true,
+          "sparse": true,
+          "name": "idx_users_iss_sub_unique"
         }
       ]
     },
@@ -1187,6 +1194,13 @@
           "cacheEnabled": false,
           "storedValues": [],
           "inBackground": false
+        },
+        {
+          "type": "persistent",
+          "fields": ["timestamp"],
+          "unique": false,
+          "sparse": false,
+          "name": "idx_analytics_timestamp"
         }
       ]
     },
@@ -2254,6 +2268,13 @@
           "cacheEnabled": false,
           "storedValues": [],
           "inBackground": false
+        },
+        {
+          "type": "persistent",
+          "fields": ["startTime"],
+          "unique": false,
+          "sparse": false,
+          "name": "idx_sessions_startTime"
         }
       ]
     },

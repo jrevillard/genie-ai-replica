@@ -537,6 +537,10 @@ export default {
       ingest: 'Ingérer',
       confirmIngestSelected: "Êtes-vous sûr de vouloir ingérer {'{'}count{'}'} fichier(s) sélectionné(s) ?",
       ingestQueuedSuccess: "{'{'}count{'}'} fichier(s) ont été mis en file d'attente pour ingestion.",
+      ingestQueuedWithDuplicates:
+        "{'{'}count{'}'} fichier(s) mis en file d'attente pour ingestion ; {'{'}duplicates{'}'} déjà en cours.",
+      ingestPartialQueuedWithDuplicates:
+        "{'{'}queued{'}'} fichier(s) mis en file d'attente pour ingestion sur {'{'}count{'}'} ; {'{'}duplicates{'}'} déjà en cours. Échec(s) : {'{'}detail{'}'}",
       ingestQueuedError: "Une erreur s'est produite lors du processus d'ingestion par lot.",
       ingestPartialFailure:
         "{'{'}successCount{'}'} fichier(s) ingéré(s) sur {'{'}count{'}'}. Échec(s) : {'{'}detail{'}'}",
@@ -1611,6 +1615,7 @@ export default {
       viewError: "Impossible de charger le fichier pour l'affichage.",
       ingestSuccess: "Le fichier a été mis en file d'attente pour ingestion avec succès.",
       ingestError: "Échec du démarrage du processus d'ingestion.",
+      ingestAlreadyRunning: "Ce fichier est déjà en cours d'ingestion.",
       retractSuccess: 'Le fichier a été rétracté avec succès.',
       retractError: 'Échec de la rétractation du fichier.',
       deleteSuccess: 'Fichier supprimé avec succès.',

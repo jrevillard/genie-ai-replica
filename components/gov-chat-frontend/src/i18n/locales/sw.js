@@ -534,6 +534,10 @@ export default {
       ingest: 'Ingiza',
       confirmIngestSelected: "Una uhakika unataka kuingiza faili {'{'}count{'}'} zilizochaguliwa?",
       ingestQueuedSuccess: "Faili {'{'}count{'}'} zimewekwa kwenye foleni ya kuingizwa.",
+      ingestQueuedWithDuplicates:
+        "Faili {'{'}count{'}'} zimewekwa kwenye foleni ya kuingizwa; {'{'}duplicates{'}'} zinaendelea tayari.",
+      ingestPartialQueuedWithDuplicates:
+        "Faili {'{'}queued{'}'} kati ya {'{'}count{'}'} zimewekwa kwenye foleni ya kuingizwa; {'{'}duplicates{'}'} zinaendelea tayari. Zimeshindwa: {'{'}detail{'}'}",
       ingestQueuedError: 'Hitilafu imetokea wakati wa mchakato wa uingizaji wa kundi.',
       ingestPartialFailure:
         "{'{'}successCount{'}'} kati ya {'{'}count{'}'} faili zimechakatwa. Zimeshindwa: {'{'}detail{'}'}",
@@ -1594,6 +1598,7 @@ export default {
       viewError: 'Haikuweza kupakia faili kwa kutazamwa.',
       ingestSuccess: 'Faili imewekwa kwenye foleni ya kuchakatwa kikamilifu.',
       ingestError: 'Imeshindwa kuanzisha mchakato wa uchakataji.',
+      ingestAlreadyRunning: 'Faili hii inaingizwa tayari.',
       retractSuccess: 'Faili imeondolewa kikamilifu.',
       retractError: 'Imeshindwa kuondoa faili.',
       deleteSuccess: 'Faili imefutwa kikamilifu.',

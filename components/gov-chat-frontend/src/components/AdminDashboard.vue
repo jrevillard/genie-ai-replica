@@ -3920,18 +3920,49 @@ export default {
               const successCount = res?.successCount ?? count;
               const failureCount = res?.failureCount ?? 0;
               const failed = (res?.results || []).filter((r) => !r.success);
+              // #1261: the backend counts a duplicate (dataprep's 409
+              // already-running carve-out) as a QUEUED row carrying
+              // `duplicate: true` — so successCount alone would read
+              // "10 queued" for a batch of 6 duplicates. Name both facts.
+              // Computed for EVERY branch: a mixed batch (duplicates + real
+              // failures) lands in the partial branch, which must not report
+              // the duplicates as newly queued either.
+              const duplicates = (res?.results || []).filter((r) => r.duplicate).length;
+              // The failure detail sentence — one construction for every
+              // failure arm; the success arm never renders it.
+              const detail = failed.map((r) => r.error || 'unknown error').join('; ');
+              // The NEWLY queued count: successCount includes the duplicate
+              // rows, which this batch never queued.
+              const queued = successCount - duplicates;
 
               if (failureCount === 0) {
-                this.showNotification(
-                  this.translate(
+                let queuedMessage;
+                let queuedSeverity = 'success';
+                if (duplicates > 0) {
+                  // The catalogue spells this key with the escaped braces
+                  // ({'{'}count{'}'}) every other admin key uses, so t()
+                  // answers literal tokens — the numbers go in post-hoc,
+                  // the sibling branches' shape. (The fallback carries the
+                  // numbers directly, so the no-$i18n path renders them too,
+                  // and its replaces are no-ops.)
+                  const dupToast = `${queued} file(s) queued for ingestion; ${duplicates} already in flight.`;
+                  queuedMessage = this.translate('admin.documents.ingestQueuedWithDuplicates', dupToast)
+                    .replace('{count}', queued)
+                    .replace('{duplicates}', duplicates);
+                  // queued === 0 (every selected file already in flight): the
+                  // batch queued NOTHING — the facts stay, the severity drops
+                  // to info; a green success would frame the no-op as an
+                  // accomplishment.
+                  if (queued === 0) queuedSeverity = 'info';
+                } else {
+                  queuedMessage = this.translate(
                     'admin.documents.ingestQueuedSuccess',
                     `${successCount} file(s) have been queued for ingestion.`
-                  ).replace('{count}', successCount),
-                  'success'
-                );
+                  ).replace('{count}', successCount);
+                }
+                this.showNotification(queuedMessage, queuedSeverity);
                 this.selectedDocuments = [];
               } else if (successCount === 0) {
-                const detail = failed.map((r) => r.error || 'unknown error').join('; ');
                 this.showNotification(
                   this.translate('admin.documents.ingestAllFailed', `All {count} file(s) failed: {detail}`)
                     .replace('{count}', count)
@@ -3940,8 +3971,23 @@ export default {
                 );
                 // Keep failed selections so the operator can retry
                 this.selectedDocuments = failed.map((r) => r.fileId);
+              } else if (duplicates > 0) {
+                // Mixed batch: report only the NEWLY queued count and name the
+                // duplicates. (The key rides the translate( line — the i18n
+                // census extraction is line-based — and the fallback carries
+                // the numbers directly, the sibling branches' shape.)
+                const dupFailToast = `${queued} of ${count} file(s) queued for ingestion; ${duplicates} already in flight. Failed: ${detail}`;
+                this.showNotification(
+                  this.translate('admin.documents.ingestPartialQueuedWithDuplicates', dupFailToast)
+                    .replace('{queued}', queued)
+                    .replace('{count}', count)
+                    .replace('{duplicates}', duplicates)
+                    .replace('{detail}', detail),
+                  'warning'
+                );
+                // Keep failed selections so the operator can retry
+                this.selectedDocuments = failed.map((r) => r.fileId);
               } else {
-                const detail = failed.map((r) => r.error || 'unknown error').join('; ');
                 this.showNotification(
                   this.translate(
                     'admin.documents.ingestPartialFailure',

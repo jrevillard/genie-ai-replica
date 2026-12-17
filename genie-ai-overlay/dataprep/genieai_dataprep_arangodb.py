@@ -29,7 +29,14 @@ from core.embedding_backend import (
     resolve_embedding_backend,
     resolved_embed_model,
 )
-from core.model_cache import MAX_SANE_MODEL_WINDOW_TOKENS, get_max_model_len, get_model_id, resolve_model_id
+from core.env import int_env
+from core.model_cache import (
+    MAX_SANE_MODEL_WINDOW_TOKENS,
+    get_max_model_len,
+    get_model_id,
+    resolve_model_id,
+    resolve_serving_window,
+)
 from core.model_http_policy import (
     AIOHTTP_CONNECT_TIMEOUT_SECONDS,
     CONTROL_PLANE_TIMEOUT_SECONDS,
@@ -277,16 +284,6 @@ from pydantic import ValidationError  # Import Pydantic validation error
 from rank_bm25 import BM25Okapi
 
 logger = CustomLogger("GENIE_DATAPREP_ARANGODB")
-
-
-def _env_int(name: str, default: int) -> int:
-    """Parse an int env var tolerantly: unset, empty (compose's default
-    injection) or non-numeric all fall back to the default instead of
-    crash-looping the service at import."""
-    try:
-        return int(os.getenv(name) or default)
-    except ValueError:
-        return default
 
 
 def _sanitize_output_tokens(value: int, default: int) -> int:
@@ -944,7 +941,7 @@ DATAPREP_CONTEXTUAL_MODEL = os.getenv("DATAPREP_CONTEXTUAL_MODEL", "")
 #
 # Deriving per install is the fix; a single literal cannot be correct for a T4
 # (2048) and a default install (65536) at the same time.
-DATAPREP_CONTEXTUAL_DOC_BUDGET = _env_int("DATAPREP_CONTEXTUAL_DOC_BUDGET", 0)
+DATAPREP_CONTEXTUAL_DOC_BUDGET = int_env("DATAPREP_CONTEXTUAL_DOC_BUDGET", 0)
 # ~4 chars/token for English prose + markdown. Same figure the budget comment
 # above has always used; the clamp in _resolve_doc_budget absorbs the error.
 CHARS_PER_TOKEN = 4
@@ -977,7 +974,7 @@ DERIVE_FALLBACK_WINDOW = 2048
 # falls back to raw chunks silently). Set 0 to let the window decide
 # entirely. Docs larger than the budget are truncated — Map-Reduce
 # hierarchical summarization is the future fix for that case.
-DATAPREP_CONTEXTUAL_DOC_BUDGET_DOC_LEVEL = _env_int("DATAPREP_CONTEXTUAL_DOC_BUDGET_DOC_LEVEL", 100000)
+DATAPREP_CONTEXTUAL_DOC_BUDGET_DOC_LEVEL = int_env("DATAPREP_CONTEXTUAL_DOC_BUDGET_DOC_LEVEL", 100000)
 # Strategy when CONTEXTUAL_RETRIEVAL_ENABLED=true:
 #   "per_chunk" (default) — one LLM call per chunk; each chunk gets a context
 #      tailored to its section (Anthropic recipe; highest quality, N calls/doc).
@@ -995,16 +992,18 @@ CONTEXTUAL_LABEL_RAW = os.getenv("CONTEXTUAL_LABEL_RAW", "true").lower() == "tru
 # legacy hard cap of 200 left no headroom, so under concurrent vLLM load the JSON
 # `{"context":"..."}` was truncated mid-string -> JSONDecodeError -> raw-chunk
 # fallback. 512 gives comfortable margin at no extra cost (the model stops early).
-CONTEXTUAL_MAX_TOKENS = _sanitize_output_tokens(_env_int("DATAPREP_CONTEXTUAL_MAX_TOKENS", 512), 512)
+CONTEXTUAL_MAX_TOKENS = _sanitize_output_tokens(int_env("DATAPREP_CONTEXTUAL_MAX_TOKENS", 512), 512)
 
 
 # Explicit statement of the context window (tokens) the LLM endpoint serves.
-# 0 = discover it at runtime from the endpoint (see _serving_model_window);
-# >0 = the deployer states it. The override is the only lever on a strict
-# OpenAI-compatible provider (its /v1/models carries no max_model_len, so
-# discovery never answers) and the way to state the window of a
-# DATAPREP_CONTEXTUAL_MODEL that is not the model the endpoint lists first.
-DATAPREP_MAX_MODEL_LEN = _sanitize_window_override(_env_int("DATAPREP_MAX_MODEL_LEN", 0))
+# 0 = discover it at runtime from the endpoint (see _serving_model_window):
+# the window of the model the requests name (DATAPREP_CONTEXTUAL_MODEL, else
+# VLLM_MODEL_ID), even when the endpoint lists that model after another one.
+# >0 = the deployer states it — the only lever on a strict OpenAI-compatible
+# provider (its /v1/models carries no max_model_len, so discovery never
+# answers). An override wins over discovery, so it also disables the
+# per-model lookup: state it only when discovery cannot answer.
+DATAPREP_MAX_MODEL_LEN = _sanitize_window_override(int_env("DATAPREP_MAX_MODEL_LEN", 0))
 
 # The embed path's override knob (#2844) — the deployer's statement of the
 # cap the embedding endpoint serves per input, when the /info probe cannot
@@ -1012,7 +1011,7 @@ DATAPREP_MAX_MODEL_LEN = _sanitize_window_override(_env_int("DATAPREP_MAX_MODEL_
 # discover it at runtime from the endpoint; the refusal posture when both
 # fail is the module's EmbedWindowUnusableError, never a guessed clamp.
 DATAPREP_EMBED_MAX_INPUT_LENGTH = _sanitize_window_override(
-    _env_int("DATAPREP_EMBED_MAX_INPUT_LENGTH", 0), name="DATAPREP_EMBED_MAX_INPUT_LENGTH"
+    int_env("DATAPREP_EMBED_MAX_INPUT_LENGTH", 0), name="DATAPREP_EMBED_MAX_INPUT_LENGTH"
 )
 
 # Spec 5.3: Externalized Prompt - Two-tier priority
@@ -1144,24 +1143,26 @@ def _build_vllm_client_and_window() -> tuple[AsyncOpenAI, str, int, bool]:
     both.
 
     The model the generation requests name — DATAPREP_CONTEXTUAL_MODEL when
-    set, the resolved model id otherwise — is what the window has to match,
-    and it is computed here.
+    set, VLLM_MODEL_ID otherwise — is what the window has to match, and it
+    is computed here WITHOUT a model-id read: when neither knob is set the
+    generation names the first-listed model anyway (the one plain discovery
+    answers for), and model_id is the field with no negative cache — a read
+    here would add an un-negatively-cached probe per client build on a down
+    endpoint (#1127's territory).
     """
     endpoint = os.getenv("VLLM_ENDPOINT", "")
+    # The name the generation requests carry: env knobs only, never a probe.
+    # The name is an optimization (per-model discovery), never a blocker —
+    # None falls through to plain first-listed discovery, and the window
+    # resolution below still runs (and still reports its own failure) before
+    # the client build raises.
+    named_model = DATAPREP_CONTEXTUAL_MODEL.strip() or os.getenv("VLLM_MODEL_ID", "") or None
     # The window FIRST: its own failure (no answer, no max_model_len) must
     # still be reported even when the client build below fails — otherwise
     # the loud fallback warning is unreachable exactly when the endpoint is
     # down, and the operator gets a client error that names no remedy.
-    window, authoritative = _serving_model_window(endpoint)
+    window, authoritative = _serving_model_window(endpoint, model=named_model)
     client, model = _build_vllm_client(endpoint)
-    # The mismatch check compares the model the request names with the one the
-    # endpoint lists first: the explicit contextual model when it is set, the
-    # resolved model id otherwise. It only makes sense for a DISCOVERED
-    # window — an override is the operator's own statement (they set it
-    # precisely because discovery could not answer), and the fail-closed
-    # fallback is a guess, not a model.
-    if DATAPREP_MAX_MODEL_LEN <= 0 and authoritative:
-        _warn_on_contextual_model_mismatch(endpoint, window, DATAPREP_CONTEXTUAL_MODEL.strip() or model)
     return client, model, window, authoritative
 
 
@@ -1224,21 +1225,25 @@ def _warn_once(key: str, message: str) -> None:
     logger.warning(message)
 
 
-def _serving_model_window(endpoint: str) -> tuple[int, bool]:
+def _serving_model_window(endpoint: str, model: str | None = None) -> tuple[int, bool]:
     """The serving model's context window in tokens, in three tiers.
 
     1. DATAPREP_MAX_MODEL_LEN (import-time constant) wins — the deployer's
        explicit statement of the window the endpoint serves. It is the lever
        for a strict OpenAI-compatible provider that serves /v1/models without
-       a ``max_model_len`` field (discovery can never answer there), and for
-       a deployment whose context model (DATAPREP_CONTEXTUAL_MODEL) is not
-       the one the endpoint lists first (see the mismatch note below). When
-       it disagrees with the served window, that is warned about too: an
+       a ``max_model_len`` field (discovery can never answer there). An
+       override wins over discovery, so it also disables the per-model
+       lookup: state it only when discovery cannot answer. When it
+       disagrees with the served window, that is warned about too: an
        override larger than what the server accepts recreates exactly the
        silent overflow this issue exists to stop.
-    2. Otherwise the endpoint is probed (core/model_cache.py): the window the
-       vLLM server actually serves, TTL-cached and sharing the probe with
-       model-id detection — the same pattern as chatqna's _get_max_model_len.
+    2. Otherwise the endpoint is probed (core/model_cache.py) — the window
+       *model* names when the payload lists it (its OWN window, even from a
+       non-first entry), the first-listed entry otherwise. The tier rule
+       lives in ``core.model_cache.resolve_serving_window``, which also
+       names the tier that answered — this wrapper routes its knob-specific
+       warnings off that fact. TTL-cached and sharing the probe with
+       model-id detection.
     3. The explicit fallback (DERIVE_FALLBACK_WINDOW, the smallest supported
        profile) when the probe has no answer, with a warning naming the
        consequence and the remedy.
@@ -1250,21 +1255,30 @@ def _serving_model_window(endpoint: str) -> tuple[int, bool]:
     the GPU node and the copy goes stale in every direction at once. The
     endpoint is the source of truth.
 
-    Tiering stays here rather than in core/model_cache.py: that module owns
-    the probe and the cache, but the two consumers of ONE probe legitimately
-    disagree on the no-answer posture — dataprep sizes a request budget and
-    fails CLOSED (the smallest profile: a budget that fits nowhere fails
-    visibly), chatqna asks the model to answer and falls back to the
-    project-standard Granite window. Consolidating them is a separate change
-    from this one.
+    The TIER RULE is core's since #1202 (``resolve_serving_window``, shared
+    with chatqna's _get_max_model_len); what stays here is this consumer's
+    no-answer posture (fail closed to the smallest profile) and its knob-
+    named warnings. ``model`` is the model the generation requests name —
+    DATAPREP_CONTEXTUAL_MODEL when set, VLLM_MODEL_ID otherwise, None when
+    neither knob is set (the generation names the first-listed model, whose
+    window plain discovery answers). When discovery answered with a window
+    that is NOT that model's own (the model is unlisted, its name fits
+    several ids, or its value cannot serve as a window), the first-listed
+    window is used and the mismatch guard below fires — the contexts could
+    be sized for the wrong model.
 
     Returns ``(window, authoritative)``. ``authoritative`` is False for the
     fail-closed fallback — a GUESS, not knowledge of the served window — and
     the budget resolver uses that to leave an operator's explicit budget
     alone instead of capping it against a number nobody knows.
     """
-    discovered = get_max_model_len(endpoint)
-    if DATAPREP_MAX_MODEL_LEN > 0:
+    window, authoritative, source = resolve_serving_window(
+        endpoint, override=DATAPREP_MAX_MODEL_LEN, fallback=DERIVE_FALLBACK_WINDOW, model=model
+    )
+    if source == "override":
+        # Only this tier needs the discovered value (the mismatch comparison);
+        # the resolver already read it on the discovery tiers.
+        discovered = get_max_model_len(endpoint)
         if discovered and discovered != DATAPREP_MAX_MODEL_LEN:
             _warn_once(
                 f"override|{endpoint}",
@@ -1273,21 +1287,31 @@ def _serving_model_window(endpoint: str) -> tuple[int, bool]:
                 f"{DATAPREP_MAX_MODEL_LEN} are rejected when it is the larger of the two, and the "
                 f"batches fall back to raw chunks. Align the override with the served window.",
             )
-        return DATAPREP_MAX_MODEL_LEN, True
-    if discovered:
-        return discovered, True
-
-    _warn_once(
-        f"fallback|{endpoint}",
-        f"Contextual Retrieval: no model window discovered at VLLM_ENDPOINT={endpoint or '<unset>'}; "
-        f"deriving document-context budgets from the fail-closed fallback of {DERIVE_FALLBACK_WINDOW} "
-        f"tokens (the smallest profile we support) — larger documents get their context truncated to "
-        f"that budget. Make the endpoint answer the /v1/models probe (failures logged by "
-        f"core.model_cache), set DATAPREP_MAX_MODEL_LEN to the window it serves, or set the "
-        f"document-context budget explicitly (DATAPREP_CONTEXTUAL_DOC_BUDGET, or "
-        f"DATAPREP_CONTEXTUAL_DOC_BUDGET_DOC_LEVEL under the doc_level strategy).",
-    )
-    return DERIVE_FALLBACK_WINDOW, False
+        return window, True
+    if not authoritative:
+        _warn_once(
+            f"fallback|{endpoint}",
+            f"Contextual Retrieval: no model window discovered at VLLM_ENDPOINT={endpoint or '<unset>'}; "
+            f"deriving document-context budgets from the fail-closed fallback of {DERIVE_FALLBACK_WINDOW} "
+            f"tokens (the smallest profile we support) — larger documents get their context truncated to "
+            f"that budget. Make the endpoint answer the /v1/models probe (failures logged by "
+            f"core.model_cache), set DATAPREP_MAX_MODEL_LEN to the window it serves, or set the "
+            f"document-context budget explicitly (DATAPREP_CONTEXTUAL_DOC_BUDGET, or "
+            f"DATAPREP_CONTEXTUAL_DOC_BUDGET_DOC_LEVEL under the doc_level strategy).",
+        )
+        return window, False
+    if model and source in ("first-listed", "ambiguous"):
+        # The resolver said so: the named model is unlisted, its name is
+        # ambiguous (it fits several ids), or its value cannot serve as a
+        # window — and the FIRST-listed entry's window served instead. A
+        # named model whose own entry answered ("named") never reaches
+        # here — even when its window value happens to equal the first
+        # entry's. The guard compares the names and points at the override;
+        # an ambiguous name is compared WITHOUT the base-name tolerance
+        # (the tolerance that reads an alias as the same model would hide
+        # the coin flip between two models).
+        _warn_on_contextual_model_mismatch(endpoint, window, model, strict=source == "ambiguous")
+    return window, True
 
 
 # ── the EMBED window (#2844) ─────────────────────────────────────────────────
@@ -1624,18 +1648,22 @@ def render_embed_failure(message: str) -> str:
     )
 
 
-def _warn_on_contextual_model_mismatch(endpoint: str, window: int, named_model: str) -> None:
-    """Warn when the model the request names is not the model the endpoint lists first.
+def _warn_on_contextual_model_mismatch(endpoint: str, window: int, named_model: str, strict: bool = False) -> None:
+    """Warn when the served window is NOT the model the requests name.
 
-    Discovery reads the FIRST entry of /v1/models (core/model_cache.py), so the
-    window it reports is that model's. The contexts are generated by
-    DATAPREP_CONTEXTUAL_MODEL when it is set, and otherwise by the resolved
-    model id (VLLM_MODEL_ID or the discovered one). A vLLM server hosting
-    several models can then serve a smaller window for the model that answers
-    than the one discovery reported — the budget would be sized for the wrong
-    model and the request would be rejected (silently falling back to raw
-    chunks). The mismatch cannot be resolved from here (the probe exposes one
-    model), so it is surfaced and the operator is pointed at the override.
+    Called only when discovery answered from the FIRST-listed entry while a
+    model was named (the resolver's ``"first-listed"`` or ``"ambiguous"``
+    source): that model is unlisted in /v1/models, its name fits several
+    ids, or its value cannot serve as a window — so the first-listed
+    entry's window was used. ``strict`` (the ambiguous case) drops the
+    base-name tolerance: an alias read as "the same model" would silence
+    the alarm on a coin flip between two models. A named model whose own entry
+    answered is served its own window and never reaches here. The contexts
+    are generated by DATAPREP_CONTEXTUAL_MODEL when it is set, and otherwise
+    by the resolved model id (VLLM_MODEL_ID or the discovered one); a window
+    sized for a different model can get every context request rejected
+    (silently falling back to raw chunks). The mismatch cannot be resolved
+    from here, so it is surfaced and the operator is pointed at the override.
     """
     discovered_model = get_model_id(endpoint)
     if not discovered_model:
@@ -1647,7 +1675,14 @@ def _warn_on_contextual_model_mismatch(endpoint: str, window: int, named_model: 
     # can serve different windows, so the full ids are compared then.
     discovered_ns, _, discovered_base = discovered_model.rpartition("/")
     named_ns, _, named_base = named_model.rpartition("/")
-    same_model = discovered_model == named_model if discovered_ns and named_ns else discovered_base == named_base
+    if strict:
+        # The named model's name fits SEVERAL ids: comparing by base name
+        # would read any of them as "the same model" and silence the alarm
+        # on a coin flip between windows that differ by an order of
+        # magnitude. Full ids only.
+        same_model = discovered_model == named_model
+    else:
+        same_model = discovered_model == named_model if discovered_ns and named_ns else discovered_base == named_base
     if same_model:
         return
     _warn_once(

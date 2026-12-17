@@ -14,7 +14,7 @@ const { translateWholeAnswer } = require('../services/translation/whole-answer')
 const { isAgentPathEnabled } = require('../services/agent-routing');
 const { proxyAgentRun } = require('../services/agent-frame-writer');
 const { AgentJsonTurnError } = require('../services/agent-json-result');
-const { emptyStreamMetadata, clientFacingMetadata } = require('../services/agent-run-contract');
+const { emptyStreamMetadata, clientFacingMetadata, SEAM_NO_ANSWER_MESSAGE } = require('../services/agent-run-contract');
 const {
   normalizeRequestedLanguage,
   wantsTranslation,
@@ -709,7 +709,7 @@ module.exports = (queryService) => {
           doneState.handled = true;
           writeSSEFrame(res, {
             type: 'error',
-            message: 'the upstream stream ended without an answer',
+            message: SEAM_NO_ANSWER_MESSAGE,
             code: 'CHATQNA_STREAM_ERROR'
           });
           res.end();

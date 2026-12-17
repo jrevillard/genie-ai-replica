@@ -4,7 +4,7 @@ const axios = require('axios');
 const { trace } = require('@opentelemetry/api');
 const { logger, spanAttrs } = require('../shared-lib');
 const { agentRunUrl } = require('./agent-routing');
-const { parseAgentSeamLine } = require('./agent-seam-parser');
+const { parseAgentSeamLine, seamSpoke } = require('./agent-seam-parser');
 const {
   resolveUpstreamTimeoutMs,
   deriveDeadlineMs,
@@ -12,6 +12,7 @@ const {
   assembleAgentMetadata,
   captureRunStart,
   seamRunOutcome,
+  SEAM_NO_ANSWER_MESSAGE,
   createAgentRunAttribution,
   readUpstreamBody,
   passthroughBody,
@@ -981,11 +982,15 @@ async function proxyAgentRun({
   // chunk handler and the end-of-stream remainder flush.
   const handleSeamDataLine = (dataContent) => {
     const parsed = parseAgentSeamLine(dataContent);
+    // The shared depth predicate: ANY parsed seam content counts as spoken.
+    seamContentSeen = seamContentSeen || seamSpoke(parsed);
     if (parsed.type === 'event') {
-      seamContentSeen = true;
       onSeamEvent(parsed.event);
     } else if (parsed.type === 'usage_record') {
-      seamContentSeen = true;
+      // seamContentSeen is covered by the shared seamSpoke predicate above
+      // (a usage record spoke — the JSON sibling's own boundary test pins
+      // it); prd's terminalSeen marks the same record for the truncation
+      // checks below.
       terminalSeen = true;
       // The failure latch: a usage record that arrives AFTER the terminal
       // (the stream's own teardown) must not overwrite the record the
@@ -1041,8 +1046,9 @@ async function proxyAgentRun({
       handleSeamDataLine(remainder.slice(6));
     }
     buffer = '';
-    // An event-less stream — not one byte of seam content arrived — means
-    // the agent service crashed after the SSE 200 headers, or a proxy
+    // An event-less stream — no PARSEABLE seam content arrived (a stream of
+    // nothing but unparseable lines counts: nothing usable was delivered) —
+    // means the agent service crashed after the SSE 200 headers, or a proxy
     // returned 200 with an empty body. The legacy lane's contract applies —
     // the error frame ends it honestly ("the upstream stream ended without
     // an answer"), the doc stays unanswered — because a terminal here would
@@ -1053,7 +1059,7 @@ async function proxyAgentRun({
     // answered-empty turn.
     if (!seamContentSeen) {
       logger.error('AgentFrameWriter.agent_stream_ended_without_answer', { queryId });
-      finishWithErrorFrame('the upstream stream ended without an answer', 'AGENT_STREAM_ERROR', 'interrupted');
+      finishWithErrorFrame(SEAM_NO_ANSWER_MESSAGE, 'AGENT_STREAM_ERROR', 'interrupted');
       return;
     }
     doAgentTerminal();

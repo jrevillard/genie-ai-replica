@@ -5327,6 +5327,13 @@ test:okf-server:
       changes:
         - "components/okf-server/**/*"
         - "components/shared/**/*"
+        # The shared/lib import-contract gate lives in this job's jest roots
+        # (../shared/lib/__tests__), and its subject is every component whose
+        # IMAGE carries shared/lib — a deep import spelled at the wrong depth
+        # resolves under Jest and answers MODULE_NOT_FOUND in the container.
+        # Without this path a document-repository-only MR never runs the gate
+        # that guards it.
+        - "components/document-repository/**/*"
         # The cross-boundary route contract test reads the frontend service
         # sources — without these paths a frontend-only repoint of a URL
         # never runs the guard, which is exactly the drift it exists to

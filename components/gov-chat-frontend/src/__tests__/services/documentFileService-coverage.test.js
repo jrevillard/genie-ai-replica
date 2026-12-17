@@ -61,7 +61,10 @@ describe('documentFileService — batch + logs', () => {
   it('ingest / retract / delete-multiple hit the batch routes', async () => {
     httpService.post.mockResolvedValue(ok({}));
     await documentFileService.ingestFile('f1');
-    expect(httpService.post).toHaveBeenCalledWith('/files/f1/ingest');
+    // This suite owns the ROUTE, not the silence policy: the shape of the
+    // call (which statuses the ingest call silences) is pinned by
+    // documentFileService.test.js, its single owner.
+    expect(httpService.post.mock.calls[0][0]).toBe('/files/f1/ingest');
     await documentFileService.ingestMultipleFiles(['f1', 'f2']);
     expect(httpService.post).toHaveBeenLastCalledWith('/files/ingest', { fileIds: ['f1', 'f2'] });
     await documentFileService.retractMultipleFiles(['f1']);

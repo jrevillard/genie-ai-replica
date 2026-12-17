@@ -1402,6 +1402,41 @@ describe('FileDetailsDialog', () => {
         expect(wrapper.vm.isLoading).toBe(false);
         expect(wrapper.emitted('close')).toBeFalsy();
       });
+
+      it('shows an info notification (not an error) when the ingest is already running (409 — #1261)', async () => {
+        mockGetFileMetadata.mockResolvedValue(createMockFile({ labels: ['Service A'] }));
+        // The httpService reject envelope for a non-401: {status, statusText, data, message}.
+        mockIngestFile.mockRejectedValue({
+          status: 409,
+          statusText: 'Conflict',
+          data: { success: false, error: 'Conflict', message: 'An ingest for this file is already running.' },
+          message: 'An ingest for this file is already running.'
+        });
+
+        const wrapper = createFileDetailsDialogWrapper();
+        await wrapper.vm.$nextTick();
+        await wrapper.vm.$nextTick();
+
+        wrapper.vm.file = createMockFile({ labels: ['Service A'] });
+        wrapper.vm.editableFile.labels = ['Service A'];
+        wrapper.vm.knowledgeHierarchy = createMockHierarchy('en');
+        wrapper.vm.englishKnowledgeHierarchy = createMockHierarchy('en');
+        await wrapper.vm.$nextTick();
+
+        mockEventBusEmit.mockClear();
+        await wrapper.vm.confirmIngest();
+
+        const emissions = mockEventBusEmit.mock.calls.filter((c) => c[0] === 'notification:show');
+        // An ingest already running is not a failure: exactly one informational
+        // toast, no red one — and the message says WHICH case it is (an info
+        // toast with the wrong text would read as a failure).
+        const info = emissions.find(([, n]) => n.type === 'info');
+        expect(info).toBeTruthy();
+        expect(info[1].message).toMatch(/already being ingested/i);
+        expect(emissions.some(([, n]) => n.type === 'error')).toBe(false);
+        expect(wrapper.vm.isLoading).toBe(false);
+        expect(wrapper.emitted('close')).toBeFalsy();
+      });
     });
 
     describe('confirmRetract error path', () => {

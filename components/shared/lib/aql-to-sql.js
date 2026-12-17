@@ -1450,6 +1450,18 @@ class AqlToSqlTranslator {
           throw new AqlUnsupportedShapeError(
             "An UPDATE payload value could not be read: the payload's closing brace is missing."
           );
+        } else {
+          // The payload reader opens at a literal brace only, so a payload
+          // written as an EXPRESSION (`WITH MERGE(...)`, a bind variable)
+          // matched nothing: the statement silently became the SELECT the
+          // FOR-loop assembly produces - a WRITE that reads as a READ
+          // writes nothing and says nothing (#2860). Refusing is the honest
+          // floor, the same contract as the never-closed payload above.
+          throw new AqlUnsupportedShapeError(
+            'An UPDATE payload could not be read: the statement carries no `{ … }` payload literal after WITH, ' +
+              'and an expression payload is not supported by the FOR-loop translation - ' +
+              'the write must not degrade into a read.'
+          );
         }
       } else if (clause.type === 'REMOVE') {
         const match = clause.content.match(/(\w+)\s+IN\s+(\w+)/i);
@@ -1483,10 +1495,12 @@ class AqlToSqlTranslator {
       return { sql: finalSql, params, type };
     }
     {
-      // An UPDATE clause that could not be assembled (no `IN <coll>`, no
-      // `WITH` payload) leaves the statement the SELECT it was: the
-      // filters it collected are put back as ONE WHERE so none is lost
-      // and the SQL stays valid (#2577 review).
+      // An UPDATE clause that could not be assembled — the payload was
+      // read but no `IN <coll>` target matched — leaves the statement the
+      // SELECT it was: the filters it collected are put back as ONE WHERE
+      // so none is lost and the SQL stays valid (#2577 review). The
+      // unreadable-payload cases are refused above (#2564, #2860); the
+      // unmatched-target case is the filed defect #2869.
       if (updateParts) {
         // The RETURN-level filters are NOT re-added here: the SELECT
         // projection already carries the RETURN text, WHERE included

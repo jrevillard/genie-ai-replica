@@ -1065,6 +1065,28 @@ const testSuite = [
     expectedErrorCode: 'aql_unsupported_shape'
   },
   {
+    description:
+      '[#2860-1] a FOR-loop UPDATE with an expression payload is refused, not degraded into a SELECT (#2860)',
+    // The payload reader only opens at a literal brace (`WITH {`): a
+    // payload written as an expression (`WITH MERGE(KEEP(u, [...]), {...})`,
+    // the erasure-tombstone shape) matched nothing, and the statement
+    // silently became the SELECT the FOR-loop assembly produces - a WRITE
+    // that reads as a READ writes nothing and says nothing.
+    aql: `FOR u IN users FILTER u._key == :k UPDATE u WITH MERGE(KEEP(u, ['a']), { updatedAt: DATE_NOW() }) IN users`,
+    expectedError: 'UPDATE payload could not be read',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2860-2] a FOR-loop UPDATE with a bind-variable payload is refused too (#2860)',
+    // A bind variable is an expression payload of its own: the same
+    // fall-through made the statement a SELECT, never a write.
+    aql: `FOR u IN users FILTER u._key == :k UPDATE u WITH @patch IN users`,
+    expectedError: 'UPDATE payload could not be read',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
     description: '[#2564-11] a REMOVE filter keeps the loop prefix its literal holds (#2564)',
     // The loop variable's prefix is stripped from the filter - but not
     // from inside a string literal: the literal is a VALUE, and

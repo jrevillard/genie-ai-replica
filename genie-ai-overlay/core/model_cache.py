@@ -33,6 +33,7 @@ import time
 
 import httpx
 
+from core.env import int_env
 from core.model_http_policy import PROBE_TIMEOUT_SECONDS, endpoint_auth_headers, endpoint_verify
 
 logger = logging.getLogger(__name__)
@@ -50,19 +51,22 @@ NEGATIVE_CACHE_TTL = 60
 MAX_SANE_MODEL_WINDOW_TOKENS = 10_000_000
 
 # endpoint_url -> {"model_id": str|None, "max_model_len": int|None,
+#                  "windows": dict|None (the per-model map; None on a failure stub),
 #                  "ts": float|None (None on a failure stub),
 #                  "last_fail_ts": float|missing (stamped on failure only)}
 _cache: dict[str, dict] = {}
+
+# The fields a failed probe is negatively cached for: the request-path and
+# ingest-budget reads. model_id deliberately stays out (its consumers keep
+# retrying on every call — #1127's territory).
+_NEGATIVELY_CACHED_FIELDS = ("max_model_len", "windows")
 
 
 def _resolve_ttl(ttl_seconds: int | None) -> int:
     """Return the effective TTL: explicit arg > env var > default."""
     if ttl_seconds is not None:
         return ttl_seconds
-    try:
-        return int(os.getenv("MODEL_DETECT_TTL", MODEL_TTL_DEFAULT))
-    except ValueError:
-        return MODEL_TTL_DEFAULT
+    return int_env("MODEL_DETECT_TTL", MODEL_TTL_DEFAULT)
 
 
 def _probe(endpoint_url: str) -> dict | None:
@@ -173,7 +177,7 @@ def _cached_field(endpoint_url: str, ttl_seconds: int | None, field: str):
     # cache window, answer from the cached entry (stale values when some
     # exist, None otherwise) without re-probing.
     last_fail_ts = entry.get("last_fail_ts") if entry else None
-    if field in ("max_model_len", "windows") and last_fail_ts is not None and (now - last_fail_ts) < NEGATIVE_CACHE_TTL:
+    if field in _NEGATIVELY_CACHED_FIELDS and last_fail_ts is not None and (now - last_fail_ts) < NEGATIVE_CACHE_TTL:
         return entry[field]
 
     # Cache miss or expired — re-probe.
@@ -203,13 +207,13 @@ def _cached_field(endpoint_url: str, ttl_seconds: int | None, field: str):
     if probed is not None:
         logger.warning("model_cache: %s/v1/models returned an entry with no model id", endpoint_url)
     if entry:
-        if field in ("max_model_len", "windows"):
+        if field in _NEGATIVELY_CACHED_FIELDS:
             entry["last_fail_ts"] = now
         if probed is None:
             logger.info("model_cache: probe failed for %s, serving stale cached value", endpoint_url)
         return entry[field]
 
-    if field in ("max_model_len", "windows"):
+    if field in _NEGATIVELY_CACHED_FIELDS:
         # ts stays None: a failure stub must never satisfy the success-TTL
         # hit branch (that would let model-id consumers ride the stub for a
         # full TTL instead of retrying), only last_fail_ts governs here.
@@ -294,21 +298,26 @@ def resolve_serving_window(
     override: int = 0,
     fallback: int = 0,
     model: str | None = None,
-) -> tuple[int, bool]:
+) -> tuple[int, bool, str]:
     """The serving model's context window, in the shared three-tier rule
     (#1202): the deployer's override wins, then discovery — the named model's
     own window when one is named, the payload's first entry otherwise — then
     the caller's fallback.
 
-    Returns ``(window, authoritative)``. ``authoritative`` is False only for
-    the fallback tier: a GUESS, not knowledge of the served window. The
-    no-answer POSTURE is the caller's, parameterized by the ``fallback``
-    value plus this flag — dataprep fails closed (the smallest supported
-    profile) and refuses to cap an operator's budget against a non-
-    authoritative answer; chatqna falls back to the project-standard Granite
-    window and ignores the flag. The knob-specific warnings (override vs
-    served mismatch, the fail-closed remedy) name each consumer's own env
-    vars and stay at the call sites.
+    Returns ``(window, authoritative, source)``. ``authoritative`` is False
+    only for the fallback tier: a GUESS, not knowledge of the served window.
+    ``source`` names the tier that answered — ``"override"``, ``"named"``
+    (the named model's OWN entry), ``"first-listed"`` (the payload's first
+    entry, reached either with no model named or because the named model is
+    unlisted / has an unusable value), ``"fallback"`` — so a consumer that
+    must warn "this window may not be your model's" keys on the fact, not
+    on a value comparison. The no-answer POSTURE is the caller's,
+    parameterized by the ``fallback`` value plus the flags — dataprep fails
+    closed (the smallest supported profile) and refuses to cap an operator's
+    budget against a non-authoritative answer; chatqna falls back to the
+    project-standard Granite window and ignores both flags. The knob-specific
+    warnings (override vs served mismatch, the fail-closed remedy) name each
+    consumer's own env vars and stay at the call sites.
 
     Args:
         endpoint_url: Base URL of the vLLM server; empty = no discovery.
@@ -322,15 +331,15 @@ def resolve_serving_window(
             payload lists it.
     """
     if override > 0:
-        return override, True
+        return override, True, "override"
     if model:
         named = get_max_model_len(endpoint_url, model=model)
         if named:
-            return named, True
+            return named, True, "named"
     discovered = get_max_model_len(endpoint_url)
     if discovered:
-        return discovered, True
-    return fallback, False
+        return discovered, True, "first-listed"
+    return fallback, False, "fallback"
 
 
 class TokenCountError(ValueError):

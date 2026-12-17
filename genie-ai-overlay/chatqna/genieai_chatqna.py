@@ -460,8 +460,9 @@ logflag = os.getenv("LOGFLAG", True)
 
 
 def _env_float(name: str, default: float) -> float:
-    """Parse a float env var tolerantly — same contract as ``_env_int``:
-    unset, set-to-empty, or non-numeric values fall back to the default."""
+    """Parse a float env var tolerantly — same contract as
+    ``core.env.int_env``: unset, set-to-empty, or non-numeric values fall
+    back to the default."""
     try:
         return float(os.getenv(name) or default)
     except ValueError:
@@ -883,7 +884,7 @@ def _get_max_model_len() -> int:
     probe per call on a dead endpoint (#1127's territory), and the plain
     first-listed discovery is exactly the pre-#1202 behavior.
     """
-    window, _authoritative = resolve_serving_window(
+    window, _authoritative, _source = resolve_serving_window(
         _LLM_DISCOVERY_ENDPOINT,
         override=int_env("MAX_MODEL_LEN_TEXTGEN", 0),
         fallback=MAX_MODEL_LEN_TEXTGEN,

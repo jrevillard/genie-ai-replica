@@ -1414,9 +1414,12 @@ class TestTheEnvReferencePageKeepsEveryReadRow:
         the subscript branch matches nothing there — deleting it would keep
         every green test green. This fixture pins each shape the walk claims:
         the four call shapes (os.getenv, an ``os.environ.get`` attribute
-        call, a ``*_env``-suffixed parser, an ``_env``-prefixed parser such
-        as the module's ``_env_int``), the subscript read, and the two
-        non-reads (a subscript WRITE and a non-os subscript).
+        call, a ``*_env``-suffixed parser such as ``core.env.int_env`` —
+        the shape the module's int knobs read through since #1203 — and an
+        ``_env``-prefixed parser, pinned by the synthetic module below: no
+        production reader uses that shape since the consolidation), the
+        subscript read, and the two non-reads (a subscript WRITE and a
+        non-os subscript).
         """
         synthetic = (
             "A = os.getenv('DATAPREP_GETENV_SHAPE', 'x')\n"

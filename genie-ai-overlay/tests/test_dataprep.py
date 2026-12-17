@@ -3849,6 +3849,25 @@ class TestContextualRetrieval:
         assert window == 65536
         assert dp_module.logger.warning.call_args_list == []
 
+    def test_a_nonfirst_named_model_with_an_identical_window_does_not_alarm(self, monkeypatch):
+        """A named contextual model listed after the first entry whose window
+        VALUE equals the first entry's: the window it is served IS its own
+        (resolved from its entry, not from the first-listed one) — warning
+        "the discovered window may not be the one your model serves" would be
+        factually false. The tier source, not a value comparison, decides."""
+        _model_endpoint(
+            monkeypatch,
+            entries=[
+                {"id": "small-model", "max_model_len": 4096},
+                {"id": "contextual-model", "max_model_len": 4096},
+            ],
+        )
+        monkeypatch.setattr(dp_module, "DATAPREP_CONTEXTUAL_MODEL", "contextual-model")
+        dp_module.logger.warning.reset_mock()
+        _client, _model, window, _authoritative = dp_module._build_vllm_client_and_window()
+        assert window == 4096
+        assert dp_module.logger.warning.call_args_list == []
+
     def test_the_named_model_read_adds_no_model_id_lookup(self, monkeypatch):
         """The name the generation requests carry is read from the env only:
         with no DATAPREP_CONTEXTUAL_MODEL and no VLLM_MODEL_ID, the generation

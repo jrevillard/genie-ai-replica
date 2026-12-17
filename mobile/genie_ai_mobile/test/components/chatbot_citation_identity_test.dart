@@ -126,4 +126,51 @@ void main() {
     // citation, whatever the source type.
     expect(related.length, 1);
   });
+
+  testWidgets('a malformed source row degrades instead of failing the load', (
+    tester,
+  ) async {
+    // A backend payload whose source_documents carries a non-object entry
+    // (a bare string) must not throw out of the citation merge: the row
+    // has no known identity, so it merges by containment like any
+    // id-less row, and the load keeps the rest of the sources.
+    final chatKey = GlobalKey<ChatBotComponentState>();
+    List<dynamic> related = <dynamic>[];
+    final mock = ChatbotMockClient(
+      tree,
+      conversationMessages: const [
+        {
+          'role': 'assistant',
+          'content': 'The first answer.',
+          'metadata': {
+            'source_documents': ['a malformed row'],
+          },
+        },
+        {
+          'role': 'assistant',
+          'content': 'The second answer.',
+          'metadata': {
+            'source_documents': [
+              'a malformed row',
+              {'document_id': 'doc-1', 'document_name': 'Report.pdf'},
+            ],
+          },
+        },
+      ],
+    );
+    mockChatbotConfigAsset(tester, configBytes);
+    await pumpChatBot(
+      tester,
+      mock,
+      chatKey: chatKey,
+      onRelatedDocumentsUpdate: (rows) => related = rows,
+    );
+
+    await chatKey.currentState!.loadConversation('conv-1');
+    await tester.pumpAndSettle();
+
+    // The malformed row is inert: no crash, no loadError — the malformed
+    // row once (containment dedupe) and the valid row beside it.
+    expect(related.length, 2);
+  });
 }

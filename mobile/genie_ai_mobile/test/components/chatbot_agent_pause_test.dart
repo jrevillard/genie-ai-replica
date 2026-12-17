@@ -211,10 +211,12 @@ class _HangingDecisionMockClient extends _PauseMockClient {
   }
 }
 
-/// The mock whose FIRST decision is refused in-stream (the resumed run's
-/// terminal error frame carrying `code: AGENT_RESUME_REFUSED`, #2419): the
-/// pause is decidable again and the card must come back with the reason.
-/// A second decision answers normally.
+/// The mock whose decision POST is accepted but whose resumed run ends on
+/// an in-stream error frame carrying `code: AGENT_RESUME_REFUSED`: the
+/// frame must end the turn like any error frame — the dismissed card stays
+/// dismissed (no server writes this marker anymore; the endpoints'
+/// refusals arrive as the decision POST's own non-200 answers, which the
+/// caller's refusal policy handles).
 class _RefusingDecisionMockClient extends _PauseMockClient {
   _RefusingDecisionMockClient(super.tree);
 
@@ -441,36 +443,60 @@ void main() {
   );
 
   testWidgets(
-    'an in-stream resume refusal re-opens the pause card with its reason and the pause is decidable again',
+    'an in-stream error frame carrying AGENT_RESUME_REFUSED ends the turn — the card does not come back',
     (tester) async {
-      // #2419(b): the decision POST was accepted, then the resumed run
-      // refused in-stream (AGENT_RESUME_REFUSED). The server reverted the
-      // decision, so the client must offer it again instead of losing it.
+      // The single-use fact lives in the agent's store: no server relays a
+      // resume refusal as an in-stream frame anymore. The frame, whatever
+      // its code, must end the turn like any error frame — the dismissed
+      // card stays dismissed, and no retry POST fires itself.
       final mock = _RefusingDecisionMockClient(tree);
       await mountPaused(tester, mock);
 
       await tester.tap(find.byKey(const ValueKey('agent_pause_approve')));
       await tester.pumpAndSettle();
 
-      // The card is back on screen, carrying the refusal reason.
-      expect(find.byKey(const ValueKey('agent_pause_card')), findsOneWidget);
-      expect(find.byKey(const ValueKey('agent_pause_refusal')), findsOneWidget);
+      expect(find.byKey(const ValueKey('agent_pause_card')), findsNothing);
+      expect(find.byKey(const ValueKey('agent_pause_refusal')), findsNothing);
       expect(
         find.text('the pause path is not served by this deployment'),
-        findsOneWidget,
+        findsNothing,
       );
-      // The empty resumed bubble is gone: nothing of the refused run stays.
-      expect(find.textContaining('Booked.'), findsNothing);
-      // And the decision is possible again.
-      expect(pauseButtonOf(tester, 'agent_pause_approve').onPressed, isNotNull);
+      expect(mock.decisionPaths, hasLength(1));
+    },
+  );
+
+  testWidgets(
+    'a decision POST that never answers re-arms the controls when the send times out',
+    (tester) async {
+      // A hung connection must not pin the deciding window forever: the
+      // opener's send carries a timeout, the failure surfaces, and the
+      // finally re-arms the pair — the pause stays decidable for the rest
+      // of the session. Bounded pumps only: the decision POST's own
+      // future never completes, so a settle-driven wait would never
+      // return (and a NotificationService subscription must not be
+      // opened here — a stream subscription opened against the static
+      // controller inside the test's FakeAsync zone pins the harness's
+      // own teardown past the test's end).
+      final mock = _HangingDecisionMockClient(tree);
+      await mountPaused(tester, mock);
 
       await tester.tap(find.byKey(const ValueKey('agent_pause_approve')));
-      await tester.pumpAndSettle();
+      await tester.pump();
 
-      // The retried decision went out and its resumed answer rendered.
-      expect(mock.decisionPaths, hasLength(2));
-      expect(find.byKey(const ValueKey('agent_pause_card')), findsNothing);
-      expect(find.textContaining('Booked. Confirmed.'), findsOneWidget);
+      // In flight: the pair is disabled.
+      expect(pauseButtonOf(tester, 'agent_pause_approve').onPressed, isNull);
+
+      // Past the opener's send timeout: the send failed and the controls
+      // re-armed — the pause is decidable again.
+      await tester.pump(const Duration(seconds: 16));
+      await tester.pump();
+
+      expect(pauseButtonOf(tester, 'agent_pause_approve').onPressed, isNotNull);
+      expect(pauseButtonOf(tester, 'agent_pause_decline').onPressed, isNotNull);
+      // The never-answered POST was sent exactly once — no retry fired,
+      // and no resumed answer arrived behind the timed-out send.
+      expect(mock.decisionPaths, hasLength(1));
+      expect(find.textContaining('Booked.'), findsNothing);
     },
   );
 

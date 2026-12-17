@@ -1891,17 +1891,24 @@ async function takeRepoConceptScanClaim(db, repo_id, { scan_key, actor }) {
   throw piiScanInFlightError(null);
 }
 
+// The terminal release: keyed on the claim AND the releasing run's own
+// scan_key — a REMOVE by key alone would erase a PEER's live claim when our
+// lease went silent past the freshness window and a peer legitimately stole
+// the claim mid-scan (the run-lease own-instance rule: a finishing run must
+// not erase the claim of the replica that took over).
+const SCAN_CLAIM_RELEASE_AQL =
+  `FOR d IN ${PII_SCAN_RUNS_COLLECTION} FILTER d._key == @key && d.scan_key == @scan_key ` +
+  `REMOVE d IN ${PII_SCAN_RUNS_COLLECTION}`;
+
 /**
  * Release the store claim (the scan's terminal state, on the replica that
- * ran the scan).
+ * ran the scan). Only the claim naming OUR scan is removed.
  * @param {object} db the ArangoDB connection
  * @param {string} repo_id the repository
+ * @param {string} scan_key the releasing run's key
  */
-function releaseRepoConceptScanClaim(db, repo_id) {
-  return db
-    .collection(PII_SCAN_RUNS_COLLECTION)
-    .remove(SCAN_CLAIM_KEY_PREFIX + repo_id)
-    .catch(() => {});
+function releaseRepoConceptScanClaim(db, repo_id, scan_key) {
+  return db.query(SCAN_CLAIM_RELEASE_AQL, { key: SCAN_CLAIM_KEY_PREFIX + repo_id, scan_key }).catch(() => {});
 }
 
 /**
@@ -1937,7 +1944,7 @@ async function beginRepoConceptScan(repo_id, opts = {}) {
     // The lock is set BEFORE this awaited save — leaking it would wedge the
     // repo behind a permanent PII_SCAN_IN_FLIGHT with no doc behind the key.
     conceptScanInFlight.delete(repo_id);
-    await releaseRepoConceptScanClaim(db, repo_id);
+    await releaseRepoConceptScanClaim(db, repo_id, scanKey);
     throw e;
   }
   // The heartbeat that keeps the lease fresh for as long as the scan runs —
@@ -2016,7 +2023,7 @@ async function beginRepoConceptScan(repo_id, opts = {}) {
       releaseLease();
       // The claim's terminal release (#2816): the repo is scannable again,
       // on every replica.
-      releaseRepoConceptScanClaim(db, repo_id);
+      releaseRepoConceptScanClaim(db, repo_id, scanKey);
       if (releaseClaimLease) releaseClaimLease();
     });
   done.catch((e) => logger.error('pii.concept_rescan.async_failed', { repo_id, scan_key: scanKey, error: e.message }));
@@ -2049,7 +2056,9 @@ async function getRepoConceptScan(repo_id, scan_key) {
     err.status = 404;
     throw err;
   }
-  if (doc.repo_id !== repo_id) {
+  if (doc.repo_id !== repo_id || doc.kind === 'concept_scan_claim') {
+    // A claim doc is internal bookkeeping (and its key is guessable): the
+    // poll answers for RUN docs only.
     const err = new Error(`PII concept scan ${scan_key} not found for repo ${repo_id}`);
     err.code = 'PII_SCAN_NOT_FOUND';
     err.status = 404;

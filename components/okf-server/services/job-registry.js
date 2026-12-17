@@ -64,7 +64,7 @@ const LEASE_RENEW_AQL =
   'FOR d IN ' +
   JOBS_COLLECTION +
   ' FILTER d._key == @key && d.owner.instance == @instance ' +
-  'UPDATE d WITH { owner: { instance: @instance, at: @at } } IN ' +
+  'UPDATE d WITH { owner: { instance: @instance, at: @at }, expires_at: @expires_at } IN ' +
   JOBS_COLLECTION;
 
 /**
@@ -158,7 +158,17 @@ function createJobRegistry({ prefix, cap = 100, db = null }) {
       // delays no sibling's renewal toward the stale window.
       await Promise.all(
         owned.map((job) =>
-          handle.query(LEASE_RENEW_AQL, { key: job.job_id, instance: OWNER_INSTANCE, at: nowIso() }).catch(() => {})
+          handle
+            .query(LEASE_RENEW_AQL, {
+              key: job.job_id,
+              instance: OWNER_INSTANCE,
+              at: nowIso(),
+              // The beat is what a running job has when its worker reports no
+              // progress: the renewal re-stamps the TTL field, or a job
+              // silent for JOB_DOC_TTL_SECONDS expires mid-run (#2832).
+              expires_at: Math.floor(Date.now() / 1000) + JOB_DOC_TTL_SECONDS
+            })
+            .catch(() => {})
         )
       );
     }
@@ -329,6 +339,7 @@ function createJobRegistry({ prefix, cap = 100, db = null }) {
       delete snap._id;
       delete snap._rev;
       delete snap.owner;
+      delete snap.expires_at;
       // The lease verdict reads the DOC's owner (the local Map's freshness is
       // the in-flight reality on this pod, answered above by the merge). An
       // ABSENT owner on a running doc is as dead as a stale one: a doc written

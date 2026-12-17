@@ -132,6 +132,27 @@ describe('groupDuplicates (#2232 — detect before publish)', () => {
     // corpus.
     await expect(service.groupDuplicates(rows)).rejects.toThrow(/'dup'/);
   });
+
+  test('the refusal caps the id enumeration (a corrupt corpus can carry thousands)', async () => {
+    const rows = [];
+    for (let i = 0; i < 12; i += 1) {
+      rows.push(row(`dup-${String(i).padStart(2, '0')}`, PARA + `body ${i}a.`));
+      rows.push(row(`dup-${String(i).padStart(2, '0')}`, PARA + `body ${i}b.`));
+    }
+    let caught = null;
+    try {
+      await service.groupDuplicates(rows);
+    } catch (e) {
+      caught = e;
+    }
+    expect(caught.code).toBe('DEDUP_DUPLICATE_IDS');
+    // The first ids name the corruption; the tail is counted, not spelled —
+    // the message lands in the job doc and every poll response.
+    expect(caught.message).toContain('dup-00');
+    expect(caught.message).toContain('more');
+    expect(caught.message).not.toContain('dup-11');
+    expect(caught.message.length).toBeLessThan(500);
+  });
 });
 
 describe('pruneDuplicates (#2232 — the cascade, one audit row per group)', () => {

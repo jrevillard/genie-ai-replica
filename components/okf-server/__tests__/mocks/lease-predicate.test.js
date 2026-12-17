@@ -522,6 +522,16 @@ describe('the lease-payload pin reads the payload top level (#2801)', () => {
   test('a whole-identifier key only: liveness does not match lease_liveness', () => {
     expect(payloadValue('UPDATE d WITH { lease_liveness: null } IN c', 'liveness')).toBeNull();
   });
+
+  test('a quoted key is SKIPPED, not fatal — the plain key after it is still read', () => {
+    expect(payloadValue("UPDATE d WITH { 'error': { code: 'x' }, liveness: null } IN c", 'liveness')).toBe('null');
+  });
+
+  test('the payload search stops at the statement IN clause (a bind-var payload)', () => {
+    // No literal payload object: the first '{' in the text is the RETURN
+    // projection, and a projection key must never satisfy the pin.
+    expect(payloadValue('UPDATE d WITH @p IN c RETURN { liveness: 1 }', 'liveness')).toBeNull();
+  });
 });
 
 // #2804 — a keyword-shaped VALUE is not a clause keyword. The clause scanner

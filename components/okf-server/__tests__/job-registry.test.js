@@ -43,12 +43,16 @@ function fakeDb() {
     query: jest.fn(async (aql, vars) => {
       // the LEASE RENEWAL: the predicate is READ FROM THE QUERY, like the real
       // engine reads it (a mock that renews unconditionally would pass even
-      // with the ownership filter removed from the AQL).
+      // with the ownership filter removed from the AQL). The TTL stamp is
+      // applied only when the payload names it: a renewal that stops
+      // carrying it fails the re-stamp test (#2832).
       const owned = aql.includes('d.owner.instance == @instance');
+      const stampsExpiry = aql.includes('expires_at: @expires_at');
       for (const s of Object.values(stores)) {
         const d = s[vars.key];
         if (d && (!owned || (d.owner && d.owner.instance === vars.instance))) {
           d.owner = { instance: vars.instance, at: vars.at };
+          if (stampsExpiry) d.expires_at = vars.expires_at;
         }
       }
       return { all: async () => [] };
@@ -651,5 +655,40 @@ describe('#2832 — job docs expire', () => {
     expect(ttl).toEqual([{ type: 'ttl', fields: ['expires_at'], expireAfter: 0 }]);
     // The transcription guard: the migrate tier carries the same definition.
     expect(ddl.INDEXES.okf_async_jobs).toEqual(ttl);
+  });
+});
+
+describe('#2832 — the expiry edges (review 1)', () => {
+  test('the poll snapshot carries no expires_at (internal bookkeeping)', async () => {
+    const db = fakeDb();
+    const replicaA = createJobRegistry({ prefix: 'dd', db });
+    const replicaB = createJobRegistry({ prefix: 'dd', db });
+    const job = replicaA.create({ repo_id: 'r1' });
+    await flushMirror();
+    const polled = await replicaB.get(job.job_id);
+    expect(polled.status).toBe('running');
+    expect(polled.expires_at).toBeUndefined();
+  });
+
+  test('the lease renewal re-stamps expires_at (a silent job does not expire mid-run)', async () => {
+    // The heartbeat beat is what a running job has when its worker reports
+    // no progress: the renewal payload must carry the stamp, or a job
+    // silent for JOB_DOC_TTL_SECONDS expires under the TTL index while a
+    // peer answers 404 for a LIVE job.
+    jest.useFakeTimers();
+    try {
+      const db = fakeDb();
+      const reg = createJobRegistry({ prefix: 'sg', db });
+      const job = reg.create({ repo_id: 'r1' });
+      await jest.advanceTimersByTimeAsync(5);
+      const before = db._stores.okf_async_jobs[job.job_id].expires_at;
+      expect(typeof before).toBe('number');
+      await jest.advanceTimersByTimeAsync(LEASE_HEARTBEAT_MS + 5); // one beat
+      const after = db._stores.okf_async_jobs[job.job_id].expires_at;
+      // Strictly moved: the renewal's payload wrote a fresh stamp.
+      expect(after).toBeGreaterThan(before);
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

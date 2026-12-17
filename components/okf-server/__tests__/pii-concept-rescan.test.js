@@ -680,21 +680,19 @@ describe('#2816 — the store-backed claim (one rescan per repo, across replicas
     expect(mockSidecarPost).not.toHaveBeenCalled();
   });
 
-  it('a STALE FOREIGN claim is stolen; the scan runs; the claim is released at the end', async () => {
-    seedConcepts('repoA', ['c1']);
-    programEnumeration(['c1']);
-    mockSidecarPost.mockResolvedValue(sidecarRegions());
-    seedForeignClaim({
-      instance: 'dead-replica-host:9',
-      at: new Date(Date.now() - 10 * 60 * 1000).toISOString()
-    });
-    programRealSaveSemantics();
-    // The steal is a REMOVE statement keyed on the claim + the lease reap
-    // rule: program it (the mock evaluates no AQL) to remove the claim only
-    // when its lease is actually stale.
+  // The claim's REMOVE statements, evaluated: the STEAL (keyed on the claim,
+  // under the lease reap rule) and the TERMINAL RELEASE (keyed on the claim
+  // AND the releasing run's own scan_key — a stolen claim never matches it).
+  function programClaimStatements() {
     const enumeration = mockDb.query.getMockImplementation();
     mockDb.query.mockImplementation(async (q, bind) => {
       const text = typeof q === 'string' ? q : q && q.query ? String(q.query) : '';
+      if (text.includes('REMOVE') && text.includes('d.scan_key == @scan_key')) {
+        const s = mockDb._stores.okf_pii_scan_runs;
+        const d = s[bind.key];
+        if (d && d.scan_key === bind.scan_key) delete s[bind.key];
+        return { all: async () => [1] };
+      }
       if (text.includes('REMOVE') && text.includes('d._key == @key') && text.includes('staleBefore')) {
         const staleBefore = Date.parse(bind.staleBefore);
         const claim = mockDb._stores.okf_pii_scan_runs[claimKey];
@@ -708,6 +706,18 @@ describe('#2816 — the store-backed claim (one rescan per repo, across replicas
       }
       return enumeration(q, bind);
     });
+  }
+
+  it('a STALE FOREIGN claim is stolen; the scan runs; the claim is released at the end', async () => {
+    seedConcepts('repoA', ['c1']);
+    programEnumeration(['c1']);
+    mockSidecarPost.mockResolvedValue(sidecarRegions());
+    seedForeignClaim({
+      instance: 'dead-replica-host:9',
+      at: new Date(Date.now() - 10 * 60 * 1000).toISOString()
+    });
+    programRealSaveSemantics();
+    programClaimStatements();
 
     const { scan_key, done } = await piiService.beginRepoConceptScan('repoA');
     expect(scan_key).not.toBe('p1-peer1');
@@ -719,10 +729,51 @@ describe('#2816 — the store-backed claim (one rescan per repo, across replicas
     expect(mockDb._stores.okf_pii_scan_runs[scan_key].kind).toBe('concept_scan');
   });
 
+  it('a terminal release never deletes a claim a peer has TAKEN OVER (review 1)', async () => {
+    // Our lease went silent (>60 s DB stall), a peer legitimately stole the
+    // claim and started its own scan; our scan then finishes. A release by
+    // KEY alone would erase the PEER's live claim and leave the repo
+    // unguarded for a third concurrent rescan — the run-lease own-instance
+    // rule: a finishing run must not erase the claim of the replica that
+    // took over.
+    seedConcepts('repoA', ['c1']);
+    programEnumeration(['c1']);
+    mockSidecarPost.mockResolvedValue(sidecarRegions());
+    programClaimStatements();
+
+    const { done } = await piiService.beginRepoConceptScan('repoA');
+    // The peer's steal: its claim names ITS scan with a FRESH lease.
+    const claim = mockDb._stores.okf_pii_scan_runs[claimKey];
+    claim.scan_key = 'p9-peer9';
+    claim.liveness = { instance: 'peer-host:7', at: new Date().toISOString() };
+
+    await done; // our terminal release fires here
+    expect(mockDb._stores.okf_pii_scan_runs[claimKey]).toBeDefined();
+    expect(mockDb._stores.okf_pii_scan_runs[claimKey].scan_key).toBe('p9-peer9');
+  });
+
+  it('the poll refuses a claim document (a guessable key never reads as a run)', async () => {
+    mockDb._stores.okf_pii_scan_runs = {
+      [claimKey]: {
+        _key: claimKey,
+        repo_id: 'repoA',
+        kind: 'concept_scan_claim',
+        scan_key: 'p1-peer1',
+        created_at: new Date().toISOString(),
+        liveness: { instance: 'peer-host:7', at: new Date().toISOString() }
+      }
+    };
+    await expect(piiService.getRepoConceptScan('repoA', claimKey)).rejects.toMatchObject({
+      code: 'PII_SCAN_NOT_FOUND',
+      status: 404
+    });
+  });
+
   it('a FAILED scan releases the claim too', async () => {
     seedConcepts('repoA', ['c1']);
     programEnumeration([]); // nothing to scan: the run fails, honestly
     mockSidecarPost.mockResolvedValue(sidecarRegions());
+    programClaimStatements();
 
     const { done } = await piiService.beginRepoConceptScan('repoA');
     expect(mockDb._stores.okf_pii_scan_runs[claimKey]).toBeDefined();

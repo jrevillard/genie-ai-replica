@@ -1343,6 +1343,12 @@ function payloadValue(text, key) {
       payloadAt = i;
       break;
     }
+    // The statement's IN clause: reached with no '{' behind us, the payload
+    // is no object literal (a bind parameter) — and the next '{' in the text
+    // is a LATER object (a RETURN projection), never the payload.
+    if (ch === ' ' && flat.slice(i + 1, i + 3).toUpperCase() === 'IN' && !/[A-Za-z0-9_]/.test(flat[i + 3] || '')) {
+      return null;
+    }
   }
   if (payloadAt < 0) return null;
   // The payload's OWN entries: depth 1 of this object. An entry starts at
@@ -1400,7 +1406,10 @@ function payloadValue(text, key) {
       atEntryStart = false;
       while (i < flat.length && /\s/.test(flat[i])) i += 1;
       const name = /^[A-Za-z_][A-Za-z0-9_]*/.exec(flat.slice(i));
-      if (!name || flat[i + name[0].length] === undefined) return null;
+      // An entry whose key is not a bare identifier (a quoted key) is not
+      // the pinned spelling — SKIP it, never abort the payload: the plain
+      // key after it is still an entry the pin may read.
+      if (!name) continue;
       i += name[0].length;
       while (i < flat.length && /\s/.test(flat[i])) i += 1;
       if (flat[i] !== ':') continue;

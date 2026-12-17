@@ -104,8 +104,16 @@ async function groupDuplicates(rows, opts = {}) {
     seen.add(id);
   }
   if (duplicated.length) {
+    // The message lands in the job doc and every poll response: the first
+    // ids name the corruption, the tail is counted, never spelled.
+    const NAMED = 5;
+    const named = duplicated
+      .slice(0, NAMED)
+      .map((id) => `'${id}'`)
+      .join(', ');
+    const more = duplicated.length > NAMED ? ` … (+${duplicated.length - NAMED} more)` : '';
     const err = new Error(
-      `the dedup analysis refuses a corpus with duplicate concept_ids: ${duplicated.map((id) => `'${id}'`).join(', ')} ` +
+      `the dedup analysis refuses a corpus with duplicate concept_ids: ${named}${more} ` +
         '— repair the repository (the unique index on (repo_id, concept_id) makes this a corrupt corpus) and run the analysis again'
     );
     err.code = 'DEDUP_DUPLICATE_IDS';

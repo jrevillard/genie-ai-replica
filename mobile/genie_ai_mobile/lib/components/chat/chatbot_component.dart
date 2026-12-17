@@ -85,6 +85,24 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   // the captions describe, not wedge the scope.
   static const Duration _treeFetchTimeout = Duration(seconds: 15);
 
+  // The turn-stream opener's send bounds (one per caller, the opener
+  // takes its caller's): a hung connection must fail the send instead of
+  // pinning the caller's window forever. The decision POST's bound is
+  // tight — its deciding flag only clears when its future settles, and
+  // the endpoints answer in one round trip. The question send's bound
+  // matches the web idle watch's DEFAULT budget (chatbotService's
+  // streamIdleTimeoutMs, 300000): the backend legitimately spends
+  // unbounded-but-finite time before the headers (language resolution,
+  // the query insert, the upstream's accept), and failing a slow-but-
+  // alive question early would record a duplicate on the user's resend.
+  // DELIBERATE divergence: the web budget is a deployment knob
+  // (streamIdleTimeoutMs), the mobile constant is not — a deployment
+  // that raises the web budget above 300 s leaves mobile failing sends
+  // the web still tolerates. Making it a knob is filed with the mobile
+  // idle-watch work.
+  static const Duration _decisionOpenTimeout = Duration(seconds: 15);
+  static const Duration _questionOpenTimeout = Duration(seconds: 300);
+
   // Conversation State
   String? _currentConversationId;
   String _conversationTitle = "New Chat";
@@ -100,11 +118,6 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   // still false, so this flag is what closes the double-decision window
   // (the web `agentPauseDeciding` getter's twin).
   bool _agentPauseDeciding = false;
-  // The paused turn a resumed run set aside when its decision was accepted
-  // (the web store's `resumePause` twin): an in-stream refusal (#2419)
-  // puts it back on screen, re-decidable. Null when no resume is in
-  // flight; never persisted.
-  Map<String, dynamic>? _resumePauseMsg;
 
   // The agent activity line's per-turn state. `active` flips on the first
   // agent_activity frame of the turn — which is the ONLY turn phase the
@@ -1109,9 +1122,6 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   void _resetChat({bool keepLoading = false}) {
     _streamSubscription?.cancel();
     _streamSubscription = null;
-    // A set-aside pause dies with the stream it belonged to: a later
-    // refusal must not resurrect a card into a new chat.
-    _resumePauseMsg = null;
     setState(() {
       _resetAgentActivityLine();
       _currentConversationId = null;
@@ -1242,7 +1252,17 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   }
 
   void _sendMessage(String text, {String? hiddenPrompt}) async {
-    if (text.trim().isEmpty || _isLoading || _isStreaming) return;
+    // The deciding window refuses sends, the web twin's composer guard:
+    // a question sent while the decision POST is in flight would
+    // interleave two answers into one transcript, and the resumed run's
+    // response would rebind the one stream subscription over the
+    // question's (uncancellable by Stop, which aborts only the newest).
+    if (text.trim().isEmpty ||
+        _isLoading ||
+        _isStreaming ||
+        _agentPauseDeciding) {
+      return;
+    }
 
     // The scope the user SEES is the scope the query must carry. A
     // selection whose scope has no ENGLISH name — an entity without an EN
@@ -1321,9 +1341,6 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     // Cancel any previous stream before starting new one
     _streamSubscription?.cancel();
     _streamSubscription = null;
-    // The superseded stream's set-aside pause is spent: a refusal arriving
-    // late must not reopen a card over this new turn.
-    _resumePauseMsg = null;
 
     final uri = Uri.parse('$streamBaseUrl/api/queries/stream');
     final facts = _wireScopeFacts;
@@ -1363,6 +1380,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     try {
       final streamedResponse = await _openTurnStream(
         request,
+        openTimeout: _questionOpenTimeout,
         onRefusal: (body, statusCode) async {
           // The backend refuses a language the deployment cannot answer in
           // before the stream opens. The refusal names the refused side in
@@ -1399,13 +1417,22 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   Future<http.StreamedResponse?> _openTurnStream(
     http.Request request, {
     required Future<void> Function(String body, int statusCode) onRefusal,
+    required Duration openTimeout,
   }) async {
-    final streamedResponse = await httpClient!.send(request);
+    final streamedResponse = await httpClient!
+        .send(request)
+        .timeout(openTimeout);
 
     if (!mounted) return null;
 
     if (streamedResponse.statusCode != 200) {
-      final String body = await streamedResponse.stream.bytesToString();
+      // The refusal body read carries the same bound as the send: a
+      // server that flushes non-200 headers and then stalls the body
+      // would otherwise re-wedge the caller's window (the deciding flag
+      // only clears when this future settles).
+      final String body = await streamedResponse.stream.bytesToString().timeout(
+        openTimeout,
+      );
       await onRefusal(body, streamedResponse.statusCode);
       return null;
     }
@@ -1477,10 +1504,6 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     // turn's message at the terminal, where the card renders from. Live
     // SSE state only — nothing of it persists onto a conversation.
     Map<String, dynamic>? turnPause;
-    // The resumed run's in-stream refusal (#2419): the set-aside pause was
-    // put back on screen with the reason, so the terminal below must not
-    // treat this turn as an ordinary answer.
-    bool refusedResume = false;
 
     // The millisecond alone suffices (no send counter needed): only one
     // streaming placeholder exists at a time and it mutates in place.
@@ -1607,9 +1630,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                       streamAnswerTranslationStatus = queryTranslationStatus;
                     }
                   case SseErrorEvent(:final message, :final code):
-                    debugPrint('[SSE] Error event: $message');
-                    refusedResume =
-                        refusedResume || _reopenedPause(message, code);
+                    debugPrint('[SSE] Error event: $message ($code)');
                 }
               }
             },
@@ -1654,9 +1675,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                     // save reads this variable to know it.
                     translationMode = 'post-stream';
                   case SseErrorEvent(:final message, :final code):
-                    debugPrint('[SSE] Error event (flush): $message');
-                    refusedResume =
-                        refusedResume || _reopenedPause(message, code);
+                    debugPrint('[SSE] Error event (flush): $message ($code)');
                   case SseAgentActivityEvent():
                     // Buffered activity/verdict frames surface at the
                     // turn's end, where the line is already gone: accepted
@@ -1689,22 +1708,6 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                         translationMode == 'streaming-units')
                   ? 'ok'
                   : null;
-
-              if (refusedResume) {
-                // The pause was re-opened with its reason (#2419): this turn
-                // produced no answer to finalize, and the re-opened card is
-                // the surface. Drop the empty placeholder, end the turn.
-                final msg = findStreamingMessage();
-                if (msg != null) {
-                  setState(() {
-                    _messages.remove(msg);
-                    _isStreaming = false;
-                    _isLoading = false;
-                    _resetAgentActivityLine();
-                  });
-                }
-                return;
-              }
 
               final msg = findStreamingMessage();
               if (msg != null) {
@@ -1868,29 +1871,6 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         queryId.isNotEmpty;
   }
 
-  /// The resumed run refused in-stream (the BFF terminal's
-  /// AGENT_RESUME_REFUSED, #2419): the server already reverted the decision,
-  /// so the pause is decidable again. Put the set-aside turn back on screen
-  /// with the reason, and say whether it was re-opened (the terminal then
-  /// drops the empty resumed bubble). The web store's `reopenAgentPause`
-  /// twin.
-  bool _reopenedPause(String message, String? code) {
-    if (code != 'AGENT_RESUME_REFUSED') return false;
-    final pending = _resumePauseMsg;
-    if (pending == null) return false;
-    _resumePauseMsg = null;
-    final pause = pending['agentPause'];
-    setState(() {
-      pending['agentPause'] = {
-        if (pause is Map<String, dynamic>) ...pause,
-        'refusal': message,
-      };
-      // Inserted back at the end: the resumed bubble it replaces sat there.
-      _messages.add(pending);
-    });
-    return true;
-  }
-
   void _sendPauseDecision(
     Map<String, dynamic> message,
     Map<String, dynamic> decision,
@@ -1926,7 +1906,36 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     try {
       final streamedResponse = await _openTurnStream(
         request,
+        openTimeout: _decisionOpenTimeout,
         onRefusal: (body, _) async {
+          // An "already decided" answer means a decision LANDED server
+          // side — a retried send after a timed-out one, or the
+          // double-tap that raced the disabled pair. The winning
+          // decision owns the turn: no retry can change it. The card
+          // STAYS, carrying the server's reason: in the retried-send
+          // flow the first, timed-out decision's answer may never
+          // render anywhere (it streamed into the abandoned first
+          // connection), so removing the card would leave the user's
+          // question without any visible trace or explanation. The
+          // reason also rides the notification service beside the
+          // card — no mobile surface draws the service's events today
+          // (every producer on this service is in that state; wiring a
+          // consumer is filed separately). A further tap re-answers
+          // with the same visible refusal; every other refusal names
+          // its reason the same way and the card stays for another
+          // attempt where one is possible.
+          if (languageRefusalCode(body) == 'PAUSE_ALREADY_DECIDED') {
+            if (!mounted) return;
+            final String reason = _decisionFailureMessage(body);
+            setState(() {
+              final pause = message['agentPause'];
+              if (pause is Map<String, dynamic>) {
+                pause['refusal'] = reason;
+              }
+            });
+            NotificationService.info(reason);
+            return;
+          }
           NotificationService.error(_decisionFailureMessage(body));
         },
       );
@@ -1935,9 +1944,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       setState(() {
         // The decided pause leaves the transcript: a paused turn never
         // joins the conversation, and the resumed run arrives as its own
-        // turn below. It is set aside first: the resumed run may still
-        // refuse in-stream (#2419), and the refusal re-opens the card.
-        _resumePauseMsg = message;
+        // turn below.
         _messages.remove(message);
         _resetAgentActivityLine();
       });
@@ -2125,17 +2132,30 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     if (doc is Map<String, dynamic>) {
       final OkfConceptRef? conceptRef = okfConceptRef(doc);
       if (conceptRef != null) return conceptRef.openKey;
+      // A malformed row can name its id with a non-string (a bare
+      // number): the String? return type would throw on the implicit
+      // cast, so the value coerces like the merge's other identities.
+      return (doc['id'] ?? doc['_id'] ?? doc['document_id'])?.toString();
     }
-    return doc['id'] ?? doc['_id'] ?? doc['document_id'];
+    // A non-map row (a malformed backend entry) has no known identity:
+    // null sends the merge to its containment path instead of throwing
+    // on the index.
+    return null;
   }
 
   List<dynamic> _mergeUniqueDocs(
     List<dynamic> priorityDocs,
     List<dynamic> secondaryDocs,
   ) {
-    final List<dynamic> merged = List.from(priorityDocs);
+    // A citation row is an object: a non-map entry (a malformed backend
+    // payload) carries no citable identity and no renderable fields, so
+    // it is dropped — letting it through would move the same throw this
+    // merge guards against to the sidebar's render, whose row parameter
+    // is typed.
+    final List<dynamic> merged = priorityDocs.whereType<Map>().toList();
 
     for (var doc in secondaryDocs) {
+      if (doc is! Map) continue;
       final String? docId = _citationKey(doc);
       bool exists = false;
 

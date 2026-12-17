@@ -18,13 +18,15 @@
 //       include "retriever" must also reach the compose
 //       retriever-arango-service block (#2429), so the forwarding
 //       cannot be dropped from both surfaces silently.
-//   (b) agent-code defaults — every default the agent's env surface
-//       parses (capabilities/adapters/env/env_config.py and
-//       retrieval_service/adapters/tei/query_instruction.py) equals the
-//       manifest default, in BOTH directions: a manifest row the code
+//   (b) agent-code defaults — every default the swept surfaces
+//       parse (retrieval_service/config.py,
+//       retrieval_service/adapters/tei/query_instruction.py,
+//       agent-service/capabilities/score_calibration.py and
+//       agent-service/capabilities/adapters/env/env_config.py) equals
+//       the manifest default, in BOTH directions: a manifest row the code
 //       does not read, and a knob the code reads without a manifest
 //       row, are both drifts. The sweep is INVERTED (#2428): EVERY env
-//       read in the two surface files — two-argument and
+//       read in the swept surface files — two-argument and
 //       single-argument alike — must map to a manifest row OR to a
 //       declared class row (the manifest carries the class's names in
 //       its `pattern` array); a read that maps to neither fails the
@@ -48,8 +50,11 @@ const { escapeRegExp } = require('./js-files');
 const MANIFEST_FILE = 'tests/config-validator/parity-manifest.json';
 const ENV_CONFIG_FILE = 'components/retrieval-service/retrieval_service/config.py';
 const QUERY_INSTRUCTION_FILE = 'components/retrieval-service/retrieval_service/adapters/tei/query_instruction.py';
-// The agent's own env surface: the two calibration rows it still reads.
-const AGENT_ENV_CONFIG_FILE = 'components/agent-service/capabilities/score_calibration.py';
+// The two calibration rows the agent still reads.
+const AGENT_CALIBRATION_FILE = 'components/agent-service/capabilities/score_calibration.py';
+// The agent's env-knob surface (the manifest description names it): the
+// store, model-transport and retrieval-client configs the agent parses.
+const AGENT_ADAPTERS_ENV_FILE = 'components/agent-service/capabilities/adapters/env/env_config.py';
 const COMPOSE_FILE = 'docker-compose.yaml';
 const AGENT_COMPOSE_SERVICE = 'agent-service';
 const RETRIEVER_COMPOSE_SERVICE = 'retriever-arango-service';
@@ -319,7 +324,7 @@ function validateAgentParityManifest(root = REPO_ROOT) {
   const codeReads = {};
   const bareReads = {};
   const refusalReads = {};
-  for (const rel of [ENV_CONFIG_FILE, QUERY_INSTRUCTION_FILE, AGENT_ENV_CONFIG_FILE]) {
+  for (const rel of [ENV_CONFIG_FILE, QUERY_INSTRUCTION_FILE, AGENT_CALIBRATION_FILE, AGENT_ADAPTERS_ENV_FILE]) {
     const source = read(rel);
     const parsed = parseReads(source, parseConstants(source));
     codeReads[rel] = parsed.reads;
@@ -466,7 +471,8 @@ module.exports = {
   MANIFEST_FILE,
   ENV_CONFIG_FILE,
   QUERY_INSTRUCTION_FILE,
-  AGENT_ENV_CONFIG_FILE,
+  AGENT_CALIBRATION_FILE,
+  AGENT_ADAPTERS_ENV_FILE,
   COMPOSE_FILE,
   REPO_ROOT
 };

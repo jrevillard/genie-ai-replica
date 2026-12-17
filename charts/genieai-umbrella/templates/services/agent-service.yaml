@@ -335,6 +335,7 @@
     (dict "name" "OKF_ENABLED" "value" (ternary "1" "0" $okfEnabled))
     (dict "name" "AGENT_OKF_URL" "value" $okfUrl)
     (dict "name" "AGENT_RETRIEVAL_SERVICE_URL" "value" (include "genieai-umbrella.serviceURL" (dict "root" . "name" "retrieval-service" "port" 7010)))
+    (dict "name" "AGENT_RETRIEVAL_TIMEOUT_SECONDS" "value" "120")
     (dict "name" "VLLM_ENDPOINT" "value" $llmEndpoint)
     (dict "name" "VLLM_TRANSLATION_ENDPOINT" "value" $translationEndpoint)
     (dict "name" "OTEL_EXPORTER_OTLP_ENDPOINT" "value" (include "genieai-umbrella.otlpEndpoint" .))
@@ -461,9 +462,9 @@ error. */ -}}
     (dict "name" "AGENT_MEMORY_BLOCK_MAX_BYTES" "value" "4096")
     (dict "name" "AGENT_MEMORY_ITEM_MAX_BYTES" "value" "1024")
     (dict "name" "AGENT_MEMORY_TIMEOUT_MS" "value" "2000")
-    (dict "name" "AGENT_LANE_SLOTS" "value" ($agent.laneSlots | default 1 | toString))
-    (dict "name" "AGENT_LANE_HEARTBEAT_MS" "value" ($agent.laneHeartbeatMs | default 10000 | toString))
-    (dict "name" "AGENT_LANE_LEASE_FRESH_MS" "value" ($agent.laneLeaseFreshMs | default 60000 | toString))
+    (dict "name" "AGENT_LANE_SLOTS" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $agent.laneSlots "default" "1")))
+    (dict "name" "AGENT_LANE_HEARTBEAT_MS" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $agent.laneHeartbeatMs "default" "10000")))
+    (dict "name" "AGENT_LANE_LEASE_FRESH_MS" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $agent.laneLeaseFreshMs "default" "60000")))
     (dict "name" "TRANSLATION_SERVICE_HOST_IP" "value" "vllm-translation")
     (dict "name" "TRANSLATION_SERVICE_PORT" "value" "9031")
     (dict "name" "VLLM_TRANSLATION_MODEL_ID" "value" "google/gemma-3-4b-it")
@@ -493,7 +494,12 @@ error. */ -}}
   MODEL_* timeout literals are Compose's own defaults — the tuning
   constants this template's head describes, with no values key anywhere
   in the chart; a Kubernetes deployment overrides one through the tier's
-  own operator rows (agent.server.env), which merge LAST and win. */ -}}
+  own operator rows (agent.server.env), which merge LAST and win.
+  AGENT_RETRIEVAL_TIMEOUT_SECONDS (the retrieval client's per-call HTTP
+  bound) rides the same shape: the literal 120 is the deployed default
+  the parity manifest pins, Compose forwards it under the same name, and
+  an override goes through agent.server.env rows (#2824 — before the row
+  existed, no deployment could set the knob the code reads). */ -}}
 {{- /* The two calibration rows stay the agent's: no consumer in
   retrieval-service computes a confidence, so the confidence-time mapping
   lives here (capabilities/score_calibration.py). Every other member of the

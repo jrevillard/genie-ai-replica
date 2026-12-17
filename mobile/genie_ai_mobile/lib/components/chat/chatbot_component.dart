@@ -1906,12 +1906,14 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
           // side — a retried send after a timed-out one, or the
           // double-tap that raced the disabled pair. The winning
           // decision owns the turn: the card leaves the transcript. The
-          // outcome still surfaces — the server's own reason rides an
-          // info notice — because in the retried-send flow the first,
-          // timed-out decision's answer may never render anywhere: a
-          // silent removal would hide that loss. Every other refusal
-          // names its reason and the card stays for another attempt
-          // where one is possible.
+          // server's reason rides the notification service beside the
+          // removal — in the retried-send flow the first, timed-out
+          // decision's answer may never render anywhere, so the outcome
+          // is recorded even though no mobile surface draws the
+          // service's events today (every producer on this service is
+          // in that state; wiring a consumer is filed separately).
+          // Every other refusal names its reason and the card stays for
+          // another attempt where one is possible.
           if (languageRefusalCode(body) == 'PAUSE_ALREADY_DECIDED') {
             if (!mounted) return;
             setState(() {

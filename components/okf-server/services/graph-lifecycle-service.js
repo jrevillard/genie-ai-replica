@@ -39,9 +39,9 @@
 //   source missing, target exists -> skip (completes a partial rename)
 //   both missing                  -> skip
 //
-// CONSUMERS: promoteGraph is called by lifecycle-service (ingest) and
-// renameForRepoNameChange by repository-service (repo rename) — the
-// single-owner rule of the state machine. Retract does NOT demote: it tears
+// CONSUMERS (transitions): promoteGraph is called by lifecycle-service
+// (ingest) and renameForRepoNameChange by repository-service (repo rename) —
+// one owner per transition. Retract does NOT demote: it tears
 // the serving graph down via graph-retract-service, so demoteGraph carries no
 // production caller today. The editing path keeps using registry.graph_name
 // (unchanged, immutable), and the registry's ingested_graph_name is the
@@ -90,7 +90,7 @@ function workingGraphName(repo) {
 
 /**
  * The OPEN DRAFT name — always `v{version+1}` regardless of the repo's current
- * serving flags. demoteGraph must use this (not workingGraphName): at retract
+ * serving flags. demoteGraph must use this (not workingGraphName): at demote
  * time the repo doc still carries the serving state, but the rename TARGET is
  * the next draft. Deterministic because the version counter is monotonic —
  * the next publish mints exactly version+1.
@@ -411,9 +411,9 @@ async function transitionGraph(
 /**
  * INGEST side: the content becomes version N — the serving graph MUST be
  * `OKF_<slug>_v<N>`. With born-right naming the working graph is usually
- * ALREADY `v<N>` (renameGraph no-ops); only a draft opened at retract
- * (`v<N+1>`), a version-skewed drain, or a legacy pre-convention graph needs
- * the transition rename.
+ * ALREADY `v<N>` (renameGraph no-ops); only a draft built at `v<N+1>` (the
+ * non-serving working name), a version-skewed drain, or a legacy
+ * pre-convention graph needs the transition rename.
  * Called by lifecycle-service BEFORE the serving flags flip — a failed
  * rename leaves the repo un-serving and retryable.
  * @param {object} repo the registry doc (name, version, repo_id, ingested_graph_name?)

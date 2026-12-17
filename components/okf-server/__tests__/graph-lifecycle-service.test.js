@@ -1,8 +1,9 @@
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
 // Graph lifecycle (David, 2026-08-30): the serving graph is PHYSICALLY named
-// `OKF_<name-slug>_v<N>` while ingested — promote at ingest, demote at
-// retract. Pins the rename/idempotency/conflict contract.
+// `OKF_<name-slug>_v<N>` while ingested — promote at ingest; the demote arm
+// has no production caller today (retract tears the graph down). Pins the
+// rename/idempotency/conflict contract.
 
 jest.mock('../shared-lib/logger', () => ({
   logger: { info: jest.fn(), error: jest.fn(), warn: jest.fn(), debug: jest.fn() }
@@ -79,8 +80,8 @@ describe('graph-lifecycle-service (versioned serving graph)', () => {
   });
 
   test('promoteGraph renames the open DRAFT graph (v{n+1}) to the serving name (v{n})', async () => {
-    // Retracted repo re-ingesting without edits: content is v2, the draft
-    // graph was renamed to v3 when the retract opened it.
+    // Retracted repo re-ingesting without edits: content is v2, and the
+    // non-serving working name is the v3 draft (born right at drain).
     const DRAFT = 'OKF_kenya-government-services_v3';
     seedGraph(DRAFT);
     const out = await promoteGraph(repoDoc({ lifecycle_state: 'retracted' }));

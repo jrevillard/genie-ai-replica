@@ -1165,6 +1165,46 @@ const testSuite = [
     expectedSql: `UPDATE users SET note = 'a WITH { b'`
   },
   {
+    description: '[#2870-4] a collection named replace is content, never the statement (#2870)',
+    // AQL does not reserve `replace`: a collection with that name is
+    // legal, and the guard must not turn its reads into refusals.
+    aql: `FOR doc IN replace RETURN doc`,
+    expectedSql: `SELECT doc FROM replace LET doc = @this`
+  },
+  {
+    description: '[#2870-5] a bare variable named replace is content too (#2870)',
+    // The same reservation rule for a bare identifier: the guard reads
+    // the statement SHAPE (the WITH the REPLACE carries), not the word.
+    aql: `FOR u IN users FILTER replace == 1 RETURN u`,
+    expectedSql: `SELECT u FROM users LET u = @this WHERE replace == 1`
+  },
+  {
+    description: '[#2870-6] a variable named replace followed by a COLLECT WITH is not the statement (#2870)',
+    // COLLECT WITH COUNT carries a WITH of its own: an identifier named
+    // `replace` earlier in the query must not make the guard read that
+    // WITH as the REPLACE payload one.
+    aql: `FOR u IN users FILTER replace == 1 COLLECT WITH COUNT INTO c RETURN c`,
+    expectedSql: `SELECT COUNT(*) AS c FROM users LET u = @this WHERE replace == 1`
+  },
+  {
+    description: '[#2870-7] a REPLACE behind a route that skips the clause parser is refused too (#2870)',
+    // The guard lives in translateQuery, before the dispatch: a nested
+    // query carried by RETURN LENGTH() never reaches the core-FOR clause
+    // parser, and the statement used to ride raw into the emitted SQL
+    // there.
+    aql: `RETURN LENGTH(FOR u IN users FILTER u.k == 1 REPLACE u WITH { x: 1 } IN users)`,
+    expectedError: 'A REPLACE statement cannot be expressed',
+    expectedErrorStatus: 400,
+    expectedErrorCode: 'aql_unsupported_shape'
+  },
+  {
+    description: '[#2870-8] a variable named replace is content on the LET routes too (#2870)',
+    // The top-LET route never reaches the clause parser either: the
+    // identifier must stay content there like everywhere else.
+    aql: `LET replace = 1 RETURN replace`,
+    expectedSql: `WITH replace AS (1) SELECT replace`
+  },
+  {
     description: '[#2564-11] a REMOVE filter keeps the loop prefix its literal holds (#2564)',
     // The loop variable's prefix is stripped from the filter - but not
     // from inside a string literal: the literal is a VALUE, and

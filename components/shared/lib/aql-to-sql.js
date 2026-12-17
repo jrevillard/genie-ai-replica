@@ -195,11 +195,52 @@ class AqlToSqlTranslator {
     return `size(${arg})`;
   }
 
+  /**
+   * Refuse a REPLACE statement (#2870). REPLACE is not a clause keyword
+   * of the scanner, so the statement never becomes a clause: its text
+   * rides into the clause that holds it and the emitted SQL mixes SELECT
+   * with raw AQL - the database rejects it with an opaque error naming
+   * SQL no caller wrote. The scan runs BEFORE the dispatch chain: the
+   * nested-FOR, graph, LET and direct REMOVE/UPDATE routes never reach
+   * the core-FOR clause parser, and a REPLACE riding on any of them
+   * mixes the same way.
+   *
+   * A bare identifier named `replace` (a collection, a variable) is
+   * legal AQL and stays content: the statement is only the REPLACE whose
+   * segment carries its payload WITH - the first clause keyword after
+   * the REPLACE word must be that WITH (`REPLACE <expr> WITH … IN
+   * <coll>`). A WITH behind another clause boundary (the COLLECT WITH
+   * COUNT, a later UPDATE) is another clause's, never this statement's.
+   * The scan is the file's clause scanner: a REPLACE inside a literal or
+   * glued to an attribute (`u.replace`) is content, never the statement.
+   *
+   * @param {string} sql - the normalized AQL statement
+   */
+  _refuseReplaceStatement(sql) {
+    const segment = this._splitClauses(sql, ['REPLACE']).find((part) => part.keyword === 'REPLACE');
+    if (!segment) return;
+    const after = this._splitClauses(segment.content, [
+      'WITH',
+      'FILTER',
+      'LET',
+      'COLLECT',
+      'SORT',
+      'LIMIT',
+      'RETURN',
+      'REMOVE',
+      'UPDATE',
+      'OPTIONS'
+    ]).find((part) => part.keyword !== null);
+    if (!after || after.keyword !== 'WITH') return;
+    throw new AqlUnsupportedShapeError(`A REPLACE statement cannot be expressed in the SQL form: '${sql}'.`);
+  }
+
   translateQuery(aqlQuery, bindVars = {}) {
     let sql = aqlQuery.trim().replace(/\s+/g, ' ');
     sql = sql.replace(/@(\w+)/g, ':$1');
     logger.debug(`[AQL_TRANSLATE] Starting translation of AQL query: ${sql}`);
     const params = { ...bindVars };
+    this._refuseReplaceStatement(sql);
     if (sql.endsWith('[0]')) {
       const innerSql = sql.slice(0, -3).trim();
       const transInner = this.translateQuery(innerSql, params).sql;
@@ -1452,7 +1493,7 @@ class AqlToSqlTranslator {
             // (#2869).
             throw new AqlUnsupportedShapeError(
               'An UPDATE target collection could not be read: the statement carries no `IN <collection>` ' +
-                'after the payload, and a bind-variable target is not supported - ' +
+                'after the payload, and a bind-variable or INTO target is not supported - ' +
                 'the write must not degrade into a read.'
             );
           }
@@ -1711,24 +1752,11 @@ class AqlToSqlTranslator {
    * (#2530) — the old hand-rolled scan tracked parentheses only and
    * corrupted both.
    *
-   * A REPLACE statement is not a keyword of the scanner, so it never
-   * becomes a clause - this parse refuses it instead of letting its text
-   * ride into the clause that holds it (#2870).
-   *
    * @param {string} sql - the AQL query
    * @returns {{type: string, content: string}[]} one entry per clause
    */
   _parseAqlClauses(sql) {
     const keywords = ['FOR', 'FILTER', 'LET', 'COLLECT', 'SORT', 'LIMIT', 'RETURN', 'REMOVE', 'UPDATE'];
-    // REPLACE is not among the keywords, so a REPLACE statement never
-    // becomes a clause: its text rides into the clause that holds it and
-    // the emitted SQL mixes SELECT with raw AQL - the database rejects it
-    // with an opaque error naming SQL no caller wrote (#2870). The scan
-    // is the file's clause scanner: a REPLACE inside a literal or glued
-    // to an attribute (`u.replace`) is content, never the statement.
-    if (this._splitClauses(sql, ['REPLACE']).some((segment) => segment.keyword === 'REPLACE')) {
-      throw new AqlUnsupportedShapeError('A REPLACE statement cannot be expressed in the SQL form.');
-    }
     return this._splitClauses(sql, keywords)
       .filter((segment) => segment.keyword !== null)
       .map((segment) => ({ type: segment.keyword, content: segment.content }));

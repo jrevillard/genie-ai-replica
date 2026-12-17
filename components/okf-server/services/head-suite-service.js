@@ -58,7 +58,7 @@ const { withSpan } = require('../shared-lib/tracing');
 const nodeCrypto = require('node:crypto');
 const os = require('os');
 const dbService = require('../shared-lib/db-connection-service');
-const { AsyncJobGate } = require('./async-job-gate');
+const { AsyncJobGate } = require('../src/domain/import/async-job-gate');
 // ONE query-normalization helper (review !622 round 9, #78698): see
 // ragas-suite-service — the attribution service owns the canonical form.
 const { norm } = require('./ragas-attribution-service');

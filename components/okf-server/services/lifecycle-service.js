@@ -50,10 +50,10 @@ const { withSpan } = require('../shared-lib/tracing');
 const { isArangoNotFound, isArangoLockTimeout } = require('./arango-errors');
 const { DateTime } = require('luxon');
 const { parsePositiveInt } = require('../shared-lib/validation-utils'); // (#2537 reuse round) the ONE env-int policy
-const { withKeyedGate } = require('./keyed-gate');
+const { withKeyedGate } = require('../src/domain/import/keyed-gate');
 const auditService = require('./audit-service');
 const versionService = require('./version-service');
-const ackCurrency = require('./pii-ack-currency'); // #2431 — the ack-currency derivation
+const ackCurrency = require('../src/adapters/arangodb/pii-ack-currency'); // #2431 — the ack-currency derivation
 const bundleExportService = require('./bundle-export-service');
 const graphLifecycle = require('./graph-lifecycle-service');
 const graphRetract = require('./graph-retract-service');
@@ -573,7 +573,7 @@ async function armRagDrain(db, repoId, repo, actor, opts = {}) {
 // DB-level claim (the issue's CAS sketch) — deliberately not built for a
 // topology that does not exist.
 // The gate SET lives here (one per concern); the MECHANISM is the ONE
-// keyed promise-chain gate (services/keyed-gate.js — the one-home rule;
+// keyed promise-chain gate (src/domain/import/keyed-gate.js — the one-home rule;
 // this was the idiom's fourth private copy). Entries persist one settled
 // promise per repository ever transitioned — bounded by repo count.
 //

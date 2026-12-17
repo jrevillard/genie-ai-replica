@@ -14,20 +14,20 @@
  *    one, so a burst of finished jobs cannot squeeze an active one out;
  *  - get() returns a SHALLOW COPY — a poller can never mutate the live entry.
  */
-const nodeCrypto = require('node:crypto');
-
 /**
  * @param {object} opts
  * @param {string} opts.prefix  job-id prefix, one per registry (sg/bp/…)
  * @param {number} [opts.cap]   max live jobs before finished ones prune (default 100)
+ * @param {() => string} opts.mintSuffix  the random id suffix (R1: the crypto
+ *   never enters the domain — the caller injects it, truncation included)
  */
-function createJobRegistry({ prefix, cap = 100 }) {
+function createJobRegistry({ prefix, cap = 100, mintSuffix }) {
   const jobs = new Map();
   return {
     /** Create + register a running job. Returns the LIVE object (the caller's
      * worker writes onto it); routes hand pollers the get() copy instead. */
     create(seed = {}) {
-      const id = `${prefix}${Date.now()}-${nodeCrypto.randomUUID().slice(0, 6)}`;
+      const id = `${prefix}${Date.now()}-${mintSuffix()}`;
       const job = { job_id: id, status: 'running', started_at: new Date().toISOString(), ...seed };
       jobs.set(id, job);
       if (jobs.size > cap) {

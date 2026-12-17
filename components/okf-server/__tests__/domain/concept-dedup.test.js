@@ -10,7 +10,7 @@
 // the nearCap opt pass-through to the injected finder.
 
 const { createConceptDedup } = require('../../src/domain/concept-dedup/service');
-const { createJobRegistry } = require('../../services/job-registry');
+const { createJobRegistry } = require('../../src/domain/import/job-registry');
 
 const ROW = (id) => ({
   concept_id: id,
@@ -28,7 +28,7 @@ function makeDeps(overrides = {}) {
   };
   const deps = {
     store,
-    jobs: createJobRegistry({ prefix: 'dd' }),
+    jobs: createJobRegistry({ prefix: 'dd', mintSuffix: () => 't0' }),
     nearDupFinder: jest.fn((rows) => ({ groups: [], complete: true, comparisons: rows.length, cap: null })),
     deleteConcept: jest.fn(async () => ({ meta: 1, chunks: 1, has_source: 1, links_to: 1, entity: 1 })),
     audit: { writeAudit: jest.fn(async () => ({})) },

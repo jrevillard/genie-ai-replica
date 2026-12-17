@@ -76,7 +76,8 @@ function makeDeps(over) {
       openAiChatUrl: (host) => host + '/v1/chat/completions',
       adaptiveChatCompletion: async () => cannedChat(),
       isRetriableUpstreamError: () => false,
-      createJobRegistry: require('../../services/job-registry').createJobRegistry,
+      createJobRegistry: (opts) =>
+        require('../../src/domain/import/job-registry').createJobRegistry({ ...opts, mintSuffix: () => 't0' }),
       TAG_LIMITS: { topic: 8, entity: 20, keyword: 20, forbidden: 12, tagLength: 64 },
       env: {},
       teiEmbedHost: 'http://tei:80',

@@ -93,7 +93,6 @@ const KNOWN_HOST_LEGACY_IMPORTS = [
   'src/host/workers/ingestWorker.js -> services/audit-service',
   'src/host/workers/ingestWorker.js -> services/concept-meta-service',
   'src/host/workers/ingestWorker.js -> services/graph-lifecycle-service',
-  'src/host/workers/ingestWorker.js -> services/keyed-gate',
   'src/host/workers/ingestWorker.js -> services/lifecycle-service',
   'src/host/workers/ingestWorker.js -> services/safe-frontmatter',
   'src/host/workers/ingestWorker.js -> services/service-token'

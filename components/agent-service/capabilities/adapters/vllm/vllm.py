@@ -678,14 +678,16 @@ class VllmModelClient:
             in_flight = failure
             raise
         finally:
-            # The teardown's failure is a transport failure, with one
-            # exception: an exception already propagating from THIS call
+            # The teardown's failure is a transport failure, with two
+            # exceptions: an exception already propagating from THIS call
             # (the sink's abort, the wrapped transport failure above, a
-            # cancellation) is the one that must win — the close failure is
-            # logged, never raised over it. The catch below stays Exception,
-            # so a BaseException raised BY the close still propagates as
-            # itself. A close that raises while nothing else does becomes
-            # the typed transient the port promises.
+            # cancellation) is the one that must win, and so is an engine
+            # error the stream already delivered (assembler.error — the
+            # check below raises with the ENGINE's message). The close
+            # failure is logged, never raised over either. The catch below
+            # stays Exception, so a BaseException raised BY the close still
+            # propagates as itself. A close that raises while nothing else
+            # did becomes the typed transient the port promises.
             if unread_events:
                 # One line per stream, and the COUNT only: a body can
                 # carry personal data, and a per-body line would flood the
@@ -702,6 +704,15 @@ class VllmModelClient:
                     logger.warning(
                         "the generation stream's close failed under an in-flight %s: %s",
                         type(in_flight).__name__,
+                        _transport_failure_note(close_failure),
+                    )
+                elif assembler.error is not None:
+                    # The engine's fault is already captured — the error
+                    # check below raises with ITS message, and a teardown
+                    # symptom must not raise over the diagnosis it would
+                    # mask. The close failure is logged, never raised here.
+                    logger.warning(
+                        "the generation stream's close failed after an engine error: %s",
                         _transport_failure_note(close_failure),
                     )
                 else:

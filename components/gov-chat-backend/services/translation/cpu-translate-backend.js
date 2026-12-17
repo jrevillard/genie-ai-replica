@@ -117,6 +117,15 @@ class CpuTranslateBackend {
         }
         this.workerReady = false;
         this.worker = null;
+        // A shutdown exit is terminate()'s own waiter resolving: this
+        // handler was registered at spawn, so it runs FIRST — while the
+        // worker still holds its slot — and draining here would reject the
+        // in-flight translations with a plain-exit cause before terminate()
+        // can name the shutdown. terminate() settles the queue itself
+        // after the wait (#2739). Nothing to drain, nothing to re-spawn.
+        if (this.shuttingDown) {
+          return;
+        }
         // A hard death sends no error message: drain the in-flight
         // translations with the real cause instead of leaving them to the
         // timeout, which would mislabel them "Translation timed out"
@@ -126,12 +135,8 @@ class CpuTranslateBackend {
           `[CPU-BACKEND] The translation worker exited (code ${code})` + (this.initialized ? '' : ' during model load')
         );
         this.drainQueue(cause);
-        // No re-spawn on a shutdown, and none before the backend served:
-        // during model load the death fails init() fast instead
-        // (#2739 facet 3).
-        if (this.shuttingDown) {
-          return;
-        }
+        // No re-spawn before the backend served: during model load the
+        // death fails init() fast instead (#2739 facet 3).
         if (!this.initialized) {
           this.workerError ||= cause;
           return;
@@ -495,8 +500,10 @@ class CpuTranslateBackend {
       this.worker = null;
       this.workerReady = false;
       // Nothing can serve the queue once the worker is gone: settle it here,
-      // with the shutdown as the cause, instead of leaving the exit handler
-      // to do it (a stale exit is now ignored like every other stale event).
+      // with the shutdown as the cause. The spawn-time exit handler defers
+      // to this drain while a shutdown is in flight (it fires first — this
+      // waiter was registered later), so the rejections carry the shutdown,
+      // not a plain exit.
       this.drainQueue(new Error('[CPU-BACKEND] The translation worker was terminated during shutdown'));
       logger.info('[CPU-BACKEND] Worker terminated');
     }

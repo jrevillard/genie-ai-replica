@@ -1111,6 +1111,28 @@ def test_a_close_time_failure_under_an_abort_is_logged(caplog):
     assert "connection reset while closing" in warnings[0].getMessage()
 
 
+def test_a_close_failure_after_an_error_chunk_does_not_mask_the_engine_message(caplog):
+    """The engine's fault is the diagnosis; the teardown's failure is a
+    symptom. When the endpoint streamed an error chunk and the connection
+    dies during the close, the raised transient carries the ENGINE's
+    message — the close failure is logged, never raised over it (a fix
+    that raises the close transient here fails this test: the engine
+    message below would be replaced by the teardown wording)."""
+    transport = _CloseFailingStreamTransport(
+        _sse([_content_chunk("partial"), {"error": {"message": "engine died mid-generation"}}, "[DONE]"]),
+        httpx.ReadError("connection reset while closing"),
+    )
+
+    with caplog.at_level(logging.WARNING, logger=_VLLM_LOGGER), pytest.raises(VllmTransientError) as exc:
+        asyncio.run(_collect(transport, lambda t: None))
+
+    assert "engine died mid-generation" in str(exc.value)
+    assert "failed closing the stream" not in str(exc.value)
+    warnings = [r for r in caplog.records if "close failed after an engine error" in r.getMessage()]
+    assert len(warnings) == 1
+    assert "connection reset while closing" in warnings[0].getMessage()
+
+
 def test_a_close_failure_classifies_even_under_the_callers_handled_exception():
     """The close failure must be classified from THIS call's own in-flight
     exception, never from the thread's innermost HANDLED one: a caller that

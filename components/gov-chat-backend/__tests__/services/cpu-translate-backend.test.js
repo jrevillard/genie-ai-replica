@@ -328,6 +328,25 @@ describe('CpuTranslateBackend', () => {
       backend.messageQueue.clear();
     });
 
+    it('the exit that resolves a graceful shutdown does not drain the queue itself', async () => {
+      // The production race: the spawn-time exit handler is registered
+      // BEFORE terminate()'s once-waiter, so on a graceful exit it fires
+      // first, while the worker still holds its slot. It must defer to
+      // terminate()'s own drain — the rejections carry the shutdown cause,
+      // not the plain-exit cause (a fix that drains here fails this test:
+      // the wording below comes from terminate(), not the exit handler).
+      const settled = backend.translate(['Hello'], 'en', 'fr').catch((error) => error);
+
+      const terminatePromise = backend.terminate();
+      lastHandler('exit')(0);
+      mockWorker._fireExit(0);
+      await terminatePromise;
+
+      const error = await settled;
+      expect(error.cause.message).toMatch(/terminated during shutdown/i);
+      expect(backend.messageQueue.size).toBe(0);
+    });
+
     it('a stale message handler from a replaced worker cannot resolve the live queue', async () => {
       const staleMessage = lastHandler('message');
       lastHandler('exit')(1); // the first worker dies: the backend re-spawns

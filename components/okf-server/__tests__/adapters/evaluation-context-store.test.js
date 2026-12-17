@@ -26,7 +26,7 @@ function fakeDb({ rows = [], documentAnswer, replaceError, createError } = {}) {
           calls.save.push(doc);
           return { _key: 'k' };
         },
-        async document(id) {
+        async document(_id) {
           if (documentAnswer !== undefined) {
             if (documentAnswer instanceof Error) throw documentAnswer;
             return documentAnswer;
@@ -38,8 +38,8 @@ function fakeDb({ rows = [], documentAnswer, replaceError, createError } = {}) {
           if (replaceError) throw replaceError;
           return { _key: id };
         },
-        async remove(id) {
-          calls.remove.push(id);
+        async remove(_id) {
+          calls.remove.push(_id);
         }
       };
     },

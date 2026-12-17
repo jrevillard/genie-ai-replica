@@ -1653,8 +1653,11 @@ def _warn_on_contextual_model_mismatch(endpoint: str, window: int, named_model: 
     one); a window sized for a different model can get every context request
     rejected (silently falling back to raw chunks). The mismatch cannot be
     resolved from here, so it is surfaced and the operator is pointed at the
-    override. A named model the payload DOES list never reaches here: its
-    own window is used and there is nothing to warn about.
+    override. A named model the payload lists is served its own window and
+    never warns here — except the one coincidence the call-site caveat names:
+    a non-first listed model whose window VALUE equals the first entry's
+    trips the fingerprint and reaches this guard (its name comparison then
+    decides whether anything ships).
     """
     discovered_model = get_model_id(endpoint)
     if not discovered_model:

@@ -1855,7 +1855,10 @@ export default {
       dedupJobVanished: 'Der Deduplizierungs-Auftrag verschwand, bevor er geantwortet hat.',
       dedupStillRunning:
         'Die Analyse läuft noch auf dem Server — öffnen Sie das Studio später wieder, um ihr Ergebnis zu sehen.',
-      dedupJobNotVisible: 'Der Analyse-Auftrag wurde nie sichtbar — versuchen Sie es erneut.'
+      dedupJobNotVisible: 'Der Analyse-Auftrag wurde nie sichtbar — versuchen Sie es erneut.',
+      fetchReposFailed: 'Das Laden der Repositories ist fehlgeschlagen.',
+      fetchConceptsFailed: 'Das Laden der Konzepte ist fehlgeschlagen.',
+      dedupPruneFailed: 'Das Entfernen der Duplikate ist fehlgeschlagen.'
     },
     models: {
       title: 'Modellkonfigurationen',

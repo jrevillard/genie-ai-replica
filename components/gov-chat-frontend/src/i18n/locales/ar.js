@@ -1813,7 +1813,10 @@ export default {
       dedupFailed: 'فشل فحص التكرارات.',
       dedupJobVanished: 'اختفت مهمة إزالة التكرارات قبل أن تُجيب.',
       dedupStillRunning: 'التحليل ما يزال يعمل على الخادم — أعد فتح الاستوديو لاحقًا لرؤية نتيجته.',
-      dedupJobNotVisible: 'لم تصبح مهمة التحليل مرئية قط — أعد المحاولة.'
+      dedupJobNotVisible: 'لم تصبح مهمة التحليل مرئية قط — أعد المحاولة.',
+      fetchReposFailed: 'فشل جلب المستودعات.',
+      fetchConceptsFailed: 'فشل جلب المفاهيم.',
+      dedupPruneFailed: 'فشل حذف التكرارات.'
     },
     models: {
       title: 'تكوينات النماذج',

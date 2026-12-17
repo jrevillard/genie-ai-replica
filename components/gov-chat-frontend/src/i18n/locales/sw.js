@@ -1832,7 +1832,10 @@ export default {
       dedupFailed: 'Uchunguzi wa nakala rudufu umeshindikana.',
       dedupJobVanished: 'Kazi ya kuondoa nakala rudufu ilitoweka kabla ya kujibu.',
       dedupStillRunning: 'Uchambuzi bado unaendelea kwenye seva — fungua tena Studio baadaye kuona matokeo.',
-      dedupJobNotVisible: 'Kazi ya uchambuzi haikuonekana kamwe — jaribu tena.'
+      dedupJobNotVisible: 'Kazi ya uchambuzi haikuonekana kamwe — jaribu tena.',
+      fetchReposFailed: 'Kupata ghala kumeshindwa.',
+      fetchConceptsFailed: 'Kupata dhana kumeshindwa.',
+      dedupPruneFailed: 'Kuondoa nakala rudufu kumeshindikana.'
     },
     models: {
       title: 'Mipangilio ya modeli',

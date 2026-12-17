@@ -1814,7 +1814,10 @@ export default {
       dedupFailed: 'การสแกนหาข้อความซ้ำล้มเหลว',
       dedupJobVanished: 'งานลบข้อมูลซ้ำหายไปก่อนที่จะตอบกลับ',
       dedupStillRunning: 'การวิเคราะห์ยังทำงานอยู่บนเซิร์ฟเวอร์ — เปิดสตูดิโออีกครั้งภายหลังเพื่อดูผลลัพธ์',
-      dedupJobNotVisible: 'งานวิเคราะห์ไม่เคยปรากฏให้เห็น — ลองอีกครั้ง'
+      dedupJobNotVisible: 'งานวิเคราะห์ไม่เคยปรากฏให้เห็น — ลองอีกครั้ง',
+      fetchReposFailed: 'การดึงคลังล้มเหลว',
+      fetchConceptsFailed: 'การดึงความคิดล้มเหลว',
+      dedupPruneFailed: 'การลบข้อความซ้ำล้มเหลว'
     },
     models: {
       title: 'การตั้งค่าโมเดล',

@@ -1814,7 +1814,10 @@ export default {
       dedupFailed: 'Duplicate scan ma kɛ.',
       dedupJobVanished: 'Dedup job bɛn na jaabi kɔnɔ.',
       dedupStillRunning: 'Analysisoo bɛ server kono run — Studio land latriku a result ye.',
-      dedupJobNotVisible: 'Analysis job ma je abada — ari taama.'
+      dedupJobNotVisible: 'Analysis job ma je abada — ari taama.',
+      fetchReposFailed: 'Repositories fetch ma kɛ.',
+      fetchConceptsFailed: 'Concepts fetch ma kɛ.',
+      dedupPruneFailed: 'Duplicate prune ma kɛ.'
     },
     models: {
       title: 'Model configurations',

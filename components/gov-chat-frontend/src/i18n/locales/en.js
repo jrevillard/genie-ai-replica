@@ -1833,7 +1833,10 @@ export default {
       dedupFailed: 'The de-duplication scan failed.',
       dedupJobVanished: 'The de-duplication job disappeared before it answered.',
       dedupStillRunning: 'The analysis is still running on the server — reopen the Studio later to see its result.',
-      dedupJobNotVisible: 'The analysis job never became visible — try again.'
+      dedupJobNotVisible: 'The analysis job never became visible — try again.',
+      fetchReposFailed: 'Fetching repositories failed.',
+      fetchConceptsFailed: 'Fetching concepts failed.',
+      dedupPruneFailed: 'The de-duplication prune failed.'
     },
     models: {
       title: 'Model configurations',

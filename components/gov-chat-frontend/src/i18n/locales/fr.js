@@ -1854,7 +1854,10 @@ export default {
       dedupFailed: 'Le scan de doublons a échoué.',
       dedupJobVanished: 'La tâche de déduplication a disparu avant de répondre.',
       dedupStillRunning: "L'analyse se poursuit sur le serveur — rouvrez le Studio plus tard pour voir son résultat.",
-      dedupJobNotVisible: "La tâche d'analyse n'est jamais devenue visible — réessayez."
+      dedupJobNotVisible: "La tâche d'analyse n'est jamais devenue visible — réessayez.",
+      fetchReposFailed: 'La récupération des dépôts a échoué.',
+      fetchConceptsFailed: 'La récupération des concepts a échoué.',
+      dedupPruneFailed: 'La suppression des doublons a échoué.'
     },
     models: {
       title: 'Configurations de modèle',

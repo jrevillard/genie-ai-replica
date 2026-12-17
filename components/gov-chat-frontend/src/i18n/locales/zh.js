@@ -1777,7 +1777,10 @@ export default {
       dedupFailed: '重复项扫描失败。',
       dedupJobVanished: '去重任务在应答前消失了。',
       dedupStillRunning: '分析仍在服务器上运行——稍后重新打开工作室查看结果。',
-      dedupJobNotVisible: '分析任务始终不可见——请重试。'
+      dedupJobNotVisible: '分析任务始终不可见——请重试。',
+      fetchReposFailed: '获取仓库失败。',
+      fetchConceptsFailed: '获取概念失败。',
+      dedupPruneFailed: '删除重复项失败。'
     },
     models: {
       title: '模型配置',

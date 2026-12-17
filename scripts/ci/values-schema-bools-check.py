@@ -546,11 +546,18 @@ def _tarball_scan_target(pinned, same_name, unreadable):
     name. Without an exact pin (no lock, a range) the content match
     alone decides, first in filename order, as it always has."""
     if pinned:
-        stale = []
+        # The stale set is the WHOLE inventory outside the pin, wherever
+        # it sorts: the pinned tarball may come first, and stopping at
+        # the first version match would silently drop every sibling
+        # after it.
+        stale = [
+            (tarball, packaged)
+            for tarball, packaged in same_name
+            if packaged != pinned
+        ]
         for tarball, packaged in same_name:
             if packaged == pinned:
                 return tarball, "", stale
-            stale.append((tarball, packaged))
         if unreadable:
             return unreadable[0], "", stale
         return None, f" — no tarball packages the pinned {pinned}", stale

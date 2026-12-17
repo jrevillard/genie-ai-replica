@@ -412,9 +412,9 @@ scan_bare_stringify() {
   # [[:space:]]. Output order is sorted, so the verdict does not depend
   # on the directory walk's order.
   local dir="${1:-${CHART}/templates}"
-  find "${dir}" -type f \( -name '*.yaml' -o -name '*.yml' -o -name '*.tpl' \) \
-    | LC_ALL=C sort \
-    | xargs -r grep -nE '\(dict "name" "[A-Za-z0-9_]+" "value" ' \
+  find "${dir}" -type f \( -name '*.yaml' -o -name '*.yml' -o -name '*.tpl' \) -print0 \
+    | LC_ALL=C sort -z \
+    | xargs -r -0 grep -HnE '\(dict "name" "[A-Za-z0-9_]+" "value" ' \
     | grep -E 'toString|printf "%v"' \
     | grep -v 'numEnvValue' \
     | grep -vE '\| int \| toString|int [$][A-Za-z_][A-Za-z0-9_]*[[:space:]]*\|[[:space:]]*toString|int \([^)]*\)[[:space:]]*\|[[:space:]]*toString' \

@@ -1128,6 +1128,27 @@ def test_every_same_name_tarball_outside_the_pin_is_named(tmp_path):
     assert "1.1.0" in output
 
 
+def test_a_stale_sibling_sorting_after_the_pin_is_still_named(tmp_path):
+    """The pinned tarball sorts FIRST here (`foreign-1.0.0.tgz` before
+    `foreign-2.0.0.tgz`), so the scan target is found before the stale
+    sibling is ever reached: naming the siblings cannot stop at the
+    first version match — the stale one after the pin is still a
+    printed fact."""
+    chart = _chart_with_tarballs(
+        tmp_path,
+        [
+            ("foreign-1.0.0.tgz", "1.0.0", COMMON_HELPER),
+            ("foreign-2.0.0.tgz", "2.0.0", COMMON_HELPER),
+        ],
+        "1.0.0",
+    )
+    code, output = _run(chart)
+    assert code == 0, output
+    assert "cannot read" not in output
+    assert "foreign-2.0.0.tgz packages 2.0.0" in output
+    assert "the manifest pins 1.0.0" in output
+
+
 def test_a_tarball_whose_bytes_read_clean_but_trailer_is_corrupt_fails(tmp_path):
     """The gzip CRC is checked only when a read reaches the stream's end,
     and the member reads stop short of it: junk after the last read member

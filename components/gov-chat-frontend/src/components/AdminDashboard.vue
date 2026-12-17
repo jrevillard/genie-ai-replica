@@ -3929,14 +3929,19 @@ export default {
                 const duplicates = (res?.results || []).filter((r) => r.duplicate).length;
                 let queuedMessage;
                 if (duplicates > 0) {
-                  // Named params go through translate()'s interpolation — a
-                  // post-hoc .replace would run on an already interpolated
-                  // string (EMPTY_NAMED strips the tokens).
+                  // The catalogue spells this key with the escaped braces
+                  // ({'{'}count{'}'}) every other admin key uses, so t()
+                  // answers literal tokens — the numbers go in post-hoc,
+                  // like the sibling branches. The named params serve the
+                  // OTHER path: without $i18n, translate() interpolates its
+                  // own fallback, and a later .replace finds no tokens (a
+                  // no-op). Both paths render numbers.
+                  const queued = successCount - duplicates;
                   const dupToast = '{count} file(s) queued for ingestion; {duplicates} already in flight.';
-                  queuedMessage = this.translate('admin.documents.ingestQueuedWithDuplicates', dupToast, {
-                    count: successCount - duplicates,
-                    duplicates
-                  });
+                  const dupNamed = { count: queued, duplicates };
+                  queuedMessage = this.translate('admin.documents.ingestQueuedWithDuplicates', dupToast, dupNamed)
+                    .replace('{count}', queued)
+                    .replace('{duplicates}', duplicates);
                 } else {
                   queuedMessage = this.translate(
                     'admin.documents.ingestQueuedSuccess',

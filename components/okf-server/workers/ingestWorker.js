@@ -1569,7 +1569,17 @@ async function _processOneJob() {
           db,
           job,
           conceptId,
-          { next_attempt_after: new Date(Date.now() + parkMs).toISOString() },
+          {
+            next_attempt_after: new Date(Date.now() + parkMs).toISOString(),
+            // The claim stamp counted an attempt the REFUSED kick never
+            // consumed — un-count it so the reaper's attempt ceiling counts
+            // real kicks only (job.ingest_attempts is the POST-stamp value,
+            // the claim already bumped it; the 429 path's _unclaimAttempt
+            // decrements the same way, floored at 0). The lease-token CAS
+            // makes the write safe: the row cannot have moved under another
+            // claim.
+            ingest_attempts: Math.max((job.ingest_attempts || 1) - 1, 0)
+          },
           'deferred'
         );
         logger.info(

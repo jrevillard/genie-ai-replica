@@ -1202,7 +1202,11 @@ describe('kick-409 already-running (#1259 — dataprep idempotency guard is not 
     });
 
   test('a coded 409 defers: claim released + parked one window, no error anywhere', async () => {
-    programQueries([JOB]);
+    // ingest_attempts: 3 — the claim stamp counted a 4th attempt the REFUSED
+    // kick never consumed; the defer's patch must restore the pre-claim
+    // count (the 429 path's un-count), or repeated races walk the row to
+    // the reaper's attempt ceiling while healthy.
+    programQueries([{ ...JOB, ingest_attempts: 3 }]);
     authedAxios.post.mockImplementation(async (url) => {
       if (String(url).includes('/v1/dataprep/ingest_file')) throw coded409();
       return { status: 200 };
@@ -1212,6 +1216,7 @@ describe('kick-409 already-running (#1259 — dataprep idempotency guard is not 
     expect(res.outcome).toBe('deferred');
     const parked = patches().find((p) => p.next_attempt_after);
     expect(parked).toBeDefined();
+    expect(parked.ingest_attempts).toBe(3);
     // One window out (flat JOB_TIMEOUT_MS = 5000 in this suite) — the
     // expired-park probe extends it for as long as the live task lives.
     const delta = new Date(parked.next_attempt_after).getTime() - t0;

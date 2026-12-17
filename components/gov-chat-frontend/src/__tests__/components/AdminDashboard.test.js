@@ -2783,7 +2783,13 @@ describe('AdminDashboard', () => {
       // with `duplicate: true` — so with 2 new files and 1 duplicate the old
       // toast read "3 file(s) have been queued", telling the operator an
       // ingest started for a file whose ingest was already running.
-      const wrapper = createAdminDashboardWrapper();
+      // REAL vue-i18n + the shipped en catalogue: the default wrapper's
+      // $i18n mock has no .t, so translate() falls into its fallback path
+      // and this toast rendered numbers there while the real app — whose
+      // catalogue keys use the escaped-brace form vue-i18n answers as
+      // literal tokens — would have shown raw '{count}'. This rig pins the
+      // path the user actually sees.
+      const wrapper = createAdminDashboardWrapper({}, { $i18n: realI18nMock() });
       wrapper.vm.documents = [
         { _key: 'k1', file_id: 'file-a', dataprep: { status: 'retracted' } },
         { _key: 'k2', file_id: 'file-b', dataprep: { status: 'retracted' } },
@@ -2810,9 +2816,11 @@ describe('AdminDashboard', () => {
       const successToast = toasts.find(([, p]) => p.type === 'success');
       expect(successToast).toBeTruthy();
       // The aggregate must distinguish the two facts: 2 newly queued, 1
-      // already in flight.
+      // already in flight — and no raw placeholder may survive either.
       expect(successToast[1].message).toMatch(/already in flight/);
       expect(successToast[1].message).toContain('2');
+      expect(successToast[1].message).toContain('1');
+      expect(successToast[1].message).not.toMatch(/\{count\}|\{duplicates\}/);
     });
 
     it('retract: passes file_id values to documentFileService.retractMultipleFiles', async () => {

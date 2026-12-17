@@ -1530,7 +1530,11 @@ class FileController {
     try {
       const probe = await axios.post(
         `${config.dataprep.host}:${config.dataprep.port}${config.dataprep.taskStatusPath}`,
-        { fileId }
+        { fileId },
+        // Bound the probe like okf-server's dataprepTaskAlive does: a
+        // dataprep that accepts the connection but never answers must not
+        // hang the whole degraded re-ingest request.
+        { timeout: 10000 }
       );
       return !!(probe.data && probe.data.alive);
     } catch (err) {

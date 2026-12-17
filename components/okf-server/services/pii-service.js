@@ -23,9 +23,9 @@ function build() {
   const { getMeter } = require('../shared-lib/metrics');
   const { aql } = require('arangojs');
   const piiClient = require('./pii/pii-client');
-  const ackCurrency = require('./pii-ack-currency');
+  const ackCurrency = require('../src/adapters/arangodb/pii-ack-currency');
   const auditService = require('./audit-service');
-  const { createJobRegistry } = require('./job-registry');
+  const { createJobRegistry } = require('../src/domain/import/job-registry');
   const { createPiiStore } = require('../src/adapters/arangodb/pii-store');
   const domain = require('../src/domain/pii/service');
 
@@ -54,7 +54,7 @@ function build() {
     ackCurrency,
     auditService,
     conceptMeta: () => require('./concept-meta-service'),
-    bulkPiiJobs: createJobRegistry({ prefix: 'bp' }),
+    bulkPiiJobs: createJobRegistry({ prefix: 'bp', mintSuffix: () => require('node:crypto').randomUUID().slice(0, 6) }),
     // Bracket access: the #1358 egress sweep regex-harvests every dotted
     // call site and pins its base expression — the BASE expression now
     // lives in the domain's injected thunk (docRepoUrl()), so this wiring

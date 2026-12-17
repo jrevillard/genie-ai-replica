@@ -66,7 +66,7 @@ const isSkipCode = (code) => code === SKIPPED_DEPENDENCY_NOT_IN_CARRIER || code 
 const { rerankTexts } = require('./rerank-client');
 const modelConfigService = require('./model-config-service');
 const ragasAttributionService = require('./ragas-attribution-service');
-const { AsyncJobGate } = require('./async-job-gate');
+const { AsyncJobGate } = require('../src/domain/import/async-job-gate');
 // ONE query-normalization helper (review !622 round 9, #78698): the six
 // scattered copies differed on collapse-vs-lowercase order — invisible drift
 // on a helper that feeds comparison keys. The attribution service owns it.

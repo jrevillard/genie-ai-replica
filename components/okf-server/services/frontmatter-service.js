@@ -19,7 +19,7 @@ const axios = require('axios');
 // path validates against. See the domain cap() definition for why the
 // suggester cannot be allowed to exceed them.
 const { TAG_LIMITS } = require('../src/host/http/validators/repository-validator');
-const { createJobRegistry } = require('./job-registry');
+const { createJobRegistry } = require('../src/domain/import/job-registry');
 
 // ---------- Config (env-driven; env vars match the docker-compose template) ----------
 //
@@ -159,7 +159,8 @@ function build() {
     openAiChatUrl: (host) => require('./llm-url').openAiChatUrl(host),
     adaptiveChatCompletion: (arg) => require('./adaptive-llm-call').adaptiveChatCompletion(arg),
     isRetriableUpstreamError,
-    createJobRegistry,
+    createJobRegistry: (opts) =>
+      createJobRegistry({ ...opts, mintSuffix: () => require('node:crypto').randomUUID().slice(0, 6) }),
     TAG_LIMITS,
     env: process.env,
     teiEmbedHost: TEI_EMBED_HOST,

@@ -13,7 +13,7 @@ const nodeCrypto = require('node:crypto');
 const dbService = require('../shared-lib/db-connection-service');
 const { logger } = require('../shared-lib/logger');
 const { withSpan } = require('../shared-lib/tracing');
-const { createJobRegistry } = require('./job-registry');
+const { createJobRegistry } = require('../src/domain/import/job-registry');
 const { findNearDuplicateGroupsDetailed } = require('./validation-service');
 
 const { createConceptDedup } = require('../src/domain/concept-dedup/service');
@@ -25,7 +25,7 @@ function build() {
   const { createConceptDedupStore } = require('../src/adapters/arangodb/concept-dedup-store');
   _svc = createConceptDedup({
     store: createConceptDedupStore({ getDb: () => dbService.getConnection('default') }),
-    jobs: createJobRegistry({ prefix: 'dd' }),
+    jobs: createJobRegistry({ prefix: 'dd', mintSuffix: () => require('node:crypto').randomUUID().slice(0, 6) }),
     nearDupFinder: findNearDuplicateGroupsDetailed,
     deleteConcept: (...args) => require('./ingest-service').deleteConcept(...args),
     audit: require('./audit-service'),

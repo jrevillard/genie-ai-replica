@@ -5149,6 +5149,20 @@ describe('the config:validate job triggers on every file the gate reads', () => 
     expect(uncovered).toEqual([]);
   });
 
+  test('every trigger is a tree or a gate-owning file', () => {
+    // A trigger that names ONE file inside a component rots the moment that
+    // file moves — and it is the shape that produced the okf-server hole
+    // (one file under okf-server stood for the whole tree). A trigger is
+    // a TREE, or it is a root-level entry point, or it is one of the files
+    // that ARE the gate: the rules that can silence it, the hook that
+    // runs it, the schema validator it invokes. Naming those exactly is
+    // the point — they are what the gate is made of.
+    const oneOff = validateChanges.filter(
+      (trigger) => !trigger.includes('**') && trigger.includes('/') && !GATE_OWNING_FILES.includes(trigger)
+    );
+    expect(oneOff).toEqual([]);
+  });
+
   test('the okf-server tree is covered — the hexagon witness', () => {
     // The witness of the hole: the MRs that MOVED the okf-server tree
     // never ran this gate. Its trigger is the whole tree, not the one
@@ -5156,6 +5170,16 @@ describe('the config:validate job triggers on every file the gate reads', () => 
     expect(validateChanges).toContain('components/okf-server/**/*');
   });
 });
+
+// The files that ARE the gate: the shared rules that can silence it, the
+// hook that runs the lint-staged gate, and the schema validator this job
+// invokes. They are named exactly on purpose — a tree would be vaguer
+// than the thing itself.
+const GATE_OWNING_FILES = [
+  'components/shared/eslint-rules-base.js',
+  'components/gov-chat-frontend/scripts/validate-config-schema.js',
+  '.husky/pre-commit'
+];
 
 // The gate's reads, taken from the suite's own source: `repo('...')` and
 // `path.join(ROOT|REPO, '...')` are the two shapes that read a file. A glob

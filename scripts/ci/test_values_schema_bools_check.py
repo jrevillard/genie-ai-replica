@@ -1046,3 +1046,109 @@ def test_a_nameless_local_dependency_is_labelled_by_its_directory(tmp_path):
     )
     assert code == 1
     assert "genieai-common/_helpers.tpl" in output
+
+
+def _chart_with_tarballs(tmp_path, tarballs, pinned_version):
+    """A chart whose registry dependency sits in `charts/` as SEVERAL
+    same-name tarballs: a list of (filename, packaged_version, helper)
+    triples. `pinned_version` is what the manifest (and the lock, when
+    one is written) declares."""
+    chart = _chart(tmp_path, (["boolean", "string"], ["boolean", "string"]), "")
+    manifest = (
+        "apiVersion: v2\n"
+        "name: umbrella\n"
+        "version: 0.0.0\n"
+        "dependencies:\n"
+        "  - name: foreign\n"
+        "    repository: oci://registry.example/foreign\n"
+        f"    version: {pinned_version}\n"
+    )
+    (chart / "Chart.yaml").write_text(manifest, encoding="utf-8")
+    (chart / "charts").mkdir()
+    for filename, packaged, helper in tarballs:
+        members = {
+            f"foreign/Chart.yaml": f"apiVersion: v2\nname: foreign\nversion: {packaged}\n"
+        }
+        if helper is not None:
+            members["foreign/templates/_helpers.tpl"] = helper
+        _pack_tarball(chart / "charts" / filename, members)
+    return chart
+
+
+def test_the_pinned_tarball_is_scanned_when_a_stale_one_sits_beside_it(tmp_path):
+    """Two same-name tarballs: the stale one sorts first lexicographically.
+    The side the gate scans must be the one the declared version names, not
+    the one the filename sort names — a stale package deciding the verdict
+    would judge templates the pinned install does not compile. The stale
+    tarball here carries a helper the scan cannot read, so yesterday's
+    first-match fails the gate on the WRONG side; the fix scans the pinned
+    side clean and names the stale one."""
+    chart = _chart_with_tarballs(
+        tmp_path,
+        [
+            ("foreign-0.9.0.tgz", "0.9.0", UNREADABLE_HELPER),
+            ("foreign-1.0.0.tgz", "1.0.0", COMMON_HELPER),
+        ],
+        "1.0.0",
+    )
+    code, output = _run(chart)
+    assert code == 0, output
+    assert "cannot read" not in output
+    assert "0.9.0" in output
+
+
+def test_tarball_selection_is_not_lexicographic(tmp_path):
+    """Multi-digit versions sort before single-digit ones
+    (`foreign-10.0.0.tgz` before `foreign-9.0.0.tgz`): the declared version,
+    not the sort order, must pick the scanned side."""
+    chart = _chart_with_tarballs(
+        tmp_path,
+        [
+            ("foreign-10.0.0.tgz", "10.0.0", UNREADABLE_HELPER),
+            ("foreign-9.0.0.tgz", "9.0.0", COMMON_HELPER),
+        ],
+        "9.0.0",
+    )
+    code, output = _run(chart)
+    assert code == 0, output
+    assert "cannot read" not in output
+    assert "10.0.0" in output
+
+
+def test_every_same_name_tarball_outside_the_pin_is_named(tmp_path):
+    """Both same-name tarballs miss the pin: neither is scanned, and the
+    report names each one WITH its packaged version, so the mismatch is a
+    printed fact instead of a silent first-match."""
+    chart = _chart_with_tarballs(
+        tmp_path,
+        [
+            ("foreign-0.9.0.tgz", "0.9.0", COMMON_HELPER),
+            ("foreign-1.1.0.tgz", "1.1.0", COMMON_HELPER),
+        ],
+        "1.0.0",
+    )
+    code, output = _run(chart)
+    assert code == 0
+    assert "not scanned (oci://registry.example/foreign): foreign" in output
+    assert "0.9.0" in output
+    assert "1.1.0" in output
+
+
+def test_a_tarball_whose_bytes_read_clean_but_trailer_is_corrupt_fails(tmp_path):
+    """The gzip CRC is checked only when a read reaches the stream's end,
+    and the member reads stop short of it: junk after the last read member
+    flows into the scan unchecked. The gate validates the whole stream, so
+    a corrupt tarball fails in the same corrupt-package words as a partial
+    download does."""
+    chart = _chart_with_built_dependency(
+        tmp_path, (["boolean", "string"], ["boolean", "string"]), COMMON_HELPER
+    )
+    tarball = chart / "charts" / "foreign-1.0.0.tgz"
+    raw = bytearray(tarball.read_bytes())
+    raw[-3] ^= 0xFF  # inside the gzip trailer (CRC/ISIZE), past every member read
+    tarball.write_bytes(bytes(raw))
+    code, output = _run(chart)
+    assert code == 1
+    assert "cannot read" in output
+    assert "foreign-1.0.0.tgz" in output
+    assert "Traceback" not in output

@@ -427,9 +427,7 @@ async function listEligibleIds(repo_id) {
       `FOR m IN okf_concepts_meta FILTER ${ELIGIBLE_ROW} RETURN { eligible_id: m.concept_id }`,
       { r: repo_id },
       // An explicit batch size, so the transfer is deliberate rather than
-      // a driver default (the default cursor batch is 1000). The arango
-      // path honours it; the ArcadeDB adapter takes two arguments and
-      // ignores it — the id list is small either way.
+      // a driver default (the default cursor batch is 1000).
       { batchSize: 5000 }
     )
   ).all();

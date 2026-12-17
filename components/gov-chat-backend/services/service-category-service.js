@@ -242,9 +242,8 @@ class ServiceCategoryService {
    * as a read — with errorNum 1579 (« access after data-modification »),
    * verified live against 3.12.14 on every arrangement (read-then-write,
    * eagerly-materialised candidates, write-then-read). A
-   * `db.transaction` is the heavier fix and the ArcadeDB adapter does not
-   * implement it. Revisit triggers: an ArangoDB relaxing the 1579 rule,
-   * or the ArcadeDB adapter growing transactions.
+   * `db.transaction` is the heavier fix. Revisit trigger: an ArangoDB
+   * relaxing the 1579 rule.
    *
    * The caller has already validated the entries (shape, duplicates, EN)
    * BEFORE any mutation — this helper must only ever see valid rows.
@@ -362,8 +361,8 @@ class ServiceCategoryService {
       }
       throw error;
     }
-    // The ArcadeDB adapter resolves a missing row as undefined instead of
-    // raising — without this the absence would pass as an existing record.
+    // A driver may resolve a missing row as undefined instead of raising —
+    // without this the absence would pass as an existing record.
     if (!document) {
       throw new NotFoundError(`${label} ${key} not found`);
     }

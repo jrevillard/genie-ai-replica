@@ -3920,13 +3920,16 @@ export default {
               const successCount = res?.successCount ?? count;
               const failureCount = res?.failureCount ?? 0;
               const failed = (res?.results || []).filter((r) => !r.success);
+              // #1261: the backend counts a duplicate (dataprep's 409
+              // already-running carve-out) as a QUEUED row carrying
+              // `duplicate: true` — so successCount alone would read
+              // "10 queued" for a batch of 6 duplicates. Name both facts.
+              // Computed for EVERY branch: a mixed batch (duplicates + real
+              // failures) lands in the partial branch, which must not report
+              // the duplicates as newly queued either.
+              const duplicates = (res?.results || []).filter((r) => r.duplicate).length;
 
               if (failureCount === 0) {
-                // #1261: the backend counts a duplicate (dataprep's 409
-                // already-running carve-out) as a QUEUED row carrying
-                // `duplicate: true` — so successCount alone would read
-                // "10 queued" for a batch of 6 duplicates. Name both facts.
-                const duplicates = (res?.results || []).filter((r) => r.duplicate).length;
                 let queuedMessage;
                 if (duplicates > 0) {
                   // The catalogue spells this key with the escaped braces
@@ -3955,6 +3958,25 @@ export default {
                     .replace('{count}', count)
                     .replace('{detail}', detail),
                   'error'
+                );
+                // Keep failed selections so the operator can retry
+                this.selectedDocuments = failed.map((r) => r.fileId);
+              } else if (duplicates > 0) {
+                // Mixed batch: report only the NEWLY queued count — successCount
+                // includes the duplicate rows, which this batch never queued.
+                // (The key rides the translate( line — the i18n census
+                // extraction is line-based — and the fallback carries the
+                // numbers directly, the sibling branches' shape.)
+                const queued = successCount - duplicates;
+                const detail = failed.map((r) => r.error || 'unknown error').join('; ');
+                const dupFailToast = `${queued} of ${count} file(s) queued for ingestion; ${duplicates} already in flight. Failed: ${detail}`;
+                this.showNotification(
+                  this.translate('admin.documents.ingestPartialQueuedWithDuplicates', dupFailToast)
+                    .replace('{queued}', queued)
+                    .replace('{count}', count)
+                    .replace('{duplicates}', duplicates)
+                    .replace('{detail}', detail),
+                  'warning'
                 );
                 // Keep failed selections so the operator can retry
                 this.selectedDocuments = failed.map((r) => r.fileId);

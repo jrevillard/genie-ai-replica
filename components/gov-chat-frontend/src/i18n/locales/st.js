@@ -537,6 +537,8 @@ export default {
       ingestQueuedSuccess: "Difaele tse {'{'}count{'}'} di hlophisitswe molemong wa ho kenngwa.",
       ingestQueuedWithDuplicates:
         "Difaele tse {'{'}count{'}'} di hlophisitswe molemong wa ho kenngwa; {'{'}duplicates{'}'} di se di ntse di tsamaya.",
+      ingestPartialQueuedWithDuplicates:
+        "Difaele tse {'{'}queued{'}'} ho tsoa tse {'{'}count{'}'} di hlophisitswe molemong wa ho kenngwa; {'{'}duplicates{'}'} di se di ntse di tsamaya. Li hlolehile: {'{'}detail{'}'}",
       ingestQueuedError: 'Ho bile le phoso nakong ya tshebetso ya ho kenya sehlopha.',
       ingestPartialFailure: "{'{'}count{'}'} ho tsoa {'{'}successCount{'}'} li kentswe. Li hlolehile: {'{'}detail{'}'}",
       ingestAllFailed: "Difaele tsohle tse {'{'}count{'}'} li hlolehile: {'{'}detail{'}'}",

@@ -532,6 +532,8 @@ export default {
       confirmIngestSelected: "I lafiya la ka fayil cengo {'{'}count{'}'} dung le ti?",
       ingestQueuedSuccess: "Fayil {'{'}count{'}'} laata ka dung.",
       ingestQueuedWithDuplicates: "Fayil {'{'}count{'}'} laata ka dung; {'{'}duplicates{'}'} benta bila.",
+      ingestPartialQueuedWithDuplicates:
+        "Fayil {'{'}queued{'}'} to {'{'}count{'}'} laata ka dung; {'{'}duplicates{'}'} benta bila. Filita: {'{'}detail{'}'}",
       ingestQueuedError: 'Filiyata kafung-dung to.',
       ingestPartialFailure: "{'{'}count{'}'} to {'{'}successCount{'}'} laata ka dung. Filita: {'{'}detail{'}'}",
       ingestAllFailed: "Fayil {'{'}count{'}'} bee filita: {'{'}detail{'}'}",

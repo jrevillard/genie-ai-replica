@@ -265,11 +265,12 @@ operator override for the same name failed the install). */ -}}
   scientific notation ("1e+06"), which a prefix-parsing consumer reads
   as 1 (#2800). A true fraction keeps the float spelling. Below 1e6 the
   int form is byte-identical to the float64 spelling. The guard covers
-  the int64 range: a value at or beyond 2^63 fails the equality (the
-  float→int conversion is out of range) and falls back to the float
-  spelling — no env knob the chart serves can carry one (the values
-  schema bounds every consumer far below it), so the float spelling is
-  the honest fallback there, not a regression. */ -}}
+  the int64 range: a value beyond 2^63 typically fails the equality (the
+  float→int conversion is out of range; the exact 2^63 boundary is
+  arch-dependent) and falls back to the float spelling — no env knob
+  the chart serves can carry one (the values schema bounds every
+  consumer far below it), so the float spelling is the honest fallback
+  there, not a regression. */ -}}
 {{- $v := .value -}}
 {{- if kindIs "invalid" $v -}}{{- $v = .default -}}{{- end -}}
 {{- if and (kindIs "float64" $v) (eq $v (float64 (int $v))) -}}

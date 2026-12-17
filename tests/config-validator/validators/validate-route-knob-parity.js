@@ -81,6 +81,13 @@ const CHART_KNOB_ROW =
 const CHART_KNOB_INCLUDE_ROW =
   /\(dict "name" "(RETRIEVER_ROUTE_[A-Z_]+)" "value" \(include "genieai-umbrella\.boolEnvValue" \(dict "value" \$opeaRetriever\.([A-Za-z0-9]+) "default" (true|false)\)\)/g;
 
+/** A chart env row routed through numEnvValue (#2800 — numeric rows
+ * spell their default through the helper, which renders an integral
+ * float64 through its int form instead of scientific notation). The
+ * parse contract is the plain row's: the values key and the default. */
+const CHART_KNOB_NUMENV_ROW =
+  /\(dict "name" "(RETRIEVER_ROUTE_[A-Z_]+)" "value" \(include "genieai-umbrella\.numEnvValue" \(dict "value" \$opeaRetriever\.([A-Za-z0-9]+) "default" "([^"]*)"\)\)/g;
+
 /** The chart's values.yaml block for the retriever: retrieverRouteX: "v" (a trailing comment is allowed). */
 const VALUES_ROUTE_KNOB = /^\s*(retrieverRoute[A-Za-z0-9]*)\s*:\s*["']?([^"'\n#]*?)\s*["']?\s*(?:#.*)?$/gm;
 
@@ -156,6 +163,9 @@ function parseChartKnobs(content) {
     out.set(match[1], { src: match[2], default: match[3] });
   }
   for (const match of content.matchAll(CHART_KNOB_INCLUDE_ROW)) {
+    out.set(match[1], { src: match[2], default: match[3] });
+  }
+  for (const match of content.matchAll(CHART_KNOB_NUMENV_ROW)) {
     out.set(match[1], { src: match[2], default: match[3] });
   }
   return out;

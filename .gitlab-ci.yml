@@ -6136,8 +6136,25 @@ config:validate:
         # an MR that retunes a threshold on ANY of those sides must fail
         # the pin in its own pipeline, not as a red main pipeline after the
         # merge.
-        - "components/okf-server/services/route-knobs.js"
         - "charts/genieai-umbrella/values.yaml"
+        # The gate READS these trees, so a change on any of them must run
+        # the gate in its OWN pipeline: the okf-server's own defaults
+        # (config.js, the PII service), the pii-service's (app.py,
+        # Dockerfile), the frontend's src tree (the stream-route gate), the
+        # realm source and the chart's copy of it, and the ROCm handoff
+        # documents.
+        #
+        # The okf-server hexagon showed what the alternative costs: the
+        # gate was triggered by ONE unrelated file under okf-server, so the
+        # MRs that MOVED that tree never ran it — the break surfaced only
+        # as a red main pipeline, three merges deep, undetected.
+        - "components/okf-server/**/*"
+        - "components/pii-service/**/*"
+        - "components/gov-chat-frontend/src/**/*"
+        - "configs/keycloak/genie-realm.yaml"
+        - "charts/genieai-assets/**/*"
+        - "site/content/en/docs/deploy/gpu.md"
+        - "docs/helm-k8s-rocm-handoff.md"
         - "charts/genieai-umbrella/templates/opea/okf-server.yaml"
         - "charts/genieai-umbrella/templates/opea/retriever.yaml"
         # The e2e handle gate (tests/config-validator/__tests__/e2e-handle-locators.test.js)

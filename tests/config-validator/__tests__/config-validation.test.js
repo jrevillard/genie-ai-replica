@@ -5120,3 +5120,40 @@ describe('the root Playwright config has a lint home (#1716)', () => {
     expect(pkg.scripts['lint:fix']).toBe('eslint . --fix');
   });
 });
+
+// The gate's own triggers: every tree it READS must instantiate the job
+// on edit. A change that skips the gate does not fail — it fails LATER,
+// on the default branch, where the breakage is a red pipeline instead of
+// a red merge request. The okf-server hexagon is the proof of the cost:
+// the gate was triggered by ONE unrelated file under okf-server, so the
+// MRs that moved that tree never ran it, and the break surfaced only as a
+// red main pipeline — three merges deep, undetected.
+describe('the config:validate job triggers on every tree it reads', () => {
+  const ciFile = path.join(ROOT, '.gitlab-ci.yml');
+  let validateChanges;
+
+  beforeAll(() => {
+    const changes = parseGitlabCiJobChanges(ciFile, ['config:validate']);
+    validateChanges = changes.get('config:validate');
+  });
+
+  test('the gate triggers on every tree it reads (config:validate)', () => {
+    // The gate READS these trees: the okf-server's own defaults (config.js
+    // and the PII service), the pii-service's (app.py, Dockerfile), the
+    // frontend's src tree (the stream-route gate), the realm source and the
+    // chart's copy of it, and the ROCm handoff documents. A change on any
+    // of them must run the gate in its OWN pipeline.
+    //
+    // The okf-server hexagon is the proof of the cost: the gate was
+    // triggered by ONE unrelated file under okf-server, so the MRs that
+    // moved that tree never ran it, and the break surfaced only as a red
+    // main pipeline — three merges deep, undetected.
+    expect(validateChanges).toContain('components/okf-server/**/*');
+    expect(validateChanges).toContain('components/pii-service/**/*');
+    expect(validateChanges).toContain('components/gov-chat-frontend/src/**/*');
+    expect(validateChanges).toContain('configs/keycloak/genie-realm.yaml');
+    expect(validateChanges).toContain('charts/genieai-assets/**/*');
+    expect(validateChanges).toContain('site/content/en/docs/deploy/gpu.md');
+    expect(validateChanges).toContain('docs/helm-k8s-rocm-handoff.md');
+  });
+});

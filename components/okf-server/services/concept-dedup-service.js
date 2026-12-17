@@ -72,10 +72,14 @@ function inDegreeMap(rows) {
  * Returns a PROMISE of { groups, near_dup_complete, comparisons, cap } —
  * groups carry members (+title/body_len), the suggested keeper and the
  * signal ('exact' | 'near'). Empty ids never reach here (the pager skips
- * them); DUPLICATE ids do — the union-find is id-keyed, so they collapse
- * into one group whose signal may say 'exact' although the bodies differ;
- * the caller surfaces that corpus as load_partial_reason 'duplicate_ids'
- * (#2694, filed as #2805 for the grouping itself).
+ * them). DUPLICATE ids REFUSE the analysis (#2805): the id-keyed union-find
+ * collapsed the copies into ONE group whose signal could say 'exact'
+ * although the bodies differ, and the group's members are keyed by
+ * concept_id downstream (the prune cascade deletes BY ID), so no grouping
+ * of such a corpus is sound — the analysis errors out and names the ids
+ * instead. The unique index on (repo_id, concept_id) makes this a corrupt
+ * corpus only; the report's load_partial_reason 'duplicate_ids' stays its
+ * discovery surface (#2694).
  *
  * #2203 — the near-dup scan YIELDS to the event loop (it is a CPU-bound
  * pass over the whole corpus), so the grouping is a promise.
@@ -86,19 +90,35 @@ function inDegreeMap(rows) {
  */
 async function groupDuplicates(rows, opts = {}) {
   const nearCap = opts.nearCap || undefined;
-  // The exact-duplicate key of each row, computed once: the pair below (which
-  // groups by it) and the group signal (which asks whether a group's members
-  // share one) read the same hashes. Keyed by ROW, not by id: two rows sharing
-  // one concept_id (an id-integrity violation the report flags as partial)
-  // must not overwrite each other's hash.
+  // The corpus is NAMED before it is grouped: two rows sharing one
+  // concept_id are a corrupt corpus (see above), and the analysis refuses
+  // rather than propose a prune over it.
   const idOf = rows.map((r) => norm(r.concept_id));
+  const seen = new Set();
+  const duplicated = [];
+  for (const id of idOf) {
+    if (seen.has(id)) {
+      if (!duplicated.includes(id)) duplicated.push(id);
+      continue;
+    }
+    seen.add(id);
+  }
+  if (duplicated.length) {
+    const err = new Error(
+      `the dedup analysis refuses a corpus with duplicate concept_ids: ${duplicated.map((id) => `'${id}'`).join(', ')} ` +
+        '— repair the repository (the unique index on (repo_id, concept_id) makes this a corrupt corpus) and run the analysis again'
+    );
+    err.code = 'DEDUP_DUPLICATE_IDS';
+    throw err;
+  }
+  // The exact-duplicate key of each row, computed once (above): the pair
+  // below (which groups by it) and the group signal (which asks whether a
+  // group's members share one) read the same hashes.
   // hashByRow is keyed by ROW IDENTITY: the exact pass below and the group
   // signal both look rows up in the SAME array the caller passed. A caller
   // that clones rows between passes would look up a copy and read
   // `undefined` — the exact signal would then be silently wrong. Pass the
-  // same elements. (Keyed by ROW, not by id: two rows sharing one
-  // concept_id — an id-integrity violation the report flags as partial —
-  // must not overwrite each other's hash.)
+  // same elements.
   const hashByRow = new Map(rows.map((r) => [r, bodyHash(r.body)]));
   const near = await findNearDuplicateGroupsDetailed(
     rows.map((r, i) => ({

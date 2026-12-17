@@ -117,6 +117,21 @@ describe('groupDuplicates (#2232 — detect before publish)', () => {
     // the existing validation caller keeps its shape
     expect(await findNearDuplicateGroups(rows)).toEqual([['n1', 'n2']]);
   });
+
+  test('a corpus with duplicate concept_ids is REFUSED, never grouped (#2805)', async () => {
+    // Two meta rows sharing one id (a corrupt corpus: the unique index on
+    // (repo_id, concept_id) prevents it in normal operation) used to
+    // collapse into ONE id-keyed group: a group mixing two DIFFERENT bodies
+    // carried the 'exact' signal, and the bulk-prune offer it fed counts a
+    // group's members as prunable duplicates of the keeper.
+    const rows = [row('dup', PARA + 'alpha body.'), row('dup', PARA + 'beta body.'), row('solo', PARA + 'alpha body.')];
+    await expect(service.groupDuplicates(rows)).rejects.toMatchObject({
+      code: 'DEDUP_DUPLICATE_IDS'
+    });
+    // The refusal names what it refused, so the operator can repair the
+    // corpus.
+    await expect(service.groupDuplicates(rows)).rejects.toThrow(/'dup'/);
+  });
 });
 
 describe('pruneDuplicates (#2232 — the cascade, one audit row per group)', () => {
@@ -283,20 +298,11 @@ describe('groupDuplicates hashes each body ONCE (#2699)', () => {
     }
   });
 
-  test('two rows sharing one concept_id keep their OWN hashes', async () => {
-    // A duplicate id is an id-integrity violation the report flags as
-    // partial (#2694) — but the analysis must not be corrupted by it: a
-    // per-id hash map would let the second row overwrite the first's, so
-    // solo's exact twin would be lost (solo's group would hold one member
-    // and be dropped). Members carry body_len, never the body, so the pin
-    // is the GROUPING: solo joins dup only through the shared 'alpha body'
-    // hash of the FIRST dup row — a hash a per-id map no longer holds.
-    const rows = [row('dup', 'alpha body'), row('dup', 'beta body'), row('solo', 'alpha body')];
-    const res = await service.groupDuplicates(rows);
-    const withSolo = res.groups.find((g) => g.members.some((m) => m.concept_id === 'solo'));
-    expect(withSolo).toBeTruthy(); // solo survived the union with dup
-    expect(withSolo.members.length).toBe(3); // both dup rows AND solo, one root
-  });
+  // (The former 'two rows sharing one concept_id keep their OWN hashes'
+  // test asserted the MIXED grouping a duplicate-id corpus produced —
+  // both dup rows AND solo under one root. #2805 refuses such a corpus
+  // before any grouping: no grouping of it is sound, and the refusal test
+  // above carries the corpus shape.)
 });
 
 describe('the overlapped eligible-id read never becomes an unhandled rejection', () => {

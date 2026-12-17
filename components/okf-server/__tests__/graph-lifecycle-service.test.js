@@ -1,8 +1,9 @@
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
 // Graph lifecycle (David, 2026-08-30): the serving graph is PHYSICALLY named
-// `OKF_<name-slug>_v<N>` while ingested — promote at ingest, demote at
-// retract. Pins the rename/idempotency/conflict contract.
+// `OKF_<name-slug>_v<N>` while ingested — promote at ingest; the demote arm
+// has no production caller today (retract tears the graph down). Pins the
+// rename/idempotency/conflict contract.
 
 jest.mock('../shared-lib/logger', () => ({
   logger: { info: jest.fn(), error: jest.fn(), warn: jest.fn(), debug: jest.fn() }
@@ -20,6 +21,8 @@ jest.mock('../shared-lib/db-connection-service', () => {
 jest.mock('../services/audit-service', () => ({ writeAudit: jest.fn().mockResolvedValue(null) }));
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
+const { writeAudit } = require('../services/audit-service');
+const { logger } = require('../shared-lib/logger');
 const {
   promoteGraph,
   demoteGraph,
@@ -55,7 +58,11 @@ function seedGraph(graph) {
 }
 
 describe('graph-lifecycle-service (versioned serving graph)', () => {
-  beforeEach(() => mockDb._reset());
+  beforeEach(() => {
+    mockDb._reset();
+    writeAudit.mockClear();
+    logger.info.mockClear();
+  });
 
   test('versionedGraphName: slug + version, OKF_ prefix', () => {
     expect(versionedGraphName(repoDoc())).toBe('OKF_kenya-government-services_v2');
@@ -79,8 +86,8 @@ describe('graph-lifecycle-service (versioned serving graph)', () => {
   });
 
   test('promoteGraph renames the open DRAFT graph (v{n+1}) to the serving name (v{n})', async () => {
-    // Retracted repo re-ingesting without edits: content is v2, the draft
-    // graph was renamed to v3 when the retract opened it.
+    // Retracted repo re-ingesting without edits: content is v2, and the
+    // non-serving working name is the v3 draft (born right at drain).
     const DRAFT = 'OKF_kenya-government-services_v3';
     seedGraph(DRAFT);
     const out = await promoteGraph(repoDoc({ lifecycle_state: 'retracted' }));
@@ -89,6 +96,16 @@ describe('graph-lifecycle-service (versioned serving graph)', () => {
       expect(mockDb._stores['OKF_kenya-government-services_v2' + s]).toBeDefined();
       expect(mockDb._stores[DRAFT + s]).toBeUndefined();
     }
+    // The audit row is what the Studio history view renders — the fold
+    // concentrates the three audit copies into one option table, so pin the
+    // action and the transition it describes.
+    expect(writeAudit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'repo.graph_promote',
+        from: DRAFT,
+        to: 'OKF_kenya-government-services_v2'
+      })
+    );
   });
 
   test('promoteGraph NO-OPs when the working graph is already the serving name (born right)', async () => {
@@ -119,6 +136,48 @@ describe('graph-lifecycle-service (versioned serving graph)', () => {
     expect(out).toBe('OKF_drain-probe_v2');
     expect(mockDb._stores['OKF_drain-probe_v2_SOURCE'].x1).toBeDefined(); // the DATA moved
     expect(mockDb._stores[DRAINED + '_SOURCE']).toBeUndefined();
+  });
+
+  test('the DRAIN authority wins over the legacy OKF_{repo_id} anchor when BOTH exist', async () => {
+    // The fold hoisted the legacy pre-convention anchor into ONE shared line
+    // (appended after the caller's candidates). It must stay LAST: resolution
+    // takes the FIRST candidate whose collections exist, so an anchor in front
+    // would let a legacy graph win over the drain authority — the live-caught
+    // 2026-09-01 skew.
+    const DRAINED = 'OKF_drain-probe_v1';
+    seedGraph(DRAINED);
+    // The legacy anchor graph (OKF_{repo_id}), carrying its own document so the
+    // two are told apart.
+    for (const s of SUFFIXES) mockDb.collection(WORKING + s).save({ _key: 'legacy1' });
+    mockDb.query.mockResolvedValueOnce({ all: async () => [DRAINED] }); // the drain-authority read
+    const doc = repoDoc({
+      name: 'Drain Probe',
+      version: 2,
+      lifecycle_state: 'publish',
+      ingested_graph_name: null
+    });
+    const out = await promoteGraph(doc);
+    expect(out).toBe('OKF_drain-probe_v2');
+    expect(mockDb._stores['OKF_drain-probe_v2_SOURCE'].x1).toBeDefined(); // the DRAINED data moved
+    expect(mockDb._stores['OKF_drain-probe_v2_SOURCE'].legacy1).toBeUndefined();
+    expect(mockDb._stores[WORKING + '_SOURCE'].legacy1).toBeDefined(); // the legacy graph untouched
+  });
+
+  test('the legacy OKF_{repo_id} anchor is the FALLBACK when no drain or born-right name exists', async () => {
+    // A pre-born-right repo's data lives ONLY under OKF_{repo_id}: no meta
+    // rows, no born-right name. The anchor candidate is what finds it — delete
+    // the candidate and the rename silently moves nothing while the registry
+    // already names the new graph.
+    seedGraph(WORKING);
+    mockDb.query.mockResolvedValueOnce({ all: async () => [] }); // drain-authority read: no rows
+    const out = await promoteGraph(repoDoc({ lifecycle_state: 'publish', ingested_graph_name: null }));
+    expect(out).toBe('OKF_kenya-government-services_v2');
+    // Assert the collection first: this case is the anti-mutation gate for the
+    // anchor candidate, so its failure must NAME the collection that was not
+    // created — not die on a TypeError while reading `.x1`.
+    expect(mockDb._stores['OKF_kenya-government-services_v2_SOURCE']).toBeDefined();
+    expect(mockDb._stores['OKF_kenya-government-services_v2_SOURCE'].x1).toBeDefined(); // the legacy DATA moved
+    expect(mockDb._stores[WORKING + '_SOURCE']).toBeUndefined();
   });
 
   test('promoteGraph with NO graph content creates NO definition (born at ingest — David 2026-09-09)', async () => {
@@ -230,6 +289,9 @@ describe('graph-lifecycle-service (versioned serving graph)', () => {
       expect(mockDb._stores[DRAFT + s]).toBeDefined();
       expect(mockDb._stores[TARGET + s]).toBeUndefined();
     }
+    expect(writeAudit).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'repo.graph_demote', from: TARGET, to: DRAFT })
+    );
   });
 
   test('demoteGraph heals a partial prior demote (leftover draft targets are drop-safe)', async () => {
@@ -258,19 +320,28 @@ describe('graph-lifecycle-service (versioned serving graph)', () => {
       expect(mockDb._stores[NEW + s]).toBeDefined(); // the DATA moved
       expect(mockDb._stores[OLD + s]).toBeUndefined();
     }
+    expect(writeAudit).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'repo.graph_rename', from: OLD, to: NEW })
+    );
   });
 
   test('renameForRepoNameChange NO-OPs when the slug is unchanged (case-only edit)', async () => {
     const G = 'OKF_kenya-government-services_v3';
     seedGraph(G);
     const repo = repoDoc({ name: 'Kenya Government SERVICES', version: 2, lifecycle_state: 'approve' });
+    const auditCalls = writeAudit.mock.calls.length;
+    const logCalls = logger.info.mock.calls.length;
     const out = await renameForRepoNameChange(repo, 'Kenya Government Services');
     expect(out).toBe(G);
     expect(mockDb._stores[G + '_SOURCE'].x1).toBeDefined(); // untouched
+    // The no-op writes NOTHING: no audit row (the Studio history view renders
+    // them) and no log line. This is what the noOpWhenSame knob decides.
+    expect(writeAudit).toHaveBeenCalledTimes(auditCalls);
+    expect(logger.info).toHaveBeenCalledTimes(logCalls);
   });
 
   test('renameForRepoNameChange refuses a target slug owned by another repo (fail closed)', async () => {
-    const OLD = 'OKF_kenya-government-services_v3';
+    // The repo's OWN graph was never ingested (no source graph), and
     // "KE-Services" normalizes to the same slug as "KE Services" — a distinct
     // repo already lives at that graph name.
     seedGraph('OKF_ke-services_v3');
@@ -278,7 +349,7 @@ describe('graph-lifecycle-service (versioned serving graph)', () => {
     const err = await renameForRepoNameChange(repo, 'Kenya Government Services').catch((e) => e);
     expect(err).toBeInstanceOf(GraphLifecycleError);
     expect(err.code).toBe('GRAPH_NAME_CONFLICT');
-    expect(mockDb._stores[OLD + '_SOURCE']).toBeUndefined; // own data unmoved
+    expect(mockDb._stores['OKF_ke-services_v3_SOURCE'].x1).toBeDefined(); // foreign data untouched
   });
 });
 

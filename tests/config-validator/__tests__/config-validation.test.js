@@ -685,7 +685,20 @@ describe('Configuration Validation Suite', () => {
       const dockerfile = repo('components/pii-service/Dockerfile');
       const appPy = repo('components/pii-service/app.py');
       const okfConfig = repo('components/okf-server/config.js');
-      const okfPii = repo('components/okf-server/services/pii-service.js');
+      // The PII default moved into the hexagon (MR 4pi, #2711): the legacy
+      // path is a lazy Proxy shim and carries no default. Read whichever file
+      // holds it — the convergence of the two trees is still open, so either
+      // layout has to answer.
+      const okfPii =
+        ['components/okf-server/src/domain/pii/service.js', 'components/okf-server/services/pii-service.js']
+          .map((p) => {
+            try {
+              return fs.readFileSync(path.join(ROOT, p), 'utf8');
+            } catch {
+              return '';
+            }
+          })
+          .find((src) => /PII_CONCEPT_RETRY_PAUSE_MS\)\s*\|\|\s*\d+/.test(src)) || '';
       const out = {};
 
       // ${PII_WEB_CONCURRENCY:-4} in the Dockerfile CMD (uvicorn --workers)

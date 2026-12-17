@@ -90,4 +90,43 @@ function isArangoUniqueViolation(err) {
   return !!(err && (err.errorNum === 1210 || err.errorNum === 1185 || err.code === 409));
 }
 
-module.exports = { isArangoNotFound, isArangoConflict, isArangoCollectionNotFound, isArangoUniqueViolation };
+/**
+ * Duplicate collection (errorNum 1207 / HTTP 409) on a createCollection
+ * race: another request created it first, which is fine. NO twin exists in
+ * services/arango-errors.js or shared/lib today - this is the adapter tool
+ * dir's own rule (the ensure-first stores share it). Any other error is
+ * real and must propagate.
+ */
+function isDuplicateCollection(err) {
+  return !!(err && Number(err.errorNum || err.code) === 1207);
+}
+
+/**
+ * Document read that maps absence to null and rethrows everything else -
+ * the eight fetch-then-classify copies across the arangodb stores, in one
+ * place. The driver call shape stays exactly
+ * `db.collection(collection).document(id)` (the through-shim suites route
+ * the arango mock by statement shape).
+ *
+ * @param {object} db the arango db handle
+ * @param {string} collection
+ * @param {string} id
+ * @returns {Promise<object|null>}
+ */
+async function fetchDocOrNull(db, collection, id) {
+  try {
+    return await db.collection(collection).document(id);
+  } catch (err) {
+    if (!isArangoNotFound(err)) throw err;
+    return null;
+  }
+}
+
+module.exports = {
+  isArangoNotFound,
+  isArangoConflict,
+  isArangoCollectionNotFound,
+  isArangoUniqueViolation,
+  isDuplicateCollection,
+  fetchDocOrNull
+};

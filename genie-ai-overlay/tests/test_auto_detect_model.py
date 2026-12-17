@@ -1082,17 +1082,28 @@ class TestPerModelWindow:
         messages = [r.getMessage() for r in caplog.records]
         assert any("org-a/granite" in m and "org-b/granite" in m for m in messages), messages
 
-    def test_the_missing_model_warning_comes_back_after_a_payload_rebuild(self, caplog):
-        """The guard is latched per endpoint+model, not for the process
-        lifetime: when the endpoint's payload is re-probed, the gap may be
-        gone (or new) — the next gap must warn again."""
-        with (
-            patch("httpx.get", return_value=_models_resp(("small", 2048))),
-            caplog.at_level(logging.WARNING, logger="core.model_cache"),
-        ):
-            get_max_model_len("https://gpu-host/llm", model="other")
-            get_max_model_len("https://gpu-host/llm", model="other", ttl_seconds=0)  # payload rebuilt
-        assert len([r for r in caplog.records if "does not list" in r.getMessage()]) == 2
+    def test_the_missing_model_warning_comes_back_after_the_gap_closes_and_reopens(self, caplog):
+        """The latch spans the GAP, not the payload and not the process: a
+        re-probe that still lacks the model keeps the warning quiet (the gap
+        persists — a bulk import must not ship the line every TTL window),
+        and a gap that closes and comes back warns again."""
+        without = MagicMock()
+        without.json.return_value = {"data": [{"id": "small", "max_model_len": 2048}]}
+        with_model = MagicMock()
+        with_model.json.return_value = {
+            "data": [{"id": "small", "max_model_len": 2048}, {"id": "other", "max_model_len": 4096}]
+        }
+        with caplog.at_level(logging.WARNING, logger="core.model_cache"):
+            with patch("httpx.get", return_value=without):
+                get_max_model_len("https://gpu-host/llm", model="other")
+                get_max_model_len("https://gpu-host/llm", model="other", ttl_seconds=0)  # gap persists
+            with patch("httpx.get", return_value=with_model):
+                get_max_model_len("https://gpu-host/llm", model="other", ttl_seconds=0)  # gap closed
+            with patch("httpx.get", return_value=without):
+                get_max_model_len("https://gpu-host/llm", model="other", ttl_seconds=0)  # gap reopened
+        assert len([r for r in caplog.records if "does not list" in r.getMessage()]) == 2, [
+            r.getMessage() for r in caplog.records
+        ]
 
     def test_the_missing_model_warning_ships_once_per_endpoint_and_model(self, caplog):
         """A bulk ingest resolves the window per document: an unguarded
@@ -1209,6 +1220,18 @@ class TestResolveServingWindow:
         model's — a value comparison could not tell the two apart."""
         with patch("httpx.get", return_value=_models_resp(("small", 4096), ("big", 4096))):
             assert model_cache.resolve_serving_window("https://gpu-host/llm", model="big") == (4096, True, "named")
+
+    def test_an_ambiguous_named_model_reports_the_ambiguity(self):
+        """The named model's base name fits several ids: the window falls back
+        to the first-listed entry, and the SOURCE says why — a consumer that
+        must warn "this window may not be your model's" keys on the source,
+        and the ambiguity must not hide behind a plain "first-listed"."""
+        with patch("httpx.get", return_value=_models_resp(("org-a/granite", 2048), ("org-b/granite", 65536))):
+            assert model_cache.resolve_serving_window("https://gpu-host/llm", model="granite") == (
+                2048,
+                True,
+                "ambiguous",
+            )
 
     def test_unlisted_named_model_falls_to_first_listed(self):
         """Discovery still answers when the named model is not listed: the

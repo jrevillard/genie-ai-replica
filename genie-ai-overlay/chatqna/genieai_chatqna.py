@@ -862,7 +862,7 @@ def _choice_content(choice: dict, completions: bool) -> str:
     return (raw or "").strip()
 
 
-def _get_max_model_len() -> int:
+def _get_max_model_len(model: str | None = None) -> int:
     """Return the usable LLM context window in tokens, in three tiers.
 
     1. A deployer-set MAX_MODEL_LEN_TEXTGEN (env read at call time) wins — a
@@ -879,15 +879,20 @@ def _get_max_model_len() -> int:
     The tier rule is core's (#1202, ``resolve_serving_window`` — the same
     rule dataprep's window resolution runs); this consumer's no-answer
     posture is "fall back to the project-standard window", so both returned
-    flags (``authoritative``, ``source``) are ignored here. No per-model name is passed: on
-    the chat request path a model-id read would add an un-negatively-cached
-    probe per call on a dead endpoint (#1127's territory), and the plain
-    first-listed discovery is exactly the pre-#1202 behavior.
+    flags (``authoritative``, ``source``) are ignored here.
+
+    *model* is the model the request names: a multi-model endpoint's
+    first-listed entry is not necessarily the one that answers, and sizing
+    the history budget against the wrong model's window sends a prompt the
+    served model rejects. It costs no probe — both call sites already
+    resolve the model id for the payload (align_inputs) or for the trace
+    (the orchestrate span), and the same TTL cache serves both.
     """
     window, _authoritative, _source = resolve_serving_window(
         _LLM_DISCOVERY_ENDPOINT,
         override=int_env("MAX_MODEL_LEN_TEXTGEN", 0),
         fallback=MAX_MODEL_LEN_TEXTGEN,
+        model=model,
     )
     return window
 
@@ -2759,7 +2764,7 @@ def align_inputs(self, inputs, cur_node, runtime_graph, llm_parameters_dict, **k
         # FIX: Separate system and user content for proper chat template handling
         user_content = _build_user_content(user_context_string, translated_history_string, rag_augmented_prompt)
 
-        max_model_tokens = _get_max_model_len()
+        max_model_tokens = _get_max_model_len(model=next_inputs["model"])
         max_answer_tokens = _resolve_answer_budget_tokens(llm_parameters_dict.get("max_tokens"))
         # Count tokens part by part: the pieces feed the history budget below,
         # so counting them separately costs nothing extra on overflow requests.
@@ -5056,7 +5061,8 @@ class ChatQnAService:
             # Telemetry only — the loud model-id gate lives in the payload
             # sites (generation, condense, tokenize); the attribute records
             # what discovery knows, never aborts the request.
-            span.set_attribute("rag.model_id", discover_model_id(_LLM_DISCOVERY_ENDPOINT) or "undiscovered")
+            _model_id = discover_model_id(_LLM_DISCOVERY_ENDPOINT)
+            span.set_attribute("rag.model_id", _model_id or "undiscovered")
             # What this request actually blended, and the answer reserve it is
             # budgeted against. The token estimate and the history counts are
             # written by align_inputs, which is the only site that measures
@@ -5072,7 +5078,7 @@ class ChatQnAService:
             _set_attributes(
                 span,
                 _prompt_budget_attributes(
-                    window_tokens=_get_max_model_len(),
+                    window_tokens=_get_max_model_len(model=_model_id),
                     # Same reserve align_inputs reads, via the same helper. The
                     # two sources agree because comps turns LLMParams into a
                     # dict that preserves the dataclass default: align_inputs

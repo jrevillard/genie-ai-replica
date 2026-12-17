@@ -68,16 +68,20 @@ _NEGATIVELY_CACHED_FIELDS = ("max_model_len", "windows")
 _WARNED_MISSING_MODEL: set[tuple[str, str, str]] = set()
 
 
-def _forget_endpoint_warnings(endpoint_url: str) -> None:
-    """Drop an endpoint's guarded discovery warnings.
+def _refresh_endpoint_warnings(endpoint_url: str, windows: dict) -> None:
+    """Drop the guarded warnings whose gap is GONE.
 
-    Called when the endpoint's payload is rebuilt: the gap the warning
-    described may be gone (or a new one appeared), and the next gap must
-    warn again. The latch is per payload, not for the process lifetime —
-    production never calls :func:`clear_cache`.
+    A guarded entry names a gap the endpoint had (the model unlisted, its
+    name ambiguous, or its window unusable). While the gap persists the
+    warning stays quiet — a bulk import must not ship the line every TTL
+    window. When the model resolves to a usable window again, the gap is
+    gone: the entry is dropped, so a gap that comes back warns again.
     """
     for key in [k for k in _WARNED_MISSING_MODEL if k[0] == endpoint_url]:
-        _WARNED_MISSING_MODEL.discard(key)
+        _endpoint, model, _reason = key
+        window_key, _lookup_reason = _resolve_window_key(windows, model)
+        if window_key is not None and windows[window_key] is not None:
+            _WARNED_MISSING_MODEL.discard(key)
 
 
 def _warn_missing_model(endpoint_url: str, model: str, reason: str, candidates: list[str] | None = None) -> None:
@@ -274,16 +278,16 @@ def _cached_field(endpoint_url: str, ttl_seconds: int | None, field: str):
     # Cache miss or expired — re-probe.
     probed = _probe(endpoint_url)
     if probed is not None and probed.get("id") is not None:
-        # The payload was rebuilt: its discovery gaps are re-evaluated, so
-        # this endpoint's guarded warnings are dropped (a gap that is gone
-        # must not silence a new one).
-        _forget_endpoint_warnings(endpoint_url)
         _cache[endpoint_url] = {
             "model_id": probed.get("id"),
             "max_model_len": _coerce_max_model_len(probed.get("max_model_len")),
             "windows": probed.get("_windows") or {},
             "ts": now,
         }
+        # The payload was rebuilt: the gaps it had are re-evaluated, so a
+        # guarded warning whose gap is GONE is dropped (a gap that comes
+        # back warns again).
+        _refresh_endpoint_warnings(endpoint_url, _cache[endpoint_url]["windows"])
         value = _cache[endpoint_url][field]
         if field == "max_model_len" and value is None:
             # The caller will fall back to its configured window — make the
@@ -364,17 +368,29 @@ def get_max_model_len(endpoint_url: str, ttl_seconds: int | None = None, model: 
     """
     if model is None:
         return _cached_field(endpoint_url, ttl_seconds, "max_model_len")
+    return _model_window(endpoint_url, ttl_seconds, model)[0]
+
+
+def _model_window(endpoint_url: str, ttl_seconds: int | None, model: str) -> tuple[int | None, str]:
+    """The named model's window and WHY the lookup did or did not answer.
+
+    ``reason`` is "exact" or "alias" when the window was found, and the
+    reason it was not otherwise: "unlisted" (the payload does not carry
+    the name), "ambiguous" (the name fits several ids — no coin flip),
+    "unusable" (the entry's window cannot serve as a window).
+    """
     windows = _cached_field(endpoint_url, ttl_seconds, "windows")
     if not windows:
-        return None
+        return None, "unlisted"
     key, reason = _resolve_window_key(windows, model)
     if key is None:
         _warn_missing_model(endpoint_url, model, reason, _alias_candidates(windows, model))
-        return None
+        return None, reason
     window_value = windows[key]
     if window_value is None:
         _warn_missing_model(endpoint_url, model, "unusable")
-    return window_value
+        return None, "unusable"
+    return window_value, reason
 
 
 def resolve_serving_window(
@@ -394,9 +410,11 @@ def resolve_serving_window(
     ``source`` names the tier that answered — ``"override"``, ``"named"``
     (the named model's OWN entry), ``"first-listed"`` (the payload's first
     entry, reached either with no model named or because the named model is
-    unlisted / has an unusable value), ``"fallback"`` — so a consumer that
-    must warn "this window may not be your model's" keys on the fact, not
-    on a value comparison. The no-answer POSTURE is the caller's,
+    unlisted / has an unusable value), ``"ambiguous"`` (the named model's
+    name fits several ids — the first-listed entry's window served, and
+    the consumer must say so), ``"fallback"`` — so a consumer that must
+    warn "this window may not be your model's" keys on the fact, not on a
+    value comparison. The no-answer POSTURE is the caller's,
     parameterized by the ``fallback`` value plus the flags — dataprep fails
     closed (the smallest supported profile) and refuses to cap an operator's
     budget against a non-authoritative answer; chatqna falls back to the
@@ -417,13 +435,15 @@ def resolve_serving_window(
     """
     if override > 0:
         return override, True, "override"
+    ambiguous = False
     if model:
-        named = get_max_model_len(endpoint_url, model=model)
+        named, reason = _model_window(endpoint_url, None, model)
         if named:
             return named, True, "named"
+        ambiguous = reason == "ambiguous"
     discovered = get_max_model_len(endpoint_url)
     if discovered:
-        return discovered, True, "first-listed"
+        return discovered, True, ("ambiguous" if ambiguous else "first-listed")
     return fallback, False, "fallback"
 
 

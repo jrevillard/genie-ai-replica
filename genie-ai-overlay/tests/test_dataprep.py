@@ -3849,6 +3849,27 @@ class TestContextualRetrieval:
         assert window == 65536
         assert dp_module.logger.warning.call_args_list == []
 
+    def test_an_ambiguous_named_model_alarms_at_the_consumer(self, monkeypatch):
+        """The named model's base name fits several ids ("org-a/granite",
+        "org-b/granite"): the window served is the first-listed one, and the
+        guard must say so — the base-name tolerance it applies to a normal
+        alias would hide a coin flip between two models whose windows differ
+        by 32x (the contexts would be sized for the wrong one and every
+        request rejected)."""
+        _model_endpoint(
+            monkeypatch,
+            entries=[
+                {"id": "org-a/granite", "max_model_len": 2048},
+                {"id": "org-b/granite", "max_model_len": 65536},
+            ],
+        )
+        monkeypatch.setattr(dp_module, "DATAPREP_CONTEXTUAL_MODEL", "granite")
+        dp_module.logger.warning.reset_mock()
+        _client, _model, window, _authoritative = dp_module._build_vllm_client_and_window()
+        assert window == 2048
+        warnings = [str(c.args[0]) for c in dp_module.logger.warning.call_args_list]
+        assert any("granite" in w for w in warnings), warnings
+
     def test_a_nonfirst_named_model_with_an_identical_window_does_not_alarm(self, monkeypatch):
         """A named contextual model listed after the first entry whose window
         VALUE equals the first entry's: the window it is served IS its own

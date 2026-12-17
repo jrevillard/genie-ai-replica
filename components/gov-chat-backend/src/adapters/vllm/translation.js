@@ -201,10 +201,8 @@ class GpuTranslateBackend {
             // A non-2xx fails the gate: the endpoint is not serving a usable
             // translation service (vLLM answers 503 while still loading).
             // Resolving here would let `init` mark an unready service as
-            // initialized. The refusal consumes nothing else — drain the
-            // response so the keep-alive socket is not parked on a paused
-            // stream.
-            res.resume();
+            // initialized. The body was already drained above, before the
+            // status was read.
             reject(new Error(`vLLM service unhealthy: status ${res.statusCode}`));
           }
         });

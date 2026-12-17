@@ -73,7 +73,6 @@ const KNOWN_HOST_LEGACY_IMPORTS = [
   'src/host/http/controllers/repository-controller.js -> services/ragas-suite-service',
   'src/host/http/controllers/repository-controller.js -> services/repository-service',
   'src/host/http/controllers/repository-controller.js -> services/scope-authz-service',
-  'src/host/http/controllers/repository-controller.js -> services/slug',
   'src/host/http/controllers/repository-controller.js -> services/studio-draft-service',
   'src/host/http/controllers/repository-controller.js -> services/topic-link-authoring-service',
   'src/host/http/controllers/repository-controller.js -> services/type-inference-service',
@@ -91,10 +90,10 @@ const KNOWN_HOST_LEGACY_IMPORTS = [
   'src/host/main.js -> services/studio-draft-service',
   'src/host/workers/ingestWorker.js -> services/arango-errors',
   'src/host/workers/ingestWorker.js -> services/audit-service',
+  'src/host/workers/ingestWorker.js -> services/safe-frontmatter',
   'src/host/workers/ingestWorker.js -> services/concept-meta-service',
   'src/host/workers/ingestWorker.js -> services/graph-lifecycle-service',
   'src/host/workers/ingestWorker.js -> services/lifecycle-service',
-  'src/host/workers/ingestWorker.js -> services/safe-frontmatter',
   'src/host/workers/ingestWorker.js -> services/service-token'
 ];
 // Non-literal requires (deliberate plugin-style loading of routes and

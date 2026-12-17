@@ -23,10 +23,10 @@ const { aql } = require('arangojs');
 const config = require('../src/host/config');
 const modelCache = require('./vllm-model-cache');
 const parserService = require('./parser-service');
-const stringify = (...a) => require('./safe-frontmatter').stringify(...a);
+const stringify = (...a) => require('../src/adapters/frontmatter/safe-frontmatter').stringify(...a);
 const { isArangoUniqueViolation, isArangoNotFound } = require('./arango-errors');
-const LIFECYCLE_STATUSES = require('./okf-vocabulary').STATUS_VALUES;
-const { ALL_TYPES, CONTENT_TYPES, STATUS_VALUES } = require('./okf-vocabulary');
+const LIFECYCLE_STATUSES = require('../src/domain/repository/okf-vocabulary').STATUS_VALUES;
+const { ALL_TYPES, CONTENT_TYPES, STATUS_VALUES } = require('../src/domain/repository/okf-vocabulary');
 
 // ONE identity: the pure vocabulary lives in the domain module; the shim
 // re-exports the SAME objects.

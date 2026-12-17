@@ -45,7 +45,7 @@ const graphLifecycleService = require('../services/graph-lifecycle-service');
 const availabilityService = require('../services/ragas-availability-service');
 const conceptMetaService = require('../services/concept-meta-service');
 const frontmatterService = require('../services/frontmatter-service');
-const { intentName } = require('../services/slug');
+const { intentName } = require('../src/domain/repository/slug');
 const { v4: uuidv4 } = require('uuid');
 const nodeCrypto = require('node:crypto');
 

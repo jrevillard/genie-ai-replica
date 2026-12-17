@@ -1848,13 +1848,34 @@ def _read_positive_int_env(name: str, default: int = 1) -> int:
     return value
 
 
+# The metric values ArangoDB vector indexes accept at add_index (3.12).
+# Query-time strategies the retriever knows (EUCLIDEAN_DISTANCE) are NOT in
+# this set: add_index would reject the definition, and ensure_vector_index
+# swallows that rejection by design — ingest would complete with no index
+# (or, after the drift check's delete, with the existing good index gone).
+_VALID_VECTOR_INDEX_METRICS = ("cosine", "l2", "ip")
+
+
 def _read_index_params():
     """Read RETRIEVER_ARANGO_{DISTANCE_STRATEGY,NUM_CENTROIDS,NPROBE} defensively.
 
     Returns (metric, n_lists, n_probe). Invalid int knobs log a WARNING and
-    fall back to 1 (the legacy default) — see `_read_positive_int_env`.
+    fall back to 1 (the legacy default) — see `_read_positive_int_env`. The
+    metric is validated against `_VALID_VECTOR_INDEX_METRICS` the same way:
+    anything else logs a WARNING and falls back to cosine, never raises —
+    a rejected index definition is swallowed by ensure_vector_index and
+    would leave ingest to complete with NO vector index (#1253).
     """
-    metric = os.getenv("RETRIEVER_ARANGO_DISTANCE_STRATEGY", "COSINE").lower()
+    raw_metric = os.getenv("RETRIEVER_ARANGO_DISTANCE_STRATEGY", "COSINE")
+    metric = raw_metric.strip().lower()
+    if metric not in _VALID_VECTOR_INDEX_METRICS:
+        logger.warning(
+            f"Invalid RETRIEVER_ARANGO_DISTANCE_STRATEGY={raw_metric!r}; ArangoDB "
+            f"vector indexes accept {', '.join(_VALID_VECTOR_INDEX_METRICS)} "
+            f"(query-time strategies like EUCLIDEAN_DISTANCE are not index metrics); "
+            f"falling back to 'cosine'."
+        )
+        metric = "cosine"
     n_lists = _read_positive_int_env("RETRIEVER_ARANGO_NUM_CENTROIDS")
     n_probe = _read_positive_int_env("RETRIEVER_ARANGO_NPROBE")
     return metric, n_lists, n_probe

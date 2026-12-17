@@ -108,8 +108,8 @@ class TestParseCondenseResponse:
         assert _parse_condense_response('```\n{"standalone_query": "maize"}\n```') == "maize"
 
     def test_tolerant_env_float_helper_falls_back_on_empty(self):
-        """``_env_float`` mirrors ``_env_int``'s tolerant contract for the
-        condense timeout knob (MULTI_TURN_CONDENSE_TIMEOUT_SECONDS)."""
+        """``_env_float`` mirrors ``core.env.int_env``'s tolerant contract for
+        the condense timeout knob (MULTI_TURN_CONDENSE_TIMEOUT_SECONDS)."""
         from chatqna.genieai_chatqna import _env_float
 
         # Default path (unset).

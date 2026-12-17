@@ -1053,6 +1053,40 @@ class TestPerModelWindow:
         with patch("httpx.get", return_value=_models_resp(("small", 2048), ("big", 65536))):
             assert get_max_model_len("https://gpu-host/llm", model="small") == 2048
 
+    def test_an_unnamespaced_name_matches_the_namespaced_id(self):
+        """A deployment names the model without its namespace
+        ("granite-4.1-8b") while the payload lists it namespaced
+        ("ibm-granite/granite-4.1-8b") — the alias the repo's mismatch
+        guard already tolerates. The lookup must resolve it, or the window
+        silently comes from another model."""
+        with patch("httpx.get", return_value=_models_resp(("ibm-granite/granite-4.1-8b", 65536), ("small", 2048))):
+            assert get_max_model_len("https://gpu-host/llm", model="granite-4.1-8b") == 65536
+
+    def test_a_namespaced_name_does_not_match_another_namespace(self):
+        """Two DIFFERENT namespaces are different models (the guard's rule):
+        "org-b/granite" must not pick up "org-a/granite"'s window."""
+        with patch("httpx.get", return_value=_models_resp(("org-a/granite", 2048))):
+            assert get_max_model_len("https://gpu-host/llm", model="org-b/granite") is None
+
+    def test_an_ambiguous_base_name_matches_nothing(self):
+        """Two ids sharing the base name ("org-a/granite", "org-b/granite"):
+        an un-namespaced request cannot name which one it means — no
+        per-model window, rather than a coin flip."""
+        with patch("httpx.get", return_value=_models_resp(("org-a/granite", 2048), ("org-b/granite", 65536))):
+            assert get_max_model_len("https://gpu-host/llm", model="granite") is None
+
+    def test_the_missing_model_warning_ships_once_per_endpoint_and_model(self, caplog):
+        """A bulk ingest resolves the window per document: an unguarded
+        warning would ship one identical line per document — the volume
+        the once-per-deployment warnings exist to prevent."""
+        with (
+            patch("httpx.get", return_value=_models_resp(("small", 2048))),
+            caplog.at_level(logging.WARNING, logger="core.model_cache"),
+        ):
+            get_max_model_len("https://gpu-host/llm", model="other")
+            get_max_model_len("https://gpu-host/llm", model="other")
+        assert len([r for r in caplog.records if "does not list" in r.getMessage()]) == 1
+
     def test_unlisted_model_warns_and_returns_none(self, caplog):
         with (
             patch("httpx.get", return_value=_models_resp(("small", 2048))),

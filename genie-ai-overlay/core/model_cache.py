@@ -61,6 +61,54 @@ _cache: dict[str, dict] = {}
 # retrying on every call — #1127's territory).
 _NEGATIVELY_CACHED_FIELDS = ("max_model_len", "windows")
 
+# (endpoint, model, reason) triples already warned about. The per-model
+# lookup runs once per ingested document: an unguarded line would ship one
+# identical line per document — the volume the once-per-deployment warnings
+# exist to prevent.
+_WARNED_MISSING_MODEL: set[tuple[str, str, str]] = set()
+
+
+def _warn_missing_model(endpoint_url: str, model: str, reason: str) -> None:
+    """Log a per-model discovery gap once per endpoint and model."""
+    key = (endpoint_url, model, reason)
+    if key in _WARNED_MISSING_MODEL:
+        return
+    _WARNED_MISSING_MODEL.add(key)
+    if reason == "unlisted":
+        logger.warning(
+            "model_cache: %s/v1/models does not list %r — no per-model window "
+            "(callers fall back to the first-listed window or their override)",
+            endpoint_url,
+            model,
+        )
+    else:
+        logger.warning(
+            "model_cache: %s/v1/models lists %r but its max_model_len cannot "
+            "serve as a window — no per-model window (callers fall back to the "
+            "first-listed window or their override)",
+            endpoint_url,
+            model,
+        )
+
+
+def _resolve_window_key(windows: dict, model: str) -> str | None:
+    """The key naming *model* in the windows map, or None when it names none.
+
+    The exact id first. Then the alias the repo tolerates elsewhere: a
+    deployment names a model without its namespace ("granite-4.1-8b") while
+    the payload lists it namespaced ("ibm-granite/granite-4.1-8b") — the
+    same rule ``_warn_on_contextual_model_mismatch`` compares names by. A
+    namespaced request matches only its exact id (two namespaces are two
+    models), and an un-namespaced request that fits several ids is
+    ambiguous: no key, no guess.
+    """
+    if model in windows:
+        return model
+    if "/" in model:
+        return None
+    candidates = [mid for mid in windows if mid.rpartition("/")[2] == model]
+    return candidates[0] if len(candidates) == 1 else None
+
 
 def _resolve_ttl(ttl_seconds: int | None) -> int:
     """Return the effective TTL: explicit arg > env var > default."""
@@ -272,23 +320,13 @@ def get_max_model_len(endpoint_url: str, ttl_seconds: int | None = None, model: 
     windows = _cached_field(endpoint_url, ttl_seconds, "windows")
     if not windows:
         return None
-    if model not in windows:
-        logger.warning(
-            "model_cache: %s/v1/models does not list %r — no per-model window "
-            "(callers fall back to the first-listed window or their override)",
-            endpoint_url,
-            model,
-        )
+    key = _resolve_window_key(windows, model)
+    if key is None:
+        _warn_missing_model(endpoint_url, model, "unlisted")
         return None
-    window_value = windows[model]
+    window_value = windows[key]
     if window_value is None:
-        logger.warning(
-            "model_cache: %s/v1/models lists %r but its max_model_len cannot "
-            "serve as a window — no per-model window (callers fall back to the "
-            "first-listed window or their override)",
-            endpoint_url,
-            model,
-        )
+        _warn_missing_model(endpoint_url, model, "unusable")
     return window_value
 
 
@@ -409,5 +447,11 @@ def resolve_model_id(endpoint_url: str) -> str:
 
 
 def clear_cache() -> None:
-    """Clear the entire cache. Primarily for testing."""
+    """Clear the entire cache. Primarily for testing.
+
+    The once-guarded discovery warnings are cleared with it: the cache is
+    cleared so a probe can answer again, and a fresh answer deserves a
+    fresh warning.
+    """
     _cache.clear()
+    _WARNED_MISSING_MODEL.clear()

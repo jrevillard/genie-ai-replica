@@ -48,6 +48,11 @@ SERVICE_IMAGES: dict[str, tuple[Path, ...]] = {
         OVERLAY_ROOT / "chatqna" / "Dockerfile-chatqna_genie-ai",
         OVERLAY_ROOT / "retriever" / "Dockerfile-retriever_genie-ai",
         OVERLAY_ROOT / "dataprep" / "Dockerfile-dataprep_genie-ai",
+        # The reranker copies model_cache.py too (its served-window discovery
+        # imports it lazily) — an image missing one of model_cache's imports
+        # fails at that import, and the reranker's broad except turns the
+        # failure into a silently dead discovery.
+        OVERLAY_ROOT / "reranker" / "Dockerfile-reranker_genie-ai",
     ),
     # core/embedding_backend.py imports core.model_http_policy and is the
     # embedding-backend selector for the two services that embed (retriever

@@ -878,8 +878,8 @@ def _get_max_model_len() -> int:
 
     The tier rule is core's (#1202, ``resolve_serving_window`` — the same
     rule dataprep's window resolution runs); this consumer's no-answer
-    posture is "fall back to the project-standard window", so the
-    ``authoritative`` flag is ignored here. No per-model name is passed: on
+    posture is "fall back to the project-standard window", so both returned
+    flags (``authoritative``, ``source``) are ignored here. No per-model name is passed: on
     the chat request path a model-id read would add an un-negatively-cached
     probe per call on a dead endpoint (#1127's territory), and the plain
     first-listed discovery is exactly the pre-#1202 behavior.

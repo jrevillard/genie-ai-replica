@@ -60,15 +60,18 @@ def _workable_contextual_window(monkeypatch):
     the module-local reads (override-mismatch compare, per-model guard). The
     extra ``model=None`` keyword is the #1202 per-model lookup parameter.
     """
-    monkeypatch.setattr(dataprep, "get_max_model_len", lambda _url, _ttl=None, model=None: 65536)
     monkeypatch.setattr(core_model_cache, "get_max_model_len", lambda _url, _ttl=None, model=None: 65536)
     # The model id comes from the same probe; stubbing it too keeps the suite
     # from making real outbound HTTP calls (a probe that answers, or hangs,
-    # would decide what these tests measure) — dataprep's for its module-local
-    # reads, core's because the client build's require_model_id resolves
-    # through the core binding.
-    monkeypatch.setattr(dataprep, "get_model_id", lambda _url, _ttl=None: "test-model")
+    # would decide what these tests measure) — core's because the client
+    # build's require_model_id resolves through the core binding.
     monkeypatch.setattr(core_model_cache, "get_model_id", lambda _url, _ttl=None: "test-model")
+    # dataprep's own from-import bindings are stubbed as well: the module
+    # reads them for the override tier's discovered-window comparison and for
+    # the mismatch guard's model id. Neither is reached by the current tests,
+    # but an unbound read there would probe VLLM_ENDPOINT for real.
+    monkeypatch.setattr(dataprep, "get_max_model_len", lambda _url, _ttl=None, model=None: 65536)
+    monkeypatch.setattr(dataprep, "get_model_id", lambda _url, _ttl=None: "test-model")
 
 
 async def _noop_log(*_args, **_kwargs):

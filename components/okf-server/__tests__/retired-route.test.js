@@ -1,14 +1,11 @@
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
 // The retirement marker: `retired(handler)` is the ONE declaration the
-// smoke-route gate reads (#2729). The wrapper must not change the answer.
+// smoke-route gate reads (#2729). What the marker MEANS is proven by the
+// gate's own self-test (tests/okf-smoke-routes/check-smoke-routes.sh):
+// a retired(...) registration is named retired, a bare 410 is not.
 
 const { retired } = require('../lib/retired-route');
-
-test('retired() is the registration marker: it returns the handler itself', () => {
-  const handler = (req, res) => res.status(410).end();
-  expect(retired(handler)).toBe(handler);
-});
 
 test('retired() refuses a non-handler at wiring time', () => {
   expect(() => retired(undefined)).toThrow(/expected an express handler/);

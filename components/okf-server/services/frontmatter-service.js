@@ -159,7 +159,8 @@ function build() {
     openAiChatUrl: (host) => require('./llm-url').openAiChatUrl(host),
     adaptiveChatCompletion: (arg) => require('./adaptive-llm-call').adaptiveChatCompletion(arg),
     isRetriableUpstreamError,
-    createJobRegistry: (opts) => createJobRegistry({ ...opts, mintSuffix: () => require('node:crypto').randomUUID().slice(0, 6) }),
+    createJobRegistry: (opts) =>
+      createJobRegistry({ ...opts, mintSuffix: () => require('node:crypto').randomUUID().slice(0, 6) }),
     TAG_LIMITS,
     env: process.env,
     teiEmbedHost: TEI_EMBED_HOST,

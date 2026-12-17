@@ -15,6 +15,13 @@
 // actually installed emits for a context carrying `genie.query_id`. A
 // trace-context-only propagator loads fine and silently drops `baggage`.
 //
+// It also reports the RESOURCE's `service.name` (`sdk._resource.attributes`),
+// read from the live SDK after `start()` merged the component's resource with
+// the detectors — the runtime fact the identity contract pins (#2519). A
+// source-text gate over tracing.js cannot see this value: a commented-out
+// binding satisfies a regex, and the text form cannot catch a runtime
+// divergence between the resource and the meter scope.
+//
 // Three things Jest normally provides are reproduced here, because plain node
 // has none of them:
 //
@@ -75,6 +82,20 @@ async function waitForPropagator(propagation, timeoutMs) {
   return propagation.fields();
 }
 
+// `sdk.start()` merges the component's resource with the detectors without
+// awaiting, so the merged attributes land a tick later — poll, like the
+// propagator above. `null` means the attribute never appeared within the
+// wait: the probe reports what it OBSERVED, never a fabricated value.
+async function waitForResourceServiceName(sdk, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  while (true) {
+    const name = sdk._resource && sdk._resource.attributes ? sdk._resource.attributes['service.name'] : undefined;
+    if (typeof name === 'string' && name.length > 0) return name;
+    if (Date.now() > deadline) return null;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
 async function main() {
   const result = {};
   try {
@@ -98,6 +119,7 @@ async function main() {
     const { context, propagation, trace } = api;
 
     result.propagatorFields = (await waitForPropagator(propagation, 5000)).sort();
+    result.serviceName = await waitForResourceServiceName(sdk, 5000);
 
     const spanContext = trace.setSpanContext(context.active(), {
       traceId: TRACE_ID,

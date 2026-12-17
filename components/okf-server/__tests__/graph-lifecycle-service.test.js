@@ -270,7 +270,7 @@ describe('graph-lifecycle-service (versioned serving graph)', () => {
   });
 
   test('renameForRepoNameChange refuses a target slug owned by another repo (fail closed)', async () => {
-    const OLD = 'OKF_kenya-government-services_v3';
+    // The repo's OWN graph was never ingested (no source graph), and
     // "KE-Services" normalizes to the same slug as "KE Services" — a distinct
     // repo already lives at that graph name.
     seedGraph('OKF_ke-services_v3');
@@ -278,7 +278,7 @@ describe('graph-lifecycle-service (versioned serving graph)', () => {
     const err = await renameForRepoNameChange(repo, 'Kenya Government Services').catch((e) => e);
     expect(err).toBeInstanceOf(GraphLifecycleError);
     expect(err.code).toBe('GRAPH_NAME_CONFLICT');
-    expect(mockDb._stores[OLD + '_SOURCE']).toBeUndefined(); // own data unmoved
+    expect(mockDb._stores['OKF_ke-services_v3_SOURCE'].x1).toBeDefined(); // foreign data untouched
   });
 });
 

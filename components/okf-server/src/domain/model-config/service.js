@@ -55,7 +55,10 @@ function createModelConfigService(deps) {
     openAiChatUrl,
     adaptiveChatCompletion,
     withSpan,
-    env
+    env,
+    // The HTTP leg is injected like every other effect (the BFF pattern):
+    // the default is the platform fetch, an adapter can replace it.
+    fetchImpl = (...args) => fetch(...args)
   } = deps;
   assertPort(store, 'model-config-store', PORT_MEMBERS);
 
@@ -314,7 +317,7 @@ function createModelConfigService(deps) {
     const timer = setTimeout(() => ctrl.abort(), LIST_TIMEOUT_MS);
     let resp;
     try {
-      resp = await fetch(url, { headers, signal: ctrl.signal });
+      resp = await fetchImpl(url, { headers, signal: ctrl.signal });
     } catch (e) {
       throw httpErr('MODEL_LIST_FAILED', 502, `could not reach ${url}: ${e.message}`);
     } finally {
@@ -411,7 +414,7 @@ function createModelConfigService(deps) {
     const timer = setTimeout(() => ctrl.abort(), TEST_TIMEOUT_MS);
     let resp;
     try {
-      resp = await fetch(url, { method: 'POST', headers, body, signal: ctrl.signal });
+      resp = await fetchImpl(url, { method: 'POST', headers, body, signal: ctrl.signal });
     } catch (e) {
       return { ok: false, error: `could not reach ${url}: ${e.message}` };
     } finally {

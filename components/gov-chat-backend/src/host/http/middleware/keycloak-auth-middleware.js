@@ -167,8 +167,9 @@ const keycloakAuthMiddleware = {
         // The auth service is unreachable — the verifier reports it as
         // AUTH_SERVICE_UNAVAILABLE. That is an infrastructure outage, NOT a
         // dead session: answering 401 here sends every user to the login
-        // page, because the frontend's httpService treats 401 as "your token
-        // died" (silent refresh, then redirect to Keycloak). 503 with the
+        // page, because the frontend's axios-instance 401 interceptor treats
+        // 401 as "your token died" (silent refresh, then redirect to
+        // Keycloak). 503 with the
         // fixed body is the contract the document repository already
         // answers and the frontend already understands (#1722).
         if (err.code === 'AUTH_SERVICE_UNAVAILABLE') {

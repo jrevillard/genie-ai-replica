@@ -50,7 +50,8 @@ async function authenticate(req, res, next) {
       // bootstrap, or the retry cooldown after it) and, since the
       // verifier's mid-life classification (#1723), a key-set fetch failure
       // after a successful init too — is NOT a bad token. 503, the doc-repo
-      // contract the frontend httpService handles: a 401 here would tell
+      // contract the frontend axios-instance interceptor handles: a 401 here
+      // would tell
       // the client its session had died and send it to the login page
       // during an infrastructure outage.
       // The detail rides IN the message string, not as structured meta:

@@ -93,7 +93,8 @@ const authenticateToken = async (req, res, next) => {
       // Keycloak discovery/JWKS details and RESOLVES TO THE CLAIMS PAYLOAD
       // itself (with an added iss_sub composite key). Init/cooldown failures
       // throw TokenVerificationError AUTH_SERVICE_UNAVAILABLE — mapped to the
-      // 503 below, the doc-repo contract the frontend httpService handles.
+      // 503 below, the doc-repo contract the frontend axios-instance
+      // interceptor handles.
       decoded = await keycloakAuthService.verifyToken(token);
     } catch (err) {
       // [DIAG 2026-09-15] Publish 401 root cause — log full token-vs-expected
@@ -108,7 +109,8 @@ const authenticateToken = async (req, res, next) => {
       }
       if (err && err.code === 'AUTH_SERVICE_UNAVAILABLE') {
         // Keycloak discovery down / init cooldown — NOT a bad token. Kept as
-        // the doc-repo 503 contract (frontend httpService handles this code);
+        // the doc-repo 503 contract (the frontend axios-instance interceptor
+        // handles this code);
         // the backend middleware maps the same condition to the same 503 —
         // per-component HTTP mapping over the one shared verifier. Warn-level
         // with no token diagnostics: an outage must not flood the error

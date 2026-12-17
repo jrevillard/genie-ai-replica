@@ -285,6 +285,38 @@ class _DyingResumeMockClient extends _PauseMockClient {
   );
 }
 
+/// The mock whose QUESTION stream never opens: the open carries the
+/// question send's own budget (the web idle watch's), not the decision
+/// POST's tight one — a slow-but-alive backend must not fail the
+/// question early.
+class _HangingQuestionMockClient extends QuickHelpTreeMockClient {
+  _HangingQuestionMockClient(super.tree);
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.url.path.endsWith('/api/queries/stream')) {
+      return Completer<http.StreamedResponse>().future;
+    }
+    return super.send(request);
+  }
+}
+
+/// The hanging-decision mock that also counts the QUESTION stream POSTs,
+/// so the deciding-window send guard can pin that no question interleaves.
+class _CountingPauseMockClient extends _HangingDecisionMockClient {
+  _CountingPauseMockClient(super.tree);
+
+  int questionStreams = 0;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.url.path.endsWith('/api/queries/stream')) {
+      questionStreams++;
+    }
+    return super.send(request);
+  }
+}
+
 /// The mock whose done frame carries NO queryId — the malformed-terminal
 /// defense: the card still renders (the pause frame arrived) but no
 /// decision can name its turn.
@@ -610,6 +642,65 @@ void main() {
 
       expect(find.byKey(const ValueKey('agent_pause_card')), findsNothing);
       expect(find.textContaining('Booked.'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'the question send carries the idle budget, not the decision POST\'s tight bound',
+    (tester) async {
+      // The backend legitimately spends unbounded-but-finite time before
+      // the question's headers: failing it at the decision's bound would
+      // record a duplicate query on the user's resend. Past the budget
+      // the send fails into the generic failure bubble.
+      final mock = _HangingQuestionMockClient(tree);
+      usePhoneSurface(tester);
+      mockChatbotConfigAsset(tester, config);
+      await pumpChatBot(
+        tester,
+        mock,
+        httpClient: mock,
+        streamBaseUrl: 'http://mock',
+      );
+      await tester.tap(find.text('Births Card'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'book a slot');
+      await tester.tap(find.byIcon(Icons.send));
+      await tester.pump();
+
+      await tester.pump(const Duration(seconds: 16));
+      // Still streaming at the decision bound: the question send is not
+      // bound by it.
+      expect(find.text('Error processing your request.'), findsNothing);
+
+      await tester.pump(const Duration(seconds: 290));
+      await tester.pump();
+      expect(find.text('Error processing your request.'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'a send during the deciding window is refused — no question interleaves',
+    (tester) async {
+      // The web twin's composer guard: a question sent while the
+      // decision POST is in flight would interleave two answers into one
+      // transcript, and the resumed run's response would rebind the one
+      // stream subscription over the question's.
+      final mock = _CountingPauseMockClient(tree);
+      await mountPaused(tester, mock);
+
+      await tester.tap(find.byKey(const ValueKey('agent_pause_approve')));
+      await tester.pump();
+
+      await tester.enterText(find.byType(TextField).first, 'a racing question');
+      await tester.tap(find.byIcon(Icons.send));
+      await tester.pump();
+
+      // Only the original paused turn's stream POST exists: the racing
+      // send never reached the wire.
+      expect(mock.questionStreams, 1);
+
+      mock.releaseDecision();
+      await tester.pumpAndSettle();
     },
   );
 

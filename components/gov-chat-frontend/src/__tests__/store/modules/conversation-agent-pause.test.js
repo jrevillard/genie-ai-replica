@@ -430,6 +430,15 @@ describe('conversation store — agent pause', () => {
       expect(msg.isStreaming).toBe(false);
       const entry = store.state.conversation.conversations[store.state.conversation.openId];
       expect(entry.isStreaming).toBe(false);
+      // A fromServer frame carries no status, so the ordinary path
+      // reads the deployment as down. DELIBERATE: no backend writes an
+      // in-stream refusal frame anymore (the store owns single-use; the
+      // endpoints' refusals are the decision POST's own non-200
+      // answers), so the frame's online-vs-offline treatment rides the
+      // ordinary path's own semantics — pinned here so a reintroduced
+      // frame shape surfaces the choice instead of flipping it
+      // silently.
+      expect(store.state.status.online).toBe(false);
     });
 
     it('an ordinary failure after the acceptance errors the turn — the card never resurfaces', async () => {

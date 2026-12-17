@@ -85,11 +85,17 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   // the captions describe, not wedge the scope.
   static const Duration _treeFetchTimeout = Duration(seconds: 15);
 
-  // The turn-stream opener's send bound (the question send and the pause
-  // decision POST share it): a hung connection must fail the send instead
-  // of pinning the caller's window forever — the decision's deciding flag
-  // only clears when its future settles.
-  static const Duration _turnOpenTimeout = Duration(seconds: 15);
+  // The turn-stream opener's send bounds (one per caller, the opener
+  // takes its caller's): a hung connection must fail the send instead of
+  // pinning the caller's window forever. The decision POST's bound is
+  // tight — its deciding flag only clears when its future settles, and
+  // the endpoints answer in one round trip. The question send's bound
+  // matches the web idle watch's budget: the backend legitimately spends
+  // unbounded-but-finite time before the headers (language resolution,
+  // the query insert, the upstream's accept), and failing a slow-but-
+  // alive question early would record a duplicate on the user's resend.
+  static const Duration _decisionOpenTimeout = Duration(seconds: 15);
+  static const Duration _questionOpenTimeout = Duration(seconds: 300);
 
   // Conversation State
   String? _currentConversationId;
@@ -1240,7 +1246,17 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   }
 
   void _sendMessage(String text, {String? hiddenPrompt}) async {
-    if (text.trim().isEmpty || _isLoading || _isStreaming) return;
+    // The deciding window refuses sends, the web twin's composer guard:
+    // a question sent while the decision POST is in flight would
+    // interleave two answers into one transcript, and the resumed run's
+    // response would rebind the one stream subscription over the
+    // question's (uncancellable by Stop, which aborts only the newest).
+    if (text.trim().isEmpty ||
+        _isLoading ||
+        _isStreaming ||
+        _agentPauseDeciding) {
+      return;
+    }
 
     // The scope the user SEES is the scope the query must carry. A
     // selection whose scope has no ENGLISH name — an entity without an EN
@@ -1358,6 +1374,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     try {
       final streamedResponse = await _openTurnStream(
         request,
+        openTimeout: _questionOpenTimeout,
         onRefusal: (body, statusCode) async {
           // The backend refuses a language the deployment cannot answer in
           // before the stream opens. The refusal names the refused side in
@@ -1394,10 +1411,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   Future<http.StreamedResponse?> _openTurnStream(
     http.Request request, {
     required Future<void> Function(String body, int statusCode) onRefusal,
+    required Duration openTimeout,
   }) async {
     final streamedResponse = await httpClient!
         .send(request)
-        .timeout(_turnOpenTimeout);
+        .timeout(openTimeout);
 
     if (!mounted) return null;
 
@@ -1407,7 +1425,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       // would otherwise re-wedge the caller's window (the deciding flag
       // only clears when this future settles).
       final String body = await streamedResponse.stream.bytesToString().timeout(
-        _turnOpenTimeout,
+        openTimeout,
       );
       await onRefusal(body, streamedResponse.statusCode);
       return null;
@@ -1882,20 +1900,25 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     try {
       final streamedResponse = await _openTurnStream(
         request,
+        openTimeout: _decisionOpenTimeout,
         onRefusal: (body, _) async {
           // An "already decided" answer means a decision LANDED server
           // side — a retried send after a timed-out one, or the
           // double-tap that raced the disabled pair. The winning
-          // decision owns the turn (the web twin terminates silently):
-          // the card leaves the transcript, and no error shows. Every
-          // other refusal names its reason and the card stays for
-          // another attempt where one is possible.
+          // decision owns the turn: the card leaves the transcript. The
+          // outcome still surfaces — the server's own reason rides an
+          // info notice — because in the retried-send flow the first,
+          // timed-out decision's answer may never render anywhere: a
+          // silent removal would hide that loss. Every other refusal
+          // names its reason and the card stays for another attempt
+          // where one is possible.
           if (languageRefusalCode(body) == 'PAUSE_ALREADY_DECIDED') {
             if (!mounted) return;
             setState(() {
               _messages.remove(message);
               _resetAgentActivityLine();
             });
+            NotificationService.info(_decisionFailureMessage(body));
             return;
           }
           NotificationService.error(_decisionFailureMessage(body));

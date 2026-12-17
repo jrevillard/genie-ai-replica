@@ -43,16 +43,20 @@ Usage:
 The chart's templates are read from the values file's sibling directory
 (`<chart>/templates`), which is where the helper's call sites live. A
 LOCAL dependency (`file://` in the chart's own `Chart.yaml` — the
-library chart) has its templates scanned too, one level deep: Helm
-compiles a chart and its dependencies into ONE template namespace, so
-the helper is callable from a dependency's side, and a library helper
+library chart) has its templates scanned too, one level deep, and a
+REGISTRY dependency from its BUILT side in `<chart>/charts/` (the
+tarball `helm dependency build` leaves, or an unpacked tree when one
+sits there): Helm compiles a chart and its dependencies into ONE
+template namespace, so the helper is callable from a dependency's side
+whatever the dependency's `repository` spells, and a library helper
 reads the PARENT's values — the ones this schema types. A registry
-dependency's side is not scanned; the gate names it in its output.
+dependency that was never built is named in the output instead.
 """
 
 import json
 import re
 import sys
+import tarfile
 from pathlib import Path
 
 import yaml
@@ -332,25 +336,68 @@ def _is_definition(text, position):
     return "define" in action
 
 
-def served_bool_knobs(templates_dir, label=""):
+def template_texts_from_dir(templates_dir):
+    """(relative name, text) for every template file under a directory."""
+    for path in sorted(templates_dir.rglob("*")):
+        if path.suffix not in TEMPLATE_SUFFIXES or not path.is_file():
+            continue
+        yield path.relative_to(templates_dir), path.read_text(
+            encoding="utf-8", errors="replace"
+        )
+
+
+def template_texts_from_tarball(tar_path, chart_name):
+    """(relative name, text) for the templates a dependency tarball
+    carries, or None when the tarball is not a package of `chart_name`.
+
+    `helm dependency build` leaves the dependency as a tarball and
+    unpacks NOTHING — the tarball is exactly what Helm compiles into
+    the namespace. Its members sit under the name the chart was
+    PACKAGED with, which is how the tarball is matched to the
+    dependency: by content, not by filename. Read-only: the tarball is
+    never extracted to disk.
+    """
+    prefix = f"{chart_name}/templates/"
+    with tarfile.open(tar_path, "r:*") as tar:
+        names = tar.getnames()
+        if f"{chart_name}/Chart.yaml" not in names:
+            return None
+        found = []
+        members = sorted(
+            (m for m in tar.getmembers() if m.name.startswith(prefix)),
+            key=lambda m: m.name,
+        )
+        for member in members:
+            if not member.isfile():
+                continue
+            handle = tar.extractfile(member)
+            if handle is None:
+                continue
+            text = handle.read().decode("utf-8", errors="replace")
+            found.append((member.name[len(prefix) :], text))
+        return found
+
+
+def served_bool_knobs(template_texts, label=""):
     """(paths, unresolved) — the values paths the boolEnvValue helper serves.
+
+    `template_texts` is an iterable of (relative name, text) — the
+    templates of one side: the umbrella's directory, a local
+    dependency's source, or a built dependency tarball's members.
 
     `unresolved` carries the call sites the scan could not read: a
     spelling it does not know, or a root it cannot resolve to a values
     path. The caller fails on them rather than skipping them: a knob the
     gate cannot name is a knob the gate cannot check. `label` names the
-    chart the directory belongs to in those messages — the umbrella's
+    chart the templates belong to in those messages — the umbrella's
     own call sites keep the bare relative path; a dependency's carry the
     dependency's name, so the report points at the right chart.
     """
     paths = set()
     unresolved = []
-    for path in sorted(templates_dir.rglob("*")):
-        if path.suffix not in TEMPLATE_SUFFIXES or not path.is_file():
-            continue
-        relative = path.relative_to(templates_dir)
+    for relative, raw in template_texts:
         site = f"{label}/{relative}" if label else str(relative)
-        text = strip_go_comments(path.read_text(encoding="utf-8", errors="replace"))
+        text = strip_go_comments(raw)
         blocks = _block_ends(text)
         bindings = _bindings(text, blocks)
         memo = {}
@@ -375,8 +422,8 @@ def served_bool_knobs(templates_dir, label=""):
     return paths, unresolved
 
 
-def local_dependency_templates(chart_dir):
-    """(scan targets, skipped) for the chart's dependencies.
+def dependency_scan_targets(chart_dir):
+    """(scan sources, skipped) for the chart's dependencies.
 
     Helm compiles a chart's templates and ALL its dependencies' — local
     and registry — into ONE template namespace, so the umbrella's helper
@@ -384,17 +431,21 @@ def local_dependency_templates(chart_dir):
     `repository` spells, and a library helper reads the PARENT's values
     — the ones this gate's schema types.
 
-    The scan's bound is deliberate: it reads what this repository owns —
-    the `file://` siblings, ONE level deep (a nested library's own
-    dependencies are out of reach today). A registry dependency could
-    call the helper too; its side is NOT scanned, and the caller NAMES
-    it in the output — the bound is a printed fact, not a silence, and
-    the day the library chart moves to registry distribution the gate's
-    own log says its coverage stopped there. A dependency without a
-    `templates/` directory (a cargo chart) contributes nothing and is
-    not a skipped side. A DECLARED `file://` dependency whose directory
-    is missing is a loud failure: a side the manifest names and the disk
+    A `file://` dependency is scanned from the SOURCE this repository
+    owns, ONE level deep (a nested library's own dependencies are out of
+    reach today). A DECLARED `file://` dependency whose directory is
+    missing is a loud failure: a side the manifest names and the disk
     does not carry is a side the gate would silently not check.
+
+    A registry dependency is scanned from its BUILT side in
+    `<chart>/charts/` — the unpacked tree when one sits there, and
+    otherwise the tarball `helm dependency build` leaves (which is what
+    the chart:lint job builds before this gate runs, and what Helm
+    itself compiles). A built package without templates (a cargo chart
+    pulled from a registry) contributes nothing and is not a skipped
+    side. On a checkout that has not built the dependency at all the
+    side cannot be read, and it is reported as skipped so the caller
+    NAMES it — the bound is a printed fact, not a silence.
     """
     manifest = chart_dir / "Chart.yaml"
     if not manifest.is_file():
@@ -412,22 +463,37 @@ def local_dependency_templates(chart_dir):
             raise ValueError(f"malformed dependency entry in {manifest}: {dep!r}")
         repository = dep.get("repository") or ""
         name = dep.get("name") or "?"
-        if not repository.startswith("file://"):
-            skipped.append((name, repository))
+        if repository.startswith("file://"):
+            dep_dir = (chart_dir / repository[len("file://") :]).resolve()
+            if not dep_dir.is_dir():
+                raise ValueError(
+                    f"the manifest declares dependency {name} at {repository}, "
+                    f"but {dep_dir} is missing — the gate would silently not "
+                    f"check that side"
+                )
+            templates = dep_dir / "templates"
+            if templates.is_dir():
+                # A nameless local dependency is labelled by its
+                # directory, so an unresolved-site message still points
+                # at a file a human can find.
+                found.append(
+                    (template_texts_from_dir(templates), dep.get("name") or dep_dir.name)
+                )
             continue
-        dep_dir = (chart_dir / repository[len("file://") :]).resolve()
-        if not dep_dir.is_dir():
-            raise ValueError(
-                f"the manifest declares dependency {name} at {repository}, "
-                f"but {dep_dir} is missing — the gate would silently not "
-                f"check that side"
-            )
-        templates = dep_dir / "templates"
-        if templates.is_dir():
-            # A nameless local dependency is labelled by its directory,
-            # so an unresolved-site message still points at a file a
-            # human can find.
-            found.append((templates, dep.get("name") or dep_dir.name))
+        vendored = chart_dir / "charts" / name
+        if (vendored / "templates").is_dir():
+            found.append((template_texts_from_dir(vendored / "templates"), name))
+            continue
+        built = None
+        for tarball in sorted((chart_dir / "charts").glob("*.tgz")):
+            texts = template_texts_from_tarball(tarball, name)
+            if texts is not None:
+                built = texts
+                break
+        if built is not None:
+            found.append((built, name))
+        else:
+            skipped.append((name, repository))
     return found, skipped
 
 
@@ -639,9 +705,9 @@ def main(argv):
         print(f"{templates_dir} is missing — the served-knob check cannot run")
         return 1
     chart_dir = templates_dir.parent
-    served, unresolved = served_bool_knobs(templates_dir)
+    served, unresolved = served_bool_knobs(template_texts_from_dir(templates_dir))
     try:
-        dependencies, skipped = local_dependency_templates(chart_dir)
+        dependencies, skipped = dependency_scan_targets(chart_dir)
     except ValueError as error:
         print(error)
         return 1

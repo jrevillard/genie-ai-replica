@@ -26,9 +26,11 @@ another variable, and an `index` call) and asserts the gate's own exit
 code and its own words.
 """
 
+import io
 import json
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 
 import pytest
@@ -604,40 +606,206 @@ def test_a_local_dependency_call_site_the_scan_cannot_read_fails_loudly(
     assert "cannot read" in output
 
 
+REGISTRY_MANIFEST = (
+    "apiVersion: v2\n"
+    "name: umbrella\n"
+    "version: 0.0.0\n"
+    "dependencies:\n"
+    "  - name: foreign\n"
+    "    repository: oci://registry.example/foreign\n"
+    "    version: 1.0.0\n"
+)
+
+
+def _chart_with_vendored_dependency(
+    tmp_path, types, vendored_helper, template=""
+):
+    """A chart plus a registry dependency's VENDORED tree — the
+    `<chart>/charts/<name>/templates` directory `helm dependency build`
+    unpacks, which is what Helm compiles into the namespace."""
+    chart = _chart(tmp_path, types, template)
+    (chart / "Chart.yaml").write_text(REGISTRY_MANIFEST, encoding="utf-8")
+    vendored = chart / "charts" / "foreign" / "templates"
+    vendored.mkdir(parents=True)
+    if vendored_helper is not None:
+        (vendored / "_helpers.tpl").write_text(vendored_helper, encoding="utf-8")
+    return chart
+
+
 def test_a_registry_dependency_is_named_but_not_scanned(tmp_path):
     """A registry dependency shares Helm's one template namespace and
-    could call the helper too, but its side is not this repository's to
-    scan. The bound is a printed fact: the gate is green over zero
-    served knobs AND names the dependency it did not check — a
-    coverage bound that disappears silently is a bound nobody knows
-    about."""
-    foreign_manifest = (
-        "apiVersion: v2\n"
-        "name: umbrella\n"
-        "version: 0.0.0\n"
-        "dependencies:\n"
-        "  - name: foreign\n"
-        "    repository: oci://registry.example/foreign\n"
-        "    version: 1.0.0\n"
-    )
+    could call the helper too, but a checkout that has not built its
+    dependencies carries no vendored tree to read. The bound is a
+    printed fact: the gate is green over zero served knobs AND names
+    the dependency it did not check — a coverage bound that disappears
+    silently is a bound nobody knows about."""
     chart = _chart_with_dependency(
         tmp_path,
         (["boolean", "string"], ["boolean", "string"]),
         None,
-        foreign_manifest,
+        REGISTRY_MANIFEST,
         template="",
     )
+    # No `charts/foreign/` inside the chart: the dependencies were never
+    # built. A `file://`-style sibling next to the chart is NOT the
+    # vendored side and must stay unread — only the built tree inside
+    # the chart is what Helm compiles.
     (tmp_path / "foreign" / "templates").mkdir(parents=True)
     (tmp_path / "foreign" / "templates" / "foreign.yaml").write_text(
         COMMON_HELPER, encoding="utf-8"
     )
-    # The umbrella's own templates were emptied, so a scanned foreign
-    # template would report 1 knob and fail; not scanned, the gate is
-    # green over zero served knobs — and says the side went unscanned.
     code, output = _run(chart)
     assert code == 0
     assert "admits the string half (0 knobs" in output
     assert "not scanned (oci://registry.example/foreign): foreign" in output
+
+
+def test_a_knob_served_from_a_vendored_registry_dependency_is_checked(tmp_path):
+    """A registry dependency's vendored tree is what Helm compiles into
+    the namespace, so a helper call there serves a knob of the parent's
+    schema exactly as a local dependency's does. The gate must check
+    it: a narrowing schema on the vendored-served knob fails, exactly
+    as it would for an umbrella-served one."""
+    code, output = _run(
+        _chart_with_vendored_dependency(
+            tmp_path, ("boolean", ["boolean", "string"]), COMMON_HELPER
+        )
+    )
+    assert code == 1
+    assert "data.keycloak.verifyEmail" in output
+    assert "refuses the string half" in output
+
+
+def test_a_knob_served_from_a_vendored_registry_dependency_is_counted(tmp_path):
+    """Wide-typed, the vendored-served knob is admitted AND counted:
+    the success line must not pretend the side was never scanned."""
+    code, output = _run(
+        _chart_with_vendored_dependency(
+            tmp_path, (["boolean", "string"], ["boolean", "string"]), COMMON_HELPER
+        )
+    )
+    assert code == 0
+    assert "admits the string half (1 knobs: 1 typed by the schema" in output
+
+
+def test_a_vendored_registry_dependency_call_site_the_scan_cannot_read_fails_loudly(
+    tmp_path,
+):
+    """A call site the scan cannot read fails wherever it sits — the
+    vendored side included. The message names the dependency's file, so
+    the report points at the right chart."""
+    code, output = _run(
+        _chart_with_vendored_dependency(
+            tmp_path, (["boolean", "string"], ["boolean", "string"]), UNREADABLE_HELPER
+        )
+    )
+    assert code == 1
+    assert "foreign/_helpers.tpl" in output
+    assert "cannot read" in output
+
+
+def _chart_with_built_dependency(tmp_path, types, helper, top=None):
+    """A chart plus a BUILT registry dependency — the tarball
+    `helm dependency build` leaves in `<chart>/charts/`, whose members
+    sit under the chart name the tarball was packaged with (that
+    tarball IS what Helm compiles into the namespace; `helm dependency
+    build` does not unpack anything). `top` renames the packaged chart,
+    to prove the tarball is matched by its content, not its filename."""
+    chart = _chart(tmp_path, types, template="")
+    (chart / "Chart.yaml").write_text(REGISTRY_MANIFEST, encoding="utf-8")
+    packaged = top or "foreign"
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        manifest = f"apiVersion: v2\nname: {packaged}\nversion: 1.0.0\n".encode()
+        info = tarfile.TarInfo(f"{packaged}/Chart.yaml")
+        info.size = len(manifest)
+        tar.addfile(info, io.BytesIO(manifest))
+        if helper is not None:
+            text = helper.encode("utf-8")
+            info = tarfile.TarInfo(f"{packaged}/templates/_helpers.tpl")
+            info.size = len(text)
+            tar.addfile(info, io.BytesIO(text))
+    (chart / "charts").mkdir()
+    (chart / "charts" / "foreign-1.0.0.tgz").write_bytes(buf.getvalue())
+    return chart
+
+
+def test_a_knob_served_from_a_built_dependency_tarball_is_checked(tmp_path):
+    """`helm dependency build` leaves the dependency as a tarball and
+    unpacks NOTHING — the tarball is exactly what Helm compiles into
+    the namespace. A helper call inside it serves a knob of the
+    parent's schema exactly as a local dependency's does, and the gate
+    must check it there too: the scan reading only unpacked directories
+    would be dead code in every job that builds the dependencies."""
+    code, output = _run(
+        _chart_with_built_dependency(
+            tmp_path, ("boolean", ["boolean", "string"]), COMMON_HELPER
+        )
+    )
+    assert code == 1
+    assert "data.keycloak.verifyEmail" in output
+    assert "refuses the string half" in output
+
+
+def test_a_knob_served_from_a_built_dependency_tarball_is_counted(tmp_path):
+    """Wide-typed, the tarball-served knob is admitted AND counted: the
+    success line must not pretend the side was never scanned."""
+    code, output = _run(
+        _chart_with_built_dependency(
+            tmp_path, (["boolean", "string"], ["boolean", "string"]), COMMON_HELPER
+        )
+    )
+    assert code == 0
+    assert "admits the string half (1 knobs: 1 typed by the schema" in output
+
+
+def test_a_built_dependency_tarball_call_site_the_scan_cannot_read_fails_loudly(
+    tmp_path,
+):
+    """A call site the scan cannot read fails wherever it sits — inside
+    a built tarball included. The message names the dependency's file,
+    so the report points at the right chart."""
+    code, output = _run(
+        _chart_with_built_dependency(
+            tmp_path, (["boolean", "string"], ["boolean", "string"]), UNREADABLE_HELPER
+        )
+    )
+    assert code == 1
+    assert "foreign/_helpers.tpl" in output
+    assert "cannot read" in output
+
+
+def test_a_tarball_packaged_under_another_chart_name_is_named_not_scanned(tmp_path):
+    """A tarball is matched by its CONTENT (the packaged chart's name),
+    not by its filename: a package of some other chart must not be read
+    as the dependency's side. Unmatched, the dependency is named as
+    skipped — the honest report of a side the gate cannot read."""
+    code, output = _run(
+        _chart_with_built_dependency(
+            tmp_path,
+            (["boolean", "string"], ["boolean", "string"]),
+            COMMON_HELPER,
+            top="renamed-foreign",
+        )
+    )
+    assert code == 0
+    assert "admits the string half (0 knobs" in output
+    assert "not scanned (oci://registry.example/foreign): foreign" in output
+
+
+def test_a_built_dependency_tarball_without_templates_is_not_skipped(tmp_path):
+    """A cargo chart pulled from a registry builds to a tarball with no
+    `templates/` members — a side that was FOUND and carries no call
+    sites, not a side the gate could not read. Nothing is reported:
+    'not scanned' is reserved for dependencies that were never built."""
+    code, output = _run(
+        _chart_with_built_dependency(
+            tmp_path, (["boolean", "string"], ["boolean", "string"]), None
+        )
+    )
+    assert code == 0
+    assert "admits the string half (0 knobs" in output
+    assert "not scanned" not in output
 
 
 def test_a_missing_dependency_manifest_leaves_the_gate_standalone(tmp_path):

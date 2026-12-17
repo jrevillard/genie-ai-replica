@@ -126,8 +126,12 @@ application parses the value with a minimum of 1 and falls back to its
 own 30 s default for anything below, so a 0 in the manifest buys the
 default, not an immediate failure. */ -}}
 {{- if not (kindIs "invalid" $probeTimeout) -}}
+{{- /* int before toString, like the sibling ms bound below: values-sourced
+numbers decode as float64 and printf "%v"/toString would spell 1000000
+as "1e+06", which parseInt reads as 1 (#2800). The application's own
+parse truncates a fraction the same way. */ -}}
 {{- $translationEnv = concat $translationEnv (list
-    (dict "name" "TRANSLATION_PROBE_TIMEOUT_SECONDS" "value" (printf "%v" $probeTimeout))) -}}
+    (dict "name" "TRANSLATION_PROBE_TIMEOUT_SECONDS" "value" ($probeTimeout | int | toString))) -}}
 {{- end -}}
 {{- $translationTimeoutMs := $translation.timeoutMs -}}
 {{- /* Same presence check as the probe budget above: Sprig truthiness
@@ -137,8 +141,7 @@ back to its own 1 h default for anything below, and values above
 2147483647 saturate at that ceiling (#2666). */ -}}
 {{- if not (kindIs "invalid" $translationTimeoutMs) -}}
 {{- /* int before toString: values-sourced numbers decode as float64 and
-printf "%v"/toString would spell 3600000 as "3.6e+06" (the sibling probe
-budget only got away with %v because 30 < 1e6). */ -}}
+printf "%v"/toString would spell 3600000 as "3.6e+06". */ -}}
 {{- $translationEnv = concat $translationEnv (list
     (dict "name" "TRANSLATION_TIMEOUT_MS" "value" ($translationTimeoutMs | int | toString))) -}}
 {{- end -}}

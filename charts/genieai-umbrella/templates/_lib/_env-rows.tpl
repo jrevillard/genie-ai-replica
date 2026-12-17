@@ -258,10 +258,20 @@ operator override for the same name failed the install). */ -}}
   compose lane honors the same value. ABSENT (kindIs "invalid" — the
   key removed or the whole block cleared) falls back to the declared
   default. An explicit empty string renders empty: the code default
-  applies on both surfaces, compose included. */ -}}
+  applies on both surfaces, compose included.
+
+  An INTEGRAL float64 renders through its int form: values-sourced
+  numbers decode as float64 and toString/%v spell integers >= 1e6 in
+  scientific notation ("1e+06"), which a prefix-parsing consumer reads
+  as 1 (#2800). A true fraction keeps the float spelling. Below 1e6 the
+  int form is byte-identical to the float64 spelling. */ -}}
 {{- $v := .value -}}
 {{- if kindIs "invalid" $v -}}{{- $v = .default -}}{{- end -}}
+{{- if and (kindIs "float64" $v) (eq $v (float64 (int $v))) -}}
+{{- int $v | toString -}}
+{{- else -}}
 {{- $v | toString -}}
+{{- end -}}
 {{- end -}}
 
 {{- /* One credential's resolved identity, as JSON {"user","secret","key"} - the

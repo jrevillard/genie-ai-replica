@@ -485,10 +485,11 @@ describe('POST /api/queries — the agentic success contract', () => {
       message: 'the upstream stream ended without an answer'
     });
     // An empty answer is nothing to finalize: the doc keeps its minted
-    // state plus the honest outcome patch.
+    // state plus the honest RELAY outcome patch (the BFF's own
+    // classification at the metadata root, ADR-017 D5).
     expect(collections.update).not.toHaveBeenCalled();
     expect(analytics.recordQuery).not.toHaveBeenCalled();
-    expect(attributionPatch()).toEqual({ outcome: 'interrupted', finished_at: expect.any(String) });
+    expect(relayPatch().relay_outcome).toBe('interrupted');
   });
 
   it('a run finishing with zero text events answers 201 with the empty response, doc answered', async () => {

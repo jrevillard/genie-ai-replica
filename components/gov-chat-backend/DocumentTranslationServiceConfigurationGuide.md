@@ -132,6 +132,14 @@ TRANSLATION_PROBE_TIMEOUT_SECONDS=30
 # above 2147483647 saturate there (Node's setTimeout ceiling). The boot log
 # names the value the knob actually resolved to (a value set to the empty
 # string counts as unset and logs nothing).
+#
+# The resolved value is named ONCE in the boot log, on the
+# [TRANSLATION-CONFIG] line — the CPU backend no longer carries its own
+# copy of the line (#2799), so a grep keyed on [CPU-BACKEND] finds nothing.
+#
+# The bound refuses the caller at the deadline; work already handed to the
+# backend is not aborted (the GPU loop runs out in the background), the
+# same residual the markdown race has always had.
 TRANSLATION_TIMEOUT_MS=3600000
 ```
 

@@ -608,7 +608,11 @@ class TranslationService {
         `[TRANSLATION-SERVICE] In-flight translation HIT for ${inFlightKey}. Waiting for existing promise...`
       );
       const existingPromise = this.inFlightTranslations.get(inFlightKey);
-      return await existingPromise;
+      // The waiter carries the deadline too: taking the raw promise let every
+      // later request for the same document outlive the knob (the bound held
+      // only for the request that created the entry — #2797). No onTimeout:
+      // the entry belongs to the creator, whose own timer deletes it.
+      return await this._boundByDeadline(existingPromise, inFlightKey);
     }
 
     // --- IN-FLIGHT TRACKING: Create new translation promise ---

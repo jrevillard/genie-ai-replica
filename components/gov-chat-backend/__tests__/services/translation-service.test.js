@@ -584,6 +584,51 @@ describe('TranslationService', () => {
     });
   });
 
+  describe('the markdown in-flight waiter bound (#2797)', () => {
+    // A second request for the same document waits on the in-flight promise.
+    // It used to take that promise RAW: only the request that created the
+    // entry carried the deadline, so every waiter could outlive the knob
+    // (the exact failure class #2797 fixes for the plain-text route).
+    const svcWithHangingMarkdown = (timeoutMs) => {
+      setEnv('TRANSLATION_TIMEOUT_MS', timeoutMs);
+      jest.isolateModules(() => {
+        translationService = require('../../services/translation-service');
+      });
+      translationService.initialized = true;
+      translationService.backend = new CpuTranslateBackend();
+      translationService.backendType = 'stub';
+      translationService.backend.translate.mockImplementation(() => new Promise(() => {}));
+      // The markdown pipeline is injected: the service loads unified and
+      // remark through a dynamic import, which Jest cannot intercept (see
+      // the TODO at the top).
+      translationService.unified = () => ({
+        use: () => ({
+          parse: () => ({ type: 'root' }),
+          stringify: () => 'TRANSLATED'
+        })
+      });
+      translationService.remarkParse = {};
+      translationService.remarkStringify = {};
+      translationService.visit = (tree, type, callback) => callback({ value: 'hello' });
+      return translationService;
+    };
+
+    it('bounds a waiter on an in-flight translation at the deadline too', async () => {
+      const svc = svcWithHangingMarkdown('50');
+      jest.useFakeTimers();
+      const creator = svc.translateMarkdown('hello', 'en', 'fr').catch((error) => error);
+      const waiter = svc.translateMarkdown('hello', 'en', 'fr').catch((error) => error);
+      // Same flush discipline as the plain-text bound test above: the sync
+      // advance would leave the rejection chain queued behind the sentinel.
+      await jest.advanceTimersByTimeAsync(51);
+      const creatorError = await Promise.race([creator, Promise.resolve('PENDING')]);
+      expect(creatorError).not.toBe('PENDING');
+      const waiterError = await Promise.race([waiter, Promise.resolve('PENDING')]);
+      expect(waiterError).not.toBe('PENDING');
+      expect(waiterError.message).toMatch(/Translation timeout after 50ms/);
+    });
+  });
+
   describe('auto mode backend commitment', () => {
     // `auto` settles once at startup — after the bounded readiness window —
     // and commits to whichever backend answered. A request that fails

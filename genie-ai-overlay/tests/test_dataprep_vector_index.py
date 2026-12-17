@@ -453,8 +453,10 @@ class TestReadIndexParams:
     )
     def test_valid_metrics_pass_through(self, monkeypatch, raw_metric, expected):
         """Every metric ArangoDB vector indexes accept (cosine / l2 / ip)
-        passes through case-insensitively; surrounding whitespace is
-        tolerated like the retrieval-service reader strips it.
+        passes through case-insensitively, whitespace stripped — dataprep's
+        normalization. The legacy overlay retriever still compares the raw
+        value case-sensitively and rejects a lowercase or padded spelling at
+        query time; that reader-side divergence is tracked in #2881.
         """
         monkeypatch.setenv("RETRIEVER_ARANGO_DISTANCE_STRATEGY", raw_metric)
         monkeypatch.delenv("RETRIEVER_ARANGO_NUM_CENTROIDS", raising=False)

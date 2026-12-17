@@ -1853,6 +1853,14 @@ def _read_positive_int_env(name: str, default: int = 1) -> int:
 # this set: add_index would reject the definition, and ensure_vector_index
 # swallows that rejection by design — ingest would complete with no index
 # (or, after the drift check's delete, with the existing good index gone).
+#
+# Interaction with a pre-existing non-cosine index: once the value goes
+# invalid, the cosine fallback drifts against that index and the next ingest
+# recreates it as cosine. That recreate costs nothing observable: the
+# retriever reads the same var for query-time scoring and rejects the same
+# invalid value regardless of the index metric (exact-scan mode scores
+# explicitly), and once the env is fixed the next ingest recreates the index
+# at the operator's metric again.
 _VALID_VECTOR_INDEX_METRICS = ("cosine", "l2", "ip")
 
 

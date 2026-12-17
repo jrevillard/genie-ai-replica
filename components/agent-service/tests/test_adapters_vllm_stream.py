@@ -26,6 +26,10 @@ from capabilities.adapters.vllm.vllm import VllmModelClient, VllmTransientError
 from capabilities.model import TransportStreamStatusError, VllmModelConfig
 
 
+class _Abort(Exception):
+    """The caller's own abort (a governance stop): the sink raises it."""
+
+
 def _config():
     return VllmModelConfig(
         generation_endpoint="https://llm.invalid",
@@ -72,18 +76,28 @@ class _FakeStreamTransport:
 
 class _DyingStreamTransport:
     """The transport that dies mid-stream: one unreadable body, then the
-    connection fails under the caller."""
+    connection fails under the caller. With ``close_failure`` the teardown
+    is what fails instead (the events are served, then the generator's
+    ``aclose`` raises)."""
 
-    def __init__(self, failure):
+    def __init__(self, failure=None, events=None, close_failure=None):
         self._failure = failure
+        self._events = events
+        self._close_failure = close_failure
         self.closed = False
 
     async def post_stream(self, url, headers, payload, timeout_s):
         try:
+            if self._events is not None:
+                for event in self._events:
+                    yield event
+                return
             yield "not-json"
             raise self._failure
         finally:
             self.closed = True
+            if self._close_failure is not None:
+                raise self._close_failure
 
 
 def _content_chunk(text, finish_reason=None):
@@ -206,9 +220,6 @@ def test_on_delta_abort_closes_the_stream_and_propagates():
             ]
         )
     )
-
-    class _Abort(Exception):
-        pass
 
     async def _run():
         def on_delta(text):
@@ -1037,32 +1048,14 @@ def test_a_failure_without_an_unreadable_body_keeps_its_plain_message():
 # ---------------------------------------------------------------------
 
 
-class _FailingCloseTransport:
-    """The transport whose teardown fails: the events are served, then the
-    generator's ``aclose`` (httpx closing the pooled response) raises."""
-
-    def __init__(self, events, close_failure):
-        self._events = events
-        self._close_failure = close_failure
-        self.closed = False
-
-    async def post_stream(self, url, headers, payload, timeout_s):
-        try:
-            for event in self._events:
-                yield event
-        finally:
-            self.closed = True
-            raise self._close_failure
-
-
 def test_a_close_time_transport_failure_is_the_typed_transient():
     """A transport failure raised by the aclose teardown (never by an
     ``anext`` read) escaped ``complete()`` raw: the port promises every
     transport failure becomes a ``VllmTransientError``, whatever the
     delivery path and wherever in the stream's life it is raised (#2751)."""
-    transport = _FailingCloseTransport(
-        _sse([_content_chunk("a", finish_reason="stop"), "[DONE]"]),
-        httpx.ReadError("connection reset while closing"),
+    transport = _DyingStreamTransport(
+        events=_sse([_content_chunk("a", finish_reason="stop"), "[DONE]"]),
+        close_failure=httpx.ReadError("connection reset while closing"),
     )
 
     with pytest.raises(VllmTransientError) as exc:
@@ -1078,12 +1071,9 @@ def test_a_close_time_failure_never_replaces_the_sink_abort():
     teardown failure must not replace the exception the loop was already
     handling: the caller's abort is the one that propagates (#2751)."""
 
-    class _Abort(Exception):
-        pass
-
-    transport = _FailingCloseTransport(
-        _sse([_content_chunk("first"), _content_chunk("second", finish_reason="stop")]),
-        httpx.ReadError("connection reset while closing"),
+    transport = _DyingStreamTransport(
+        events=_sse([_content_chunk("first"), _content_chunk("second", finish_reason="stop")]),
+        close_failure=httpx.ReadError("connection reset while closing"),
     )
 
     def on_delta(text):
@@ -1101,12 +1091,9 @@ def test_a_close_time_failure_under_an_abort_is_logged(caplog):
     would leave a real connection-teardown defect with no signal anywhere
     (#2751)."""
 
-    class _Abort(Exception):
-        pass
-
-    transport = _FailingCloseTransport(
-        _sse([_content_chunk("first"), _content_chunk("second", finish_reason="stop")]),
-        httpx.ReadError("connection reset while closing"),
+    transport = _DyingStreamTransport(
+        events=_sse([_content_chunk("first"), _content_chunk("second", finish_reason="stop")]),
+        close_failure=httpx.ReadError("connection reset while closing"),
     )
 
     def on_delta(text):

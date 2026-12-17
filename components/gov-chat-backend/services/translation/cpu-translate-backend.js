@@ -129,14 +129,16 @@ class CpuTranslateBackend {
 
       // Handle worker exit
       this.worker.on('exit', (code) => {
+        // Which fact this event is about: this spawn's worker still holds
+        // the slot, or it was replaced (or terminate() already nulled it).
+        const isLive = this.worker === spawned;
         // A stale exit from a replaced worker: the live one already took
         // over the state, so this event must not drain or re-spawn. The
         // one exception is a shutdown's late exit after terminate() already
         // nulled the worker: nothing can serve the queue, so it drains.
-        if (this.worker !== spawned && !this.shuttingDown) {
+        if (!isLive && !this.shuttingDown) {
           return;
         }
-        const isLive = this.worker === spawned;
         if (code !== 0) {
           logger.error(`[CPU-BACKEND] Worker stopped with exit code ${code}`);
         }

@@ -674,6 +674,15 @@ class VllmModelClient:
             # nothing else does becomes the typed transient the port
             # promises.
             in_flight = sys.exception()
+            if unread_events:
+                # One line per stream, and the COUNT only: a body can
+                # carry personal data, and a per-body line would flood the
+                # log the way the near-duplicate scan's did. The level is
+                # INFO, not WARNING: an endpoint that keeps its framing
+                # must not raise a warning on every call. Logged BEFORE the
+                # close attempt: a close failure below raises, and this
+                # line must not be lost to it.
+                logger.info("the generation stream left unread events: %d", unread_events)
             # Nothing to close when the factory itself failed (stream is
             # still None) — that failure already propagates classified.
             if stream is not None:
@@ -684,26 +693,13 @@ class VllmModelClient:
                         logger.warning(
                             "the generation stream's close failed under an in-flight %s: %s",
                             type(in_flight).__name__,
-                            str(close_failure)[:200],
+                            _transport_failure_note(close_failure),
                         )
                     else:
-                        # The unread count still gets its own log line before
-                        # the raise: the message carries the note, but the
-                        # per-stream line must not be skipped by the close
-                        # failure.
-                        if unread_events:
-                            logger.info("the generation stream left unread events: %d", unread_events)
                         raise VllmTransientError(
                             f"{_unread_note(unread_events)}the generation call failed closing the stream: "
                             f"{_transport_failure_note(close_failure)}"
                         ) from close_failure
-            if unread_events:
-                # One line per stream, and the COUNT only: a body can
-                # carry personal data, and a per-body line would flood the
-                # log the way the near-duplicate scan's did. The level is
-                # INFO, not WARNING: an endpoint that keeps its framing
-                # must not raise a warning on every call.
-                logger.info("the generation stream left unread events: %d", unread_events)
         # The classification guard above covers ONLY the transport read
         # (``anext``): the caller's ``on_delta`` exceptions never enter it.
         # The stream's honesty checks — a failed generation must never

@@ -62,6 +62,10 @@ class AgentJsonTurnError extends Error {
   }
 }
 
+// The agent-unavailable 504 pair (status + error code) has several sites in
+// this file; the message is the caller's, the pair is not.
+const unavailable = (message) => new AgentJsonTurnError(504, { error: 'AGENT_SERVICE_UNAVAILABLE', message });
+
 /**
  * The V05-derived abstention overlay — a small pure function over the
  * verdict, so a later change that surfaces abstention on the streaming path
@@ -256,10 +260,7 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     });
   } catch (error) {
     if (error?.code === 'ECONNABORTED' || error?.code === 'ERR_CANCELED') {
-      throw new AgentJsonTurnError(504, {
-        error: 'AGENT_SERVICE_UNAVAILABLE',
-        message: 'Agent service unavailable or timed out'
-      });
+      throw unavailable('Agent service unavailable or timed out');
     }
     logger.error('AgentJsonResult.upstream_request_failed', { queryId, error: error?.message });
     throw new AgentJsonTurnError(502, { error: 'AGENT_SERVICE_UNAVAILABLE', message: error?.message });
@@ -509,10 +510,7 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
       return;
     }
     logger.error('AgentJsonResult.agent_stream_error', { error: error.message, queryId });
-    failure = new AgentJsonTurnError(504, {
-      error: 'AGENT_SERVICE_UNAVAILABLE',
-      message: error.message
-    });
+    failure = unavailable(error.message);
     // The upstream died before the final metadata: the doc
     // keeps its versions and reads `interrupted`. Latched — a deadline
     // fire's `timed_out` is never overwritten by the abort's teardown.
@@ -553,10 +551,7 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     // truncated-but-complete answer. A run that already reached its terminal
     // is NOT that case: the abort fired after the answer was complete (the
     // end tick), and it must not discard it.
-    throw new AgentJsonTurnError(504, {
-      error: 'AGENT_SERVICE_UNAVAILABLE',
-      message: 'Agent service unavailable or timed out'
-    });
+    throw unavailable('Agent service unavailable or timed out');
   }
   if (!seamContentSeen) {
     // An event-less stream — no PARSEABLE seam content arrived (a stream of
@@ -570,10 +565,7 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     // below: the stream SPOKE, so it is a completed run, not a crash.
     logger.error('AgentJsonResult.agent_stream_ended_without_answer', { queryId });
     persistRelayOutcome('interrupted');
-    throw new AgentJsonTurnError(504, {
-      error: 'AGENT_SERVICE_UNAVAILABLE',
-      message: SEAM_NO_ANSWER_MESSAGE
-    });
+    throw unavailable(SEAM_NO_ANSWER_MESSAGE);
   }
 
   // ── whole-answer translation: the AGENTIC LEG owns it —

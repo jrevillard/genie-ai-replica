@@ -145,6 +145,19 @@ describe('TranslationService', () => {
     ...overrides
   });
 
+  // A service whose bound is read from the env at load: the deadline knob is
+  // read at module load, so changing it means re-requiring under isolation.
+  // Shared by the plain-text bound tests and the in-flight waiter tests.
+  const svcWithBound = (timeoutMs) => {
+    setEnv('TRANSLATION_TIMEOUT_MS', timeoutMs);
+    jest.isolateModules(() => {
+      translationService = require('../../services/translation-service');
+    });
+    translationService.initialized = true;
+    translationService.backend = new CpuTranslateBackend();
+    return translationService;
+  };
+
   describe('constructor', () => {
     it('should create instance with correct defaults', () => {
       expect(translationService.backend).toBeNull();
@@ -533,15 +546,6 @@ describe('TranslationService', () => {
     // markdown pipeline, so a POST /api/translate against a backend that never
     // answered pended forever (on the GPU backend, for N×30s across the
     // sequential per-text loop). The plain-text path now races the SAME knob.
-    const svcWithBound = (timeoutMs) => {
-      setEnv('TRANSLATION_TIMEOUT_MS', timeoutMs);
-      jest.isolateModules(() => {
-        translationService = require('../../services/translation-service');
-      });
-      translationService.initialized = true;
-      translationService.backend = new CpuTranslateBackend();
-      return translationService;
-    };
 
     it('refuses a plain-text translation that runs past TRANSLATION_TIMEOUT_MS', async () => {
       // The bound is wired to the KNOB, not to a constant: 50 ms is far inside
@@ -590,27 +594,22 @@ describe('TranslationService', () => {
     // entry carried the deadline, so every waiter could outlive the knob
     // (the exact failure class #2797 fixes for the plain-text route).
     const svcWithHangingMarkdown = (timeoutMs) => {
-      setEnv('TRANSLATION_TIMEOUT_MS', timeoutMs);
-      jest.isolateModules(() => {
-        translationService = require('../../services/translation-service');
-      });
-      translationService.initialized = true;
-      translationService.backend = new CpuTranslateBackend();
-      translationService.backendType = 'stub';
-      translationService.backend.translate.mockImplementation(() => new Promise(() => {}));
+      const svc = svcWithBound(timeoutMs);
+      svc.backendType = 'stub';
+      svc.backend.translate.mockImplementation(() => new Promise(() => {}));
       // The markdown pipeline is injected: the service loads unified and
       // remark through a dynamic import, which Jest cannot intercept (see
       // the TODO at the top).
-      translationService.unified = () => ({
+      svc.unified = () => ({
         use: () => ({
           parse: () => ({ type: 'root' }),
           stringify: () => 'TRANSLATED'
         })
       });
-      translationService.remarkParse = {};
-      translationService.remarkStringify = {};
-      translationService.visit = (tree, type, callback) => callback({ value: 'hello' });
-      return translationService;
+      svc.remarkParse = {};
+      svc.remarkStringify = {};
+      svc.visit = (tree, type, callback) => callback({ value: 'hello' });
+      return svc;
     };
 
     it('bounds a waiter on an in-flight translation at the deadline too', async () => {

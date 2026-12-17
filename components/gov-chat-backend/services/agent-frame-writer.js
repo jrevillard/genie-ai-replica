@@ -155,6 +155,13 @@ async function proxyAgentRun({
   // the terminal usage record). The event-less end below reads it: a stream
   // that spoke never took the error contract, whatever it carried.
   let seamContentSeen = false;
+  // Whether the run reached a TERMINAL fact (run_finished, run_paused,
+  // run_error, or the terminal usage record). A stream that ends after
+  // delivering text but with none of these is truncated, not complete: the
+  // 'end' handler reads this latch to persist the turn as interrupted
+  // instead of an ANSWERED one (the legacy lane's answer_interrupted
+  // honesty, which the agentic lanes were missing).
+  let terminalSeen = false;
   // The attribution state. `runStart` is what the
   // `run_started` payload carried (persisted AT START, so a run whose final
   // frame never arrives keeps its versions); the writer pair below owns the
@@ -582,6 +589,21 @@ async function proxyAgentRun({
     clearStreamDeadline();
     try {
       let alreadyFailedTranslation = false;
+      // A stream that ended without any terminal fact is TRUNCATED: the run
+      // delivered text but never finished, paused or errored (a dropped
+      // upstream, a trimmed proxy body). Persisting it as `answered` would
+      // present a truncated answer as complete, and translating it would
+      // spend on partial text. The legacy lane's honesty applies: the
+      // interrupted marker, no answer-translation.
+      // A captured pause is its own terminal-ish fact: the disconnect path
+      // persists it decidable with no run_paused at all (the pause block is
+      // complete at pause_requested), so a stream cut after it is a paused
+      // turn, not a truncated one — the two outcomes must never both be
+      // claimed on one block.
+      const truncated = !terminalSeen && !capturedPause;
+      if (truncated) {
+        logger.warn('AgentFrameWriter.agent_stream_ended_without_terminal', { queryId });
+      }
       if (streamRelay) {
         // The queued translated units flush BEFORE the verdict frame: the
         // verdict is pinned after the LAST chunk on the wire, and a unit
@@ -615,8 +637,10 @@ async function proxyAgentRun({
         // A relay that delivered units and THEN failed keeps 'none': the
         // annotation keys on the post-flush failure latch, so a mixed run
         // understates rather than overstates what was verified — never the
-        // other way round.
-        if (streamRelay && !alreadyFailedTranslation && /\S/.test(fullResponseText)) {
+        // other way round. A truncated run keeps 'none' too: the units that
+        // went out before the cut carried partial text, not the answer's
+        // translation (the paused turn's same rule).
+        if (streamRelay && !alreadyFailedTranslation && !truncated && /\S/.test(fullResponseText)) {
           verdictProjection.translation_mode = 'streaming-units';
         }
         writeSSEFrame(res, { type: 'agent_verdict', version: 1, ...verdictProjection });
@@ -639,11 +663,25 @@ async function proxyAgentRun({
       // The block's outcome is the AGENT's (ADR-017 D5, #2409): the
       // terminal usage record's outcome when the seam delivered one,
       // else the envelope-classified fallback for an older agent
-      // service that sends no record.
+      // service that sends no record. EXCEPT when the run is truncated or
+      // paused: an agent outcome certifies a run that reached its own
+      // terminal, and a cut stream (no terminal fact) or a captured pause
+      // has no answer to certify whatever record preceded it.
       const metadata = applyAbstentionOverlay(
-        assembleMetadata(usageRecord?.outcome ?? (capturedPause ? 'paused' : 'answered')),
+        assembleMetadata(truncated ? 'interrupted' : capturedPause ? 'paused' : (usageRecord?.outcome ?? 'answered')),
         capturedVerdict
       );
+      // Neither a truncated turn nor a paused one has an answer, so a
+      // verdict captured before the cut certifies nothing this block can
+      // claim: the abstention overlay is invalidated (flag AND reason move
+      // together), and a truncated answer additionally carries the
+      // partial-save marker of the disconnect path so it never persists
+      // indistinguishable from a complete one.
+      if (truncated || capturedPause) {
+        metadata.abstained = null;
+        delete metadata.abstention_reason;
+        if (truncated) metadata.answer_interrupted = true;
+      }
       // The post-stream whole-answer translation: the AGENTIC LEG owns it on
       // the non-relay terminal (GPU-only keyed on the routing decision,
       // bounded by the run's residual budget — the terminal usage record —
@@ -651,14 +689,17 @@ async function proxyAgentRun({
       // knobs). The relay path skips the post-stream translation entirely
       // (its units were the delivery) and never builds one. A paused turn
       // skips it too: there is no answer to translate — the partial text a
-      // run may have streamed before the pause is not one. The writability
-      // conditions are defense-in-depth — doAgentTerminal's entry guard
-      // covers them (and construction is where a missing knob logs its
-      // ERROR) — kept so the gate reads as one unit at the construction.
+      // run may have streamed before the pause is not one. A truncated turn
+      // skips it for the same reason: the text that arrived is partial.
+      // The writability conditions are defense-in-depth — doAgentTerminal's
+      // entry guard covers them (and construction is where a missing knob
+      // logs its ERROR) — kept so the gate reads as one unit at the
+      // construction.
       let translateFullAnswer = null;
       if (
         !streamRelay &&
         !capturedPause &&
+        !truncated &&
         wantsTranslation(targetLanguage) &&
         fullResponseText &&
         !res.writableEnded &&
@@ -687,16 +728,22 @@ async function proxyAgentRun({
         // text, not the answer's translation, and the turn has no answer.
         // A claimed 'ok' there would persist onto a 'paused' outcome and a
         // restored conversation would read "translated" on a turn that has
-        // nothing to read.
-        skipPostStreamTranslation: Boolean(streamRelay) || Boolean(capturedPause),
-        streamingUnitsDelivered: Boolean(streamRelay) && !capturedPause,
+        // nothing to read. A truncated turn skips it for the same reason:
+        // the text that arrived is partial (the gate above only suppresses
+        // the GPU leg's construction; the request-resolved translator would
+        // still run here).
+        skipPostStreamTranslation: Boolean(streamRelay) || Boolean(capturedPause) || truncated,
+        // A truncated run delivered NO answer translation: the relayed units
+        // before the cut were partial text (the 'ok' status's same rule).
+        streamingUnitsDelivered: Boolean(streamRelay) && !capturedPause && !truncated,
         // The failure latch is the answer-translation outcome's twin (the
-        // route's 'failed' branch reads it first): gated on the pause
-        // exactly like the delivered fact beside it. A relay unit that
-        // failed BEFORE pause_requested attempted no answer's translation —
-        // persisting 'failed' (and the done frame's translationFailed)
-        // would claim a translation outcome on a turn that has no answer.
-        alreadyFailedTranslation: alreadyFailedTranslation && !capturedPause,
+        // route's 'failed' branch reads it first): gated on the pause and
+        // the truncation exactly like the delivered fact beside it. A relay
+        // unit that failed BEFORE pause_requested (or before a cut)
+        // attempted no answer's translation — persisting 'failed' (and the
+        // done frame's translationFailed) would claim a translation outcome
+        // on a turn that has no answer.
+        alreadyFailedTranslation: alreadyFailedTranslation && !capturedPause && !truncated,
         translateFullAnswer,
         // The agentic lane records the answer-translation outcome in the
         // persisted metadata (the noagent lane's vocabulary); the legacy
@@ -708,6 +755,31 @@ async function proxyAgentRun({
       });
     } catch (error) {
       logger.error('AgentFrameWriter.stream_done_failed', { queryId, error: error.message });
+      // With no terminal fact on the wire the finalize carried nothing
+      // honest: the doc must not stay an in-flight run with no outcome.
+      // A terminal fact arrived means the finalize (which precedes the
+      // done write) already recorded its outcome, and a patch here could
+      // only overwrite it. The latch keeps a first fact, so a deadline's
+      // timed_out is never clobbered either way. The BFF's own words are
+      // RELAY outcomes (ADR-017 D5): `interrupted` for a cut stream; a
+      // captured pause has no relay fact to write (the pause block is the
+      // agent's, persisted by the finalize).
+      if (!terminalSeen && !capturedPause) {
+        persistRelayOutcome('interrupted');
+      }
+      // handleStreamDone threw before its final done write + res.end() (those
+      // sit outside its inner try blocks): without ending here the SSE socket
+      // would hang on keepalive comments until the client's idle timeout, and
+      // the admission slot is assumed released by the terminal. Guarded by
+      // writableEnded; the error-frame contract ends it honestly.
+      if (!res.writableEnded && !res.destroyed) {
+        writeSSEFrame(res, {
+          type: 'error',
+          message: 'the answer could not be finalized',
+          code: 'AGENT_STREAM_ERROR'
+        });
+        res.end();
+      }
     }
     // handleStreamDone ends the response (every path: done, client-gone early
     // return) — retire the interval deterministically; its writableEnded
@@ -736,9 +808,14 @@ async function proxyAgentRun({
       }
       case 'text_message_started':
       case 'text_message_finished':
+        // No client frame: the text-message envelope is seam-internal (the
+        // chunks themselves carry the answer). NOT a terminal fact: a stream
+        // cut after the envelope but before run_finished is truncated.
+        break;
       case 'run_finished':
-        // No client frame: run lifecycle and the text-message envelope are
-        // seam-internal (the chunks themselves carry the answer).
+        // No client frame: the run lifecycle is seam-internal. The one
+        // terminal fact the truncation latch reads.
+        terminalSeen = true;
         break;
       case 'text_message_content': {
         const text = event.payload?.text;
@@ -870,8 +947,10 @@ async function proxyAgentRun({
         // behind the usage-record latch. The paused finalize rides the
         // end-of-stream terminal (doAgentTerminal), which reads the captured
         // pause payload.
+        terminalSeen = true;
         break;
       case 'run_error': {
+        terminalSeen = true;
         // The legacy error contract: error frame then end — no metadata, no
         // done, nothing fabricated. The outcome is the agent's own verdict:
         // the event's code — which the loop keeps identical
@@ -907,6 +986,7 @@ async function proxyAgentRun({
       onSeamEvent(parsed.event);
     } else if (parsed.type === 'usage_record') {
       seamContentSeen = true;
+      terminalSeen = true;
       // The failure latch: a usage record that arrives AFTER the terminal
       // (the stream's own teardown) must not overwrite the record the
       // terminal read — the JSON sibling's loop breaks on the same latch.
@@ -968,8 +1048,9 @@ async function proxyAgentRun({
     // an answer"), the doc stays unanswered — because a terminal here would
     // persist an ANSWERED turn whose answer is the empty string. The done
     // frame only ever rides a stream that actually spoke: a run established
-    // but silent (run_started captured, no text) stays the completed
-    // terminal's answered-empty turn, the JSON consumer's pinned contract.
+    // but silent (run_started captured, no text) goes to doAgentTerminal,
+    // which persists it `interrupted` (no terminal fact = truncated), not an
+    // answered-empty turn.
     if (!seamContentSeen) {
       logger.error('AgentFrameWriter.agent_stream_ended_without_answer', { queryId });
       finishWithErrorFrame('the upstream stream ended without an answer', 'AGENT_STREAM_ERROR', 'interrupted');

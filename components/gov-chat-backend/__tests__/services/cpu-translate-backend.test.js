@@ -383,6 +383,19 @@ describe('CpuTranslateBackend', () => {
       expect(backend.worker).toBe(liveWorker);
     });
 
+    it('a failed re-spawn leaves the backend un-spawned and logs it', () => {
+      const { logger } = require('../../shared-lib');
+      Worker.mockImplementationOnce(() => {
+        throw new Error('thread limit reached');
+      });
+
+      lastHandler('exit')(1);
+
+      expect(backend.worker).toBeNull();
+      expect(backend.workerReady).toBe(false);
+      expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('Re-spawn failed: thread limit reached'));
+    });
+
     it('terminate never respawns', async () => {
       const spawnsBefore = Worker.mock.calls.length;
       // The bound is fresh: the one exit below must be absorbed by the

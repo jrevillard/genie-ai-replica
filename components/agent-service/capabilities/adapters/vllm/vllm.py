@@ -19,7 +19,6 @@ import bisect
 import json
 import logging
 import math
-import sys
 
 from capabilities.adapters.http.httpx import TransportStreamStatusError
 from capabilities.model import (
@@ -631,6 +630,12 @@ class VllmModelClient:
         # `finally` below so its failure is CLASSIFIED like every other
         # transport failure (#2751) instead of escaping `complete()` raw.
         stream = None
+        # This frame's OWN in-flight exception, recorded only from THIS try's
+        # propagation (the except below): the thread's innermost HANDLED
+        # exception would be the caller's when complete() is awaited inside
+        # its own except block - a close failure would then be demoted to a
+        # warning under an unrelated exception.
+        in_flight = None
         try:
             # The factory call sits inside the try like the reads: a
             # transport whose post_stream raises before returning its
@@ -662,18 +667,20 @@ class VllmModelClient:
                         on_delta(delta)
                 if done:
                     break
+        except BaseException as failure:
+            # Recorded, then re-raised: BaseException-wide so a cancellation
+            # is seen too, and never swallowed.
+            in_flight = failure
+            raise
         finally:
             # The teardown's failure is a transport failure, with one
-            # exception: an exception already propagating (the sink's abort,
-            # the wrapped transport failure above, a cancellation) is the
-            # one that must win — the close failure is logged, never raised
-            # over it. The DETECTION is BaseException-wide (sys.exception()
-            # sees CancelledError too, which a close must never mask); the
-            # catch below stays Exception, so a BaseException raised BY the
-            # close still propagates as itself. A close that raises while
-            # nothing else does becomes the typed transient the port
-            # promises.
-            in_flight = sys.exception()
+            # exception: an exception already propagating from THIS call
+            # (the sink's abort, the wrapped transport failure above, a
+            # cancellation) is the one that must win — the close failure is
+            # logged, never raised over it. The catch below stays Exception,
+            # so a BaseException raised BY the close still propagates as
+            # itself. A close that raises while nothing else does becomes
+            # the typed transient the port promises.
             if unread_events:
                 # One line per stream, and the COUNT only: a body can
                 # carry personal data, and a per-body line would flood the

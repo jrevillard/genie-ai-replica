@@ -485,7 +485,9 @@ class CpuTranslateBackend {
   }
 
   /**
-   * Terminate worker thread (cleanup)
+   * Terminate worker thread (cleanup). SINGLE-USE: once terminated, this
+   * instance never re-spawns (the shutdown latch is permanent) - build a
+   * new backend to translate again.
    */
   async terminate(forceTimeout = 5000) {
     if (this.worker) {

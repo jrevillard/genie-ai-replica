@@ -1107,3 +1107,26 @@ def test_a_close_time_failure_under_an_abort_is_logged(caplog):
     assert len(warnings) == 1
     assert "_Abort" in warnings[0].getMessage()
     assert "connection reset while closing" in warnings[0].getMessage()
+
+
+def test_a_close_failure_classifies_even_under_the_callers_handled_exception():
+    """The close failure must be classified from THIS call's own in-flight
+    exception, never from the thread's innermost HANDLED one: a caller that
+    awaits complete() inside its own except block must still get the typed
+    transient, not a warning and a silently truncated turn (#2751)."""
+    transport = _DyingStreamTransport(
+        events=_sse([_content_chunk("a", finish_reason="stop"), "[DONE]"]),
+        close_failure=httpx.ReadError("connection reset while closing"),
+    )
+
+    async def _run():
+        try:
+            raise _Abort()
+        except _Abort:
+            # The handled exception is still on the thread's exception stack.
+            await _collect(transport, lambda t: None)
+
+    with pytest.raises(VllmTransientError) as exc:
+        asyncio.run(_run())
+
+    assert isinstance(exc.value.__cause__, httpx.ReadError)

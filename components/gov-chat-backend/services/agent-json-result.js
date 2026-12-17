@@ -565,6 +565,9 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     // below: the stream SPOKE, so it is a completed run, not a crash.
     logger.error('AgentJsonResult.agent_stream_ended_without_answer', { queryId });
     persistRelayOutcome('interrupted');
+    // Idempotent, like the run_error path: the agent must not keep
+    // working behind a consumer that gave up on the stream.
+    controller.abort();
     throw unavailable(SEAM_NO_ANSWER_MESSAGE);
   }
 

@@ -1450,6 +1450,17 @@ class AqlToSqlTranslator {
           throw new AqlUnsupportedShapeError(
             "An UPDATE payload value could not be read: the payload's closing brace is missing."
           );
+        } else {
+          // The payload reader opens at a literal brace only, so a payload
+          // written as an EXPRESSION (`WITH MERGE(...)`, a bind variable)
+          // matched nothing: the statement silently became the SELECT the
+          // FOR-loop assembly produces - a WRITE that reads as a READ
+          // writes nothing and says nothing (#2860). Refusing is the honest
+          // floor, the same contract as the never-closed payload above.
+          throw new AqlUnsupportedShapeError(
+            'An UPDATE payload could not be read: the statement carries no `{ … }` payload literal, ' +
+              'and an expression payload has no SQL reading - the write must not degrade into a read.'
+          );
         }
       } else if (clause.type === 'REMOVE') {
         const match = clause.content.match(/(\w+)\s+IN\s+(\w+)/i);

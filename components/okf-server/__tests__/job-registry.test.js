@@ -617,3 +617,39 @@ describe('#2481 — the doc-backed job registry', () => {
     }
   });
 });
+
+// #2832 — the doc-backed registry wrote one doc per job and nothing ever
+// deleted them: terminal docs accumulated forever, and a dead replica's
+// 'running' doc stayed behind to confuse the stale-lease reads. Every
+// mirror write now stamps a numeric expiry (a unix-seconds `expires_at` the
+// TTL index reads): a live job's beats keep moving it, a dead one's doc
+// ages out.
+describe('#2832 — job docs expire', () => {
+  test('every mirror write stamps a numeric expires_at the TTL index reads', async () => {
+    const db = fakeDb();
+    const reg = createJobRegistry({ prefix: 'dd', db });
+    const job = reg.create({ repo_id: 'r1' });
+    await flushMirror();
+    const store = db._stores.okf_async_jobs;
+    const running = store[job.job_id];
+    expect(typeof running.expires_at).toBe('number');
+    expect(running.expires_at).toBeGreaterThan(Date.now() / 1000);
+
+    job.status = 'done';
+    await reg.settle(job, { immediate: true });
+    const terminal = store[job.job_id];
+    expect(terminal.status).toBe('done');
+    expect(typeof terminal.expires_at).toBe('number');
+    expect(terminal.expires_at).toBeGreaterThan(Date.now() / 1000);
+  });
+
+  test('the expired half is a schema fact on both sides of the migrate tier', () => {
+    const path = require('path');
+    const { INDEXES } = require('../db/collections');
+    const ddl = require(path.join(__dirname, '../../gov-chat-backend/scripts/provision/ddl/okf-server'));
+    const ttl = INDEXES.okf_async_jobs;
+    expect(ttl).toEqual([{ type: 'ttl', fields: ['expires_at'], expireAfter: 0 }]);
+    // The transcription guard: the migrate tier carries the same definition.
+    expect(ddl.INDEXES.okf_async_jobs).toEqual(ttl);
+  });
+});

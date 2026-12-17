@@ -45,6 +45,14 @@ const LEASE_FRESH_MS = 60000;
 // debounce, independent of the 10 s lease beat (a burst of progress updates
 // becomes one doc write; the lease is what the heartbeat owns).
 const MIRROR_DEBOUNCE_MS = 1000;
+// How long a job doc SURVIVES its last mirror write (#2832: nothing ever
+// deleted them — terminal docs accumulated forever, and a dead replica's
+// 'running' doc stayed behind to confuse the stale-lease reads). Every
+// write stamps a numeric `expires_at` the collection's TTL index reads, so
+// a live job's beats keep moving the doc out of reach of expiry while a
+// dead one's doc ages out. Polls read BY ID and no surface lists past
+// jobs, so a week past the last write no reader is left to answer.
+const JOB_DOC_TTL_SECONDS = 7 * 24 * 60 * 60;
 
 const OWNER_INSTANCE = os.hostname() + ':' + process.pid;
 
@@ -89,7 +97,14 @@ function createJobRegistry({ prefix, cap = 100, db = null }) {
     // would be unhandled and Node exits the process on those.
     const handle = await dbHandle().catch(() => null);
     if (!handle || typeof handle.collection !== 'function') return false;
-    const doc = { ...job, _key: job.job_id, owner: { instance: OWNER_INSTANCE, at: nowIso() } };
+    const doc = {
+      ...job,
+      _key: job.job_id,
+      owner: { instance: OWNER_INSTANCE, at: nowIso() },
+      // The expiry the TTL index reads — recomputed per write, so the doc
+      // lives JOB_DOC_TTL_SECONDS past its LAST mirror write (#2832).
+      expires_at: Math.floor(Date.now() / 1000) + JOB_DOC_TTL_SECONDS
+    };
     // overwriteMode update: the doc merges over the prior snapshot, so the
     // worker's whole current state lands without a read-modify-write.
     return handle

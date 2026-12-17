@@ -389,6 +389,9 @@ async function transitionGraph(
     const fromGraph = await resolveGraphName(db, [...(await candidates(db)), `OKF_${repo.repo_id}`]);
     if (noOpWhenSame && fromGraph === toGraph) return toGraph; // nothing to move
     if (beforeRename) await beforeRename(db, fromGraph, toGraph);
+    // Build the audit copy BEFORE the first write: a malformed option must not
+    // leave a half-applied transition (collections renamed, no audit row).
+    const auditDescription = description(fromGraph, toGraph);
     const result = await renameGraph(repo, fromGraph, toGraph, { allowDropTarget });
     await refreshMetaGraphNames(repo.repo_id, toGraph);
     span.setAttribute('okf.graph.renamed', result.renamed.length);
@@ -402,7 +405,7 @@ async function transitionGraph(
     await audit(action, repo.repo_id, actor, {
       from: fromGraph,
       to: toGraph,
-      description: description(fromGraph, toGraph)
+      description: auditDescription
     });
     return toGraph;
   });

@@ -431,6 +431,34 @@ describe('conversation store — agent pause', () => {
       const entry = store.state.conversation.conversations[store.state.conversation.openId];
       expect(entry.isStreaming).toBe(false);
     });
+
+    it('an ordinary failure after the acceptance errors the turn — the card never resurfaces', async () => {
+      // The most common real-world path (the connection dropped after
+      // Approve): the shared error path owns the turn, and nothing of
+      // the pause machinery resurfaces the dismissed card.
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      store.dispatch('conversation/decideAgentPause', {
+        queryId: 'q-turn-1',
+        pauseId: 'pause-1',
+        decision: { call_index: 0, approve: true }
+      });
+      const callbacks = mockSubmitDecisionStream.mock.calls.at(-1)[3];
+      callbacks.onAccepted();
+
+      callbacks.onError(new TypeError('Failed to fetch'));
+
+      const msg = lastMessage(store);
+      expect(msg.agentPause).toBeUndefined();
+      expect(msg.isError).toBe(true);
+      expect(msg.isStreaming).toBe(false);
+      const entry = store.state.conversation.conversations[store.state.conversation.openId];
+      expect(entry.isStreaming).toBe(false);
+      // A status-less transport failure is not a server answer: the
+      // deployment reads as down (the pre-existing failStream semantics
+      // — pinned here so a refactor cannot flip it silently).
+      expect(store.state.status.online).toBe(false);
+    });
   });
 
   describe('the abandoned pause', () => {

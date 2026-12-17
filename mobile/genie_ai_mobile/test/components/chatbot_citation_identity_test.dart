@@ -153,6 +153,7 @@ void main() {
             'source_documents': [
               'a malformed row',
               {'document_id': 'doc-1', 'document_name': 'Report.pdf'},
+              {'document_id': 42, 'document_name': 'Numeric id.pdf'},
             ],
           },
         },
@@ -169,8 +170,13 @@ void main() {
     await chatKey.currentState!.loadConversation('conv-1');
     await tester.pumpAndSettle();
 
-    // The malformed row is inert: no crash, no loadError — the malformed
-    // row once (containment dedupe) and the valid row beside it.
-    expect(related.length, 2);
+    // The malformed rows are inert: no crash, no loadError — the
+    // non-map row once (containment dedupe), the valid rows beside it,
+    // the numeric id coerced instead of thrown on.
+    expect(related.length, 3);
+    expect(related.whereType<Map>().map((row) => row['document_id']).toSet(), {
+      'doc-1',
+      42,
+    });
   });
 }

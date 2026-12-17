@@ -1395,13 +1395,20 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     http.Request request, {
     required Future<void> Function(String body, int statusCode) onRefusal,
   }) async {
-    final streamedResponse =
-        await httpClient!.send(request).timeout(_turnOpenTimeout);
+    final streamedResponse = await httpClient!
+        .send(request)
+        .timeout(_turnOpenTimeout);
 
     if (!mounted) return null;
 
     if (streamedResponse.statusCode != 200) {
-      final String body = await streamedResponse.stream.bytesToString();
+      // The refusal body read carries the same bound as the send: a
+      // server that flushes non-200 headers and then stalls the body
+      // would otherwise re-wedge the caller's window (the deciding flag
+      // only clears when this future settles).
+      final String body = await streamedResponse.stream.bytesToString().timeout(
+        _turnOpenTimeout,
+      );
       await onRefusal(body, streamedResponse.statusCode);
       return null;
     }
@@ -1876,6 +1883,21 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       final streamedResponse = await _openTurnStream(
         request,
         onRefusal: (body, _) async {
+          // An "already decided" answer means a decision LANDED server
+          // side — a retried send after a timed-out one, or the
+          // double-tap that raced the disabled pair. The winning
+          // decision owns the turn (the web twin terminates silently):
+          // the card leaves the transcript, and no error shows. Every
+          // other refusal names its reason and the card stays for
+          // another attempt where one is possible.
+          if (_decisionRefusalCode(body) == 'PAUSE_ALREADY_DECIDED') {
+            if (!mounted) return;
+            setState(() {
+              _messages.remove(message);
+              _resetAgentActivityLine();
+            });
+            return;
+          }
           NotificationService.error(_decisionFailureMessage(body));
         },
       );
@@ -1916,6 +1938,19 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       }
     } catch (_) {}
     return tr('chatbot.agentPause.decisionFailed');
+  }
+
+  /// The decision refusal's own error code (`PAUSE_ALREADY_DECIDED`,
+  /// `PAUSE_EXPIRED`, `PAUSE_NOT_FOUND` — the store gate's relayed
+  /// vocabulary), null when the body names none.
+  String? _decisionRefusalCode(String body) {
+    try {
+      final decoded = jsonDecode(body);
+      final code = decoded is Map ? decoded['error'] : null;
+      return code is String && code.isNotEmpty ? code : null;
+    } catch (_) {
+      return null;
+    }
   }
 
   void _sendNonStreaming(
@@ -2072,7 +2107,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     if (doc is Map<String, dynamic>) {
       final OkfConceptRef? conceptRef = okfConceptRef(doc);
       if (conceptRef != null) return conceptRef.openKey;
-      return doc['id'] ?? doc['_id'] ?? doc['document_id'];
+      // A malformed row can name its id with a non-string (a bare
+      // number): the String? return type would throw on the implicit
+      // cast, so the value coerces like the merge's other identities.
+      final dynamic id = doc['id'] ?? doc['_id'] ?? doc['document_id'];
+      return id is String ? id : id?.toString();
     }
     // A non-map row (a malformed backend entry) has no known identity:
     // null sends the merge to its containment path instead of throwing

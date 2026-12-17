@@ -153,20 +153,34 @@ const IMAGE_LAYOUT = {
 // The layout above is a TRANSCRIPTION of the Dockerfiles' COPY lines — and a
 // transcription that drifts would shrink the gate's coverage silently (the
 // files it stops scanning simply stop being scanned). So the transcription is
-// itself checked against the Dockerfiles: if a Dockerfile copies another
-// directory, this gate's model is wrong and the test says so instead of
-// quietly narrowing.
+// itself checked against the Dockerfiles.
+//
+// The RUNTIME stage is what matters, not the builder stage: the builder
+// copies shared/lib from the build context, while the shipped image gets it
+// from the builder ('COPY --from=builder /app/shared-lib ./shared-lib'). A
+// fact-test that matched the file as a whole would be satisfied by the
+// BUILDER's lines and stay green when the RUNTIME stops carrying shared/lib
+// (every container crash-loops at boot) or when the runtime's component COPY
+// moves (the layout model is wrong). So the facts are asserted against the
+// stage that carries the --from=builder line.
 const IMAGE_COPY_FACTS = [
-  { component: 'gov-chat-backend', mustContain: 'COPY gov-chat-backend/ ./' },
-  { component: 'okf-server', mustContain: 'COPY okf-server/ ./' },
-  { component: 'document-repository', mustContain: 'COPY document-repository/src/ ./src/' }
+  { component: 'gov-chat-backend', runtimeMustContain: 'COPY gov-chat-backend/ ./' },
+  { component: 'okf-server', runtimeMustContain: 'COPY okf-server/ ./' },
+  { component: 'document-repository', runtimeMustContain: 'COPY document-repository/src/ ./src/' }
 ];
 
-// A deep shared-lib import: a RELATIVE specifier naming shared-lib. The
-// module segment is optional — the bare barrel ('../shared-lib') is a
-// shipped import too, and a wrong depth on it crashes the image exactly like
-// a wrong depth on a module import.
-const DEEP_SPECIFIER = /require\(['"](\.\.?\/[^'"]*shared-lib(?:\/[^'"]*)?)['"]\)/g;
+/** The stage that carries shared/lib into the shipped image — the one whose
+ * COPY --from=builder line proves it is the runtime stage. */
+function runtimeStage(dockerfileText) {
+  const stages = dockerfileText.split(/^FROM\s+/m).slice(1);
+  return stages.find((stage) => stage.includes('COPY --from=builder /app/shared-lib ./shared-lib')) || null;
+}
+
+// A deep shared-lib import: a RELATIVE specifier naming shared-lib as a path
+// SEGMENT. The module segment is optional — the bare barrel ('../shared-lib')
+// is a shipped import too, and a wrong depth on it crashes the image exactly
+// like a wrong depth on a module import.
+const DEEP_SPECIFIER = /require\(['"](\.\.?\/(?:[^'"]+\/)*shared-lib(?:\/[^'"]*)?)['"]\)/g;
 
 function imageRelativePath(component, file) {
   const rel = path.relative(path.join(COMPONENTS, component), file);
@@ -191,12 +205,14 @@ describe('deep shared-lib imports resolve under the IMAGE layout', () => {
     expect(imageFiles.some((f) => f.file.endsWith(path.join('okf-server', 'workers', 'ingestWorker.js')))).toBe(true);
   });
 
-  it.each(IMAGE_COPY_FACTS)('$component still copies what the layout model assumes', ({ component, mustContain }) => {
+  it.each(IMAGE_COPY_FACTS)('$component still copies what the layout model assumes', ({ component, runtimeMustContain }) => {
     const dockerfile = fs.readFileSync(path.join(COMPONENTS, component, 'Dockerfile'), 'utf8');
-    expect(dockerfile).toContain(mustContain);
-    // Every component in the model must ship shared/lib into its image —
-    // otherwise the whole premise (the image resolves it from /app) is void.
-    expect(dockerfile).toContain('COPY shared/lib ./shared-lib');
+    // The RUNTIME stage — the one carrying shared/lib in from the builder.
+    // Without it the image has no /app/shared-lib and every container
+    // crash-loops at boot; the builder's own copy proves nothing about it.
+    const runtime = runtimeStage(dockerfile);
+    expect(runtime).not.toBeNull();
+    expect(runtime).toContain(runtimeMustContain);
   });
 
   it.each(imageFiles)('$component/$file', ({ component, file }) => {
@@ -220,8 +236,10 @@ describe('deep shared-lib imports resolve under the IMAGE layout', () => {
         resolved: resolved === 'shared-lib' || resolved.startsWith('shared-lib/') ? resolved : 'shared-lib/<module>'
       });
       if (resolved === 'shared-lib') {
-        // The bare barrel: the directory itself must be there.
-        expect(fs.existsSync(SHARED_LIB)).toBe(true);
+        // The bare barrel: Node resolves a directory require to its index.js
+        // (shared/lib's package.json declares no "main") — so the INDEX must
+        // be there, not merely the directory (which holds this test file).
+        expect(fs.existsSync(path.join(SHARED_LIB, 'index.js'))).toBe(true);
         continue;
       }
       const moduleName = resolved.slice('shared-lib/'.length);

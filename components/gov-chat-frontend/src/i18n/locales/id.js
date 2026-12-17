@@ -1840,7 +1840,11 @@ export default {
       dedupFailed: 'Pemindaian duplikat gagal.',
       dedupJobVanished: 'Tugas deduplikasi menghilang sebelum menjawab.',
       dedupStillRunning: 'Analisis masih berjalan di server — buka kembali Studio nanti untuk melihat hasilnya.',
-      dedupJobNotVisible: 'Tugas analisis tidak pernah terlihat — coba lagi.'
+      dedupJobNotVisible: 'Tugas analisis tidak pernah terlihat — coba lagi.',
+      fetchReposFailed: 'Pengambilan repositori gagal.',
+      fetchConceptsFailed: 'Pengambilan konsep gagal.',
+      dedupPruneFailed: 'Penghapusan duplikat gagal.',
+      topicLinkStartFailed: 'Memulai proses penautan topik gagal.'
     },
     models: {
       title: 'Konfigurasi model',

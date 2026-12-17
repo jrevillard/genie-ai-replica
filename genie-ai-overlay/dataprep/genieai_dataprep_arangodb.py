@@ -1260,9 +1260,10 @@ def _serving_model_window(endpoint: str, model: str | None = None) -> tuple[int,
     DATAPREP_CONTEXTUAL_MODEL when set, VLLM_MODEL_ID otherwise, None when
     neither knob is set (the generation names the first-listed model, whose
     window plain discovery answers). When discovery answered with a window
-    that is NOT that model's own (the model is unlisted, or its value cannot
-    serve as a window), the first-listed window is used and the mismatch
-    guard below fires — the contexts could be sized for the wrong model.
+    that is NOT that model's own (the model is unlisted, its name fits
+    several ids, or its value cannot serve as a window), the first-listed
+    window is used and the mismatch guard below fires — the contexts could
+    be sized for the wrong model.
 
     Returns ``(window, authoritative)``. ``authoritative`` is False for the
     fail-closed fallback — a GUESS, not knowledge of the served window — and

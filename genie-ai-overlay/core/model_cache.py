@@ -85,7 +85,14 @@ def _refresh_endpoint_warnings(endpoint_url: str, windows: dict) -> None:
 
 
 def _warn_missing_model(endpoint_url: str, model: str, reason: str, candidates: list[str] | None = None) -> None:
-    """Log a per-model discovery gap once per endpoint, model and reason."""
+    """Log a per-model discovery gap once per gap.
+
+    The latch key is (endpoint, model, reason) and it spans the gap's
+    lifetime: a gap that persists stays quiet across payload rebuilds,
+    and one that closes (the model resolves to a usable window again)
+    and comes back warns again — see ``_refresh_endpoint_warnings``.
+    """
+
     key = (endpoint_url, model, reason)
     if key in _WARNED_MISSING_MODEL:
         return

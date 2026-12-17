@@ -752,9 +752,16 @@ class GpuTranslateBackend {
    * @param {string[]} texts - Texts to translate
    * @param {string} sourceCode - Source language code (model-specific)
    * @param {string} targetCode - Target language code (model-specific)
+   * @param {Object} [options] - Additive per-call options; null and
+   *   undefined are both "no options".
+   * @param {AbortSignal} [options.signal] - The deadline's own signal
+   *   (#2878): an abort destroys the in-flight request AND ends this loop —
+   *   the next text never starts, so a refused caller stops paying for the
+   *   work. Absent on the legacy path (callers that pass no options): the
+   *   loop then runs unbounded by anything but the per-call timeout.
    * @returns {Promise<string[]>} Translated texts
    */
-  async translate(texts, sourceCode, targetCode) {
+  async translate(texts, sourceCode, targetCode, options) {
     if (!this.initialized) {
       logger.error('[GPU-BACKEND] Not initialized. Cannot perform translation.');
       throw new Error('[GPU-BACKEND] Backend is not ready.');
@@ -784,8 +791,11 @@ class GpuTranslateBackend {
         // Format request for this model
         const requestBody = this.formatRequest(this.modelId, sourceCode, targetCode, text);
 
-        // Call vLLM service
-        const translated = await this.callVllmService(requestBody);
+        // Call vLLM service. The signal rides along (#2878): the abort
+        // destroys the in-flight request, and the rejection ends this loop —
+        // `_postChatCompletion` refuses an already-aborted caller before it
+        // even opens a socket.
+        const translated = await this.callVllmService(requestBody, options);
         translatedTexts.push(translated);
 
         logger.debug(`[GPU-BACKEND] Translated text ${i + 1}/${texts.length}`);

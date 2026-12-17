@@ -412,7 +412,7 @@ async function transitionGraph(
  * @param {object} repo the registry doc (name, version, repo_id, ingested_graph_name?)
  * @returns {Promise<string>} the serving graph name
  */
-function promoteGraph(repo, actor) {
+async function promoteGraph(repo, actor) {
   const toGraph = versionedGraphName(repo);
   return transitionGraph('okf.graph.promote', repo, toGraph, {
     actor,
@@ -442,7 +442,7 @@ function promoteGraph(repo, actor) {
  * repo-private, so a leftover is always our own and drop-safe.
  * @returns {Promise<string>} the draft graph name
  */
-function demoteGraph(repo, actor) {
+async function demoteGraph(repo, actor) {
   const toGraph = draftGraphName(repo); // the open draft v{version+1}
   return transitionGraph('okf.graph.demote', repo, toGraph, {
     actor,
@@ -476,7 +476,7 @@ function demoteGraph(repo, actor) {
  * @param {string} oldName the name the repo had before the update
  * @returns {Promise<string>} the (possibly unchanged) graph name
  */
-function renameForRepoNameChange(repo, oldName, actor) {
+async function renameForRepoNameChange(repo, oldName, actor) {
   const toGraph = workingGraphName(repo); // derived from the NEW name
   return transitionGraph('okf.graph.repoRename', repo, toGraph, {
     actor,

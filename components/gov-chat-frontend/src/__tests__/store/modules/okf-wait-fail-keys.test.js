@@ -87,9 +87,6 @@ describe('okf wait.fail producers author labErrors keys, not English literals (#
     operationWait.resetForTests();
     jest.clearAllMocks();
   });
-  afterEach(() => {
-    operationWait.resetForTests();
-  });
 
   test('fetchRepos — a message-less rejection fails the overlay op with the registry key', async () => {
     mockList.mockRejectedValue({});

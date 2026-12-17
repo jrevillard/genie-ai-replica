@@ -112,4 +112,43 @@ describe('okf.labErrors.* message contract (G1 — the store keys have a mutatio
     const serverReason = 'vLLM upstream overloaded (503)';
     expect(translateLabError(serverReason, () => 'TRANSLATOR MUST NOT BE CALLED')).toBe(serverReason);
   });
+
+  // #2843 — the walk above owns the keys that ARE authored; it cannot see a
+  // wait.fail producer that authors NO key (a raw English fallback literal
+  // falls outside `okf.labErrors.*`). This scan pins the CLASS: every
+  // wait.fail argument in the store must carry no string literal at all
+  // (identifiers only: `err.message`, `LAB_ERROR_KEYS.x`, `out.message`) or
+  // only literals that ARE okf.* keys. A future producer reverting to a
+  // literal — or a new one written with one — lands here, not silently on
+  // the overlay. The site count is pinned for the same reason as the key
+  // set above: a scan over zero sites proves nothing.
+  test('every wait.fail argument in the store authors a key or passes an identifier, never an English literal', () => {
+    const src = fs.readFileSync(path.join(SRC_ROOT, 'store', 'modules', 'okf.js'), 'utf8');
+    const offenders = [];
+    let sites = 0;
+    const re = /wait\.fail\(/g;
+    let m;
+    while ((m = re.exec(src)) !== null) {
+      sites++;
+      let depth = 1;
+      let i = m.index + m[0].length;
+      const start = i;
+      while (i < src.length && depth > 0) {
+        if (src[i] === '(') depth++;
+        else if (src[i] === ')') depth--;
+        i++;
+      }
+      const arg = src.slice(start, i - 1);
+      for (const lit of arg.match(/'[^']*'|"[^"]*"/g) || []) {
+        if (!lit.slice(1, -1).startsWith('okf.')) {
+          offenders.push({
+            line: src.slice(0, m.index).split('\n').length,
+            literal: lit
+          });
+        }
+      }
+    }
+    expect(sites).toBe(12);
+    expect(offenders).toEqual([]);
+  });
 });

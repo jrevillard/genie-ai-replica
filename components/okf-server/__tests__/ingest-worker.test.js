@@ -1453,6 +1453,10 @@ describe('size-adaptive job windows (spec #1020 §5.9 — OKF_JOB_WINDOW_ADAPTIV
     const patch = releasePatches().find((p) => p && p.next_attempt_after);
     expect(patch).toBeDefined();
     expect(releaseClearsClaim()).toBe(true);
+    // The claim stamped an attempt the DEFERRED kick never consumed — the
+    // patch un-counts it, or repeated alive-probe cycles walk the row to the
+    // reaper's attempt ceiling while healthy (the 409 path's un-count).
+    expect(patch.ingest_attempts).toBe(0);
     const parkedMs = new Date(patch.next_attempt_after).getTime() - t0;
     expect(parkedMs).toBeGreaterThanOrEqual(50);
     expect(parkedMs).toBeLessThanOrEqual(2000);
@@ -1558,6 +1562,10 @@ describe('claim-time park re-probe (review fix #8 — expired park must not retr
     const patch = releasePatches().find((p) => p && p.next_attempt_after);
     expect(patch).toBeDefined();
     expect(releaseClearsClaim()).toBe(true);
+    // The re-probe consumed NO kick — the stamped attempt is un-counted, so
+    // a row kept alive across cycles never reaches the reaper's ceiling on
+    // probe cycles alone (the 409 path's un-count).
+    expect(patch.ingest_attempts).toBe(0);
     const extendMs = new Date(patch.next_attempt_after).getTime() - t0;
     expect(extendMs).toBeGreaterThanOrEqual(4900);
     expect(extendMs).toBeLessThanOrEqual(5200);
@@ -2729,6 +2737,38 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
     expect(buckets).toContain('lease_lost');
     expect(buckets).not.toContain('deferred_live');
+  });
+
+  test('the stale-reclaim defer UN-COUNTS the stamped attempt (reaper counts real kicks only)', async () => {
+    // The claim stamped attempt 6 (row carries the pre-stamp 5); the probe
+    // said ALIVE and the lane deferred — NO kick happened. The defer's patch
+    // restores the pre-claim count, or 8 consecutive alive-probe cycles walk
+    // the healthy row to the reaper's ceiling while its ingest is running
+    // (the 409 path's un-count, at the three deferral sites).
+    programQueries(
+      [
+        {
+          repo_id: REPO,
+          concept_id: 'stale-alive',
+          graph_name: `OKF_${REPO}`,
+          frontmatter: {},
+          body: '# s',
+          worker_claimed_at: '2026-09-01T00:00:00.000Z',
+          was_stale_reclaim: true,
+          ingest_attempts: 5
+        }
+      ],
+      [{ index_status: 'parsed' }]
+    );
+    authedAxios.post.mockImplementation(async (url) => {
+      if (String(url).includes('/v1/dataprep/task_status')) return { status: 200, data: { alive: true } };
+      return { status: 200 };
+    });
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('deferred_live');
+    const patch = releasePatches().find((p) => p && p.next_attempt_after);
+    expect(patch).toBeDefined();
+    expect(patch.ingest_attempts).toBe(5);
   });
 
   test('a token-less stale-reclaim defer is NOT counted as a lost lease', async () => {

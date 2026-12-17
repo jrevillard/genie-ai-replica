@@ -36,7 +36,6 @@ const {
   norm,
   LINK_TYPES,
   enabled,
-  RUN_STATE_AQL,
   buildBatches,
   resolveHandle
 } = require('../services/topic-link-authoring-service');
@@ -267,28 +266,6 @@ describe('topic-link-authoring-service — reduce (the write-safety net)', () =>
     });
     expect(plan.has('b')).toBe(false);
     expect(stats.already_linked).toBe(1);
-  });
-});
-
-describe('topic-link-authoring-service — the run-state AQL (a live-probe catch)', () => {
-  // Unit mocks never execute AQL, so the first draft of the progress channel
-  // bound the repo id to BOTH slots of DOCUMENT() and shipped: ArangoDB reads
-  // the FIRST as the collection name, matched nothing and returned 0 documents
-  // — no error, the run state simply never landed, and the editor's poll would
-  // have seen a null state forever. This pins the two-slot invariant.
-  it('DOCUMENT() binds a collection identifier and a key, never the same value twice', () => {
-    const args = RUN_STATE_AQL.match(/DOCUMENT\(([^)]*)\)/)[1]
-      .split(',')
-      .map((s) => s.trim());
-    expect(args).toHaveLength(2);
-    expect(args[0]).toMatch(/^@\w+$/);
-    expect(args[1]).toMatch(/^@\w+$/);
-    expect(args[0]).not.toBe(args[1]);
-  });
-
-  it('every @bind in the query text is supplied (ArangoDB rejects declared-but-unused)', () => {
-    const declared = [...RUN_STATE_AQL.matchAll(/@(\w+)/g)].map((m) => m[1]);
-    expect(new Set(declared)).toEqual(new Set(['collection', 'repo_id', 'patch']));
   });
 });
 
@@ -1372,25 +1349,6 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
       expect(releases.length).toBeGreaterThan(0);
       for (const q of releases) {
         expect(q).toContain('topic_links_heartbeat.instance == @instance');
-      }
-    });
-
-    it('the lease statements use only the date functions the DEPLOYED database has', () => {
-      // The live catch of 2026-11-29: the lease's staleness test used
-      // DATE_PARSE(), which ArangoDB 3.12.4 does NOT have ("usage of unknown
-      // function") — so every start that reached the lease threw and the
-      // editor answered 500. The repository's own settle lease
-      // (lifecycle-service) uses DATE_TIMESTAMP + DATE_NOW, and those ARE
-      // available: a NEW date function must not be introduced on the
-      // assumption that a newer database has it. No unit test can prove the
-      // deployed database's function set — this pins the vocabulary, and the
-      // live harness proves the statement itself.
-      const KNOWN = ['DATE_NOW', 'DATE_TIMESTAMP'];
-      for (const aql of [svc.LEASE_TAKE_AQL, svc.LEASE_REFRESH_AQL, svc.LEASE_RELEASE_AQL]) {
-        const used = [...String(aql).matchAll(/DATE_[A-Z_]+/g)].map((m) => m[0]);
-        for (const fn of used) {
-          expect(KNOWN).toContain(fn);
-        }
       }
     });
 

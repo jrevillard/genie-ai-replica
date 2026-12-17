@@ -2,7 +2,7 @@
 
 // The topic-link-authoring domain seam tests (MR 4p of the hexagonal
 // carry-over, #2711). Only factory-introduced contracts live here: the
-// store-port assertion (loadConcepts + queryRows), the injected
+// store-port assertion (the named operations), the injected
 // crypto/instance/gate boundaries, the content-addressed resume cursor
 // (#2196), the reduce's deterministic drop rules, the spanning batch
 // dealer, the prompt handle maps, and the lease/fence contracts. The
@@ -18,7 +18,7 @@ function fakeLogger() {
 }
 const withSpan = async (name, fn) => fn({ setAttribute: jest.fn() });
 
-const STORE_OPS = ['loadConcepts', 'queryRows'];
+const { PORT_MEMBERS: STORE_OPS } = require('../../src/ports/topic-link-store');
 const FULL_STORE = {};
 for (const op of STORE_OPS) FULL_STORE[op] = jest.fn(async () => []);
 
@@ -88,18 +88,16 @@ const CONCEPTS = [
 
 test('the factory asserts the full store port', () => {
   const deps = makeDeps();
-  delete deps.store.queryRows;
-  expect(() => createTopicLinkService(deps)).toThrow(/queryRows/);
+  delete deps.store.patchRunState;
+  expect(() => createTopicLinkService(deps)).toThrow(/patchRunState/);
 });
 
-test('the exported AQL contract consts ride the domain module', () => {
-  // the suite pins the date function + the two-slot DOCUMENT bind invariant
-  expect(domain.RUN_STATE_AQL).toMatch(/DOCUMENT\(@collection, @repo_id\)/);
-  expect(domain.LEASE_TAKE_AQL).toMatch(/DATE_TIMESTAMP/);
-  expect(domain.LEASE_TAKE_AQL).not.toMatch(/DATE_PARSE/);
-  expect(domain.LEASE_REFRESH_AQL).toMatch(/instance == @instance/);
-  expect(domain.LEASE_RELEASE_AQL).toMatch(/topic_links_heartbeat: null/);
-  expect(domain.REPOS_COLLECTION).toBe('okf_repositories');
+test('the domain module carries no AQL and no collection name', () => {
+  // the statements (and their invariants) moved to the adapter in the #2901
+  // review: the domain exports behaviour, not persistence vocabulary.
+  expect(domain.RUN_STATE_AQL).toBeUndefined();
+  expect(domain.LEASE_TAKE_AQL).toBeUndefined();
+  expect(domain.REPOS_COLLECTION).toBeUndefined();
   expect(domain.LINK_TYPES).toContain('related_to');
 });
 
@@ -327,34 +325,29 @@ describe('the lease contracts', () => {
     expect(svc.liveHeartbeat(null)).toBeNull();
   });
 
-  test('takeLease executes the TAKE statement with the instance bind through queryRows', async () => {
-    const store = Object.assign({}, FULL_STORE, { queryRows: jest.fn(async () => [{ _key: 'r1' }]) });
+  test('takeLease rides the port and reports whether a row matched', async () => {
+    const store = Object.assign({}, FULL_STORE, { takeLease: jest.fn(async () => true) });
     const svc = createTopicLinkService(makeDeps({ store }));
     const hb = { at: 't', instance: 'test-instance' };
     const ok = await svc.takeLease('r1', hb);
     expect(ok).toBe(true);
-    const [aql, binds] = store.queryRows.mock.calls[0];
-    expect(aql).toBe(domain.LEASE_TAKE_AQL);
-    expect(binds).toMatchObject({
-      collection: 'okf_repositories',
+    expect(store.takeLease).toHaveBeenCalledWith({
       repo_id: 'r1',
       instance: 'test-instance',
       hb,
       fresh_ms: 60000
     });
-    // no row matched → false (the lease is held live by another instance)
-    const empty = Object.assign({}, FULL_STORE, { queryRows: jest.fn(async () => []) });
+    // no row matched -> false (the lease is held live by another instance)
+    const empty = Object.assign({}, FULL_STORE, { takeLease: jest.fn(async () => false) });
     const svc2 = createTopicLinkService(makeDeps({ store: empty }));
     expect(await svc2.takeLease('r1', hb)).toBe(false);
   });
 
   test('releaseLease is best-effort and ignores the answer', async () => {
-    const store = Object.assign({}, FULL_STORE, { queryRows: jest.fn(async () => []) });
+    const store = Object.assign({}, FULL_STORE, { releaseLease: jest.fn(async () => undefined) });
     const svc = createTopicLinkService(makeDeps({ store }));
     await expect(svc.releaseLease('r1')).resolves.toBeUndefined();
-    const [aql, binds] = store.queryRows.mock.calls[0];
-    expect(aql).toBe(domain.LEASE_RELEASE_AQL);
-    expect(binds).toMatchObject({ repo_id: 'r1', instance: 'test-instance' });
+    expect(store.releaseLease).toHaveBeenCalledWith({ repo_id: 'r1', instance: 'test-instance' });
   });
 
   test('runInFlightError carries the 409 refusal shape', () => {
@@ -383,20 +376,18 @@ describe('the lease contracts', () => {
 });
 
 describe('the store seams', () => {
-  test('loadConcepts rides the port; queryRows owns the awaited-cursor shape', async () => {
+  test('loadConcepts and readRunState ride the port', async () => {
     const rows = [{ concept_id: 'a' }];
     const store = Object.assign({}, FULL_STORE, {
       loadConcepts: jest.fn(async () => rows),
-      queryRows: jest.fn(async () => [{ topic_links: null, heartbeat: null }])
+      readRunState: jest.fn(async () => ({ topic_links: null, heartbeat: null }))
     });
     const svc = createTopicLinkService(makeDeps({ store }));
     expect(await svc.loadConcepts('r1')).toBe(rows);
     expect(store.loadConcepts).toHaveBeenCalledWith('r1');
     const st = await svc.readRunState('r1');
     expect(st).toEqual({ topic_links: null, heartbeat: null });
-    const [aql, binds] = store.queryRows.mock.calls[0];
-    expect(aql).toBe(domain.RUN_STATE_READ_AQL);
-    expect(binds).toEqual({ collection: 'okf_repositories', repo_id: 'r1' });
+    expect(store.readRunState).toHaveBeenCalledWith('r1');
   });
 
   test('getTopicLinkRunState strips the cursor and reports an interrupted run honestly', async () => {
@@ -419,7 +410,7 @@ describe('the store seams', () => {
 });
 
 describe('the adapters', () => {
-  test('the arangodb adapter asserts the port and queryRows awaits the cursor', async () => {
+  test('the arangodb adapter asserts the port and awaits the cursor', async () => {
     const cursor = { all: async () => [{ x: 1 }] };
     const getDb = jest.fn(async () => ({
       collection: () => ({}),
@@ -427,7 +418,6 @@ describe('the adapters', () => {
     }));
     const store = createTopicLinkStore({ getDb });
     for (const op of STORE_OPS) expect(typeof store[op]).toBe('function');
-    expect(await store.queryRows('FOR x', { a: 1 })).toEqual([{ x: 1 }]);
-    expect(await store.loadConcepts('r1')).toEqual([{ x: 1 }]); // the same awaited-cursor shape
+    expect(await store.loadConcepts('r1')).toEqual([{ x: 1 }]);
   });
 });

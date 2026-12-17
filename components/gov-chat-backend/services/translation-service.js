@@ -441,9 +441,26 @@ class TranslationService {
     // carries it (#2797) — the GPU backend loops its texts one call at a
     // time, so without this race hundreds of texts run N×30s and blow the
     // very HTTP deadline the knob was configured to meet.
+    //
+    // The work is handed over with the deadline's own AbortSignal, so the
+    // bound that refuses the caller also stops the work the bound was set
+    // for (#2878). A promise handed over without a signal would be ABANDONED
+    // rather than cancelled: an abandoned GPU loop keeps issuing vLLM calls
+    // for minutes after the refusal — taking capacity away from chat
+    // answering on a shared GPU.
+    const controller = new AbortController();
     return this._boundByDeadline(
-      this._translateWithBackend(texts, sourceLangCode, targetLangCode, resolvedSourceLang, resolvedTargetLang),
-      `${languageForLog(resolvedSourceLang)}->${languageForLog(resolvedTargetLang)} (${texts.length} texts)`
+      this._translateWithBackend(
+        texts,
+        sourceLangCode,
+        targetLangCode,
+        resolvedSourceLang,
+        resolvedTargetLang,
+        { signal: controller.signal }
+      ),
+      `${languageForLog(resolvedSourceLang)}->${languageForLog(resolvedTargetLang)} (${texts.length} texts)`,
+      null,
+      controller
     );
   }
 
@@ -466,6 +483,12 @@ class TranslationService {
    *   lines name it. Defaults to the model-specific code.
    * @param {string} [targetLang] - The canonical target language, as the log
    *   lines name it. Defaults to the model-specific code.
+   * @param {Object} [options] - Additive per-call options; null and
+   *   undefined are both "no options".
+   * @param {AbortSignal} [options.signal] - The caller's abort: an abort
+   *   destroys the in-flight request and ends the backend's loop. It is the
+   *   deadline's own signal (#2878) — the bound that refuses the caller is
+   *   the one that stops the work.
    * @returns {Promise<string[]>} The translated texts.
    */
   async _translateWithBackend(
@@ -473,7 +496,8 @@ class TranslationService {
     sourceLangCode,
     targetLangCode,
     sourceLang = sourceLangCode,
-    targetLang = targetLangCode
+    targetLang = targetLangCode,
+    options
   ) {
     // The codes are the ones the loaded backend's own map produces: they
     // come from `resolveLanguagePair`, which reads them out of that map and
@@ -482,7 +506,7 @@ class TranslationService {
 
     try {
       // Delegate to backend
-      const translatedTexts = await this.backend.translate(texts, sourceLangCode, targetLangCode);
+      const translatedTexts = await this.backend.translate(texts, sourceLangCode, targetLangCode, options);
       return translatedTexts;
     } catch (error) {
       // The backend chosen at startup is the backend we use. `auto` decides
@@ -512,19 +536,39 @@ class TranslationService {
    * plain-text path (#2797). The timer is cleared once the race settles:
    * left pending, every translation would keep an hour-long timer alive,
    * and the process could not exit while one was outstanding.
+   *
+   * The bound that refuses the caller also STOPS the work (#2878): the
+   * owner of the work hands its AbortSignal over with the promise, and
+   * this race aborts it when the bound elapses. A promise handed over
+   * without a signal would be abandoned rather than cancelled — the GPU
+   * backend's sequential per-text loop would keep issuing vLLM calls for
+   * minutes after the refusal, taking capacity away from chat answering
+   * on a shared GPU. The abort belongs to the timer: the callback that
+   * fires the refusal is the one that aborts, so a bound that elapses
+   * always stops the work it bounded.
    * @param {Promise} translationPromise - The translation to bound.
    * @param {string} label - What the refusal names: the markdown path
    *   passes its in-flight key, the plain-text path its language pair and
    *   text count.
    * @param {Function} [onTimeout] - Cleanup fired before the rejection
    *   resolves (the markdown path drops its in-flight entry there).
+   * @param {AbortController} [controller] - The owner of the work's
+   *   controller: aborting it stops the work. Absent when the caller does
+   *   not own the work (the markdown in-flight waiter) — its deadline
+   *   refuses the waiter alone.
    * @returns {Promise} The translation's settlement, or the deadline
    *   refusal.
    */
-  async _boundByDeadline(translationPromise, label, onTimeout) {
+  async _boundByDeadline(translationPromise, label, onTimeout, controller) {
     let timeoutHandle;
     const timeoutPromise = new Promise((_, reject) => {
       timeoutHandle = setTimeout(() => {
+        // The work is stopped, not merely abandoned: the backend destroys
+        // the in-flight request and its loop ends here. The abort comes
+        // first — the cleanup below only drops bookkeeping.
+        if (controller) {
+          controller.abort();
+        }
         if (onTimeout) {
           onTimeout();
         }
@@ -612,6 +656,12 @@ class TranslationService {
       // later request for the same document outlive the knob (the bound held
       // only for the request that created the entry — #2797). No onTimeout:
       // the entry belongs to the creator, whose own timer deletes it.
+      //
+      // The waiter does not own the work, so it does not stop it either: the
+      // shared translation carries the CREATOR's signal, and the creator's
+      // deadline is the earlier of the two (it started first). When that
+      // deadline elapses the shared work is aborted and this waiter sees the
+      // abort — which is the honest answer: the work outlived the bound.
       return await this._boundByDeadline(existingPromise, inFlightKey);
     }
 
@@ -619,6 +669,12 @@ class TranslationService {
     logger.info(
       `[TRANSLATION-SERVICE] Starting markdown translation from ${languageForLog(resolvedSourceLang)} to ${languageForLog(resolvedTargetLang)}`
     );
+
+    // The deadline's own AbortSignal rides down to the batches: the bound
+    // that refuses the caller also stops the work it bounded (#2878). The
+    // creator owns the shared work, so the creator owns its bound — one
+    // abort stops every batch.
+    const controller = new AbortController();
 
     // Create the translation promise
     const translationPromise = (async () => {
@@ -675,13 +731,15 @@ class TranslationService {
           // The languages were resolved once, before the cache lookup: the
           // batches go straight to the backend with the codes already checked.
           // The canonical codes travel along so a failure names the same
-          // languages as the rest of the log lines.
+          // languages as the rest of the log lines. The deadline's signal
+          // travels with them: one abort stops every batch.
           return this._translateWithBackend(
             batch,
             sourceLangCode,
             targetLangCode,
             resolvedSourceLang,
-            resolvedTargetLang
+            resolvedTargetLang,
+            { signal: controller.signal }
           );
         });
 
@@ -773,12 +831,18 @@ class TranslationService {
     // Return the promise with the deadline applied. The timeout drops the
     // in-flight entry — only when the entry still holds THIS promise, since
     // a later request for the same document may already have registered a
-    // new one under the same key.
-    return await this._boundByDeadline(translationPromise, inFlightKey, () => {
-      if (this.inFlightTranslations.get(inFlightKey) === translationPromise) {
-        this.inFlightTranslations.delete(inFlightKey);
-      }
-    });
+    // new one under the same key. The timeout also aborts the controller:
+    // the shared work is stopped, not abandoned.
+    return await this._boundByDeadline(
+      translationPromise,
+      inFlightKey,
+      () => {
+        if (this.inFlightTranslations.get(inFlightKey) === translationPromise) {
+          this.inFlightTranslations.delete(inFlightKey);
+        }
+      },
+      controller
+    );
   }
 
   /**

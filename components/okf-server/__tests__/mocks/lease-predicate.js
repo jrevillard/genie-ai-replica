@@ -1151,7 +1151,10 @@ function normaliseOperators(text) {
 
 /**
  * The canonical form of a payload VALUE: an object literal with its
- * entries sorted, any other text trimmed.
+ * entries sorted, any other text trimmed. The entries are split on their
+ * TOP-LEVEL commas only: a nested object's comma is the VALUE's, not the
+ * entry boundary's (#2801 — a value cut at a nested comma would corrupt
+ * every entry after it).
  *
  * @param {string} value the value's text
  * @returns {string} its canonical form
@@ -1160,8 +1163,54 @@ function canonicalValue(value) {
   const text = String(value).trim();
   if (!text.startsWith('{')) return text;
   const inner = text.slice(1, text.lastIndexOf('}'));
-  return `{ ${inner
-    .split(',')
+  const entries = [];
+  let current = '';
+  let quote = null;
+  let regex = false;
+  let depth = 0;
+  for (let i = 0; i < inner.length; i += 1) {
+    const ch = inner[i];
+    if (quote) {
+      current += ch;
+      if (ch === '\\' && i + 1 < inner.length) {
+        i += 1;
+        current += inner[i];
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (regex) {
+      current += ch;
+      if (ch === '\\' && i + 1 < inner.length) {
+        i += 1;
+        current += inner[i];
+        continue;
+      }
+      if (ch === '/') regex = false;
+      continue;
+    }
+    if (ch === '/' && opensRegex(inner, i)) {
+      regex = true;
+      current += ch;
+      continue;
+    }
+    if (isQuote(ch)) {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === '{' || ch === '[' || ch === '(') depth += 1;
+    if (ch === '}' || ch === ']' || ch === ')') depth -= 1;
+    if (depth === 0 && ch === ',') {
+      entries.push(current);
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  entries.push(current);
+  return `{ ${entries
     .map((entry) => entry.trim().replace(/\s*:\s*/, ': '))
     .sort()
     .join(', ')} }`;
@@ -1171,15 +1220,162 @@ function canonicalValue(value) {
  * The value a payload writes under a key, as one canonical form. The key
  * must be a WHOLE identifier: 'liveness' does not match 'lease_liveness'.
  *
+ * The key is read at the TOP LEVEL of the payload object only (#2801): its
+ * pattern used to match a key of the same name at ANY nesting depth, so a
+ * statement that writes no lease at all satisfied the pin because a NESTED
+ * object carried the key. The value is read BALANCED: the old form stopped
+ * at the first closing brace, so an object value was cut at its first
+ * inner object and everything written after it was invisible to the pin.
+ *
  * @param {string} text the statement's UPDATE
  * @param {string} key the key to read
  * @returns {string|null} the canonical value, or null when the key is
  *   absent
  */
 function payloadValue(text, key) {
-  const escaped = escapeRegExp(key);
-  const match = new RegExp(`(?:^|[{,])\\s*${escaped}\\s*:\\s*(\\{[^}]*\\}|[^,}]*)`).exec(text);
-  return match ? canonicalValue(match[1]) : null;
+  const flat = String(text);
+  // The payload object: the first top-level '{' outside a quoted literal or
+  // a regex, reached before the statement's IN clause (the payload is the
+  // WITH object; a later object — a RETURN projection — is not it).
+  let quote = null;
+  let regex = false;
+  let payloadAt = -1;
+  for (let i = 0; i < flat.length; i += 1) {
+    const ch = flat[i];
+    if (quote) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (regex) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
+      if (ch === '/') regex = false;
+      continue;
+    }
+    if (ch === '/' && opensRegex(flat, i)) {
+      regex = true;
+      continue;
+    }
+    if (isQuote(ch)) {
+      quote = ch;
+      continue;
+    }
+    if (ch === '{') {
+      payloadAt = i;
+      break;
+    }
+  }
+  if (payloadAt < 0) return null;
+  // The payload's OWN entries: depth 1 of this object. An entry starts at
+  // the object's '{' or at a top-level ',', spells a whole-identifier key,
+  // and its value runs BALANCED to the entry's ',' or the object's '}'.
+  let i = payloadAt + 1;
+  let depth = 1;
+  let atEntryStart = true;
+  while (i < flat.length && depth > 0) {
+    const ch = flat[i];
+    if (quote) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
+      if (ch === quote) quote = null;
+      i += 1;
+      continue;
+    }
+    if (regex) {
+      if (ch === '\\') {
+        i += 1;
+        continue;
+      }
+      if (ch === '/') regex = false;
+      i += 1;
+      continue;
+    }
+    if (ch === '/' && opensRegex(flat, i)) {
+      regex = true;
+      i += 1;
+      continue;
+    }
+    if (isQuote(ch)) {
+      quote = ch;
+      i += 1;
+      continue;
+    }
+    if (ch === '{' || ch === '[' || ch === '(') {
+      depth += 1;
+      i += 1;
+      continue;
+    }
+    if (ch === '}' || ch === ']' || ch === ')') {
+      depth -= 1;
+      i += 1;
+      continue;
+    }
+    if (ch === ',' && depth === 1) {
+      atEntryStart = true;
+      i += 1;
+      continue;
+    }
+    if (atEntryStart && depth === 1) {
+      atEntryStart = false;
+      while (i < flat.length && /\s/.test(flat[i])) i += 1;
+      const name = /^[A-Za-z_][A-Za-z0-9_]*/.exec(flat.slice(i));
+      if (!name || flat[i + name[0].length] === undefined) return null;
+      i += name[0].length;
+      while (i < flat.length && /\s/.test(flat[i])) i += 1;
+      if (flat[i] !== ':') continue;
+      i += 1;
+      // The entry's value: balanced, to the ',' or '}' of THIS level. The
+      // outer loop reads the terminator next (a ',' starts an entry, a '}'
+      // closes the payload).
+      const start = i;
+      let valueDepth = 0;
+      while (i < flat.length) {
+        const vch = flat[i];
+        if (quote) {
+          if (vch === '\\') {
+            i += 1;
+          } else if (vch === quote) quote = null;
+          i += 1;
+          continue;
+        }
+        if (regex) {
+          if (vch === '\\') {
+            i += 1;
+          } else if (vch === '/') regex = false;
+          i += 1;
+          continue;
+        }
+        if (vch === '/' && opensRegex(flat, i)) {
+          regex = true;
+          i += 1;
+          continue;
+        }
+        if (isQuote(vch)) {
+          quote = vch;
+          i += 1;
+          continue;
+        }
+        if (vch === '{' || vch === '[' || vch === '(') valueDepth += 1;
+        else if (vch === '}' || vch === ']' || vch === ')') {
+          if (valueDepth === 0) break;
+          valueDepth -= 1;
+        } else if (vch === ',' && valueDepth === 0) break;
+        i += 1;
+      }
+      if (name[0] === key) return canonicalValue(flat.slice(start, i));
+      continue;
+    }
+    i += 1;
+  }
+  return null;
 }
 
 /**

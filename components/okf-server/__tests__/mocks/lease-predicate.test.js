@@ -478,3 +478,47 @@ describe('the canonical form of a lease-bearing clause set', () => {
     expect(leasePredicate('FILTER d.arr[d.liveness] == 1', 'd.liveness')).toBe('d.arr[d.liveness] == 1');
   });
 });
+
+// #2801 — the lease-payload pin reads the payload object's TOP level. The
+// key the lease is written under is a TOP-LEVEL entry of the WITH payload:
+// a key of the same NAME inside a nested object is a different entry (a
+// statement that writes no lease at all must never satisfy the pin), and a
+// nested object VALUE is read balanced (an object cut at its first inner
+// brace hides everything written after it).
+describe('the lease-payload pin reads the payload top level (#2801)', () => {
+  const { payloadValue, requireLeasePayload } = require('./lease-predicate');
+
+  test('a nested key never satisfies a pin on the top-level key', () => {
+    // No 'liveness' entry at the payload's top level: the pin must refuse.
+    expect(payloadValue('UPDATE d WITH { error: { liveness: null } } IN c', 'liveness')).toBeNull();
+    expect(() =>
+      requireLeasePayload('UPDATE d WITH { error: { liveness: null } } IN c', 'liveness', 'null', 't')
+    ).toThrow(/no 'liveness' key at all/);
+  });
+
+  test('a top-level key written after a nested object is still read', () => {
+    expect(payloadValue('UPDATE d WITH { error: { a: 1 }, liveness: null } IN c', 'liveness')).toBe('null');
+    expect(() =>
+      requireLeasePayload('UPDATE d WITH { error: { a: 1 }, liveness: null } IN c', 'liveness', 'null', 't')
+    ).not.toThrow();
+  });
+
+  test('an object value is read balanced, past its first inner brace', () => {
+    expect(payloadValue('UPDATE d WITH { lease: { inner: { deep: 1 }, tail: 2 } } IN c', 'lease')).toBe(
+      '{ inner: { deep: 1 }, tail: 2 }'
+    );
+    expect(payloadValue('UPDATE d WITH { lease: { a: 1, b: 2 } } IN c', 'lease')).toBe('{ a: 1, b: 2 }');
+  });
+
+  test('the pin accepts the honest flat statement, unchanged', () => {
+    expect(() => requireLeasePayload('UPDATE d WITH { liveness: null } IN c', 'liveness', 'null', 't')).not.toThrow();
+    expect(payloadValue('UPDATE d WITH { liveness: null } IN c', 'liveness')).toBe('null');
+    // The value's spelling is the pin's: the form reads the value by its TEXT
+    // (predicates are the literals-canonicalised surface, not payloads).
+    expect(payloadValue('UPDATE d WITH { liveness: "hold" } IN c', 'liveness')).toBe('"hold"');
+  });
+
+  test('a whole-identifier key only: liveness does not match lease_liveness', () => {
+    expect(payloadValue('UPDATE d WITH { lease_liveness: null } IN c', 'liveness')).toBeNull();
+  });
+});

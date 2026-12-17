@@ -287,7 +287,8 @@ const LAB_ERROR_KEYS = {
   dedupJobNotVisible: 'okf.labErrors.dedupJobNotVisible',
   fetchReposFailed: 'okf.labErrors.fetchReposFailed',
   fetchConceptsFailed: 'okf.labErrors.fetchConceptsFailed',
-  dedupPruneFailed: 'okf.labErrors.dedupPruneFailed'
+  dedupPruneFailed: 'okf.labErrors.dedupPruneFailed',
+  topicLinkStartFailed: 'okf.labErrors.topicLinkStartFailed'
 };
 
 const getters = {
@@ -1842,7 +1843,7 @@ const actions = {
       wait.complete();
       return { ok: true, result };
     } catch (err) {
-      wait.fail(err.message);
+      wait.fail(err.message || LAB_ERROR_KEYS.topicLinkStartFailed);
       return { ok: false, error: err.message };
     }
   },
@@ -2434,7 +2435,7 @@ const actions = {
       else wait.fail((result && result.message) || LAB_ERROR_KEYS.generationFailed);
       return result;
     } catch (err) {
-      if (wait) wait.fail(err.message);
+      if (wait) wait.fail(err.message || LAB_ERROR_KEYS.generationFailed);
       return {
         ok: false,
         code: (err && (err.code || (err.data && err.data.error))) || 'GENERATION_FAILED',

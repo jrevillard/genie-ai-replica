@@ -1836,7 +1836,8 @@ export default {
       dedupJobNotVisible: 'The analysis job never became visible — try again.',
       fetchReposFailed: 'Fetching repositories failed.',
       fetchConceptsFailed: 'Fetching concepts failed.',
-      dedupPruneFailed: 'The de-duplication prune failed.'
+      dedupPruneFailed: 'The de-duplication prune failed.',
+      topicLinkStartFailed: 'Starting topic linking failed.'
     },
     models: {
       title: 'Model configurations',

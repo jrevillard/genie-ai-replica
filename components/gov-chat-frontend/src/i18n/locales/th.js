@@ -1817,7 +1817,8 @@ export default {
       dedupJobNotVisible: 'งานวิเคราะห์ไม่เคยปรากฏให้เห็น — ลองอีกครั้ง',
       fetchReposFailed: 'การดึงคลังล้มเหลว',
       fetchConceptsFailed: 'การดึงความคิดล้มเหลว',
-      dedupPruneFailed: 'การลบข้อความซ้ำล้มเหลว'
+      dedupPruneFailed: 'การลบข้อความซ้ำล้มเหลว',
+      topicLinkStartFailed: 'การเริ่มการเชื่อมโยงหัวข้อล้มเหลว'
     },
     models: {
       title: 'การตั้งค่าโมเดล',

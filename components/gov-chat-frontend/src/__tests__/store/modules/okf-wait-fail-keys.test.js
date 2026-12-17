@@ -22,12 +22,14 @@ const mockDedupPrune = jest.fn();
 const mockGenerateSuite = jest.fn();
 const mockGetSuite = jest.fn();
 const mockPollJob = jest.fn();
+const mockStartTopicLinks = jest.fn();
 
 jest.mock('@/services/repoOkfService', () => ({
   __esModule: true,
   default: {
     list: (...a) => mockList(...a),
     dedupPrune: (...a) => mockDedupPrune(...a),
+    startTopicLinks: (...a) => mockStartTopicLinks(...a),
     get: jest.fn()
   }
 }));
@@ -128,6 +130,23 @@ describe('okf wait.fail producers author labErrors keys, not English literals (#
     const out = await store.dispatch('okf/ragasGenerate', { repoId: 'r-1' });
     expect(out).toMatchObject({ ok: false, code: 'GENERATION_FAILED' });
     expect(lastFailureMessage()).toBe('okf.labErrors.generationFailed');
+  });
+
+  test('ragasGenerate — a message-less THROW after the wait began fails the op with the generation key', async () => {
+    mockGenerateSuite.mockResolvedValue({ suite_key: 'sk-1' });
+    mockPollJob.mockRejectedValue({});
+    const store = buildStore();
+    const out = await store.dispatch('okf/ragasGenerate', { repoId: 'r-1' });
+    expect(out).toMatchObject({ ok: false, code: 'GENERATION_FAILED' });
+    expect(lastFailureMessage()).toBe('okf.labErrors.generationFailed');
+  });
+
+  test('startTopicLinks — a message-less rejection fails the op with the registry key', async () => {
+    mockStartTopicLinks.mockRejectedValue({});
+    const store = buildStore();
+    const out = await store.dispatch('okf/startTopicLinks', { repoId: 'r-1' });
+    expect(out).toMatchObject({ ok: false });
+    expect(lastFailureMessage()).toBe('okf.labErrors.topicLinkStartFailed');
   });
 
   test('a SERVER message passes through verbatim — the resolver keeps actionable detail', async () => {

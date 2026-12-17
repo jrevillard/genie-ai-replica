@@ -1858,7 +1858,8 @@ export default {
       dedupJobNotVisible: 'Der Analyse-Auftrag wurde nie sichtbar — versuchen Sie es erneut.',
       fetchReposFailed: 'Das Laden der Repositories ist fehlgeschlagen.',
       fetchConceptsFailed: 'Das Laden der Konzepte ist fehlgeschlagen.',
-      dedupPruneFailed: 'Das Entfernen der Duplikate ist fehlgeschlagen.'
+      dedupPruneFailed: 'Das Entfernen der Duplikate ist fehlgeschlagen.',
+      topicLinkStartFailed: 'Das Starten des Themen-Verknüpfungsdurchgangs ist fehlgeschlagen.'
     },
     models: {
       title: 'Modellkonfigurationen',

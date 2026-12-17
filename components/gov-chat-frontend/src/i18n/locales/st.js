@@ -1850,7 +1850,8 @@ export default {
       dedupJobNotVisible: 'Mosebetsi oa tlhahlobo ha oa ka oa bonahala — leka hape.',
       fetchReposFailed: 'Ho fumana ha lirepository ho hlolehile.',
       fetchConceptsFailed: 'Ho fumana ha dikgopolo ho hlolehile.',
-      dedupPruneFailed: 'Ho tlosa ha dikopi ho hlotsoe.'
+      dedupPruneFailed: 'Ho tlosa ha dikopi ho hlotsoe.',
+      topicLinkStartFailed: 'Ho qala ha ho hokahanya lihlooho ho hlolehile.'
     },
     models: {
       title: 'Dipehelo tsa dimela',

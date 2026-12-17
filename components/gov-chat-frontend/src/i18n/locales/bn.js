@@ -1832,7 +1832,8 @@ export default {
       dedupJobNotVisible: 'বিশ্লেষণ কাজটি কখনো দৃশ্যমান হয়নি — আবার চেষ্টা করুন।',
       fetchReposFailed: 'রিপোজিটরি আনতে ব্যর্থ হয়েছে।',
       fetchConceptsFailed: 'ধারণা আনতে ব্যর্থ হয়েছে।',
-      dedupPruneFailed: 'ডুপ্লিকেট অপসারণ ব্যর্থ হয়েছে।'
+      dedupPruneFailed: 'ডুপ্লিকেট অপসারণ ব্যর্থ হয়েছে।',
+      topicLinkStartFailed: 'টপিক-লিংক পাস শুরু করতে ব্যর্থ হয়েছে।'
     },
     models: {
       title: 'মডেল কনফিগারেশন',

@@ -1817,7 +1817,8 @@ export default {
       dedupJobNotVisible: 'Analysis job ma je abada — ari taama.',
       fetchReposFailed: 'Repositories fetch ma kɛ.',
       fetchConceptsFailed: 'Concepts fetch ma kɛ.',
-      dedupPruneFailed: 'Duplicate prune ma kɛ.'
+      dedupPruneFailed: 'Duplicate prune ma kɛ.',
+      topicLinkStartFailed: 'Topic linking start ma kɛ.'
     },
     models: {
       title: 'Model configurations',

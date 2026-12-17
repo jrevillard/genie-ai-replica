@@ -1835,7 +1835,8 @@ export default {
       dedupJobNotVisible: 'Kazi ya uchambuzi haikuonekana kamwe — jaribu tena.',
       fetchReposFailed: 'Kupata ghala kumeshindwa.',
       fetchConceptsFailed: 'Kupata dhana kumeshindwa.',
-      dedupPruneFailed: 'Kuondoa nakala rudufu kumeshindikana.'
+      dedupPruneFailed: 'Kuondoa nakala rudufu kumeshindikana.',
+      topicLinkStartFailed: 'Kuanza mzunguko wa kuunganisha mada kumeshindwa.'
     },
     models: {
       title: 'Mipangilio ya modeli',

@@ -1857,7 +1857,8 @@ export default {
       dedupJobNotVisible: "La tâche d'analyse n'est jamais devenue visible — réessayez.",
       fetchReposFailed: 'La récupération des dépôts a échoué.',
       fetchConceptsFailed: 'La récupération des concepts a échoué.',
-      dedupPruneFailed: 'La suppression des doublons a échoué.'
+      dedupPruneFailed: 'La suppression des doublons a échoué.',
+      topicLinkStartFailed: "Le démarrage de l'interliage a échoué."
     },
     models: {
       title: 'Configurations de modèle',

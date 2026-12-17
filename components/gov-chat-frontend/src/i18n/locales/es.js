@@ -1852,7 +1852,8 @@ export default {
       dedupJobNotVisible: 'La tarea de análisis nunca se hizo visible: inténtelo de nuevo.',
       fetchReposFailed: 'No se pudieron obtener los repositorios.',
       fetchConceptsFailed: 'No se pudieron obtener los conceptos.',
-      dedupPruneFailed: 'La eliminación de duplicados ha fallado.'
+      dedupPruneFailed: 'La eliminación de duplicados ha fallado.',
+      topicLinkStartFailed: 'No se pudo iniciar el pase de enlace de temas.'
     },
     models: {
       title: 'Configuraciones de modelo',

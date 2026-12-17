@@ -1816,7 +1816,8 @@ export default {
       dedupJobNotVisible: 'لم تصبح مهمة التحليل مرئية قط — أعد المحاولة.',
       fetchReposFailed: 'فشل جلب المستودعات.',
       fetchConceptsFailed: 'فشل جلب المفاهيم.',
-      dedupPruneFailed: 'فشل حذف التكرارات.'
+      dedupPruneFailed: 'فشل حذف التكرارات.',
+      topicLinkStartFailed: 'فشل بدء ربط الموضوعات.'
     },
     models: {
       title: 'تكوينات النماذج',

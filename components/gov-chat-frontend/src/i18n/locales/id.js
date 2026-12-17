@@ -1843,7 +1843,8 @@ export default {
       dedupJobNotVisible: 'Tugas analisis tidak pernah terlihat — coba lagi.',
       fetchReposFailed: 'Pengambilan repositori gagal.',
       fetchConceptsFailed: 'Pengambilan konsep gagal.',
-      dedupPruneFailed: 'Penghapusan duplikat gagal.'
+      dedupPruneFailed: 'Penghapusan duplikat gagal.',
+      topicLinkStartFailed: 'Memulai proses penautan topik gagal.'
     },
     models: {
       title: 'Konfigurasi model',

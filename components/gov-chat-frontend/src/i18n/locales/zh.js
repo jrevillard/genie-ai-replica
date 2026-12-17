@@ -1780,7 +1780,8 @@ export default {
       dedupJobNotVisible: '分析任务始终不可见——请重试。',
       fetchReposFailed: '获取仓库失败。',
       fetchConceptsFailed: '获取概念失败。',
-      dedupPruneFailed: '删除重复项失败。'
+      dedupPruneFailed: '删除重复项失败。',
+      topicLinkStartFailed: '启动主题关联失败。'
     },
     models: {
       title: '模型配置',

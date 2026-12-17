@@ -1839,7 +1839,8 @@ export default {
       dedupJobNotVisible: 'Задача анализа так и не стала видимой — повторите попытку.',
       fetchReposFailed: 'Не удалось получить репозитории.',
       fetchConceptsFailed: 'Не удалось получить концепции.',
-      dedupPruneFailed: 'Удаление дубликатов завершилось ошибкой.'
+      dedupPruneFailed: 'Удаление дубликатов завершилось ошибкой.',
+      topicLinkStartFailed: 'Не удалось запустить проход связывания тем.'
     },
     models: {
       title: 'Конфигурации моделей',

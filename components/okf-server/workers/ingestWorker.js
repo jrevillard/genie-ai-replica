@@ -717,13 +717,16 @@ async function _releaseClaim(db, repoId, conceptId, owner, patch = {}, opts = {}
  * written and nothing was lost (#2632). An UNEXECUTABLE release (the query
  * threw) leaves the write state unknown; the dataprep failure that
  * triggered the cycle is NOT the cause of a failed release, and the log
- * must not blame it for one.
+ * must not blame it for one. The LEGACY answer is the probe's finding AS OF
+ * ITS READ: between the CAS miss and the probe a new-lease replica may have
+ * taken the row, so the persisted outcome words it as of the probe, never
+ * as a fact about who drains the row now.
  */
 const RELEASE_STATES = {
   landed: { outcome: '', reason: '' },
   refused: { outcome: 'the release was refused (the lease was lost)', reason: 'the lease was lost' },
   legacy: {
-    outcome: 'the release was refused (a legacy pre-lease claim holds the row — it re-arms at the stale cutoff)',
+    outcome: 'the release was refused (a legacy pre-lease claim held the row at the probe — it re-arms at the stale cutoff)',
     reason: 'a legacy pre-lease claim holds the row (it re-arms at the stale cutoff)'
   },
   unknown: {
@@ -895,7 +898,9 @@ async function _releaseAndCount(db, repoId, conceptId, owner, outcome, patch = {
  * ONLY when the CAS matches (the row still carries this lane's claim). On a
  * CAS miss the claim is already gone and the counter may keep the +1 (a
  * writer that releases a claim without resetting the counter does not
- * reconcile it).
+ * reconcile it) — with the release-side legacy exception: a miss can also
+ * mean a nonce-less pre-lease claim still holds the row, which no
+ * lease-conditional un-count can ever match (see _releaseClaim's probe).
  *
  * The CAS carries the LEASE TOKEN as well as the claim value: the claim
  * value alone cannot tell two replicas apart — a released row re-stamped in

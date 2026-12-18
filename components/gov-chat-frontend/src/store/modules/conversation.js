@@ -324,6 +324,19 @@ const mutations = {
     const entry = st.conversations[st.openId];
     const last = entry.messages.at(-1);
     if (!last || last.sender !== 'bot') return;
+    // An id-less frame mounts no card and marks the turn interrupted
+    // (#2944): every decision endpoint is keyed by the pause id, so such
+    // a pause is undecidable from this client no matter what the UI
+    // renders — the card would be a permanently-dead surface (#2933) —
+    // while server-side the run stays paused until its lifetime expires.
+    // The interrupted marker (the abort's own path) replaces the silent
+    // partial answer with the error row and the Retry affordance; the
+    // stream's later `done` frame clears nothing of it.
+    if (typeof frame?.pauseId !== 'string' || !frame.pauseId) {
+      delete last.agentPause;
+      markEntryInterrupted(entry);
+      return;
+    }
     last.agentPause = {
       pauseId: typeof frame?.pauseId === 'string' ? frame.pauseId : null,
       kind: frame?.kind || null,

@@ -705,12 +705,12 @@ class VllmModelClient:
             try:
                 await stream.aclose()
             except Exception as close_failure:  # noqa: BLE001 — every transport failure is transient
-                # Two LOGGED close failures — under an in-flight exception
-                # from THIS call, or after an engine error the stream
-                # already delivered (the error check below raises with the
-                # ENGINE's message — a teardown symptom must not raise
-                # over the diagnosis it would mask) — plus the completed-
-                # delivery case the branch below handles.
+                # Three LOGGED close failures — under an in-flight exception
+                # from THIS call, after an engine error the stream already
+                # delivered (the error check below raises with the ENGINE's
+                # message — a teardown symptom must not raise over the
+                # diagnosis it would mask), or after a completed delivery
+                # (#2829: the answer stands).
                 if in_flight is not None or assembler.error is not None:
                     reason = (
                         f"under an in-flight {type(in_flight).__name__}"

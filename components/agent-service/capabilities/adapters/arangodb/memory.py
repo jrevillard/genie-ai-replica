@@ -34,6 +34,7 @@ import asyncio
 import time
 from collections.abc import Callable
 
+from capabilities.adapters.arangodb.cursor import materialize
 from capabilities.contract import OperationBudget, run_within_deadline
 from capabilities.memory import MemoryItem
 
@@ -146,7 +147,7 @@ class ArangoMemoryStore:
         # page-2 fetch holds the leg, fail-soft, until the driver's own
         # timeouts. Do not "fix" this by looping under the deadline: the
         # deadline is the execute call's, not the materialization's.)
-        materialized = await asyncio.to_thread(lambda: list(rows or []))
+        materialized = await asyncio.to_thread(lambda: materialize(rows))
         items: list[MemoryItem] = []
         for row in materialized:
             try:

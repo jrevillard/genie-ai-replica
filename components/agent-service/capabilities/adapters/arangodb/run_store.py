@@ -53,6 +53,7 @@ from agent.run_store import (
     ToolAuditEntry,
     canonical_json,
 )
+from capabilities.adapters.arangodb.cursor import materialize
 from capabilities.adapters.arangodb.keys import derived_key, fernet_key
 
 logger = logging.getLogger(__name__)
@@ -95,6 +96,23 @@ _ROW_MAC_FIELDS = (
 def _mac(mac_key: bytes, domain: bytes, material: bytes) -> str:
     """One HMAC over the adapter's derived MAC key material."""
     return hmac.new(mac_key, domain + material, hashlib.sha256).hexdigest()
+
+
+def _row_material(row: dict) -> dict:
+    """The MAC'd fields of one row, integral floats normalized to ints.
+
+    ArangoDB answers an integral double as an int (a written ``1.0`` reads
+    back as ``1``), so without the normalization the writer's material and
+    the reader's would differ for a legitimate row and the integrity gate
+    would report a false red. Both sides go through this ONE function.
+    """
+    material = {}
+    for name in _ROW_MAC_FIELDS:
+        value = row.get(name)
+        if isinstance(value, float) and value.is_integer():
+            value = int(value)
+        material[name] = value
+    return material
 
 
 class ArangoRunStore:
@@ -236,9 +254,7 @@ class ArangoRunStore:
             doc["args_encrypted"] = args_encrypted
         # The MAC material IS the doc's own fields — the writer and the
         # reader share ONE key list, so neither can drift apart.
-        doc["row_mac"] = _mac(
-            self._mac_key, b"row\0", canonical_json({k: doc[k] for k in _ROW_MAC_FIELDS}).encode("utf-8")
-        )
+        doc["row_mac"] = _mac(self._mac_key, b"row\0", canonical_json(_row_material(doc)).encode("utf-8"))
         try:
             await asyncio.to_thread(self._db.collection(_AUDIT).insert, doc)
         except Exception as failure:  # noqa: BLE001 - classified to the outage
@@ -266,7 +282,7 @@ class ArangoRunStore:
         try:
             record = await asyncio.to_thread(self._db.collection(_RUNS).get, run_id)
             rows = await asyncio.to_thread(self._db.aql.execute, _ROWS_AQL, bind_vars={"run_id": run_id})
-            rows = list(rows or [])
+            rows = materialize(rows)
         except Exception as failure:  # noqa: BLE001 - classified to the outage
             raise RunStoreUnavailable(f"the audit read failed: {type(failure).__name__}: {failure}") from failure
         if record is None:
@@ -287,7 +303,7 @@ class ArangoRunStore:
                 failures.append("the run record's count MAC does not verify")
         ranks: list[int] = []
         for row in rows:
-            material = {name: row.get(name) for name in _ROW_MAC_FIELDS}
+            material = _row_material(row)
             if row.get("row_mac") != _mac(self._mac_key, b"row\0", canonical_json(material).encode("utf-8")):
                 failures.append(f"row rank={row.get('rank')}: its MAC does not verify (modified or foreign-keyed)")
             ranks.append(row.get("rank"))
@@ -310,5 +326,5 @@ class ArangoRunStore:
             rows = await asyncio.to_thread(self._db.aql.execute, query, bind_vars=bind_vars)
         except Exception as failure:  # noqa: BLE001 - classified to the outage
             raise RunStoreUnavailable(f"the store {verb} failed: {type(failure).__name__}: {failure}") from failure
-        if not list(rows or []):
+        if not materialize(rows):
             raise RunStoreUnavailable(f"the store {verb} matched nothing (the run record is absent)")

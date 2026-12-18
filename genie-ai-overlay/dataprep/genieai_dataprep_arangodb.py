@@ -1278,21 +1278,18 @@ def _serving_model_window(endpoint: str, model: str | None = None) -> tuple[int,
         endpoint, override=DATAPREP_MAX_MODEL_LEN, fallback=DERIVE_FALLBACK_WINDOW, model=model
     )
     if source == "override":
-        # The mismatch comparison uses the window of the model the generation
-        # requests name when one is named and its own lookup answers (#2883):
-        # a multi-model endpoint lists several windows, and comparing against
+        # The mismatch comparison is the SAME named-vs-first-listed selection
+        # the resolver just ran on the discovery tiers (#2883) — re-run it
+        # WITHOUT the override so it answers what the endpoint serves: a
+        # multi-model endpoint lists several windows, and comparing against
         # the FIRST-listed entry warned about a CORRECT override — and hid a
-        # real one — whenever the named model was not the first entry. Without
-        # a named model, or when its own lookup has no answer (unlisted,
-        # unusable, nothing known), the first-listed window is the only
-        # comparison there is.
-        compared, compared_model = None, None
-        if model:
-            compared = get_max_model_len(endpoint, model=model)
-            if compared is not None:
-                compared_model = model
-        if compared is None:
-            compared = get_max_model_len(endpoint)
+        # real one — whenever the named model was not the first entry. The
+        # tier rule stays core's; this consumer only keys its wording on
+        # which tier answered.
+        compared, _comparison_authoritative, comparison_source = resolve_serving_window(
+            endpoint, override=0, fallback=0, model=model
+        )
+        compared_model = model if comparison_source == "named" else None
         if compared and compared != DATAPREP_MAX_MODEL_LEN:
             served = (
                 f"the window {endpoint} serves for {compared_model}"

@@ -331,6 +331,12 @@ async function gateReactivation(authContext, issSub, blockedDoc, epochAtStart, l
   return blockedDoc;
 }
 
+// The fields a cleared-reactivation write carries (#1438, extended to the
+// race-recovery arms by #2889): the ONE statement of "reactivation = exactly
+// these fields" — the updateDoc spread and the recovery arms' stamping share
+// it, so a fourth field or a value change is one edit, not one per site.
+const REACTIVATION_FIELDS = { deleted: false, deletedAt: null, active: true };
+
 const userProvisioningService = {
   /**
    * Clear cache and reset initialization flag.
@@ -690,7 +696,7 @@ const userProvisioningService = {
       ...profile,
       sub: decodedToken.sub,
       updatedAt: now,
-      ...(isReactivation || migrationReactivation ? { deleted: false, deletedAt: null, active: true } : {})
+      ...(isReactivation || migrationReactivation ? REACTIVATION_FIELDS : {})
     };
 
     // The read and the write race other replicas (the in-flight lock is
@@ -733,9 +739,7 @@ const userProvisioningService = {
         if (refused) {
           return refused;
         }
-        updateDoc.deleted = false;
-        updateDoc.deletedAt = null;
-        updateDoc.active = true;
+        Object.assign(updateDoc, REACTIVATION_FIELDS);
       }
       result = await write();
     }

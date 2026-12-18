@@ -705,42 +705,34 @@ class VllmModelClient:
             try:
                 await stream.aclose()
             except Exception as close_failure:  # noqa: BLE001 — every transport failure is transient
-                # Three LOGGED close failures — under an in-flight exception
-                # from THIS call, after an engine error the stream already
-                # delivered (the error check below raises with the ENGINE's
-                # message — a teardown symptom must not raise over the
-                # diagnosis it would mask), or after a completed delivery
-                # (#2829: the answer stands).
-                if in_flight is not None or assembler.error is not None:
-                    reason = (
-                        f"under an in-flight {type(in_flight).__name__}"
-                        if in_flight is not None
-                        else "after an engine error"
-                    )
-                    logger.warning(
-                        "the generation stream's close failed %s: %s",
-                        reason,
-                        _transport_failure_note(close_failure),
-                    )
+                # Three LOGGED close failures, one reason ladder: under an
+                # in-flight exception from THIS call, after an engine error
+                # the stream already delivered (the error check below raises
+                # with the ENGINE's message — a teardown symptom must not
+                # raise over the diagnosis it would mask), or after a
+                # COMPLETED delivery (#2829: a finish reason reached the
+                # assembler, so the turn below passes the honesty checks and
+                # its deltas already streamed to the sink — the close failure
+                # is the teardown of an answer in hand, not a generation
+                # failure; the same call the BFF makes for the same shape,
+                # its answerInHand). Only a close that raises while the
+                # delivery is incomplete becomes the typed transient.
+                if in_flight is not None:
+                    reason = f"under an in-flight {type(in_flight).__name__}"
+                elif assembler.error is not None:
+                    reason = "after an engine error"
                 elif assembler.finish_reason is not None:
-                    # The delivery is COMPLETE: a finish reason reached the
-                    # assembler, so the turn below passes the honesty checks
-                    # and its deltas already streamed to the sink. A close-time
-                    # transport failure is the teardown of an answer in hand,
-                    # not a generation failure — the same call the BFF makes
-                    # for the same shape (its answerInHand: a teardown failure
-                    # after a complete delivery is not a turn failure).
-                    # Raising here would discard a fully assembled turn, so it
-                    # is logged instead.
-                    logger.warning(
-                        "the generation stream's close failed after a completed delivery: %s",
-                        _transport_failure_note(close_failure),
-                    )
+                    reason = "after a completed delivery"
                 else:
                     raise VllmTransientError(
                         f"{_unread_note(unread_events)}the generation call failed closing the stream: "
                         f"{_transport_failure_note(close_failure)}"
                     ) from close_failure
+                logger.warning(
+                    "the generation stream's close failed %s: %s",
+                    reason,
+                    _transport_failure_note(close_failure),
+                )
         # The classification guard above covers ONLY the transport read
         # (``anext``): the caller's ``on_delta`` exceptions never enter it.
         # The stream's honesty checks — a failed generation must never

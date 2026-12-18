@@ -189,7 +189,7 @@ function componentImageModel() {
     // first, so the most specific COPY wins ('src/' over '').
     const copies = [
       ...shipped.matchAll(
-        new RegExp(`^\\s*COPY\\s+(?:--\\S+\\s+)?${escapeRegex(component)}/(\\S*)\\s+\\./(\\S*)\\s*$`, 'gm')
+        new RegExp(`^\\s*COPY\\s+(?:--\\S+\\s+)?${escapeRegex(component)}/(\\S*)\\s+(?:\\./|/app/)(\\S*)\\s*$`, 'gm')
       )
     ]
       .map((m) => ({ source: m[1], dest: m[2] }))
@@ -288,7 +288,18 @@ describe('deep shared-lib imports resolve under the IMAGE layout', () => {
   it.each(imageFiles)('$component/$file', ({ component, file }) => {
     const source = fs.readFileSync(file, 'utf8');
     const imageRel = imageRelativePath(component, file);
-    if (!imageRel) return; // not copied into the runtime image
+    if (!imageRel) {
+      // Not placed in the image by the derived model. That must be an
+      // EXEMPTION only for files that do not import shared-lib: a file with a
+      // deep import that the model cannot place is a coverage hole (a moved
+      // COPY line, a glob the model does not understand) and skipping it is
+      // exactly how the gate goes green over zero coverage (#2891 review).
+      expect({
+        file: path.relative(COMPONENTS, file),
+        unplacedSharedLibImports: [...source.matchAll(DEEP_SPECIFIER)].length
+      }).toEqual({ file: path.relative(COMPONENTS, file), unplacedSharedLibImports: 0 });
+      return;
+    }
     const imageDir = path.posix.dirname(imageRel);
 
     for (const match of source.matchAll(DEEP_SPECIFIER)) {

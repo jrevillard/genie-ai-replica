@@ -4,8 +4,7 @@ const config = require('../config/appConfig');
 const Joi = require('joi');
 const path = require('path');
 const fs = require('fs').promises;
-const { logger, dbService } = require('../../shared-lib');
-const { isDataprepTaskAlive } = require('../../shared-lib/dataprep-task-status');
+const { logger, dbService, isDataprepTaskAlive } = require('../../shared-lib');
 const archiver = require('archiver');
 const axios = require('axios');
 

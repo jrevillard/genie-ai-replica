@@ -5,6 +5,8 @@
 // worker, document-repository's degraded re-ingest) carry their own HTTP
 // client and their own log line; everything else is this module's.
 
+const fs = require('fs');
+const path = require('path');
 const { isDataprepTaskAlive, TASK_STATUS_PATH, DEFAULT_PROBE_TIMEOUT_MS } = require('../dataprep-task-status');
 
 function clientReturning(response) {
@@ -12,6 +14,18 @@ function clientReturning(response) {
 }
 
 describe('isDataprepTaskAlive', () => {
+  it('pins the path to the route the dataprep producer registers', () => {
+    // A shared constant both sides import proves nothing by itself: edit it
+    // and every JS test follows. The literal is the pin, cross-checked
+    // against the Python route it must reach.
+    expect(TASK_STATUS_PATH).toBe('/v1/dataprep/task_status');
+    const producer = fs.readFileSync(
+      path.join(__dirname, '..', '..', '..', '..', 'genie-ai-overlay', 'dataprep', 'genieai_dataprep_microservice.py'),
+      'utf8'
+    );
+    expect(producer).toContain(TASK_STATUS_PATH);
+  });
+
   it('POSTs {fileId} to the task-status path and reports alive', async () => {
     const http = clientReturning({ data: { success: true, alive: true } });
 

@@ -81,11 +81,13 @@ function harvestAuthedAxiosCallSites(dir, acc = []) {
       // call site too: `helper(authedAxios, <base>, …)`. Object-literal
       // injections (`{ authedAxios, config }`) are not HTTP targets and the
       // `\(\s*` anchor keeps them out.
-      const handoff = /\b\w+\s*\(\s*authedAxios\s*,\s*/g;
+      const handoff = /\b\w+\s*\(\s*authedAxios\s*,\s*([^,)]+)/g;
       while ((m = handoff.exec(src)) !== null) {
         const line = src.slice(0, m.index).split('\n').length;
         const window = src.slice(m.index, m.index + 300);
-        acc.push({ file: path.relative(ROOT, full), line, url: window });
+        // The base expression itself, not the whole window: a neighbouring
+        // line mentioning an allowed base must not excuse a foreign one.
+        acc.push({ file: path.relative(ROOT, full), line, url: window, base: m[1].trim() });
       }
     }
   }
@@ -93,9 +95,11 @@ function harvestAuthedAxiosCallSites(dir, acc = []) {
 }
 
 const callSites = harvestAuthedAxiosCallSites(ROOT);
-// The bare spelling is the handoff shape: the base is passed as an
-// argument (`config.dataprep.url`), not interpolated into a path here.
-const BASE_MARKERS = ['${config.documentRepository.url}', '${config.dataprep.url}', 'config.dataprep.url'];
+const BASE_MARKERS = ['${config.documentRepository.url}', '${config.dataprep.url}'];
+// The handoff shape passes the base as an argument (`helper(authedAxios,
+// config.dataprep.url, …)`) instead of interpolating it into a path, so its
+// expression is compared EXACTLY rather than searched in a window.
+const ALLOWED_HANDOFF_BASES = ['config.documentRepository.url', 'config.dataprep.url'];
 
 describe('egress contract: every authedAxios call targets a configured internal service (#1358)', () => {
   test('the sweep is not vacuous — the drain call sites are all seen', () => {
@@ -107,7 +111,9 @@ describe('egress contract: every authedAxios call targets a configured internal 
   test.each(callSites.map((c) => [`${c.file}:${c.line}`, c]))(
     '%s names config.documentRepository.url or config.dataprep.url as its base',
     (_label, site) => {
-      const ok = BASE_MARKERS.some((marker) => site.url.includes(marker));
+      const ok = site.base
+        ? ALLOWED_HANDOFF_BASES.includes(site.base)
+        : BASE_MARKERS.some((marker) => site.url.includes(marker));
       // A one-line reason IN the failure: the guard admits exactly these two
       // origins, so a new base must either extend the guard DELIBERATELY
       // (service-token.js assertAllowedUrl + this BASE_MARKERS list + a

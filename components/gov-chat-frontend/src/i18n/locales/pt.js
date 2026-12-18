@@ -345,7 +345,8 @@ export default {
         error: 'Falha ao executar a verificação de segurança',
         success: 'Varredura de segurança concluída com sucesso',
         loading: 'Executando varredura de segurança...',
-        refreshFailed: 'A verificação terminou, mas a atualização dos resultados falhou'
+        refreshFailed: 'A verificação terminou, mas a atualização dos resultados falhou',
+        skipped: 'Verificação de segurança ignorada: {reason} — reveja através do VL LogSQL.'
       },
       cancel: 'Cancelar',
       save: 'Salvar Alterações'
@@ -1632,6 +1633,7 @@ export default {
     },
     confirm: {
       killCrawlTitle: 'Interromper o crawl',
+      killCrawl: 'Tem a certeza de que quer parar esta tarefa de rastreio? Dados parciais podem ser guardados.',
       ingest: 'Tem a certeza que quer ingerir este ficheiro? Isto iniciará o pipeline de processamento de dados.',
       retract: 'Tem a certeza de que quer retirar este ficheiro?',
       delete: 'Tem a certeza de que quer eliminar permanentemente este ficheiro? Esta ação não pode ser anulada.',
@@ -2064,6 +2066,10 @@ export default {
       dupRepo: 'Esse nome de repositório já existe — escolha outro.',
       failed: 'Não foi possível iniciar a importação. Verifique os documentos e tente novamente.'
     },
+    publish: {
+      piiScanError:
+        'O scanner está inacessível — a publicação continua bloqueada (falha fechada) até uma verificação ter sucesso.'
+    },
     editor: {
       resizeMeta: 'Arraste para redimensionar o painel de metadados',
       resizeTip: 'Arraste para redimensionar — clique duplo para redefinir',
@@ -2135,6 +2141,8 @@ export default {
         sheetApplyCoversAll: '«Aplicar correções» cobre todos.',
         sheetShowMore: 'Mostrar mais',
         sheetFilter: 'Filtrar por id de conceito',
+        staleAfterTip:
+          'stale_after é a data de validade e deve ser escrita AAAA-MM-DD. Valores noutro formato de data são normalizados ao aplicar; valores que não são datas são limpos. Nada mais na página muda.',
         applySummary: 'Aplicada(s) {n} correção(ões).',
         applyFailed:
           'Aplicada(s) {n} correção(ões) — {f} conceito(s) FALHARAM. Clique em «Aplicar correções» para tentar novamente.',
@@ -2927,6 +2935,8 @@ export default {
         clonePh: 'Selecione o repositório do qual clonar',
         cloning: 'Clonando tópicos para este repositório…',
         cloneNeed: 'Escolha primeiro o repositório do qual clonar.',
+        cloneTip:
+          'A clonagem copia os tópicos E as suas etiquetas para o seu novo repositório — nada é ingerido; o clone é um rascunho normal que pode editar livremente. Só os repositórios que ainda não estão a servir podem ser clonados.',
         cloneBusy:
           'O repositório anterior ainda está sendo removido — clique em Voltar e depois em Continuar novamente daqui a pouco.',
         cloneFailed: 'A clonagem falhou — tente novamente.'
@@ -3078,6 +3088,8 @@ export default {
         topicsOk: 'Tópicos revisados',
         topicsPending: 'No topics yet',
         topicsServing: 'Topics serving',
+        noFrontmatter:
+          'Etiquetas de frontmatter não aprovadas — o LLM pode redigi-las em Curate, depois aprove-as antes de publicar.',
         noTopics: 'Nenhum tópico ainda — volte a Curate para produzi-los ou escrevê-los.',
         frozen:
           'Este repositório está em serving — um resumo somente leitura aqui. Abra o Editor para gerenciar versões ou fazer retract.',
@@ -3320,7 +3332,8 @@ export default {
         citation:
           'As páginas citam documentos em seus metadados, mas nada as vincula à página de Fontes — então as citações nunca chegam ao grafo e não podem ser percorridas nem citadas no momento da resposta. Correção: um clique conecta todas as páginas que citam.',
         index_failed:
-          'A página foi importada, mas a construção do seu índice de pesquisa falhou — ela não pode ser recuperada até ser reindexada. Salvar a página no editor repete a construção.'
+          'A página foi importada, mas a construção do seu índice de pesquisa falhou — ela não pode ser recuperada até ser reindexada. Salvar a página no editor repete a construção.',
+        list: 'Isto é tudo o que enfraqueceria as respostas quando o repositório entrar em serviço: frontmatter que não cumpre a especificação, páginas para as quais nenhuma outra aponta (a recuperação por grafo não as consegue relacionar), páginas quase idênticas (a pesquisa devolve o mesmo material repetidamente), citações não ligadas (nunca chegam ao grafo) e páginas cuja construção do índice falhou. Cada linha diz o que está errado e como corrigir.'
       },
       piiRescan: 'Re-scan all pages',
       piiRescanWorking: 'Re-scanning every page…',
@@ -3865,6 +3878,7 @@ export default {
         addTag: 'Adicionar às tags proibidas',
         suggestNone:
           'Nenhuma tag proibida foi sugerida — revise a consulta em relação ao escopo declarado manualmente.',
+        explainNone: 'A explicação foi executada e não propôs quaisquer etiquetas proibidas para esta consulta.',
         added: 'Adicionado às tags proibidas — reconstrua a cabeça para aplicá-las.',
         rebuildRerun: 'Reconstruir cabeça e reexecutar',
         savingTag: 'Salvando a tag proibida…',
@@ -4046,6 +4060,7 @@ export default {
         deleteCancel: 'Cancelar',
         unnamedFallback: 'suíte sem nome',
         bindingOpen: 'Criada para a implantação — sem contexto de avaliação',
+        batchEmpty: 'A explicação foi executada e não devolveu qualquer conselho para esta execução da suíte.',
         binding: 'Medida sobre “{name}” (v{version} · {repos} repositórios)',
         boundary: 'Scope boundary',
         boundaryHeld: '{held} held',
@@ -4074,6 +4089,8 @@ export default {
         generateTimeout: 'A suíte está demorando muito — pode aparecer em suítes salvas; verifique em um minuto.',
         probe: 'Falha no teste do corpus',
         suiteDelete: 'Não foi possível excluir a suíte',
+        runTimeout:
+          'A execução está a demorar anormalmente — continua no servidor e aparecerá no histórico de execuções; reabra esta suíte dentro de um minuto.',
         noFrontmatter:
           'Este repositório ainda não tem tags de cabeça — crie tags no painel Frontmatter (ou use Sugerir tags) e depois gere uma suíte.'
       },
@@ -4107,7 +4124,8 @@ export default {
           'Inversões fundamentadas no corpus — o corpus responde a estes "negativos": torne-os positivos',
         flipToPositive: 'Tornar positivo',
         ungroundedNote:
-          '{n} negativo(s) reprovado(s) sem lastro no corpus e sem alavanca de tag segura — o repositório concorrente deve vencê-los.'
+          '{n} negativo(s) reprovado(s) sem lastro no corpus e sem alavanca de tag segura — o repositório concorrente deve vencê-los.',
+        none: 'O conselheiro foi executado e não recomendou alterações de etiquetas para as execuções recentes.'
       },
       probe: {
         answerable: 'respondível',

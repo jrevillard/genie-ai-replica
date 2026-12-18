@@ -345,7 +345,8 @@ export default {
         error: 'Sicherheitsscan konnte nicht ausgeführt werden',
         success: 'Sicherheitsscan erfolgreich abgeschlossen',
         loading: 'Sicherheitsscan wird durchgeführt...',
-        refreshFailed: 'Der Scan ist abgeschlossen, aber das Aktualisieren der Ergebnisse schlug fehl'
+        refreshFailed: 'Der Scan ist abgeschlossen, aber das Aktualisieren der Ergebnisse schlug fehl',
+        skipped: 'Sicherheitsscan übersprungen: {reason} — prüfen Sie stattdessen über VL LogSQL.'
       },
       cancel: 'Abbrechen',
       save: 'Änderungen speichern'
@@ -1634,6 +1635,7 @@ export default {
     },
     confirm: {
       killCrawlTitle: 'Crawl beenden',
+      killCrawl: 'Möchten Sie diesen Crawl-Vorgang wirklich stoppen? Teilweise Daten können gespeichert werden.',
       ingest: 'Möchten Sie diese Datei wirklich aufnehmen? Dies startet die Datenverarbeitungspipeline.',
       retract: 'Möchten Sie diese Datei wirklich zurückziehen?',
       delete: 'Möchten Sie diese Datei wirklich dauerhaft löschen? Diese Aktion kann nicht rückgängig gemacht werden.',
@@ -2071,6 +2073,10 @@ export default {
       dupRepo: 'Dieser Repository-Name existiert bereits — wählen Sie einen anderen.',
       failed: 'Der Import konnte nicht gestartet werden. Prüfen Sie die Dokumente und versuchen Sie es erneut.'
     },
+    publish: {
+      piiScanError:
+        'Der Scanner ist nicht erreichbar – das Veröffentlichen bleibt gesperrt (fail-closed), bis ein Scan erfolgreich ist.'
+    },
     editor: {
       resizeMeta: 'Ziehen, um den Metadatenbereich zu vergrößern',
       resizeTip: 'Ziehen zum Anpassen — Doppelklick setzt zurück',
@@ -2142,6 +2148,8 @@ export default {
         sheetApplyCoversAll: '„Korrekturen anwenden" deckt alle ab.',
         sheetShowMore: 'Mehr anzeigen',
         sheetFilter: 'Nach Konzept-ID filtern',
+        staleAfterTip:
+          'stale_after ist das Aktualitätsdatum und muss als JJJJ-MM-TT geschrieben werden. Werte in einem anderen Datumsformat werden beim Anwenden normalisiert; Werte, die gar keine Daten sind, werden gelöscht. Sonst ändert sich nichts auf der Seite.',
         applySummary: '{n} Korrektur(en) angewendet.',
         applyFailed:
           '{n} Korrektur(en) angewendet — {f} Konzept(e) GESCHEITERT. Klicken Sie auf „Korrekturen anwenden", um es erneut zu versuchen.',
@@ -2942,6 +2950,8 @@ export default {
         clonePh: 'Wählen Sie das Repository, aus dem geklont werden soll',
         cloning: 'Themen werden in dieses Repository geklont…',
         cloneNeed: 'Wählen Sie zuerst das zu klonende Repository.',
+        cloneTip:
+          'Beim Klonen werden die Themen UND ihre Labels in Ihr neues Repository kopiert – nichts wird ingestiert; der Klon ist ein normaler Entwurf, den Sie frei bearbeiten können. Nur Repositories, die noch nicht ausgeliefert werden, können geklont werden.',
         cloneBusy: 'Das vorherige Repository wird noch entfernt — gehen Sie auf Zurück und gleich nochmals auf Weiter.',
         cloneFailed: 'Das Klonen ist fehlgeschlagen — versuchen Sie es erneut.'
       },
@@ -3096,6 +3106,8 @@ export default {
         topicsOk: 'Themen überprüft',
         topicsPending: 'No topics yet',
         topicsServing: 'Topics serving',
+        noFrontmatter:
+          'Frontmatter-Tags nicht freigegeben – das LLM kann sie in Curate entwerfen; geben Sie sie vor dem Veröffentlichen frei.',
         noTopics: 'Noch keine Themen — gehen Sie zurück zu Curate, um sie zu erzeugen oder zu schreiben.',
         frozen:
           'Dieses Repository ist im Einsatz — hier eine schreibgeschützte Zusammenfassung. Öffnen Sie den Editor, um Versionen zu verwalten oder zurückzuziehen.',
@@ -3338,7 +3350,8 @@ export default {
         citation:
           'Seiten zitieren Dokumente in ihren Metadaten, aber nichts verlinkt sie mit der Quellen-Seite — so erreichen Zitate nie den Graphen und können zur Antwortzeit weder durchlaufen noch zitiert werden. Behebung: ein Klick verdrahtet jede zitierende Seite.',
         index_failed:
-          'Die Seite wurde importiert, aber der Aufbau ihres Suchindex ist fehlgeschlagen — sie kann nicht abgerufen werden, bis sie neu indiziert. Speichern der Seite im Editor versucht den Aufbau erneut.'
+          'Die Seite wurde importiert, aber der Aufbau ihres Suchindex ist fehlgeschlagen — sie kann nicht abgerufen werden, bis sie neu indiziert. Speichern der Seite im Editor versucht den Aufbau erneut.',
+        list: 'Hier ist alles, was die Antworten schwächen würde, sobald das Repository ausgeliefert wird: Frontmatter, das die Spezifikation verfehlt, Seiten, auf die keine andere Seite verlinkt (Graph-Retrieval kann sie nicht in Beziehung setzen), nahezu identische Seiten (die Suche liefert wiederholt dasselbe Material), nicht verlinkte Zitate (sie erreichen den Graphen nie) und Seiten, deren Indexaufbau fehlgeschlagen ist. Jede Zeile sagt, was falsch ist und wie man es behebt.'
       },
       piiRescan: 'Re-scan all pages',
       piiRescanWorking: 'Re-scanning every page…',
@@ -3893,6 +3906,7 @@ export default {
         addTag: 'Zu verbotenen Tags hinzufügen',
         suggestNone:
           'Es wurde kein verbotener Tag vorgeschlagen — prüfen Sie die Abfrage manuell gegen den deklarierten Umfang.',
+        explainNone: 'Die Erklärung lief und schlug keine verbotenen Tags für diese Anfrage vor.',
         added: 'Zu den verbotenen Tags hinzugefügt — bauen Sie den Head neu, um sie anzuwenden.',
         rebuildRerun: 'Head neu bauen & erneut testen',
         savingTag: 'Verbotener Tag wird gespeichert…',
@@ -4075,6 +4089,7 @@ export default {
         deleteCancel: 'Abbrechen',
         unnamedFallback: 'unbenannte Suite',
         bindingOpen: 'Für die Bereitstellung erzeugt — kein Evaluationskontext',
+        batchEmpty: 'Die Erklärung lief und lieferte keinen Rat für diesen Suite-Lauf.',
         binding: 'Gemessen über „{name}“ (v{version} · {repos} Repositorys)',
         boundary: 'Scope boundary',
         boundaryHeld: '{held} held',
@@ -4105,6 +4120,8 @@ export default {
           'Die Suite dauert ungewöhnlich lange — sie könnte dennoch in den gespeicherten Suiten landen; sehen Sie in einer Minute dort nach.',
         probe: 'Korpus-Test fehlgeschlagen',
         suiteDelete: 'Suite konnte nicht gelöscht werden',
+        runTimeout:
+          'Der Lauf dauert ungewöhnlich lange – er läuft serverseitig weiter und erscheint in der Laufhistorie; öffnen Sie diese Suite in einer Minute erneut.',
         noFrontmatter:
           'Dieses Repository hat noch keine Head-Tags — erstellen Sie Tags im Frontmatter-Panel (oder über Tags vorschlagen) und generieren Sie dann eine Suite.'
       },
@@ -4139,7 +4156,8 @@ export default {
           'Korpus-begründete Umbuchungen — der Korpus beantwortet diese „Negativen“: in Positive umwandeln',
         flipToPositive: 'Zu Positiv umwandeln',
         ungroundedNote:
-          '{n} fehlgeschlagene Negative ohne Korpus-Abdeckung und ohne sichere Tag-Hebel — das konkurrierende Repository muss sie gewinnen.'
+          '{n} fehlgeschlagene Negative ohne Korpus-Abdeckung und ohne sichere Tag-Hebel — das konkurrierende Repository muss sie gewinnen.',
+        none: 'Der Advisor lief und empfahl keine Tag-Änderungen für die letzten Läufe.'
       },
       probe: {
         answerable: 'beantwortbar',

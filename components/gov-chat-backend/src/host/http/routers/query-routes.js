@@ -256,9 +256,10 @@ module.exports = (queryService) => {
   }
 
   /**
-   * The 500 fallback every catch block answers once its typed arms are
-   * exhausted: one fixed sentence — the raw text is already in the catch's
-   * own log line (the operator's diagnostic) and never reaches the client.
+   * The 500 fallback the four hardened query routes' catch blocks answer
+   * once their typed arms are exhausted: one fixed sentence — the raw text
+   * is already in the catch's own log line (the operator's diagnostic) and
+   * never reaches the client.
    *
    * @param {Object} res - The response.
    * @returns {void}

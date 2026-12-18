@@ -256,6 +256,18 @@ module.exports = (queryService) => {
   }
 
   /**
+   * The 500 fallback every catch block answers once its typed arms are
+   * exhausted: one fixed sentence — the raw text is already in the catch's
+   * own log line (the operator's diagnostic) and never reaches the client.
+   *
+   * @param {Object} res - The response.
+   * @returns {void}
+   */
+  function respondInternalError(res) {
+    res.status(500).json({ message: 'Internal server error' });
+  }
+
+  /**
    * @swagger
    * "/api/queries/{queryId}/responsetime":
    *   patch:
@@ -1049,10 +1061,7 @@ module.exports = (queryService) => {
       } else if (error.statusCode && error.code) {
         res.status(error.statusCode).json({ error: error.code, message: error.message });
       } else {
-        // The raw text is already in the log line above (the operator's
-        // diagnostic): the client gets a fixed sentence, never internal
-        // detail from a throw below the relay.
-        res.status(500).json({ message: 'Internal server error' });
+        respondInternalError(res);
       }
     }
   });
@@ -1407,10 +1416,7 @@ module.exports = (queryService) => {
       if (error.statusCode && error.code) {
         return res.status(error.statusCode).json({ error: error.code, message: error.message });
       }
-      // The raw text is already in the log line above (the operator's
-      // diagnostic): the client gets a fixed sentence, never internal
-      // detail from a throw below the relay.
-      res.status(500).json({ message: 'Internal server error' });
+      respondInternalError(res);
     }
   });
 
@@ -1491,10 +1497,7 @@ module.exports = (queryService) => {
       if (error.statusCode && error.statusCode < 500) {
         return res.status(error.statusCode).json({ message: error.message });
       }
-      // The raw text is already in the log line above (the operator's
-      // diagnostic): the client gets a fixed sentence, never internal
-      // detail from a throw below the relay.
-      res.status(500).json({ message: 'Internal server error' });
+      respondInternalError(res);
     }
   });
 
@@ -1807,10 +1810,7 @@ module.exports = (queryService) => {
       res.json({ ...results, queries: (results.queries || []).map(clientFacingQuery) });
     } catch (error) {
       logger.error(`Error searching queries: ${error.message}`, { stack: error.stack });
-      // The raw text is already in the log line above (the operator's
-      // diagnostic): the client gets a fixed sentence, never internal
-      // detail from a throw below the relay.
-      res.status(500).json({ message: 'Internal server error' });
+      respondInternalError(res);
     }
   });
 

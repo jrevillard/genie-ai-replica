@@ -144,6 +144,18 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   // the stream goes silent past [_turnStreamBudget]. A field (not a local)
   // so dispose() and a new turn can cancel it.
   Timer? _streamIdleTimer;
+  // The abort trigger of the in-flight turn request (the one [http.AbortableRequest]
+  // watches): kept on the state so dispose() can abort a request still opening,
+  // and so a new send abandons the previous one.
+  Completer<void>? _turnAbort;
+
+  /// Aborts the in-flight turn request, if any. Idempotent: the trigger is
+  /// dropped once completed, and a completed turn clears it without aborting.
+  void _abortTurnRequest() {
+    final abort = _turnAbort;
+    _turnAbort = null;
+    if (abort != null && !abort.isCompleted) abort.complete();
+  }
 
   bool get _canStream => httpClient != null && streamBaseUrl != null;
   http.Client? get httpClient => widget.httpClient;
@@ -355,6 +367,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   void dispose() {
     _streamSubscription?.cancel();
     _streamIdleTimer?.cancel();
+    _abortTurnRequest();
     _scrollController.dispose();
     _inputController.dispose();
     _inputFocusNode.dispose();
@@ -1344,7 +1357,9 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     String sessionId,
     List<Map<String, dynamic>> messagesForApi,
   ) async {
-    // Cancel any previous stream before starting new one
+    // Abandon any previous turn before starting a new one: its request is
+    // aborted (not only unsubscribed) so it cannot stream into nobody.
+    _abortTurnRequest();
     _streamSubscription?.cancel();
     _streamSubscription = null;
 
@@ -1352,7 +1367,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     final facts = _wireScopeFacts;
 
     try {
-      final opened = await _openTurnStream(
+      final streamedResponse = await _openTurnStream(
         uri,
         headers: {
           'Content-Type': 'application/json',
@@ -1402,9 +1417,9 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         },
       );
 
-      if (opened == null) return;
+      if (streamedResponse == null) return;
 
-      _beginTurnStream(opened);
+      _beginTurnStream(streamedResponse);
     } catch (e) {
       debugPrint('[SSE] Connection error: $e');
       if (!mounted) return;
@@ -1425,11 +1440,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// The request is [http.AbortableRequest]: a send that fails or times
   /// out aborts the REAL request (a client that supports abortion drops
   /// the connection instead of keeping its socket and its unread
-  /// response in the pool), and the returned [_OpenedTurnStream] keeps
-  /// the trigger for the stream's silence watch. ONE scaffold for both
-  /// ways a turn stream opens — the web client's openSsePost is the same
-  /// shape: one opener, a per-caller refusal policy.
-  Future<_OpenedTurnStream?> _openTurnStream(
+  /// response in the pool), and the trigger stays on the state so the
+  /// stream's silence watch and dispose() can abort it too. ONE scaffold
+  /// for both ways a turn stream opens — the web client's openSsePost is
+  /// the same shape: one opener, a per-caller refusal policy.
+  Future<http.StreamedResponse?> _openTurnStream(
     Uri uri, {
     required Map<String, String> headers,
     required String payload,
@@ -1437,6 +1452,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     required Duration openTimeout,
   }) async {
     final abort = Completer<void>();
+    _turnAbort = abort;
     final request =
         http.AbortableRequest('POST', uri, abortTrigger: abort.future)
           ..headers.addAll(headers)
@@ -1447,7 +1463,10 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
           .send(request)
           .timeout(openTimeout);
 
-      if (!mounted) return null;
+      if (!mounted) {
+        _abortTurnRequest();
+        return null;
+      }
 
       if (streamedResponse.statusCode != 200) {
         // The refusal body read carries the same bound as the send: a
@@ -1458,12 +1477,14 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
             .bytesToString()
             .timeout(openTimeout);
         await onRefusal(refusalBody, streamedResponse.statusCode);
+        // The refusal was answered in full: nothing left to abort.
+        _turnAbort = null;
         return null;
       }
-      return _OpenedTurnStream(streamedResponse, abort);
+      return streamedResponse;
     } catch (_) {
       // The send was abandoned (failure or timeout): abort it for real.
-      if (!abort.isCompleted) abort.complete();
+      _abortTurnRequest();
       rethrow;
     }
   }
@@ -1490,8 +1511,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// run (the POST /decision response is an SSE stream of exactly the
   /// same frames, so the resumed answer renders exactly like a new
   /// answer).
-  void _beginTurnStream(_OpenedTurnStream opened) async {
-    final http.StreamedResponse streamedResponse = opened.response;
+  void _beginTurnStream(http.StreamedResponse streamedResponse) async {
     String? streamQueryId;
     String accumulatedContent = '';
     // The last server error frame's prose: an error frame is the turn's
@@ -1568,8 +1588,8 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     }
 
     /// Ends the turn as errored: the partial answer is kept, the caption
-    /// fills an empty turn, and the streaming state is released. The
-    /// request is aborted by the caller that owns the trigger.
+    /// fills an empty turn, the streaming state is released and the
+    /// request is aborted.
     void failTurn({String? message, String? errorKey}) {
       if (turnSettled) return;
       turnSettled = true;
@@ -1597,19 +1617,18 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
           ? tr(errorKey)
           : (message?.isNotEmpty == true ? message : null);
       if (caption != null) NotificationService.error(caption);
+      _abortTurnRequest();
     }
 
     /// The silence watch, the web idle watch's twin: armed before the
     /// first frame and re-armed on every parsed frame, it ends the turn
-    /// when the stream goes silent past the turn budget. It finalizes
-    /// FIRST and aborts after: the abort reaches the client as an error
-    /// injected into the stream, but the turn is already settled.
+    /// when the stream goes silent past the turn budget.
     void armStreamIdleWatch() {
       _streamIdleTimer?.cancel();
-      _streamIdleTimer = Timer(_turnStreamBudget, () {
-        failTurn(errorKey: 'chatbot.streamTimeout');
-        opened.abort();
-      });
+      _streamIdleTimer = Timer(
+        _turnStreamBudget,
+        () => failTurn(errorKey: 'chatbot.streamTimeout'),
+      );
     }
 
     try {
@@ -1718,6 +1737,12 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                     if (queryTranslationStatus != null) {
                       streamAnswerTranslationStatus = queryTranslationStatus;
                     }
+                    // The answer is complete: the silence watch is
+                    // disarmed, exactly as the web clears it on `done`,
+                    // so a connection kept open past the last frame can
+                    // never flip a finished answer to errored.
+                    _streamIdleTimer?.cancel();
+                    _streamIdleTimer = null;
                   case SseErrorEvent(:final message, :final code):
                     // The error frame is the turn's terminal (the web
                     // failStream stops consuming here): finalize as
@@ -1897,6 +1922,8 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                 );
                 widget.onRelatedDocumentsUpdate(_relatedDocuments);
               }
+              // The turn completed: its request needs no abort.
+              _turnAbort = null;
               _updateQuickHelpVisibility();
             },
             onError: (error) {
@@ -1933,6 +1960,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         'content': _failureMessage(e),
         'timestamp': DateTime.now().toIso8601String(),
         'isSaved': false,
+        'isError': true,
       });
     });
     NotificationService.error(_failureMessage(e));
@@ -1980,6 +2008,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       _agentPauseDeciding = true;
     });
 
+    _abortTurnRequest();
     _streamSubscription?.cancel();
     _streamSubscription = null;
 
@@ -1996,7 +2025,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       '$base/api/queries/$queryId/agent-pause/$pauseId/decision',
     );
     try {
-      final opened = await _openTurnStream(
+      final streamedResponse = await _openTurnStream(
         uri,
         headers: {
           'Content-Type': 'application/json',
@@ -2035,7 +2064,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
           NotificationService.error(_decisionFailureMessage(body));
         },
       );
-      if (opened == null) return;
+      if (streamedResponse == null) return;
 
       setState(() {
         // The decided pause leaves the transcript: a paused turn never
@@ -2045,7 +2074,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         _resetAgentActivityLine();
       });
 
-      _beginTurnStream(opened);
+      _beginTurnStream(streamedResponse);
     } catch (e) {
       debugPrint('[SSE] Decision error: $e');
       if (!mounted) return;
@@ -2703,6 +2732,9 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       for (int i = 0; i < _messages.length; i++) {
         final msg = _messages[i];
         if (msg['isSaved'] == true) continue;
+        // A failed turn is not history (the web's isStorableTurn refuses an
+        // errored message): saving it would reload as a normal answer.
+        if (msg['isError'] == true) continue;
 
         // CRITICAL: We save msg['content'] (Visible prompt), NOT actualContent (hidden prompt).
         // This ensures the user sees exactly what they clicked in history.
@@ -4070,23 +4102,5 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         ],
       ),
     );
-  }
-}
-
-/// An opened turn stream and the trigger that aborts its request.
-///
-/// The opener hands it on so the stream's silence watch can abort the
-/// REAL request ([http.AbortableRequest]): a client that supports
-/// abortion injects a `RequestAbortedException` into the stream and
-/// closes it. The turn is finalized by the watch itself, so the abort is
-/// the transport half only.
-class _OpenedTurnStream {
-  _OpenedTurnStream(this.response, this._abort);
-
-  final http.StreamedResponse response;
-  final Completer<void> _abort;
-
-  void abort() {
-    if (!_abort.isCompleted) _abort.complete();
   }
 }

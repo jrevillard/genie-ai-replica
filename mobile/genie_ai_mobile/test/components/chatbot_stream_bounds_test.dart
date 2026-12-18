@@ -4,7 +4,9 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:genie_ai_mobile/utils/theme_manager.dart';
 import 'package:http/http.dart' as http;
 
 import '../helpers/chatbot_harness.dart';
@@ -159,6 +161,46 @@ void main() {
     await tester.pump();
 
     expect(aborted, isTrue);
+    // The failed turn reads as errored, not as a normal answer.
+    final body = tester.widget<MarkdownBody>(find.byType(MarkdownBody).last);
+    expect(body.styleSheet?.p?.color, ThemeManager().tokens.danger);
+  });
+
+  testWidgets('leaving the chat aborts the opening request', (tester) async {
+    final client = _HangingStreamMockClient(tree);
+
+    await mountAndSend(tester, client);
+    bool aborted = false;
+    unawaited(client.abortTrigger!.then((_) => aborted = true));
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+
+    expect(aborted, isTrue);
+    // Drain the opener's own timeout so no timer outlives the test.
+    await tester.pump(const Duration(seconds: 301));
+  });
+
+  testWidgets('a done frame disarms the silence watch', (tester) async {
+    final controller = StreamController<Uint8List>();
+    final client = _StreamMockClient(tree, controller);
+
+    await mountAndSend(tester, client);
+    controller.add(
+      _frames([
+        {'type': 'done', 'queryId': 'q-done'},
+      ]),
+    );
+    await tester.pump();
+
+    await tester.pump(const Duration(seconds: 301));
+    await tester.pump();
+
+    expect(
+      find.text('The assistant is not responding — the request timed out.'),
+      findsNothing,
+    );
+    await controller.close();
   });
 
   testWidgets(

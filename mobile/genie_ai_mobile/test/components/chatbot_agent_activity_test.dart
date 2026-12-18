@@ -906,6 +906,32 @@ void main() {
     return assistantBodies.single['metadata'] as Map<String, dynamic>;
   }
 
+  testWidgets('the save skips an errored turn', (tester) async {
+    final chatKey = GlobalKey<ChatBotComponentState>();
+    final saving = _SavingStreamMockClient(tree);
+    final controller = await mountStreaming(
+      tester,
+      mock: saving,
+      chatKey: chatKey,
+    );
+
+    controller.add(
+      _frames([
+        {'type': 'error', 'message': 'Agent run failed', 'code': 'AGENT_ERROR'},
+      ]),
+    );
+    await controller.close();
+    await tester.pumpAndSettle();
+
+    await chatKey.currentState!.saveConversation();
+    await tester.pumpAndSettle();
+
+    expect(
+      saving.savedMessageBodies.where((body) => body['sender'] == 'assistant'),
+      isEmpty,
+    );
+  });
+
   testWidgets(
     'the save omits translation_status when no translation was delivered',
     (tester) async {

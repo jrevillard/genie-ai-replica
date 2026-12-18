@@ -5319,7 +5319,9 @@ test:backend-keycloak:
       command: ["start-dev"]
       variables:
         KC_BOOTSTRAP_ADMIN_USERNAME: "admin"
-        KC_BOOTSTRAP_ADMIN_PASSWORD: "ci-keycloak-placeholder"
+        # Anchored: the job's KEYCLOAK_TEST_ADMIN_PASSWORD below must stay
+        # the same literal, or the master-token mint fails the suite.
+        KC_BOOTSTRAP_ADMIN_PASSWORD: &kc_bootstrap_pw "ci-keycloak-placeholder"
         KC_HTTP_RELATIVE_PATH: "/auth"
     - name: arangodb/arangodb:3.12.4
       alias: arangodb
@@ -5331,7 +5333,7 @@ test:backend-keycloak:
     # on top of it either way.
     KEYCLOAK_TEST_URL: "http://keycloak:8080/auth"
     KEYCLOAK_TEST_ADMIN_USER: "admin"
-    KEYCLOAK_TEST_ADMIN_PASSWORD: "ci-keycloak-placeholder"
+    KEYCLOAK_TEST_ADMIN_PASSWORD: *kc_bootstrap_pw
     ARANGO_TEST_URL: "http://arangodb:8529"
     ARANGO_TEST_USER: "root"
     ARANGO_TEST_PASSWORD: "ci-husk-gate-placeholder"
@@ -5346,7 +5348,7 @@ test:backend-keycloak:
   script:
     - cd "$CI_PROJECT_DIR/components/gov-chat-backend"
     - mkdir -p reports
-    - npx jest __tests__/integration --testPathPattern "integration/keycloak-admin-api" --maxWorkers=2 --workerIdleMemoryLimit=500MB --json --outputFile=reports/jest-integration-keycloak.json
+    - npx jest --testPathPattern "integration/keycloak-admin-api" --maxWorkers=2 --workerIdleMemoryLimit=500MB --json --outputFile=reports/jest-integration-keycloak.json
     # The suite SKIPs itself when KEYCLOAK_TEST_URL is unset: a job that
     # lost the variable would go green having run nothing.
     - node -e "const r = require('./reports/jest-integration-keycloak.json'); if (!r.numPassedTests) { console.error('no Keycloak-backed test ran (' + r.numPassedTests + ' passed) — the suite was skipped'); process.exit(1); }"
@@ -5403,7 +5405,9 @@ test:docrepo-dataprep:
         - "components/gov-chat-backend/src/adapters/local-fs/**/*"
         # The JIT whitelist whose shape updateOwnProfile forwards.
         - "components/gov-chat-backend/src/domain/user/**/*"
-        - "components/gov-chat-backend/__tests__/integration/**/*"
+        # Its own suite file (the arango job keeps the whole-directory glob;
+        # this job needs only its own suite self-triggering).
+        - "components/gov-chat-backend/__tests__/integration/keycloak-admin-api.test.js"
         - "configs/keycloak/**/*"
         - "components/shared/**/*"
         - "components/gov-chat-backend/package.json"
@@ -5462,7 +5466,7 @@ test:backend-redis:
   script:
     - cd "$CI_PROJECT_DIR/components/gov-chat-backend"
     - mkdir -p reports
-    - npx jest __tests__/integration --testPathPattern "integration/cache-client.redis" --maxWorkers=2 --workerIdleMemoryLimit=500MB --json --outputFile=reports/jest-integration-redis.json
+    - npx jest --testPathPattern "integration/cache-client.redis" --maxWorkers=2 --workerIdleMemoryLimit=500MB --json --outputFile=reports/jest-integration-redis.json
     # The suite SKIPs itself when REDIS_TEST_URL is unset: a job that lost
     # the variable would go green having run nothing.
     - node -e "const r = require('./reports/jest-integration-redis.json'); if (!r.numPassedTests) { console.error('no Redis-backed test ran (' + r.numPassedTests + ' passed) — the suite was skipped'); process.exit(1); }"
@@ -5480,7 +5484,8 @@ test:backend-redis:
         # The invalidation publisher: the suite pins its channel, its
         # payload shape and the delivery itself.
         - "components/gov-chat-backend/src/host/identity/user-provisioning-service.js"
-        - "components/gov-chat-backend/__tests__/integration/**/*"
+        # Its own suite file (the arango job keeps the whole-directory glob).
+        - "components/gov-chat-backend/__tests__/integration/cache-client.redis.test.js"
         - "components/gov-chat-backend/package.json"
         - "components/gov-chat-backend/package-lock.json"
         - "docker-compose.yaml"

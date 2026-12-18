@@ -386,13 +386,21 @@ const keycloakProxyService = {
       throw this._mapKeycloakError(current.status, currentText, '/account');
     }
     // The 200 body can still be the account console's HTML (an
-    // intermediary that stripped the Accept header): parse it guarded so
-    // the failure stays a typed Keycloak error, not a raw SyntaxError.
+    // intermediary that stripped the Accept header). The failure class is
+    // named HERE — the status→message mapper translates HTTP errors, and a
+    // 200 body that is not JSON is not one — so the diagnostic says what
+    // actually happened instead of "Keycloak API error: 200".
     let representation;
     try {
       representation = JSON.parse(currentText);
     } catch (err) {
-      throw this._mapKeycloakError(current.status, currentText, '/account', err);
+      const error = new Error('the Keycloak account endpoint answered a non-JSON body', { cause: err });
+      error.status = 502; // upstream answered, but not with the API contract
+      logger.error('[KeycloakProxy] Account API returned a non-JSON 200 body', {
+        contentType: current.headers.get('content-type'),
+        body: currentText.substring(0, 200)
+      });
+      throw error;
     }
 
     const response = await fetch(url, {

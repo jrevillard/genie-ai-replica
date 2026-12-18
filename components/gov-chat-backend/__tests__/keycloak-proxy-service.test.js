@@ -862,6 +862,15 @@ describe('keycloak-proxy-service', () => {
       expect(error.status).toBe(404);
     });
 
+    it('should map an /account 404 to the endpoint, not a phantom user', () => {
+      // On the Account API a 404 means the route itself is missing (wrong
+      // realm, wrong path) — the diagnostic must not send the operator
+      // chasing a nonexistent user.
+      const error = keycloakProxyService._mapKeycloakError(404, 'Not found', '/account');
+      expect(error.message).toBe('Keycloak account endpoint not found');
+      expect(error.status).toBe(404);
+    });
+
     it('should map 403 to insufficient permissions', () => {
       const error = keycloakProxyService._mapKeycloakError(403, 'Forbidden', '/users/x');
       expect(error.message).toBe('Insufficient permissions for Keycloak operation');

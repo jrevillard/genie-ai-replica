@@ -209,7 +209,13 @@ describe('conversation store — agent pause', () => {
       expect(entry.isStreaming).toBe(false);
     });
 
-    it('a network error leaves the card and the partial content intact', async () => {
+    // Both error shapes the non-refused branch takes: a status-less transport
+    // error and a 5xx. The 5xx pins the refusal boundary's upper bound
+    // (isRefusedRequest is 4xx-only) on this path.
+    it.each([
+      ['a transport error', () => new TypeError('Failed to fetch')],
+      ['a 5xx', () => Object.assign(new Error('bad gateway'), { status: 502 })]
+    ])('%s leaves the card and the partial content intact', async (_label, makeError) => {
       const store = createStoreWithConversation();
       await startPausedTurn(store);
       lastMessage(store).content = 'Let me check the calendar…';
@@ -220,18 +226,17 @@ describe('conversation store — agent pause', () => {
         decision: { call_index: 0, approve: true }
       });
       const callbacks = mockSubmitDecisionStream.mock.calls.at(-1)[3];
-      callbacks.onError(new TypeError('Failed to fetch'));
+      callbacks.onError(makeError());
 
       const msg = lastMessage(store);
       expect(msg.agentPause).toBeDefined();
       expect(msg.content).toBe('Let me check the calendar…');
-      // The card IS the retry: the transport failure never arms the
-      // question-level Retry over it (#2929), and the window closes so the
-      // card stays decidable.
+      // The card IS the retry: the failure never arms the question-level
+      // Retry over it, and the window closes so the card stays decidable.
       expect(msg.isError).toBeFalsy();
       expect(store.state.conversation.agentPauseDeciding).toBe(false);
       // The transport wording still reaches the user through the offline
-      // status line.
+      // status line (a refusal would keep the deployment online).
       expect(store.state.status.online).toBe(false);
     });
 

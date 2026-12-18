@@ -92,6 +92,19 @@ describeWithKeycloak('Keycloak Admin transport against a real Keycloak', () => {
     if (!put.ok) throw new Error(`user update: ${put.status}`);
   });
 
+  afterAll(async () => {
+    // best effort: leave the instance as found (CI is ephemeral, a dev
+    // Keycloak is not)
+    try {
+      const tok = await token(ADMIN_USER, ADMIN_PASSWORD);
+      const [user] = await (await adminCall(tok, `/master/users?username=${PLAIN_USER}`)).json();
+      if (user) await adminCall(tok, `/master/users/${user.id}`, { method: 'DELETE' });
+      await adminCall(tok, `/${REALM}`, { method: 'DELETE' });
+    } catch {
+      /* the target may be a throwaway instance */
+    }
+  });
+
   const makeAdmin = (minter) =>
     createKeycloakAdmin({
       fetchImpl: fetch,

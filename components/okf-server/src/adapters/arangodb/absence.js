@@ -90,7 +90,11 @@ function isArangoUniqueViolation(err) {
   if (!err) return false;
   // Normalized: a driver that stringifies the code ('1210') is the same race.
   const n = err.errorNum != null ? Number(err.errorNum) : null;
-  return n === 1210 || n === 1185 || err.code === 409 || err.statusCode === 409;
+  // A 409 with an errorNum that is NOT a unique violation (1200 revision
+  // conflict, 1205 collection locked) is a different fault: the status is
+  // only consulted when the driver gave no errorNum at all.
+  if (n != null) return n === 1210 || n === 1185;
+  return err.code === 409 || err.statusCode === 409;
 }
 
 /**

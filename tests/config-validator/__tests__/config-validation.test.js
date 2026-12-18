@@ -4436,8 +4436,7 @@ describe('the jest worker-memory cap contract (#1419)', () => {
       'test:doc-repo',
       'test:frontend',
       'test:okf-server',
-      'test:okf-server-arango',
-      'test:okf-server-keycloak'
+      'test:okf-server-integration'
     ]);
   });
 
@@ -4531,10 +4530,10 @@ describe('the jest worker-memory cap contract (#1419)', () => {
     expect(looking.length).toBeGreaterThanOrEqual(5);
     // Nothing outside the matcher's vocabulary except the pinned reader.
     expect(looking.filter((cmd) => !JEST_INVOCATION.test(cmd) && !isJestReportReader(cmd))).toEqual([]);
-    // The pin is not vacuous: exactly the three report readers - the
-    // BFF's test:backend-arango, OKF's arango and keycloak gates - ride
-    // the exemption today.
-    expect(looking.filter((cmd) => isJestReportReader(cmd))).toHaveLength(3);
+    // The pin is not vacuous: exactly the two report readers - the
+    // BFF's test:backend-arango and OKF's full-stack integration gate -
+    // ride the exemption today.
+    expect(looking.filter((cmd) => isJestReportReader(cmd))).toHaveLength(2);
   });
 
   test('an exotic runner spelling is looking-but-unmatched (#1676)', () => {
@@ -4680,9 +4679,15 @@ describe('the test:e2e name exclusion stays root-only (#1674)', () => {
 // different build than production is the drift it exists to catch.
 describe('the backing-service images are version-aligned across compose, chart and CI', () => {
   const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf-8');
+  // The chart TEMPLATES carry hardcoded fallbacks too (the arango image is
+  // not even a value): every place an image can be pinned is scanned.
+  const templateFiles = fs
+    .readdirSync(path.join(ROOT, 'charts/genieai-umbrella/templates'), { recursive: true })
+    .filter((f) => /\.ya?ml$/.test(f))
+    .map((f) => path.join('charts/genieai-umbrella/templates', f));
   const versionsOf = (pattern) => {
     const found = new Set();
-    for (const rel of ['docker-compose.yaml', 'charts/genieai-umbrella/values.yaml', '.gitlab-ci.yml']) {
+    for (const rel of ['docker-compose.yaml', 'charts/genieai-umbrella/values.yaml', '.gitlab-ci.yml', ...templateFiles]) {
       for (const m of read(rel).matchAll(pattern)) found.add(m[1]);
     }
     return [...found].sort();

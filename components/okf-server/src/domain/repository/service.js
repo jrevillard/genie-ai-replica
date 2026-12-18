@@ -837,7 +837,7 @@ function createRepositoryService(deps) {
         // abort the delete before the cascade runs (!1491 review round).
         // The knob arrives INJECTED (deps.deleteGraceHours, wired from
         // process.env by the composition root) - a domain never reads env.
-        const graceHoursParsed = parseInt(deps.deleteGraceHours || '168', 10);
+        const graceHoursParsed = parseInt(deps.deleteGraceHours ?? '168', 10);
         const graceHours = Number.isFinite(graceHoursParsed) && graceHoursParsed >= 0 ? graceHoursParsed : 168;
         const now = deps.clock ? deps.clock() : new Date();
         const ts = isoUtc(now);

@@ -5410,6 +5410,9 @@ test:docrepo-dataprep:
         # helpers it imports.
         - "components/gov-chat-backend/__tests__/integration/keycloak-admin-api.test.js"
         - "components/gov-chat-backend/__tests__/integration/helpers/**/*"
+        # The suite virtual-mocks the shared ioredis stub; the arango job
+        # carries the same glob.
+        - "components/gov-chat-backend/__tests__/mocks/**/*"
         - "configs/keycloak/**/*"
         - "components/shared/**/*"
         - "components/gov-chat-backend/package.json"

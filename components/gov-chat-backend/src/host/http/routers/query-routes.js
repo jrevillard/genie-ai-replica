@@ -164,8 +164,8 @@ const interruptedMetadata = (captured) => ({ ...(captured || emptyStreamMetadata
 //   - the client holds part of an answer → the upstream died mid-answer: it
 //     is told the stream terminated, never how the socket died, and never
 //     that nothing arrived.
-const streamFailureMessage = (clientHasAnswer) =>
-  clientHasAnswer ? 'the upstream stream terminated' : SEAM_NO_ANSWER_MESSAGE;
+const streamFailureMessage = (clientHoldsAnswer) =>
+  clientHoldsAnswer ? 'the upstream stream terminated' : SEAM_NO_ANSWER_MESSAGE;
 
 // Did the UPSTREAM answer (an HTTP response), as opposed to failing on the
 // wire or before the call? Only an answer keeps its own prose on the wire
@@ -604,15 +604,6 @@ module.exports = (queryService) => {
       const streamRelay = useStreamingTranslation
         ? createStreamUnitRelay({ res, translator, targetLanguage, queryId })
         : null;
-      // Did any answer text reach the CLIENT? The two paths answer the
-      // question differently: without the relay every chunk is written as it
-      // arrives, so the answer text IS what the client holds; with the relay
-      // the English source is buffered until a unit boundary completes, so
-      // the upstream can have spoken while the client holds nothing (the
-      // buffered text is dropped when the stream breaks before the flush).
-      // The broken stream's sentence turns on this fact, never on what the
-      // upstream said.
-      const clientHasAnswer = () => (streamRelay ? streamRelay.hasDeliveredContent() : fullResponseText !== '');
 
       const doHandleStreamDone = async (skipRoutedGraphs = false) => {
         if (doneState.handled || res.writableEnded) return;
@@ -711,7 +702,16 @@ module.exports = (queryService) => {
         // diagnostic); the client answers the lane's user-facing vocabulary —
         // the shared no-answer sentence when it holds no answer, the
         // terminated sentence when it holds part of one.
-        const message = streamFailureMessage(clientHasAnswer());
+        // Did any answer text reach the CLIENT? The two paths answer the
+        // question differently: without the relay every chunk is written as it
+        // arrives, so the answer text IS what the client holds; with the relay
+        // the English source is buffered until a unit boundary completes, so
+        // the upstream can have spoken while the client holds nothing (the
+        // buffered text is dropped when the stream breaks before the flush).
+        // The broken stream's sentence turns on this fact, never on what the
+        // upstream said.
+        const clientHoldsAnswer = streamRelay ? streamRelay.hasDeliveredContent() : fullResponseText !== '';
+        const message = streamFailureMessage(clientHoldsAnswer);
         if (!res.headersSent) {
           // The deployed order writes the SSE headers before the upstream
           // call, so the response is already an SSE stream here; the branch
@@ -782,6 +782,15 @@ module.exports = (queryService) => {
         // would be written to a destroyed socket — an error nobody reads.
         return;
       }
+      // The upstream ANSWERED (chatqna refused the turn): the recorded
+      // V02 contract has the client see the upstream's status prose — a
+      // 422 becomes an SSE error frame with it. Every other failure
+      // (transport, setup, the database) never reaches the client with
+      // its raw text: the lane's user-facing sentence answers, and
+      // nothing could have reached the client anyway — the only awaits
+      // in this block precede the upstream call.
+      const message = upstreamAnswered(error) ? error.message : SEAM_NO_ANSWER_MESSAGE;
+
       if (!res.headersSent) {
         if (error.statusCode === 401) {
           // An expired/invalid bearer caught during fan-out
@@ -802,20 +811,11 @@ module.exports = (queryService) => {
           // an upstream failure — the upstream was never called. (No query
           // id in the log: the failure precedes the query's own creation.)
         } else {
-          // The upstream ANSWERED (chatqna refused the turn): the recorded
-          // V02 contract has the client see the upstream's status prose — a
-          // 422 becomes an SSE error frame with it. Every other failure
-          // (transport, setup, the database) never reaches the client with
-          // its raw text: the lane's user-facing sentence answers, and
-          // nothing could have reached the client anyway — the only awaits
-          // in this block precede the upstream call.
-          const message = upstreamAnswered(error) ? error.message : SEAM_NO_ANSWER_MESSAGE;
           res.status(500).json({ error: 'STREAM_ERROR', message });
         }
       } else {
         // The same contract on the SSE frame: the upstream's answer keeps its
         // recorded prose, every other failure answers the lane's vocabulary.
-        const message = upstreamAnswered(error) ? error.message : SEAM_NO_ANSWER_MESSAGE;
         writeSSEFrame(res, { type: 'error', message, code: 'STREAM_ERROR' });
         res.end();
       }

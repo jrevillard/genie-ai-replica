@@ -1060,11 +1060,16 @@ describe('QueryService', () => {
       const data = { userId: 'u1', sessionId: 's1' };
       // A TYPED caller error: the request is invalid, and the route renders
       // it with its own status and message — the caller error is never
-      // dressed as an upstream failure (#2906).
-      await expect(queryService.initStreamQuery(data, {})).rejects.toThrow('Missing required query data');
+      // dressed as an upstream failure (#2906). The BRAND is what the route
+      // grades (isClientError reads isAppError), the TYPE is what makes it a
+      // validation error. Shape, not class identity: jest.isolateModules
+      // loads a second copy of middleware/errors.js, so instanceof would
+      // compare two distinct classes.
       await expect(queryService.initStreamQuery(data, {})).rejects.toMatchObject({
+        name: 'ValidationError',
         isAppError: true,
-        statusCode: 400
+        statusCode: 400,
+        message: 'Missing required query data. Fields: messages'
       });
     });
 

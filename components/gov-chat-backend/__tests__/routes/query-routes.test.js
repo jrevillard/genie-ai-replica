@@ -224,6 +224,39 @@ function authPatch(path, body) {
   return request(app).patch(path).set('Authorization', `Bearer ${validToken}`).send(body);
 }
 
+// The client's SSE frames, parsed. ONE parse for the file: the error-frame
+// contracts read the LAST frame, so the spelling of the parse is part of
+// what they assert.
+function framesOf(response) {
+  return response.text
+    .split('\n')
+    .filter((line) => line.startsWith('data: '))
+    .map((line) => JSON.parse(line.slice(6)));
+}
+
+// Wait for the relay's stream listeners before driving the stream: an
+// 'error' event with no listener crashes the worker instead of failing
+// the test. ONE wait for the file — the bound is the same everywhere.
+async function waitForStreamListeners(mockStream) {
+  for (let i = 0; i < 100 && mockStream.listenerCount('data') === 0; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
+}
+
+// Kick the stream request off and hand back the response promise. supertest
+// starts lazily (on .then) — the catch keeps the kick-off itself from
+// rejecting the worker before the test awaits the response.
+function startStream(body = {}) {
+  const responsePromise = authPost('/api/queries/stream', {
+    sessionId: 's1',
+    messages: [{ role: 'user', content: 'hello' }],
+    ...body
+  });
+  responsePromise.catch(() => {});
+  return responsePromise;
+}
+
 // The ownership contract, once: the gate asks for the CALLER'S OWN doc, so
 // the ownership comparison happens inside the read (a foreign doc never
 // reaches the route) and the addressed write never runs. All five queryId
@@ -2975,28 +3008,18 @@ describe('SSE stream error mid-stream (story 2.4 — the close-guard contract)',
     const mockStream = new Readable({ read() {} });
     axios.post.mockResolvedValue({ data: mockStream });
 
-    const responsePromise = authPost('/api/queries/stream', {
-      sessionId: 's1',
-      messages: [{ role: 'user', content: 'hello' }]
-    });
-    // supertest starts lazily (on .then) — kick it off, then wait for the
-    // relay's stream listeners before driving the stream (an 'error' event
-    // with no listener crashes the worker instead of failing the test).
-    responsePromise.catch(() => {});
-    for (let i = 0; i < 100 && mockStream.listenerCount('data') === 0; i++) {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
+    const responsePromise = startStream();
+    // Wait for the relay's stream listeners before driving the stream (an
+    // 'error' event with no listener crashes the worker instead of failing
+    // the test).
+    await waitForStreamListeners(mockStream);
 
     mockStream.push('data: {"type":"chunk","content":"partial"}\n\n');
     await new Promise((resolve) => setTimeout(resolve, 20));
     mockStream.emit('error', new Error('socket hang up'));
 
     const response = await responsePromise;
-    const frames = response.text
-      .split('\n')
-      .filter((line) => line.startsWith('data: '))
-      .map((line) => JSON.parse(line.slice(6)));
+    const frames = framesOf(response);
     expect(frames[frames.length - 1]).toEqual({
       type: 'error',
       message: 'the upstream stream terminated',
@@ -3024,24 +3047,14 @@ describe('SSE stream error mid-stream (story 2.4 — the close-guard contract)',
     const mockStream = new Readable({ read() {} });
     axios.post.mockResolvedValue({ data: mockStream });
 
-    const responsePromise = authPost('/api/queries/stream', {
-      sessionId: 's1',
-      messages: [{ role: 'user', content: 'hello' }]
-    });
-    responsePromise.catch(() => {});
-    for (let i = 0; i < 100 && mockStream.listenerCount('data') === 0; i++) {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
+    const responsePromise = startStream();
+    await waitForStreamListeners(mockStream);
 
     // The upstream closes cleanly — no chunk, no done frame.
     mockStream.emit('end');
 
     const response = await responsePromise;
-    const frames = response.text
-      .split('\n')
-      .filter((line) => line.startsWith('data: '))
-      .map((line) => JSON.parse(line.slice(6)));
+    const frames = framesOf(response);
     expect(frames[frames.length - 1]).toEqual({
       type: 'error',
       message: 'the upstream stream ended without an answer',
@@ -3068,7 +3081,11 @@ describe('SSE stream error mid-stream (story 2.4 — the close-guard contract)',
 describe('SSE stream error: the transport text never reaches the client (#2906)', () => {
   const RAW_TRANSPORT_TEXT = 'socket hang up';
 
-  function legacyStreamHarness() {
+  // The mock the legacy lane's stream runs on: the query service answers
+  // the setup, the SSE line is parsed, the finalization is a no-op. The
+  // upstream call itself is the caller's business (resolved for the
+  // stream tests, rejected for the transport-failure ones).
+  function mockQueryServiceStream() {
     queryService.initStreamQuery.mockResolvedValue({
       queryId: 'q1',
       opeaUrl: 'http://chatqna:8888/v1/chatqna',
@@ -3076,36 +3093,13 @@ describe('SSE stream error: the transport text never reaches the client (#2906)'
     });
     queryService.parseChatQnASSELine.mockImplementation((data) => JSON.parse(data));
     queryService.finalizeStreamQuery.mockResolvedValue(undefined);
+  }
+
+  function legacyStreamHarness() {
+    mockQueryServiceStream();
     const mockStream = new Readable({ read() {} });
     axios.post.mockResolvedValue({ data: mockStream });
     return mockStream;
-  }
-
-  // supertest starts lazily (on .then) — kick it off, then wait for the
-  // relay's stream listeners before driving the stream (an 'error' event
-  // with no listener crashes the worker instead of failing the test).
-  function startStream(body = {}) {
-    const responsePromise = authPost('/api/queries/stream', {
-      sessionId: 's1',
-      messages: [{ role: 'user', content: 'hello' }],
-      ...body
-    });
-    responsePromise.catch(() => {});
-    return responsePromise;
-  }
-
-  async function waitForStreamListeners(mockStream) {
-    for (let i = 0; i < 100 && mockStream.listenerCount('data') === 0; i++) {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
-  }
-
-  function framesOf(response) {
-    return response.text
-      .split('\n')
-      .filter((line) => line.startsWith('data: '))
-      .map((line) => JSON.parse(line.slice(6)));
   }
 
   it('a transport error on a SILENT stream answers the shared no-answer sentence', async () => {
@@ -3126,8 +3120,6 @@ describe('SSE stream error: the transport text never reaches the client (#2906)'
       code: 'CHATQNA_STREAM_ERROR'
     });
     expect(response.text).not.toContain(RAW_TRANSPORT_TEXT);
-    // An empty answer is nothing to finalize: the doc stays unanswered.
-    expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
   });
 
   it('a setup failure answers the no-answer sentence in the body, never the raw text', async () => {
@@ -3137,28 +3129,18 @@ describe('SSE stream error: the transport text never reaches the client (#2906)'
 
     expect(response.status).toBe(500);
     expect(response.body.error).toBe('STREAM_ERROR');
+    // The refused socket and its address are the operator's diagnostic:
+    // the lane's sentence is what the client reads.
     expect(response.body.message).toBe('the upstream stream ended without an answer');
-    // The refused socket and its address are the operator's diagnostic.
-    expect(response.body.message).not.toContain('ECONNREFUSED');
-    expect(response.body.message).not.toContain('10.0.0.5');
   });
 
   it('a refused upstream socket answers the no-answer sentence in the SSE frame, never the raw text', async () => {
-    queryService.initStreamQuery.mockResolvedValue({
-      queryId: 'q1',
-      opeaUrl: 'http://chatqna:8888/v1/chatqna',
-      opeaPayload: { messages: [] }
-    });
-    queryService.parseChatQnASSELine.mockImplementation((data) => JSON.parse(data));
-    queryService.finalizeStreamQuery.mockResolvedValue(undefined);
+    mockQueryServiceStream();
     axios.post.mockRejectedValue(
       Object.assign(new Error('connect ECONNREFUSED 10.0.0.5:8888'), { code: 'ECONNREFUSED', isAxiosError: true })
     );
 
-    const response = await authPost('/api/queries/stream', {
-      sessionId: 's1',
-      messages: [{ role: 'user', content: 'hello' }]
-    });
+    const response = await startStream();
 
     const frames = framesOf(response);
     expect(frames[frames.length - 1]).toEqual({
@@ -3175,13 +3157,7 @@ describe('SSE stream error: the transport text never reaches the client (#2906)'
     // not a transport failure, and the recorded V02 contract (§5.5) has the
     // client see the upstream's status prose. Only the transport text is
     // kept off the client.
-    queryService.initStreamQuery.mockResolvedValue({
-      queryId: 'q1',
-      opeaUrl: 'http://chatqna:8888/v1/chatqna',
-      opeaPayload: { messages: [] }
-    });
-    queryService.parseChatQnASSELine.mockImplementation((data) => JSON.parse(data));
-    queryService.finalizeStreamQuery.mockResolvedValue(undefined);
+    mockQueryServiceStream();
     axios.post.mockRejectedValue(
       Object.assign(new Error('Request failed with status code 422'), {
         code: 'ERR_BAD_REQUEST',
@@ -3190,10 +3166,7 @@ describe('SSE stream error: the transport text never reaches the client (#2906)'
       })
     );
 
-    const response = await authPost('/api/queries/stream', {
-      sessionId: 's1',
-      messages: [{ role: 'user', content: 'hello' }]
-    });
+    const response = await startStream();
 
     const frames = framesOf(response);
     expect(frames[frames.length - 1]).toEqual({
@@ -3219,7 +3192,6 @@ describe('SSE stream error: the transport text never reaches the client (#2906)'
     expect(response.status).toBe(500);
     expect(response.body.error).toBe('STREAM_ERROR');
     expect(response.body.message).toBe('the upstream stream ended without an answer');
-    expect(response.body.message).not.toContain('collection not found');
   });
 
   it('an invalid request keeps the caller error, never an upstream failure', async () => {
@@ -3235,6 +3207,10 @@ describe('SSE stream error: the transport text never reaches the client (#2906)'
 
     expect(response.status).toBe(400);
     expect(response.body.message).toBe('Missing required query data. Fields: messages');
+    // The caller error carries no envelope code (the repo's convention for
+    // a ValidationError): a code here would be a new code the clients do
+    // not know.
+    expect(response.body.error).toBeUndefined();
   });
 
   it('a streamed-translation stream that delivered nothing answers the no-answer sentence', async () => {

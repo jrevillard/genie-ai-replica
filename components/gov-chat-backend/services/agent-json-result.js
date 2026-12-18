@@ -550,8 +550,9 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     // an upstream failure (502); 504 stays for the BFF-attributed deadline
     // teardown (the aborted case), so a retry policy or monitor keyed on
     // 504 never reads this rapid death as a timeout of its own making.
-    // This branch sees only an 'error' event; a close-only destroy is
-    // classified in the event-less gate below.
+    // This branch sees only an 'error' event; a close-only destroy sets no
+    // failure here and is classified by the gates below (the event-less
+    // gate when nothing spoke).
     failure = unavailable(SEAM_SPOKE_CUT_MESSAGE, controller.signal.aborted ? 504 : 502);
     // The upstream died before the final metadata: the doc
     // keeps its versions and reads `interrupted`. Latched — a deadline

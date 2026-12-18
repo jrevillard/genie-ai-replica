@@ -1051,13 +1051,17 @@ async function proxyAgentRun({
   // (#2905; the raw transport text stays in the 'error' handler's log
   // event). The relay fact is `interrupted` on both paths (the one-shot
   // latch keeps a deadline's earlier `timed_out`).
-  const finishStreamEnding = (spokenMessage) => {
+  const finishStreamEnding = () => {
     if (!seamContentSeen) {
       // The no-answer fact under the event suffix the JSON entry and this
       // file's own 'end' path use — one suffix to grep on both entries.
       logger.error('AgentFrameWriter.agent_stream_ended_without_answer', { queryId });
     }
-    finishWithErrorFrame(seamContentSeen ? spokenMessage : SEAM_NO_ANSWER_MESSAGE, 'AGENT_STREAM_ERROR', 'interrupted');
+    finishWithErrorFrame(
+      seamContentSeen ? SEAM_SPOKE_CUT_MESSAGE : SEAM_NO_ANSWER_MESSAGE,
+      'AGENT_STREAM_ERROR',
+      'interrupted'
+    );
   };
 
   // Multi-byte UTF-8 characters can split across chunk boundaries — decode on
@@ -1104,7 +1108,7 @@ async function proxyAgentRun({
     // terminal, and the sibling JSON consumer does not flush the remainder
     // on that ending either — both entries judge the same bytes the same
     // way (the canonical rationale lives at flushTrailingFrame above).
-    finishStreamEnding(SEAM_SPOKE_CUT_MESSAGE);
+    finishStreamEnding();
   });
 
   stream.on('end', () => {
@@ -1152,7 +1156,7 @@ async function proxyAgentRun({
       doAgentTerminal();
       return;
     }
-    finishStreamEnding(SEAM_SPOKE_CUT_MESSAGE);
+    finishStreamEnding();
   });
 }
 

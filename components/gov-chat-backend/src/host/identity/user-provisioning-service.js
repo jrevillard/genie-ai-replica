@@ -612,8 +612,10 @@ const userProvisioningService = {
       // stacked 1210 race can end this run on an ACTIVE target whose
       // re-targeted write reactivates nothing, and a gate-time line would
       // over-claim exactly like the stale-flag bug #2935 fixed. The
-      // end-of-run classification below logs the reactivation when a write
-      // actually landed.
+      // end-of-run classification logs the reactivation when the run
+      // completes with a landed write; a #1440 erasure inside the window
+      // returns at the tombstone instead, where the removal line is the
+      // audit of record.
     }
 
     // Whether a recovery arm rediscovered a soft-deleted document and its

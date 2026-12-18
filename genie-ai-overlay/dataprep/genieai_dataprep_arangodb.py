@@ -1299,8 +1299,8 @@ def _serving_model_window(endpoint: str, model: str | None = None) -> tuple[int,
                 # by coin flip, and "align the override" must not read as
                 # aligning with a window nobody confirmed.
                 served = (
-                    f"the first-listed window {endpoint} serves (the named model {model} is "
-                    f"ambiguous — its name fits several ids, the first-listed entry decided)"
+                    f"the first-listed window {endpoint} serves — the named model {model} is "
+                    f"ambiguous, its name fits several ids, the first-listed entry decided"
                 )
             else:
                 served = f"the first-listed window {endpoint} serves"

@@ -525,12 +525,45 @@ describe('ingestWorker._processOneJob (content-only — claim a parsed meta row 
     const res = await worker._processOneJob();
     expect(res).toEqual({ outcome: 'busy', concept_id: 'a' });
     const warns = logLines().map((l) => l.message);
-    // The probe failure is named before the fallback line is used.
-    expect(warns.some((m) => m.includes('the legacy-claim probe failed'))).toBe(true);
+    // The probe failure is named with THIS path's full composed tail — a
+    // tail swapped with the release path's would misdirect the operator.
+    expect(
+      warns.some((m) => m.includes('the legacy-claim probe failed — the miss is answered as released/reclaimed'))
+    ).toBe(true);
     // The fallback keeps its designed wording (the miss is a designed
     // outcome either way) — the warn marks the uncertainty, the fallback
     // states the miss.
     expect(warns.some((m) => m.includes('claim already released/reclaimed'))).toBe(true);
+  });
+
+  test('a FAILED legacy-claim probe on the release names the refusal answer', async () => {
+    // The release path's probe failure carries ITS tail: the refusal is
+    // answered as a lost lease, and the fallback lease-loss line follows —
+    // the composed wording must stay this site's own.
+    programQueries([
+      { repo_id: REPO, concept_id: 'a', graph_name: `OKF_${REPO}`, frontmatter: {}, body: '# a', ingest_attempts: 1 }
+    ]);
+    authedAxios.post.mockResolvedValueOnce({ status: 200 }); // the retract succeeds
+    authedAxios.post.mockRejectedValue(new Error('dataprep down')); // the KICK fails → the release
+    const programmed = mockDb.query.getMockImplementation();
+    mockDb.query.mockImplementation(async (q) => {
+      const text = queryText(q);
+      if (text.includes('nonce ==') && text.includes('UPDATE m WITH MERGE')) {
+        return { all: async () => [] }; // the release CAS misses
+      }
+      if (text.includes('nonce ==')) {
+        throw new Error('arangodb blip'); // the legacy-claim probe cannot run
+      }
+      return programmed(q);
+    });
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('error'); // the drain still reports its outcome
+    const warns = logLines().map((l) => l.message);
+    expect(
+      warns.some((m) => m.includes('the legacy-claim probe failed — the refusal is answered as a lost lease'))
+    ).toBe(true);
+    // The conservative fallback: the lease-loss wording stands.
+    expect(warns.some((m) => m.includes('the lease was lost'))).toBe(true);
   });
 
   // Issue #1391: the unclaim UPDATE races concurrent meta writers (rocksDB

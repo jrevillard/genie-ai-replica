@@ -763,7 +763,9 @@ function releaseLossReason(release) {
  * the two sites keep their own rules only for the states that are NOT loss
  * classes: a LANDED release and a NO-TOKEN one (never attempted — its own
  * bucket per site), and _releaseAndCount's non-loss states keep the cycle's
- * own outcome.
+ * own outcome. A state absent from the map falls to each site's default
+ * ('lease_lost' in deferralBucket — the UNEXECUTABLE release counts as a
+ * loss there, #2598's shape; the cycle's own outcome in _releaseAndCount).
  */
 const RELEASE_LOSS_BUCKETS = {
   refused: 'lease_lost',

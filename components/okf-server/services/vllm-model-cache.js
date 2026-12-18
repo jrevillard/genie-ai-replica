@@ -373,14 +373,25 @@ async function getServedWindow(baseUrl, { timeoutMs, apiKey, quiet = true, model
   try {
     const outcome = await sharedProbe(baseUrl, { timeoutMs, apiKey, quiet });
     const answer = { window: outcome.window ?? null, stale: Boolean(outcome.stale), error: outcome.err };
+    const modelsUrl = openAiModelsUrl(String(baseUrl || '').replace(/\/+$/, ''));
     // Nothing usable known — the Python twin's "fallback" tier (a null
     // first-listed window IS the no-answer posture): no reason, no gap
-    // warn. The consumer's ladder owns what null means.
-    if (!model || !outcome.windows) {
+    // warn. An EMPTY windows map is nothing known too (a proxy listing
+    // bare-string ids is a payload-shape problem, not proof the named
+    // model is absent — the twin answers 'unknown' for a falsy map). The
+    // consumer's ladder owns what null means.
+    if (!model || !outcome.windows || Object.keys(outcome.windows).length === 0) {
       return { ...answer, reason: answer.window === null ? null : 'first-listed' };
     }
     const { key, gap, candidates } = resolveWindowKey(outcome.windows, model);
     if (key !== null && outcome.windows[key] != null) {
+      // The gap CLOSED for this model: drop its latch signatures (the
+      // Python twin's _refresh_endpoint_warnings) so a gap that closes and
+      // later returns warns again instead of staying quiet for the
+      // process lifetime.
+      for (const signature of [..._namedWindowWarned]) {
+        if (signature.startsWith(`${modelsUrl}|${model}|`)) _namedWindowWarned.delete(signature);
+      }
       return { ...answer, window: outcome.windows[key], reason: 'named' };
     }
     // The named model has no usable window of its own (unlisted, its base
@@ -388,12 +399,7 @@ async function getServedWindow(baseUrl, { timeoutMs, apiKey, quiet = true, model
     // entry's window serves — the Python twin's posture — and the gap is
     // visible, once per (endpoint, model, gap).
     const why = gap || 'unusable';
-    warnNamedWindowGap(
-      openAiModelsUrl(String(baseUrl || '').replace(/\/+$/, '')),
-      model,
-      why,
-      why === 'ambiguous' ? candidates : []
-    );
+    warnNamedWindowGap(modelsUrl, model, why, why === 'ambiguous' ? candidates : []);
     return {
       ...answer,
       reason: answer.window === null ? null : why === 'ambiguous' ? 'ambiguous' : 'first-listed'

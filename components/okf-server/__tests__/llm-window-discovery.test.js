@@ -139,6 +139,18 @@ describe('#1205 — the window discovery tiers', () => {
 // entry, never from the first-listed one, or documents between the two
 // budgets are admitted by the ceiling gate and then truncated by dataprep.
 describe('#2888 — the named-model tier of the derivation', () => {
+  const ORIGINAL = {
+    DATAPREP_CONTEXTUAL_MODEL: process.env.DATAPREP_CONTEXTUAL_MODEL,
+    VLLM_MODEL_ID: process.env.VLLM_MODEL_ID
+  };
+
+  afterAll(() => {
+    for (const [key, value] of Object.entries(ORIGINAL)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
   beforeEach(() => {
     llmWindow._resetForTesting();
     logger.info.mockClear();

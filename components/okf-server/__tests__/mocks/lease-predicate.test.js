@@ -578,8 +578,11 @@ describe('a keyword-shaped value is a value (#2804)', () => {
     // The depth-0 FOR finder skips quoted literals; the shared name-end
     // walk must read the same way — a literal holding a clause keyword is a
     // VALUE, and the name capture ends at the first keyword OUTSIDE it. A
-    // walk that stops inside the literal reads a truncated name ('['a') and
-    // silently loses the scan-collection pin.
+    // walk that stops inside the literal reads a truncated name ('['a).
+    // What the walk fixes is the name REGION both readers read: the
+    // readers themselves still answer null for a quoted source (the
+    // identifier test rejects any region holding a quote), so this is the
+    // region rule made consistent, not a pin restoration.
     expect(nameEndAt("['a LIMIT b'] FILTER")).toBe(14);
     expect(nameEndAt('`my FOR col` FILTER')).toBe(13);
     // No literal in the region: the first clause keyword ends the name.

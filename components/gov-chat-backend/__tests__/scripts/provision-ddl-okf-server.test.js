@@ -107,12 +107,18 @@ describe('the okf-server DDL entry', () => {
       }),
       query: async (aql, bind) => queries.push({ aql, bind })
     };
+    // The stamp carries the floor of the second the DDL ran in: read the
+    // bound BEFORE the call so a wall-clock second tick between the DDL's
+    // own floor and this assertion cannot flake the comparison.
+    const before = Math.floor(Date.now() / 1000);
     await ddl.up(db);
     expect(queries).toHaveLength(1);
     // The filter matches the index's own skip rule: every doc the index
     // cannot read (missing, null or a non-numeric value) gets the stamp.
     expect(queries[0].aql).toContain('IS_NUMBER(d.expires_at)');
-    expect(queries[0].bind.expires_at).toBe(Math.floor(Date.now() / 1000) + ddl.JOB_DOC_TTL_SECONDS);
+    expect([before + ddl.JOB_DOC_TTL_SECONDS, before + ddl.JOB_DOC_TTL_SECONDS + 1]).toContain(
+      queries[0].bind.expires_at
+    );
   });
 
   test('a fresh deployment (no okf_async_jobs collection yet) stamps nothing', async () => {

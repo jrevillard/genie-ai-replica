@@ -1083,3 +1083,46 @@ describe('#2888 — the named-model window', () => {
     expect(result.reason).toBe('named');
   });
 });
+
+describe('#2888 corrections — latch release + empty windows map', () => {
+  function mockMultiModelPayload(entries) {
+    axios.get = jest.fn().mockResolvedValue({ data: { data: entries } });
+  }
+
+  beforeEach(() => {
+    logger.warn.mockClear();
+    logger.info.mockClear();
+  });
+
+  const gapWarns = () => logger.warn.mock.calls.filter((c) => c[0] === 'vllm_model_cache.named_model_window_gap');
+
+  test('a gap that closes and later returns warns AGAIN (the latch releases)', async () => {
+    // The Python twin drops the latch key when the model resolves again
+    // (_refresh_endpoint_warnings): a gap that closes and comes back warns
+    // twice, not once for the process lifetime.
+    process.env.MODEL_DETECT_TTL = '0'; // every call re-probes
+    mockMultiModelPayload([{ id: 'small/model', max_model_len: 2048 }]);
+    await cache.getServedWindow('http://vllm:8000', { model: 'big/model' }); // unlisted → warn
+    expect(gapWarns()).toHaveLength(1);
+    mockMultiModelPayload([
+      { id: 'small/model', max_model_len: 2048 },
+      { id: 'big/model', max_model_len: 65536 }
+    ]);
+    const named = await cache.getServedWindow('http://vllm:8000', { model: 'big/model' });
+    expect(named.reason).toBe('named'); // the gap closed → the latch drops
+    mockMultiModelPayload([{ id: 'small/model', max_model_len: 2048 }]);
+    await cache.getServedWindow('http://vllm:8000', { model: 'big/model' }); // the gap returns
+    expect(gapWarns()).toHaveLength(2);
+  });
+
+  test('an EMPTY windows map is unknown, not unlisted — no gap warn', async () => {
+    // A proxy listing bare-string ids produces an empty windows map: a
+    // payload-shape problem, not proof the named model is absent. The
+    // Python twin answers 'unknown' there, silently.
+    axios.get = jest.fn().mockResolvedValue({ data: { data: ['bare-string-id'] } });
+    const result = await cache.getServedWindow('http://vllm:8000', { model: 'any/model' });
+    expect(result.window).toBeNull();
+    expect(result.reason).toBeNull();
+    expect(gapWarns()).toHaveLength(0);
+  });
+});

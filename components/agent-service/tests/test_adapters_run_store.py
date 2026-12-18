@@ -260,6 +260,10 @@ def test_record_tool_call_stores_the_digest_and_mac_never_the_arguments():
     from capabilities.adapters.arangodb.run_store import _ROW_MAC_FIELDS
 
     material = {name: doc[name] for name in _ROW_MAC_FIELDS}
+    # Integral floats normalize to ints: ArangoDB answers a written 1.0 as 1,
+    # so the stored MAC is over the normalized material (the reader
+    # normalizes the same way, or a legitimate row would read red).
+    material = {k: int(v) if isinstance(v, float) and v.is_integer() else v for k, v in material.items()}
     assert doc["row_mac"] == _row_mac(material)
 
 

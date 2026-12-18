@@ -97,6 +97,23 @@ def _mac(mac_key: bytes, domain: bytes, material: bytes) -> str:
     return hmac.new(mac_key, domain + material, hashlib.sha256).hexdigest()
 
 
+def _row_material(row: dict) -> dict:
+    """The MAC'd fields of one row, integral floats normalized to ints.
+
+    ArangoDB answers an integral double as an int (a written ``1.0`` reads
+    back as ``1``), so without the normalization the writer's material and
+    the reader's would differ for a legitimate row and the integrity gate
+    would report a false red. Both sides go through this ONE function.
+    """
+    material = {}
+    for name in _ROW_MAC_FIELDS:
+        value = row.get(name)
+        if isinstance(value, float) and value.is_integer():
+            value = int(value)
+        material[name] = value
+    return material
+
+
 class ArangoRunStore:
     """The runs' at-rest evidence home in the agent's store; implements
     the :class:`agent.run_store.RunStore` port. One instance per process;
@@ -236,9 +253,7 @@ class ArangoRunStore:
             doc["args_encrypted"] = args_encrypted
         # The MAC material IS the doc's own fields — the writer and the
         # reader share ONE key list, so neither can drift apart.
-        doc["row_mac"] = _mac(
-            self._mac_key, b"row\0", canonical_json({k: doc[k] for k in _ROW_MAC_FIELDS}).encode("utf-8")
-        )
+        doc["row_mac"] = _mac(self._mac_key, b"row\0", canonical_json(_row_material(doc)).encode("utf-8"))
         try:
             await asyncio.to_thread(self._db.collection(_AUDIT).insert, doc)
         except Exception as failure:  # noqa: BLE001 - classified to the outage
@@ -288,7 +303,7 @@ class ArangoRunStore:
                 failures.append("the run record's count MAC does not verify")
         ranks: list[int] = []
         for row in rows:
-            material = {name: row.get(name) for name in _ROW_MAC_FIELDS}
+            material = _row_material(row)
             if row.get("row_mac") != _mac(self._mac_key, b"row\0", canonical_json(material).encode("utf-8")):
                 failures.append(f"row rank={row.get('rank')}: its MAC does not verify (modified or foreign-keyed)")
             ranks.append(row.get("rank"))
@@ -316,5 +331,5 @@ class ArangoRunStore:
             matched = any(True for _ in rows)
         except Exception as failure:  # noqa: BLE001 - classified to the outage
             raise RunStoreUnavailable(f"the store {verb} failed: {type(failure).__name__}: {failure}") from failure
-        if not matched:
+        if not any(True for _ in rows):
             raise RunStoreUnavailable(f"the store {verb} matched nothing (the run record is absent)")

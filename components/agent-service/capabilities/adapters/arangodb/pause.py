@@ -223,21 +223,23 @@ class ArangoPauseStore:
         """The single-use flip: one conditional write keyed by the mint
         nonce; ``True`` exactly when THIS call is the one that consumed
         it."""
-        return await self._conditional_flip(_CONSUME_AQL, pause_id, nonce, "consume")
+        return await self._conditional_flip(
+            _CONSUME_AQL, {"pause_id": pause_id, "nonce": nonce, "now": self._now()}, "consume"
+        )
 
     async def unconsume(self, pause_id: str, nonce: str) -> bool:
         """The cancellation re-arm: the same conditional flip, reversed —
         only the mint nonce's holder can make a consumed pause decidable
         again. ``True`` exactly when this call re-armed it."""
-        return await self._conditional_flip(_UNCONSUME_AQL, pause_id, nonce, "re-arm")
+        return await self._conditional_flip(_UNCONSUME_AQL, {"pause_id": pause_id, "nonce": nonce}, "re-arm")
 
-    async def _conditional_flip(self, query: str, pause_id: str, nonce: str, verb: str) -> bool:
+    async def _conditional_flip(self, query: str, bind_vars: dict, verb: str) -> bool:
+        """The caller owns the bind dict: an AQL bind parameter the query
+        does not declare is an error (ERR 1552) on the real engine, so each
+        query gets exactly the variables it uses."""
         try:
-            rows = await asyncio.to_thread(
-                self._db.aql.execute,
-                query,
-                bind_vars={"pause_id": pause_id, "nonce": nonce, "now": self._now()},
-            )
+        try:
+            rows = await asyncio.to_thread(self._db.aql.execute, query, bind_vars=bind_vars)
             # Iteration, never len: a count-less Cursor raises from __len__.
             # Inside the classifier on purpose: a page fetch can fail too,
             # and a driver answering no cursor at all (None) must not escape

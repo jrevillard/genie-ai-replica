@@ -351,6 +351,14 @@ const keycloakProxyService = {
   /**
    * Update a user's own profile fields in Keycloak via Account API.
    * Uses the user's own access token (pass-through) — no service account needed.
+   *
+   * The Account API v3 (the KC 26.x server pin) exposes the update as a
+   * POST of the FULL account representation: a partial body is refused
+   * (400, required user attributes missing) and the route has no PUT
+   * (404). The current representation is read first and the JIT fields
+   * are merged over it. `Accept: application/json` is load-bearing on
+   * both calls — without it the account CONSOLE answers instead of the
+   * REST API (measured live on 26.8.2; see the integration suite).
    * @param {string} accessToken - User's OIDC access token
    * @param {Object} data - JIT fields to update (e.g. { email, firstName, lastName })
    */
@@ -358,13 +366,26 @@ const keycloakProxyService = {
     const url = `${KEYCLOAK_URL}/realms/${KEYCLOAK_REALM}/account`;
     logger.info('[KeycloakProxy] Updating own profile via Account API', { fields: Object.keys(data) });
 
+    const headers = {
+      Authorization: `Bearer ${accessToken}`,
+      Accept: 'application/json',
+      'Content-Type': 'application/json'
+    };
+
+    const current = await fetch(url, {
+      headers,
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
+    });
+    if (!current.ok) {
+      const text = await current.text();
+      throw this._mapKeycloakError(current.status, text, '/account');
+    }
+    const representation = await current.json();
+
     const response = await fetch(url, {
-      method: 'PUT',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify(data),
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ ...representation, ...data }),
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
     });
 

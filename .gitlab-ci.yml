@@ -4555,7 +4555,7 @@ test:okf-server-integration:
     - . ./docrepo.env
     - npx jest __tests__/integration __tests__/adapters/keycloak-admin-real.test.js __tests__/adapters/doc-repo-client-real.test.js --maxWorkers=2 --workerIdleMemoryLimit=500MB --json --outputFile=reports/jest-integration-all.json
     # Every suite must have RUN: a silently skipped one (lost env) proves nothing.
-    - node -e "const r = require('./reports/jest-integration-all.json'); if (!r.numPassedTests || r.numPendingTests) { console.error('integration run incomplete: passed=' + r.numPassedTests + ' pending=' + r.numPendingTests); process.exit(1); }"
+    - node -e "const r = require('./reports/jest-integration-all.json'); if (!r.numPassedTests || r.numPendingTests) { console.error('integration run incomplete - passed=' + r.numPassedTests + ' pending=' + r.numPendingTests); process.exit(1); }"
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:

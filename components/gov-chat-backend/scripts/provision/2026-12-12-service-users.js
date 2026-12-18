@@ -73,9 +73,9 @@ async function up(db, { manifestPath = MANIFEST_PATH, corpusDb = null } = {}) {
   if (missing.length > 0) {
     throw new Error(
       `${missing.length} required ArangoDB password env(s) missing: ${missing.join(', ')}. ` +
-      'Each is the named user\'s password, supplied by the deployment\'s .env (Compose/Ansible) or Secret (Kubernetes). ' +
-      'A deployment whose .env predates the per-service keys must add them BEFORE the upgrade: ' +
-      'the served services wait on this one-shot (service_completed_successfully) and never start while it fails.'
+        "Each is the named user's password, supplied by the deployment's .env (Compose/Ansible) or Secret (Kubernetes). " +
+        'A deployment whose .env predates the per-service keys must add them BEFORE the upgrade: ' +
+        'the served services wait on this one-shot (service_completed_successfully) and never start while it fails.'
     );
   }
 

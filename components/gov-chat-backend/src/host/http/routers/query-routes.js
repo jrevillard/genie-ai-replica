@@ -14,7 +14,11 @@ const { translateWholeAnswer } = require('../../../../services/translation/whole
 const { isAgentPathEnabled } = require('../../../../services/agent-routing');
 const { proxyAgentRun } = require('../../../../services/agent-frame-writer');
 const { AgentJsonTurnError } = require('../../../../services/agent-json-result');
-const { emptyStreamMetadata, clientFacingMetadata, SEAM_NO_ANSWER_MESSAGE } = require('../../../../services/agent-run-contract');
+const {
+  emptyStreamMetadata,
+  clientFacingMetadata,
+  SEAM_NO_ANSWER_MESSAGE
+} = require('../../../../services/agent-run-contract');
 const {
   normalizeRequestedLanguage,
   wantsTranslation,

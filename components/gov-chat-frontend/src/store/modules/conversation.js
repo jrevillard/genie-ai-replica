@@ -102,7 +102,7 @@ function textPayload(payload) {
 // an unbound stream (undefined) always does, a bound one only while its
 // message is in the transcript (a conversation load can replace it).
 function targetInOpenConversation(state, target) {
-  return target === undefined || (target !== null && state.conversations[state.openId].messages.includes(target));
+  return target === undefined || state.conversations[state.openId].messages.includes(target);
 }
 
 // Closes the streaming turn and surfaces the retry affordance through
@@ -289,7 +289,7 @@ const mutations = {
         // the notification in its own translation context; null when the
         // reason is prose the server wrote.
         last.errorKey = errorKey || null;
-        markTriggeringQuestion(entry.messages, entry.messages.indexOf(last));
+        markTriggeringQuestion(entry.messages, target === undefined ? entry.messages.length - 1 : entry.messages.indexOf(last));
       }
     }
   },
@@ -596,7 +596,7 @@ function graftOkfIdentityOntoRestored(entry) {
 // resumed run reads it at write time because the pause it answers is only
 // bound to a message at the server's acceptance; a question stream passes
 // nothing and keeps the newest-message rule.
-function streamHandlers({ commit, state, dispatch }, targetOf = () => undefined) {
+function streamHandlers({ commit, state, dispatch }, targetOf) {
   return {
     onChunk: (content) => {
       const target = targetOf();
@@ -755,7 +755,7 @@ const actions = {
     // new turn replaces the decision surface (the endpoint stays valid
     // server-side — the BFF owns the pause's truth).
     commit('abandonAgentPause');
-    const controller = chatbotService.submitQueryStream(queryData, streamHandlers({ commit, state, dispatch }));
+    const controller = chatbotService.submitQueryStream(queryData, streamHandlers({ commit, state, dispatch }, () => undefined));
     activeController = controller;
   },
   // The decision POST returns the resumed run's SSE: the same consumption

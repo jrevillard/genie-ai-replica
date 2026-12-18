@@ -376,6 +376,22 @@ describe('conversation store — agent pause', () => {
       expect(msg.isError).toBeFalsy();
     });
 
+    it('a plain 409 without a code is a refusal too, and its status-only message is replaced', async () => {
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+
+      store.dispatch('conversation/decideAgentPause', {
+        queryId: 'q-turn-1',
+        pauseId: 'pause-1',
+        decision: { call_index: 0, approve: true }
+      });
+      mockSubmitDecisionStream.mock.calls.at(-1)[3].onError(Object.assign(new Error('HTTP 409'), { status: 409 }));
+
+      const msg = lastMessage(store);
+      expect(msg.agentPause.refusal).toBe('The decision could not be delivered. Please try again.');
+      expect(msg.isError).toBeFalsy();
+    });
+
     it('a bare PAUSE_ALREADY_DECIDED code with no 4xx status is still a refusal, never a stream failure', async () => {
       // The code check exists for exactly this shape: without it the error
       // falls to the shared handler, which marks the winner's stream errored.

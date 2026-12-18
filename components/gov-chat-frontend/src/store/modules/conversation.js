@@ -689,17 +689,21 @@ const actions = {
         // removed the card, so agentPauseRefused no-ops for the double-tap
         // loser. Every other 4xx is a refusal the endpoint wrote a reason
         // for (410 expired naming the lifetime, 404 a foreign or missing
-        // turn).
+        // turn) — 401 included: the service has already tried the silent
+        // refresh and the login escalation, so what arrives here is still a
+        // refusal that must not arm the question's Retry.
         const refused =
           error?.code === 'PAUSE_ALREADY_DECIDED' ||
           (Number.isInteger(error?.status) && error.status >= 400 && error.status < 500);
         if (refused) {
           commit('status/setOnline', null, { root: true });
-          // The service synthesizes `HTTP <status>` when the refusal body
-          // carries no message: a status code is not a reason a user can act
-          // on, so the catalogue wording replaces it.
+          // The service synthesizes exactly `HTTP <status>` when the refusal
+          // body carries no message: a status code is not a reason a user can
+          // act on, so the catalogue wording replaces it. Any other text is
+          // the endpoint's own reason and renders verbatim.
+          const statusOnly = Number.isInteger(error?.status) && error.message === `HTTP ${error.status}`;
           const reason =
-            typeof error?.message === 'string' && !/^HTTP \d{3}$/.test(error.message)
+            error?.message && !statusOnly
               ? error.message
               : t('chatbot.agentPause.decisionFailed', 'The decision could not be delivered. Please try again.');
           commit('agentPauseRefused', reason);

@@ -345,7 +345,8 @@ export default {
         error: 'Gagal menjalankan pemindaian keamanan',
         success: 'Pemindaian keamanan berhasil diselesaikan',
         loading: 'Menjalankan pemindaian keamanan...',
-        refreshFailed: 'Pemindaian selesai, tetapi penyegaran hasil gagal'
+        refreshFailed: 'Pemindaian selesai, tetapi penyegaran hasil gagal',
+        skipped: 'Pemindaian keamanan dilewati: {reason} — tinjau lewat VL LogSQL.'
       },
       cancel: 'Batal',
       save: 'Simpan Perubahan'
@@ -1625,6 +1626,7 @@ export default {
     },
     confirm: {
       killCrawlTitle: 'Hentikan Tugas Crawling',
+      killCrawl: 'Yakin ingin menghentikan tugas perayapan ini? Data sebagian mungkin tersimpan.',
       ingest: 'Apakah Anda yakin ingin memproses file ini? Ini akan memulai alur pemrosesan data.',
       retract: 'Apakah Anda yakin ingin menarik kembali file ini?',
       delete: 'Apakah Anda yakin ingin menghapus file ini secara permanen? Tindakan ini tidak dapat dibatalkan.',
@@ -2056,6 +2058,10 @@ export default {
       dupRepo: 'Nama repositori sudah ada — pilih yang lain.',
       failed: 'Impor tidak dapat dimulai. Periksa dokumen dan coba lagi.'
     },
+    publish: {
+      piiScanError:
+        'Pemindai tidak dapat dijangkau — penerbitan tetap diblokir (gagal-tertutup) sampai pemindaian berhasil.'
+    },
     editor: {
       resizeMeta: 'Seret untuk mengubah ukuran panel metadata',
       resizeTip: 'Seret untuk mengubah ukuran — klik ganda untuk mengatur ulang',
@@ -2127,6 +2133,8 @@ export default {
         sheetApplyCoversAll: '«Terapkan perbaikan» mencakup semuanya.',
         sheetShowMore: 'Tampilkan lebih banyak',
         sheetFilter: 'Saring berdasarkan id konsep',
+        staleAfterTip:
+          'stale_after adalah tanggal kebaruan dan harus ditulis YYYY-MM-DD. Nilai dengan format tanggal lain dinormalisasi saat diterapkan; nilai yang bukan tanggal sama sekali akan dihapus. Tidak ada yang lain di halaman berubah.',
         applySummary: '{n} perbaikan diterapkan.',
         applyFailed: '{n} perbaikan diterapkan — {f} konsep GAGAL. Klik «Terapkan perbaikan» untuk mencoba lagi.',
         failuresMore: 'dan {n} lagi',
@@ -2913,6 +2921,8 @@ export default {
         clonePh: 'Pilih repositori yang akan dikloning',
         cloning: 'Mengkloning topik ke repositori ini…',
         cloneNeed: 'Pilih dulu repositori yang akan dikloning.',
+        cloneTip:
+          'Klon menyalin topik DAN labelnya ke repositori baru Anda — tidak ada yang diingesti; hasil klon adalah draf biasa yang bebas Anda sunting. Hanya repositori yang belum melayani yang dapat diklon.',
         cloneBusy: 'Repositori sebelumnya masih sedang dihapus — tekan Kembali, lalu Lanjutkan lagi sebentar.',
         cloneFailed: 'Kloning gagal — coba lagi.'
       },
@@ -3061,6 +3071,8 @@ export default {
         topicsOk: 'Topik ditinjau',
         topicsPending: 'No topics yet',
         topicsServing: 'Topics serving',
+        noFrontmatter:
+          'Tag frontmatter belum disetujui — LLM dapat menyusunnya di Curate, lalu setujui sebelum menerbitkan.',
         noTopics: 'Belum ada topik — kembali ke Kurasi untuk menghasilkan atau menulisnya.',
         frozen:
           'Repositori ini sedang melayani — hanya ringkasan baca-saja di sini. Buka Editor untuk mengelola versi atau menariknya.',
@@ -3302,7 +3314,8 @@ export default {
         citation:
           'Halaman mengutip dokumen di metadatanya tetapi tidak ada yang menautkannya ke halaman Sumber — sehingga sitasi tidak pernah mencapai graf dan tidak dapat ditelusuri atau dikutip saat menjawab. Perbaikan: satu klik menautkan setiap halaman yang mengutip.',
         index_failed:
-          'Halaman diimpor tetapi pembangunan indeks pencariannya gagal — halaman tidak dapat diambil sampai diindeks ulang. Menyimpan halaman di editor akan mencoba lagi.'
+          'Halaman diimpor tetapi pembangunan indeks pencariannya gagal — halaman tidak dapat diambil sampai diindeks ulang. Menyimpan halaman di editor akan mencoba lagi.',
+        list: 'Inilah semua yang akan melemahkan jawaban setelah repositori melayani: frontmatter yang tidak sesuai spesifikasi, halaman yang tidak ditaut oleh halaman lain (pengambilan graf tidak dapat menghubungkannya), halaman yang hampir identik (pencarian mengembalikan materi yang sama berulang kali), sitasi yang tidak tertaut (tidak pernah mencapai graf), dan halaman yang pembangunan indeksnya gagal. Setiap baris menyebutkan apa yang salah dan cara memperbaikinya.'
       },
       piiRescan: 'Re-scan all pages',
       piiRescanWorking: 'Re-scanning every page…',
@@ -3842,6 +3855,7 @@ export default {
         addTag: 'Tambahkan ke tag terlarang',
         suggestNone:
           'Tidak ada tag terlarang yang disarankan — tinjau kueri terhadap cakupan yang dinyatakan secara manual.',
+        explainNone: 'Penjelasan berjalan dan tidak mengusulkan tag terlarang untuk kueri ini.',
         added: 'Ditambahkan ke tag terlarang — bangun ulang head untuk menerapkannya.',
         rebuildRerun: 'Bangun ulang head & jalankan ulang',
         savingTag: 'Menyimpan tag terlarang…',
@@ -4019,6 +4033,7 @@ export default {
         deleteCancel: 'Batal',
         unnamedFallback: 'suite tanpa nama',
         bindingOpen: 'Dibuat untuk deployment — tanpa konteks evaluasi',
+        batchEmpty: 'Penjelasan berjalan dan tidak memberikan saran untuk run suite ini.',
         binding: 'Diukur atas “{name}” (v{version} · {repos} repositori)',
         boundary: 'Scope boundary',
         boundaryHeld: '{held} held',
@@ -4047,6 +4062,8 @@ export default {
         generateTimeout: 'Suite terlalu lama — mungkin muncul di suite tersimpan; periksa lagi dalam satu menit.',
         probe: 'Uji korpus gagal',
         suiteDelete: 'Tidak dapat menghapus suite',
+        runTimeout:
+          'Run ini memakan waktu tidak biasanya panjang — ia berlanjut di sisi server dan akan muncul di riwayat run; buka kembali suite ini sebentar lagi.',
         noFrontmatter:
           'Repositori ini belum punya tag head — buat tag di panel Frontmatter (atau gunakan Sarankan tag), lalu buat suite.'
       },
@@ -4079,7 +4096,8 @@ export default {
         rowActionsTitle: 'Pembalikan berbasis korpus — korpus menjawab "negatif" ini: ubah menjadi positif',
         flipToPositive: 'Ubah ke positif',
         ungroundedNote:
-          '{n} negatif gagal tanpa dukungan korpus dan tanpa tag pengungkit yang aman — repositori pesaing haruslah yang menang.'
+          '{n} negatif gagal tanpa dukungan korpus dan tanpa tag pengungkit yang aman — repositori pesaing haruslah yang menang.',
+        none: 'Advisor berjalan dan tidak merekomendasikan perubahan tag untuk run terbaru.'
       },
       probe: {
         answerable: 'bisa dijawab',

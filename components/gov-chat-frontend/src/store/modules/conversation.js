@@ -68,6 +68,20 @@ function pauseHolder(messages) {
   return null;
 }
 
+// The card a decision POST was dispatched for, found by its pause id. The
+// POST is async and the open conversation can be replaced while it is in
+// flight (a load swaps the messages in place), so the callback must never
+// re-resolve "the newest card": the pause id is the card's identity and a
+// card from another conversation never matches it.
+function pauseHolderById(messages, pauseId) {
+  if (!pauseId) return null;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m && m.sender === 'bot' && m.agentPause && m.agentPause.pauseId === pauseId) return m;
+  }
+  return null;
+}
+
 // Closes the streaming turn and surfaces the retry affordance through
 // isError.
 function markEntryInterrupted(entry) {
@@ -334,26 +348,29 @@ const mutations = {
   // position): a message newer than the card (a send that raced the
   // decision) keeps its placeholder — the resumed run replaces the PAUSED
   // turn, never the newest bubble.
-  beginAgentResume(st) {
+  beginAgentResume(st, pauseId) {
     const entry = st.conversations[st.openId];
-    const target = pauseHolder(entry.messages);
-    if (target) {
-      delete target.agentPause;
-      target.isStreaming = true;
-      target.isError = false;
-      target.content = '';
-      target.translationFailed = false;
-    }
+    const target = pauseHolderById(entry.messages, pauseId);
+    // The card is gone (the conversation was replaced, or a local acceptance
+    // already consumed it): the POST's answer belongs to a turn this store no
+    // longer shows, so nothing here is reset and the open turn stays untouched.
+    if (!target) return;
+    delete target.agentPause;
+    target.isStreaming = true;
+    target.isError = false;
+    target.content = '';
+    target.translationFailed = false;
     entry.isStreaming = true;
     entry.streamingQueryId = null;
   },
   // A decision refusal the endpoint wrote a reason for (409/410/404 on the
   // decision path): the reason renders ON the card — the card stays (the
   // retry IS the card), the question's Retry affordance is never armed.
-  // Same identity rule as beginAgentResume: the card the user tapped.
-  agentPauseRefused(st, message) {
+  // Same identity rule as beginAgentResume: the pause id the user tapped,
+  // never the newest card of whatever conversation is open now.
+  agentPauseRefused(st, { pauseId, message }) {
     const entry = st.conversations[st.openId];
-    const holder = pauseHolder(entry.messages);
+    const holder = pauseHolderById(entry.messages, pauseId);
     if (holder) holder.agentPause.refusal = message;
   },
   setAgentPauseDeciding(st, value) {
@@ -677,7 +694,7 @@ const actions = {
       ...handlers,
       onAccepted: () => {
         commit('setAgentPauseDeciding', false);
-        commit('beginAgentResume');
+        commit('beginAgentResume', pauseId);
         commit('resetAgentActivity');
       },
       onError: (error) => {
@@ -712,7 +729,7 @@ const actions = {
             typeof error?.message === 'string' && error.message && !statusOnly
               ? error.message
               : t('chatbot.agentPause.decisionFailed', 'The decision could not be delivered. Please try again.');
-          commit('agentPauseRefused', reason);
+          commit('agentPauseRefused', { pauseId, message: reason });
           return;
         }
         // 5xx / transport: the shared handler's vocabulary (the offline

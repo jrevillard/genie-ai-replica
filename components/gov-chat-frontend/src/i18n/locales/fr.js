@@ -345,7 +345,8 @@ export default {
         error: "Échec du lancement de l'analyse de sécurité",
         success: 'Analyse de sécurité terminée avec succès',
         loading: "Exécution de l'analyse de sécurité...",
-        refreshFailed: "L'analyse est terminée, mais l'actualisation des résultats a échoué"
+        refreshFailed: "L'analyse est terminée, mais l'actualisation des résultats a échoué",
+        skipped: 'Analyse de sécurité ignorée : {reason} — consultez plutôt via VL LogSQL.'
       },
       cancel: 'Annuler',
       save: 'Enregistrer les modifications'
@@ -1637,6 +1638,8 @@ export default {
     },
     confirm: {
       killCrawlTitle: 'Arrêter le crawl',
+      killCrawl:
+        "Voulez-vous vraiment arrêter cette tâche d'exploration ? Des données partielles peuvent être enregistrées.",
       ingest: 'Êtes-vous sûr de vouloir ingérer ce fichier ? Cela lancera le pipeline de traitement des données.',
       retract: 'Êtes-vous sûr de vouloir rétracter ce fichier ?',
       delete: 'Êtes-vous sûr de vouloir supprimer définitivement ce fichier ? Cette action est irréversible.',
@@ -2071,6 +2074,10 @@ export default {
       dupRepo: 'Ce nom de dépôt existe déjà — choisissez-en un autre.',
       failed: "L'import n'a pas pu être lancé. Vérifiez les documents et réessayez."
     },
+    publish: {
+      piiScanError:
+        "Le scanner est injoignable — la publication reste bloquée (échec fermé) jusqu'à ce qu'une analyse réussisse."
+    },
     editor: {
       resizeMeta: 'Faites glisser pour redimensionner le panneau de métadonnées',
       resizeTip: 'Glisser pour redimensionner — double-clic pour réinitialiser',
@@ -2143,6 +2150,8 @@ export default {
         sheetApplyCoversAll: '« Appliquer les corrections » les couvre tous.',
         sheetShowMore: 'Afficher plus',
         sheetFilter: 'Filtrer par id de concept',
+        staleAfterTip:
+          "stale_after est la date de fraîcheur et doit être écrite AAAA-MM-JJ. Les valeurs dans un autre format de date sont normalisées lors de l'application ; celles qui ne sont pas des dates sont effacées. Rien d'autre dans la page ne change.",
         applySummary: '{n} correction(s) appliquée(s).',
         applyFailed:
           '{n} correction(s) appliquée(s) — {f} concept(s) en ÉCHEC. Cliquez « Appliquer les corrections » pour réessayer.',
@@ -2938,6 +2947,8 @@ export default {
         clonePh: 'Sélectionnez le dépôt à cloner',
         cloning: 'Clonage des sujets dans ce dépôt…',
         cloneNeed: "Choisissez d'abord le dépôt à cloner.",
+        cloneTip:
+          "Le clonage copie les sujets ET leurs étiquettes dans votre nouveau dépôt — rien n'est ingéré ; le clone est un brouillon normal que vous pouvez modifier librement. Seuls les dépôts qui ne servent pas encore peuvent être clonés.",
         cloneBusy:
           'Le dépôt précédent est encore en cours de suppression — revenez en arrière, puis continuez dans un instant.',
         cloneFailed: 'Le clonage a échoué — réessayez.'
@@ -3092,6 +3103,8 @@ export default {
         topicsOk: 'Sujets examinés',
         topicsPending: 'No topics yet',
         topicsServing: 'Topics serving',
+        noFrontmatter:
+          'Étiquettes de frontmatter non approuvées — le LLM peut les rédiger dans Curate, puis les approuver avant la publication.',
         noTopics: 'Aucun sujet pour le moment — revenez à la curation pour les produire ou les rédiger.',
         frozen:
           "Ce dépôt est en service — un résumé en lecture seule ici. Ouvrez l'éditeur pour gérer les versions ou le retirer.",
@@ -3334,7 +3347,8 @@ export default {
         citation:
           "Les pages citent des documents dans leurs métadonnées mais rien ne les lie à la page Sources — les citations n'atteignent donc jamais le graphe et ne peuvent être parcourues ni citées au moment de la réponse. Correction : un seul clic relie toutes les pages citantes.",
         index_failed:
-          "La page a été importée mais la construction de son index de recherche a échoué — elle ne peut pas être récupérée tant qu'elle ne s'est pas ré-indexée. Enregistrer la page dans l'éditeur relance la construction."
+          "La page a été importée mais la construction de son index de recherche a échoué — elle ne peut pas être récupérée tant qu'elle ne s'est pas ré-indexée. Enregistrer la page dans l'éditeur relance la construction.",
+        list: "Voici tout ce qui affaiblirait les réponses une fois le dépôt en service : un frontmatter qui ne respecte pas la spécification, des pages vers lesquelles aucune autre page ne pointe (la récupération par graphe ne peut pas les relier), des pages quasi identiques (la recherche renvoie le même contenu à répétition), des citations non liées (elles n'atteignent jamais le graphe) et des pages dont la construction de l'index a échoué. Chaque ligne dit ce qui ne va pas et comment le corriger."
       },
       piiRescan: 'Re-scan all pages',
       piiRescanWorking: 'Re-scanning every page…',
@@ -3883,6 +3897,7 @@ export default {
         addTag: 'Ajouter aux tags interdits',
         suggestNone:
           "Aucun tag interdit n'a été suggéré — vérifiez manuellement la requête par rapport au périmètre déclaré.",
+        explainNone: "L'explication a tourné et n'a proposé aucune étiquette interdite pour cette requête.",
         added: 'Ajouté aux tags interdits — reconstruisez la tête pour les appliquer.',
         rebuildRerun: 'Reconstruire la tête et relancer',
         savingTag: 'Enregistrement du tag interdit…',
@@ -4062,6 +4077,7 @@ export default {
         deleteCancel: 'Annuler',
         unnamedFallback: 'suite sans nom',
         bindingOpen: 'Créée pour le déploiement — aucun contexte d’évaluation',
+        batchEmpty: "L'explication a tourné et n'a renvoyé aucun conseil pour cette exécution de suite.",
         binding: 'Mesurée sur « {name} » (v{version} · {repos} dépôts)',
         boundary: 'Scope boundary',
         boundaryHeld: '{held} held',
@@ -4091,6 +4107,8 @@ export default {
           'La suite tarde anormalement — elle apparaîtra peut-être dans les suites enregistrées ; vérifiez dans une minute.',
         probe: 'Échec du test du corpus',
         suiteDelete: 'Impossible de supprimer la suite',
+        runTimeout:
+          "L'exécution prend anormalement longtemps — elle continue côté serveur et apparaîtra dans l'historique des exécutions ; rouvrez cette suite dans une minute.",
         noFrontmatter:
           "Ce dépôt n'a pas encore de tags de tête — créez des tags dans le panneau Frontmatter (ou utilisez Suggérer des tags), puis générez une suite."
       },
@@ -4124,7 +4142,8 @@ export default {
           'Retournements fondés sur le corpus — le corpus répond à ces « négatifs » : retournez-les en positifs',
         flipToPositive: 'Rendre positif',
         ungroundedNote:
-          '{n} négatif(s) en échec sans ancrage dans le corpus ni levier de tag sûr — le dépôt concurrent doit les remporter.'
+          '{n} négatif(s) en échec sans ancrage dans le corpus ni levier de tag sûr — le dépôt concurrent doit les remporter.',
+        none: "L'advisor a tourné et n'a recommandé aucun changement d'étiquette pour les exécutions récentes."
       },
       probe: {
         answerable: 'répondable',

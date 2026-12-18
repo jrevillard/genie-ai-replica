@@ -345,7 +345,8 @@ export default {
         error: 'Filiyata scan damina to.',
         success: 'Kantari ñiningo benta',
         loading: 'A ka kantari ñiningo ke...',
-        refreshFailed: 'Filiya benta, koma kijeraalu fiti mang ben'
+        refreshFailed: 'Filiya benta, koma kijeraalu fiti mang ben',
+        skipped: 'Security scan skipped: {reason} — review via VL LogSQL instead.'
       },
       cancel: 'A bula',
       save: 'Yailamawol mara'
@@ -1609,6 +1610,7 @@ export default {
     },
     confirm: {
       killCrawlTitle: 'Crawl faha kilaa',
+      killCrawl: 'Are you sure you want to stop this crawling task? Partial data may be saved.',
       ingest: 'I lafiya la ka nying fayiloo dung le ti? Nying si data lataramoo damina.',
       retract: 'I lafiya la ka nying fayiloo bota le ti?',
       delete: 'I lafiya la ka nying fayiloo fiti abada le ti? Nying kwoo mang si murung.',
@@ -2027,6 +2029,9 @@ export default {
       dupRepo: 'Repository toh be yen saaying — foro dingo ceng.',
       failed: 'Importoo ti damina ke. Dokuumalu etale ka ñining tugung.'
     },
+    publish: {
+      piiScanError: 'Scanner reachable ti je. Publishing blocked stay (fail-closed) until scan succeed.'
+    },
     editor: {
       resizeMeta: 'Drag ka metadata panel kungo fiti yo',
       resizeTip: 'Drag ka fiti yo — double click kutu ke wow',
@@ -2096,6 +2101,8 @@ export default {
         sheetApplyCoversAll: 'Apply fixes go cover all.',
         sheetShowMore: 'Show more',
         sheetFilter: 'Filter by concept id',
+        staleAfterTip:
+          'stale_after = freshness date, format YYYY-MM-DD must. Value other date format kono apply kono normalize; value date ti nimal ke clear. Page kono nimal elley change.',
         applySummary: 'Applied {n} fix yan.',
         applyFailed: 'Applied {n} fix yan — {f} concept FAIL. Click «Apply fixes» blo try gen.',
         failuresMore: 'and {n} more yan',
@@ -2865,6 +2872,8 @@ export default {
         clonePh: 'Repositoryoo ceng min kono clone',
         cloning: 'Topicolu nying repository kono clone…',
         cloneNeed: 'Clone source repositoryoo folo ceng.',
+        cloneTip:
+          'Clone = topics AND labels nhew repository kono copy — nimal ingest; clone = normal draft, edit freely. Repository serving ti je nhew clone ka kan.',
         cloneBusy: 'Repository koto be fiti saaying — Back ka miniti kili kono Continue tugung.',
         cloneFailed: 'Cloneoo filita — ñining tugung.'
       },
@@ -3012,6 +3021,8 @@ export default {
         topicsOk: 'Un ko em̦ōj etale',
         topicsPending: 'No topics yet',
         topicsServing: 'Topics serving',
+        noFrontmatter:
+          'Frontmatter tags approved ti nimal je. LLM Curate kono draft ka kan, ka approve before publish.',
         noTopics: 'Topicu ti je saaying — Curate murung ka u produce wala dada.',
         frozen:
           'Nying repository be serve saaying — read-only summary jang. Editoroo aade ka version latara wala retract.',
@@ -3250,7 +3261,8 @@ export default {
         citation:
           'Peij ko rej cite peba ko ilo metadata eo aer ak ejjel̦o̦k ej link ippān peij Jikin ko eo — kōn men in citation ko ejjel̦o̦k aer pād ilo graph eo im ban walk ak cite iien eo an uwaak. Kōm̦m̦ane: juon klik ej link aolep peij ko rej cite.',
         index_failed:
-          'Peij eo ear import ak index build eo an ear l̦apier — ban bōktok m̦ae iien ej bar index. Kōjparok peij eo ilo editor eo ej bar kōm̦m̦ane build eo.'
+          'Peij eo ear import ak index build eo an ear l̦apier — ban bōktok m̦ae iien ej bar index. Kōjparok peij eo ilo editor eo ej bar kōm̦m̦ane build eo.',
+        list: 'Everything that weaken answer after repository serve: frontmatter spec ti follow, pages no other page link to (graph retrieval relate ti kan), near-identical pages (search same material return repeat), citations linked ti nimal (graph ke never reach), ani pages index build failed. Row each: what wrong + fix ka kan.'
       },
       piiRescan: 'Bar scan aolep peij ko',
       piiRescanWorking: 'Ej bar scan aolep peij ko…',
@@ -3774,6 +3786,7 @@ export default {
         explainBusy: 'A bɛ explain — modeloo bɛ forbidden tag nimalu kuma…',
         addTag: 'Add to forbidden tags',
         suggestNone: 'Forbidden tag ti nimal je — queryoo declared scope ka kan manual etale.',
+        explainNone: 'Explainoo run benta ani forbidden tag ti propose ke query shoh.',
         added: 'A kafuta forbidden tagolu kono — headoo rebuild ka u apply.',
         rebuildRerun: 'Rebuild head & re-run',
         savingTag: 'Forbidden tagoo bɛ mara…',
@@ -3949,6 +3962,7 @@ export default {
         deleteCancel: 'Cancel',
         unnamedFallback: 'unnamed suite',
         bindingOpen: 'A minted deploymentoo la — kontext si',
+        batchEmpty: 'Explainoo run benta ani advice ti return ke suite run shoh.',
         binding: 'A test “{name}” la (v{version} · repo {repos})',
         boundary: 'Scope boundary',
         boundaryHeld: '{held} held',
@@ -3976,6 +3990,8 @@ export default {
         generateTimeout: 'Suiteoo bɛ waatoo joona ke — a run na Saved suites kono landing; miniti kili kono jang a je.',
         probe: 'Corpus test failed',
         suiteDelete: 'Suiteoo ti fiti',
+        runTimeout:
+          'Runoo bɛ waatoo joona ke — server-side kono continue ani runs history kono appear; miniti kili kono suite shoh re-open.',
         noFrontmatter:
           'Nying repository ka head tagu ti je saaying — tag dada Frontmatter panel kono (wala Suggest tags baara), ka suite generate.'
       },
@@ -4008,7 +4024,8 @@ export default {
         rowActionsTitle: 'Corpus-grounded flipu — corpus bɛ «negative» ninyu jaabi: u flip positive',
         flipToPositive: 'Flip to positive',
         ungroundedNote:
-          'Negative failu {n} corpus grounding ti soto ani tag lever baa ti ke — repository competingoo ka u win.'
+          'Negative failu {n} corpus grounding ti soto ani tag lever baa ti ke — repository competingoo ka u win.',
+        none: 'Advisoroo run benta ani tag change ti recommend ke recent runs.'
       },
       probe: {
         answerable: 'answerable',

@@ -345,7 +345,8 @@ export default {
         error: "Ho hlolehile ho sebetsa tlhahlobo ea ts'ireletso",
         success: 'Ho lekolwa ha tshireletso ho phethetswe ka katleho',
         loading: 'E matha tekolo ya tshireletso...',
-        refreshFailed: 'Sekolo sa tsireletso se phethiloe, empa ho nchafatsa liphetho ho hlolehile'
+        refreshFailed: 'Sekolo sa tsireletso se phethiloe, empa ho nchafatsa liphetho ho hlolehile',
+        skipped: 'Tlhatlhobo ya tšireletso e tlodisitsoe: {reason} — hlahloba ka VL LogSQL.'
       },
       cancel: 'Hlakola',
       save: 'Boloka Diphetoho'
@@ -1631,6 +1632,7 @@ export default {
     },
     confirm: {
       killCrawlTitle: 'Emisa mosebetsi oa crawl',
+      killCrawl: 'Na u na netefatso ya ho emisa mosebetsi ona wa ho khasa? Lintlha tse sa fellang li ka bolokoa.',
       ingest: 'Na o na le bonnete ba hore o batla ho kenya faele ena? Sena se tla qala mokgwa wa ho thehwa ha datha.',
       retract: 'Na o na le bonnete ba hore o batla ho hulela faele ena morao?',
       delete: 'Na o na le bonnete ba hore o batla ho hlakola faele ena ka ho sa feleng? Keto ena ha e kgutlele morao.',
@@ -2064,6 +2066,10 @@ export default {
       dupRepo: 'Lebitso lena la repositori le se le teng — khetha le leng.',
       failed: 'Kenya e ke ke ea qaloa. Hlahloba litokomane o leke hape.'
     },
+    publish: {
+      piiScanError:
+        'Sekhena ha se fihlellehe — ho phatlalatsa ho lula ho thibiloe (ho hloleha ho koalehileng) ho fihlela tlhatlhobo e atleha.'
+    },
     editor: {
       resizeMeta: 'Hula ho fetola bohol ba panel ea metadata',
       resizeTip: 'Hula ho fetola bohol — tobetsa habeli ho seta',
@@ -2134,6 +2140,8 @@ export default {
         sheetApplyCoversAll: '«Kenya tseko» e akaretsa tsohle.',
         sheetShowMore: 'Bonts’a haholo',
         sheetFilter: 'Sefa ka ID ea maemo',
+        staleAfterTip:
+          "stale_after ke letsatsi la ho nchafala 'me le tlameha ho ngoloa e le YYYY-MM-DD. Boleng ba mokhoa o mong ba letsatsi bo lokisoa ha bo sebelisoa; tse seng matsatsi ho hang li hlakoloa. Ha ho letho le leng le fetohang leqepheng.",
         applySummary: 'Korisetsa {n} tsekho.',
         applyFailed: 'Korisetsa {n} tsekho — {f} maemo FETOTSE. Tlanya «Kenya tseko» ho leka hape.',
         failuresMore: 'le {n} e eng',
@@ -2927,6 +2935,8 @@ export default {
         clonePh: 'Khetha repo eo u ka clone-ng ho tloha ho eona',
         cloning: 'E clone-a lihlooho ho repo ena…',
         cloneNeed: 'Khetha repo ea ho clone ho tloha ho eona pele.',
+        cloneTip:
+          'Ho kopitsa ho kopitsa lihlooho LE li-label tsa tsona tersong e ncha — ha ho letho le kenngoa; kopi ke moralo o tloaelehileng oo u ka o hlophisang ka bolokolohi. Ke libaka tsa polokelo tse sa sebeliseng hore li kopisoe.',
         cloneBusy: 'Repo e fetileng e sa ntse e tlosoa — ea Morao ebe o Tsoela pele hape ka motsotso.',
         cloneFailed: 'Clone e hlolehile — leka hape.'
       },
@@ -3077,6 +3087,8 @@ export default {
         topicsOk: 'Lihlooho li hlahlobiloe',
         topicsPending: 'No topics yet',
         topicsServing: 'Topics serving',
+        noFrontmatter:
+          'Li-tag tsa frontmatter ha li so amoheloe — LLM e ka li ngola ho Curate, ebe u li amohela pele u phatlalatsa.',
         noTopics: 'Ha ho lihlooho ho fihlela jwale — khutlela ho Curate ho hlahisa kapa ho li ngola.',
         frozen:
           'Repo ena e sebeletsa — kakaretso ea ho bala feela mona. Bula Editor ho laola mefuta kapa ho etsa retract.',
@@ -3322,7 +3334,8 @@ export default {
         citation:
           'Maqephe a qotsa ditokomane metadata ea tsona empa ha ho letho le hokahannang le leqephe la Mehlodi — kahoo dikota di ke ke ea fihla ho grafo mme di ke ke ea tsamaisoa kapa ho qotsoa nakong ya karabo. Tokiso: tlanya hang ho hokahanya leqephe le qotsang le le leng le le leng.',
         index_failed:
-          'Leqephe le kentsoe empa kaho ea index ea patlo ea lona e hlolehile — le ke ke ea fumanwa ho fihlela le indexa hape. Ho boloka leqephe ho editor ho leka kaho hape.'
+          'Leqephe le kentsoe empa kaho ea index ea patlo ea lona e hlolehile — le ke ke ea fumanwa ho fihlela le indexa hape. Ho boloka leqephe ho editor ho leka kaho hape.',
+        list: 'Hona ke ntho e nngwe le e nngwe e tla fokolisa dikarabo ha polokelo e qala ho sebeletsa: frontmatter e sa lateleng tlhaloso, maqephe ao ho seng leqephe le leng le hokahanyang ho ona (ho batla ka graph ha ho kgone ho a hokahanya), maqephe a tshoanang haholo (ho batla ho kgutlisa ntho e tshwanang kgafetsa), ditshupo tse sa hokahanngwang (ha ho mohla di fihlang graph), le maqephe ao kaho ya index ya ona e hlolehileng. Mola o mong le o mong o bolela se fosahetseng le mokgwa wa ho se lokisa.'
       },
       piiRescan: 'Re-scan all pages',
       piiRescanWorking: 'Re-scanning every page…',
@@ -3864,6 +3877,7 @@ export default {
         explainBusy: 'E hlalosa — mohlala o fana ka ditag tse thibetseng…',
         addTag: 'Eketsa ho matag a thibetsitseng',
         suggestNone: 'Ha ho tag e thibetseng e fanoeng — hlahloba potso ka letsoho khahlano le moeli o boletsoeng.',
+        explainNone: 'Tlhaloso e mathile mme ha e a ka ya sisinya tag efe kapa efe e thibetsweng bakeng sa potso ena.',
         added: 'E kentswe ho ditag tse thibetseng — aha head hape ho di sebelisa.',
         rebuildRerun: 'Haha hlooho hape & phethahatsa hape',
         savingTag: 'E boloka tag e thibetseng…',
@@ -4045,6 +4059,8 @@ export default {
         deleteCancel: 'Khutlisa',
         unnamedFallback: 'li-suite tse se nang bitso',
         bindingOpen: 'E entsoe bakeng sa tsamaiso — ntle le tikollo ea tlhatlhobo',
+        batchEmpty:
+          'Tlhaloso e mathile mme ha e a ka ya kgutlisa keletso efe kapa efe bakeng sa ho matha hona ha suite.',
         binding: 'E lekantsoe holim’a “{name}” (v{version} · lipolokelo {repos})',
         boundary: 'Scope boundary',
         boundaryHeld: '{held} held',
@@ -4075,6 +4091,8 @@ export default {
           'Suite e nka nako e sa tloaelehang — e ka hlaha ho Suite tse bolokiloeng; sheba hape ka motsotso o le mong.',
         probe: 'Lekala la korpusi le hlotsoe',
         suiteDelete: 'Ha e khone ho hlakola suite',
+        runTimeout:
+          'Ho matha hona ho nka nako e telele e sa tlwaelehang — ho ntse ho tswela pele lehlakoreng la seva mme ho tla hlaha nalaneng ya diphetho; bula suite ena hape kamora motsotso.',
         noFrontmatter:
           'Repo ena e sa na ditag tsa head ho fihlela jwale — theha ditag ho panel ea Frontmatter (kapa sebelisa Kgothaletsa ditag), ebe u hlahisa suite.'
       },
@@ -4108,7 +4126,8 @@ export default {
           'Dipheto tse thehilweng korpusing — korpusi e araba "negative" tsena: di fetole hore di be positive',
         flipToPositive: 'Etsa e teng',
         ungroundedNote:
-          '{n} negative e hlolehileng e se nang motheo oa korpusi le taolo ea tag e bolokehileng — repo ea phadisano e tlameha ho e hlahla.'
+          '{n} negative e hlolehileng e se nang motheo oa korpusi le taolo ea tag e bolokehileng — repo ea phadisano e tlameha ho e hlahla.',
+        none: 'Moeletsi o mathile mme ha a ka a khothaletsa diphetoho tsa tag bakeng sa diphetho tsa moraorao.'
       },
       probe: {
         answerable: 'e ka araba',

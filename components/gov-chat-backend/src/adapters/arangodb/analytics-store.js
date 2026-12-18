@@ -5,7 +5,12 @@ const { ANALYTICS_COLLECTION, QUERIES_COLLECTION } = require('./collections');
 const { drain } = require('./cursor');
 const { activeUserPredicate } = require('./active-user-predicate');
 
+// The ONE active-user predicate (#2661), by alias: the analytics and
+// queries figures read the same exclusion, so they cannot drift apart on
+// an empty-string userId. The queries-collection site (#2890) binds it to
+// `u` — a null and an empty-string userId are anonymous traffic, not a user.
 const ACTIVE_USER_PREDICATE = activeUserPredicate('a');
+const QUERIES_ACTIVE_USER_PREDICATE = activeUserPredicate('u');
 const COUNT_UNIQUE_USERS_AQL = `
   LET usersList = (
     FOR a IN ${ANALYTICS_COLLECTION}
@@ -206,7 +211,13 @@ const QUERY_ACTIVITY_BY_BUCKET_AQL = `
   FOR q IN ${QUERIES_COLLECTION}
     FILTER q.timestamp >= @startDate AND q.timestamp <= @endDate
     COLLECT dateGroup = DATE_FORMAT(q.timestamp, @dateFormat) INTO groups
-    LET uniqueUsers = LENGTH(UNIQUE(groups[*].q.userId))
+    LET uniqueUsers = LENGTH(
+      (
+        FOR u IN groups[*].q
+          FILTER ${QUERIES_ACTIVE_USER_PREDICATE}
+          RETURN DISTINCT u.userId
+      )
+    )
     LET totalQueries = LENGTH(groups)
     RETURN {
       date: dateGroup,

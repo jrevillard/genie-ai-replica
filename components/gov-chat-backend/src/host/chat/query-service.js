@@ -693,7 +693,11 @@ class QueryService {
     queryData.context = this.normalizeQueryContext(queryData.context);
 
     if (missingFields.length > 0) {
-      throw new Error(`Missing required query data. Fields: ${missingFields.join(', ')}`);
+      // A TYPED caller error: the request is invalid, and it names what
+      // the caller must fix. The route renders it with its own status —
+      // an invalid request is never an upstream failure, and its message
+      // is the caller's to read.
+      throw new ValidationError(`Missing required query data. Fields: ${missingFields.join(', ')}`);
     }
 
     const queryText = pickUserText(queryData.messages, queryData.userQuestion, logger);

@@ -12,7 +12,7 @@ const {
   lemmatize,
   claimedNegative,
   detectForbiddenCollisions
-} = require('../services/forbidden-collision-detector');
+} = require('../src/domain/head/forbidden-collision-detector');
 
 describe('tokenize + lemmatize (#2334 — the token law)', () => {
   it('splits on non-alphanumerics, lowercases, drops stopwords', () => {

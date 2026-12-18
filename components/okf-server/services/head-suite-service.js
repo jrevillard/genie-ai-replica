@@ -87,7 +87,12 @@ const { sidecar } = require('./ragas-sidecar-client');
 // #2334 WI-3 — the deterministic forbidden-collision detector (pure; no
 // LLM, no DB): token/lemma overlap between a repo's forbidden tags and
 // its queries, with the run's measured forbidden_cosine as evidence.
-const { detectForbiddenCollisions, isSteal, lostPositive, claimedNegative } = require('./forbidden-collision-detector');
+const {
+  detectForbiddenCollisions,
+  isSteal,
+  lostPositive,
+  claimedNegative
+} = require('../src/domain/head/forbidden-collision-detector');
 // #2338 WI-7 — the six-class failure classifier (deterministic, pure)
 const { classifyFailureRows, FAILURE_CLASSES } = require('./head-failure-classes');
 

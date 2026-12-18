@@ -7,7 +7,7 @@
 // shaped like the real corpus (which is 57% oversized, heavy-tailed, and has a
 // single 315k-character section in one Wikipedia page).
 
-const { splitConceptBody, DEFAULT_CEILING } = require('../services/concept-splitter');
+const { splitConceptBody, DEFAULT_CEILING } = require('../src/domain/concept-split/concept-splitter');
 
 /** Re-join parts the way the caller does and assert nothing was lost or altered. */
 function assertLossless(body, result, ceiling) {

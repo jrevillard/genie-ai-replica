@@ -58,7 +58,7 @@
 // failure, and counting it here would manufacture a signal that does not
 // exist. (They already surface in the run's own error column.)
 
-const { lostPositive, isSteal, claimedNegative } = require('./forbidden-collision-detector');
+const { lostPositive, isSteal, claimedNegative } = require('../src/domain/head/forbidden-collision-detector');
 
 // the canonical class keys, in the issue's order — the FE card order too
 const FAILURE_CLASSES = [

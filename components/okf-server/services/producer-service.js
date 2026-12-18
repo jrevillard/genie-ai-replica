@@ -20,7 +20,7 @@ const { logger } = require('../shared-lib/logger');
 const { authedAxios } = require('./service-token');
 const { withSpan } = require('../shared-lib/tracing');
 const crawlConversion = require('./crawl-conversion-service');
-const { MAX_PARTS } = require('./concept-splitter');
+const { MAX_PARTS } = require('../src/domain/concept-split/concept-splitter');
 // ONE identity: the pure vocabulary lives in the domain module; the
 // shim re-exports the SAME objects.
 const {

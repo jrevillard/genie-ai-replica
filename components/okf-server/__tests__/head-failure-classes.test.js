@@ -12,7 +12,7 @@
 // must agree on what "lost" and "stolen" mean).
 
 const { classifyFailureRows, FAILURE_CLASSES } = require('../services/head-failure-classes');
-const { lostPositive, isSteal } = require('../services/forbidden-collision-detector');
+const { lostPositive, isSteal } = require('../src/domain/head/forbidden-collision-detector');
 
 const REPO = 'me';
 

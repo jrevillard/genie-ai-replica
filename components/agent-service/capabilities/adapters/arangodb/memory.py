@@ -34,7 +34,7 @@ import asyncio
 import time
 from collections.abc import Callable
 
-from capabilities.adapters.arangodb.cursor import materialize
+from capabilities.adapters.arangodb.cursor import fetch_all
 from capabilities.contract import OperationBudget, run_within_deadline
 from capabilities.memory import MemoryItem
 
@@ -131,23 +131,14 @@ class ArangoMemoryStore:
             "LIMIT @limit "
             "RETURN d"
         )
-        rows = await run_within_deadline(
-            lambda: asyncio.to_thread(
-                self._db.aql.execute,
-                query,
-                bind_vars={"user_id": user_id, "now": self._now(), "limit": limit},
-            ),
+        # fetch_all runs the whole execute-and-materialize OFF the event loop
+        # and under the budget's deadline. The deadline bounds that call; a
+        # stalled page-2 fetch holds the leg, fail-soft, until the driver's
+        # own timeouts.
+        materialized = await run_within_deadline(
+            lambda: fetch_all(self._db.aql, query, bind_vars={"user_id": user_id, "now": self._now(), "limit": limit}),
             budget,
         )
-        # The cursor materializes OFF the event loop: past the first page
-        # the driver fetches with blocking calls, and those must never run
-        # on the loop. (The fetch sits deliberately OUTSIDE the deadline
-        # window — the execute call is what the budget bounds, and the
-        # volume bounds here keep a cursor to about one page; a stalled
-        # page-2 fetch holds the leg, fail-soft, until the driver's own
-        # timeouts. Do not "fix" this by looping under the deadline: the
-        # deadline is the execute call's, not the materialization's.)
-        materialized = await asyncio.to_thread(lambda: materialize(rows))
         items: list[MemoryItem] = []
         for row in materialized:
             try:

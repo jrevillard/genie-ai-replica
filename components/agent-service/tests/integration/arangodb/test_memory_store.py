@@ -19,6 +19,21 @@ from capabilities.memory import MemoryItem, MemoryKind, MemoryProvenance, Memory
 BUDGET = OperationBudget(timeout_ms=5000, max_results=16, max_result_bytes=65536)
 
 
+class Clock:
+    """The adapter's injectable clock, ticked between writes: ``created_at``
+    is what the recall sorts on, and a wall-clock sleep both blocked and
+    flaked when two writes landed in the same clock tick."""
+
+    def __init__(self):
+        self.now = time.time()
+
+    def __call__(self):
+        return self.now
+
+    def tick(self, seconds=1.0):
+        self.now += seconds
+
+
 def store(db, *, ttl_s=3600, max_per_scope=10, now=None):
     return ArangoMemoryStore(db, ttl_s=ttl_s, max_per_scope=max_per_scope, now=now or time.time)
 
@@ -37,9 +52,10 @@ def test_require_provisioned_accepts_the_provisioned_store(arango_db):
 
 
 def test_round_trip_is_newest_first_and_field_faithful(arango_db):
-    adapter = store(arango_db)
+    clock = Clock()
+    adapter = store(arango_db, now=clock)
     asyncio.run(adapter.write((item("older"),), BUDGET))
-    time.sleep(0.01)  # created_at is the wall clock: the sort needs distinct stamps
+    clock.tick()
     asyncio.run(adapter.write((item("newer"),), BUDGET))
     recalled = asyncio.run(adapter.recall("user-1", 10, BUDGET))
     assert [entry.text for entry in recalled] == ["newer", "older"]
@@ -74,10 +90,11 @@ def test_an_expired_doc_is_never_served(arango_db):
 
 
 def test_the_per_user_cap_evicts_the_oldest(arango_db):
-    adapter = store(arango_db, max_per_scope=2)
+    clock = Clock()
+    adapter = store(arango_db, max_per_scope=2, now=clock)
     for text in ("first", "second", "third"):
         asyncio.run(adapter.write((item(text),), BUDGET))
-        time.sleep(0.01)
+        clock.tick()
     recalled = asyncio.run(adapter.recall("user-1", 10, BUDGET))
     assert [entry.text for entry in recalled] == ["third", "second"]
 

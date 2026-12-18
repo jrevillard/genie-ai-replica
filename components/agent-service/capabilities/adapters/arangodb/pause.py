@@ -40,7 +40,7 @@ from agent.pause_store import (
     PauseRecord,
     PauseUnavailable,
 )
-from capabilities.adapters.arangodb.cursor import materialize
+from capabilities.adapters.arangodb.cursor import fetch_all
 from capabilities.adapters.arangodb.keys import fernet_key
 
 logger = logging.getLogger(__name__)
@@ -239,7 +239,7 @@ class ArangoPauseStore:
         does not declare is an error (ERR 1552) on the real engine, so each
         query gets exactly the variables it uses."""
         try:
-            rows = await asyncio.to_thread(self._db.aql.execute, query, bind_vars=bind_vars)
+            rows = await fetch_all(self._db.aql, query, bind_vars=bind_vars)
         except Exception as failure:  # noqa: BLE001 - classified to the outage
             raise PauseUnavailable(f"the pause store {verb} failed: {type(failure).__name__}: {failure}") from failure
-        return bool(materialize(rows))
+        return bool(rows)

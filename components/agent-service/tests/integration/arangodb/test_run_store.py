@@ -30,7 +30,7 @@ def start(adapter, run_id=RUN):
 
 def call(adapter, rank, *, run_id=RUN, approved=False):
     now = time.time()
-    asyncio.run(
+    return asyncio.run(
         adapter.record_tool_call(
             ToolAuditEntry(
                 run_id=run_id,
@@ -64,13 +64,13 @@ def finish(adapter, count, run_id=RUN):
     )
 
 
-def finished_store(db, rows=3):
+def finished_store(db):
     adapter = store(db)
     start(adapter)
-    for rank in range(rows):
+    for rank in range(3):
         call(adapter, rank)
     count = asyncio.run(adapter.finalize_audit(RUN))
-    assert count == rows
+    assert count == 3
     finish(adapter, count)
     return adapter
 
@@ -82,26 +82,7 @@ def test_require_provisioned_accepts_the_provisioned_store(arango_db):
 def test_the_audit_rows_take_contiguous_ranks_and_the_reader_is_green(arango_db):
     adapter = store(arango_db)
     start(adapter)
-    ranks = []
-    for _ in range(3):
-        ranks.append(
-            asyncio.run(
-                adapter.record_tool_call(
-                    ToolAuditEntry(
-                        run_id=RUN,
-                        call_id=f"call-{len(ranks)}",
-                        tool="search_knowledge",
-                        outcome="ok",
-                        error_code=None,
-                        duration_ms=1.0,
-                        bytes=1,
-                        dispatched_at=time.time(),
-                        expires_at=time.time() + 3600,
-                        arguments={"query": "q"},
-                    )
-                )
-            )
-        )
+    ranks = [call(adapter, rank) for rank in range(3)]
     assert ranks == [0, 1, 2]
     assert asyncio.run(adapter.finalize_audit(RUN)) == 3
     finish(adapter, 3)

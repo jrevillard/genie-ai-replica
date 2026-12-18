@@ -26,7 +26,7 @@ from agent.run_store import (
     RunUsageEntry,
     ToolAuditEntry,
 )
-from capabilities.adapters.arangodb.run_store import ArangoRunStore
+from capabilities.adapters.arangodb.run_store import ArangoRunStore, _row_material
 
 assert_module_aql_fakes_faithful(Path(__file__))
 
@@ -199,10 +199,9 @@ def _seed_row(db, *, rank: int = 0, mutate: dict | None = None, secret: str = SE
     doc = dict(material)
     doc["_key"] = f"{RUN_ID}:{rank}"
     # The reader normalizes integral floats to ints (ArangoDB answers a
-    # written 1.0 as 1): the seeded MAC is over the same normalized material,
-    # or a legitimate seeded row would read red.
-    normalized = {k: int(v) if isinstance(v, float) and v.is_integer() else v for k, v in material.items()}
-    doc["row_mac"] = _row_mac(normalized, secret)
+    # written 1.0 as 1): the seeded MAC is over the same material the
+    # adapter defines, or a legitimate seeded row would read red.
+    doc["row_mac"] = _row_mac(_row_material(material), secret)
     db.docs[doc["_key"]] = doc
 
 
@@ -265,10 +264,9 @@ def test_record_tool_call_stores_the_digest_and_mac_never_the_arguments():
 
     material = {name: doc[name] for name in _ROW_MAC_FIELDS}
     # Integral floats normalize to ints: ArangoDB answers a written 1.0 as 1,
-    # so the stored MAC is over the normalized material (the reader
-    # normalizes the same way, or a legitimate row would read red).
-    material = {k: int(v) if isinstance(v, float) and v.is_integer() else v for k, v in material.items()}
-    assert doc["row_mac"] == _row_mac(material)
+    # so the stored MAC is over the adapter's own normalized material (the
+    # same function both store sides use, never a second copy of the rule).
+    assert doc["row_mac"] == _row_mac(_row_material(material))
 
 
 def test_second_call_takes_the_next_rank():

@@ -8,18 +8,23 @@ SKIP themselves without ``ARANGO_TEST_URL`` so a bare local run stays green.
 The CI job refuses a run where everything skipped (its report check).
 
 The database is a throwaway recreated per session and dropped at the end;
-the collections and indexes are provisioned HERE exactly as the deployment's
-migrate tier provisions them (components/gov-chat-backend/scripts/run-store/
-000-provision-agent-store.js reads the same manifest): the suites then prove
-the adapters against the schema they will actually meet, not a hand-shaped
-one.
+the collections and TTL indexes are provisioned HERE from the migrate tier's
+own manifest (components/gov-chat-backend/scripts/run-store/manifest.json,
+read by 000-provision-agent-store.js): the suites then prove the adapters
+against the schema they will actually meet, not a hand-shaped one. The one
+literal left is the memory store's compound index fields, which the manifest
+does not declare (they live in the script).
 """
 
+import json
 import os
 import time
 import uuid
+from pathlib import Path
 
 import pytest
+
+from repo_layout import discover_repo_root
 
 # The throwaway database, UNIQUE per run: two integration runs against the
 # same server (two worktrees, a local run beside an agent) must not delete
@@ -32,22 +37,31 @@ ARANGO_TEST_DB = f"agent-integration-test-{os.getpid()}-{uuid.uuid4().hex[:8]}"
 # The CI service container is RUNNING long before ArangoDB serves.
 WAIT_BUDGET_S = 120
 
-# The migrate tier's collections and indexes (the manifest beside
-# 000-provision-agent-store.js): every collection exists; the TTL index on
-# ``expires_at`` is the erasure of the run evidence, the pause records and
-# the usage ledger; the memory store additionally demands the compound
-# persistent index its recall and prune sort on.
-AGENT_COLLECTIONS = (
-    "agentMemories",
-    "agentLaneSlots",
-    "agentPauses",
-    "agentRuns",
-    "agentUsage",
-    "agentToolAudit",
+# The migrate tier's ONE source: the manifest beside 000-provision-agent-store.js.
+# A component-only checkout has no repository root - the suites skip.
+REPO_ROOT = discover_repo_root(Path(__file__).resolve().parents[3])
+MANIFEST = (
+    REPO_ROOT / "components" / "gov-chat-backend" / "scripts" / "run-store" / "manifest.json"
+    if REPO_ROOT is not None
+    else None
 )
-TTL_COLLECTIONS = ("agentMemories", "agentPauses", "agentRuns", "agentUsage", "agentToolAudit")
-MEMORY_INDEX_FIELDS = ["scope.user_id", "created_at"]
+
 TTL_FIELD = "expires_at"
+# The manifest lists collections only; the compound memory index is the
+# migrate script's own literal, which the memory store demands.
+MEMORY_INDEX_FIELDS = ["scope.user_id", "created_at"]
+
+
+def _schema() -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """(agent collections, TTL collections) as the migrate tier declares
+    them, read from the manifest so the suite can never validate a stale
+    copy. The TTL index is applied to the memory collections AND the TTL
+    ones (the script's union rule)."""
+    if MANIFEST is None or not MANIFEST.is_file():
+        pytest.skip("the run-store manifest is absent from this checkout (component-only layout)")
+    manifest = json.loads(MANIFEST.read_text())
+    ttl = tuple(dict.fromkeys([*manifest["memoryCollections"], *manifest["ttlCollections"]]))
+    return tuple(manifest["agentCollections"]), ttl
 
 
 def _connect(client, name, user, password):
@@ -59,8 +73,8 @@ def _connect(client, name, user, password):
     return client.db(name)
 
 
-def _provision(db) -> None:
-    for name in AGENT_COLLECTIONS:
+def _provision(db, collections, ttl_collections) -> None:
+    for name in collections:
         if not db.has_collection(name):
             db.create_collection(name)
     memory = db.collection("agentMemories")
@@ -68,7 +82,7 @@ def _provision(db) -> None:
         index.get("type") == "persistent" and index.get("fields") == MEMORY_INDEX_FIELDS for index in memory.indexes()
     ):
         memory.add_persistent_index(fields=MEMORY_INDEX_FIELDS)
-    for name in TTL_COLLECTIONS:
+    for name in ttl_collections:
         collection = db.collection(name)
         if not any(index.get("type") == "ttl" and index.get("fields") == [TTL_FIELD] for index in collection.indexes()):
             collection.add_ttl_index(fields=[TTL_FIELD], expiry_time=0)
@@ -77,6 +91,7 @@ def _provision(db) -> None:
 @pytest.fixture(scope="session")
 def arango_db():
     """A throwaway, provisioned database on a REAL ArangoDB, or a skip."""
+    collections, ttl_collections = _schema()
     url = os.environ.get("ARANGO_TEST_URL")
     if not url:
         pytest.skip("ARANGO_TEST_URL is unset: the real-ArangoDB suites skip (point it at a server to run them)")
@@ -100,11 +115,9 @@ def arango_db():
                     f"ArangoDB at {url} did not answer within {WAIT_BUDGET_S}s: {type(failure).__name__}: {failure}"
                 ) from failure
             time.sleep(1)
-    if system.has_database(ARANGO_TEST_DB):
-        system.delete_database(ARANGO_TEST_DB)
     system.create_database(ARANGO_TEST_DB)
     db = _connect(client, ARANGO_TEST_DB, user, password)
-    _provision(db)
+    _provision(db, collections, ttl_collections)
     try:
         yield db
     finally:
@@ -118,6 +131,7 @@ def arango_db():
 def clean_store(arango_db):
     """Every test starts on empty collections: one suite, one store, no
     order coupling."""
-    for name in AGENT_COLLECTIONS:
+    collections, _ = _schema()
+    for name in collections:
         arango_db.collection(name).truncate()
     yield

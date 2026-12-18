@@ -4510,7 +4510,9 @@ test:okf-server:
 test:okf-server-arango:
   extends: .test_node
   services:
-    # Tracks the production pin (docker-compose.yaml) like the BFF's job.
+    # The closest PUBLISHED arangodb/arangodb tag to the production pin:
+    # docker-compose.yaml carries library/arangodb:3.12.14, which this
+    # repository does not publish (Docker Hub answers 404 for 3.12.14).
     - name: arangodb/arangodb:3.12.4
       alias: arangodb
       variables:

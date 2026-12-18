@@ -94,7 +94,8 @@ function isArangoUniqueViolation(err) {
 }
 
 /**
- * Duplicate collection (errorNum 1207 / HTTP 409) on a createCollection
+ * Duplicate collection (errorNum 1207, which rides HTTP 409 - a bare 409
+ * without 1207 is NOT treated as a duplicate) on a createCollection
  * race: another request created it first, which is fine. NO twin exists in
  * services/arango-errors.js or shared/lib today - this is the adapter tool
  * dir's own rule (the ensure-first stores share it). Any other error is
@@ -106,7 +107,7 @@ function isDuplicateCollection(err) {
 
 /**
  * Document read that maps absence to null and rethrows everything else -
- * the fetch-then-classify copy six arangodb stores shared, in one place.
+ * the fetch-then-classify copy the arangodb stores share, in one place.
  * A store whose read projects or classifies differently keeps its own (the
  * list here would go stale - grep the adapters). The driver call shape stays exactly
  * `db.collection(collection).document(id)` (the through-shim suites route

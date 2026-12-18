@@ -47,9 +47,10 @@ test('stampSourceRow binds every stamped field and touches updated_at', async ()
     crawl_job_id: 'j1',
     generated_at: 'g'
   };
-  await store.stampSourceRow(REPO, fields);
+  // a caller field can never redirect the DOCUMENT lookup: the argument wins
+  await store.stampSourceRow(REPO, { ...fields, repo_id: 'someone-else' });
   const [{ aql, binds }] = db.calls;
-  expect(binds).toEqual({ repo_id: REPO, ...fields });
+  expect(binds).toEqual({ ...fields, repo_id: REPO });
   expect(aql).toContain('@repo_id');
   // kind is the adapter's literal ('crawl'), every other stamped field is a bind
   expect(aql).toContain("kind: 'crawl'");

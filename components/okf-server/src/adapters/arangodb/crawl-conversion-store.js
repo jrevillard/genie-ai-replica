@@ -46,7 +46,7 @@ function createCrawlConversionStore({ getDb }) {
          },
          updated_at: @generated_at
        } IN ${COLLECTION}`,
-        { repo_id: repoId, ...fields }
+        { ...fields, repo_id: repoId }
       );
     },
 

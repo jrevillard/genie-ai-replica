@@ -19,8 +19,19 @@ function fakeLogger() {
 const withSpan = async (name, fn) => fn({ setAttribute: jest.fn() });
 
 const { PORT_MEMBERS: STORE_OPS } = require('../../src/ports/topic-link-store');
+// Per-member defaults matching each port contract (a single array default
+// would make readLease look HELD - [] is truthy - in a test that forgets it).
+const STORE_DEFAULTS = {
+  loadConcepts: async () => [],
+  patchRunState: async () => undefined,
+  readRunState: async () => null,
+  readLease: async () => null,
+  takeLease: async () => false,
+  refreshLease: async () => false,
+  releaseLease: async () => undefined
+};
 const FULL_STORE = {};
-for (const op of STORE_OPS) FULL_STORE[op] = jest.fn(async () => []);
+for (const op of STORE_OPS) FULL_STORE[op] = jest.fn(STORE_DEFAULTS[op]);
 
 const nodeCrypto = require('node:crypto');
 

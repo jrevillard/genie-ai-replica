@@ -23,6 +23,9 @@ describeWithDatabase('topic-link store against a real ArangoDB', () => {
     venue = await openArango(DB_NAME);
     if (venue.skip) return;
     db = venue.db;
+    // ensure-first: every test must stand alone (jest -t runs one at a time)
+    const existing = new Set((await db.listCollections()).map((c) => c.name));
+    if (!existing.has(REPOS)) await db.createCollection(REPOS);
     store = createTopicLinkStore({ getDb: async () => db });
   }, HOOK_TIMEOUT_MS);
 
@@ -33,7 +36,7 @@ describeWithDatabase('topic-link store against a real ArangoDB', () => {
   test(
     'every statement executes on the real engine (binds, not just text)',
     async () => {
-      const repos = await db.createCollection(REPOS);
+      const repos = db.collection(REPOS);
       // _key === repo_id for this collection (the adapter's DOCUMENT contract)
       await repos.save({ _key: REPO, name: 'integration', topic_links: null });
 

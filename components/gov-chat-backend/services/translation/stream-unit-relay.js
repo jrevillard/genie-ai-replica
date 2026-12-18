@@ -30,7 +30,7 @@ const { writeSSEFrame } = require('../sse-frame');
  * @param {string} params.targetLanguage - The normalized requested language
  *   (log-facing only; the value is caller-controlled and never logged raw).
  * @param {string} params.queryId - Log correlation.
- * @returns {Object} `{ onChunk, flush }`.
+ * @returns {Object} `{ onChunk, flush, hasDeliveredContent }`.
  */
 function createStreamUnitRelay({ res, translator, targetLanguage, queryId }) {
   let pendingEn = '';
@@ -41,10 +41,17 @@ function createStreamUnitRelay({ res, translator, targetLanguage, queryId }) {
   // and the failure is reported on `done` like any other one.
   let failed = !translator;
   let loggedActive = false;
+  // Did any ANSWER TEXT reach the client? The relay buffers the English
+  // source until a unit boundary completes, so the upstream can have spoken
+  // while the client holds nothing: the buffered text is dropped when the
+  // stream breaks before the flush. The caller asks this question when it
+  // has to tell the client what the broken stream left it with.
+  let deliveredContent = false;
 
   const writeChunk = (content) => {
     if (!res.writableEnded) {
       writeSSEFrame(res, { type: 'chunk', content });
+      if (content) deliveredContent = true;
     }
   };
 
@@ -171,6 +178,18 @@ function createStreamUnitRelay({ res, translator, targetLanguage, queryId }) {
         await translationChain;
       }
       return failed;
+    },
+
+    /**
+     * Did any answer text reach the client? The relay buffers the English
+     * source until a unit boundary completes, so "the upstream spoke" and
+     * "the client holds an answer" are two different facts — this is the
+     * second one.
+     *
+     * @returns {boolean} True when at least one chunk carrying text was written.
+     */
+    hasDeliveredContent() {
+      return deliveredContent;
     }
   };
 }

@@ -572,23 +572,44 @@ async def _resume_segment(request: AgentRunRequest, *, pause_store, secret: str 
         # already committed and whose run already started is bounded by
         # the minted idempotency keys: the same segment replays the same
         # keys, the dispatch dedupes.
-        # RESIDUAL: a SECOND cancellation aborts this outcome wait — the
-        # wait dies, the re-arm is skipped, and the surviving consume may
-        # still commit and strand until the TTL erasure. A razor window
-        # inside the documented no-live-loop class, not a covered one.
-        try:
-            outcome = await asyncio.shield(consume_task)
-        except (Exception, asyncio.CancelledError):  # noqa: BLE001 — the write failed, never committed, or died cancelled: nothing to undo
-            outcome = False
-        if outcome:
+        # A SECOND cancellation must not abort the outcome wait: the loop
+        # re-awaits the SAME consume task on every new CancelledError, so
+        # the re-arm below runs whenever the write commits, however many
+        # times the caller's death is delivered. A CancelledError that comes
+        # FROM the consume itself (the task was cancelled, the write never
+        # happened) ends the wait instead of re-arming it — the task stays
+        # cancelled, so the next shield cannot resurrect it.
+        outcome = False
+        while True:
             try:
-                await asyncio.shield(pause_store.unconsume(body.pause_id, record.nonce))
-            except Exception as rearm_failure:  # noqa: BLE001 — best-effort, never masks the cancel
-                logger.warning(
-                    "the gate's interrupted consume could not re-arm its pause: %s: %s",
-                    type(rearm_failure).__name__,
-                    rearm_failure,
-                )
+                outcome = await asyncio.shield(consume_task)
+                break
+            except asyncio.CancelledError:
+                if consume_task.cancelled():
+                    break  # the consume itself died cancelled: nothing committed
+                continue  # a repeated cancellation of THIS coroutine: wait again
+            except Exception:  # noqa: BLE001 — the write failed, never committed: nothing to undo
+                break
+        if outcome:
+            # Held in ONE task before the wait: a repeated cancel re-awaits
+            # the same unconsume instead of spawning a second one against a
+            # still-running first.
+            unconsume_task = asyncio.ensure_future(pause_store.unconsume(body.pause_id, record.nonce))
+            while True:
+                try:
+                    await asyncio.shield(unconsume_task)
+                    break
+                except asyncio.CancelledError:
+                    if unconsume_task.cancelled():
+                        break
+                    continue
+                except Exception as rearm_failure:  # noqa: BLE001 — best-effort, never masks the cancel
+                    logger.warning(
+                        "the gate's interrupted consume could not re-arm its pause: %s: %s",
+                        type(rearm_failure).__name__,
+                        rearm_failure,
+                    )
+                    break
         raise
     if not consumed:
         raise ResumeRefused("this pause was already decided — single use", status=409)

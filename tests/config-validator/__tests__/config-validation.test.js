@@ -4685,13 +4685,6 @@ describe('the backing-service images are version-aligned across compose, chart a
     .readdirSync(path.join(ROOT, 'charts/genieai-umbrella/templates'), { recursive: true })
     .filter((f) => /\.ya?ml$/.test(f))
     .map((f) => path.join('charts/genieai-umbrella/templates', f));
-  const versionsOf = (pattern) => {
-    const found = new Set();
-    for (const rel of ['docker-compose.yaml', 'charts/genieai-umbrella/values.yaml', '.gitlab-ci.yml', ...templateFiles]) {
-      for (const m of read(rel).matchAll(pattern)) found.add(m[1]);
-    }
-    return [...found].sort();
-  };
 
   // Every occurrence is pinned, per file: a pin rewritten to `latest` (or
   // deleted) is red, not merely absent from an equality set.

@@ -19,8 +19,14 @@ const { isArangoConflict, createCollectionIfAbsent, fetchDocOrNull } = require('
 const COLLECTION = 'okf_evaluation_contexts';
 
 function createEvaluationContextStore({ getDb }) {
+  let _ensured = false;
   async function ensureCollection(db) {
-    await createCollectionIfAbsent(db, COLLECTION);
+    // Once per process: the listing inside createCollectionIfAbsent is not
+    // free, and every read on this store would pay it.
+    if (!_ensured) {
+      await createCollectionIfAbsent(db, COLLECTION);
+      _ensured = true;
+    }
     return db.collection(COLLECTION);
   }
 

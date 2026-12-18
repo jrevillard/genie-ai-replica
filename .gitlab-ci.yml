@@ -4530,15 +4530,10 @@ test:okf-server-integration:
     - job: build:document-repository
       optional: true
       artifacts: true
-  variables:
-    # ALWAYS the current main image (operator ruling): a mutable tag here is
-    # deliberate - the branch candidate overrides it via the build job's
-    # dotenv artifact when one was built.
-    DOCREPO_IMAGE: "$CI_REGISTRY_IMAGE/genie-ai-document-repository:main"
   services:
     # ONE real stack for every integration suite. Each image is the production
-    # pin (see the version-alignment guard in tests/config-validator); the
-    # doc-repo image is the tag the deployed venue runs (no `main` tag exists).
+    # pin (see the version-alignment guard in tests/config-validator); doc-repo
+    # follows the moving `main` tag (hence pull_policy: always).
     - name: library/arangodb:3.12.14
       alias: arangodb
       variables:
@@ -4563,6 +4558,10 @@ test:okf-server-integration:
         KEYCLOAK_EXPECTED_ISSUER: "http://keycloak:8080/realms/genie"
         PORT: "3001"
   variables:
+    # ALWAYS the current main image (operator ruling): the mutable tag is
+    # deliberate, and the branch candidate overrides it via the build job's
+    # dotenv artifact when one was built.
+    DOCREPO_IMAGE: "$CI_REGISTRY_IMAGE/genie-ai-document-repository:main"
     ARANGO_TEST_URL: "http://arangodb:8529"
     KEYCLOAK_URL: "http://keycloak:8080"
     KEYCLOAK_ADMIN_USER: "admin"

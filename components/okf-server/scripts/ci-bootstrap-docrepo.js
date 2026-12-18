@@ -149,16 +149,19 @@ async function main() {
   const fileId = upJson.file_id || (upJson.data && upJson.data.file_id) || (upJson.file && upJson.file.file_id);
   if (!up.ok || !fileId) throw new Error(`upload: ${up.status} ${JSON.stringify(upJson).slice(0, 300)}`);
 
+  // The file is SOURCED by the shell: single quotes (a ' escaped as '\''), never
+  // JSON.stringify - a $ or a backtick in a password would expand.
+  const shq = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`;
   fs.writeFileSync(
     OUT,
     [
-      `export KEYCLOAK_TEST_URL=${JSON.stringify(KC)}`,
-      `export KEYCLOAK_TEST_ADMIN_USER=${JSON.stringify(ADMIN_USER)}`,
-      `export KEYCLOAK_TEST_ADMIN_PASSWORD=${JSON.stringify(ADMIN_PASSWORD)}`,
-      `export DOCREPO_TEST_URL=${JSON.stringify(DOCREPO)}`,
-      `export DOCREPO_TEST_TOKEN=${JSON.stringify(token)}`,
-      `export DOCREPO_TEST_FILE_ID=${JSON.stringify(fileId)}`,
-      `export DOCREPO_EXPECTED_ISSUER=${JSON.stringify(ISSUER)}`,
+      `export KEYCLOAK_TEST_URL=${shq(KC)}`,
+      `export KEYCLOAK_TEST_ADMIN_USER=${shq(ADMIN_USER)}`,
+      `export KEYCLOAK_TEST_ADMIN_PASSWORD=${shq(ADMIN_PASSWORD)}`,
+      `export DOCREPO_TEST_URL=${shq(DOCREPO)}`,
+      `export DOCREPO_TEST_TOKEN=${shq(token)}`,
+      `export DOCREPO_TEST_FILE_ID=${shq(fileId)}`,
+      `export DOCREPO_EXPECTED_ISSUER=${shq(ISSUER)}`,
       ''
     ].join('\n')
   );

@@ -50,7 +50,12 @@ test('stampSourceRow binds every stamped field and touches updated_at', async ()
   // a caller field can never redirect the DOCUMENT lookup: the argument wins
   await store.stampSourceRow(REPO, { ...fields, repo_id: 'someone-else' });
   const [{ aql, binds }] = db.calls;
-  expect(binds).toEqual({ ...fields, repo_id: REPO });
+  // kind is the adapter's literal, never a bind: an unused bind is a server
+  // error and the domain's stamp is fail-soft
+  const { kind, ...read } = fields;
+  expect(kind).toBe('crawl');
+  expect(binds).toEqual({ ...read, repo_id: REPO });
+  expect(binds.kind).toBeUndefined();
   expect(aql).toContain('@repo_id');
   // kind is the adapter's literal ('crawl'), every other stamped field is a bind
   expect(aql).toContain("kind: 'crawl'");

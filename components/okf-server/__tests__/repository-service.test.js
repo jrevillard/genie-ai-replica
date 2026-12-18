@@ -353,10 +353,13 @@ describe('repository-service', () => {
       expect(result.status).toBe('deleted');
       expect(result.deleted_at).toEqual(expect.any(String));
       expect(result.delete_after).toEqual(expect.any(String));
-      // The grace window is the default 168h from the injected knob (no env
-      // read in the domain): delete_after - deleted_at is exactly 7 days.
+      // The grace window comes from the injected knob (no env read in the
+      // domain): the shim wires OKF_DELETE_GRACE_HOURS when the environment
+      // sets it, so the expectation follows the environment instead of
+      // assuming the 168h default.
+      const graceHours = process.env.OKF_DELETE_GRACE_HOURS ? Number(process.env.OKF_DELETE_GRACE_HOURS) : 168;
       const span = Date.parse(result.delete_after) - Date.parse(result.deleted_at);
-      expect(span).toBe(168 * 3600 * 1000);
+      expect(span).toBe(graceHours * 3600 * 1000);
       // The delete service cleans EVERYTHING: the registry doc is gone.
       expect(db._stores.okf_repositories[created.repo_id]).toBeUndefined();
     });

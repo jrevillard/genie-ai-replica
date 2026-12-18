@@ -56,6 +56,10 @@ async function waitForKeycloak() {
 }
 
 describeWithKeycloak('Keycloak Admin transport against a real Keycloak', () => {
+  // Only what THIS run created is deleted afterwards: a shared dev Keycloak
+  // must survive a run.
+  const created = { realm: false, user: false };
+
   beforeAll(async () => {
     await waitForKeycloak();
     const tok = await token(ADMIN_USER, ADMIN_PASSWORD);
@@ -77,6 +81,7 @@ describeWithKeycloak('Keycloak Admin transport against a real Keycloak', () => {
       })
     });
     if (!userRes.ok && userRes.status !== 409) throw new Error(`user create: ${userRes.status}`);
+    created.user = userRes.ok;
     // idempotence: an earlier run's user may predate a required field
     const [user] = await (await adminCall(tok, `/master/users?username=${PLAIN_USER}`)).json();
     const put = await adminCall(tok, `/master/users/${user.id}`, {
@@ -98,8 +103,8 @@ describeWithKeycloak('Keycloak Admin transport against a real Keycloak', () => {
     try {
       const tok = await token(ADMIN_USER, ADMIN_PASSWORD);
       const [user] = await (await adminCall(tok, `/master/users?username=${PLAIN_USER}`)).json();
-      if (user) await adminCall(tok, `/master/users/${user.id}`, { method: 'DELETE' });
-      await adminCall(tok, `/${REALM}`, { method: 'DELETE' });
+      if (user && created.user) await adminCall(tok, `/master/users/${user.id}`, { method: 'DELETE' });
+      if (created.realm) await adminCall(tok, `/${REALM}`, { method: 'DELETE' });
     } catch {
       /* the target may be a throwaway instance */
     }

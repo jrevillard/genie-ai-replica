@@ -37,13 +37,13 @@ const { sanitizeForPrompt, boundSummary, scanInjections } = require('./injection
 
 // Shared vocabulary (okf-vocabulary). CONTENT_TYPES only: this is what the
 // model may CHOOSE, so the reserved root type is deliberately not offered.
-const TYPE_ENUM = require('./okf-vocabulary').CONTENT_TYPES;
+const TYPE_ENUM = require('../src/domain/repository/okf-vocabulary').CONTENT_TYPES;
 const NO_LABEL = 'no_label';
 const DEFAULT_LANES = 4;
 const CURATION_TIMEOUT_MS = parseInt(process.env.OKF_CURATION_TIMEOUT_MS, 10) || 30000;
 const BODY_SNIPPET_CHARS = 1200;
 
-const { sameSlug } = require('./slug');
+const { sameSlug } = require('../src/domain/repository/slug');
 
 function debugEnabled() {
   return process.env.OKF_CONVERSION_DEBUG === '1';

@@ -39,7 +39,7 @@ function build() {
   const svc = domain.createConformanceService({
     store,
     conceptMeta: () => require('./concept-meta-service'),
-    statusValues: require('./okf-vocabulary').STATUS_VALUES,
+    statusValues: require('../src/domain/repository/okf-vocabulary').STATUS_VALUES,
     utcToday: () => require('luxon').DateTime.now().toUTC().toISODate(),
     recordOp,
     withSpan,

@@ -176,7 +176,7 @@ function build() {
     crawlConversion,
     claims: { claimContent, releaseContent },
     // lazy thunk — the legacy loaded gray-matter on the first frontmatter-bearing .md
-    safeMatter: (...a) => require('./safe-frontmatter').safeMatter(...a),
+    safeMatter: (...a) => require('../src/adapters/frontmatter/safe-frontmatter').safeMatter(...a),
     logger,
     withSpan,
     config,

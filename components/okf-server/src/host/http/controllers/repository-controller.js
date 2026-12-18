@@ -32,7 +32,7 @@ const {
   sinceQuerySchema
 } = require('../validators/repository-validator.js');
 const lifecycleService = require('../../../../services/lifecycle-service');
-const { intentName, nameFromSource, slugFor } = require('../../../../services/slug');
+const { intentName, nameFromSource, slugFor } = require('../../../../src/domain/repository/slug');
 const { assertWritable, withRepoTransition } = lifecycleService; // #2537 — the direct-mint wrap
 const bundleExportService = require('../../../../services/bundle-export-service');
 const conformanceService = require('../../../../services/conformance-service');

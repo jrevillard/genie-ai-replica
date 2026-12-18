@@ -23,7 +23,7 @@
 const STRATEGIES = ['heuristics', 'llm', 'hybrid'];
 // Shared vocabulary (okf-vocabulary). CONTENT_TYPES only — inference assigns a
 // content type; the reserved index type is identified by identity, never inferred.
-const TYPES = require('./okf-vocabulary').CONTENT_TYPES;
+const TYPES = require('../src/domain/repository/okf-vocabulary').CONTENT_TYPES;
 
 /** Resolve the strategy param (already validated) → what actually runs. */
 function resolveStrategy(strategy) {

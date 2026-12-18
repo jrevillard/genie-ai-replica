@@ -587,11 +587,13 @@ async function _stampClaim(db, repoId, conceptId, priorClaimedAt, owner) {
  * @param {string} [opts.requireIndexStatus]  release only when the row still
  *   carries this index_status (the re-index retry demotes a 'failed' row back
  *   to 'parsed' — a row re-ingested meanwhile must not be demoted)
- * @returns {Promise<'landed'|'refused'|'no_token'>} 'landed' when the write
+ * @returns {Promise<'landed'|'refused'|'legacy'|'no_token'>} 'landed' when the write
  *   landed (the lease was still ours), 'refused' when the CAS matched no row
- *   (the lease was LOST — another replica owns the row now), 'no_token' when
- *   the release was never attempted at all (no lease token: nothing was
- *   written and nothing was lost)
+ *   (the lease was LOST — another replica owns the row now), 'legacy' when
+ *   the CAS matched no row but the row's claim predates the lease-token
+ *   scheme (a LEGACY pre-lease claim — no replica took the row; it re-arms
+ *   at the stale cutoff), 'no_token' when the release was never attempted
+ *   at all (no lease token: nothing was written and nothing was lost)
  */
 async function _releaseClaim(db, repoId, conceptId, owner, patch = {}, opts = {}) {
   const nonce = owner && owner.nonce;
@@ -618,6 +620,46 @@ async function _releaseClaim(db, repoId, conceptId, owner, patch = {}, opts = {}
   `)
   ).all();
   if (!rows.length) {
+    // The CAS matched no row. Before answering a LOST lease, look at what
+    // the row carries NOW: a row claimed by the pre-lease code carries
+    // worker_claimed_at without a nonce (AQL attribute access on a null or
+    // scalar yields null), so this lease-conditional release could never
+    // have matched it. That is a LEGACY claim — no replica took the row,
+    // and it re-arms at the stale cutoff (#2932). The row is NOT released:
+    // the pre-lease claimer may still be draining it, and only the stale
+    // cutoff knows the claimer is gone.
+    let legacy = false;
+    try {
+      const probe = await (
+        await db.query(aql`
+        FOR m IN okf_concepts_meta
+          FILTER m.repo_id == ${repoId} AND m.concept_id == ${conceptId}
+          FILTER m.worker_claimed_at != null AND m.worker_claimed_by.nonce == null
+          LIMIT 1
+          RETURN 1
+      `)
+      ).all();
+      legacy = probe.length > 0;
+    } catch (probeError) {
+      // The probe could not run: the conservative answer stands — the
+      // refusal keeps the lease-loss wording rather than diagnosing on a
+      // read that never landed.
+      logger.warn('Ingest worker: the legacy-claim probe failed — the refusal is answered as a lost lease', {
+        repo_id: repoId,
+        concept_id: conceptId,
+        error: probeError && probeError.message
+      });
+    }
+    if (legacy) {
+      logger.warn(
+        'Ingest worker: claim release refused — a legacy pre-lease claim (no lease token) holds the row; it re-arms at the stale cutoff',
+        {
+          repo_id: repoId,
+          concept_id: conceptId
+        }
+      );
+      return 'legacy';
+    }
     logger.warn('Ingest worker: claim release refused — the lease was lost (another replica owns the row)', {
       repo_id: repoId,
       concept_id: conceptId
@@ -642,6 +684,11 @@ async function _releaseClaim(db, repoId, conceptId, owner, patch = {}, opts = {}
 const RELEASE_STATES = {
   landed: { outcome: '', reason: '' },
   refused: { outcome: 'the release was refused (the lease was lost)', reason: 'the lease was lost' },
+  legacy: {
+    outcome:
+      'the release was refused (a legacy pre-lease claim holds the row — it re-arms at the stale cutoff)',
+    reason: 'a legacy pre-lease claim holds the row (it re-arms at the stale cutoff)'
+  },
   unknown: {
     outcome: 'the claim release could not be executed (the write state is unknown)',
     // The deferral sites' wording for an unexecutable release is #2598's, still open.
@@ -655,7 +702,7 @@ const RELEASE_STATES = {
 
 /**
  * What the release did, in the operator-facing words.
- * @param {'landed'|'refused'|'unknown'|'no_token'} release
+ * @param {'landed'|'refused'|'legacy'|'unknown'|'no_token'} release
  * @returns {string} the outcome (empty when the release landed)
  */
 function releaseOutcome(release) {
@@ -664,7 +711,7 @@ function releaseOutcome(release) {
 
 /**
  * WHY a release did not land — the parenthetical the container log states.
- * @param {'landed'|'refused'|'unknown'|'no_token'} release
+ * @param {'landed'|'refused'|'legacy'|'unknown'|'no_token'} release
  * @returns {string} the reason (empty when the release landed)
  */
 function releaseLossReason(release) {
@@ -679,18 +726,22 @@ function releaseLossReason(release) {
  * NO lease token was never attempted: nothing was written, no lease was
  * lost, and the defer did NOT land either — so it gets its own bucket
  * rather than the site's (which means "the park landed") and rather than
- * 'lease_lost' (which would claim a loss that never happened) (#2632).
+ * 'lease_lost' (which would claim a loss that never happened) (#2632). A
+ * release blocked by a LEGACY pre-lease claim did land its attempt on a row
+ * nobody took: no lease was lost either, and the row re-arms at the stale
+ * cutoff — its own bucket, for the same reason (#2932).
  *
  * An UNEXECUTABLE release (the query threw) still counts as a loss here:
  * that site's outcome shape is #2598's, still open.
  *
- * @param {'landed'|'refused'|'unknown'|'no_token'} release
+ * @param {'landed'|'refused'|'legacy'|'unknown'|'no_token'} release
  * @param {string} ownBucket the site's own bucket ('deferred' / 'deferred_live')
  * @returns {string} the bucket the cycle is counted under
  */
 function deferralBucket(release, ownBucket) {
   if (release === 'no_token') return 'release_not_attempted';
   if (release === 'landed') return ownBucket;
+  if (release === 'legacy') return 'legacy_claim';
   return 'lease_lost';
 }
 
@@ -717,7 +768,7 @@ function deferralBucket(release, ownBucket) {
  * @param {string} conceptId
  * @param {object} patch the defer's patch (the attempt un-count is added here)
  * @param {string} ownBucket the site's bucket when the defer LANDED
- * @returns {Promise<{release: 'landed'|'refused'|'unknown'|'no_token', landed: boolean}>}
+ * @returns {Promise<{release: 'landed'|'refused'|'legacy'|'unknown'|'no_token', landed: boolean}>}
  */
 async function _releaseDeferralAndCount(db, job, conceptId, patch, ownBucket) {
   let release = 'unknown'; // a throwing release leaves the write's state unknown
@@ -756,12 +807,15 @@ async function _releaseDeferralAndCount(db, job, conceptId, patch, ownBucket) {
  * @param {{instance: string, nonce: string}} owner the lease token
  * @param {string} outcome the cycle's own outcome bucket
  * @param {object} [patch] the release's patch
- * @returns {Promise<'landed'|'refused'|'unknown'|'no_token'>} what the release did
+ * @returns {Promise<'landed'|'refused'|'legacy'|'unknown'|'no_token'>} what the release did
  */
 async function _releaseAndCount(db, repoId, conceptId, owner, outcome, patch = {}) {
   try {
     const release = await _releaseClaim(db, repoId, conceptId, owner, patch);
-    recordJob(release === 'refused' ? 'lease_lost' : outcome, repoId);
+    recordJob(
+      release === 'refused' ? 'lease_lost' : release === 'legacy' ? 'legacy_claim' : outcome,
+      repoId
+    );
     return release;
   } catch (err) {
     // The write's state is unknown (an outage) — the cycle keeps its outcome.

@@ -2305,6 +2305,42 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     expectMirrorLanded();
   });
 
+  test('a release refused by a LEGACY pre-lease claim is not called a lost lease', async () => {
+    // Rolling-upgrade window (#2932): the row was claimed by the pre-lease
+    // code — worker_claimed_at carries, worker_claimed_by has no nonce — so
+    // this lane's lease-conditional release could never match it. That is
+    // NOT a lost lease: no replica took the row, and it re-arms at the
+    // stale cutoff. Both the container log and the operator-facing bundle
+    // ingestion log must say so, and the counter must not file 'lease_lost'.
+    programQueries([JOB]);
+    programPosts({ kick: 'fail' }); // the retract succeeds, the KICK fails, the mirror lands
+    const programmed = mockDb.query.getMockImplementation();
+    mockDb.query.mockImplementation(async (q) => {
+      const text = queryText(q);
+      if (text.includes('nonce ==') && text.includes('UPDATE m WITH MERGE')) {
+        return { all: async () => [] }; // the release CAS misses
+      }
+      if (text.includes('nonce ==')) {
+        // The legacy-claim probe: the row's claim carries no nonce.
+        return { all: async () => [{ legacy: true }] };
+      }
+      return programmed(q);
+    });
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('error'); // the drain still reports its outcome
+    const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
+    expect(buckets).toContain('legacy_claim');
+    expect(buckets).not.toContain('lease_lost');
+    // The container log names the legacy claim — never another replica.
+    const lines = logLines().map((l) => l.message);
+    expect(lines.some((m) => m.includes('legacy pre-lease claim'))).toBe(true);
+    expect(lines.some((m) => m.includes('the lease was lost'))).toBe(false);
+    // The operator-facing bundle ingestion log carries the honest reason.
+    await flushBundleLog();
+    expect(bundleLogMessages().some((m) => m.includes('a legacy pre-lease claim'))).toBe(true);
+    expectMirrorLanded();
+  });
+
   // The three dataprep-failure paths, each with the failure line it emits
   // and the level it emits it at. The pin covers all three: each one
   // releases the claim, and each one must state its failure BEFORE it does.

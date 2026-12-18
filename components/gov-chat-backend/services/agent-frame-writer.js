@@ -13,6 +13,8 @@ const {
   captureRunStart,
   seamRunOutcome,
   SEAM_NO_ANSWER_MESSAGE,
+  SEAM_STREAM_TERMINATED_MESSAGE,
+  AGENT_SERVICE_UNAVAILABLE_MESSAGE,
   createAgentRunAttribution,
   readUpstreamBody,
   passthroughBody,
@@ -431,7 +433,10 @@ async function proxyAgentRun({
       return;
     }
     logger.error('AgentFrameWriter.upstream_request_failed', { queryId, error: error?.message });
-    res.status(502).json({ error: 'AGENT_SERVICE_UNAVAILABLE', message: error?.message });
+    // The transport text is the BFF's own upstream diagnostic (it can name
+    // the agent service's internal host and port): masked here, kept in the
+    // log line above.
+    res.status(502).json({ error: 'AGENT_SERVICE_UNAVAILABLE', message: AGENT_SERVICE_UNAVAILABLE_MESSAGE });
     return;
   }
 
@@ -1045,10 +1050,12 @@ async function proxyAgentRun({
   // The ending verdict the 'error' and 'close' handlers share: the silent
   // stream answers the shared no-answer wording (the same sentence the JSON
   // entry answers with, logged under the one suffix both entries grep), and
-  // a stream that DID speak keeps its ending-specific wording — it holds
-  // part of an answer, and the client is told what cut it short. The relay
-  // fact is `interrupted` on both paths (the one-shot latch keeps a
-  // deadline's earlier `timed_out`).
+  // a stream that DID speak is told apart from it — it holds part of an
+  // answer, and the client is told the stream was cut (the shared static
+  // wording, never the transport's own diagnostic: the raw text is the
+  // BFF's upstream diagnostic, kept in the log). The relay fact is
+  // `interrupted` on both paths (the one-shot latch keeps a deadline's
+  // earlier `timed_out`).
   const finishStreamEnding = (spokenMessage) => {
     if (!seamContentSeen) {
       // The no-answer fact under the event suffix the JSON entry and this
@@ -1102,7 +1109,9 @@ async function proxyAgentRun({
     // terminal, and the sibling JSON consumer does not flush the remainder
     // on that ending either — both entries judge the same bytes the same
     // way (the canonical rationale lives at flushTrailingFrame above).
-    finishStreamEnding(error.message);
+    // The spoke half carries the shared static wording, never the
+    // transport's own diagnostic (masked, the log line above keeps it).
+    finishStreamEnding(SEAM_STREAM_TERMINATED_MESSAGE);
   });
 
   stream.on('end', () => {
@@ -1150,7 +1159,7 @@ async function proxyAgentRun({
       doAgentTerminal();
       return;
     }
-    finishStreamEnding('the agent stream terminated');
+    finishStreamEnding(SEAM_STREAM_TERMINATED_MESSAGE);
   });
 }
 

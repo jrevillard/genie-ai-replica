@@ -11,6 +11,8 @@ const {
   assembleAgentMetadata,
   captureRunStart,
   SEAM_NO_ANSWER_MESSAGE,
+  SEAM_STREAM_TERMINATED_MESSAGE,
+  AGENT_SERVICE_UNAVAILABLE_MESSAGE,
   createAgentRunAttribution,
   readUpstreamBody,
   passthroughBody,
@@ -265,7 +267,10 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
       throw unavailable('Agent service unavailable or timed out');
     }
     logger.error('AgentJsonResult.upstream_request_failed', { queryId, error: error?.message });
-    throw unavailable(error?.message, 502);
+    // The transport text is the BFF's own upstream diagnostic (it can name
+    // the agent service's internal host and port): masked here, kept in the
+    // log line above.
+    throw unavailable(AGENT_SERVICE_UNAVAILABLE_MESSAGE, 502);
   }
 
   // The wall-clock bound arms HERE — before the status ladder: the axios
@@ -523,7 +528,9 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
       return;
     }
     logger.error('AgentJsonResult.agent_stream_error', { error: error.message, queryId });
-    failure = unavailable(error.message);
+    // The spoke branch's wording is the shared static one, never the
+    // transport's own diagnostic (masked, the log line above keeps it).
+    failure = unavailable(SEAM_STREAM_TERMINATED_MESSAGE);
     // The upstream died before the final metadata: the doc
     // keeps its versions and reads `interrupted`. Latched — a deadline
     // fire's `timed_out` is never overwritten by the abort's teardown.

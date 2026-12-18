@@ -932,6 +932,33 @@ describe('POST /api/queries/stream — pre-stream refusals (JSON, before any SSE
     expect(response.body.error).toBe('AGENT_SERVICE_UNAVAILABLE');
     expect(response.body.message).toBe('kaboom');
   });
+
+  it('a connect failure before the stream answers 502 with the masked message, raw text in the log', async () => {
+    // The refused connection's transport text names the agent service's
+    // internal host and port — the BFF's own upstream diagnostic, never the
+    // caller's business. The client is told the service is unavailable; the
+    // log keeps the raw text for the operator.
+    setupAgentQuery();
+    axios.post.mockRejectedValue(
+      Object.assign(new Error('connect ECONNREFUSED 10.0.0.5:8000'), { code: 'ECONNREFUSED' })
+    );
+
+    const response = await authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'hello' }]
+    });
+
+    expect(response.status).toBe(502);
+    expect(response.body).toEqual({
+      error: 'AGENT_SERVICE_UNAVAILABLE',
+      message: 'Agent service unavailable'
+    });
+    const { logger } = require('../mocks/shared-lib');
+    expect(logger.error).toHaveBeenCalledWith(
+      'AgentFrameWriter.upstream_request_failed',
+      expect.objectContaining({ error: 'connect ECONNREFUSED 10.0.0.5:8000' })
+    );
+  });
 });
 
 describe('POST /api/queries/stream — the error and verdict contracts', () => {
@@ -1466,11 +1493,15 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     expect(frames[frames.length - 1].type).toBe('error');
     expect(frames[frames.length - 1].code).toBe('AGENT_STREAM_ERROR');
     // The SPOKE half of the two-sided contract: a stream that delivered
-    // something keeps the transport text (it holds part of an answer, and
-    // the client is told what cut it short). The silent half is pinned by
-    // the sibling test below — one side unguarded would let a later change
-    // answer a partly-delivered answer with "ended without an answer".
-    expect(frames[frames.length - 1].message).toBe('socket hang up');
+    // something is told apart from a silent one (it holds part of an
+    // answer), and the client is told the stream was cut — the same static
+    // wording the close path answers — but never the transport's own
+    // diagnostic (the BFF's upstream text can name the agent service's
+    // internal host and port; the log keeps it). The silent half is pinned
+    // by the sibling test below — one side unguarded would let a later
+    // change answer a partly-delivered answer with "ended without an
+    // answer".
+    expect(frames[frames.length - 1].message).toBe('the agent stream terminated');
     expect(frames.find((f) => f.type === 'done')).toBeUndefined();
     expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
     // The client was told the run failed: the agent leg must not keep
@@ -1819,7 +1850,7 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     expect(frames.find((f) => f.code === 'AGENT_RUN_ERROR')).toBeUndefined();
     expect(frames[frames.length - 1]).toEqual({
       type: 'error',
-      message: 'socket hang up',
+      message: 'the agent stream terminated',
       code: 'AGENT_STREAM_ERROR'
     });
   });

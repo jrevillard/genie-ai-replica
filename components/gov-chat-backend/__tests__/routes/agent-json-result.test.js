@@ -543,6 +543,41 @@ describe('POST /api/queries — the agentic success contract', () => {
     );
   });
 
+  it('a stream that spoke and then died on a transport error answers the stream-terminated wording, not the raw text', async () => {
+    // The SPOKE half of the two-sided contract (the streaming entry's
+    // sibling): a stream that delivered something is told apart from a
+    // silent one, and the client is told the stream was cut — the same
+    // static wording the close path and the streaming entry answer — but
+    // never the transport's own diagnostic (the BFF's upstream text can
+    // name the agent service's internal host and port; the log keeps it).
+    const mockStream = new Readable({ read() {} });
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
+
+    const responsePromise = postQuery();
+    responsePromise.catch(() => {});
+    for (let i = 0; i < 200 && mockStream.listenerCount('data') === 0; i++) {
+      await new Promise(setImmediate);
+    }
+    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
+    mockStream.push(`data: ${JSON.stringify(envelope('text_message_content', { text: 'partial' }, { seq: 0 }))}\n\n`);
+    await new Promise(setImmediate);
+    mockStream.emit('error', new Error('socket hang up'));
+
+    const response = await responsePromise;
+
+    expect(response.status).toBe(504);
+    expect(response.body).toEqual({
+      error: 'AGENT_SERVICE_UNAVAILABLE',
+      message: 'the agent stream terminated'
+    });
+    // The raw transport text never reaches the client — the log keeps it.
+    const { logger } = require('../mocks/shared-lib');
+    expect(logger.error).toHaveBeenCalledWith(
+      'AgentJsonResult.agent_stream_error',
+      expect.objectContaining({ error: 'socket hang up' })
+    );
+  });
+
   it("a silent stream the wall-clock aborts answers the no-answer contract, and the outcome stays the deadline's", async () => {
     // The deadline fired on a stream that never spoke: the client gets the
     // shared no-answer sentence (same as every other silent ending), while
@@ -1051,6 +1086,30 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
     expect(collections.update).not.toHaveBeenCalled();
   });
 
+  it('a connect failure that is not a timeout answers 502 with the masked message, raw text in the log', async () => {
+    // The refused connection's transport text names the agent service's
+    // internal host and port — the BFF's own upstream diagnostic, never the
+    // caller's business. The client is told the service is unavailable; the
+    // log keeps the raw text for the operator.
+    axios.post.mockRejectedValue(
+      Object.assign(new Error('connect ECONNREFUSED 10.0.0.5:8000'), { code: 'ECONNREFUSED' })
+    );
+
+    const response = await postQuery();
+
+    expect(response.status).toBe(502);
+    expect(response.body).toEqual({
+      error: 'AGENT_SERVICE_UNAVAILABLE',
+      message: 'Agent service unavailable'
+    });
+    expect(collections.update).not.toHaveBeenCalled();
+    const { logger } = require('../mocks/shared-lib');
+    expect(logger.error).toHaveBeenCalledWith(
+      'AgentJsonResult.upstream_request_failed',
+      expect.objectContaining({ error: 'connect ECONNREFUSED 10.0.0.5:8000' })
+    );
+  });
+
   // The wall-clock-abort driver: one chunk trickles in, the deadline fires,
   // the leg is aborted — then `terminate` emits the stream's end-of-life
   // event (a real adapter errors an aborted socket; a destroyed one can
@@ -1092,11 +1151,13 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
     expect(response.status).toBe(504);
     expect(response.body.error).toBe('AGENT_SERVICE_UNAVAILABLE');
     // The SPOKE half of the two-sided contract: a stream that delivered
-    // something keeps the transport text (it holds part of an answer, and
-    // the client is told what cut it short). The silent half is pinned by
-    // the sibling test below — one side unguarded would let a later change
-    // answer a partly-delivered answer with "ended without an answer".
-    expect(response.body.message).toBe('aborted');
+    // something is told apart from a silent one (it holds part of an
+    // answer), and the client is told the stream was cut — the same static
+    // wording the close path answers — but never the teardown's own
+    // diagnostic. The silent half is pinned by the sibling test below —
+    // one side unguarded would let a later change answer a
+    // partly-delivered answer with "ended without an answer".
+    expect(response.body.message).toBe('the agent stream terminated');
     // The ONE honest outcome is the deadline's: the abort's
     // stream teardown reports interrupted, but the deadline fired first and
     // the latch keeps the fact that actually ended the run (the write is

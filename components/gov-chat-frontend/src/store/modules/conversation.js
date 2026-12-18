@@ -85,6 +85,19 @@ function turnMessage(st, target) {
   return target;
 }
 
+// Whether a stream's target is the turn the conversation is following: the
+// newest message, or an unbound stream (whose writes go there anyway). Only
+// that stream moves the conversation-level streaming state.
+function ownsNewestTurn(entry, target) {
+  return target === undefined || target === entry.messages.at(-1);
+}
+
+// The legacy string payload of a text write, or its { text, target }
+// envelope.
+function textPayload(payload) {
+  return typeof payload === 'string' ? { text: payload } : payload;
+}
+
 // Closes the streaming turn and surfaces the retry affordance through
 // isError.
 function markEntryInterrupted(entry) {
@@ -192,7 +205,7 @@ const mutations = {
   // the historical payload shapes, so only the stream's own call sites
   // carry it.
   appendChunk(st, payload) {
-    const { text, target } = typeof payload === 'string' ? { text: payload } : payload;
+    const { text, target } = textPayload(payload);
     const last = turnMessage(st, target);
     if (last && last.sender === 'bot') last.content += text;
   },
@@ -224,7 +237,7 @@ const mutations = {
     }
   },
   setTranslation(st, payload) {
-    const { text, target } = typeof payload === 'string' ? { text: payload } : payload;
+    const { text, target } = textPayload(payload);
     const last = turnMessage(st, target);
     if (last && last.sender === 'bot') last.content = text;
   },
@@ -236,7 +249,7 @@ const mutations = {
     // Only the stream owning the newest turn moves the conversation-level
     // streaming state: a resumed run finishing under a newer turn leaves
     // that state (and the activity line) to the newer turn.
-    if (target === undefined || target === entry.messages.at(-1)) {
+    if (ownsNewestTurn(entry, target)) {
       entry.isStreaming = false;
       entry.streamingQueryId = queryId || null;
       st.agentActivity = freshAgentActivity();
@@ -248,7 +261,7 @@ const mutations = {
     // A bound stream whose turn is gone (see turnMessage) writes nothing.
     if (target === null) return;
     const entry = st.conversations[st.openId];
-    const ownsEntry = target === undefined || target === entry.messages.at(-1);
+    const ownsEntry = ownsNewestTurn(entry, target);
     if (ownsEntry) {
       entry.isStreaming = false;
       st.agentActivity = freshAgentActivity();
@@ -750,15 +763,15 @@ const actions = {
     // the SERVER's acceptance (the card can be replaced while the POST is
     // in flight) and read by every frame after: writing to `.at(-1)` would
     // land the resumed answer on a turn started after the tap (#2922).
-    const turn = { message: null };
-    const handlers = streamHandlers({ commit, state, dispatch }, () => turn.message);
+    let turnTarget = null;
+    const handlers = streamHandlers({ commit, state, dispatch }, () => turnTarget);
     const controller = chatbotService.submitDecisionStream(queryId, pauseId, decision, {
       ...handlers,
       onAccepted: () => {
         commit('setAgentPauseDeciding', false);
         // Resolve BEFORE the reset: beginAgentResume deletes the card this
         // lookup is keyed on.
-        turn.message = pauseHolder(state.conversations[state.openId].messages, pauseId);
+        turnTarget = pauseHolder(state.conversations[state.openId].messages, pauseId);
         commit('beginAgentResume', pauseId);
         commit('resetAgentActivity');
       },

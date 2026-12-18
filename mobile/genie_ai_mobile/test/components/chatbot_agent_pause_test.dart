@@ -145,52 +145,17 @@ class _InputPauseMockClient extends _PauseMockClient {
   }
 }
 
-/// A malformed pause frame: the id the decision POST is keyed by is
-/// missing. A card mounted from it could never be decided.
-class _IdlessPauseMockClient extends _PauseMockClient {
-  _IdlessPauseMockClient(super.tree);
+/// A stream that emits [frames] on the question path: the malformed-pause
+/// tests vary only the frame sequence.
+class _FramesPauseMockClient extends _PauseMockClient {
+  _FramesPauseMockClient(super.tree, this.frames);
+
+  final List<Map<String, dynamic>> frames;
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     if (request.url.path.endsWith('/api/queries/stream')) {
-      final idless = Map<String, dynamic>.from(approvalPauseFrame)
-        ..remove('pauseId');
-      return http.StreamedResponse(
-        http.ByteStream.fromBytes(
-          _frames([
-            idless,
-            {'type': 'done', 'queryId': 'q-pause-1'},
-          ]),
-        ),
-        200,
-        headers: {'content-type': 'text/event-stream'},
-      );
-    }
-    return super.send(request);
-  }
-}
-
-/// A valid pause followed by a malformed one without an id: the valid
-/// pause must survive (the later frame overwrites nothing).
-class _ValidThenIdlessPauseMockClient extends _PauseMockClient {
-  _ValidThenIdlessPauseMockClient(super.tree);
-
-  @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) async {
-    if (request.url.path.endsWith('/api/queries/stream')) {
-      final idless = Map<String, dynamic>.from(approvalPauseFrame)
-        ..remove('pauseId');
-      return http.StreamedResponse(
-        http.ByteStream.fromBytes(
-          _frames([
-            approvalPauseFrame,
-            idless,
-            {'type': 'done', 'queryId': 'q-pause-1'},
-          ]),
-        ),
-        200,
-        headers: {'content-type': 'text/event-stream'},
-      );
+      return _sse(_frames(frames));
     }
     return super.send(request);
   }
@@ -461,14 +426,31 @@ void main() {
   ) async {
     // Every control of such a card is disabled forever with no message:
     // the turn keeps its truncated answer instead.
-    await mountPaused(tester, _IdlessPauseMockClient(tree));
+    final idless = Map<String, dynamic>.from(approvalPauseFrame)
+      ..remove('pauseId');
+    await mountPaused(
+      tester,
+      _FramesPauseMockClient(tree, [
+        idless,
+        {'type': 'done', 'queryId': 'q-pause-1'},
+      ]),
+    );
     expect(find.byKey(const ValueKey('agent_pause_card')), findsNothing);
   });
 
   testWidgets(
     'a malformed pause frame after a valid one keeps the valid card',
     (tester) async {
-      await mountPaused(tester, _ValidThenIdlessPauseMockClient(tree));
+      final idless = Map<String, dynamic>.from(approvalPauseFrame)
+        ..remove('pauseId');
+      await mountPaused(
+        tester,
+        _FramesPauseMockClient(tree, [
+          approvalPauseFrame,
+          idless,
+          {'type': 'done', 'queryId': 'q-pause-1'},
+        ]),
+      );
       expect(find.byKey(const ValueKey('agent_pause_card')), findsOneWidget);
       expect(find.byKey(const ValueKey('agent_pause_approve')), findsOneWidget);
     },

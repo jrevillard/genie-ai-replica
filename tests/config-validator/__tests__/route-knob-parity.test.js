@@ -3,7 +3,7 @@
 //
 // #2061 phase 1b — the ROUTE KNOB parity pin.
 //
-// The Lab's ONE loader (components/okf-server/services/route-knobs.js)
+// The Lab's ONE loader (components/okf-server/src/domain/route-knobs.js)
 // mirrors the retriever's authority (genie-ai-overlay/retriever/config.py),
 // and the deployment must DELIVER the knobs to both containers. Each of
 // those facts can drift silently, and the drift shows up as a Lab that

@@ -8,7 +8,7 @@
 // Four places hold that contract, and each can drift from the others
 // silently:
 //
-//   components/okf-server/services/route-knobs.js        the Lab's ONE loader
+//   components/okf-server/src/domain/route-knobs.js      the Lab's ONE loader (leaf wave L12 moved it out of services/)
 //   genie-ai-overlay/retriever/config.py                 the PRODUCTION authority
 //   docker-compose.yaml                                  the DELIVERY (both containers)
 //   charts/genieai-umbrella/.../{okf-server,retriever}.yaml + values.yaml
@@ -30,7 +30,7 @@ const fs = require('fs');
 const path = require('path');
 const { parseComposeServiceContracts } = require('./parse-compose');
 
-const ROUTE_KNOBS_FILE = 'components/okf-server/services/route-knobs.js';
+const ROUTE_KNOBS_FILE = 'components/okf-server/src/domain/route-knobs.js';
 const RETRIEVER_CONFIG_FILE = 'genie-ai-overlay/retriever/config.py';
 const COMPOSE_FILE = 'docker-compose.yaml';
 const CHART_OKF_SERVER_FILE = 'charts/genieai-umbrella/templates/opea/okf-server.yaml';

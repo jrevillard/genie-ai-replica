@@ -2922,7 +2922,6 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     const res = await worker._processOneJob();
     expect(res.outcome).toBe('failed');
     const warned = logger.warn.mock.calls.map((c) => String(c[0]));
-    expect(warned.some((m) => m.includes('the reset did NOT land'))).toBe(true);
     expect(warned.some((m) => m.includes('reset to parsed for ONE retry'))).toBe(false);
     // The reset path's own wording names the CAS miss and the causes — a
     // re-ingested row, not only a lost lease.

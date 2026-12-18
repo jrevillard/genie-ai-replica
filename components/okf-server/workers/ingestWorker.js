@@ -626,14 +626,13 @@ async function _releaseClaim(db, repoId, conceptId, owner, patch = {}, opts = {}
       // UNATTRIBUTABLE: the lease was lost, the row was re-ingested (its
       // claim is still OURS — the re-index retry must not demote it), or
       // the row is gone (a bundle retract deletes meta rows). Name the
-      // miss and those causes; never a replica takeover (#2945).
-      logger.warn(
-        'Ingest worker: claim release refused — the CAS matched no row (the lease was lost, the row was re-ingested, or the row is gone)',
-        {
-          repo_id: repoId,
-          concept_id: conceptId
-        }
-      );
+      // miss and those causes; never a replica takeover (#2945). The
+      // causes are the table's own — the warn derives from it, so the
+      // surfaces cannot drift.
+      logger.warn(`Ingest worker: claim release refused — ${RELEASE_STATES.no_match.reason}`, {
+        repo_id: repoId,
+        concept_id: conceptId
+      });
       return 'no_match';
     }
     logger.warn('Ingest worker: claim release refused — the lease was lost (another replica owns the row)', {

@@ -9,7 +9,7 @@ resolve", anything else is transient. This suite proves those mappings
 against the deployed service's actual answers instead of a fake transport.
 
 It SELF-SKIPS without ``AGENT_DOCREPO_TEST_URL``; the CI job that runs the
-integration tree refuses a run where everything skipped. Optional knobs,
+ArangoDB tree refuses a run where everything skipped. Optional knobs,
 each an individual skip when absent: ``AGENT_DOCREPO_TEST_BEARER`` (a caller
 token) and ``AGENT_DOCREPO_TEST_FILE_ID`` (an existing file id).
 """

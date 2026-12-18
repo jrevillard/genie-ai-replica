@@ -1008,6 +1008,24 @@ async function proxyAgentRun({
     }
   };
 
+  // A trailing data line that never got its newline is still a frame — flush
+  // the remainder through the parser before the terminal. The chunk handler's
+  // guard applies: only a `data: ` line reaches the parser (a trailing SSE
+  // comment is dropped, never a spurious seam_parse_error).
+  //
+  // EVERY ending flushes it, not only 'end': the sibling JSON consumer
+  // flushes at its settle point, so a frame the socket cut before its
+  // trailing newline is the SAME frame on both entries — otherwise one
+  // entry judges the stream silent and the other judges it spoke, and the
+  // two answer the same bytes differently.
+  const flushTrailingFrame = () => {
+    const remainder = buffer.trim();
+    if (remainder.startsWith('data: ')) {
+      handleSeamDataLine(remainder.slice(6));
+    }
+    buffer = '';
+  };
+
   // Multi-byte UTF-8 characters can split across chunk boundaries — decode on
   // the stream, never per chunk.
   stream.setEncoding('utf8');
@@ -1032,26 +1050,28 @@ async function proxyAgentRun({
       return;
     }
     logger.error('AgentFrameWriter.agent_stream_error', { error: error.message, queryId });
+    // The trailing frame is still a frame: flush it before the spoke/silent
+    // decision, so this entry and the JSON sibling judge the SAME bytes.
+    flushTrailingFrame();
+    if (!seamContentSeen) {
+      // The no-answer fact under the event name the JSON entry and this
+      // file's own 'end' path use — one name to grep on both entries.
+      logger.error('AgentFrameWriter.agent_stream_ended_without_answer', { queryId });
+    }
     // A stream that delivered NOTHING parseable gets the shared no-answer
-    // wording, whatever ended it — the same sentence the JSON entry and the
-    // legacy lane answer with. The raw transport text stays in the log
-    // above (the operator's diagnostic); the client never sees it. A stream
-    // that DID speak keeps the transport error: it holds part of an answer,
-    // and the client is told what cut it short.
+    // wording, whatever ended it — the same sentence the JSON entry answers
+    // with. The raw transport text stays in the log above (the operator's
+    // diagnostic) and never reaches the client on that path. A stream that
+    // DID speak keeps the transport error: it holds part of an answer, and
+    // the client is told what cut it short.
     finishWithErrorFrame(seamContentSeen ? error.message : SEAM_NO_ANSWER_MESSAGE, 'AGENT_STREAM_ERROR', 'interrupted');
   });
 
   stream.on('end', () => {
     if (streamFinished) return;
-    // A trailing data line that never got its newline is still a frame —
-    // flush the remainder through the parser before the terminal. The chunk
-    // handler's guard applies: only a `data: ` line reaches the parser (a
-    // trailing SSE comment is dropped, never a spurious seam_parse_error).
-    const remainder = buffer.trim();
-    if (remainder.startsWith('data: ')) {
-      handleSeamDataLine(remainder.slice(6));
-    }
-    buffer = '';
+    // The trailing frame is still a frame — flush it through the parser
+    // before the terminal.
+    flushTrailingFrame();
     // An event-less stream — no PARSEABLE seam content arrived (a stream of
     // nothing but unparseable lines counts: nothing usable was delivered) —
     // means the agent service crashed after the SSE 200 headers, or a proxy
@@ -1078,6 +1098,14 @@ async function proxyAgentRun({
     // the JSON consumer — the error contract ends the response honestly.
     if (streamFinished) return;
     logger.error('AgentFrameWriter.agent_stream_close', { queryId });
+    // The trailing frame is still a frame: flush it before the spoke/silent
+    // decision, so this entry and the JSON sibling judge the SAME bytes.
+    flushTrailingFrame();
+    if (!seamContentSeen) {
+      // The no-answer fact under the event name the JSON entry and this
+      // file's own 'end' path use — one name to grep on both entries.
+      logger.error('AgentFrameWriter.agent_stream_ended_without_answer', { queryId });
+    }
     // The same silent-stream contract as the 'end' and 'error' paths: a
     // stream that delivered NOTHING parseable answers the shared no-answer
     // wording, so the two entries say the same thing about the same

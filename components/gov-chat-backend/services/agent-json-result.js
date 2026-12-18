@@ -558,8 +558,8 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     // branches: the client's one honest sentence for a stream that delivered
     // nothing is the same whatever ended it (a clean end, a transport error,
     // a destroyed stream, the deadline's abort) — the shared constant, the
-    // same words the streaming entry and the legacy lane use. A stream that
-    // DID speak keeps its ending-specific wording below.
+    // same words the streaming entry uses. A stream that DID speak keeps its
+    // ending-specific wording below.
     logger.error('AgentJsonResult.agent_stream_ended_without_answer', { queryId });
     persistRelayOutcome('interrupted');
     // Idempotent, like the run_error path: the agent must not keep

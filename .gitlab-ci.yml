@@ -2643,6 +2643,18 @@ build:document-repository:
     IMAGE_NAME: "genie-ai-document-repository"
     CONTEXT: "components/"
     DOCKERFILE: "components/document-repository/Dockerfile"
+  # The integration job tests THIS candidate when the branch built one, and its
+  # pinned digest otherwise - automatic, never a manual choice.
+  after_script:
+    - |
+      if [ "$CI_JOB_STATUS" = "success" ]; then
+        if [ -n "$CI_MERGE_REQUEST_IID" ]; then TAG="mr-${CI_MERGE_REQUEST_IID}-${CI_COMMIT_SHORT_SHA}"; else TAG="pending-${CI_COMMIT_SHORT_SHA}"; fi
+        echo "DOCREPO_IMAGE=$CI_REGISTRY_IMAGE/tmp/genie-ai-document-repository:${TAG}" > docrepo-image.env
+      fi
+  artifacts:
+    when: always
+    reports:
+      dotenv: docrepo-image.env
   rules:
     - *train_skip
     - if: $FORCE_IMAGE_REBUILD == "true"
@@ -4511,6 +4523,17 @@ test:okf-server:
 
 test:okf-server-integration:
   extends: .test_node
+  # After build: the doc-repo service may be this branch's candidate image.
+  # The need is OPTIONAL - a branch that built none falls back to the digest.
+  stage: e2e
+  needs:
+    - job: build:document-repository
+      optional: true
+      artifacts: true
+  variables:
+    # The pinned build (resolved 2026-12-18 from tag feat-agentic-foundations-prd);
+    # overridden by the build job's dotenv artifact when it ran.
+    DOCREPO_IMAGE: "$CI_REGISTRY_IMAGE/genie-ai-document-repository@sha256:7126312c6ce94346e9bae8501c782b34bacbb0b5554d4941bb288ce53e332097"
   services:
     # ONE real stack for every integration suite. Each image is the production
     # pin (see the version-alignment guard in tests/config-validator); the
@@ -4525,10 +4548,7 @@ test:okf-server-integration:
       variables:
         KC_BOOTSTRAP_ADMIN_USERNAME: admin
         KC_BOOTSTRAP_ADMIN_PASSWORD: ci-keycloak-placeholder
-    # Digest, not the mutable branch tag: the gate must test ONE build.
-    # Resolved from tag feat-agentic-foundations-prd (2026-12-18); a deliberate
-    # move re-pins it here.
-    - name: $CI_REGISTRY_IMAGE/genie-ai-document-repository@sha256:7126312c6ce94346e9bae8501c782b34bacbb0b5554d4941bb288ce53e332097
+    - name: $DOCREPO_IMAGE
       alias: doc-repo
       variables:
         ARANGO_URL: "http://arangodb:8529"

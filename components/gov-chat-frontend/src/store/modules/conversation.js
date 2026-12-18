@@ -347,7 +347,7 @@ const mutations = {
       return;
     }
     last.agentPause = {
-      pauseId: typeof frame?.pauseId === 'string' ? frame.pauseId : null,
+      pauseId: frame.pauseId,
       kind: frame?.kind || null,
       items: Array.isArray(frame?.items) ? frame.items : [],
       options: Array.isArray(frame?.options) ? frame.options : [],

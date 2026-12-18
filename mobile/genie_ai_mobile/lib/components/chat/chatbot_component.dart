@@ -1532,7 +1532,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     final pauseId = e.pauseId;
     if (pauseId == null || pauseId.isEmpty) return null;
     return {
-      'pauseId': e.pauseId,
+      'pauseId': pauseId,
       'kind': e.kind,
       'items': e.items,
       'options': ?e.options,

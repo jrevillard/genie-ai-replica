@@ -955,7 +955,7 @@ describe('POST /api/queries/stream — pre-stream refusals (JSON, before any SSE
     const { logger } = require('../mocks/shared-lib');
     expect(logger.error).toHaveBeenCalledWith(
       'AgentFrameWriter.upstream_request_failed',
-      expect.objectContaining({ error: 'connect ECONNREFUSED 10.0.0.5:8000' })
+      expect.objectContaining({ error: 'connect ECONNREFUSED 10.0.0.5:8000', code: 'ECONNREFUSED' })
     );
   });
 

@@ -264,19 +264,17 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
       validateStatus: () => true
     });
   } catch (error) {
+    // ONE log line for every upstream-request failure, whatever branch
+    // answers the client: the transport text (it can name the agent
+    // service's internal host and port) stays here for the operator, masked
+    // from the client bodies below, and a time-to-headers outage — a storm
+    // of 504s with no response body — stays correlatable in the log. The
+    // code tells the timeout abort apart from a connect failure or a
+    // cancelled wait.
+    logger.error('AgentJsonResult.upstream_request_failed', { queryId, error: error?.message, code: error?.code });
     if (error?.code === 'ECONNABORTED' || error?.code === 'ERR_CANCELED') {
-      // Every upstream-request refusal leaves a log line: this branch has no
-      // transport text to mask (there is no response body), but a
-      // time-to-headers outage is a storm of 504s and the storm must be
-      // correlatable in the log. The code tells the BFF timeout apart from
-      // a cancelled wait.
-      logger.error('AgentJsonResult.upstream_request_failed', { queryId, error: error?.message, code: error?.code });
       throw unavailable(AGENT_SERVICE_TIMEOUT_MESSAGE);
     }
-    logger.error('AgentJsonResult.upstream_request_failed', { queryId, error: error?.message, code: error?.code });
-    // The transport text is the BFF's own upstream diagnostic (it can name
-    // the agent service's internal host and port): masked here, kept in the
-    // log line above.
     throw unavailable(AGENT_SERVICE_UNAVAILABLE_MESSAGE, 502);
   }
 

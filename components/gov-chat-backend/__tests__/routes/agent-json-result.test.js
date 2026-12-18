@@ -1117,7 +1117,7 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
     const { logger } = require('../mocks/shared-lib');
     expect(logger.error).toHaveBeenCalledWith(
       'AgentJsonResult.upstream_request_failed',
-      expect.objectContaining({ error: 'connect ECONNREFUSED 10.0.0.5:8000' })
+      expect.objectContaining({ error: 'connect ECONNREFUSED 10.0.0.5:8000', code: 'ECONNREFUSED' })
     );
   });
 

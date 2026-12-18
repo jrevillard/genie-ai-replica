@@ -55,14 +55,28 @@ async function up(db, { manifestPath = MANIFEST_PATH, corpusDb = null } = {}) {
   const rows = wantedGrants(manifest, database);
 
   // Passwords first: an owner missing its password fails before any write.
+  // EVERY missing key is named in ONE run (#2930): an operator upgrading a
+  // deployment whose .env predates the per-service keys must not discover
+  // them one failed run at a time — the served services wait on this
+  // one-shot, so each failed run is a down deployment.
   const passwords = {};
+  const missing = [];
   for (const user of Object.keys(manifest.users || {})) {
     const envName = manifest.users[user].passwordEnv;
     const value = process.env[envName];
     if (!value) {
-      throw new Error(`${envName} is required: it is the ${user} user's password, supplied by the deployment's Secret`);
+      missing.push(`${envName} (${user})`);
+      continue;
     }
     passwords[user] = value;
+  }
+  if (missing.length > 0) {
+    throw new Error(
+      `${missing.length} required ArangoDB password env(s) missing: ${missing.join(', ')}. ` +
+      'Each is the named user\'s password, supplied by the deployment\'s .env (Compose/Ansible) or Secret (Kubernetes). ' +
+      'A deployment whose .env predates the per-service keys must add them BEFORE the upgrade: ' +
+      'the served services wait on this one-shot (service_completed_successfully) and never start while it fails.'
+    );
   }
 
   const knownUsers = await db.listUsers();

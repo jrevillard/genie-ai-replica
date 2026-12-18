@@ -8,6 +8,23 @@ change requires manual action from deployers.
 
 ## Unreleased
 
+### A deployment upgraded onto the per-service ArangoDB users must add the *_ARANGO_PASSWORD keys
+
+`provision-service-users` (#2457, ADR-018 T15) creates one ArangoDB user per
+served service and fails before any write when a password key is missing —
+deliberately: the per-service users exist so the services do not share the
+root credential, and a fallback would hand every service the root password.
+Every served service waits on the one-shot (`service_completed_successfully`),
+so a missing key keeps the stack down until it is added.
+
+**Manual step required** before starting the upgraded stack on Compose and
+Ansible: set all five keys in `.env` (the `.env` template documents the rows):
+`BACKEND_ARANGO_PASSWORD`, `DOCUMENT_REPOSITORY_ARANGO_PASSWORD`,
+`DATAPREP_ARANGO_PASSWORD`, `RETRIEVAL_SERVICE_ARANGO_PASSWORD`,
+`OKF_SERVER_ARANGO_PASSWORD`. The one-shot names every missing key in one
+failure (no more one-key-per-run discovery). On Kubernetes the credentials
+ship as chart values sealed per cluster — no action.
+
 ### A deployment that serves the agent must provision the audit key
 
 Every dispatched tool call writes an audit row whose arguments rest only as

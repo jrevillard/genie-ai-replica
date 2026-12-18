@@ -49,7 +49,7 @@ const repositoryService = require('./repository-service');
 const headTestService = require('./head-test-service');
 // #2061 phase 3 (E-7): the pairing between a suite's binding and a run.
 const pairingService = require('./evaluation-pairing-service');
-const availabilityService = require('./ragas-availability-service');
+const availabilityService = require('../src/domain/ragas/availability-service');
 // #2061 phase 3 (E-7): the code a SKIPPED question carries. It is NOT a
 // pipeline failure — the question was never attempted, because the
 // repository it was minted from left the carrier. It must therefore never

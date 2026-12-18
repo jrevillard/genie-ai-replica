@@ -30,7 +30,7 @@ function build() {
   const { retractRepoGraph } = require('./graph-retract-service');
   const backingFileService = require('./backing-file-service');
   const graphLifecycleService = require('./graph-lifecycle-service');
-  const availabilityService = require('./ragas-availability-service');
+  const availabilityService = require('../src/domain/ragas/availability-service');
   const conceptMetaService = require('./concept-meta-service');
   const frontmatterService = require('./frontmatter-service');
   const { intentName } = require('../src/domain/repository/slug');

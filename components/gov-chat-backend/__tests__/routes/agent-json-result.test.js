@@ -500,6 +500,87 @@ describe('POST /api/queries — the agentic success contract', () => {
     expect(relayPatch(queryService.db.query.mock.calls.length - 1).relay_outcome).toBe('interrupted');
   });
 
+  it('a silent stream that dies on a transport error answers the no-answer contract, not the raw transport text', async () => {
+    // The upstream died before a single byte of seam content arrived. The
+    // client gets the SAME sentence the clean-end and close endings give
+    // it — the shared no-answer wording — and never the transport's own
+    // diagnostics ('socket hang up' is our upstream's failure mode, not the
+    // caller's business). The raw text stays in the log for the operator.
+    const mockStream = new Readable({ read() {} });
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
+
+    const responsePromise = postQuery();
+    responsePromise.catch(() => {});
+    for (let i = 0; i < 200 && mockStream.listenerCount('data') === 0; i++) {
+      await new Promise(setImmediate);
+    }
+    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
+    mockStream.emit('error', new Error('socket hang up'));
+
+    const response = await responsePromise;
+
+    expect(response.status).toBe(504);
+    expect(response.body).toEqual({
+      error: 'AGENT_SERVICE_UNAVAILABLE',
+      message: 'the upstream stream ended without an answer'
+    });
+    expect(collections.update).not.toHaveBeenCalled();
+    // The upstream died before any metadata: the honest RELAY outcome is
+    // `interrupted` (the BFF's own classification, ADR-017 D5).
+    expect(relayPatch(queryService.db.query.mock.calls.length - 1).relay_outcome).toBe('interrupted');
+    // The raw transport text never reaches the client — the log keeps it.
+    const { logger } = require('../mocks/shared-lib');
+    expect(logger.error).toHaveBeenCalledWith(
+      'AgentJsonResult.agent_stream_error',
+      expect.objectContaining({ error: 'socket hang up' })
+    );
+  });
+
+  it('a silent stream the wall-clock aborts answers the no-answer contract, and the outcome stays the deadline s', async () => {
+    // The deadline fired on a stream that never spoke: the client gets the
+    // shared no-answer sentence (same as every other silent ending), while
+    // the RELAY outcome keeps the honest fact — the deadline fired FIRST, so
+    // the one-shot latch keeps its `timed_out` and the teardown's
+    // `interrupted` never overwrites it. The message and the outcome are
+    // different fields for different audiences: the client is told there was
+    // no answer, the operator is told the run timed out.
+    process.env.AGENT_UPSTREAM_TIMEOUT_MS = '40000';
+    jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
+    try {
+      const mockStream = new Readable({ read() {} });
+      let capturedSignal = null;
+      axios.post.mockImplementation((_url, _body, opts) => {
+        capturedSignal = opts.signal;
+        return Promise.resolve({ status: 200, headers: {}, data: mockStream });
+      });
+
+      const responsePromise = postQuery();
+      responsePromise.catch(() => {});
+      for (let i = 0; i < 200 && mockStream.listenerCount('data') === 0; i++) {
+        await new Promise(setImmediate);
+      }
+      expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
+      // NO seam content at all — the stream never spoke.
+      jest.advanceTimersByTime(40000);
+      expect(capturedSignal.aborted).toBe(true);
+      mockStream.emit('close'); // the destroyed socket reports 'close' alone
+
+      const response = await responsePromise;
+
+      expect(response.status).toBe(504);
+      expect(response.body).toEqual({
+        error: 'AGENT_SERVICE_UNAVAILABLE',
+        message: 'the upstream stream ended without an answer'
+      });
+      expect(collections.update).not.toHaveBeenCalled();
+      // The deadline fired before the teardown: the latch keeps ITS fact.
+      expect(relayPatch().relay_outcome).toBe('timed_out');
+    } finally {
+      jest.useRealTimers();
+      delete process.env.AGENT_UPSTREAM_TIMEOUT_MS;
+    }
+  });
+
   it('a run finishing with zero text events answers 201 with the empty response, doc answered', async () => {
     // Mirrors the streaming contract: lifecycle frames and the terminal
     // usage record without a single text_message_content — an honest empty

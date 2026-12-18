@@ -1032,7 +1032,13 @@ async function proxyAgentRun({
       return;
     }
     logger.error('AgentFrameWriter.agent_stream_error', { error: error.message, queryId });
-    finishWithErrorFrame(error.message, 'AGENT_STREAM_ERROR', 'interrupted');
+    // A stream that delivered NOTHING parseable gets the shared no-answer
+    // wording, whatever ended it — the same sentence the JSON entry and the
+    // legacy lane answer with. The raw transport text stays in the log
+    // above (the operator's diagnostic); the client never sees it. A stream
+    // that DID speak keeps the transport error: it holds part of an answer,
+    // and the client is told what cut it short.
+    finishWithErrorFrame(seamContentSeen ? error.message : SEAM_NO_ANSWER_MESSAGE, 'AGENT_STREAM_ERROR', 'interrupted');
   });
 
   stream.on('end', () => {
@@ -1072,7 +1078,16 @@ async function proxyAgentRun({
     // the JSON consumer — the error contract ends the response honestly.
     if (streamFinished) return;
     logger.error('AgentFrameWriter.agent_stream_close', { queryId });
-    finishWithErrorFrame('the agent stream terminated', 'AGENT_STREAM_ERROR', 'interrupted');
+    // The same silent-stream contract as the 'end' and 'error' paths: a
+    // stream that delivered NOTHING parseable answers the shared no-answer
+    // wording, so the two entries say the same thing about the same
+    // stream. A stream that DID speak keeps its own wording — it holds part
+    // of an answer, and the client is told the stream was cut.
+    finishWithErrorFrame(
+      seamContentSeen ? 'the agent stream terminated' : SEAM_NO_ANSWER_MESSAGE,
+      'AGENT_STREAM_ERROR',
+      'interrupted'
+    );
   });
 }
 

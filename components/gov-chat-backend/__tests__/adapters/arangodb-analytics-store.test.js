@@ -235,8 +235,12 @@ describe('adapters/arangodb analytics-store — activity series', () => {
     // The exclusion rides the uniqueUsers computation, aliased to the
     // queries collection; its own pins — the subquery shape, the predicate
     // and the DISTINCT count — belong to the interval shape test above.
-    // This test owns only what that test cannot express: the query count
-    // of the bucket staying whole under the user exclusion.
+    // This test owns what that test cannot express: the exclusion sitting
+    // INSIDE the per-bucket subquery (a top-level FILTER would divide
+    // totalQueries too) and the query count of the bucket staying whole.
+    expect(query).toContain(
+      'FOR u IN groups[*].q\n          FILTER u.userId != null AND u.userId != ""\n          RETURN DISTINCT'
+    );
     expect(query).toContain('totalQueries = LENGTH(groups)');
   });
 });

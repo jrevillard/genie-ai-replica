@@ -1644,7 +1644,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     /// metadata, releases the streaming state and records the turn as
     /// completed.
     void finalizeTurn() {
-      if (turnCompleted) return;
+      if (turnSettled || turnCompleted) return;
       turnCompleted = true;
       // The answer-translation OUTCOME, PRESENCE-KEYED (the
       // vocabulary the restore reads — isTranslationFailed): the
@@ -1854,11 +1854,14 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                     // errored nor leave the streaming state pending.
                     _streamIdleTimer?.cancel();
                     _streamIdleTimer = null;
-                    finalizeTurn();
-                    // Close the request for real; the abort's injected
-                    // error reaches onError after the turn is completed
-                    // and is ignored there.
+                    // Close the request for real FIRST: the abort's
+                    // injected error reaches onError asynchronously, after
+                    // the finalize below has marked the turn completed.
                     _abortTurnRequest();
+                    finalizeTurn();
+                    // Terminal per EVENT, not only per chunk: nothing
+                    // after the done frame may touch the settled turn.
+                    return;
                   case SseErrorEvent(:final message, :final code):
                     // The error frame is the turn's terminal (the web
                     // failStream stops consuming here): finalize as
@@ -1880,6 +1883,9 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
               if (!mounted || turnSettled || turnCompleted) return;
               _streamIdleTimer?.cancel();
               _streamIdleTimer = null;
+              // A buffered done makes the frames after it in the same
+              // buffer post-terminal: the web stops reading at done.
+              bool flushDoneSeen = false;
               for (final event in parser.flush()) {
                 switch (event) {
                   case SseChunkEvent(:final content):
@@ -1889,6 +1895,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                     :final translationFailed,
                     :final queryTranslationStatus,
                   ):
+                    flushDoneSeen = true;
                     streamQueryId = queryId;
                     answerTranslationFailed = translationFailed;
                     // The V05 status rides the done frame (the metadata frame
@@ -1920,7 +1927,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                     translationMode = 'post-stream';
                   case SseErrorEvent(:final message, :final code):
                     debugPrint('[SSE] Error event (flush): $message ($code)');
-                    streamErrorMessage = message;
+                    if (!flushDoneSeen) streamErrorMessage = message;
                   case SseAgentActivityEvent():
                     // Buffered activity/verdict frames surface at the
                     // turn's end, where the line is already gone: accepted

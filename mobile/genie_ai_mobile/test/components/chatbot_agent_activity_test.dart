@@ -930,6 +930,11 @@ void main() {
       saving.savedMessageBodies.where((body) => body['sender'] == 'assistant'),
       isEmpty,
     );
+    // Positive control: the save ran and kept the user's question.
+    expect(
+      saving.savedMessageBodies.where((body) => body['sender'] == 'user'),
+      hasLength(1),
+    );
   });
 
   testWidgets('the save skips an answer the server never acknowledged', (
@@ -959,6 +964,11 @@ void main() {
     expect(
       saving.savedMessageBodies.where((body) => body['sender'] == 'assistant'),
       isEmpty,
+    );
+    // Positive control: the save ran and kept the user's question.
+    expect(
+      saving.savedMessageBodies.where((body) => body['sender'] == 'user'),
+      hasLength(1),
     );
   });
 

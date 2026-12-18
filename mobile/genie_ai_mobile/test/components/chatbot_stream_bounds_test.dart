@@ -181,14 +181,32 @@ void main() {
     await tester.pump(const Duration(seconds: 301));
   });
 
-  testWidgets('a done frame disarms the silence watch', (tester) async {
+  testWidgets('a done frame finalizes the turn and aborts the request', (
+    tester,
+  ) async {
     final controller = StreamController<Uint8List>();
     final client = _StreamMockClient(tree, controller);
 
     await mountAndSend(tester, client);
+    bool aborted = false;
+    unawaited(
+      (client.lastStreamRequest! as http.Abortable).abortTrigger!.then(
+        (_) => aborted = true,
+      ),
+    );
     controller.add(
       _frames([
         {'type': 'done', 'queryId': 'q-done'},
+      ]),
+    );
+    await tester.pump();
+
+    expect(aborted, isTrue);
+    // A frame after done (a proxy flushing a late error) cannot flip the
+    // completed turn: the per-event terminal ignores it.
+    controller.add(
+      _frames([
+        {'type': 'error', 'message': 'Late failure', 'code': 'AGENT_ERROR'},
       ]),
     );
     await tester.pump();
@@ -200,6 +218,7 @@ void main() {
       find.text('The assistant is not responding — the request timed out.'),
       findsNothing,
     );
+    expect(find.text('Late failure'), findsNothing);
     // `done` is terminal: the turn is finalized, not left spinning.
     expect(find.byKey(const ValueKey('streaming-indicator')), findsNothing);
     await controller.close();

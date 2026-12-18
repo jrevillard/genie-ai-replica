@@ -7,7 +7,7 @@
 // The OKF concept-document ceiling is DERIVED from the serving-model window
 // the same endpoint dataprep reads (GitLab #1205, closing #1588). The
 // derivation lives in two languages: dataprep's python computes the real
-// budget, and components/okf-server/services/contextual-budget-mirror.js
+// budget, and components/okf-server/src/domain/concept-ceiling/budget-mirror.js
 // mirrors the formula so okf-server can compute the SAME number without a
 // round trip to dataprep.
 //
@@ -30,7 +30,7 @@ const DATAPREP_FILE = path.join('genie-ai-overlay', 'dataprep', 'genieai_datapre
 /** The dataprep file that owns the chunk-size map. */
 const DATAPREP_MICROSERVICE_FILE = path.join('genie-ai-overlay', 'dataprep', 'genieai_dataprep_microservice.py');
 /** The Node mirror of that arithmetic. */
-const MIRROR_FILE = path.join('components', 'okf-server', 'services', 'contextual-budget-mirror.js');
+const MIRROR_FILE = path.join('components', 'okf-server', 'src', 'domain', 'concept-ceiling', 'budget-mirror.js');
 /** The compose file whose dataprep and okf-server blocks both carry the
  * mirror knobs — when dataprep's block changes a default, okf-server's copy
  * must move with it or the mirror derives from a default dataprep does not

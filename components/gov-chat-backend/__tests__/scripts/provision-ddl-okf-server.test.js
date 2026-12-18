@@ -36,6 +36,7 @@ describe('the okf-server DDL entry', () => {
   test('is idempotent: an existing collection with its indexes creates nothing', async () => {
     const calls = [];
     const db = {
+      query: async (_aql, _bind) => calls.push('query:okf_async_jobs'),
       collection: (name) => ({
         exists: async () => true,
         create: async () => calls.push(`create:${name}`),
@@ -67,6 +68,7 @@ describe('the okf-server DDL entry', () => {
     // would keep it and the uniqueness would be silently absent.
     const calls = [];
     const db = {
+      query: async (_aql, _bind) => calls.push('query:okf_async_jobs'),
       collection: (name) => ({
         exists: async () => true,
         create: async () => {},
@@ -88,5 +90,43 @@ describe('the okf-server DDL entry', () => {
     // the unique graph_name index was recreated, the non-unique one dropped
     expect(calls).toContain('drop:idx_graph_name');
     expect(calls).toContain('ensure:okf_repositories:graph_name');
+  });
+
+  test('the legacy okf_async_jobs rows are stamped for the TTL index (#2898)', async () => {
+    // Docs written before the TTL index existed carry no expires_at, and a
+    // TTL index skips every doc the attribute is missing (or non-numeric
+    //) on: the accumulated pre-upgrade corpus would survive forever. The
+    // migrate tier stamps now + retention on each.
+    const queries = [];
+    const db = {
+      collection: (name) => ({
+        exists: async () => name === 'okf_async_jobs',
+        create: async () => {},
+        indexes: async () => [],
+        ensureIndex: async () => {}
+      }),
+      query: async (aql, bind) => queries.push({ aql, bind })
+    };
+    await ddl.up(db);
+    expect(queries).toHaveLength(1);
+    // The filter matches the index's own skip rule: every doc the index
+    // cannot read (missing, null or a non-numeric value) gets the stamp.
+    expect(queries[0].aql).toContain('IS_NUMBER(d.expires_at)');
+    expect(queries[0].bind.expires_at).toBe(Math.floor(Date.now() / 1000) + ddl.JOB_DOC_TTL_SECONDS);
+  });
+
+  test('a fresh deployment (no okf_async_jobs collection yet) stamps nothing', async () => {
+    const queries = [];
+    const db = {
+      collection: () => ({
+        exists: async () => false,
+        create: async () => {},
+        indexes: async () => [],
+        ensureIndex: async () => {}
+      }),
+      query: async (_aql, _bind) => queries.push(1)
+    };
+    await ddl.up(db);
+    expect(queries).toEqual([]);
   });
 });

@@ -365,4 +365,4 @@ function createJobRegistry({ prefix, cap = 100, db = null }) {
   };
 }
 
-module.exports = { createJobRegistry, JOBS_COLLECTION, LEASE_HEARTBEAT_MS, LEASE_FRESH_MS };
+module.exports = { createJobRegistry, JOBS_COLLECTION, LEASE_HEARTBEAT_MS, LEASE_FRESH_MS, JOB_DOC_TTL_SECONDS };

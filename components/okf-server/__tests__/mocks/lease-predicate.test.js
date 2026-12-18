@@ -17,6 +17,7 @@ const {
   canonicalClauseSet,
   legLocator,
   leasePredicate,
+  nameEndAt,
   requireCandidateFilter,
   scannedCollection,
   statementUpdate,
@@ -571,5 +572,17 @@ describe('a keyword-shaped value is a value (#2804)', () => {
     );
     expect(scannedCollection('[FOR m IN y FILTER m.ok RETURN m] FOR d IN c FILTER d.ok RETURN d')).toBe('c');
     expect(scannedCollection('FOR d IN c FILTER d.ok RETURN d')).toBe('c');
+  });
+
+  test('the name-end walk reads PAST a quoted literal (#2897)', () => {
+    // The depth-0 FOR finder skips quoted literals; the shared name-end
+    // walk must read the same way — a literal holding a clause keyword is a
+    // VALUE, and the name capture ends at the first keyword OUTSIDE it. A
+    // walk that stops inside the literal reads a truncated name ('['a') and
+    // silently loses the scan-collection pin.
+    expect(nameEndAt("['a LIMIT b'] FILTER")).toBe(14);
+    expect(nameEndAt('`my FOR col` FILTER')).toBe(13);
+    // No literal in the region: the first clause keyword ends the name.
+    expect(nameEndAt('c LIMIT 1')).toBe(2);
   });
 });

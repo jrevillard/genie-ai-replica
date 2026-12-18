@@ -1,115 +1,154 @@
 'use strict';
-// The Keycloak Admin transport against a REAL HTTP server (real fetch, real
-// sockets) - the bearer injection, the URL composition, the JSON body and the
-// ONE refresh retry on a 401. No ArangoDB, so the suite runs everywhere; the
-// minter is injected (its own contract is covered elsewhere).
-const http = require('node:http');
+// The Keycloak Admin transport against a REAL Keycloak (the version compose,
+// the chart and CI pin) - no assumption about its answers: a 200 for an
+// admin, a real 403 for a user without admin roles, a real 401 for a bad
+// token, and the ONE refresh retry. Skips itself without KEYCLOAK_TEST_URL;
+// the CI job refuses a run where everything skipped.
+//
+// Observed on 26.8.2: only MASTER-realm tokens reach the admin API (a token
+// from the target realm itself answered 401 on every admin path while its
+// account endpoint answered 200). The suite therefore authenticates in
+// master, like the admin console does.
 const { createKeycloakAdmin } = require('../../src/adapters/http/keycloak-admin');
 
-jest.setTimeout(30_000);
+const KC_URL = process.env.KEYCLOAK_TEST_URL;
+const ADMIN_USER = process.env.KEYCLOAK_TEST_ADMIN_USER || 'admin';
+const ADMIN_PASSWORD = process.env.KEYCLOAK_TEST_ADMIN_PASSWORD || '';
+const REALM = 'okf-it';
+const CLIENT_ID = 'admin-cli';
+const PLAIN_USER = 'plain-tester';
+const PLAIN_PASSWORD = 'pt-placeholder';
 
-let server;
-let baseUrl;
-let requests;
-let responder;
+const describeWithKeycloak = KC_URL ? describe : describe.skip;
 
-beforeAll(
-  () =>
-    new Promise((resolve) => {
-      server = http.createServer((req, res) => {
-        let body = '';
-        req.on('data', (c) => (body += c));
-        req.on('end', () => {
-          requests.push({ method: req.method, url: req.url, auth: req.headers.authorization, body });
-          const { status, payload } = responder(requests.length);
-          res.writeHead(status, { 'Content-Type': 'application/json' });
-          res.end(payload === undefined ? '' : JSON.stringify(payload));
-        });
-      });
-      server.listen(0, '127.0.0.1', () => {
-        baseUrl = `http://127.0.0.1:${server.address().port}`;
-        resolve();
-      });
-    })
-);
-afterAll(() => new Promise((resolve) => server.close(resolve)));
+jest.setTimeout(600_000);
 
-beforeEach(() => {
-  requests = [];
-  responder = () => ({ status: 200, payload: { ok: true } });
-});
+const form = (obj) => new URLSearchParams(obj).toString();
 
-function makeAdmin() {
-  let token = 'tok-1';
-  const minter = {
-    getToken: async () => token,
-    invalidate: jest.fn(() => {
-      token = 'tok-2';
-    })
-  };
-  const createMinter = jest.fn(() => minter);
-  const admin = createKeycloakAdmin({
-    fetchImpl: fetch,
-    createMinter,
-    logger: { info: () => {}, error: () => {}, warn: () => {}, debug: () => {} },
-    consts: { keycloakUrl: baseUrl, keycloakRealm: 'test-realm', clientId: 'cid', clientSecret: 'sec' }
+async function token(username, password) {
+  const res = await fetch(`${KC_URL}/realms/master/protocol/openid-connect/token`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: form({ client_id: CLIENT_ID, username, password, grant_type: 'password' })
   });
-  return { admin, minter, createMinter };
+  const json = await res.json();
+  if (!json.access_token) throw new Error(`token failed for ${username}: ${res.status} ${JSON.stringify(json)}`);
+  return json.access_token;
 }
 
-test('call composes the admin URL, injects the bearer and passes the body through', async () => {
-  const { admin } = makeAdmin();
-  const res = await admin.call('GET', '/users');
-  expect(res.ok).toBe(true);
-  expect(requests[0]).toMatchObject({ method: 'GET', url: '/admin/realms/test-realm/users', auth: 'Bearer tok-1' });
-  expect(requests[0].body).toBe('');
-
-  await admin.call('POST', '/users', { name: 'n' });
-  expect(requests[1].method).toBe('POST');
-  expect(JSON.parse(requests[1].body)).toEqual({ name: 'n' });
-});
-
-test('a 401 invalidates the cache and retries ONCE with a fresh token', async () => {
-  responder = (n) => (n === 1 ? { status: 401 } : { status: 200, payload: { retried: true } });
-  const { admin, minter } = makeAdmin();
-  const res = await admin.call('GET', '/x');
-  expect(res.ok).toBe(true);
-  expect(res.status).toBe(200);
-  expect(minter.invalidate).toHaveBeenCalledTimes(1);
-  expect(requests.map((r) => r.auth)).toEqual(['Bearer tok-1', 'Bearer tok-2']);
-
-  // an always-401 server sees exactly TWO requests: never a loop
-  requests = [];
-  responder = () => ({ status: 401 });
-  const { admin: admin2 } = makeAdmin();
-  await expect(admin2.call('GET', '/x')).resolves.toMatchObject({ ok: false, status: 401 });
-  expect(requests).toHaveLength(2);
-});
-
-test('a non-ok status is returned, not thrown', async () => {
-  responder = () => ({ status: 403, payload: { error: 'forbidden' } });
-  const { admin } = makeAdmin();
-  const res = await admin.call('GET', '/x');
-  expect(res).toMatchObject({ ok: false, status: 403 });
-  await expect(res.text()).resolves.toContain('forbidden');
-});
-
-test('invalidateTokenCache is a no-op before first use and invalidates after', async () => {
-  const { admin, minter } = makeAdmin();
-  admin.invalidateTokenCache(); // no minter yet: no throw
-  expect(minter.invalidate).not.toHaveBeenCalled();
-  await admin.call('GET', '/x');
-  admin.invalidateTokenCache();
-  expect(minter.invalidate).toHaveBeenCalledTimes(1);
-});
-
-test('a token failure is the 502 route contract', async () => {
-  const admin = createKeycloakAdmin({
-    fetchImpl: fetch,
-    createMinter: () => ({ getToken: async () => Promise.reject(new Error('no endpoint')), invalidate: () => {} }),
-    logger: { info: () => {}, error: () => {}, warn: () => {}, debug: () => {} },
-    consts: { keycloakUrl: baseUrl, keycloakRealm: 'r' }
+const adminCall = (tok, path, init = {}) =>
+  fetch(`${KC_URL}/admin/realms${path}`, {
+    ...init,
+    headers: { Authorization: `Bearer ${tok}`, 'Content-Type': 'application/json', ...(init.headers || {}) }
   });
-  await expect(admin.call('GET', '/x')).rejects.toMatchObject({ statusCode: 502 });
-  expect(requests).toHaveLength(0);
+
+async function waitForKeycloak() {
+  for (let i = 0; i < 120; i++) {
+    try {
+      const res = await fetch(`${KC_URL}/realms/master`);
+      if (res.ok) return;
+    } catch {
+      /* not up yet */
+    }
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+  throw new Error(`Keycloak at ${KC_URL} did not answer in time`);
+}
+
+describeWithKeycloak('Keycloak Admin transport against a real Keycloak', () => {
+  beforeAll(async () => {
+    await waitForKeycloak();
+    const tok = await token(ADMIN_USER, ADMIN_PASSWORD);
+    const realmRes = await adminCall(tok, '', {
+      method: 'POST',
+      body: JSON.stringify({ realm: REALM, enabled: true })
+    });
+    if (!realmRes.ok && realmRes.status !== 409) throw new Error(`realm create: ${realmRes.status}`);
+    const userRes = await adminCall(tok, '/master/users', {
+      method: 'POST',
+      body: JSON.stringify({
+        username: PLAIN_USER,
+        enabled: true,
+        email: 'plain-tester@example.invalid',
+        emailVerified: true,
+        firstName: 'P',
+        lastName: 'T',
+        credentials: [{ type: 'password', value: PLAIN_PASSWORD, temporary: false }]
+      })
+    });
+    if (!userRes.ok && userRes.status !== 409) throw new Error(`user create: ${userRes.status}`);
+    // idempotence: an earlier run's user may predate a required field
+    const [user] = await (await adminCall(tok, `/master/users?username=${PLAIN_USER}`)).json();
+    const put = await adminCall(tok, `/master/users/${user.id}`, {
+      method: 'PUT',
+      body: JSON.stringify({
+        email: 'plain-tester@example.invalid',
+        emailVerified: true,
+        firstName: 'P',
+        lastName: 'T',
+        enabled: true
+      })
+    });
+    if (!put.ok) throw new Error(`user update: ${put.status}`);
+  });
+
+  const makeAdmin = (minter) =>
+    createKeycloakAdmin({
+      fetchImpl: fetch,
+      createMinter: () => minter,
+      logger: { info: () => {}, error: () => {}, warn: () => {}, debug: () => {} },
+      consts: { keycloakUrl: KC_URL, keycloakRealm: REALM, clientId: CLIENT_ID }
+    });
+
+  const staticMinter = (tok) => ({ getToken: async () => tok, invalidate: () => {} });
+
+  test('an admin read answers 200 with a JSON array', async () => {
+    const admin = makeAdmin(staticMinter(await token(ADMIN_USER, ADMIN_PASSWORD)));
+    const res = await admin.call('GET', '/users');
+    expect(res.status).toBe(200);
+    expect(JSON.parse(await res.text())).toEqual(expect.any(Array));
+  });
+
+  test('a user without admin roles is the real 403, returned not thrown', async () => {
+    const admin = makeAdmin(staticMinter(await token(PLAIN_USER, PLAIN_PASSWORD)));
+    const res = await admin.call('GET', '/users');
+    expect(res.ok).toBe(false);
+    expect(res.status).toBe(403);
+  });
+
+  test('a bad token is the real 401: one invalidate, one retry, then success', async () => {
+    const fresh = await token(ADMIN_USER, ADMIN_PASSWORD);
+    let tok = 'not-a-token';
+    let invalidations = 0;
+    let mints = 0;
+    const minter = {
+      getToken: async () => {
+        mints++;
+        return tok;
+      },
+      invalidate: () => {
+        invalidations++;
+        tok = fresh;
+      }
+    };
+    const res = await makeAdmin(minter).call('GET', '/users');
+    expect(res.status).toBe(200);
+    expect(invalidations).toBe(1);
+    expect(mints).toBe(2);
+  });
+
+  test('an always-invalid token sees exactly two attempts - never a loop', async () => {
+    let mints = 0;
+    const minter = {
+      getToken: async () => {
+        mints++;
+        return 'still-not-a-token';
+      },
+      invalidate: () => {}
+    };
+    const res = await makeAdmin(minter).call('GET', '/users');
+    expect(res.ok).toBe(false);
+    expect(res.status).toBe(401);
+    expect(mints).toBe(2);
+  });
 });

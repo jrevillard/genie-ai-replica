@@ -4436,7 +4436,8 @@ describe('the jest worker-memory cap contract (#1419)', () => {
       'test:doc-repo',
       'test:frontend',
       'test:okf-server',
-      'test:okf-server-arango'
+      'test:okf-server-arango',
+      'test:okf-server-keycloak'
     ]);
   });
 
@@ -4515,7 +4516,7 @@ describe('the jest worker-memory cap contract (#1419)', () => {
   // command matches TEST_RUNNER_LOOKING but not this predicate, so it
   // fails the accounting below. The node -e token may carry a prefix
   // (`timeout 300 node -e ...`), so the match is position-independent.
-  const isJestReportReader = (cmd) => /(^|\s)node -e\b/.test(cmd) && cmd.includes('reports/jest-integration');
+  const isJestReportReader = (cmd) => /(^|\s)node -e\b/.test(cmd) && cmd.includes('reports/jest-');
   // Every command of the given shell blocks — no JEST_INVOCATION filter.
   const commandsOf = (blocks) => blocks.flatMap((b) => splitCommands(b.text));
 
@@ -4530,10 +4531,10 @@ describe('the jest worker-memory cap contract (#1419)', () => {
     expect(looking.length).toBeGreaterThanOrEqual(5);
     // Nothing outside the matcher's vocabulary except the pinned reader.
     expect(looking.filter((cmd) => !JEST_INVOCATION.test(cmd) && !isJestReportReader(cmd))).toEqual([]);
-    // The pin is not vacuous: exactly the two report readers - the
-    // BFF's test:backend-arango and OKF's test:okf-server-arango - ride
+    // The pin is not vacuous: exactly the three report readers - the
+    // BFF's test:backend-arango, OKF's arango and keycloak gates - ride
     // the exemption today.
-    expect(looking.filter((cmd) => isJestReportReader(cmd))).toHaveLength(2);
+    expect(looking.filter((cmd) => isJestReportReader(cmd))).toHaveLength(3);
   });
 
   test('an exotic runner spelling is looking-but-unmatched (#1676)', () => {
@@ -4670,6 +4671,35 @@ describe('the test:e2e name exclusion stays root-only (#1674)', () => {
     for (const name of e2eScripts) {
       expect(scripts[name]).toMatch(/playwright/);
     }
+  });
+});
+
+// --- One version per backing service -------------------------------------
+// The compose stack, the chart and the CI service containers must run the
+// SAME engine versions: an integration gate that proves the AQL against a
+// different build than production is the drift it exists to catch.
+describe('the backing-service images are version-aligned across compose, chart and CI', () => {
+  const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf-8');
+  const versionsOf = (pattern) => {
+    const found = new Set();
+    for (const rel of ['docker-compose.yaml', 'charts/genieai-umbrella/values.yaml', '.gitlab-ci.yml']) {
+      for (const m of read(rel).matchAll(pattern)) found.add(m[1]);
+    }
+    return [...found].sort();
+  };
+
+  test('keycloak', () => {
+    // compose + chart pin it, and the CI service container must match
+    expect(versionsOf(/keycloak\/keycloak:(\d[\w.-]*)/g)).toEqual(['26.8.2']);
+  });
+
+  test('arangodb', () => {
+    // the root compose, the arango component compose and both CI gates
+    for (const rel of ['components/arangodb/compose.yaml']) {
+      expect(read(rel)).toMatch(/arangodb:3\.12\.14/);
+    }
+    // a version triple only - `arangodb:8529` is a port, not an image
+    expect(versionsOf(/arangodb:(\d+\.\d+\.\d+)/g)).toEqual(['3.12.14']);
   });
 });
 

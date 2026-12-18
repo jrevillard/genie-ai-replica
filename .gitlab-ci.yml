@@ -4363,7 +4363,7 @@ test:backend-arango:
     # components/arangodb/compose.yaml): the gate proves the AQL against
     # the engine that will run it, so a production bump must bump this tag
     # too — the two production pin files are in the changes filter below.
-    - name: arangodb/arangodb:3.12.4
+    - name: library/arangodb:3.12.14
       alias: arangodb
       variables:
         ARANGO_NO_AUTH: "1"
@@ -4510,10 +4510,10 @@ test:okf-server:
 test:okf-server-arango:
   extends: .test_node
   services:
-    # The closest PUBLISHED arangodb/arangodb tag to the production pin:
-    # docker-compose.yaml carries library/arangodb:3.12.14, which this
-    # repository does not publish (Docker Hub answers 404 for 3.12.14).
-    - name: arangodb/arangodb:3.12.4
+    # The EXACT production pin (docker-compose.yaml carries the same
+    # library/arangodb:3.12.14): the gate proves the AQL against the engine
+    # that will run it.
+    - name: library/arangodb:3.12.14
       alias: arangodb
       variables:
         ARANGO_NO_AUTH: "1"
@@ -4539,6 +4539,40 @@ test:okf-server-arango:
         - "components/okf-server/src/ports/**/*"
         - "components/okf-server/__tests__/integration/**/*"
         # A driver bump moves what the real engine accepts.
+        - "components/okf-server/package.json"
+        - ".gitlab-ci.yml"
+      when: on_success
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
+      when: on_success
+
+test:okf-server-keycloak:
+  extends: .test_node
+  services:
+    # The SAME Keycloak as docker-compose.yaml and the chart (26.8.2).
+    - name: quay.io/keycloak/keycloak:26.8.2
+      alias: keycloak
+      command: ["start-dev", "--http-port=8080"]
+      variables:
+        KC_BOOTSTRAP_ADMIN_USERNAME: admin
+        KC_BOOTSTRAP_ADMIN_PASSWORD: ci-keycloak-placeholder
+  variables:
+    KEYCLOAK_TEST_URL: "http://keycloak:8080"
+    KEYCLOAK_TEST_ADMIN_PASSWORD: "ci-keycloak-placeholder"
+  before_script:
+    - cd components/shared/lib && npm ci
+    - cd - && cd components/okf-server && npm ci
+  script:
+    - cd "$CI_PROJECT_DIR/components/okf-server"
+    - mkdir -p reports
+    # The suite waits for Keycloak itself (start-dev boots in minutes).
+    - npx jest __tests__/adapters/keycloak-admin-real.test.js --maxWorkers=2 --workerIdleMemoryLimit=500MB --json --outputFile=reports/jest-keycloak.json
+    # Self-skips without KEYCLOAK_TEST_URL: a job that lost it must not go green.
+    - node -e "const r = require('./reports/jest-keycloak.json'); if (!r.numPassedTests) { console.error('no Keycloak-backed test ran (' + r.numPassedTests + ' passed) - the suite was skipped'); process.exit(1); }"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - "components/okf-server/src/adapters/http/**/*"
+        - "components/okf-server/__tests__/adapters/keycloak-admin-real.test.js"
         - "components/okf-server/package.json"
         - ".gitlab-ci.yml"
       when: on_success

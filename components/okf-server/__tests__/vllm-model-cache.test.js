@@ -33,6 +33,10 @@ function mockProbeSuccess(id, extra = {}) {
   axios.get = jest.fn().mockResolvedValue(modelsPayload(id, extra));
 }
 
+function mockMultiModelPayload(entries) {
+  axios.get = jest.fn().mockResolvedValue({ data: { data: entries } });
+}
+
 isolateVllmEnv(ENV_KEYS);
 
 beforeEach(() => {
@@ -944,5 +948,177 @@ describe('#1205 — getServedWindow (one probe, two fields)', () => {
     mockProbeSuccess('served/model', { max_model_len: 10_000_001 });
     const result = await cache.getServedWindow('http://vllm:8000');
     expect(result.window).toBeNull();
+  });
+});
+
+// #2888 — the named-model window: dataprep sizes its document-context
+// budget against the window of the model its requests NAME
+// (DATAPREP_CONTEXTUAL_MODEL, else VLLM_MODEL_ID), and this mirror must
+// answer the SAME window for the same endpoint — the exact id first, then
+// the un-namespaced alias, no coin flip on an ambiguous one, the
+// first-listed entry as the fallback (core.model_cache.py's
+// resolve_serving_window posture).
+describe('#2888 — the named-model window', () => {
+  beforeEach(() => {
+    // The file-level beforeEach does not clear the mocked logger: without
+    // this, the warn-free assertions below read the whole file's history.
+    logger.warn.mockClear();
+    logger.info.mockClear();
+  });
+
+  test('a named non-first entry answers its OWN window', async () => {
+    mockMultiModelPayload([
+      { id: 'small/model', max_model_len: 2048 },
+      { id: 'big/model', max_model_len: 65536 }
+    ]);
+    const result = await cache.getServedWindow('http://vllm:8000', { model: 'big/model' });
+    expect(result.window).toBe(65536);
+    expect(result.reason).toBe('named');
+    expect(result.stale).toBe(false);
+    expect(result.error).toBeNull();
+  });
+
+  test('an un-namespaced alias matches its unique namespaced id', async () => {
+    mockMultiModelPayload([
+      { id: 'ibm-granite/granite-4.1-8b', max_model_len: 4096 },
+      { id: 'other/model', max_model_len: 8192 }
+    ]);
+    const result = await cache.getServedWindow('http://vllm:8000', { model: 'granite-4.1-8b' });
+    expect(result.window).toBe(4096);
+    expect(result.reason).toBe('named');
+  });
+
+  test('an ambiguous alias is NO coin flip — the first-listed window serves, loudly', async () => {
+    mockMultiModelPayload([
+      { id: 'ns-a/granite', max_model_len: 2048 },
+      { id: 'ns-b/granite', max_model_len: 65536 }
+    ]);
+    const result = await cache.getServedWindow('http://vllm:8000', { model: 'granite' });
+    expect(result.window).toBe(2048);
+    expect(result.reason).toBe('ambiguous');
+    expect(logger.warn).toHaveBeenCalledWith(
+      'vllm_model_cache.named_model_window_gap',
+      expect.objectContaining({ model: 'granite', gap: 'ambiguous' })
+    );
+  });
+
+  test('a model the payload does not list falls back to the first-listed entry, loudly', async () => {
+    mockMultiModelPayload([
+      { id: 'small/model', max_model_len: 2048 },
+      { id: 'big/model', max_model_len: 65536 }
+    ]);
+    const result = await cache.getServedWindow('http://vllm:8000', { model: 'absent/model' });
+    expect(result.window).toBe(2048);
+    expect(result.reason).toBe('first-listed');
+    expect(logger.warn).toHaveBeenCalledWith(
+      'vllm_model_cache.named_model_window_gap',
+      expect.objectContaining({ model: 'absent/model', gap: 'unlisted' })
+    );
+  });
+
+  test('a named entry whose window cannot serve falls back to the first-listed entry', async () => {
+    mockMultiModelPayload([
+      { id: 'good/model', max_model_len: 8192 },
+      { id: 'broken/model', max_model_len: 'abc' }
+    ]);
+    const result = await cache.getServedWindow('http://vllm:8000', { model: 'broken/model' });
+    expect(result.window).toBe(8192);
+    expect(result.reason).toBe('first-listed');
+    expect(logger.warn).toHaveBeenCalledWith(
+      'vllm_model_cache.named_model_window_gap',
+      expect.objectContaining({ model: 'broken/model', gap: 'unusable' })
+    );
+  });
+
+  test('no usable first-listed window either = nothing known (the fallback posture)', async () => {
+    // The Python twin's rule: when the first-listed entry's own value is
+    // unusable too, discovery has NO answer — the fallback tier (window
+    // null), never the second entry's value.
+    mockMultiModelPayload([
+      { id: 'broken/model', max_model_len: 'abc' },
+      { id: 'good/model', max_model_len: 8192 }
+    ]);
+    const result = await cache.getServedWindow('http://vllm:8000', { model: 'broken/model' });
+    expect(result.window).toBeNull();
+    expect(result.reason).toBeNull();
+    expect(logger.warn).toHaveBeenCalledWith(
+      'vllm_model_cache.named_model_window_gap',
+      expect.objectContaining({ model: 'broken/model', gap: 'unusable' })
+    );
+  });
+
+  test('a named model that IS the first entry answers named, silently', async () => {
+    mockMultiModelPayload([{ id: 'only/model', max_model_len: 4096 }]);
+    const result = await cache.getServedWindow('http://vllm:8000', { model: 'only/model' });
+    expect(result.window).toBe(4096);
+    expect(result.reason).toBe('named');
+    expect(logger.warn).not.toHaveBeenCalledWith('vllm_model_cache.named_model_window_gap', expect.anything());
+  });
+
+  test('no model named keeps the first-listed answer, silently', async () => {
+    mockMultiModelPayload([
+      { id: 'small/model', max_model_len: 2048 },
+      { id: 'big/model', max_model_len: 65536 }
+    ]);
+    const result = await cache.getServedWindow('http://vllm:8000');
+    expect(result.window).toBe(2048);
+    expect(result.reason).toBe('first-listed');
+    expect(logger.warn).not.toHaveBeenCalledWith('vllm_model_cache.named_model_window_gap', expect.anything());
+  });
+
+  test('the STALE entry serves its windows map too (stale beats broken, both fields)', async () => {
+    mockMultiModelPayload([
+      { id: 'small/model', max_model_len: 2048 },
+      { id: 'big/model', max_model_len: 65536 }
+    ]);
+    await cache.getServedWindow('http://vllm:8000', { model: 'big/model' });
+    // Age the cached entry past the TTL while the negative window stays
+    // live: the failed probe serves the last-known windows, named lookup
+    // included.
+    jest.spyOn(Date, 'now').mockReturnValue(1_061_000);
+    axios.get = jest.fn().mockRejectedValue(new Error('connection refused'));
+    const result = await cache.getServedWindow('http://vllm:8000', { model: 'big/model' });
+    expect(result.window).toBe(65536);
+    expect(result.stale).toBe(true);
+    expect(result.reason).toBe('named');
+  });
+});
+
+describe('#2888 corrections — latch release + empty windows map', () => {
+  beforeEach(() => {
+    logger.warn.mockClear();
+    logger.info.mockClear();
+  });
+
+  const gapWarns = () => logger.warn.mock.calls.filter((c) => c[0] === 'vllm_model_cache.named_model_window_gap');
+
+  test('a gap that closes and later returns warns AGAIN (the latch releases)', async () => {
+    // The Python twin drops the latch key when the model resolves again
+    // (_refresh_endpoint_warnings): a gap that closes and comes back warns
+    // twice, not once for the process lifetime.
+    process.env.MODEL_DETECT_TTL = '0'; // every call re-probes
+    mockMultiModelPayload([{ id: 'small/model', max_model_len: 2048 }]);
+    await cache.getServedWindow('http://vllm:8000', { model: 'big/model' }); // unlisted → warn
+    expect(gapWarns()).toHaveLength(1);
+    mockMultiModelPayload([
+      { id: 'small/model', max_model_len: 2048 },
+      { id: 'big/model', max_model_len: 65536 }
+    ]);
+    const named = await cache.getServedWindow('http://vllm:8000', { model: 'big/model' });
+    expect(named.reason).toBe('named'); // the gap closed → the latch drops
+    mockMultiModelPayload([{ id: 'small/model', max_model_len: 2048 }]);
+    await cache.getServedWindow('http://vllm:8000', { model: 'big/model' }); // the gap returns
+    expect(gapWarns()).toHaveLength(2);
+  });
+
+  test('an EMPTY windows map is unknown, not unlisted — no gap warn', async () => {
+    // A proxy listing bare-string ids produces an empty windows map: a
+    // payload-shape problem, not proof the named model is absent. The
+    // Python twin answers 'unknown' there, silently.
+    axios.get = jest.fn().mockResolvedValue({ data: { data: ['bare-string-id'] } });
+    const result = await cache.getServedWindow('http://vllm:8000', { model: 'any/model' });
+    expect(result.window).toBeNull();
+    expect(result.reason).toBeNull();
+    expect(gapWarns()).toHaveLength(0);
   });
 });

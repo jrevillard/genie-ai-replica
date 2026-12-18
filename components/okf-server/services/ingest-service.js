@@ -39,7 +39,7 @@ const conformanceService = require('./conformance-service');
 const conceptMetaService = require('./concept-meta-service');
 const piiService = require('./pii-service');
 const repositoryService = require('./repository-service');
-const { splitConceptBody, partPath } = require('./concept-splitter');
+const { splitConceptBody, partPath } = require('../src/domain/concept-split/concept-splitter');
 const { maxConceptDocChars, conceptTooLargeError } = require('./concept-ceiling');
 
 const { workingGraphName } = require('./graph-lifecycle-service');

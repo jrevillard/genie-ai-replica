@@ -33,7 +33,7 @@ const modelCache = require('./vllm-model-cache');
 const { withSpan } = require('../shared-lib/tracing');
 // #914 (b): the bounded sanitizer — prompt slices are sanitized, never the
 // steward-visible body. The flagged verdict rides the decision + counters.
-const { sanitizeForPrompt, boundSummary, scanInjections } = require('./injection-sanitizer');
+const { sanitizeForPrompt, boundSummary, scanInjections } = require('../src/domain/llm-curation/injection-sanitizer');
 
 // Shared vocabulary (okf-vocabulary). CONTENT_TYPES only: this is what the
 // model may CHOOSE, so the reserved root type is deliberately not offered.

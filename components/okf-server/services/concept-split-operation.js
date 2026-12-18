@@ -33,7 +33,7 @@
 // nothing: there is no write call anywhere under the preflight.
 
 const { logger } = require('../shared-lib/logger');
-const { splitConceptBody, partPath, MAX_PARTS } = require('./concept-splitter');
+const { splitConceptBody, partPath, MAX_PARTS } = require('../src/domain/concept-split/concept-splitter');
 const { conceptTooLargeError, effectiveCeiling } = require('./concept-ceiling');
 const { workingGraphName } = require('./graph-lifecycle-service');
 const { runPool } = require('./run-pool');

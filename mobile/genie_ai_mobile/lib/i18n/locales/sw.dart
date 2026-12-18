@@ -1037,6 +1037,7 @@ const Map<String, dynamic> swLocale = {
     "processingError": "Hitilafu kuchakata ombi lako.",
     "unsupportedLanguage": 'Lugha hii haipatikani katika mfumo huu.',
     "noResponse": "Hakuna jibu lililopokelewa.",
+    "streamTimeout": "Msaidizi hajibu — omba limeisha muda.",
     "attachFile": "Ambatanisha Faili",
     "fileTooLarge": "Faili ni kubwa mno. Ukubwa wa juu ni {maxSize}.",
     "saveChat": "Hifadhi Gumzo",

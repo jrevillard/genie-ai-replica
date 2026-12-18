@@ -1038,6 +1038,7 @@ const Map<String, dynamic> stLocale = {
     "unsupportedLanguage":
         'This language is not available for this deployment.',
     "noResponse": "No response received.",
+    "streamTimeout": "Mothisi ha a araba — kopo e feta nako.",
     "attachFile": "Hlomathisa Faele",
     "fileTooLarge": "Faele e kholo haholo. Boholo ke {maxSize}.",
     "saveChat": "Boloka Puisano",

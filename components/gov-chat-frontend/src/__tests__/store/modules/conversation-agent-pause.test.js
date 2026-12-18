@@ -482,6 +482,76 @@ describe('conversation store — agent pause', () => {
       expect(newer.content).toBe('a newer turn in flight');
     });
 
+    // Decide in conversation A, then load B (its own pause card) before the
+    // POST answers: the callback still targets the card it was dispatched for.
+    async function decideThenSwapInB() {
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      store.dispatch('conversation/decideAgentPause', {
+        queryId: 'q-turn-1',
+        pauseId: 'pause-1',
+        decision: { call_index: 0, approve: true }
+      });
+      const callbacks = mockSubmitDecisionStream.mock.calls.at(-1)[3];
+      store.commit('conversation/setMessages', [
+        {
+          sender: 'bot',
+          content: 'B’s answer',
+          timestamp: '2026-11-22T00:01:00.000Z',
+          isStreaming: false,
+          agentPause: { pauseId: 'pause-2', kind: 'input', items: [], options: [] }
+        }
+      ]);
+      return { store, callbacks };
+    }
+
+    it('a refusal paints only the card it was dispatched for, never another conversation’s', async () => {
+      // Re-resolving "the newest card in the open conversation" at callback
+      // time would paint A's refusal on B's card and leave A's silent.
+      const { store, callbacks } = await decideThenSwapInB();
+      callbacks.onError(
+        Object.assign(new Error('this pause was already decided — single use'), {
+          status: 409,
+          code: 'PAUSE_ALREADY_DECIDED'
+        })
+      );
+
+      const msg = lastMessage(store);
+      expect(msg.agentPause.pauseId).toBe('pause-2');
+      expect(msg.agentPause.refusal).toBeUndefined();
+    });
+
+    it('an acceptance resets only the card it was dispatched for', async () => {
+      const { store, callbacks } = await decideThenSwapInB();
+      callbacks.onAccepted();
+
+      const msg = lastMessage(store);
+      // B's card and content survive: the resumed run belongs to A.
+      expect(msg.agentPause.pauseId).toBe('pause-2');
+      expect(msg.content).toBe('B’s answer');
+      expect(msg.isStreaming).toBe(false);
+      const entry = store.state.conversation.conversations[store.state.conversation.openId];
+      expect(entry.isStreaming).toBe(false);
+    });
+
+    it('an async answer with no pause id never falls back to the newest card', async () => {
+      // The no-id reading (newest card) belongs to the SYNCHRONOUS abandon
+      // path only. A callback that lost its id must no-op, never paint or
+      // reset whatever card happens to be open.
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+
+      store.commit('conversation/agentPauseRefused', { message: 'late refusal' });
+      store.commit('conversation/beginAgentResume', undefined);
+
+      const msg = lastMessage(store);
+      expect(msg.agentPause).toBeDefined();
+      expect(msg.agentPause.refusal).toBeUndefined();
+      expect(msg.isStreaming).toBe(false);
+      const entry = store.state.conversation.conversations[store.state.conversation.openId];
+      expect(entry.isStreaming).toBe(false);
+    });
+
     // ── the in-stream refusal terminal is gone: the store owns single-use ──
 
     it('an AGENT_RESUME_REFUSED terminal ends the turn like any stream failure — the card does not come back', async () => {

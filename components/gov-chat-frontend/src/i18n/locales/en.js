@@ -344,7 +344,8 @@ export default {
         error: 'Failed to run security scan',
         success: 'Security scan completed successfully',
         loading: 'Running security scan...',
-        refreshFailed: 'The scan completed, but refreshing its results failed'
+        refreshFailed: 'The scan completed, but refreshing its results failed',
+        skipped: 'Security scan skipped: {reason} — review via VL LogSQL instead.'
       },
       cancel: 'Cancel',
       save: 'Save Changes'
@@ -1621,6 +1622,7 @@ export default {
     },
     confirm: {
       killCrawlTitle: 'Kill Crawl Task',
+      killCrawl: 'Are you sure you want to stop this crawling task? Partial data may be saved.',
       ingest: 'Are you sure you want to ingest this file? This will start the data processing pipeline.',
       retract: 'Are you sure you want to retract this file?',
       delete: 'Are you sure you want to permanently delete this file? This action cannot be undone.',
@@ -2294,6 +2296,7 @@ export default {
         explainBusy: 'Explaining — the model is proposing forbidden tags…',
         addTag: 'Add to forbidden tags',
         suggestNone: 'No forbidden tag was suggested — review the query against the declared scope manually.',
+        explainNone: 'The explain ran and proposed no forbidden tags for this query.',
         added: 'Added to the forbidden tags — rebuild the head to apply them.',
         rebuildRerun: 'Rebuild head & re-run',
         savingTag: 'Saving the forbidden tag…',
@@ -2471,6 +2474,7 @@ export default {
         deleteCancel: 'Cancel',
         unnamedFallback: 'unnamed suite',
         bindingOpen: 'Minted for the deployment — no evaluation context',
+        batchEmpty: 'The explain ran and returned no advice for this suite run.',
         binding: 'Measured over “{name}” (v{version} · {repos} repositories)',
         boundary: 'Scope boundary',
         boundaryHeld: '{held} held',
@@ -2500,6 +2504,8 @@ export default {
           'The suite is taking unusually long — it may still land in Saved suites; check there in a minute.',
         probe: 'Corpus test failed',
         suiteDelete: 'Could not delete the suite',
+        runTimeout:
+          'The run is taking unusually long — it keeps going server-side and will appear in the runs history; reopen this suite in a minute.',
         noFrontmatter:
           'This repository has no head tags yet — create tags in the Frontmatter panel (or use Suggest tags), then generate a suite.'
       },
@@ -2532,7 +2538,8 @@ export default {
         rowActionsTitle: 'Corpus-grounded flips — the corpus answers these "negatives": flip them to positives',
         flipToPositive: 'Flip to positive',
         ungroundedNote:
-          '{n} failing negative(s) have no corpus grounding and no safe tag lever — the competing repository must win them.'
+          '{n} failing negative(s) have no corpus grounding and no safe tag lever — the competing repository must win them.',
+        none: 'The advisor ran and recommended no tag changes for the recent runs.'
       },
       probe: {
         answerable: 'answerable',
@@ -3347,6 +3354,9 @@ export default {
         wholeFile: 'Entire file body redacted'
       }
     },
+    publish: {
+      piiScanError: 'The scanner is unreachable — publishing stays blocked (fail-closed) until a scan succeeds.'
+    },
     editor: {
       resizeMeta: 'Drag to resize the metadata pane',
       resizeTip: 'Drag to resize — double-click to reset',
@@ -3417,6 +3427,8 @@ export default {
         sheetApplyCoversAll: 'Apply fixes covers all of them.',
         sheetShowMore: 'Show more',
         sheetFilter: 'Filter by concept id',
+        staleAfterTip:
+          'stale_after is the freshness date and must be written YYYY-MM-DD. Values in another date format are normalized on apply; values that are not dates at all are cleared. Nothing else in the page changes.',
         applySummary: 'Applied {n} fix(es).',
         applyFailed: 'Applied {n} fix(es) — {f} concept(s) FAILED. Click "Apply fixes" to retry.',
         failuresMore: 'and {n} more',
@@ -4204,6 +4216,8 @@ export default {
         clonePh: 'Select the repository to clone from',
         cloning: 'Cloning topics into this repository…',
         cloneNeed: 'Pick the repository to clone from first.',
+        cloneTip:
+          'Cloning copies the topics AND their labels into your new repository — nothing is ingested; the clone is a normal draft you can edit freely. Only repositories that are not yet serving can be cloned.',
         cloneBusy: 'The previous repository is still being removed — go Back and Continue again in a moment.',
         cloneFailed: 'The clone failed — try again.'
       },
@@ -4352,6 +4366,8 @@ export default {
         topicsOk: 'Topics reviewed',
         topicsPending: 'No topics yet',
         topicsServing: 'Topics serving',
+        noFrontmatter:
+          'Frontmatter tags not approved — the LLM can draft them in Curate, then approve before publishing.',
         noTopics: 'No topics yet — go back to Curate to produce or write them.',
         frozen: 'This repository is serving — a read-only summary here. Open the Editor to manage versions or retract.',
         ritual:
@@ -4587,7 +4603,8 @@ export default {
         citation:
           'Pages cite documents in their metadata but nothing links them to the Sources page — so citations never reach the graph and cannot be walked or cited at answer time. Fix: one click wires every citing page.',
         index_failed:
-          'The page was imported but its search-index build failed — it cannot be retrieved until it re-indexes. Saving the page in the editor retries the build.'
+          'The page was imported but its search-index build failed — it cannot be retrieved until it re-indexes. Saving the page in the editor retries the build.',
+        list: 'This is everything that would weaken answers once the repository serves: frontmatter that misses the spec, pages no other page links to (graph retrieval cannot relate them), near-identical pages (search returns the same material repeatedly), citations that are not linked (they never reach the graph), and pages whose index build failed. Each row says what is wrong and how to fix it.'
       },
       piiRescan: 'Re-scan all pages',
       piiRescanWorking: 'Re-scanning every page…',

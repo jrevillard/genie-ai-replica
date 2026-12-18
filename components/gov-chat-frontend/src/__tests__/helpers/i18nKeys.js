@@ -97,39 +97,10 @@ function missingCatalogueKeys(used, catalogue) {
   });
 }
 
-/**
- * Keys the whole-source extraction (#2886/#2893) finds referenced but the en
- * catalogue does not carry yet (#2913). They are PRE-EXISTING gaps, not
- * regressions of the extraction: each is a live translate() call site
- * rendering its English fallback in every locale.
- *
- * ONE SET PER SUITE, and each ratchet asserts exact equality against its own
- * measured remainder: a new gap fails the suite, a key that gets catalogued
- * fails until its line is removed, and a key whose call site disappears also
- * fails (a shared set with an intersection filter could hide that last case
- * forever). Never add a key to silence a NEW failure: fix it or file it
- * first.
- */
-const KNOWN_MISSING_ADMIN_KEYS = new Set(['admin.operations.runSecurityScan.skipped', 'details.confirm.killCrawl']);
-
-const KNOWN_MISSING_OKF_KEYS = new Set([
-  'okf.editor.autocorrect.staleAfterTip',
-  'okf.glossary.cloneSource',
-  'okf.publish.piiScanError',
-  'okf.steps.publish.noFrontmatter',
-  'okf.testingLab.advisor.none',
-  'okf.testingLab.error.runTimeout',
-  'okf.testingLab.suites.batchEmpty',
-  'okf.testingLab.teach.explainNone',
-  'okf.validation.tip.list'
-]);
-
 module.exports = {
   flattenKeys,
   deepGet,
   filesUnder,
   extractLiteralKeys,
-  missingCatalogueKeys,
-  KNOWN_MISSING_ADMIN_KEYS,
-  KNOWN_MISSING_OKF_KEYS
+  missingCatalogueKeys
 };

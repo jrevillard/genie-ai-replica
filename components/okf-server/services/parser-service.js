@@ -10,7 +10,7 @@
 // derivation, and structural link extraction (FR-6, FR-7). Broken links tolerated.
 // MELT-instrumented (withSpan + shared logger + okf_parse_operations_total counter).
 
-const { safeMatter } = require('./safe-frontmatter');
+const { safeMatter } = require('../src/adapters/frontmatter/safe-frontmatter');
 const MarkdownIt = require('markdown-it');
 const { DateTime } = require('luxon');
 

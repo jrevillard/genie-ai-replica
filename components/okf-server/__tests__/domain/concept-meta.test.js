@@ -62,7 +62,7 @@ for (const op of STORE_OPS) FULL_STORE[op] = jest.fn(async () => []);
 const nodeCrypto = require('node:crypto');
 const luxon = require('luxon');
 
-const VOCAB = require('../../services/okf-vocabulary');
+const VOCAB = require('../../src/domain/repository/okf-vocabulary');
 
 function makeDeps(over) {
   return Object.assign(

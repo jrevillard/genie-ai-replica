@@ -68,7 +68,7 @@ const frontmatterService = require('./frontmatter-service');
 // #2476 — the call-budget home: the generation grant is 5x the EFFECTIVE
 // default (env-tunable), read from the same module the call resolves through.
 const modelCache = require('./vllm-model-cache');
-const { slugify } = require('./slug');
+const { slugify } = require('../src/domain/repository/slug');
 const repositoryService = require('./repository-service');
 const headTestService = require('./head-test-service');
 // #2061 phase 3 (E-7): the pairing between a suite's binding and a run —

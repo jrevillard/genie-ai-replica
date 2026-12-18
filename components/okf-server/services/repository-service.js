@@ -33,7 +33,7 @@ function build() {
   const availabilityService = require('./ragas-availability-service');
   const conceptMetaService = require('./concept-meta-service');
   const frontmatterService = require('./frontmatter-service');
-  const { intentName } = require('./slug');
+  const { intentName } = require('../src/domain/repository/slug');
   const { v4: uuidv4 } = require('uuid');
   const nodeCrypto = require('node:crypto');
   _svc = createRepositoryService({

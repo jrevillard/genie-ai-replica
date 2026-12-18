@@ -12,7 +12,7 @@ const dbService = require('../shared-lib/db-connection-service');
 const { logger } = require('../shared-lib/logger');
 const { withSpan } = require('../shared-lib/tracing');
 const { workingGraphName } = require('./graph-lifecycle-service');
-const { slugFor } = require('./slug');
+const { slugFor } = require('../src/domain/repository/slug');
 
 const { createGraphRetract } = require('../src/domain/graph-retract/service');
 const STATICS = new Set();

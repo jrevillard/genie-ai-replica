@@ -13,7 +13,12 @@
 // the shared vocabulary and assert every consumer reads it rather than
 // restating it, so the next edit cannot silently fork a sixth copy.
 
-const { CONTENT_TYPES, RESERVED_INDEX_TYPES, ALL_TYPES, STATUS_VALUES } = require('../services/okf-vocabulary');
+const {
+  CONTENT_TYPES,
+  RESERVED_INDEX_TYPES,
+  ALL_TYPES,
+  STATUS_VALUES
+} = require('../src/domain/repository/okf-vocabulary');
 
 const { planAutocorrectForConcept } = require('../services/concept-meta-service');
 
@@ -83,7 +88,7 @@ describe('okf-vocabulary', () => {
     for (const [name, rel] of Object.entries(consumers)) {
       test(`${name} imports the shared vocabulary`, () => {
         const raw = require('fs').readFileSync(require.resolve(rel), 'utf8');
-        expect(raw).toMatch(/require\('\.\/okf-vocabulary'\)/);
+        expect(raw).toMatch(/require\('\.\.\/src\/domain\/repository\/okf-vocabulary'\)/);
         // Match CODE, not comments: the files explain the drift in prose and
         // quote the old literals verbatim, so stripping comments first is what
         // makes this a statement about the code rather than the prose.

@@ -15,6 +15,10 @@ jest.mock('../shared-lib/db-connection-service', () => {
   const mockDb = require('./mocks/arango-mock').createMockDb();
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
+jest.mock('../services/version-service', () => ({
+  __esModule: true,
+  linkBundleToVersion: jest.fn(async () => ({}))
+}));
 jest.mock('../services/service-token', () => {
   const get = jest.fn().mockResolvedValue({ data: { data: [] } });
   const post = jest.fn().mockResolvedValue({ data: { file_id: 'file-new-1' } });
@@ -27,6 +31,7 @@ const AdmZip = require('adm-zip');
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
 const { authedAxios } = require('../services/service-token');
 const bundleExportService = require('../services/bundle-export-service');
+const versionService = require('../services/version-service');
 
 const REPO = 'aaaa2222-bbbb-4ccc-8ddd-eeeeeeee0002';
 
@@ -192,5 +197,33 @@ describe('exportBundle — store + live-forever contract (WS3, David, 2026-09-25
     const repo = { repo_id: REPO, name: 'Demo Repo', version: 3, graph_name: `OKF_${REPO}` };
     await bundleExportService.exportBundle(repo, {});
     expect(authedAxios.delete).not.toHaveBeenCalled();
+  });
+});
+
+describe('the version-manifest link wiring (the shim → version-service)', () => {
+  test('exportBundle links the bundle through linkBundleToVersion (the Versions-menu link)', async () => {
+    seedMeta('index', { is_index: true, frontmatter: { type: 'index', title: 'Index' } });
+    seedMeta('alpha');
+    programMeta([
+      { concept_id: 'alpha', title: 'T alpha', frontmatter: { type: 'topic' }, body: '# alpha' },
+      {
+        concept_id: 'index',
+        title: 'Index',
+        frontmatter: { type: 'index', title: 'Index' },
+        body: '# index',
+        is_index: true
+      }
+    ]);
+    const repo = { repo_id: REPO, name: 'Demo Repo', version: 1, graph_name: `OKF_${REPO}` };
+    await bundleExportService.exportBundle(repo, { sub: 'steward-1' });
+    expect(versionService.linkBundleToVersion).toHaveBeenCalledWith(
+      REPO,
+      1,
+      expect.objectContaining({
+        file_id: 'file-new-1',
+        file_name: 'demo-repo-v1.zip',
+        stored_at: expect.any(String)
+      })
+    );
   });
 });

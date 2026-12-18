@@ -1,4 +1,7 @@
-import httpService from './httpService';
+import { assertApiClient } from '../ports/api-client';
+import httpApiClient from '../adapters/http';
+
+const apiClient = assertApiClient(httpApiClient, ['amend', 'create', 'read', 'remove']);
 
 /**
  * Service for handling all document file-related API requests for the document repository.
@@ -15,7 +18,7 @@ const documentFileService = {
    */
   async getFiles(params) {
     try {
-      const response = await httpService.get('/files', { params });
+      const response = await apiClient.read('/files', { params });
       return response.data;
     } catch (error) {
       console.error('Error fetching files:', error);
@@ -30,7 +33,7 @@ const documentFileService = {
    */
   async getFileMetadata(fileId) {
     try {
-      const response = await httpService.get(`/files/${fileId}`);
+      const response = await apiClient.read(`/files/${fileId}`);
 
       // This is the key change:
       // Instead of returning the whole response.data object,
@@ -49,7 +52,7 @@ const documentFileService = {
    */
   async uploadFile(formData) {
     try {
-      const response = await httpService.post('/files/upload', formData, {
+      const response = await apiClient.create('/files/upload', formData, {
         headers: { 'Content-Type': 'multipart/form-data' }
       });
       return response.data;
@@ -66,7 +69,7 @@ const documentFileService = {
    */
   async uploadLink(url) {
     try {
-      const response = await httpService.post('/files/upload-link', { url });
+      const response = await apiClient.create('/files/upload-link', { url });
       return response.data;
     } catch (error) {
       console.error('Error uploading link:', error);
@@ -82,7 +85,7 @@ const documentFileService = {
    */
   async updateFile(fileId, updates) {
     try {
-      const response = await httpService.patch(`/files/${fileId}`, updates);
+      const response = await apiClient.amend(`/files/${fileId}`, updates);
       return response.data;
     } catch (error) {
       console.error(`Error updating file ${fileId}:`, error);
@@ -108,7 +111,7 @@ const documentFileService = {
    */
   async downloadFile(fileId) {
     try {
-      const response = await httpService.get(
+      const response = await apiClient.read(
         `/files/${encodeURIComponent(fileId)}/download`,
         {},
         { responseType: 'blob' }
@@ -123,13 +126,33 @@ const documentFileService = {
   },
 
   /**
+   * Fetch a file's view body as a blob for the in-dialog viewer. Rides
+   * native fetch: the viewer needs the raw blob and its caller owns the
+   * error display, so the api client's error envelope would change the
+   * outcome.
+   * @param {string} fileUrl - The view URL.
+   * @param {string} accessToken - OIDC access token.
+   * @returns {Promise<Blob>} The file body.
+   */
+  async fetchViewBlob(fileUrl, accessToken) {
+    const response = await fetch(fileUrl, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      cache: 'no-store'
+    });
+
+    if (!response.ok) throw new Error(`Failed to fetch file: ${response.status}`);
+
+    return response.blob();
+  },
+
+  /**
    * Deletes a single file.
    * @param {string} fileId - The ID of the file to delete.
    * @returns {Promise<Object>} The confirmation response.
    */
   async deleteFile(fileId) {
     try {
-      const response = await httpService.delete(`/files/${fileId}`);
+      const response = await apiClient.remove(`/files/${fileId}`);
       return response.data;
     } catch (error) {
       console.error(`Error deleting file ${fileId}:`, error);
@@ -149,7 +172,7 @@ const documentFileService = {
       // file is ALREADY running, so the caller (FileDetailsDialog) owns the
       // display of that outcome and the global error toast must stay silent
       // for exactly that status.
-      const response = await httpService.post(`/files/${fileId}/ingest`, {}, { silentStatuses: [409] });
+      const response = await apiClient.create(`/files/${fileId}/ingest`, {}, { silentStatuses: [409] });
       return response.data;
     } catch (error) {
       console.error(`Error ingesting file ${fileId}:`, error);
@@ -164,7 +187,7 @@ const documentFileService = {
    */
   async ingestMultipleFiles(fileIds) {
     try {
-      const response = await httpService.post('/files/ingest', { fileIds });
+      const response = await apiClient.create('/files/ingest', { fileIds });
       return response.data;
     } catch (error) {
       console.error('Error ingesting multiple files:', error);
@@ -179,7 +202,7 @@ const documentFileService = {
    */
   async retractMultipleFiles(fileIds) {
     try {
-      const response = await httpService.post('/files/retract', { fileIds });
+      const response = await apiClient.create('/files/retract', { fileIds });
       return response.data;
     } catch (error) {
       console.error('Error retracting multiple files:', error);
@@ -197,7 +220,7 @@ const documentFileService = {
    */
   async deleteMultipleFiles(fileIds) {
     try {
-      const response = await httpService.delete('/files', { data: { fileIds } });
+      const response = await apiClient.remove('/files', { data: { fileIds } });
       return response.data;
     } catch (error) {
       console.error('Error deleting multiple files:', error);
@@ -213,7 +236,7 @@ const documentFileService = {
   async getIngestionLogs(fileId) {
     try {
       // This corresponds to the backend route: GET /api/files/:fileId/ingestion-log
-      const response = await httpService.get(`/files/${fileId}/ingestion-log`);
+      const response = await apiClient.read(`/files/${fileId}/ingestion-log`);
       return response.data; // Assumes backend returns { success: true, data: [...] }
     } catch (error) {
       console.error(`Error fetching ingestion logs for file ${fileId}:`, error);
@@ -233,7 +256,7 @@ const documentFileService = {
    */
   async scheduleSiteCrawl(options) {
     try {
-      const response = await httpService.post('/files/crawl/schedule', options);
+      const response = await apiClient.create('/files/crawl/schedule', options);
       return response.data;
     } catch (error) {
       console.error('Error scheduling site crawl:', error);
@@ -250,7 +273,7 @@ const documentFileService = {
     // #2795 — silence ONLY the expected-absent 404 ("no crawl job" for a
     // crawl-origin file whose job is not yet present): a 5xx on the probe
     // stays visible to the interceptor's toast + log.
-    const response = await httpService.get(`/files/${fileId}/crawl-job`, {}, { silentStatuses: [404] });
+    const response = await apiClient.read(`/files/${fileId}/crawl-job`, {}, { silentStatuses: [404] });
     return response.data;
   },
 
@@ -263,7 +286,7 @@ const documentFileService = {
     try {
       // #2795 — silence ONLY the expected-absent 404 (metrics absent while
       // no crawl is running); a 5xx on the probe stays visible.
-      const response = await httpService.get(`/files/${fileId}/crawl-metrics`, {}, { silentStatuses: [404] });
+      const response = await apiClient.read(`/files/${fileId}/crawl-metrics`, {}, { silentStatuses: [404] });
       // Expected return: { success: true, data: { ...metrics } }
       return response.data;
     } catch (error) {
@@ -281,7 +304,7 @@ const documentFileService = {
     try {
       // #2795 — silence ONLY the expected-absent 404 (an empty/missing log
       // set is a normal state); a 5xx on the probe stays visible.
-      const response = await httpService.get(`/files/${fileId}/crawl-log`, {}, { silentStatuses: [404] });
+      const response = await apiClient.read(`/files/${fileId}/crawl-log`, {}, { silentStatuses: [404] });
       return response.data;
     } catch (error) {
       console.error(`Error fetching crawl logs for file ${fileId}:`, error);
@@ -296,7 +319,7 @@ const documentFileService = {
    */
   async killCrawl(fileId) {
     try {
-      const response = await httpService.post(`/files/${fileId}/kill-crawl`);
+      const response = await apiClient.create(`/files/${fileId}/kill-crawl`);
       return response.data;
     } catch (error) {
       console.error(`Error sending kill signal for file ${fileId}:`, error);
@@ -311,7 +334,7 @@ const documentFileService = {
    */
   async killIngestion(fileId) {
     try {
-      const response = await httpService.post(`/files/${fileId}/kill-ingest`);
+      const response = await apiClient.create(`/files/${fileId}/kill-ingest`);
       return response.data;
     } catch (error) {
       console.error(`Error killing ingestion for ${fileId}:`, error);

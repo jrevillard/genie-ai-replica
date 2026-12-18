@@ -224,10 +224,7 @@ workflow:
   security_report: &security_report_artifacts
     expire_in: *retention_reports
 
-# Artifact retention tiers. Every job that uploads an artifact spells its
-# `expire_in` here: `default:artifacts:expire_in` has no effect
-# (gitlab-org/gitlab#404563), so a job without one keeps its files for the
-# instance default (30 days). The project keeps the artifacts of the latest
+# npm's shared download cache.
 # (node_modules itself is deleted by npm ci before installing — see
 # .test_node). npm_config_cache points the store inside the project dir
 # (a cache must live under it to be cacheable). One store shared by every
@@ -1551,7 +1548,7 @@ container_scanning:
   - ".gitlab-ci.yml"
 
 .chatqna_server_source_changes: &chatqna_server_source_changes
-  [ "genie-ai-overlay/chatqna/**/*", "components/gov-chat-backend/services/translation/language-maps/language-registry.json", "genie-ai-overlay/core/**/*", "genie-ai-overlay/tracing.py", "genie-ai-overlay/build-patches/comps_llm_stream_offloop_patch.py", "genie-ai-overlay/build-patches/install_site_startup.sh", "genie-ai-overlay/contracts/**/*", "configs/ssl/**/*", ".gitlab-ci.yml" ]
+  [ "genie-ai-overlay/chatqna/**/*", "components/gov-chat-backend/src/domain/translation/language-maps/language-registry.json", "genie-ai-overlay/core/**/*", "genie-ai-overlay/tracing.py", "genie-ai-overlay/build-patches/comps_llm_stream_offloop_patch.py", "genie-ai-overlay/build-patches/install_site_startup.sh", "genie-ai-overlay/contracts/**/*", "configs/ssl/**/*", ".gitlab-ci.yml" ]
 
 # Same idiom for the five OPEA module images (#1233): one anchor per module,
 # referenced by every job of that module — build, smoke, scan, promote and
@@ -5250,9 +5247,11 @@ test:backend-arango:
       changes:
         - "components/gov-chat-backend/scripts/report-husk-user-docs.js"
         - "components/gov-chat-backend/__tests__/integration/**/*"
-        - "components/gov-chat-backend/services/analytics-service.js"
-        - "components/gov-chat-backend/services/user-provisioning-service.js"
-        - "components/gov-chat-backend/services/service-category-service.js"
+        # The AQL this gate exercises now lives here too.
+        - "components/gov-chat-backend/src/adapters/arangodb/**/*"
+        - "components/gov-chat-backend/src/host/catalog/service-category-service.js"
+        - "components/gov-chat-backend/src/host/admin/analytics-service.js"
+        - "components/gov-chat-backend/src/host/identity/user-provisioning-service.js"
         - "components/gov-chat-backend/__tests__/mocks/**/*"
         - "components/gov-chat-backend/package.json"
         - "components/gov-chat-backend/package-lock.json"

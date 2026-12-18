@@ -149,7 +149,7 @@ COPY genie-ai-overlay/chatqna/metrics.py /app/ChatQnA/metrics.py
 # directory reaches it through a symlink (language-registry.json); the image
 # gets a real COPY of the file it points at, so the runtime default of
 # LANGUAGE_REGISTRY_FILEPATH (next to the module) resolves.
-COPY components/gov-chat-backend/services/translation/language-maps/language-registry.json /app/ChatQnA/language-registry.json
+COPY components/gov-chat-backend/src/domain/translation/language-maps/language-registry.json /app/ChatQnA/language-registry.json
 
 # Step E: Ensure all application files are owned by user
 RUN chown -R user:user /app

@@ -467,7 +467,7 @@ sequenceDiagram
         KC->>BE: JWKS response
         BE->>BE: Cache public keys
     end
-    BE->>BE: Validate signature + expiry + issuer + audience
+    BE->>BE: Validate signature + expiry + issuer
     BE->>BE: Extract sub, roles, iss
 
     BE->>ChatQnA: Forward Bearer token
@@ -489,7 +489,7 @@ sequenceDiagram
     DR->>DR: Validate signature + claims
 ```
 
-Each service independently validates JWTs against Keycloak JWKS. JWKS public keys are cached locally and refreshed on cache miss or key rotation. Services validate the token signature, expiry, issuer, and audience claims.
+Each service independently validates JWTs against Keycloak JWKS. JWKS public keys are cached locally and refreshed on cache miss or key rotation. Services validate the token signature, expiry and issuer claims. The audience claim is checked only by a service that binds one, through an opt-in setting (for okf-server: `OKF_AUDIENCE`, see the [OKF variables](/docs/configure/okf-variables/)).
 
 ---
 

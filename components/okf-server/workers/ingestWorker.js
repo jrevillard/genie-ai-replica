@@ -37,6 +37,7 @@ const conceptMetaService = require('../services/concept-meta-service');
 const config = require('../config');
 const graphLifecycle = require('../services/graph-lifecycle-service');
 const { isArangoConflict, isConnectionError } = require('../services/arango-errors');
+const { withKeyedGate } = require('../services/keyed-gate'); // #2537 — the claim mutex rides the one keyed gate
 
 const DEFAULT_INTERVAL_MS = 15000;
 const DEFAULT_SWEEP_INTERVAL_MS = 3600000;
@@ -2199,17 +2200,16 @@ function laneCount() {
 
 /** In-process claim mutex (Node is single-threaded): the claim READ + STAMP
  * must complete for one lane before the next lane claims, or two lanes could
- * pick the same row. The mutex is a per-process belt-and-braces — the
- * CROSS-REPLICA claim is the DB-side CAS: both strategies stamp the row with
- * a conditional write (fifo: read + CAS stamp; fair: the fused statement),
- * and the stamp carries the LEASE owner, so a second okf-server replica
- * cannot claim a row this one holds (ADR agentic-017 D7). */
-let _claimChain = Promise.resolve();
+ * pick the same row. The per-process gate is a cheap belt-and-braces (the ONE
+ * keyed gate, services/keyed-gate.js, #2537); the CROSS-REPLICA claim is the
+ * DB-side CAS: both strategies stamp the row with a conditional write (fifo:
+ * read + CAS stamp; fair: the fused statement), and the stamp carries the
+ * LEASE owner, so a second okf-server replica cannot claim a row this one
+ * holds (ADR agentic-017 D7). */
+const _claimGates = new Map();
 function claimNextSerialized(db) {
-  const run = _claimChain.then(() => (claimStrategy() === 'fair' ? claimNextJobFair(db) : claimNextJob(db)));
-  _claimChain = run.then(
-    () => undefined,
-    () => undefined
+  const run = withKeyedGate(_claimGates, 'ingest-claim', () =>
+    claimStrategy() === 'fair' ? claimNextJobFair(db) : claimNextJob(db)
   );
   // #2223 D3 — the idle cadence reads the claim's outcome. One place, both
   // strategies: a claim resets the poll cadence; an idle claim backs it off.

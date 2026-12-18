@@ -1,4 +1,4 @@
-const { traceQuery } = require('../tracing-db');
+const { traceQuery } = require('../src/host/observability/db-tracing');
 
 describe('tracing-db.js', () => {
   it('calls the query function and returns the result', async () => {
@@ -49,10 +49,10 @@ describe('tracing-db.js span lifecycle (with mock tracer)', () => {
     };
     const mockTracer = { startSpan: jest.fn().mockReturnValue(mockSpan) };
 
-    jest.isolateModules(() => {
-      jest.doMock('../tracing', () => ({ getTracer: () => mockTracer }));
-      traceQueryMocked = require('../tracing-db').traceQuery;
-    });
+    // The adapter reads the global tracer; mocking the API is the real boundary.
+    const api = require('@opentelemetry/api');
+    jest.spyOn(api.trace, 'getTracer').mockReturnValue(mockTracer);
+    traceQueryMocked = require('../src/host/observability/db-tracing').traceQuery;
   });
 
   beforeEach(() => {

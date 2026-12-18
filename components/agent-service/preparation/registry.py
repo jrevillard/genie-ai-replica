@@ -4,7 +4,7 @@
 
 The registry data is vendored at ``preparation/language-registry.json`` — a
 byte-identical copy of the backend's
-``components/gov-chat-backend/services/translation/language-maps/language-registry.json``
+``components/gov-chat-backend/src/domain/translation/language-maps/language-registry.json``
 (the agent-service build context is the component directory, so a COPY from
 the backend tree is impossible). A test pins the byte parity of the copy.
 ``LANGUAGE_REGISTRY_FILEPATH`` overrides the path for deployments that ship

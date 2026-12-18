@@ -119,7 +119,7 @@ deploy/ansible/
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `gitlab_url` | `https://gitlab.com` | GitLab instance URL |
+| `gitlab_url` | `https://gitlab.com` | GitLab instance URL (the legacy self-hosted default stays configured until cutover) |
 
 ### Secrets (group_vars/gitlab_runners/vault.yml)
 

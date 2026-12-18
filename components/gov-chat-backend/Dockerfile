@@ -92,7 +92,7 @@ RUN mkdir -p /app/node_modules/@xenova/transformers/.cache /app/logs /app/Upload
     chown -R node:node /app/node_modules/@xenova/transformers/.cache /app/logs /app/Uploads /app/data /app/geo-data
 
 ENTRYPOINT ["/docker-entrypoint.sh"]
-CMD ["node", "index.js"]
+CMD ["node", "src/host/main.js"]
 
 # The OS packages are refreshed by a separate, bustable layer: the monthly
 # rebuild passes --build-arg CACHE_BUST=<timestamp>, and a layer that takes

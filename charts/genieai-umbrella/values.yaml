@@ -946,6 +946,10 @@ services:
     env:
       LOG_LEVEL: info
       OTEL_SERVICE_NAME: backend
+      # The shared metrics wrapper names its meter scope from SERVICE_NAME
+      # (#2519): without it the backend's instruments report under the
+      # wrapper's default while its traces carry `backend`.
+      SERVICE_NAME: backend
       # Which retrieval context the chat assembles.
       CONTEXT_OPTION: conversation-with-context-labels
       # The service account the admin API proxy authenticates as.
@@ -1266,6 +1270,37 @@ services:
 # the tier's own workloads render only when this is true.
 okf:
   enabled: false
+  # The RAGAS judge — ONE judge, TWO containers, TWO env maps (on Compose
+  # both containers read the same pair of variables; here each service has
+  # its own map, so the two can drift apart):
+  #   * the judge MODEL (RAGAS_JUDGE_MODEL) is UNSET by default: the
+  #     sidecar then DISCOVERS the model the judge base serves, and that
+  #     listing IS the judge identity — so the judge base must expose a
+  #     listable /models endpoint. A base that does not list its models
+  #     needs an explicit pin (the discovery fails loudly and names it).
+  #     Until the sidecar first answers, the server has no TRUSTWORTHY name
+  #     to offer: with no pin set — the default — the panel and the
+  #     in-flight records show no judge model at all (the old chart showed
+  #     the declared id: a wrong name, but a name); with a pin set they show
+  #     the pin, which is the model that judged only when the judge base IS
+  #     the deployment endpoint.
+  #   * a deliberate pin must be set in BOTH maps — okf.server.env AND
+  #     okf.ragas.env. The two containers read different maps, so a pin in
+  #     one leaves them disagreeing: each container's own calls follow ITS
+  #     own map (the sidecar judges what okf.ragas.env says; this server's
+  #     advisor calls follow okf.server.env).
+  #   * a PROTECTED judge base (one that requires a bearer) needs an
+  #     explicit RAGAS_JUDGE_API_KEY in the map of each container that must
+  #     reach it. The sidecar's row carries the deployment's GPU bearer (the
+  #     vllm-api-key Secret, as in Compose). Its scope-out rule compares the
+  #     judge base against the VLLM_ENDPOINT it sets (the deployment's own
+  #     endpoint): while the judge base stays on that endpoint the bearer is
+  #     sent there by design; once the base is re-pointed elsewhere the rule
+  #     fires and the bearer is NOT sent. Setting RAGAS_JUDGE_API_KEY
+  #     authenticates a protected judge base explicitly. This server's own
+  #     row stays empty (as in Compose): it sends the deployment bearer only
+  #     to the deployment endpoint, so its calls to a protected judge base
+  #     need that explicit key in okf.server.env.
   server:
     # The address the other services call the OKF server at. The
     # default is the tier's own in-cluster Service name; when the tier
@@ -1275,6 +1310,9 @@ okf:
     url: "http://okf-server:3002"
     # opea-style env override map — rows here win over the template's
     # derived rows of the same name.
+    # RAGAS_JUDGE_MODEL / RAGAS_JUDGE_API_KEY: the judge's model name and
+    # its credential. See the `okf:` section's judge note above — a pin
+    # belongs in BOTH maps.
     env: {}
     # The image this service runs. The tag is the chart's global
     # `imageTag` (one line to bump the whole stack); a literal tag here
@@ -1357,6 +1395,9 @@ okf:
     # pins this one image, and it is honoured exactly — it never receives
     # the variant suffix, because this image has no slim build.
     image: { repository: genie-ai-ragas-service, tag: "" }   # "" = the global imageTag (a literal tag here pins this one image)
+    # RAGAS_JUDGE_MODEL / RAGAS_JUDGE_API_KEY: the judge's model name and
+    # its credential. See the `okf:` section's judge note above — a pin
+    # belongs in BOTH maps.
     env: {}
   # The RAGAS judge cache PVC size — the KG builds that the cache spares
   # cost ~50 minutes on a cold cache.

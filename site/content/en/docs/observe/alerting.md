@@ -173,7 +173,7 @@ a duplicate rule.
 
 Beyond stack-health, deployments add SLO rules on the application metrics
 exported by the backend. The backend exports these instruments
-(`components/gov-chat-backend/middleware/metrics-middleware.js`):
+(`components/gov-chat-backend/src/host/http/middleware/metrics-middleware.js`):
 
 - `http_requests_total{service_name, http_method, http_status_code, http_route}` —
   Counter, tagged with status code. **Error rate** =

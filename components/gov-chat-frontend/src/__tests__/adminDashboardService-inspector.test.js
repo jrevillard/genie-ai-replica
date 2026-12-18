@@ -63,7 +63,7 @@ describe('adminDashboardService — Query Inspector methods', () => {
 
       expect(mockGet).toHaveBeenCalled();
       const call = mockGet.mock.calls[0];
-      // httpService prepends baseURL, so the path is the full URL
+      // apiClient prepends baseURL, so the path is the full URL
       expect(call[0]).toContain('/admin/queries/inspect');
       expect(call[1]).toEqual(expect.objectContaining({ params: { limit: 25, searchText: 'tax' } }));
       expect(result).toEqual(mockResponse.data);

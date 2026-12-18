@@ -1212,6 +1212,8 @@ const Map<String, dynamic> idLocale = {
   'welcomeMessage':
       'Selamat datang! Bagaimana saya bisa membantu Anda hari ini?',
   "okfBrowser": {
+    "translationFallback":
+        "Sebagian konten tidak dapat diterjemahkan — menampilkan teks asli.",
     "title": "Jelajahi repositori",
     "currentNotice":
         "Menampilkan yang terindeks saat ini — belum tentu versi yang dikutip.",

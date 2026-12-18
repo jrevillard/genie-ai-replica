@@ -36,7 +36,7 @@
 | Var | Default | Purpose |
 |---|---|---|
 | `RAGAS_JUDGE_BASE_URL` | = `VLLM_ENDPOINT` `/v1` | judge LLM (OpenAI-compatible) |
-| `RAGAS_JUDGE_MODEL` | = `VLLM_LLM_MODEL_ID` *(inherited default — override per deployment; minimums: [model-requirements.md](model-requirements.md))* | judge/generator model id |
+| `RAGAS_JUDGE_MODEL` | explicit only *(#1217 — unset, the served model is discovered on the judge base; minimums: [model-requirements.md](model-requirements.md))* | judge/generator model id |
 | `RAGAS_JUDGE_API_KEY` | = `VLLM_API_KEY` | judge bearer |
 | `RAGAS_JUDGE_CONTEXT_TOKENS` | `65536` | the judge's window — sizes the document-text cap |
 | `RAGAS_DOC_CHAR_CAP` | `auto` | document text fed to the generator (`auto` derives it from the window) |

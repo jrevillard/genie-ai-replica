@@ -36,13 +36,10 @@ jest.mock('@/services/evalContextService', () => ({
     previewContext: jest.fn()
   }
 }));
-jest.mock('@/services/httpService', () => ({
-  __esModule: true,
-  default: { get: jest.fn(), post: jest.fn(), delete: jest.fn() }
-}));
+jest.mock('@/adapters/http', () => require('@/__tests__/helpers/httpAdapterMock').createHttpAdapterMock());
 
 const evalContextService = require('@/services/evalContextService').default;
-const httpService = require('@/services/httpService').default;
+const apiClient = require('@/adapters/http').default;
 const EvalContextPicker = require('@/components/okf/editor/EvalContextPicker.vue').default;
 const EvalContextPanel = require('@/components/okf/editor/EvalContextPanel.vue').default;
 const headTestService = require('@/services/headTestService').default;
@@ -278,12 +275,12 @@ describe('#2061 E-5: the composer composes memberships and previews before it co
 describe('#2061 E-5: the run carries the context id', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    httpService.post.mockResolvedValue({ data: { run_key: 'run-1', status: 'running' } });
+    apiClient.create.mockResolvedValue({ data: { run_key: 'run-1', status: 'running' } });
   });
 
   test('the head run posts the context id — the body it did NOT post before', async () => {
     await headTestService.runSuite('r-1', 'suite-1', 'ec-1');
-    expect(httpService.post).toHaveBeenCalledWith(
+    expect(apiClient.create).toHaveBeenCalledWith(
       expect.stringContaining('/okf/repos/r-1/routing-testsuite/suite-1/run'),
       { context_id: 'ec-1' }
     );
@@ -291,14 +288,14 @@ describe('#2061 E-5: the run carries the context id', () => {
 
   test('with no context the run posts an empty body, not a broken one', async () => {
     await headTestService.runSuite('r-1', 'suite-1');
-    expect(httpService.post).toHaveBeenCalledWith(expect.stringContaining('/run'), {});
+    expect(apiClient.create).toHaveBeenCalledWith(expect.stringContaining('/run'), {});
   });
 });
 
 describe('#2061 E-5: the client maps every call to its route', () => {
   // The module mock above intercepts the composer/picker paths; THESE tests
   // pin the REAL client's URL mapping, so pull the actual module (its
-  // './httpService' import still resolves to the mock above).
+  // './apiClient' import still resolves to the mock above).
   const realClient = jest.requireActual('@/services/evalContextService').default;
 
   beforeEach(() => {
@@ -307,73 +304,73 @@ describe('#2061 E-5: the client maps every call to its route', () => {
   });
 
   test('the catalogue reads the items envelope', async () => {
-    httpService.get.mockResolvedValue({ data: { items: CONTEXTS } });
+    apiClient.read.mockResolvedValue({ data: { items: CONTEXTS } });
     await expect(realClient.listContexts()).resolves.toEqual(CONTEXTS);
-    expect(httpService.get).toHaveBeenCalledWith('/okf/eval-contexts');
+    expect(apiClient.read).toHaveBeenCalledWith('/okf/eval-contexts');
   });
 
   test('a degenerate envelope degrades to an empty list, never a throw', async () => {
-    httpService.get.mockResolvedValue({ data: { items: null } });
+    apiClient.read.mockResolvedValue({ data: { items: null } });
     await expect(realClient.listContexts()).resolves.toEqual([]);
-    httpService.get.mockResolvedValue({ data: {} });
+    apiClient.read.mockResolvedValue({ data: {} });
     await expect(realClient.listGroups('')).resolves.toEqual([]);
   });
 
   test('create and refresh carry the id and the payload verbatim', async () => {
-    httpService.post.mockResolvedValue({ data: { _key: 'ec-2' } });
+    apiClient.create.mockResolvedValue({ data: { _key: 'ec-2' } });
     await realClient.createContext({ name: 'n', principal_refs: ['g'] });
-    expect(httpService.post).toHaveBeenCalledWith('/okf/eval-contexts', { name: 'n', principal_refs: ['g'] });
+    expect(apiClient.create).toHaveBeenCalledWith('/okf/eval-contexts', { name: 'n', principal_refs: ['g'] });
 
     await realClient.refreshContext('ec 1');
     // the id is encoded — a space cannot break the path
-    expect(httpService.post).toHaveBeenCalledWith('/okf/eval-contexts/ec%201/refresh');
+    expect(apiClient.create).toHaveBeenCalledWith('/okf/eval-contexts/ec%201/refresh');
   });
 
   test('the catalogue is memoised between the Lab surfaces, and a write invalidates it', async () => {
-    httpService.get.mockResolvedValue({ data: { items: CONTEXTS } });
+    apiClient.read.mockResolvedValue({ data: { items: CONTEXTS } });
     await realClient.listContexts();
     await realClient.listContexts();
     // Two consumers (picker + composer) — ONE read: the Lab renders three
     // catalogue-hungry surfaces behind one fetch.
-    expect(httpService.get).toHaveBeenCalledTimes(1);
+    expect(apiClient.read).toHaveBeenCalledTimes(1);
 
     realClient.invalidateContexts();
     await realClient.listContexts();
-    expect(httpService.get).toHaveBeenCalledTimes(2);
+    expect(apiClient.read).toHaveBeenCalledTimes(2);
   });
 
   test('the groups search carries the term; the preview posts the memberships', async () => {
-    httpService.get.mockResolvedValue({ data: { items: GROUPS } });
+    apiClient.read.mockResolvedValue({ data: { items: GROUPS } });
     await realClient.listGroups('min');
-    expect(httpService.get).toHaveBeenCalledWith('/okf/eval-contexts/groups?q=min');
+    expect(apiClient.read).toHaveBeenCalledWith('/okf/eval-contexts/groups?q=min');
 
-    httpService.post.mockResolvedValue({ data: { resolved: { repos: [] } } });
+    apiClient.create.mockResolvedValue({ data: { resolved: { repos: [] } } });
     await realClient.previewContext({ principal_refs: ['g'] });
-    expect(httpService.post).toHaveBeenCalledWith('/okf/eval-contexts/preview', { principal_refs: ['g'] });
+    expect(apiClient.create).toHaveBeenCalledWith('/okf/eval-contexts/preview', { principal_refs: ['g'] });
   });
 
   test('update and delete carry the id — and a write drops the catalogue memo', async () => {
-    httpService.get.mockClear();
-    httpService.get.mockResolvedValue({ data: { items: CONTEXTS } });
+    apiClient.read.mockClear();
+    apiClient.read.mockResolvedValue({ data: { items: CONTEXTS } });
     await realClient.listContexts();
-    expect(httpService.get).toHaveBeenCalledTimes(1);
+    expect(apiClient.read).toHaveBeenCalledTimes(1);
 
-    httpService.post.mockResolvedValue({ data: { _key: 'ec-1', version: 2 } });
+    apiClient.create.mockResolvedValue({ data: { _key: 'ec-1', version: 2 } });
     await realClient.updateContext('ec-1', { name: 'renamed', principal_refs: ['g'] });
-    expect(httpService.post).toHaveBeenCalledWith('/okf/eval-contexts/ec-1/update', {
+    expect(apiClient.create).toHaveBeenCalledWith('/okf/eval-contexts/ec-1/update', {
       name: 'renamed',
       principal_refs: ['g']
     });
     // The memo is dropped BY THE WRITE: the next catalogue read re-fetches
     // (a second GET), so the pickers reflect the rename immediately.
     await realClient.listContexts();
-    expect(httpService.get).toHaveBeenCalledTimes(2);
+    expect(apiClient.read).toHaveBeenCalledTimes(2);
 
-    httpService.delete.mockResolvedValue({ data: { deleted: true } });
+    apiClient.remove.mockResolvedValue({ data: { deleted: true } });
     await realClient.deleteContext('ec 1');
-    expect(httpService.delete).toHaveBeenCalledWith('/okf/eval-contexts/ec%201');
+    expect(apiClient.remove).toHaveBeenCalledWith('/okf/eval-contexts/ec%201');
     await realClient.listContexts();
-    expect(httpService.get).toHaveBeenCalledTimes(3);
+    expect(apiClient.read).toHaveBeenCalledTimes(3);
   });
 });
 

@@ -38,6 +38,11 @@ const SENTINEL = '__TZ_WINDOW_RESULT__';
 async function main() {
   const { LogsService } = require(process.env.LS_PATH);
   const svc = new LogsService();
+  // The composition root injects the log-reader connector in production;
+  // the probe loads the real adapter beside the service under test.
+  svc.setLogReader(
+    require(path.join(path.dirname(process.env.LS_PATH), '..', '..', 'adapters', 'victorialogs', 'log-reader'))
+  );
 
   // Capture the window each endpoint actually sends to VictoriaLogs.
   const windows = [];

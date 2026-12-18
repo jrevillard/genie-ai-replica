@@ -19,19 +19,19 @@ delete process.env.AGENT_SERVICE_URL;
 delete process.env.STREAMING_TRANSLATION_ENABLED;
 
 const { Readable } = require('stream');
-const translationService = require('../../services/translation-service');
+const translationService = require('../../src/host/chat/translation-service');
 const { createWholeAnswerTranslator } = require('../../services/translation/agentic-translation-leg');
 
 // Mock shared-lib — virtual because it only exists after Docker packaging
 jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: true });
 jest.mock('../../shared-lib/validation-utils', () => require('../mocks/shared-lib'), { virtual: true });
 
-jest.mock('../../services/keycloak-auth-service', () => ({
+jest.mock('../../src/adapters/keycloak/token-verifier', () => ({
   verifyToken: jest.fn(),
   checkUserStatusInKeycloak: jest.fn()
 }));
 
-jest.mock('../../services/user-provisioning-service', () => ({
+jest.mock('../../src/host/identity/user-provisioning-service', () => ({
   provisionUser: jest.fn(),
   initialize: jest.fn(),
   markUserAsDeleted: jest.fn()
@@ -44,7 +44,7 @@ jest.mock('../../services/user-provisioning-service', () => ({
 jest.mock('axios', () => ({ post: jest.fn(), get: jest.fn() }));
 
 // Mock ALL other services loaded by index.js (even unused ones)
-jest.mock('../../services/admin-dashboard-service', () => ({
+jest.mock('../../src/host/admin/admin-dashboard-service', () => ({
   getSystemHealth: jest.fn(),
   getDatabaseStats: jest.fn(),
   getLogs: jest.fn(),
@@ -56,13 +56,13 @@ jest.mock('../../services/admin-dashboard-service', () => ({
   searchUsers: jest.fn(),
   runDiagnostics: jest.fn()
 }));
-jest.mock('../../services/user-profile-service', () => ({}));
-jest.mock('../../services/analytics-service', () => ({}));
-jest.mock('../../services/chat-history-service', () => ({}));
-jest.mock('../../services/service-category-service', () => ({}));
-jest.mock('../../services/database-operations-service', () => ({}));
-jest.mock('../../services/weather-service', () => ({}));
-jest.mock('../../services/translation-service', () => ({
+jest.mock('../../src/host/identity/user-profile-service', () => ({}));
+jest.mock('../../src/host/admin/analytics-service', () => ({}));
+jest.mock('../../src/host/chat/history/chat-history-service', () => ({}));
+jest.mock('../../src/host/catalog/service-category-service', () => ({}));
+jest.mock('../../src/host/admin/database-operations-service', () => ({}));
+jest.mock('../../src/host/weather/weather-service', () => ({}));
+jest.mock('../../src/host/chat/translation-service', () => ({
   translate: jest.fn(),
   translateMarkdown: jest.fn(),
   init: jest.fn(),
@@ -77,15 +77,15 @@ jest.mock('../../services/translation-service', () => ({
 jest.mock('../../services/translation/agentic-translation-leg', () => ({
   createWholeAnswerTranslator: jest.fn()
 }));
-jest.mock('../../services/session-service', () => ({
+jest.mock('../../src/host/identity/session-service', () => ({
   getUserSessions: jest.fn(),
   endSession: jest.fn(),
   createSession: jest.fn()
 }));
-jest.mock('../../services/logs-service', () => ({
+jest.mock('../../src/host/admin/logs-service', () => ({
   getLogsSummary: jest.fn()
 }));
-jest.mock('../../services/security-scan-service', () => ({
+jest.mock('../../src/host/admin/security-scan-service', () => ({
   getLastScanDetails: jest.fn(),
   runSecurityScan: jest.fn()
 }));
@@ -109,7 +109,7 @@ jest.mock(
   { virtual: true }
 );
 
-jest.mock('../../middleware/keycloak-auth-middleware', () => ({
+jest.mock('../../src/host/http/middleware/keycloak-auth-middleware', () => ({
   keycloakAuthMiddleware: {
     authenticate: jest.fn((req, res, next) => {
       req.user = { iss_sub: 'http://localhost:8080/realms/genie#user-123', _key: 'user-123' };
@@ -128,13 +128,13 @@ afterAll(() => {
   delete process.env.AGENT_ENABLED;
 });
 
-const { createApp } = require('../../index');
+const { createApp } = require('../../src/host/main');
 const request = require('supertest');
 const { createValidToken } = require('../fixtures/tokens');
 
-const queryService = require('../../services/query-service');
+const queryService = require('../../src/host/chat/query-service');
 const axios = require('axios');
-const { keycloakAuthMiddleware } = require('../../middleware/keycloak-auth-middleware');
+const { keycloakAuthMiddleware } = require('../../src/host/http/middleware/keycloak-auth-middleware');
 const { _internals, agentHttpAgent, agentHttpsAgent } = require('../../services/agent-run-contract');
 const { applyAbstentionOverlay } = require('../../services/agent-json-result');
 
@@ -215,7 +215,13 @@ beforeEach(() => {
     document: jest.fn().mockResolvedValue({ _key: 'q1', userId: 'user-123', sessionId: 's1', text: 'q' })
   };
   queryService.db = { query: jest.fn() };
-  queryService.queries = collections;
+  // The query-store port is the persistence surface the service reads and
+  // writes through; the collection double is its document CRUD.
+  queryService.queryStore = {
+    saveQuery: collections.save,
+    updateQuery: collections.update,
+    findQuery: collections.document
+  };
   queryService.serviceCategories = {};
   queryService.serviceCategoryTranslations = {};
   queryService.serviceTranslations = {};
@@ -1498,7 +1504,7 @@ describe('applyAbstentionOverlay — the V05 mapping pinned directly (a later st
 });
 
 describe('POST /api/queries — the agentic language refusal (same map, same body)', () => {
-  const { UnsupportedLanguageError } = require('../../services/translation/unsupported-language');
+  const { UnsupportedLanguageError } = require('../../src/domain/translation/unsupported-language');
 
   it('refuses a language the deployment cannot serve before anything runs (400, no agent leg)', async () => {
     // The stubbing idiom of query-routes.test.js: the refusal comes from the

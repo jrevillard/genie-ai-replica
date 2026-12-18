@@ -34,7 +34,7 @@ jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: t
 // aggregate under test carries no category, so the surface is stubbed to
 // an empty tree (the shared stub, so the two analytics suites cannot
 // drift).
-jest.mock('../../services/service-category-service', () => require('../mocks/service-category-service'));
+jest.mock('../../src/host/catalog/service-category-service', () => require('../mocks/service-category-service'));
 
 const {
   WAIT_BUDGET_MS,
@@ -121,7 +121,7 @@ describeWithDatabase('the dashboard aggregate (against a real ArangoDB)', () => 
     // not open a connection, and the driver keeps one open until it is
     // closed.
     const { Database } = require('arangojs');
-    analyticsService = require('../../services/analytics-service');
+    analyticsService = require('../../src/host/admin/analytics-service');
     // The database is created over the HTTP API (arangojs 8's Database
     // binds to an existing one) and dropped in afterAll: a database
     // left behind by an interrupted run is dropped first, both halves
@@ -130,9 +130,24 @@ describeWithDatabase('the dashboard aggregate (against a real ArangoDB)', () => 
     db = new Database(databaseConfig(TEST_URL, DB_NAME, TEST_USER, TEST_PASSWORD));
     await seed(db);
     // The service is a singleton whose init() would dial the configured
-    // ArangoDB; the test hands it THIS database instead.
+    // ArangoDB; the test hands it THIS database instead - and the store,
+    // which the hexagon takes by injection (its AQL reads the same db).
+    const { createAnalyticsStore } = require('../../src/adapters/arangodb/analytics-store');
+    const { dbService } = require('../../shared-lib');
+    dbService.getConnection.mockResolvedValue(db);
     analyticsService.db = db;
-    analyticsService.initialized = true;
+    analyticsService.setAnalyticsStore(createAnalyticsStore({ getDb: () => db }));
+    // The aggregate's non-store dependency: the category tree (stubbed to
+    // empty above). The stub is swapped in after this module captured the
+    // real singleton, so init() is what re-points the field.
+    analyticsService.serviceCategoryService = require('../mocks/service-category-service');
+    // initialized stays FALSE: init() is the only place the store's db is
+    // bound (getDb reads the configured ArangoDB), and a flag set by hand
+    // skips it - the aggregate then reads through an unbound store and
+    // answers its empty shape. init() here dials the real dbService (the
+    // shared-lib mock hands it THIS database) and finds the store already
+    // injected, so its remaining steps are the ones the root runs.
+    await analyticsService.init();
     // ONE evaluation, three assertions: the aggregate reads a fixed
     // corpus, and each evaluation costs a probe query plus the
     // aggregate's own scans of the collection.

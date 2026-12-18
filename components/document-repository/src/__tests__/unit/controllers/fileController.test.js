@@ -742,6 +742,9 @@ describe('fileController', () => {
 
     afterEach(() => {
       jest.restoreAllMocks();
+      delete process.env.DOC_REPO_INGEST_BUSY_RETRIES;
+      delete process.env.DOC_REPO_INGEST_BUSY_BASE_MS;
+      delete process.env.DOC_REPO_INGEST_BUSY_BUDGET_MS;
     });
 
     it('returns 207 with per-file results when all files ingest successfully', async () => {
@@ -815,6 +818,160 @@ describe('fileController', () => {
       expect(res.status).toHaveBeenCalledWith(400);
       expect(res.json).toHaveBeenCalledWith(expect.objectContaining({ success: false, error: 'Validation error' }));
       expect(spy).not.toHaveBeenCalled();
+    });
+
+    // --- #1019: a busy dataprep (429) is TRANSIENT — the batch absorbs it ---
+    describe('busy-dataprep retry (#1019)', () => {
+      const busy429 = () => {
+        const e = new Error('Request failed with status code 429');
+        e.response = { status: 429 };
+        return e;
+      };
+
+      beforeEach(() => {
+        process.env.DOC_REPO_INGEST_BUSY_RETRIES = '3';
+        process.env.DOC_REPO_INGEST_BUSY_BASE_MS = '2000';
+        delete process.env.DOC_REPO_INGEST_BUSY_BUDGET_MS;
+        jest.spyOn(fileController, '_sleep').mockResolvedValue();
+      });
+
+      it('absorbs a busy dataprep: the file is retried and succeeds once a slot frees', async () => {
+        const impl = jest
+          .spyOn(fileController, '_ingestFileById')
+          .mockRejectedValueOnce(busy429())
+          .mockResolvedValue({ success: true });
+
+        await fileController.ingestMultipleFiles(req, res);
+
+        // f1: 429 + retry, f2: first try — 3 attempts across the batch
+        expect(impl).toHaveBeenCalledTimes(3);
+        expect(res.status).toHaveBeenCalledWith(207);
+        expect(res.json).toHaveBeenCalledWith(
+          expect.objectContaining({
+            success: true,
+            successCount: 2,
+            results: expect.arrayContaining([expect.objectContaining({ fileId: 'f1', success: true, busyRetries: 1 })])
+          })
+        );
+      });
+
+      it('gives up after the bounded attempts: the row fails, the file stays Pending', async () => {
+        const impl = jest.spyOn(fileController, '_ingestFileById').mockImplementation(async (id) => {
+          if (id === 'f1') throw busy429();
+          return { success: true };
+        });
+
+        await fileController.ingestMultipleFiles(req, res);
+
+        // f1: initial attempt + 3 retries, f2: first try — 5 across the batch
+        expect(impl).toHaveBeenCalledTimes(5);
+        expect(res.json).toHaveBeenCalledWith(
+          expect.objectContaining({
+            success: true, // f2 still succeeds
+            successCount: 1,
+            failureCount: 1,
+            results: expect.arrayContaining([
+              expect.objectContaining({
+                fileId: 'f1',
+                success: false,
+                busyRetries: 3,
+                error: expect.stringMatching(/429|busy/i)
+              })
+            ])
+          })
+        );
+        expect(fileController._sleep).toHaveBeenCalledTimes(3);
+      });
+
+      it('never retries a non-busy failure', async () => {
+        const impl = jest.spyOn(fileController, '_ingestFileById').mockImplementation(async (id) => {
+          if (id === 'f1') {
+            throw Object.assign(new Error('boom'), { response: { status: 500 } });
+          }
+          return { success: true };
+        });
+
+        await fileController.ingestMultipleFiles(req, res);
+
+        expect(impl).toHaveBeenCalledTimes(2); // f1 once, f2 once
+        expect(fileController._sleep).not.toHaveBeenCalled();
+        expect(res.json).toHaveBeenCalledWith(
+          expect.objectContaining({
+            results: expect.arrayContaining([expect.objectContaining({ fileId: 'f1', success: false, error: 'boom' })])
+          })
+        );
+      });
+
+      it('a garbage DOC_REPO_INGEST_BUSY_RETRIES falls back to the default 5, both ways', async () => {
+        process.env.DOC_REPO_INGEST_BUSY_RETRIES = 'not-a-number';
+        let calls = 0;
+        jest.spyOn(fileController, '_ingestFileById').mockImplementation(async (id) => {
+          calls += 1;
+          if (id === 'f1') throw busy429();
+          return { success: true };
+        });
+
+        await fileController.ingestMultipleFiles(req, res);
+
+        // default 5: f1 initial + 5 retries, f2 initial — 7 across the batch
+        expect(calls).toBe(7);
+
+        process.env.DOC_REPO_INGEST_BUSY_RETRIES = '999999'; // clamped to the default too
+        calls = 0;
+        await fileController.ingestMultipleFiles(req, res);
+        expect(calls).toBe(7);
+      });
+
+      it('stops retrying once the BATCH budget is spent: the gateway cut is never hit', async () => {
+        // REAL sleeps — the budget reads the wall clock, so a stubbed sleep
+        // would never advance it. 50ms base, 60ms budget (margins far wider
+        // than any scheduler jitter): f1's first retry (~50ms in) still fits,
+        // its second wait (~150ms cumulative) does not; f2 starts with the
+        // budget spent and gets no retry at all.
+        process.env.DOC_REPO_INGEST_BUSY_BUDGET_MS = '60';
+        process.env.DOC_REPO_INGEST_BUSY_BASE_MS = '50';
+        fileController._sleep.mockImplementation((ms) => new Promise((r) => setTimeout(r, ms)));
+        let calls = 0;
+        jest.spyOn(fileController, '_ingestFileById').mockImplementation(async () => {
+          calls += 1;
+          throw busy429();
+        });
+
+        await fileController.ingestMultipleFiles(req, res);
+
+        // f1: initial + 1 retry; f2: initial only (budget spent by f1)
+        expect(calls).toBe(3);
+        expect(res.json).toHaveBeenCalledWith(
+          expect.objectContaining({
+            results: expect.arrayContaining([
+              expect.objectContaining({
+                fileId: 'f1',
+                success: false,
+                busyRetries: 1,
+                busyBudgetExhausted: true
+              }),
+              expect.objectContaining({
+                fileId: 'f2',
+                success: false,
+                busyRetries: 0
+              })
+            ])
+          })
+        );
+      });
+
+      it('backs off exponentially: 2s then 4s', async () => {
+        jest
+          .spyOn(fileController, '_ingestFileById')
+          .mockRejectedValueOnce(busy429())
+          .mockRejectedValueOnce(busy429())
+          .mockResolvedValue({ success: true });
+
+        await fileController.ingestMultipleFiles(req, res);
+
+        expect(fileController._sleep).toHaveBeenNthCalledWith(1, 2000);
+        expect(fileController._sleep).toHaveBeenNthCalledWith(2, 4000);
+      });
     });
   });
 

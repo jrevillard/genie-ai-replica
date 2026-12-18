@@ -512,11 +512,11 @@ describe('resolution chain (picked > active > env) + fidelity', () => {
   });
 
   it('the env judge fidelity names the model the SIDECAR judges with', () => {
-    // The sidecar's judge model is RAGAS_JUDGE_MODEL, else VLLM_LLM_MODEL_ID
-    // (its own compose default, applied on ANY judge base — the sidecar has
-    // no discovery). The record mirrors exactly that, so it names the model
-    // every judge row was sent to — or shows the pin a foreign base does
-    // not serve.
+    // The sidecar's judge model is RAGAS_JUDGE_MODEL when it is set; unset,
+    // the sidecar DISCOVERS the model the judge base serves (#1217). The
+    // record mirrors exactly that: the pin when there is one, else the
+    // sidecar's own answer once it has judged — and, until it has answered,
+    // the deployment's spelling, the PRE-ANSWER guess.
     process.env.RAGAS_JUDGE_BASE_URL = 'http://vllm:8000/v1';
     delete process.env.RAGAS_JUDGE_MODEL;
     process.env.VLLM_LLM_MODEL_ID = 'ibm-granite/granite-4.1-8b';
@@ -529,10 +529,10 @@ describe('resolution chain (picked > active > env) + fidelity', () => {
     // An explicitly named judge model still wins.
     process.env.RAGAS_JUDGE_MODEL = 'judge/explicit';
     expect(svc.judgeFidelity(null).model).toBe('judge/explicit');
-    // On ANOTHER endpoint the record still names the pin: the sidecar's
-    // compose default sends it there regardless (it has no discovery), and
-    // a base that does not serve the pin 404s every judge row — the record
-    // naming the pin is what shows why.
+    // On ANOTHER endpoint, before the sidecar answered, the record still
+    // names the pre-answer guess — the spelling is what it can offer
+    // without the sidecar's answer, and the sidecar's own answer replaces
+    // it as soon as it lands.
     delete process.env.RAGAS_JUDGE_MODEL;
     process.env.RAGAS_JUDGE_BASE_URL = 'https://judge-gpu.example/v1';
     expect(svc.judgeFidelity(null).model).toBe('ibm-granite/granite-4.1-8b');
@@ -549,6 +549,39 @@ describe('resolution chain (picked > active > env) + fidelity', () => {
     process.env.VLLM_MODEL_ID = 'plain/spelling-pin';
     expect(svc.judgeFidelity(null).model).toBeNull();
     delete process.env.VLLM_MODEL_ID;
+  });
+
+  it("the env judge fidelity takes the SIDECAR's own answer over the pre-answer guess", () => {
+    // #2710: when the model was DISCOVERED on the judge base, the
+    // deployment's spelling is not the model that judged — the sidecar's
+    // own answer is, and the record must carry it.
+    process.env.RAGAS_JUDGE_BASE_URL = 'https://judge-gpu.example/v1';
+    delete process.env.RAGAS_JUDGE_MODEL;
+    process.env.VLLM_LLM_MODEL_ID = 'ibm-granite/granite-4.1-8b';
+    delete process.env.VLLM_MODEL_ID;
+    // Before the sidecar answered: the pre-answer guess, unchanged.
+    expect(svc.judgeFidelity(null).model).toBe('ibm-granite/granite-4.1-8b');
+    // After it answered: the model it judged with.
+    expect(svc.judgeFidelity(null, 'judge-gpu/glm-4.6').model).toBe('judge-gpu/glm-4.6');
+    // The sidecar's answer beats THIS process's pin: on Kubernetes the two
+    // containers read different env maps, so the local pin can name a
+    // model the sidecar never judged (#2710).
+    process.env.RAGAS_JUDGE_MODEL = 'judge/explicit';
+    expect(svc.judgeFidelity(null, 'judge-gpu/glm-4.6').model).toBe('judge-gpu/glm-4.6');
+    // Before the answer, the local pin is the guess the deployment states.
+    expect(svc.judgeFidelity(null).model).toBe('judge/explicit');
+    // A PICKED config is the sidecar's own model, not the answer's — the
+    // override branch is untouched.
+    expect(
+      svc.judgeFidelity({ source: 'picked', config_name: 'picked one', model: 'pd' }, 'judge-gpu/glm-4.6')
+    ).toEqual({
+      source: 'picked',
+      config: 'picked one',
+      model: 'pd'
+    });
+    delete process.env.RAGAS_JUDGE_MODEL;
+    delete process.env.RAGAS_JUDGE_BASE_URL;
+    delete process.env.VLLM_LLM_MODEL_ID;
   });
 });
 

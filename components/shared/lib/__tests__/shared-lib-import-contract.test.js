@@ -78,7 +78,7 @@ describe('deep shared-lib imports bind to real exports', () => {
   it('finds the shipped components it is meant to scan', () => {
     // A silently empty scan would pass every other test in this file.
     expect(files.length).toBeGreaterThan(50);
-    expect(files.some((f) => f.endsWith(path.join('gov-chat-backend', 'tracing.js')))).toBe(true);
+    expect(files.some((f) => f.endsWith(path.join('gov-chat-backend', 'src', 'host', 'tracing.js')))).toBe(true);
     expect(files.some((f) => f.endsWith(path.join('document-repository', 'src', 'tracing.js')))).toBe(true);
   });
 

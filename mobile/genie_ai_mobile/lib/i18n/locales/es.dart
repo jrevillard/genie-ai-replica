@@ -1217,6 +1217,8 @@ const Map<String, dynamic> esLocale = {
   },
   'welcomeMessage': '¡Bienvenido! ¿Cómo puedo asistirle hoy?',
   "okfBrowser": {
+    "translationFallback":
+        "Algunos contenidos no se pudieron traducir: se muestra el original.",
     "title": "Explorar el repositorio",
     "currentNotice":
         "Muestra lo que está indexado ahora, no necesariamente la versión citada.",

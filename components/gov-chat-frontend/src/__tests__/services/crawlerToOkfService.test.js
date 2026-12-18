@@ -14,13 +14,11 @@
 
 const mockPost = jest.fn();
 
-jest.mock('@/services/httpService', () => ({
-  get: jest.fn(),
-  post: (...args) => mockPost(...args),
-  put: jest.fn(),
-  delete: jest.fn(),
-  patch: jest.fn()
-}));
+jest.mock('@/adapters/http', () =>
+  require('@/__tests__/helpers/httpAdapterMock').createHttpAdapterMock({
+    create: (...args) => mockPost(...args)
+  })
+);
 
 const crawlerToOkfService = require('@/services/crawlerToOkfService').default;
 

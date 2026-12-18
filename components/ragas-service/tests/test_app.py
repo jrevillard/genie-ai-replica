@@ -142,6 +142,25 @@ def test_generate_503_when_judge_unconfigured(client, monkeypatch):
     assert r.status_code == 503
 
 
+def test_generate_accepts_a_base_only_judge(client, monkeypatch):
+    """#1217: the compose default is explicit-only — a configured BASE with no
+    model pin is a ready judge (the model is discovered at build time). The
+    gate must not 503 on it anymore."""
+    monkeypatch.delenv("RAGAS_JUDGE_MODEL", raising=False)
+    monkeypatch.setenv("RAGAS_JUDGE_BASE_URL", "http://localhost:1/v1")
+
+    async def noop_generate(*args, **kwargs):
+        return {"samples": [], "generator": {}}
+
+    monkeypatch.setattr(app_module.ragas_engine, "generate_testset", noop_generate)
+    r = client.post(
+        "/generate-testset",
+        json={"documents": [{"page_content": "x", "metadata": {}}], "testset_size": 2},
+        headers=_auth(),
+    )
+    assert r.status_code == 202
+
+
 def test_generate_is_202_plus_poll_with_result(client, monkeypatch):
     seen_kwargs = {}
 

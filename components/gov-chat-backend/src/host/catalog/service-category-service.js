@@ -1,0 +1,670 @@
+const { logger, isExpectedAbsence } = require('../../../shared-lib');
+const { NotFoundError, ValidationError, isClientError, isNotFound } = require('../../domain/errors');
+const { localeKey } = require('../../domain/catalog/locale');
+const { assertPort } = require('../../domain/port-check');
+
+class ServiceCategoryService {
+  constructor() {
+    logger.info('ServiceCategoryService constructor called');
+    this.catalogStore = null;
+    this.initialized = false;
+  }
+
+  /**
+   * Inject the catalog-store connector (the composition root does this before
+   * init). The port shape is checked here, at the injection point.
+   * @param {Object} connector - the arangodb catalog-store adapter
+   */
+  setCatalogStore(connector) {
+    assertPort(connector, 'catalog-store', [
+      'saveCategoryTranslations',
+      'saveServiceTranslations',
+      'findCategory',
+      'findService',
+      'findCategoryTranslations',
+      'findServiceTranslations',
+      'listCategoriesWithServices',
+      'listAdminCategoriesWithServices',
+      'findCategoryWithServices',
+      'searchCategoriesAndServices',
+      'deleteCategoryGraph',
+      'deleteServiceGraph',
+      'appendCategory',
+      'appendService',
+      'renameCategory',
+      'renameService'
+    ]);
+    this.catalogStore = connector;
+  }
+
+  async init() {
+    if (this.initialized) {
+      logger.debug('ServiceCategoryService already initialized, skipping');
+      return;
+    }
+    try {
+      if (!this.catalogStore) {
+        throw new Error('ServiceCategoryService: catalog-store connector was not injected');
+      }
+      this.initialized = true;
+      logger.info('ServiceCategoryService initialized successfully (catalog-store port wired)');
+    } catch (error) {
+      logger.error(`Error initializing ServiceCategoryService: ${error.message}`, { stack: error.stack });
+      throw error;
+    }
+  }
+
+  /**
+   * Creates a single service under a category with its translations.
+   * @param {String} categoryKey - The _key of the parent category.
+   * @param {Object} payload - The service data { nameEN, translations }.
+   * @returns {Promise<Object>} The newly created service document.
+   */
+  async createServiceWithTranslations(categoryKey, payload) {
+    await this.init();
+    try {
+      if (!payload.nameEN || typeof payload.nameEN !== 'string' || payload.nameEN.trim() === '') {
+        throw new ValidationError('nameEN is required and must be a non-empty string');
+      }
+      // Validate before any write: a rejected payload must not leave a
+      // half-created service (or its category edge) behind. The parent
+      // category must exist too — the edge save would otherwise fail after
+      // the service document was already written. Direct document read (not
+      // categoryExists) so a DB outage surfaces as 5xx, not a fake 404.
+      await this.catalogStore.findCategory(categoryKey);
+      this._validateTranslationsPayload(payload.translations);
+      this._validateReplaceTranslations(payload);
+      logger.info(`Creating service "${payload.nameEN}" under category ${categoryKey}`);
+
+      // One store operation: the order, the document and the edge together.
+      const newService = await this.catalogStore.appendService(categoryKey, payload.nameEN.trim());
+      logger.info(`Service document created with key: ${newService._key}`);
+
+      // 4. Save all translations — via the update path, with the replace
+      // flag STRIPPED (#2226): a create has nothing to replace, so creation
+      // can never destroy a row no matter what the caller sent.
+      await this.updateServiceWithTranslations(newService._key, { ...payload, replaceTranslations: undefined });
+
+      return newService;
+    } catch (error) {
+      this._rethrowFailure(error, `Error creating service under category ${categoryKey}`);
+    }
+  }
+
+  /**
+   * Validates the translations array of a write payload BEFORE any mutation.
+   * The update paths are upsert-then-GC: a malformed entry that only
+   * surfaces mid-write would leave stale rows behind (the GC pass that
+   * removes them never runs), so the whole array is checked up front and
+   * bad entries reject the request.
+   * @param {*} translations - The payload translations array (optional).
+   */
+  _validateTranslationsPayload(translations) {
+    if (translations === undefined || translations === null) {
+      return;
+    }
+    if (!Array.isArray(translations)) {
+      throw new ValidationError('translations must be an array of {languageCode, translation}');
+    }
+    const seenLocales = new Set();
+    for (let i = 0; i < translations.length; i++) {
+      const trans = translations[i];
+      if (
+        !trans ||
+        typeof trans !== 'object' ||
+        typeof trans.languageCode !== 'string' ||
+        !trans.languageCode.trim() ||
+        typeof trans.translation !== 'string' ||
+        !trans.translation.trim()
+      ) {
+        const keys = trans && typeof trans === 'object' ? Object.keys(trans).join(',') : typeof trans;
+        throw new ValidationError(
+          `Translation entry ${i} has an unexpected shape (expected {languageCode, translation}, got keys: ${keys})`
+        );
+      }
+      const locale = this._normalizeLocale(trans.languageCode);
+      // Same normalized code = same stored _key: the second entry would
+      // UPSERT onto the first row's key and silently replace it — hence
+      // the rejection.
+      if (seenLocales.has(locale)) {
+        throw new ValidationError(`Duplicate languageCode '${locale}' in translations`);
+      }
+      // The English name is owned by the nameEN field of the same payload;
+      // an EN entry here would silently overwrite it and desync the parent.
+      if (locale === 'EN') {
+        throw new ValidationError("translations must not include 'EN' — the English name is owned by nameEN");
+      }
+      seenLocales.add(locale);
+    }
+  }
+
+  /**
+   * Validates the `replaceTranslations` flag of a write payload (#2226).
+   *
+   * The flag is the ONLY way to remove a language, so it must mean exactly
+   * one thing: "the rows this payload does not name are removed". A replace
+   * without the array it replaces with is a contradiction — it would read
+   * as "remove everything that is not in a payload that says nothing" —
+   * so it is rejected instead of guessed.
+   *
+   * @param {Object} payload - The write payload { translations, replaceTranslations }.
+   */
+  _validateReplaceTranslations(payload) {
+    const flag = payload.replaceTranslations;
+    if (flag === undefined || flag === null) {
+      return;
+    }
+    if (typeof flag !== 'boolean') {
+      throw new ValidationError('replaceTranslations must be a boolean');
+    }
+    if (flag && !Array.isArray(payload.translations)) {
+      throw new ValidationError(
+        'replaceTranslations requires a translations array — a replace needs the set it replaces with'
+      );
+    }
+  }
+
+  /**
+   * Normalizes a language code to its stored form. The storage key of a
+   * translation is `${ownerKey}_${LOCALE}`, so the validator's duplicate
+   * detection and the stored key both come from this normalizer; the
+   * connector normalizes again (idempotently) because its key is
+   * case-sensitive while its reads are not.
+   * @param {String} code - The raw language code.
+   * @returns {String} The uppercased, trimmed code.
+   */
+  _normalizeLocale(code) {
+    return localeKey(code);
+  }
+
+  /**
+   * A locale coming from the query string: ?locale=en&locale=fr arrives as
+   * an array, which is a bad request. Returns the lower-case code the reads
+   * filter on.
+   * @param {*} locale
+   * @returns {String}
+   */
+  _readLocale(locale = 'en') {
+    if (typeof locale !== 'string') {
+      throw new ValidationError('locale must be a single string');
+    }
+    return locale.trim().toLowerCase();
+  }
+
+  /**
+   * The payload's translations with the canonical locale: the store keys rows
+   * by it, so the validator's rule and the stored key are one rule.
+   * @param {Array<Object>} translations
+   * @returns {Array<Object>}
+   */
+  _normalizedTranslations(translations) {
+    return (translations || []).map(({ languageCode, translation }) => ({
+      languageCode: this._normalizeLocale(languageCode),
+      translation
+    }));
+  }
+
+  /**
+   * Saves an owner's translations through the store and logs the count once.
+   * @param {'category'|'service'} kind
+   * @param {String} ownerKey
+   * @param {Array<Object>} translations
+   * @param {String} englishName
+   * @param {Boolean} replace
+   * @returns {Promise<void>}
+   */
+  async _saveTranslations(kind, ownerKey, translations, englishName, replace) {
+    const normalized = this._normalizedTranslations(translations);
+    const saved =
+      kind === 'category'
+        ? await this.catalogStore.saveCategoryTranslations(ownerKey, normalized, englishName, { replace })
+        : await this.catalogStore.saveServiceTranslations(ownerKey, normalized, englishName, { replace });
+    logger.info(`Upserted ${saved} translations for ${kind} ${ownerKey}`);
+  }
+
+  /**
+   * Updates a single service and its translations.
+   * @param {String} serviceKey - The _key of the service to update.
+   * @param {Object} payload - The service data { nameEN, translations }.
+   * @returns {Promise<Object>} The result of the update operation.
+   */
+  async updateServiceWithTranslations(serviceKey, payload) {
+    await this.init();
+    try {
+      // Existence first: an unknown id must answer 404 even when the
+      // payload is also malformed. Validation still runs before any write.
+      await this.catalogStore.findService(serviceKey);
+      if (!payload.nameEN || typeof payload.nameEN !== 'string' || payload.nameEN.trim() === '') {
+        throw new ValidationError('nameEN is required and must be a non-empty string');
+      }
+      this._validateTranslationsPayload(payload.translations);
+      this._validateReplaceTranslations(payload);
+      const nameEN = payload.nameEN.trim();
+      logger.info(`Updating service ${serviceKey} with name "${nameEN}"`);
+
+      // 2. Keep nameEN in sync on the parent service document BEFORE the
+      // translation write: the GC pass removes rows, so a failure after it
+      // must not leave the payload's dropped rows already gone while the
+      // parent still carries the old name.
+      await this.catalogStore.renameService(serviceKey, nameEN);
+
+      // 3. Upsert the English translation beside the payload's rows in one
+      // round trip. The rows the payload does not carry are removed ONLY
+      // on an explicit replace (#2226) — a partial write merges.
+      // nameEN stays the SSOT of the EN row — see the catalog-store connector for
+      // the merge-vs-replace contract.
+      await this._saveTranslations(
+        'service',
+        serviceKey,
+        payload.translations,
+        nameEN,
+        payload.replaceTranslations === true
+      );
+
+      return { _key: serviceKey, status: 'updated' };
+    } catch (error) {
+      // A document deleted between the existence check and the update
+      // raises a raw driver 404 (no statusCode — the global middleware
+      // would render it a 500). Classify by the canonical predicate, the
+      // same race deleteService classifies.
+      this._absenceOrRethrow(error, 'Service', serviceKey, `Error updating service ${serviceKey}`);
+    }
+  }
+
+  _rethrowFailure(error, context) {
+    if (!isClientError(error)) {
+      logger.error(`${context}: ${error.message}`, { stack: error.stack });
+    }
+    throw error;
+  }
+
+  /**
+   * Classifies a failure caught on a service-category path and rethrows it.
+   *
+   * An EXPECTED ABSENCE (the row is simply not there, per the canonical
+   * predicate) is re-raised as a typed NotFoundError: the raw driver 404
+   * carries no statusCode, so the global error middleware would render it
+   * a 500. Every other failure is rethrown unchanged — a genuine fault is
+   * logged, an expected client outcome is not (see _rethrowFailure).
+   *
+   * An already-typed client error (`isClientError`) is rethrown as it is:
+   * the driver predicate reads raw driver errors, and a typed error that
+   * happened to carry its text would be rebuilt with its real message
+   * lost — a 400 would even become a 404.
+   *
+   * @param {Error} error - The caught error.
+   * @param {String} label - Resource label ('Service', 'Category').
+   * @param {String} key - The _key of the resource.
+   * @param {String} context - Log context of the failing operation.
+   */
+  _absenceOrRethrow(error, label, key, context) {
+    // Any already-typed client error is the verdict: the driver predicate
+    // must not re-grade it (its last-resort rule reads a bare message, so
+    // a typed error that happened to carry the text "no match" would be
+    // rebuilt and its real message lost).
+    if (isClientError(error)) {
+      throw error;
+    }
+    if (isExpectedAbsence(error)) {
+      // The race verdict rides on the typed error: without it, "vanished
+      // between the check and the write" and "never existed" are
+      // indistinguishable in the logs.
+      const absence = new NotFoundError(`${label} ${key} not found`);
+      absence.cause = error;
+      throw absence;
+    }
+    this._rethrowFailure(error, context);
+  }
+
+  /**
+   * Check if a category exists
+   * @param {String} categoryKey - Category key
+   * @returns {Promise<Boolean>} True if the category exists
+   * @throws {Error} Real faults (a missing collection, a DB outage) — the
+   *   caller's error path turns them into 5xx; only an expected absence
+   *   answers false.
+   */
+  async categoryExists(categoryKey) {
+    if (!categoryKey) {
+      logger.warn('Invalid category key provided');
+      return false;
+    }
+    try {
+      await this.init();
+      logger.info(`Checking if category ${categoryKey} exists`);
+      // The absence verdict comes from catalogStore.findCategory: it classifies a
+      // missing row, the 3.12 no-match and the undefined-resolving adapter
+      // as a typed NotFoundError, and rethrows every real fault (a missing
+      // collection, a DB outage) untouched. A missing COLLECTION also
+      // answers HTTP 404 (errorNum 1203), and reporting that as "no such
+      // category" would render a broken deployment as an ordinary missing
+      // resource.
+      await this.catalogStore.findCategory(categoryKey);
+      logger.info(`Category existence check successful: ${categoryKey} exists`);
+      return true;
+    } catch (error) {
+      // The domain's canonical 404 grade (branded, not instanceof — the
+      // connector's error may come from another module registry, the same
+      // reason isClientError exists).
+      if (isNotFound(error)) {
+        logger.info(`Category existence check: ${categoryKey} does not exist`);
+        return false;
+      }
+      logger.error(`Error checking if category ${categoryKey} exists: ${error.message}`, { stack: error.stack });
+      throw error;
+    }
+  }
+
+  /**
+   * Get all categories with their services (for public-facing components)
+   * @param {String} locale - Locale code (e.g., 'en', 'fr', 'sw')
+   * @returns {Promise<Array>} Categories with their services, each carrying
+   *   the display name (`name` — the localized translation, or the ENGLISH
+   *   one when the locale has no translation) and the ENGLISH name
+   *   (`nameEN` — the English translation row, or the entity document's own
+   *   `nameEN` when there is no row) the filter wire speaks.
+   */
+  async getAllCategoriesWithServices(locale = 'en') {
+    await this.init();
+    try {
+      // The tree carries BOTH spellings: the UI's display name and the
+      // English one the retrieval corpus filters on (see the adapter's AQL).
+      const localeCode = this._readLocale(locale);
+      logger.info(`Fetching all categories with services for locale ${localeCode.toUpperCase()}`);
+      const categories = await this.catalogStore.listCategoriesWithServices(localeCode);
+      logger.info(`Categories with services retrieved successfully: ${categories.length} categories`);
+
+      return categories;
+    } catch (error) {
+      this._rethrowFailure(error, 'Error getting all categories with services');
+    }
+  }
+
+  // Add this new method to your ServiceCategoryService class
+
+  /**
+   * Get all categories with DETAILED services for the admin panel
+   * @param {String} locale - Locale code (e.g., 'en', 'fr', 'sw')
+   * @returns {Promise<Array>} Categories with detailed service objects,
+   *   each carrying the localized display name (`name` — the admin panel
+   *   keys its label map by it) and the ENGLISH name (`nameEN` — the
+   *   English translation row, or the entity document's own `nameEN` when
+   *   there is no row) the filter wire speaks
+   */
+  async getAdminAllCategoriesWithServices(locale = 'en') {
+    await this.init();
+    try {
+      const localeCode = this._readLocale(locale);
+      logger.info(`Fetching all categories with DETAILED services for admin panel, locale ${localeCode.toUpperCase()}`);
+
+      // The admin variant of getAllCategoriesWithServices: the category
+      // level is the same, but the services subquery returns the entity KEY
+      // (the hierarchy editor acts on entities) beside the wire spellings.
+      // Both spellings come out of ONE translation pass per entity, the
+      // same shape as the public tree: the hierarchy editor renames the
+      // EN name, so the tree must publish it.
+      const categories = await this.catalogStore.listAdminCategoriesWithServices(localeCode);
+      logger.info(`Admin categories with detailed services retrieved successfully: ${categories.length} categories`);
+      return categories;
+    } catch (error) {
+      this._rethrowFailure(error, 'Error getting all admin categories with services');
+    }
+  }
+
+  /**
+   * Get category with services by key
+   * @param {String} categoryKey - Category key
+   * @param {String} locale - Locale code (e.g., 'en', 'fr', 'sw')
+   * @returns {Promise<Object>} Category with services
+   */
+  async getCategoryWithServices(categoryKey, locale = 'en') {
+    await this.init();
+    try {
+      const localeCode = this._readLocale(locale);
+      logger.info(`Fetching category ${categoryKey} with services for locale ${localeCode.toUpperCase()}`);
+      if (!categoryKey) {
+        logger.warn('Invalid category key provided');
+        throw new Error('Invalid category key');
+      }
+
+      const result = await this.catalogStore.findCategoryWithServices(categoryKey, localeCode);
+
+      if (!result) {
+        // No extra log line here: the typed NotFoundError below is logged
+        // once by the route layer, which is the layer that knows the request.
+        throw new NotFoundError(`Category ${categoryKey} not found`);
+      }
+
+      if (!result.name) {
+        logger.warn(`Category ${categoryKey} has no translation in ${localeCode.toUpperCase()}`);
+      }
+
+      logger.info(`Category with services retrieved successfully: ${categoryKey}`);
+      return result;
+    } catch (error) {
+      this._rethrowFailure(error, `Error getting category ${categoryKey} with services`);
+    }
+  }
+
+  /**
+   * Delete a category and its services
+   * @param {String} categoryKey - Category key
+   * @returns {Promise<Object>} Deletion result
+   */
+  async deleteCategory(categoryKey) {
+    await this.init();
+    try {
+      logger.info(`Deleting category ${categoryKey} and all related data`);
+      if (!categoryKey) {
+        logger.warn('Invalid category key provided');
+        throw new Error('Invalid category key');
+      }
+
+      // The cascade (translation rows, their graph edges, the services and
+      // their edges, the category's own rows and edges, then the document)
+      // is the connector's: it owns the collections and the order that keeps
+      // the translation graph resolvable (#1185).
+      const result = await this.catalogStore.deleteCategoryGraph(categoryKey);
+      logger.info(`Category deleted successfully: ${categoryKey}`);
+      return result;
+    } catch (error) {
+      // The same race deleteService classifies: the category can vanish
+      // between the caller's existence check and this remove.
+      this._absenceOrRethrow(error, 'Category', categoryKey, `Error deleting category ${categoryKey}`);
+    }
+  }
+
+  /**
+   * Deletes a single service and its related data (translations, edges).
+   * @param {String} serviceKey - The _key of the service to delete.
+   * @returns {Promise<Object>} A confirmation object.
+   */
+  async deleteService(serviceKey) {
+    await this.init();
+    try {
+      logger.info(`Deleting service ${serviceKey} and all related data`);
+      if (!serviceKey) {
+        throw new Error('Invalid service key provided');
+      }
+
+      // The cascade (translation rows, their graph edges, the category edge,
+      // then the document) is the connector's, and its remove owns the 404
+      // verdict - a pre-check would only repeat the read.
+      const removed = await this.catalogStore.deleteServiceGraph(serviceKey);
+      logger.info(`Service document ${serviceKey} deleted successfully`);
+
+      return { _key: removed._key, status: 'deleted' };
+    } catch (error) {
+      // The connector's remove owns the 404 verdict; a raw driver absence
+      // is still classified by the canonical predicate (the global
+      // middleware would render it a 500).
+      this._absenceOrRethrow(error, 'Service', serviceKey, `Error deleting service ${serviceKey}`);
+    }
+  }
+
+  /**
+   * Search categories and services
+   * @param {String} searchQuery - Search query string
+   * @param {String} locale - Locale code (e.g., 'en', 'fr', 'sw')
+   * @returns {Promise<Object>} Search results
+   */
+  async searchCategoriesAndServices(searchQuery, locale = 'en') {
+    // Validated before the catch-all: a bad locale is a 400, not an empty 200.
+    const upperLocale = this._readLocale(locale).toUpperCase();
+    try {
+      logger.info(`Searching categories and services for query "${searchQuery}" in locale ${upperLocale}`);
+      if (!searchQuery) {
+        logger.info('No search query provided, returning empty results');
+        return { categories: [], services: [] };
+      }
+
+      const result = await this.catalogStore.searchCategoriesAndServices(upperLocale, searchQuery);
+      logger.info(
+        `Search completed successfully: ${result.categories.length} categories, ${result.services.length} services matching query`
+      );
+      return result;
+    } catch (error) {
+      this._rethrowFailure(error, 'Error searching categories and services');
+    }
+  }
+
+  /**
+   * Get all translations for a specific category
+   * @param {String} categoryKey - The _key of the category
+   * @returns {Promise<Array>} A list of translation objects (possibly empty
+   *   — an existing category with no translation yet is a valid empty set)
+   * @throws {NotFoundError} The category does not exist (typed 404, same
+   *   contract as the write paths)
+   */
+  async getCategoryTranslations(categoryKey) {
+    await this.init(); // Ensure service is initialized
+    try {
+      logger.info(`Fetching all translations for category: ${categoryKey}`);
+      if (!categoryKey) {
+        throw new ValidationError('Invalid category key provided');
+      }
+
+      // Typed 404 for an unknown id, matching the write paths for the same
+      // id: "no translation yet" and "no such category" must not share a
+      // 200 [] answer.
+      await this.catalogStore.findCategory(categoryKey);
+
+      const translations = await this.catalogStore.findCategoryTranslations(categoryKey);
+      logger.info(`Found ${translations.length} translations for category ${categoryKey}`);
+      return translations;
+    } catch (error) {
+      this._rethrowFailure(error, `Error fetching translations for category ${categoryKey}`);
+    }
+  }
+
+  /**
+   * Get all translations for a specific service
+   * @param {String} serviceKey - The _key of the service
+   * @returns {Promise<Array>} A list of translation objects (possibly empty
+   *   — an existing service with no translation yet is a valid empty set)
+   * @throws {NotFoundError} The service does not exist (typed 404, same
+   *   contract as the write paths)
+   */
+  async getServiceTranslations(serviceKey) {
+    await this.init(); // Ensure service is initialized
+    try {
+      logger.info(`Fetching all translations for service: ${serviceKey}`);
+      if (!serviceKey) {
+        throw new ValidationError('Invalid service key provided');
+      }
+
+      // Typed 404 for an unknown id, matching the write paths (see the
+      // category read above).
+      await this.catalogStore.findService(serviceKey);
+
+      const translations = await this.catalogStore.findServiceTranslations(serviceKey);
+      logger.info(`Found ${translations.length} translations for service ${serviceKey}`);
+      return translations;
+    } catch (error) {
+      this._rethrowFailure(error, `Error fetching translations for service ${serviceKey}`);
+    }
+  }
+
+  /**
+   * Creates a single new category, calculating its order to be last.
+   * @param {Object} payload - The category data { nameEN, translations }.
+   * @returns {Promise<Object>} The newly created category document.
+   */
+  async createCategory(payload) {
+    await this.init();
+    try {
+      if (!payload.nameEN || typeof payload.nameEN !== 'string' || payload.nameEN.trim() === '') {
+        throw new ValidationError('nameEN is required and must be a non-empty string');
+      }
+      // Validate before any write: a rejected payload must not leave a
+      // half-created category behind.
+      this._validateTranslationsPayload(payload.translations);
+      this._validateReplaceTranslations(payload);
+      logger.info(`Creating new category "${payload.nameEN}"`);
+
+      // One store operation: the order and the document together.
+      const newCategory = await this.catalogStore.appendCategory(payload.nameEN.trim());
+      logger.info(`Category document created with key: ${newCategory._key}`);
+
+      // The English and other translations (same logic as before)
+      // The replace flag is STRIPPED (#2226): a create has nothing to
+      // replace — creation can never destroy a row.
+      await this.updateCategoryWithTranslations(newCategory._key, { ...payload, replaceTranslations: undefined });
+
+      return newCategory;
+    } catch (error) {
+      this._rethrowFailure(error, 'Error in createCategory');
+    }
+  }
+
+  /**
+   * Updates a single category and its translations.
+   * @param {String} categoryKey - The _key of the category to update.
+   * @param {Object} payload - The category data { nameEN, translations }.
+   * @returns {Promise<Object>} The result of the update operation.
+   */
+  async updateCategoryWithTranslations(categoryKey, payload) {
+    await this.init();
+    try {
+      // Existence first: an unknown id must answer 404 even when the
+      // payload is also malformed. Validation still runs before any write.
+      await this.catalogStore.findCategory(categoryKey);
+      if (!payload.nameEN || typeof payload.nameEN !== 'string' || payload.nameEN.trim() === '') {
+        throw new ValidationError('nameEN is required and must be a non-empty string');
+      }
+      this._validateTranslationsPayload(payload.translations);
+      this._validateReplaceTranslations(payload);
+      const nameEN = payload.nameEN.trim();
+      logger.info(`Updating category ${categoryKey} with name "${nameEN}"`);
+
+      // 1. Keep nameEN in sync on the parent category document BEFORE the
+      // translation write (see the service path for the ordering rationale).
+      await this.catalogStore.renameCategory(categoryKey, nameEN);
+
+      // 2. Upsert the English translation beside the payload's rows in one
+      // round trip. The rows the payload does not carry are removed ONLY
+      // on an explicit replace (#2226) — a partial write merges (same
+      // write as the service path — see the catalog-store connector for the
+      // merge-vs-replace contract).
+      await this._saveTranslations(
+        'category',
+        categoryKey,
+        payload.translations,
+        nameEN,
+        payload.replaceTranslations === true
+      );
+
+      return { _key: categoryKey, status: 'updated' };
+    } catch (error) {
+      // A document deleted between the existence check and the update
+      // raises a raw driver 404 (no statusCode — the global middleware
+      // would render it a 500). Classify by the canonical predicate, the
+      // same race deleteService classifies.
+      this._absenceOrRethrow(error, 'Category', categoryKey, `Error updating category ${categoryKey}`);
+    }
+  }
+}
+
+// Singleton instance
+const instance = new ServiceCategoryService();
+module.exports = instance;

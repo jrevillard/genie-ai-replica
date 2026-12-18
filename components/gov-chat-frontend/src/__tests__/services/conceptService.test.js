@@ -3,9 +3,9 @@
 /**
  * Regression tests for conceptService URL paths.
  *
- * Bug fix: conceptService originally called `httpService.get('/api/okf/...')`,
+ * Bug fix: conceptService originally called `apiClient.read('/api/okf/...')`,
  * producing `…/api/api/okf/...` against the backend. The convention everywhere
- * else in the codebase is no `/api` prefix — httpService.baseUrl already ends
+ * else in the codebase is no `/api` prefix — the api base URL already ends
  * with `/api`. These tests pin the convention.
  */
 
@@ -15,14 +15,20 @@ const mockPut = jest.fn();
 const mockDelete = jest.fn();
 const mockPatch = jest.fn();
 
-jest.mock('@/services/httpService', () => ({
-  get: (...args) => mockGet(...args),
-  post: (...args) => mockPost(...args),
-  put: (...args) => mockPut(...args),
-  delete: (...args) => mockDelete(...args),
-  patch: (...args) => mockPatch(...args),
-  // The dual-shape status read the service consumes (#2790) — same contract
-  // as the real helper: envelope `.status` or raw axios `.response.status`.
+jest.mock('@/adapters/http', () =>
+  require('@/__tests__/helpers/httpAdapterMock').createHttpAdapterMock({
+    read: (...args) => mockGet(...args),
+    create: (...args) => mockPost(...args),
+    replace: (...args) => mockPut(...args),
+    remove: (...args) => mockDelete(...args),
+    amend: (...args) => mockPatch(...args)
+  })
+);
+
+// The dual-shape status read the service consumes (#2790) — same contract
+// as the real helper: envelope `.status` or raw axios `.response.status`.
+jest.mock('@/adapters/http/axios-instance', () => ({
+  ...jest.requireActual('@/adapters/http/axios-instance'),
   httpErrorStatus: (err) => {
     if (!err || typeof err !== 'object') return null;
     const status = err.status ?? err.response?.status;
@@ -53,7 +59,7 @@ describe('conceptService', () => {
       expect(mockGet).toHaveBeenCalledWith('/okf/repos/r-1/concepts?since=2026-08-01', {}, { signal: undefined });
     });
 
-    it('threads the caller AbortSignal into httpService options (#2188)', async () => {
+    it('threads the caller AbortSignal into apiClient options (#2188)', async () => {
       mockGet.mockResolvedValue({ data: [] });
       const controller = new AbortController();
       await conceptService.listForRepo('r-1', { limit: 200, offset: 0, signal: controller.signal });
@@ -72,8 +78,8 @@ describe('conceptService', () => {
       // silentStatuses [403, 404, 501] — the refusals every caller maps to a
       // handled state (fetchOkfConcept's honest unavailable arm; the editor
       // catch paths). An unexpected 5xx stays VISIBLE: the interceptor
-      // toasts it. The OPTIONS slot carries the flag — httpService reads it
-      // from there; a key in the PARAMS bag is a query parameter.
+      // toasts it. The OPTIONS slot carries the flag — the api-client port
+      // passes it to the axios adapter; a key in the PARAMS bag is a query parameter.
       expect(mockGet).toHaveBeenCalledWith(
         '/okf/repos/r-1/concepts/c-1',
         { params: {} },

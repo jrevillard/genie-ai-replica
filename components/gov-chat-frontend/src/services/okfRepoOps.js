@@ -22,9 +22,12 @@
 
 import repoOkfService from './repoOkfService';
 import conceptService from './conceptService';
-import httpService from './httpService';
+import { assertApiClient } from '../ports/api-client';
+import httpApiClient from '../adapters/http';
 import serviceTreeService from './serviceTreeService';
 import { safeMatter } from './safeMatter';
+
+const apiClient = assertApiClient(httpApiClient, ['read']);
 
 /** Slug for new concept paths: a client-side mirror of the okf-server base
  * slug grammar (issue #1190 SSOT) for locally-minted concept paths. Two
@@ -434,7 +437,7 @@ export function listVersions(repoId) {
 /** Trigger a browser download of the repo's zip bundle. */
 export async function exportRepoZip(repo) {
   if (!repo || !repo.repo_id) throw new Error('repo is required');
-  const res = await httpService.get(
+  const res = await apiClient.read(
     `/okf/repos/${encodeURIComponent(repo.repo_id)}/export`,
     {},
     { responseType: 'blob' }

@@ -206,7 +206,7 @@ model:
   in-cluster, and `VLLM_TRANSLATION_ENDPOINT` on a remote-GPU deployment.
 - **The supported-language registry** (`language-registry.json`) is a
   **single file**:
-  `components/gov-chat-backend/services/translation/language-maps/language-registry.json`.
+  `components/gov-chat-backend/src/domain/translation/language-maps/language-registry.json`.
   The chatqna tree reaches it through a git symlink
   (`genie-ai-overlay/chatqna/language-registry.json`) and the chatqna image
   copies that same file, so the two runtimes cannot list different

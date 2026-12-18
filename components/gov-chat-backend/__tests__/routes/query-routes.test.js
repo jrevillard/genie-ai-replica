@@ -6,28 +6,22 @@ process.env.OPEA_STREAMING = 'true';
 process.env.CHATQNA_STREAM_TIMEOUT = '5000';
 
 const { Readable } = require('stream');
-const translationService = require('../../services/translation-service');
-const { AppError, NotFoundError } = require('../../middleware/errors');
+const translationService = require('../../src/host/chat/translation-service');
+const { AppError, NotFoundError } = require('../../src/domain/errors');
 
 // Mock shared-lib — virtual because it only exists after Docker packaging
 jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: true });
 jest.mock('../../shared-lib/validation-utils', () => require('../mocks/shared-lib'), { virtual: true });
 
-// Mock keycloak-auth-service (used by middleware)
-jest.mock('../../services/keycloak-auth-service', () => ({
-  verifyToken: jest.fn(),
-  checkUserStatusInKeycloak: jest.fn()
-}));
-
 // Mock user-provisioning-service (used by middleware)
-jest.mock('../../services/user-provisioning-service', () => ({
+jest.mock('../../src/host/identity/user-provisioning-service', () => ({
   provisionUser: jest.fn(),
   initialize: jest.fn(),
   markUserAsDeleted: jest.fn()
 }));
 
 // Mock the TARGET service
-jest.mock('../../services/query-service', () => ({
+jest.mock('../../src/host/chat/query-service', () => ({
   initStreamQuery: jest.fn(),
   finalizeStreamQuery: jest.fn(),
   parseChatQnASSELine: jest.fn(),
@@ -57,7 +51,7 @@ jest.mock('axios', () => ({
 }));
 
 // Mock ALL other services loaded by index.js (even unused ones)
-jest.mock('../../services/admin-dashboard-service', () => ({
+jest.mock('../../src/host/admin/admin-dashboard-service', () => ({
   getSystemHealth: jest.fn(),
   getDatabaseStats: jest.fn(),
   getLogs: jest.fn(),
@@ -69,28 +63,28 @@ jest.mock('../../services/admin-dashboard-service', () => ({
   searchUsers: jest.fn(),
   runDiagnostics: jest.fn()
 }));
-jest.mock('../../services/user-profile-service', () => ({}));
-jest.mock('../../services/analytics-service', () => ({}));
-jest.mock('../../services/chat-history-service', () => ({}));
-jest.mock('../../services/service-category-service', () => ({}));
-jest.mock('../../services/database-operations-service', () => ({}));
-jest.mock('../../services/weather-service', () => ({}));
-jest.mock('../../services/translation-service', () => ({
+jest.mock('../../src/host/admin/analytics-service', () => ({}));
+jest.mock('../../src/host/identity/user-profile-service', () => ({}));
+jest.mock('../../src/host/catalog/service-category-service', () => ({}));
+jest.mock('../../src/host/weather/weather-service', () => ({}));
+jest.mock('../../src/host/chat/translation-service', () => ({
   translate: jest.fn(),
   translateMarkdown: jest.fn(),
   init: jest.fn(),
   createMarkdownTranslator: jest.fn(),
   resolveLanguagePair: jest.fn()
 }));
-jest.mock('../../services/session-service', () => ({
+jest.mock('../../src/host/chat/history/chat-history-service', () => ({}));
+jest.mock('../../src/host/admin/database-operations-service', () => ({}));
+jest.mock('../../src/host/identity/session-service', () => ({
   getUserSessions: jest.fn(),
   endSession: jest.fn(),
   createSession: jest.fn()
 }));
-jest.mock('../../services/logs-service', () => ({
+jest.mock('../../src/host/admin/logs-service', () => ({
   getLogsSummary: jest.fn()
 }));
-jest.mock('../../services/security-scan-service', () => ({
+jest.mock('../../src/host/admin/security-scan-service', () => ({
   getLastScanDetails: jest.fn(),
   runSecurityScan: jest.fn()
 }));
@@ -116,7 +110,7 @@ jest.mock(
 );
 
 // Mock keycloak-auth-middleware — allow pass-through, override for 401/403 tests
-jest.mock('../../middleware/keycloak-auth-middleware', () => ({
+jest.mock('../../src/host/http/middleware/keycloak-auth-middleware', () => ({
   keycloakAuthMiddleware: {
     authenticate: jest.fn((req, res, next) => {
       req.user = { iss_sub: 'http://localhost:8080/realms/genie#user-123', _key: 'user-123' };
@@ -135,14 +129,14 @@ afterAll(() => {
   process.exit = originalExit;
 });
 
-const { createApp } = require('../../index');
+const { createApp } = require('../../src/host/main');
 const request = require('supertest');
 const { createValidToken } = require('../fixtures/tokens');
 const { defaultUser } = require('../fixtures/users');
 
-const queryService = require('../../services/query-service');
+const queryService = require('../../src/host/chat/query-service');
 const axios = require('axios');
-const { keycloakAuthMiddleware } = require('../../middleware/keycloak-auth-middleware');
+const { keycloakAuthMiddleware } = require('../../src/host/http/middleware/keycloak-auth-middleware');
 const { context, propagation, trace } = require('@opentelemetry/api');
 
 const validToken = createValidToken();
@@ -479,6 +473,70 @@ describe('POST /stream', () => {
     const response = await responsePromise;
     expect(response.status).toBe(200);
     expect(response.headers['content-type']).toBe('text/event-stream');
+  });
+
+  it('forwards a multi-byte character split across chunks intact (#2781)', async () => {
+    // TCP may cut inside a UTF-8 sequence: a raw chunk coerced on its own
+    // turns the halves into U+FFFD in the answer forwarded to the client.
+    queryService.initStreamQuery.mockResolvedValue({
+      queryId: 'q1',
+      opeaUrl: 'http://chatqna:8888/v1/chatqna',
+      opeaPayload: { messages: [] }
+    });
+    queryService.parseChatQnASSELine.mockImplementation((data) => JSON.parse(data));
+    queryService.finalizeStreamQuery.mockResolvedValue(undefined);
+    const mockStream = new Readable({ read() {} });
+    axios.post.mockResolvedValue({ data: mockStream });
+
+    const responsePromise = authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'hello' }],
+      context: { language: 'EN' }
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const line = Buffer.from('data: {"type":"chunk","content":"précise"}\n\n', 'utf8');
+    const cut = line.indexOf(Buffer.from('é')) + 1; // inside the 2-byte é
+    mockStream.push(line.subarray(0, cut));
+    mockStream.push(line.subarray(cut));
+    mockStream.push(null);
+
+    const response = await responsePromise;
+    expect(response.text).toContain('précise');
+    expect(response.text).not.toContain('\uFFFD');
+  });
+
+  it('finishes the SSE response when the upstream ends with no content frames', async () => {
+    // An upstream that ends with no content frames must still END the
+    // response (gating the end handler on non-empty text held the request
+    // slot open with keepalive comments forever). MERGE RECONCILIATION: the
+    // PRD branch pins the terminal shape for this input as the error
+    // contract (an error frame, no metadata/done, no finalize of an empty
+    // answer); this test's original metadata+done expectation came from the
+    // same no-hang fix and is superseded by that deliberate, separately
+    // tested contract. Shared intent asserted here: the response completes.
+    queryService.initStreamQuery.mockResolvedValue({
+      queryId: 'q1',
+      opeaUrl: 'http://chatqna:8888/v1/chatqna',
+      opeaPayload: { messages: [] }
+    });
+    queryService.parseChatQnASSELine.mockImplementation((data) => JSON.parse(data));
+    queryService.finalizeStreamQuery.mockResolvedValue(undefined);
+    const mockStream = new Readable({ read() {} });
+    axios.post.mockResolvedValue({ data: mockStream });
+
+    const responsePromise = authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'hello' }],
+      context: { language: 'EN' }
+    });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    mockStream.push(null);
+
+    const response = await responsePromise;
+    expect(response.text).toContain('"type":"error"');
+    expect(response.text).toContain('CHATQNA_STREAM_ERROR');
+    expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
   });
 
   it('posts to the upstream the service resolved, never to one from the request body', async () => {
@@ -1156,7 +1214,7 @@ describe('POST /stream', () => {
 // The language boundary on the chat path
 // ============================================================
 describe('the language the client asked for', () => {
-  const { UnsupportedLanguageError } = require('../../services/translation/unsupported-language');
+  const { UnsupportedLanguageError } = require('../../src/domain/translation/unsupported-language');
 
   // The two paths refuse differently: the streamed one resolves the pair by
   // building a translator, the non-streamed one resolves it without building
@@ -1490,11 +1548,11 @@ describe('POST /', () => {
     let freshTranslation;
     try {
       jest.isolateModules(() => {
-        freshTranslation = require('../../services/translation-service');
+        freshTranslation = require('../../src/host/chat/translation-service');
         freshTranslation.init.mockResolvedValue(undefined);
-        freshQueryService = require('../../services/query-service');
+        freshQueryService = require('../../src/host/chat/query-service');
         freshQueryService.createQuery.mockResolvedValue({ queryId: 'q1', response: 'r', metadata: {} });
-        freshApp = require('../../index').createApp({ services: { queryService: freshQueryService } });
+        freshApp = require('../../src/host/main').createApp({ services: { queryService: freshQueryService } });
       });
 
       const response = await request(freshApp)
@@ -1966,7 +2024,7 @@ describe('GET /:queryId', () => {
   });
 
   describe('SSE translation', () => {
-    const translationService = require('../../services/translation-service');
+    const translationService = require('../../src/host/chat/translation-service');
 
     it('should emit translation SSE event for non-EN language', async () => {
       // Streaming translation OFF: this test exercises the POST-stream
@@ -2188,7 +2246,7 @@ describe('query id correlation on the server span', () => {
     const provider = new BasicTracerProvider({ spanProcessors: [new SimpleSpanProcessor(spanExporter)] });
     tracer = provider.getTracer('test.query-routes');
 
-    const buildRouter = require('../../routes/query-routes');
+    const buildRouter = require('../../src/host/http/routers/query-routes');
     const layer = buildRouter(queryService).stack.find((entry) => entry.route && entry.route.path === '/stream');
     streamHandler = layer.route.stack[0].handle;
   });
@@ -2481,7 +2539,7 @@ describe('POST /:queryId/conversation', () => {
     // refused THERE (the ownership pin lives in the query-service suite).
     expect(queryService.createConversationFromQuery).toHaveBeenCalledWith(
       'q1',
-      { title: 'New chat' },
+      { title: 'New chat', userKey: 'user-123' },
       'http://localhost:8080/realms/genie#user-123'
     );
   });

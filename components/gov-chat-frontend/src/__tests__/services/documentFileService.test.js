@@ -7,13 +7,15 @@ const mockPut = jest.fn();
 const mockDelete = jest.fn();
 const mockPatch = jest.fn();
 
-jest.mock('@/services/httpService', () => ({
-  get: (...args) => mockGet(...args),
-  post: (...args) => mockPost(...args),
-  put: (...args) => mockPut(...args),
-  delete: (...args) => mockDelete(...args),
-  patch: (...args) => mockPatch(...args)
-}));
+jest.mock('@/adapters/http', () =>
+  require('@/__tests__/helpers/httpAdapterMock').createHttpAdapterMock({
+    read: (...args) => mockGet(...args),
+    create: (...args) => mockPost(...args),
+    replace: (...args) => mockPut(...args),
+    remove: (...args) => mockDelete(...args),
+    amend: (...args) => mockPatch(...args)
+  })
+);
 
 const documentFileService = require('@/services/documentFileService').default;
 
@@ -227,6 +229,47 @@ describe('documentFileService', () => {
 
       expect(mockPost).toHaveBeenCalledWith('/files/retract', { fileIds: ['file-1', 'file-2'] });
       expect(result.retracted).toBe(2);
+    });
+  });
+
+  // =========================================================================
+  // deleteMultipleFiles
+  // =========================================================================
+  describe('deleteMultipleFiles', () => {
+    it('deletes a batch through the files route with a data body', async () => {
+      mockDelete.mockResolvedValue({ data: { results: [] } });
+
+      await documentFileService.deleteMultipleFiles(['file-1']);
+
+      expect(mockDelete).toHaveBeenCalledWith('/files', { data: { fileIds: ['file-1'] } });
+    });
+  });
+
+  // =========================================================================
+  // failure propagation
+  // =========================================================================
+  describe('failure propagation', () => {
+    it('rethrows every call so the dialogs own the failure display', async () => {
+      const boom = new Error('net');
+      mockGet.mockRejectedValue(boom);
+      mockPost.mockRejectedValue(boom);
+      mockPatch.mockRejectedValue(boom);
+      mockDelete.mockRejectedValue(boom);
+
+      await expect(documentFileService.uploadLink('u')).rejects.toThrow('net');
+      await expect(documentFileService.updateFile('file-1', {})).rejects.toThrow('net');
+      await expect(documentFileService.deleteFile('file-1')).rejects.toThrow('net');
+      await expect(documentFileService.deleteMultipleFiles(['file-1'])).rejects.toThrow('net');
+      await expect(documentFileService.ingestFile('file-1')).rejects.toThrow('net');
+      await expect(documentFileService.ingestMultipleFiles(['file-1'])).rejects.toThrow('net');
+      await expect(documentFileService.retractMultipleFiles(['file-1'])).rejects.toThrow('net');
+      await expect(documentFileService.getIngestionLogs('file-1')).rejects.toThrow('net');
+      await expect(documentFileService.scheduleSiteCrawl({})).rejects.toThrow('net');
+      await expect(documentFileService.getCrawlJob('file-1')).rejects.toThrow('net');
+      await expect(documentFileService.getCrawlMetrics('file-1')).rejects.toThrow('net');
+      await expect(documentFileService.getCrawlLogs('file-1')).rejects.toThrow('net');
+      await expect(documentFileService.killCrawl('file-1')).rejects.toThrow('net');
+      await expect(documentFileService.killIngestion('file-1')).rejects.toThrow('net');
     });
   });
 

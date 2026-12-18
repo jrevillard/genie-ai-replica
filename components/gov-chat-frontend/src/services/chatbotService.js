@@ -1,6 +1,9 @@
 // src/services/chatbotService.js - Chatbot Service
-import httpService from './httpService';
+import { assertApiClient } from '../ports/api-client';
+import httpApiClient from '../adapters/http';
 import keycloakAuthService from './keycloakAuthService';
+
+const apiClient = assertApiClient(httpApiClient, ['amend', 'create', 'urlFor']);
 
 // The one thumb→rating mapping. The dialog's thumbs and the answer card's
 // inline thumbs are the same gesture and must reach analytics as the same
@@ -31,8 +34,9 @@ function buildIdleWatch(controller, callbacks) {
 
 // The POST-open machinery both stream entry points share. #1820 (dead SSO
 // session on the chat surface): the stream rides native fetch, not the
-// axios instance — its 401s never reach httpService's 401→refresh→escalate
-// interceptor, so a session past its wall surfaced as endless processing
+// axios instance — its 401s never reach the axios-instance's
+// 401→refresh→escalate interceptor (adapters/http/axios-instance), so a
+// session past its wall surfaced as endless processing
 // errors with no login bounce. The contract, applied here: ONE silent
 // refresh on a 401, one retried stream, then the same escalation arm on
 // the terminal 401 — only a user the stored state reports gone/expired
@@ -206,7 +210,7 @@ export default {
     try {
       const startTime = Date.now();
 
-      const response = await httpService.post('queries', {
+      const response = await apiClient.create('queries', {
         ...queryData,
         timestamp: new Date().toISOString()
       });
@@ -246,7 +250,7 @@ export default {
    */
   submitQueryStream(queryData, callbacks) {
     const controller = new AbortController();
-    const baseUrl = window.APP_CONFIG?.apiUrl || process.env.VUE_APP_API_URL || 'http://localhost:3000/api';
+    const baseUrl = apiClient.urlFor('');
     const url = `${baseUrl}/queries/stream`;
 
     // A silent stream never recovers on its own: when the assistant is
@@ -294,7 +298,7 @@ export default {
    */
   submitDecisionStream(queryId, pauseId, decision, callbacks) {
     const controller = new AbortController();
-    const baseUrl = window.APP_CONFIG?.apiUrl || process.env.VUE_APP_API_URL || 'http://localhost:3000/api';
+    const baseUrl = apiClient.urlFor('');
     const url = `${baseUrl}/queries/${encodeURIComponent(queryId)}/agent-pause/${encodeURIComponent(pauseId)}/decision`;
 
     const idle = buildIdleWatch(controller, callbacks);
@@ -324,7 +328,7 @@ export default {
    */
   async updateQueryResponseTime(queryId, responseTime) {
     try {
-      const response = await httpService.patch(`queries/${queryId}/responsetime`, {
+      const response = await apiClient.amend(`queries/${queryId}/responsetime`, {
         responseTime
       });
       return response.data;
@@ -342,7 +346,7 @@ export default {
    */
   async markQueryAsAnswered(queryId, responseTime) {
     try {
-      const response = await httpService.patch(`queries/${queryId}/answered`, {
+      const response = await apiClient.amend(`queries/${queryId}/answered`, {
         responseTime
       });
       return response.data;
@@ -360,7 +364,7 @@ export default {
    */
   async submitFeedback(queryId, feedback) {
     try {
-      const response = await httpService.post(`queries/${queryId}/feedback`, feedback);
+      const response = await apiClient.create(`queries/${queryId}/feedback`, feedback);
       return response.data;
     } catch (error) {
       console.error('Error submitting feedback:', error);

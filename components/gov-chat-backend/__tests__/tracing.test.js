@@ -6,7 +6,7 @@ describe('tracing.js', () => {
       process.env.OTEL_EXPORTER_OTLP_ENDPOINT = 'http://otel-collector:4318';
 
       jest.isolateModules(() => {
-        const { sdk, getTracer } = require('../tracing');
+        const { sdk, getTracer } = require('../src/host/tracing');
         expect(sdk).toBeNull();
         const tracer = getTracer();
         const span = tracer.startSpan('test');
@@ -20,13 +20,13 @@ describe('tracing.js', () => {
 
   describe('test environment guard', () => {
     it('exports null sdk when NODE_ENV=test', () => {
-      const { sdk, getTracer } = require('../tracing');
+      const { sdk, getTracer } = require('../src/host/tracing');
       expect(sdk).toBeNull();
       expect(typeof getTracer).toBe('function');
     });
 
     it('returns a no-op tracer with startSpan', () => {
-      const { getTracer } = require('../tracing');
+      const { getTracer } = require('../src/host/tracing');
       const tracer = getTracer();
       const span = tracer.startSpan('test');
       expect(typeof span.end).toBe('function');
@@ -38,7 +38,7 @@ describe('tracing.js', () => {
     });
 
     it('no-op span methods are callable without error', () => {
-      const { getTracer } = require('../tracing');
+      const { getTracer } = require('../src/host/tracing');
       const tracer = getTracer();
       const span = tracer.startSpan('test');
       expect(() => {
@@ -52,7 +52,7 @@ describe('tracing.js', () => {
     });
 
     it('no-op tracer startActiveSpan works with options argument', () => {
-      const { getTracer } = require('../tracing');
+      const { getTracer } = require('../src/host/tracing');
       const tracer = getTracer();
       let capturedSpan;
       tracer.startActiveSpan('test', {}, (span) => {
@@ -63,7 +63,7 @@ describe('tracing.js', () => {
     });
 
     it('no-op tracer startActiveSpan works without options', () => {
-      const { getTracer } = require('../tracing');
+      const { getTracer } = require('../src/host/tracing');
       const tracer = getTracer();
       let capturedSpan;
       tracer.startActiveSpan('test', (span) => {
@@ -74,7 +74,7 @@ describe('tracing.js', () => {
     });
 
     it('getTracer always returns the same tracer interface', () => {
-      const { getTracer } = require('../tracing');
+      const { getTracer } = require('../src/host/tracing');
       const t1 = getTracer();
       const t2 = getTracer();
       expect(typeof t1.startSpan).toBe('function');

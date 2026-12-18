@@ -17,13 +17,13 @@ jest.mock(
 // Mock session-service
 const mockGetUserSessions = jest.fn();
 const mockEndSession = jest.fn();
-jest.mock('../services/session-service', () => ({
+jest.mock('../src/host/identity/session-service', () => ({
   getUserSessions: (...args) => mockGetUserSessions(...args),
   endSession: (...args) => mockEndSession(...args)
 }));
 
 const { logger } = require('../shared-lib');
-const authController = require('../controllers/authController');
+const authController = require('../src/host/http/controllers/authController');
 
 function createMockReq(overrides = {}) {
   return {

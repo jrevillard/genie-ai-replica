@@ -4593,6 +4593,8 @@ test:okf-server-integration:
         - "components/okf-server/__tests__/adapters/keycloak-admin-real.test.js"
         - "components/okf-server/__tests__/adapters/doc-repo-client-real.test.js"
         - "components/okf-server/scripts/ci-bootstrap-docrepo.js"
+        # a doc-repo change rebuilds the candidate this job then tests
+        - "components/document-repository/**/*"
         - "components/okf-server/package.json"
         - "components/shared/**/*"
         - ".gitlab-ci.yml"

@@ -42,14 +42,23 @@ async function waitFor(url, what) {
 }
 
 async function adminToken() {
-  const res = await fetch(`${KC}/realms/master/protocol/openid-connect/token`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: form({ client_id: 'admin-cli', username: ADMIN_USER, password: ADMIN_PASSWORD, grant_type: 'password' })
-  });
-  const json = await res.json();
-  if (!json.access_token) throw new Error(`admin token: ${res.status} ${JSON.stringify(json)}`);
-  return json.access_token;
+  // The master realm answers before the bootstrap admin account is usable
+  // (start-dev serves HTTP early): retry the grant instead of failing on the
+  // first invalid_grant, bounded so real credential errors still fail.
+  let last = '';
+  for (let i = 0; i < 60; i++) {
+    const res = await fetch(`${KC}/realms/master/protocol/openid-connect/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: form({ client_id: 'admin-cli', username: ADMIN_USER, password: ADMIN_PASSWORD, grant_type: 'password' })
+    });
+    const json = await res.json().catch(() => ({}));
+    if (json.access_token) return json.access_token;
+    last = `${res.status} ${JSON.stringify(json)}`;
+    if (i === 0) console.error(`admin token not ready yet: ${last} (retrying)`);
+    await new Promise((r) => setTimeout(r, 2000));
+  }
+  throw new Error(`admin token: ${last} (after 60 attempts)`);
 }
 
 const admin = (tok, path, init = {}) =>

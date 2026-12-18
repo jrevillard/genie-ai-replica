@@ -1466,11 +1466,13 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     expect(frames[frames.length - 1].type).toBe('error');
     expect(frames[frames.length - 1].code).toBe('AGENT_STREAM_ERROR');
     // The SPOKE half of the two-sided contract: a stream that delivered
-    // something keeps the transport text (it holds part of an answer, and
-    // the client is told what cut it short). The silent half is pinned by
-    // the sibling test below — one side unguarded would let a later change
-    // answer a partly-delivered answer with "ended without an answer".
-    expect(frames[frames.length - 1].message).toBe('socket hang up');
+    // something answers the SAME sentence every spoke-cut ending answers —
+    // 'the agent stream terminated', the close path's wording — whatever
+    // event carried the news and whatever caused the cut (#2905). The raw
+    // transport text stays in the log. The silent half is pinned by the
+    // sibling test below ("ended without an answer") — one side unguarded
+    // would let a later change answer a partly-delivered answer with it.
+    expect(frames[frames.length - 1].message).toBe('the agent stream terminated');
     expect(frames.find((f) => f.type === 'done')).toBeUndefined();
     expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
     // The client was told the run failed: the agent leg must not keep
@@ -1733,9 +1735,12 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     expect(queryService.persistRelayOutcome).not.toHaveBeenCalled();
   });
 
-  it('a stream that trickles past the wall-clock bound is aborted and ends with the error contract', async () => {
-    // 40000 > reserves + floor: the effective timeout is the configured one,
-    // so the deadline timer is a real 40000 ms bound on the BODY.
+  // The wall-clock-abort driver, mirroring the JSON sibling's
+  // (agent-json-result.test.js): a chunk trickles in, the deadline fires,
+  // the leg is aborted — then `terminate` emits the stream's end-of-life
+  // event (a real adapter errors an aborted socket; a destroyed one can
+  // report 'close' alone). Returns the answered response.
+  async function driveWallClockAbort(terminate) {
     process.env.AGENT_UPSTREAM_TIMEOUT_MS = '40000';
     jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
     try {
@@ -1762,27 +1767,59 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
       await new Promise(setImmediate);
       jest.advanceTimersByTime(40000);
 
-      // The wall-clock bound fired: the upstream leg is aborted...
+      // The wall-clock bound fired: the upstream leg is aborted.
       expect(capturedSignal.aborted).toBe(true);
-      // ...and (what the real adapter does on the aborted socket) the stream
-      // errors out — the error contract ends the response.
-      mockStream.emit('error', new Error('aborted'));
+      terminate(mockStream);
 
-      const response = await responsePromise;
-      const frames = parseSSEEvents(response.text);
-      expect(frames.some((f) => f.type === 'chunk')).toBe(true);
-      expect(frames[frames.length - 1].type).toBe('error');
-      expect(frames.find((f) => f.type === 'done')).toBeUndefined();
-      expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
-      // The BFF-attributed deadline is an honest RELAY fact: the doc
-      // reads relay_outcome timed_out, and the abort's stream teardown
-      // does NOT re-write it with `interrupted` (the one-relay-fact
-      // latch).
-      expect(queryService.persistRelayOutcome).toHaveBeenCalledTimes(1);
-      expect(queryService.persistRelayOutcome).toHaveBeenCalledWith('q1', 'timed_out');
+      return await responsePromise;
     } finally {
       jest.useRealTimers();
+      delete process.env.AGENT_UPSTREAM_TIMEOUT_MS;
     }
+  }
+
+  it('a stream that trickles past the wall-clock bound is aborted and ends with the error contract', async () => {
+    // 40000 > reserves + floor: the effective timeout is the configured one,
+    // so the deadline timer is a real 40000 ms bound on the BODY. The
+    // end-of-life event here is what a real adapter does on the aborted
+    // socket: the stream errors out — the error contract ends the response.
+    const response = await driveWallClockAbort((stream) => stream.emit('error', new Error('aborted')));
+
+    const frames = parseSSEEvents(response.text);
+    expect(frames.some((f) => f.type === 'chunk')).toBe(true);
+    expect(frames[frames.length - 1].type).toBe('error');
+    // The spoke stream's one cut wording (#2905): the deadline teardown
+    // answers the close path's sentence, never the raw transport text
+    // ('aborted').
+    expect(frames[frames.length - 1].message).toBe('the agent stream terminated');
+    expect(frames.find((f) => f.type === 'done')).toBeUndefined();
+    expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
+    // The BFF-attributed deadline is an honest RELAY fact: the doc
+    // reads relay_outcome timed_out, and the abort's stream teardown
+    // does NOT re-write it with `interrupted` (the one-relay-fact
+    // latch).
+    expect(queryService.persistRelayOutcome).toHaveBeenCalledTimes(1);
+    expect(queryService.persistRelayOutcome).toHaveBeenCalledWith('q1', 'timed_out');
+  });
+
+  it('a spoke stream the wall-clock deadline destroys via close alone answers the same cut wording', async () => {
+    // The mirror of the trickle test's ending (#2905): the same deadline
+    // destruction of a stream that spoke, reported as 'close' alone instead
+    // of an 'error' event. The wording must NOT depend on which event the
+    // socket happened to emit last: the close path answers the same
+    // sentence, and the relay latch keeps the deadline's `timed_out`.
+    const response = await driveWallClockAbort((stream) => stream.emit('close')); // close ALONE — no 'end', no 'error'
+
+    const frames = parseSSEEvents(response.text);
+    expect(frames.some((f) => f.type === 'chunk')).toBe(true);
+    expect(frames[frames.length - 1].type).toBe('error');
+    expect(frames[frames.length - 1].message).toBe('the agent stream terminated');
+    expect(frames.find((f) => f.type === 'done')).toBeUndefined();
+    expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
+    // The one-relay-fact latch: the deadline's `timed_out` stands, the
+    // teardown's `interrupted` never overwrites it.
+    expect(queryService.persistRelayOutcome).toHaveBeenCalledTimes(1);
+    expect(queryService.persistRelayOutcome).toHaveBeenCalledWith('q1', 'timed_out');
   });
 
   it('a trailing run_error cut before its newline does not answer the run error on a transport failure', async () => {
@@ -1819,7 +1856,9 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     expect(frames.find((f) => f.code === 'AGENT_RUN_ERROR')).toBeUndefined();
     expect(frames[frames.length - 1]).toEqual({
       type: 'error',
-      message: 'socket hang up',
+      // The stream spoke: the one cut wording (#2905), never the raw
+      // transport text.
+      message: 'the agent stream terminated',
       code: 'AGENT_STREAM_ERROR'
     });
   });

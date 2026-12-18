@@ -99,6 +99,10 @@ jest.mock('@/services/repoOkfService', () => ({
     update: jest.fn(),
     getMetrics: jest.fn(),
     reingestFailed: jest.fn(),
+    renameConcept: jest.fn(),
+    resplit: jest.fn(),
+    splitConcept: jest.fn(),
+    autocorrect: jest.fn(),
     scanConceptPii: jest.fn(),
     startRepoPiiScan: jest.fn(),
     getRepoPiiScan: jest.fn(),
@@ -190,6 +194,37 @@ describe('repo/lifecycle/version/validation pass-throughs', () => {
     repoOkfService.mintVersion.mockRejectedValueOnce(new Error('gate'));
     await store.dispatch('okf/mintVersion', { repoId: 'r1', body: {} });
     expect(store.state.okf.error).toBe('gate');
+    // The ten remaining setError sites (#2892) follow the same shape: a
+    // messageless rejection stores null, never an English literal.
+    const cases = [
+      ['createFromCrawl', c2o.convertCrawlToOkf, { fileId: 'f1' }],
+      ['createRepo', okfRepoOps.createRepo, { name: 'repo' }],
+      ['createConcept', okfRepoOps.addConcept, { repoId: 'r1', title: 't' }],
+      ['renameConcept', repoOkfService.renameConcept, { repoId: 'r1', conceptId: 'c1', newName: 'n' }],
+      ['deleteConcept', okfRepoOps.deleteConcept, { repoId: 'r1', conceptId: 'c1' }],
+      ['reingestFailed', repoOkfService.reingestFailed, { repoId: 'r1' }],
+      ['saveFrontmatter', conceptService.get, { repoId: 'r1', shape: {} }],
+      ['resplitRepo', repoOkfService.resplit, { repoId: 'r1', mode: 'auto' }],
+      ['splitConcept', repoOkfService.splitConcept, { repoId: 'r1', conceptId: 'c1' }],
+      ['autocorrectRepo', repoOkfService.autocorrect, { repoId: 'r1' }]
+    ];
+    for (const [action, mock, payload] of cases) {
+      // Three proofs that the failure path ran, because any one alone has a
+      // hole: the sentinel shows the catch's setError overwrote it (except
+      // createFromCrawl, which clears it on entry before its try), the call
+      // count shows the service was reached, and `ok: false` shows the
+      // catch returned.
+      const before = mock.mock.calls.length;
+      store.commit('okf/setError', 'sentinel');
+      mock.mockRejectedValueOnce(new Error());
+      const res = await store.dispatch(`okf/${action}`, payload);
+      expect({
+        action,
+        calls: mock.mock.calls.length - before,
+        ok: res.ok,
+        error: store.state.okf.error
+      }).toEqual({ action, calls: 1, ok: false, error: null });
+    }
   });
 
   it('mintVersion passes through; failures map MINT_FAILED', async () => {

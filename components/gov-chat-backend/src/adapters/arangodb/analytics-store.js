@@ -3,15 +3,14 @@
 // consuming service keeps its date policy, logging and its own error handling.
 const { ANALYTICS_COLLECTION, QUERIES_COLLECTION } = require('./collections');
 const { drain } = require('./cursor');
-// The ONE active-user predicate (#2661): every figure that counts "users"
-// over the analytics collection reads it, so the dashboard's count and the
-// unique-users metric cannot drift apart on an empty-string userId.
-const ACTIVE_USER_PREDICATE = 'a.userId != null AND a.userId != ""';
-// The same exclusion at the queries-collection site (#2890): a null and an
-// empty-string userId are anonymous traffic, not a user. Named separately
-// from ACTIVE_USER_PREDICATE — the alias differs (a vs u) — so the two
-// strings cannot be merged into one that fits only one collection.
-const QUERIES_ACTIVE_USER_PREDICATE = 'u.userId != null AND u.userId != ""';
+const { activeUserPredicate } = require('./active-user-predicate');
+
+// The ONE active-user predicate (#2661), by alias: the analytics and
+// queries figures read the same exclusion, so they cannot drift apart on
+// an empty-string userId. The queries-collection site (#2890) binds it to
+// `u` — a null and an empty-string userId are anonymous traffic, not a user.
+const ACTIVE_USER_PREDICATE = activeUserPredicate('a');
+const QUERIES_ACTIVE_USER_PREDICATE = activeUserPredicate('u');
 const COUNT_UNIQUE_USERS_AQL = `
   LET usersList = (
     FOR a IN ${ANALYTICS_COLLECTION}

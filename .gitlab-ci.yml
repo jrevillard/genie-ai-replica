@@ -4645,9 +4645,11 @@ test:okf-server-integration:
         - --http-port=8080
         - --bootstrap-admin-username=admin
         - --bootstrap-admin-password=ci-keycloak-placeholder
-        # probe channel: the management port answers only if `command` reaches
-        # the container (the bootstrap script reports whether it responds)
-        - --health-enabled=true
+        # Open the ports only once initialization finished. With the health
+        # endpoints enabled Keycloak serves the master realm WHILE bootstrapping
+        # (docs: server-async-bootstrap), so a token request can answer
+        # invalid_grant for minutes on a cold container.
+        - --server-async-bootstrap=false
     - name: $DOCREPO_IMAGE_DIGEST
       alias: doc-repo
       # The runner allows only if-not-present; the name is a digest (resolved

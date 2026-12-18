@@ -78,27 +78,9 @@ async function userToken() {
   return json.access_token;
 }
 
-// Non-fatal probes: what the service containers actually received. The arango
-// one is unauthenticated, so 200 proves services:variables are delivered; the
-// management port answers only if the service `command` is delivered.
-async function probe(label, url) {
-  try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
-    console.error(`probe ${label} (${url}): HTTP ${res.status}`);
-  } catch (e) {
-    console.error(`probe ${label} (${url}): ${e.cause?.code || e.message}`);
-  }
-}
-
 async function main() {
   await waitFor(`${KC}/realms/master`, 'Keycloak');
   await waitFor(`${DOCREPO}/health`, 'doc-repo');
-  // Probed after the waits: a refusal here is a real refusal, not a boot race.
-  await probe('arango no-auth', `${process.env.ARANGO_TEST_URL}/_api/version`);
-  const management = new URL(KC);
-  management.port = '9000';
-  management.pathname = '/health/ready';
-  await probe('keycloak management health', management.toString());
 
   const tok = await adminToken();
   // the realm doc-repo validates against

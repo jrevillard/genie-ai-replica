@@ -4,6 +4,7 @@ const { aql } = require('arangojs');
 const { literal } = require('arangojs/aql');
 const { SESSIONS_COLLECTION, USER_SESSIONS_COLLECTION, SESSION_QUERIES_COLLECTION } = require('./collections');
 const { drain } = require('./cursor');
+const { activeUserPredicate } = require('./active-user-predicate');
 
 // Collection names are inlined as trusted AQL text: a plain interpolation
 // would be bound as a string.
@@ -137,6 +138,10 @@ function createSessionStore({ getDb, logger = null }) {
         LET distinctUsers = (
           FOR session IN ${SESSIONS}
             FILTER session.startTime >= ${startDate} && session.startTime <= ${endDate}
+            // An anonymous session carries no identity: a null or empty userId
+            // is not a user. The literal() keeps the predicate as AQL text
+            // instead of binding it as a value.
+            FILTER ${literal(activeUserPredicate('session'))}
             COLLECT userId = session.userId
             RETURN 1
         )

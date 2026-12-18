@@ -4,7 +4,7 @@ const { aql } = require('arangojs');
 const { literal } = require('arangojs/aql');
 const { SESSIONS_COLLECTION, USER_SESSIONS_COLLECTION, SESSION_QUERIES_COLLECTION } = require('./collections');
 const { drain } = require('./cursor');
-const { activeUserPredicate } = require('./active-user');
+const { activeUserPredicate } = require('./active-user-predicate');
 
 // Collection names are inlined as trusted AQL text: a plain interpolation
 // would be bound as a string.

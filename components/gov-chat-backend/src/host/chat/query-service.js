@@ -1594,7 +1594,9 @@ class QueryService {
 
       if (missingFields.length > 0) {
         const errorMsg = `Missing required query data from frontend. Fields: ${missingFields.join(', ')}`;
-        logger.error('QueryService.missing_required_data', { missingFields: missingFields.join(', ') });
+        // An expected caller outcome, not a fault: the admin error-rate tile
+        // counts ERROR lines. The same event is a warn on the other entry.
+        logger.warn('QueryService.missing_required_data', { missingFields: missingFields.join(', ') });
         // A TYPED caller error: the request is invalid and the message names
         // what to fix. The route renders it with its own 400, never the 500
         // "unexpected server fault" class.

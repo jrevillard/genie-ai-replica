@@ -1467,10 +1467,7 @@ describe('POST /', () => {
     // lines, so the message goes to warn, never error.
     const { logger } = require('../../shared-lib');
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('Missing required query data'));
-    expect(logger.error).not.toHaveBeenCalledWith(
-      expect.stringContaining('Missing required query data'),
-      expect.anything()
-    );
+    expect(logger.error).not.toHaveBeenCalled();
   });
 
   it('maps a typed error through its own statusCode and code', async () => {

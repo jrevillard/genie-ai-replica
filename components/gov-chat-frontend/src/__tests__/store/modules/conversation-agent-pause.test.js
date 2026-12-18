@@ -482,11 +482,9 @@ describe('conversation store — agent pause', () => {
       expect(newer.content).toBe('a newer turn in flight');
     });
 
-    it('a refusal paints only the card it was dispatched for, never another conversation’s', async () => {
-      // The user decides in conversation A, then loads B (which has its own
-      // pause card) while the POST is in flight. Re-resolving "the newest
-      // card in the open conversation" at callback time would paint A's
-      // refusal on B's card and leave A's silent.
+    // Decide in conversation A, then load B (its own pause card) before the
+    // POST answers: the callback still targets the card it was dispatched for.
+    async function decideThenSwapInB() {
       const store = createStoreWithConversation();
       await startPausedTurn(store);
       store.dispatch('conversation/decideAgentPause', {
@@ -495,7 +493,6 @@ describe('conversation store — agent pause', () => {
         decision: { call_index: 0, approve: true }
       });
       const callbacks = mockSubmitDecisionStream.mock.calls.at(-1)[3];
-
       store.commit('conversation/setMessages', [
         {
           sender: 'bot',
@@ -505,6 +502,13 @@ describe('conversation store — agent pause', () => {
           agentPause: { pauseId: 'pause-2', kind: 'input', items: [], options: [] }
         }
       ]);
+      return { store, callbacks };
+    }
+
+    it('a refusal paints only the card it was dispatched for, never another conversation’s', async () => {
+      // Re-resolving "the newest card in the open conversation" at callback
+      // time would paint A's refusal on B's card and leave A's silent.
+      const { store, callbacks } = await decideThenSwapInB();
       callbacks.onError(
         Object.assign(new Error('this pause was already decided — single use'), {
           status: 409,
@@ -518,24 +522,7 @@ describe('conversation store — agent pause', () => {
     });
 
     it('an acceptance resets only the card it was dispatched for', async () => {
-      const store = createStoreWithConversation();
-      await startPausedTurn(store);
-      store.dispatch('conversation/decideAgentPause', {
-        queryId: 'q-turn-1',
-        pauseId: 'pause-1',
-        decision: { call_index: 0, approve: true }
-      });
-      const callbacks = mockSubmitDecisionStream.mock.calls.at(-1)[3];
-
-      store.commit('conversation/setMessages', [
-        {
-          sender: 'bot',
-          content: 'B’s answer',
-          timestamp: '2026-11-22T00:01:00.000Z',
-          isStreaming: false,
-          agentPause: { pauseId: 'pause-2', kind: 'input', items: [], options: [] }
-        }
-      ]);
+      const { store, callbacks } = await decideThenSwapInB();
       callbacks.onAccepted();
 
       const msg = lastMessage(store);

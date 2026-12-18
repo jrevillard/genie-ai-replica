@@ -58,27 +58,18 @@ function isRefusedRequest(error) {
 // pause card. NEVER "the last message" — the send flow pushes the user
 // message and the new bot placeholder before the pause is abandoned, so the
 // holder is then not last, and a last-only write lands on the wrong bubble.
-// The synchronous paths read it (abandonAgentPause). An async answer must
-// not: it matches the card it was dispatched for by pause id
-// (pauseHolderById below), never the newest card of whatever is open then.
-function pauseHolder(messages) {
+// One identity rule, two readings: a SYNCHRONOUS caller (abandonAgentPause)
+// takes the newest card, while an ASYNC answer (a decision POST callback)
+// passes the pause id it was dispatched for. The POST is in flight while the
+// open conversation can be replaced (a load swaps the messages in place), so
+// the callback must never re-resolve "the newest card": the pause id is the
+// card's identity and a card from another conversation never matches it.
+function pauseHolder(messages, pauseId) {
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];
-    if (m && m.sender === 'bot' && m.agentPause) return m;
-  }
-  return null;
-}
-
-// The card a decision POST was dispatched for, found by its pause id. The
-// POST is async and the open conversation can be replaced while it is in
-// flight (a load swaps the messages in place), so the callback must never
-// re-resolve "the newest card": the pause id is the card's identity and a
-// card from another conversation never matches it.
-function pauseHolderById(messages, pauseId) {
-  if (!pauseId) return null;
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const m = messages[i];
-    if (m && m.sender === 'bot' && m.agentPause && m.agentPause.pauseId === pauseId) return m;
+    if (!m || m.sender !== 'bot' || !m.agentPause) continue;
+    if (pauseId && m.agentPause.pauseId !== pauseId) continue;
+    return m;
   }
   return null;
 }
@@ -351,7 +342,7 @@ const mutations = {
   // turn, never the newest bubble.
   beginAgentResume(st, pauseId) {
     const entry = st.conversations[st.openId];
-    const target = pauseHolderById(entry.messages, pauseId);
+    const target = pauseHolder(entry.messages, pauseId);
     // The card is gone (the conversation was replaced, or a local acceptance
     // already consumed it): the POST's answer belongs to a turn this store no
     // longer shows, so nothing here is reset and the open turn stays untouched.
@@ -371,7 +362,7 @@ const mutations = {
   // never the newest card of whatever conversation is open now.
   agentPauseRefused(st, { pauseId, message }) {
     const entry = st.conversations[st.openId];
-    const holder = pauseHolderById(entry.messages, pauseId);
+    const holder = pauseHolder(entry.messages, pauseId);
     if (holder) holder.agentPause.refusal = message;
   },
   setAgentPauseDeciding(st, value) {
@@ -383,12 +374,13 @@ const mutations = {
   // never did).
   abandonAgentPause(st) {
     const entry = st.conversations[st.openId];
-    // The same identity rule beginAgentResume and agentPauseRefused use: the
-    // message HOLDING the pause, not the last one. The send flow pushes the
-    // user message and the new bot placeholder before dispatching, so with a
-    // pending pause the holder is never last — a last-only delete leaves the
-    // stale card decidable, and deciding it writes the resumed answer into
-    // the newer turn's placeholder.
+    // The synchronous reading of the identity rule: the message HOLDING the
+    // pause, not the last one (the async decision callbacks match by pause
+    // id instead). The send flow pushes the user message and the new bot
+    // placeholder before dispatching, so with a pending pause the holder is
+    // never last — a last-only delete leaves the stale card decidable, and
+    // deciding it writes the resumed answer into the newer turn's
+    // placeholder.
     const holder = pauseHolder(entry.messages);
     if (holder) delete holder.agentPause;
   }

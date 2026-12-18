@@ -35,6 +35,14 @@ describeWithDocRepo('doc-repo client against the real document-repository', () =
   });
 
   test('fetchDocMeta on an unknown id rejects with the real 404 response', async () => {
-    await expect(client().fetchDocMeta('no-such-id-okf-it')).rejects.toMatchObject({ response: { status: 404 } });
+    // The axios error carries the request object (circular): assert on the
+    // extracted status, never hand the raw error to jest's report.
+    let status = null;
+    try {
+      await client().fetchDocMeta('no-such-id-okf-it');
+    } catch (err) {
+      status = err && err.response && err.response.status;
+    }
+    expect(status).toBe(404);
   });
 });

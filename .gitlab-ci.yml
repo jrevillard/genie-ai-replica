@@ -4507,73 +4507,66 @@ test:okf-server:
 # The service container is a throwaway on the runner's private network
 # (ARANGO_NO_AUTH: nothing to protect, discarded with the job) and the suite
 # creates and drops its OWN database.
-test:okf-server-arango:
+
+
+test:okf-server-integration:
   extends: .test_node
   services:
-    # The EXACT production pin (docker-compose.yaml carries the same
-    # library/arangodb:3.12.14): the gate proves the AQL against the engine
-    # that will run it.
+    # ONE real stack for every integration suite. Each image is the production
+    # pin (see the version-alignment guard in tests/config-validator); the
+    # doc-repo image is the tag the deployed venue runs (no `main` tag exists).
     - name: library/arangodb:3.12.14
       alias: arangodb
       variables:
         ARANGO_NO_AUTH: "1"
-  variables:
-    ARANGO_TEST_URL: "http://arangodb:8529"
-    ARANGO_TEST_USER: "root"
-    ARANGO_TEST_PASSWORD: "ci-placeholder"
-  before_script:
-    - cd components/shared/lib && npm ci
-    - cd - && cd components/okf-server && npm ci
-  script:
-    - cd "$CI_PROJECT_DIR/components/okf-server"
-    - mkdir -p reports
-    # Capped like every other jest invocation (the worker-memory contract).
-    - npx jest __tests__/integration --maxWorkers=2 --workerIdleMemoryLimit=500MB --json --outputFile=reports/jest-integration-okf-arango.json
-    # The suites SKIP themselves when ARANGO_TEST_URL is unset: a job that
-    # lost the variable must not go green having run nothing.
-    - node -e "const r = require('./reports/jest-integration-okf-arango.json'); if (!r.numPassedTests) { console.error('no ArangoDB-backed test ran (' + r.numPassedTests + ' passed) - the suites were skipped'); process.exit(1); }"
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-      changes:
-        - "components/okf-server/src/adapters/**/*"
-        - "components/okf-server/src/ports/**/*"
-        - "components/okf-server/__tests__/integration/**/*"
-        # A driver bump moves what the real engine accepts.
-        - "components/okf-server/package.json"
-        - ".gitlab-ci.yml"
-      when: on_success
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
-      when: on_success
-
-test:okf-server-keycloak:
-  extends: .test_node
-  services:
-    # The SAME Keycloak as docker-compose.yaml and the chart (26.8.2).
     - name: quay.io/keycloak/keycloak:26.8.2
       alias: keycloak
       command: ["start-dev", "--http-port=8080"]
       variables:
         KC_BOOTSTRAP_ADMIN_USERNAME: admin
         KC_BOOTSTRAP_ADMIN_PASSWORD: ci-keycloak-placeholder
+    - name: $CI_REGISTRY_IMAGE/genie-ai-document-repository:feat-agentic-foundations-prd
+      alias: doc-repo
+      variables:
+        ARANGO_URL: "http://arangodb:8529"
+        ARANGO_DB: "_system"
+        ARANGO_USER: "root"
+        ARANGO_PASSWORD: "ci-placeholder"
+        KEYCLOAK_URL: "http://keycloak:8080"
+        KEYCLOAK_REALM: "genie"
+        KEYCLOAK_EXPECTED_ISSUER: "http://keycloak:8080/realms/genie"
+        PORT: "3001"
   variables:
-    KEYCLOAK_TEST_URL: "http://keycloak:8080"
-    KEYCLOAK_TEST_ADMIN_PASSWORD: "ci-keycloak-placeholder"
+    ARANGO_TEST_URL: "http://arangodb:8529"
+    KEYCLOAK_URL: "http://keycloak:8080"
+    KEYCLOAK_ADMIN_USER: "admin"
+    KEYCLOAK_ADMIN_PASSWORD: "ci-keycloak-placeholder"
+    DOCREPO_URL: "http://doc-repo:3001"
+    DOCREPO_EXPECTED_ISSUER: "http://keycloak:8080/realms/genie"
   before_script:
     - cd components/shared/lib && npm ci
     - cd - && cd components/okf-server && npm ci
   script:
     - cd "$CI_PROJECT_DIR/components/okf-server"
     - mkdir -p reports
-    # The suite waits for Keycloak itself (start-dev boots in minutes).
-    - npx jest __tests__/adapters/keycloak-admin-real.test.js --maxWorkers=2 --workerIdleMemoryLimit=500MB --json --outputFile=reports/jest-keycloak.json
-    # Self-skips without KEYCLOAK_TEST_URL: a job that lost it must not go green.
-    - node -e "const r = require('./reports/jest-keycloak.json'); if (!r.numPassedTests) { console.error('no Keycloak-backed test ran (' + r.numPassedTests + ' passed) - the suite was skipped'); process.exit(1); }"
+    # Bootstraps ONE Keycloak (both suites' users) and uploads one doc-repo
+    # file; writes docrepo.env with the *_TEST_* variables.
+    - node scripts/ci-bootstrap-docrepo.js
+    - . ./docrepo.env
+    - npx jest __tests__/integration __tests__/adapters/keycloak-admin-real.test.js __tests__/adapters/doc-repo-client-real.test.js --maxWorkers=2 --workerIdleMemoryLimit=500MB --json --outputFile=reports/jest-integration-all.json
+    # Every suite must have RUN: a silently skipped one (lost env) proves nothing.
+    - node -e "const r = require('./reports/jest-integration-all.json'); if (!r.numPassedTests || r.numPendingTests) { console.error('integration run incomplete: passed=' + r.numPassedTests + ' pending=' + r.numPendingTests); process.exit(1); }"
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
-        - "components/okf-server/src/adapters/http/**/*"
+        - "components/okf-server/src/adapters/**/*"
+        - "components/okf-server/src/ports/**/*"
+        - "components/okf-server/__tests__/integration/**/*"
         - "components/okf-server/__tests__/adapters/keycloak-admin-real.test.js"
+        - "components/okf-server/__tests__/adapters/doc-repo-client-real.test.js"
+        - "components/okf-server/scripts/ci-bootstrap-docrepo.js"
         - "components/okf-server/package.json"
+        - "components/shared/**/*"
         - ".gitlab-ci.yml"
       when: on_success
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'

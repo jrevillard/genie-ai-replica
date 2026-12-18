@@ -502,14 +502,24 @@ const passthroughBody = (parsed) => (parsed && typeof parsed === 'object' && !Ar
 const UPSTREAM_LOG_TEXT_CHARS = 2000;
 
 /**
- * The payload for an upstream-body log line: the parsed body when there is
- * one, else the raw text's bounded prefix. ONE home — both agent entries log
- * the same upstream refusals, and the bound must not drift between them.
+ * The payload for an upstream-body log line: the parsed body when it is a
+ * structured value, else the raw text's bounded prefix (a body that parsed
+ * to a falsy scalar says less than the text it came from). The cut never
+ * splits a surrogate pair. ONE home — both agent entries log the same
+ * upstream refusals, and the bound must not drift between them.
  * @param {Object|null} parsed - The parsed upstream body (null when not JSON).
  * @param {string} text - The raw upstream body text.
  * @returns {Object|string}
  */
-const loggableUpstreamBody = (parsed, text) => parsed ?? text.slice(0, UPSTREAM_LOG_TEXT_CHARS);
+const loggableUpstreamBody = (parsed, text) => {
+  if (parsed && typeof parsed === 'object') {
+    return parsed;
+  }
+  const cut = text.slice(0, UPSTREAM_LOG_TEXT_CHARS);
+  // A cut between a surrogate pair leaves a lone high surrogate, which
+  // serializes as mojibake in the log sink: drop it, one code unit short.
+  return /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut;
+};
 
 // The typed 503 refusal bodies the agent service answers, each keeping a log
 // event of its own — the ONE home for the split, so the two consumers cannot

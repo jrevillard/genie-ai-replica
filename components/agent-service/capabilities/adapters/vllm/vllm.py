@@ -678,15 +678,13 @@ class VllmModelClient:
             in_flight = failure
             raise
         finally:
-            # The teardown's failure is classified by the ladder in the
-            # catch below — three logged cases, and only an INCOMPLETE
-            # delivery's close failure becomes the typed transient. What
-            # this preamble owns: an exception already propagating from
+            # What this preamble owns: an exception already propagating from
             # THIS call (the sink's abort, the wrapped transport failure
             # above, a cancellation) is the one that must win, whatever
             # the close does, and the catch below stays Exception so a
             # BaseException raised BY the close still propagates as
-            # itself.
+            # itself. The close failure itself is classified by the
+            # ladder in the catch below.
             if unread_events:
                 # One line per stream, and the COUNT only: a body can
                 # carry personal data, and a per-body line would flood the

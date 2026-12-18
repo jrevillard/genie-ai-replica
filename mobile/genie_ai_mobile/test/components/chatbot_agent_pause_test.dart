@@ -122,31 +122,8 @@ class _PauseMockClient extends QuickHelpTreeMockClient {
   }
 }
 
-/// The input-kind mock: the stream pauses with options instead of the
-/// approval pair. The decision answers like the approval mock's.
-class _InputPauseMockClient extends _PauseMockClient {
-  _InputPauseMockClient(super.tree);
-
-  @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) async {
-    if (request.url.path.endsWith('/api/queries/stream')) {
-      return http.StreamedResponse(
-        http.ByteStream.fromBytes(
-          _frames([
-            inputPauseFrame,
-            {'type': 'done', 'queryId': 'q-pause-1'},
-          ]),
-        ),
-        200,
-        headers: {'content-type': 'text/event-stream'},
-      );
-    }
-    return super.send(request);
-  }
-}
-
-/// A stream that emits [frames] on the question path: the malformed-pause
-/// tests vary only the frame sequence.
+/// A stream that emits [frames] on the question path: the input-pause and
+/// malformed-pause tests vary only the frame sequence.
 class _FramesPauseMockClient extends _PauseMockClient {
   _FramesPauseMockClient(super.tree, this.frames);
 
@@ -459,7 +436,10 @@ void main() {
   testWidgets(
     'an input pause renders its options as buttons and no approve/decline pair',
     (tester) async {
-      final mock = _InputPauseMockClient(tree);
+      final mock = _FramesPauseMockClient(tree, [
+        inputPauseFrame,
+        {'type': 'done', 'queryId': 'q-pause-1'},
+      ]);
       await mountPaused(tester, mock);
 
       expect(find.byKey(const ValueKey('agent_pause_card')), findsOneWidget);
@@ -513,7 +493,10 @@ void main() {
   });
 
   testWidgets('tapping an option posts the chosen option', (tester) async {
-    final mock = _InputPauseMockClient(tree);
+    final mock = _FramesPauseMockClient(tree, [
+      inputPauseFrame,
+      {'type': 'done', 'queryId': 'q-pause-1'},
+    ]);
     await mountPaused(tester, mock);
 
     await tester.tap(find.byKey(const ValueKey('agent_pause_option_1')));

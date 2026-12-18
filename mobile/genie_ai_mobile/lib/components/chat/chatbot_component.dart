@@ -1523,13 +1523,17 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// snake_case rows. ONE builder for both arms that receive the frame
   /// (the live event loop and the end-of-stream flush), so the next
   /// envelope field is edited once.
+  /// A pause id a card can be decided by: the decision POST is keyed by it
+  /// and its controls are enabled only when it is a non-empty string.
+  static bool _usablePauseId(Object? id) => id is String && id.isNotEmpty;
+
   Map<String, dynamic>? _pauseStateOf(SseAgentPauseEvent e) {
     final pauseId = e.pauseId;
     // A card without a pause id can never be decided (the decision POST is
     // keyed by it) and renders every control permanently disabled with no
     // message: mount nothing, the turn keeps its truncated answer (the web
     // store's twin guard, #2933; the silent dead end is #2944).
-    if (pauseId == null || pauseId.isEmpty) return null;
+    if (!_usablePauseId(pauseId)) return null;
     return {
       'pauseId': pauseId,
       'kind': e.kind,
@@ -2034,8 +2038,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     return !_agentPauseDeciding &&
         !_isStreaming &&
         !_isLoading &&
-        pauseId is String &&
-        pauseId.isNotEmpty &&
+        _usablePauseId(pauseId) &&
         queryId is String &&
         queryId.isNotEmpty;
   }

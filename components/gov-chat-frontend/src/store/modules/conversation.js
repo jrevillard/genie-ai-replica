@@ -46,6 +46,14 @@ function markTriggeringQuestion(messages, fromExclusiveEnd) {
   }
 }
 
+// The refusal boundary, shared by the stream handler and the pause-decision
+// POST: a 4xx is a request the backend refused (the deployment is up and
+// answered), anything else is a broken path. One home, so the two paths can
+// never disagree about whether a turn was refused or failed.
+function isRefusedRequest(error) {
+  return Number.isInteger(error?.status) && error.status >= 400 && error.status < 500;
+}
+
 // The message HOLDING a pending pause: the last bot message carrying the
 // pause card. NEVER "the last message" — the send flow pushes the user
 // message and the new bot placeholder before the pause is abandoned, so the
@@ -606,7 +614,7 @@ function streamHandlers({ commit, state, dispatch }) {
       // answered, so it stays online and the reason it gave is what the
       // user is shown. Anything else — a 5xx, a dropped connection —
       // leaves the deployment down.
-      const refused = Number.isInteger(error?.status) && error.status >= 400 && error.status < 500;
+      const refused = isRefusedRequest(error);
       // Server error frames carry their own user-facing message — prose
       // without an i18n key, shown as it was written; a frame without a
       // message falls back to the generic failure. Transport-level
@@ -692,9 +700,7 @@ const actions = {
         // turn) — 401 included: the service has already tried the silent
         // refresh and the login escalation, so what arrives here is still a
         // refusal that must not arm the question's Retry.
-        const refused =
-          error?.code === 'PAUSE_ALREADY_DECIDED' ||
-          (Number.isInteger(error?.status) && error.status >= 400 && error.status < 500);
+        const refused = error?.code === 'PAUSE_ALREADY_DECIDED' || isRefusedRequest(error);
         if (refused) {
           commit('status/setOnline', null, { root: true });
           // The service synthesizes exactly `HTTP <status>` when the refusal
@@ -703,7 +709,7 @@ const actions = {
           // the endpoint's own reason and renders verbatim.
           const statusOnly = Number.isInteger(error?.status) && error.message === `HTTP ${error.status}`;
           const reason =
-            error?.message && !statusOnly
+            typeof error?.message === 'string' && error.message && !statusOnly
               ? error.message
               : t('chatbot.agentPause.decisionFailed', 'The decision could not be delivered. Please try again.');
           commit('agentPauseRefused', reason);

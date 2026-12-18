@@ -85,6 +85,19 @@ function extractLiteralKeys(files, pattern, base) {
 }
 
 /**
+ * The keys of `used` the catalogue does not carry as non-empty strings. One
+ * definition shared by the per-key assertion and the tracked-set ratchet of
+ * every contract suite, so the two can never disagree about what "missing"
+ * means.
+ */
+function missingCatalogueKeys(used, catalogue) {
+  return used.filter((k) => {
+    const v = deepGet(catalogue, k);
+    return typeof v !== 'string' || v.length === 0;
+  });
+}
+
+/**
  * Keys the whole-source extraction (#2886/#2893) finds referenced but the en
  * catalogue does not carry yet (#2913). They are PRE-EXISTING gaps, not
  * regressions of the extraction: each is a live translate() call site
@@ -116,6 +129,7 @@ module.exports = {
   deepGet,
   filesUnder,
   extractLiteralKeys,
+  missingCatalogueKeys,
   KNOWN_MISSING_ADMIN_KEYS,
   KNOWN_MISSING_OKF_KEYS
 };

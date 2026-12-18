@@ -17,7 +17,13 @@
 
 const path = require('path');
 
-const { deepGet, filesUnder, extractLiteralKeys, KNOWN_MISSING_ADMIN_KEYS } = require('./helpers/i18nKeys');
+const {
+  deepGet,
+  filesUnder,
+  extractLiteralKeys,
+  missingCatalogueKeys,
+  KNOWN_MISSING_ADMIN_KEYS
+} = require('./helpers/i18nKeys');
 
 const SRC = path.join(__dirname, '..', '..');
 const en = require('../i18n/locales/en.js').default;
@@ -30,6 +36,7 @@ const files = filesUnder(SRC, SURFACES[0])
 
 const literal = extractLiteralKeys(files, /(?:translate|\$t)\(\s*['"`]([A-Za-z][A-Za-z0-9_.]*)['"`]/, SRC);
 const used = [...literal.keys()].sort();
+const missing = missingCatalogueKeys(used, en);
 
 describe('Admin surfaces i18n contract (dashboard + FileDetailsDialog)', () => {
   test('the extraction is not vacuous — both surfaces are scanned and reference the catalogue', () => {
@@ -47,7 +54,7 @@ describe('Admin surfaces i18n contract (dashboard + FileDetailsDialog)', () => {
     expect(used).toContain('details.tabs.dashboardHint');
   });
 
-  test.each(used.filter((k) => !KNOWN_MISSING_ADMIN_KEYS.has(k)))(
+  test.each(used.filter((k) => !missing.includes(k)))(
     '%s exists in the shipped en catalogue as a non-empty string',
     (key) => {
       const v = deepGet(en, key);
@@ -64,10 +71,6 @@ describe('Admin surfaces i18n contract (dashboard + FileDetailsDialog)', () => {
     // ones belong to okf-surface-i18n-contract's set. Exact equality, no
     // intersection filter: a NEW missing key, a catalogued key, or a tracked
     // key whose call site disappeared all turn the suite red.
-    const missing = used.filter((k) => {
-      const v = deepGet(en, k);
-      return typeof v !== 'string' || v.length === 0;
-    });
     expect(missing).toEqual([...KNOWN_MISSING_ADMIN_KEYS].sort());
   });
 });

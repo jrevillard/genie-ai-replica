@@ -218,9 +218,12 @@ describe('repo/lifecycle/version/validation pass-throughs', () => {
       store.commit('okf/setError', 'sentinel');
       mock.mockRejectedValueOnce(new Error());
       const res = await store.dispatch(`okf/${action}`, payload);
-      expect([action, mock.mock.calls.length]).toEqual([action, before + 1]);
-      expect([action, res.ok]).toEqual([action, false]);
-      expect([action, store.state.okf.error]).toEqual([action, null]);
+      expect({
+        action,
+        calls: mock.mock.calls.length - before,
+        ok: res.ok,
+        error: store.state.okf.error
+      }).toEqual({ action, calls: 1, ok: false, error: null });
     }
   });
 

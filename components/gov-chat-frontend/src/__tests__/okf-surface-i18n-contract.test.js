@@ -12,7 +12,14 @@
 
 const path = require('path');
 
-const { flattenKeys, deepGet, filesUnder, extractLiteralKeys, KNOWN_MISSING_OKF_KEYS } = require('./helpers/i18nKeys');
+const {
+  flattenKeys,
+  deepGet,
+  filesUnder,
+  extractLiteralKeys,
+  missingCatalogueKeys,
+  KNOWN_MISSING_OKF_KEYS
+} = require('./helpers/i18nKeys');
 
 // __dirname is src/__tests__ — surfaces are stated from the component root.
 const SRC = path.join(__dirname, '..', '..');
@@ -40,8 +47,13 @@ const literal = extractLiteralKeys(files, /(?:translate|\$t)\(\s*['"`](okf[A-Za-
 const used = [...literal.keys()].sort();
 // Pre-existing catalogue gaps the widened whole-source scan exposed on these
 // surfaces, tracked in #2913 (see KNOWN_MISSING_OKF_KEYS). The ratchet below
-// keeps the exclusion exact.
-const guarded = used.filter((k) => !KNOWN_MISSING_OKF_KEYS.has(k));
+// keeps the exclusion exact. A dynamic prefix is never a catalogue leaf, so it
+// is never in `missing`.
+const missing = missingCatalogueKeys(
+  used.filter((k) => !/[._]$/.test(k)),
+  en
+);
+const guarded = used.filter((k) => !missing.includes(k));
 const leaves = guarded.filter((k) => !/[._]$/.test(k));
 const prefixes = guarded.filter((k) => /[._]$/.test(k));
 
@@ -68,14 +80,6 @@ describe('OKF surfaces i18n contract (Models tab, Studio, Testing Lab)', () => {
   });
 
   test('the unguarded remainder is exactly the tracked set (#2913) — neither grows nor lingers', () => {
-    // Leaves only: a dynamic prefix (trailing '.'/'_') is never looked up as
-    // a catalogue leaf — the prefix test above owns it.
-    const missing = used
-      .filter((k) => !/[._]$/.test(k))
-      .filter((k) => {
-        const v = deepGet(en, k);
-        return typeof v !== 'string' || v.length === 0;
-      });
     // Exact equality, no intersection filter: a NEW missing key, a
     // catalogued key, or a tracked key whose call site disappeared all turn
     // the suite red.

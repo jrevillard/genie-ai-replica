@@ -74,13 +74,15 @@ function pauseHolder(messages, pauseId) {
   return null;
 }
 
-// The message a turn's stream writes to. A stream bound to a turn (the
-// resumed run a pause decision opens) writes to THAT turn's message by
-// identity; an unbound one (the question stream) keeps the historical
-// newest-message rule. A bound stream never falls back to the newest: a
-// turn started after it did not inherit its frames.
+// The message a turn's stream writes to. `undefined` = unbound (the
+// question stream): the historical newest-message rule. Anything else is a
+// bound stream (the resumed run a pause decision opens) writing to THAT
+// turn's message by identity — and `null` means bound but unresolved (the
+// turn is no longer on screen), which writes nothing at all: falling back
+// to the newest would hand the frames to a turn that did not inherit them.
 function turnMessage(st, target) {
-  return target || st.conversations[st.openId].messages.at(-1);
+  if (target === undefined) return st.conversations[st.openId].messages.at(-1);
+  return target;
 }
 
 // Closes the streaming turn and surfaces the retry affordance through
@@ -198,7 +200,7 @@ const mutations = {
     const last = turnMessage(st, target);
     if (last) last[prop] = value;
   },
-  setLastBotMetadata(st, { metadata, sources, target = null }) {
+  setLastBotMetadata(st, { metadata, sources, target }) {
     const entry = st.conversations[st.openId];
     const last = turnMessage(st, target);
     if (!last) return;
@@ -228,16 +230,29 @@ const mutations = {
   },
   finishStream(st, payload) {
     const { queryId, target } = payload && typeof payload === 'object' ? payload : { queryId: payload };
+    // A bound stream whose turn is gone (see turnMessage) writes nothing.
+    if (target === null) return;
     const entry = st.conversations[st.openId];
-    entry.isStreaming = false;
-    entry.streamingQueryId = queryId || null;
+    // Only the stream owning the newest turn moves the conversation-level
+    // streaming state: a resumed run finishing under a newer turn leaves
+    // that state (and the activity line) to the newer turn.
+    if (target === undefined || target === entry.messages.at(-1)) {
+      entry.isStreaming = false;
+      entry.streamingQueryId = queryId || null;
+      st.agentActivity = freshAgentActivity();
+    }
     const last = turnMessage(st, target);
     if (last && last.sender === 'bot') last.isStreaming = false;
-    st.agentActivity = freshAgentActivity();
   },
-  failStream(st, { message = '', errorKey = null, target = null } = {}) {
+  failStream(st, { message = '', errorKey = null, target } = {}) {
+    // A bound stream whose turn is gone (see turnMessage) writes nothing.
+    if (target === null) return;
     const entry = st.conversations[st.openId];
-    entry.isStreaming = false;
+    const ownsEntry = target === undefined || target === entry.messages.at(-1);
+    if (ownsEntry) {
+      entry.isStreaming = false;
+      st.agentActivity = freshAgentActivity();
+    }
     const last = turnMessage(st, target);
     if (last && last.sender === 'bot') {
       last.isStreaming = false;
@@ -257,7 +272,6 @@ const mutations = {
         markTriggeringQuestion(entry.messages, entry.messages.indexOf(last));
       }
     }
-    st.agentActivity = freshAgentActivity();
   },
   markInterrupted(st) {
     markEntryInterrupted(st.conversations[st.openId]);
@@ -341,14 +355,15 @@ const mutations = {
   agentPauseFrame(st, payload) {
     // Two shapes: the frame itself (a direct commit), or the stream's
     // { frame, target } envelope.
-    const { frame, target } = payload && payload.frame ? payload : { frame: payload, target: null };
+    const { frame, target } = payload && payload.frame ? payload : { frame: payload, target: undefined };
     const last = turnMessage(st, target);
     if (!last || last.sender !== 'bot') return;
     // A card without a pause id can never be decided (the decision POST is
     // keyed by it) and renders every control permanently disabled with no
-    // message: mount nothing and leave the turn to its interrupted path
-    // (#2933). The BFF forwards the frame verbatim, so an older or
-    // malformed producer is the real source of the missing id.
+    // message: mount nothing, so the turn keeps its truncated answer instead
+    // of a dead decision surface (#2933). The BFF forwards the frame
+    // verbatim, so an older or malformed producer is the real source of the
+    // missing id.
     const pauseId = typeof frame?.pauseId === 'string' && frame.pauseId ? frame.pauseId : null;
     if (!pauseId) return;
     last.agentPause = {
@@ -561,7 +576,7 @@ function graftOkfIdentityOntoRestored(entry) {
 // resumed run reads it at write time because the pause it answers is only
 // bound to a message at the server's acceptance; a question stream passes
 // nothing and keeps the newest-message rule.
-function streamHandlers({ commit, state, dispatch }, targetOf = () => null) {
+function streamHandlers({ commit, state, dispatch }, targetOf = () => undefined) {
   return {
     onChunk: (content) => {
       commit('appendChunk', { text: content, target: targetOf() });
@@ -796,6 +811,10 @@ const actions = {
     // A pending pause the user abandoned by stopping the turn is not a
     // surface worth keeping on a dead stream.
     commit('abandonAgentPause');
+    // An aborted decision POST never reaches its acceptance or refusal
+    // callback (the service swallows the AbortError), so this is the only
+    // terminal that clears the in-flight window it opened (#2923).
+    commit('setAgentPauseDeciding', false);
     commit('setStreaming', { isStreaming: false, streamingQueryId: null });
   },
 

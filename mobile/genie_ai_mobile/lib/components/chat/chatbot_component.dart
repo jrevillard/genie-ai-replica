@@ -1822,7 +1822,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                     // finalize, where the bubble renders it from. The
                     // envelope keys are camelCase, the items stay the
                     // core's snake_case verbatim.
-                    turnPause = _pauseStateOf(pauseEvent);
+                    turnPause = _pauseStateOf(pauseEvent) ?? turnPause;
                   case SseAgentVerdictEvent(translationMode: final mode):
                     // The verdict is an answer-level statement, never a
                     // line state: the answer warning renders from the
@@ -1958,7 +1958,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                     // A buffered pause is the turn's OUTCOME, not a
                     // post-chunk frame to drop: the finalize below stamps
                     // it on the message either way.
-                    turnPause = _pauseStateOf(pauseEvent);
+                    turnPause = _pauseStateOf(pauseEvent) ?? turnPause;
                   case SseAgentVerdictEvent(translationMode: final mode):
                     translationMode = mode;
                 }

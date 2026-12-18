@@ -563,6 +563,9 @@ describe('conversation store — agent pause', () => {
       expect(newer.metadata).toEqual({});
       expect(newer.queryId).toBeUndefined();
       expect(newer.isStreaming).toBe(true);
+      // The newer turn owns the conversation-level streaming state: the
+      // resumed stream's terminal frames never clear it under them.
+      expect(entry.isStreaming).toBe(true);
     });
 
     // Decide in conversation A, then load B (its own pause card) before the
@@ -602,6 +605,42 @@ describe('conversation store — agent pause', () => {
       const msg = lastMessage(store);
       expect(msg.agentPause.pauseId).toBe('pause-2');
       expect(msg.agentPause.refusal).toBeUndefined();
+    });
+
+    it('a bound stream whose turn is gone writes nothing into the open turn', async () => {
+      // The acceptance found no card for the dispatched pause (A was
+      // replaced by B): the resumed frames must be dropped, not fall back
+      // to B's newest bubble.
+      const { store, callbacks } = await decideThenSwapInB();
+      callbacks.onAccepted();
+      callbacks.onChunk('x');
+      callbacks.onMetadata({ confidence_score: 0.1, source_documents: [] });
+      callbacks.onDone({ queryId: 'q-x' });
+
+      const msg = lastMessage(store);
+      expect(msg.content).toBe('B’s answer');
+      expect(msg.metadata).toBeUndefined();
+      expect(msg.queryId).toBeUndefined();
+      expect(msg.isStreaming).toBe(false);
+    });
+
+    it('aborting the decision POST clears the in-flight window (the abort is its only terminal)', async () => {
+      // The service swallows the AbortError: neither the acceptance nor the
+      // refusal callback runs, so abortStream must clear the flag itself or
+      // every later decision and send is refused forever (#2923).
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      store.dispatch('conversation/decideAgentPause', {
+        queryId: 'q-turn-1',
+        pauseId: 'pause-1',
+        decision: { call_index: 0, approve: true }
+      });
+      expect(store.state.conversation.agentPauseDeciding).toBe(true);
+      const controller = mockSubmitDecisionStream.mock.results.at(-1).value;
+
+      store.dispatch('conversation/abortStream');
+      expect(controller.abort).toHaveBeenCalled();
+      expect(store.state.conversation.agentPauseDeciding).toBe(false);
     });
 
     it('an acceptance resets only the card it was dispatched for', async () => {

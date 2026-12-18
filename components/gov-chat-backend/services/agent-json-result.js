@@ -382,7 +382,8 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
   let transportFailed = false;
   // WHO failed, for the client status: a genuine transport error is the
   // upstream's failure (502); 504 is the BFF-attributed deadline (and the
-  // unclassified silent ending). One predicate for every status site below.
+  // unclassified silent ending). The predicate for the two sites where
+  // either side could have failed (the spoke cut, the event-less gate).
   const upstreamFailureStatus = () => (transportFailed ? 502 : 504);
   // Whether the stream delivered ANY parsed seam content (a seam event or
   // the terminal usage record). The event-less end below reads it: a stream

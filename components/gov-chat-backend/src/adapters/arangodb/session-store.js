@@ -137,6 +137,9 @@ function createSessionStore({ getDb, logger = null }) {
         LET distinctUsers = (
           FOR session IN ${SESSIONS}
             FILTER session.startTime >= ${startDate} && session.startTime <= ${endDate}
+            // An anonymous session carries no identity: a null or empty userId
+            // is not a user. Same exclusion as the analytics-collection count.
+            FILTER session.userId != null AND session.userId != ""
             COLLECT userId = session.userId
             RETURN 1
         )

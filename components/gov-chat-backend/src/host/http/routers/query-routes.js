@@ -1049,7 +1049,10 @@ module.exports = (queryService) => {
       } else if (error.statusCode && error.code) {
         res.status(error.statusCode).json({ error: error.code, message: error.message });
       } else {
-        res.status(500).json({ message: error.message });
+        // The raw text is already in the log line above (the operator's
+        // diagnostic): the client gets a fixed sentence, never internal
+        // detail from a throw below the relay.
+        res.status(500).json({ message: 'Internal server error' });
       }
     }
   });
@@ -1404,7 +1407,10 @@ module.exports = (queryService) => {
       if (error.statusCode && error.code) {
         return res.status(error.statusCode).json({ error: error.code, message: error.message });
       }
-      res.status(500).json({ message: error.message });
+      // The raw text is already in the log line above (the operator's
+      // diagnostic): the client gets a fixed sentence, never internal
+      // detail from a throw below the relay.
+      res.status(500).json({ message: 'Internal server error' });
     }
   });
 
@@ -1485,7 +1491,10 @@ module.exports = (queryService) => {
       if (error.statusCode && error.statusCode < 500) {
         return res.status(error.statusCode).json({ message: error.message });
       }
-      res.status(500).json({ message: error.message });
+      // The raw text is already in the log line above (the operator's
+      // diagnostic): the client gets a fixed sentence, never internal
+      // detail from a throw below the relay.
+      res.status(500).json({ message: 'Internal server error' });
     }
   });
 
@@ -1798,7 +1807,10 @@ module.exports = (queryService) => {
       res.json({ ...results, queries: (results.queries || []).map(clientFacingQuery) });
     } catch (error) {
       logger.error(`Error searching queries: ${error.message}`, { stack: error.stack });
-      res.status(500).json({ message: error.message });
+      // The raw text is already in the log line above (the operator's
+      // diagnostic): the client gets a fixed sentence, never internal
+      // detail from a throw below the relay.
+      res.status(500).json({ message: 'Internal server error' });
     }
   });
 

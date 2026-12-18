@@ -445,6 +445,9 @@ describe('POST /stream', () => {
 
     expect(response.status).toBe(500);
     expect(response.body.error).toBe('STREAM_ERROR');
+    // The setup throw is no upstream answer: the lane's own sentence
+    // answers, never the raw text (#2906).
+    expect(response.body.message).not.toContain('Init stream failed');
   });
 
   it('maps a typed error through its own statusCode and code', async () => {
@@ -1482,7 +1485,8 @@ describe('POST /', () => {
     const response = await authPost('/api/queries', { sessionId: 's1' });
 
     expect(response.status).toBe(500);
-    expect(response.body.message).toBe('Create failed');
+    // The fixed 500 sentence (#2942): the raw text stays in the log.
+    expect(response.body.message).toBe('Internal server error');
   });
 
   it('maps a typed error through its own statusCode and code', async () => {
@@ -1529,7 +1533,8 @@ describe('POST /', () => {
     const response = await authPost('/api/queries', { sessionId: 's1' });
 
     expect(response.status).toBe(500);
-    expect(response.body).toEqual({ message: 'vl down' });
+    // The legacy 500 shape carries the fixed sentence (#2942).
+    expect(response.body).toEqual({ message: 'Internal server error' });
   });
 
   // The flag-off wiring pin: the legacy entry only CHECKS the
@@ -1669,6 +1674,8 @@ describe('GET /:queryId', () => {
     const response = await authGet('/api/queries/q1');
 
     expect(response.status).toBe(500);
+    // The fixed 500 sentence (#2942): the raw text stays in the log.
+    expect(response.body).toEqual({ message: 'Internal server error' });
   });
 
   // ============================================================
@@ -2500,6 +2507,8 @@ describe('GET /', () => {
     const response = await authGet('/api/queries');
 
     expect(response.status).toBe(500);
+    // The fixed 500 sentence (#2942): the raw text stays in the log.
+    expect(response.body).toEqual({ message: 'Internal server error' });
   });
 });
 
@@ -3337,7 +3346,9 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
     const response = await authDecide('q1', 'pause-123', { decision: DECISION });
 
     expect(response.status).toBe(500);
-    expect(response.body.message).toBe('connection reset by peer');
+    // Honest 500 AND the fixed sentence (#2942): the raw outage text stays
+    // in the log, the body names no internal detail.
+    expect(response.body.message).toBe('Internal server error');
     expect(response.body.error).toBeUndefined();
     expect(axios.post).not.toHaveBeenCalled();
   });
@@ -3741,7 +3752,9 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
     const response = await authDecide('q1', 'pause-123', { decision: DECISION });
 
     expect(response.status).toBe(500);
-    expect(response.body.message).toBe('db down');
+    // The honest 500 carries the fixed sentence (#2942): the raw text stays
+    // in the log.
+    expect(response.body.message).toBe('Internal server error');
   });
 
   it('the agent’s pre-stream 422 resume refusal reaches the client verbatim, consuming nothing', async () => {

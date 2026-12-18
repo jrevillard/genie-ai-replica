@@ -608,14 +608,16 @@ const userProvisioningService = {
       if (refused) {
         return refused;
       }
-      logger.info(`[UserProvisioning] User re-activated: ${issSub}`);
+      // No reactivation log here: the one 'User re-activated' line lives in
+      // the end-of-run classification, after the write commits — a gate-time
+      // line would claim a reactivation the write below may never commit.
     }
 
     // Whether a recovery arm rediscovered a soft-deleted document and its
     // reactivation gate PASSED (#2889): the updateDoc below must then carry
     // the reactivation fields though the FIRST read named nothing, and the
-    // end-of-run classification must log the reactivation — the first-read
-    // gate's own 'User re-activated' line never fires on these paths.
+    // end-of-run classification must log the reactivation — the one
+    // 'User re-activated' line, first-read and recovery arms alike.
     let raceReactivation = false;
 
     // Migrate legacy user: if a user without iss_sub shares the same email,
@@ -795,12 +797,14 @@ const userProvisioningService = {
       _cache.set(issSub, { user, expiresAt: Date.now() + CACHE_TTL_MS });
     }
 
-    // Log differentiated events
-    if (raceReactivation) {
+    // Log differentiated events. The reactivation line rides the committed
+    // write — it fires only once the result stands (the write succeeded and
+    // the tombstone re-check did not remove it), never at the gates.
+    if (isReactivation || raceReactivation) {
       logger.info(`[UserProvisioning] User re-activated: ${issSub}`);
-    } else if (!isReactivation && result.created) {
+    } else if (result.created) {
       logger.info(`[UserProvisioning] User provisioned: ${issSub}`);
-    } else if (!isReactivation) {
+    } else {
       logger.info(`[UserProvisioning] User profile updated: ${issSub}`);
     }
 

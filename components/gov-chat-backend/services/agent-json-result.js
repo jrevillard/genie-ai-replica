@@ -13,6 +13,7 @@ const {
   SEAM_NO_ANSWER_MESSAGE,
   SEAM_STREAM_TERMINATED_MESSAGE,
   AGENT_SERVICE_UNAVAILABLE_MESSAGE,
+  AGENT_SERVICE_TIMEOUT_MESSAGE,
   createAgentRunAttribution,
   readUpstreamBody,
   passthroughBody,
@@ -264,7 +265,7 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     });
   } catch (error) {
     if (error?.code === 'ECONNABORTED' || error?.code === 'ERR_CANCELED') {
-      throw unavailable('Agent service unavailable or timed out');
+      throw unavailable(AGENT_SERVICE_TIMEOUT_MESSAGE);
     }
     logger.error('AgentJsonResult.upstream_request_failed', { queryId, error: error?.message });
     // The transport text is the BFF's own upstream diagnostic (it can name
@@ -528,9 +529,13 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
       return;
     }
     logger.error('AgentJsonResult.agent_stream_error', { error: error.message, queryId });
-    // The spoke branch's wording is the shared static one, never the
-    // transport's own diagnostic (masked, the log line above keeps it).
-    failure = unavailable(SEAM_STREAM_TERMINATED_MESSAGE);
+    // The spoke branch's wording names the CAUSE, never the transport's own
+    // diagnostic (masked, the log line above keeps it): a death the BFF's
+    // own deadline caused answers the timeout sentence, a genuine transport
+    // death answers the stream-cut sentence — the same classification the
+    // deadline settle branch below applies, and the same words the
+    // streaming entry answers on both teardown shapes.
+    failure = unavailable(controller.signal.aborted ? AGENT_SERVICE_TIMEOUT_MESSAGE : SEAM_STREAM_TERMINATED_MESSAGE);
     // The upstream died before the final metadata: the doc
     // keeps its versions and reads `interrupted`. Latched — a deadline
     // fire's `timed_out` is never overwritten by the abort's teardown.
@@ -601,7 +606,7 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     // This branch is reached only by a stream that SPOKE (the event-less
     // gate above took the silent ones): the client already holds part of an
     // answer, so the wording names what cut it short.
-    throw unavailable('Agent service unavailable or timed out');
+    throw unavailable(AGENT_SERVICE_TIMEOUT_MESSAGE);
   }
   // A stream that settled with text but no terminal fact is TRUNCATED (the
   // abort gate above only covers an aborted leg): persisted as a complete

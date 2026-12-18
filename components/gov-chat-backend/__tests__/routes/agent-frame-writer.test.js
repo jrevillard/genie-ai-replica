@@ -1803,6 +1803,10 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
       const frames = parseSSEEvents(response.text);
       expect(frames.some((f) => f.type === 'chunk')).toBe(true);
       expect(frames[frames.length - 1].type).toBe('error');
+      // The wording names the CAUSE: the deadline's timeout sentence, never
+      // the teardown's own diagnostic — the same sentence the JSON entry
+      // answers this death with.
+      expect(frames[frames.length - 1].message).toBe('Agent service unavailable or timed out');
       expect(frames.find((f) => f.type === 'done')).toBeUndefined();
       expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
       // The BFF-attributed deadline is an honest RELAY fact: the doc

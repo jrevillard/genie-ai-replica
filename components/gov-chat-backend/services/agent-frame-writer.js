@@ -15,6 +15,7 @@ const {
   SEAM_NO_ANSWER_MESSAGE,
   SEAM_STREAM_TERMINATED_MESSAGE,
   AGENT_SERVICE_UNAVAILABLE_MESSAGE,
+  AGENT_SERVICE_TIMEOUT_MESSAGE,
   createAgentRunAttribution,
   readUpstreamBody,
   passthroughBody,
@@ -429,7 +430,7 @@ async function proxyAgentRun({
     // and logs it as such.
     streamFinished = true;
     if (error?.code === 'ECONNABORTED' || error?.code === 'ERR_CANCELED') {
-      res.status(504).json({ error: 'AGENT_SERVICE_UNAVAILABLE', message: 'Agent service unavailable or timed out' });
+      res.status(504).json({ error: 'AGENT_SERVICE_UNAVAILABLE', message: AGENT_SERVICE_TIMEOUT_MESSAGE });
       return;
     }
     logger.error('AgentFrameWriter.upstream_request_failed', { queryId, error: error?.message });
@@ -1051,11 +1052,11 @@ async function proxyAgentRun({
   // stream answers the shared no-answer wording (the same sentence the JSON
   // entry answers with, logged under the one suffix both entries grep), and
   // a stream that DID speak is told apart from it — it holds part of an
-  // answer, and the client is told the stream was cut (the shared static
-  // wording, never the transport's own diagnostic: the raw text is the
-  // BFF's upstream diagnostic, kept in the log). The relay fact is
-  // `interrupted` on both paths (the one-shot latch keeps a deadline's
-  // earlier `timed_out`).
+  // answer, and the caller names the CAUSE (the deadline's timeout sentence
+  // or the stream-cut sentence, never the transport's own diagnostic: the
+  // raw text is the BFF's upstream diagnostic, kept in the log). The relay
+  // fact is `interrupted` on both paths (the one-shot latch keeps a
+  // deadline's earlier `timed_out`).
   const finishStreamEnding = (spokenMessage) => {
     if (!seamContentSeen) {
       // The no-answer fact under the event suffix the JSON entry and this
@@ -1109,9 +1110,12 @@ async function proxyAgentRun({
     // terminal, and the sibling JSON consumer does not flush the remainder
     // on that ending either — both entries judge the same bytes the same
     // way (the canonical rationale lives at flushTrailingFrame above).
-    // The spoke half carries the shared static wording, never the
-    // transport's own diagnostic (masked, the log line above keeps it).
-    finishStreamEnding(SEAM_STREAM_TERMINATED_MESSAGE);
+    // The spoke half's wording names the CAUSE, never the transport's own
+    // diagnostic (masked, the log line above keeps it): a death the BFF's
+    // own deadline caused answers the timeout sentence, a genuine transport
+    // death answers the stream-cut sentence — the same words on both
+    // teardown shapes and on the JSON sibling.
+    finishStreamEnding(controller.signal.aborted ? AGENT_SERVICE_TIMEOUT_MESSAGE : SEAM_STREAM_TERMINATED_MESSAGE);
   });
 
   stream.on('end', () => {
@@ -1159,7 +1163,10 @@ async function proxyAgentRun({
       doAgentTerminal();
       return;
     }
-    finishStreamEnding(SEAM_STREAM_TERMINATED_MESSAGE);
+    // Same cause classification as the 'error' path: a destroyed stream the
+    // deadline aborted answers the timeout sentence, a genuine destroy
+    // answers the stream-cut sentence.
+    finishStreamEnding(controller.signal.aborted ? AGENT_SERVICE_TIMEOUT_MESSAGE : SEAM_STREAM_TERMINATED_MESSAGE);
   });
 }
 

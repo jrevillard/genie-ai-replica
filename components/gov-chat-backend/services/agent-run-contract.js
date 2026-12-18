@@ -429,13 +429,17 @@ const SEAM_NO_ANSWER_MESSAGE = 'the upstream stream ended without an answer';
 // transport text is the BFF's own upstream diagnostic (it can name the
 // agent service's internal host and port), so it never reaches a client —
 // the log carries it. A stream that SPOKE is told apart from a silent one
-// (it holds part of an answer): the client is told the stream was cut,
-// with the same static wording the close path answers. The pre-stream
-// connect failure never established a stream: the client is told the
-// service is unavailable. ONE home for both entries, like the no-answer
+// (it holds part of an answer): a GENUINE transport death is told as the
+// stream being cut (the wording the close path answers), while a death the
+// BFF's own deadline caused is told as the timeout it was — the same
+// sentence on both entries and on both teardown shapes (an 'error' event
+// and a close-only destroyed stream). The pre-stream connect failure never
+// established a stream: the client is told the service is unavailable.
+// ONE home for all three sentences on both entries, like the no-answer
 // sentence above.
 const SEAM_STREAM_TERMINATED_MESSAGE = 'the agent stream terminated';
 const AGENT_SERVICE_UNAVAILABLE_MESSAGE = 'Agent service unavailable';
+const AGENT_SERVICE_TIMEOUT_MESSAGE = 'Agent service unavailable or timed out';
 
 /**
  * The per-run attribution writer pair both consumers share — ONE home for
@@ -597,6 +601,7 @@ module.exports = {
   SEAM_NO_ANSWER_MESSAGE,
   SEAM_STREAM_TERMINATED_MESSAGE,
   AGENT_SERVICE_UNAVAILABLE_MESSAGE,
+  AGENT_SERVICE_TIMEOUT_MESSAGE,
   createAgentRunAttribution,
   passthroughBody,
   readUpstreamBody,

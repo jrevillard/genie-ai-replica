@@ -590,6 +590,8 @@ describe('fileController', () => {
     // ingestion_task_status) — a path change must fail here loudly rather
     // than leave a duplicated literal behind.
     const config = require('../../../config/appConfig');
+    // The probe path is shared/lib's contract now, not this component's config.
+    const { TASK_STATUS_PATH } = require('../../../../../shared/lib/dataprep-task-status');
 
     beforeEach(() => {
       jest.clearAllMocks();
@@ -610,7 +612,7 @@ describe('fileController', () => {
 
     const mockTaskStatus = (alive) =>
       axios.post.mockImplementation(async (url) => {
-        if (String(url).includes(config.dataprep.taskStatusPath)) return { data: { success: true, alive } };
+        if (String(url).includes(TASK_STATUS_PATH)) return { data: { success: true, alive } };
         return { data: { success: true } };
       });
 
@@ -655,7 +657,7 @@ describe('fileController', () => {
 
     it('a failed probe (dataprep unreachable) re-ingests as before — fail open, the probe must not block the remedy', async () => {
       axios.post.mockImplementation(async (url) => {
-        if (String(url).includes(config.dataprep.taskStatusPath)) throw new Error('dataprep down');
+        if (String(url).includes(TASK_STATUS_PATH)) throw new Error('dataprep down');
         return { data: { success: true } };
       });
 

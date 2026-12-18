@@ -75,13 +75,27 @@ function harvestAuthedAxiosCallSites(dir, acc = []) {
         const window = src.slice(m.index, m.index + 300);
         acc.push({ file: path.relative(ROOT, full), line, url: window });
       }
+      // authedAxios can also be HANDED to a shared helper instead of called
+      // directly (the dataprep task-liveness probe, shared/lib). The base
+      // expression then lives in the caller's argument, so the handoff is a
+      // call site too: `helper(authedAxios, <base>, …)`. Object-literal
+      // injections (`{ authedAxios, config }`) are not HTTP targets and the
+      // `\(\s*` anchor keeps them out.
+      const handoff = /\b\w+\s*\(\s*authedAxios\s*,\s*/g;
+      while ((m = handoff.exec(src)) !== null) {
+        const line = src.slice(0, m.index).split('\n').length;
+        const window = src.slice(m.index, m.index + 300);
+        acc.push({ file: path.relative(ROOT, full), line, url: window });
+      }
     }
   }
   return acc;
 }
 
 const callSites = harvestAuthedAxiosCallSites(ROOT);
-const BASE_MARKERS = ['${config.documentRepository.url}', '${config.dataprep.url}'];
+// The bare spelling is the handoff shape: the base is passed as an
+// argument (`config.dataprep.url`), not interpolated into a path here.
+const BASE_MARKERS = ['${config.documentRepository.url}', '${config.dataprep.url}', 'config.dataprep.url'];
 
 describe('egress contract: every authedAxios call targets a configured internal service (#1358)', () => {
   test('the sweep is not vacuous — the drain call sites are all seen', () => {

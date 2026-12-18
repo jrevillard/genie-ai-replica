@@ -33,10 +33,10 @@ const config = {
 
     // This needs to be changed as it cannot be deployed on Kubernetes like this; David F
     ingestPath: '/v1/dataprep/ingest_file',
-    retractPath: '/v1/dataprep/retract_file',
-    // Task liveness probe (dataprep: ingestion_task_status) — the degraded
-    // re-ingest probes it BEFORE its destructive retract (#1262).
-    taskStatusPath: '/v1/dataprep/task_status'
+    retractPath: '/v1/dataprep/retract_file'
+    // The task-liveness probe path lives in shared/lib (dataprep-task-status)
+    // with the rest of its wire contract: the degraded re-ingest (#1262) and
+    // okf-server's ingest worker consume the same implementation.
   },
 
   // File upload configuration

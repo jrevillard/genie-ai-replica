@@ -214,7 +214,31 @@ describe('adapters/arangodb analytics-store — activity series', () => {
     expect(bindVars).toEqual({ startDate: 's', endDate: 'e', dateFormat });
     expect(query).toContain('FOR q IN queries');
     expect(query).toContain('DATE_FORMAT(q.timestamp, @dateFormat)');
-    expect(query).toContain('UNIQUE(groups[*].q.userId)');
+    expect(query).toContain('FOR u IN groups[*].q');
+    expect(query).toContain('u.userId != null AND u.userId != ""');
+    expect(query).toContain('RETURN DISTINCT u.userId');
+  });
+
+  it('excludes anonymous userIds from the uniqueUsers series but not from totalQueries (#2890)', async () => {
+    // #2661's exclusion at the third user-counting site: a null and an
+    // empty-string userId are anonymous traffic, not a user — the time
+    // series must not count them as one, while totalQueries keeps counting
+    // every query in the bucket (no top-level FILTER would do both).
+    const rows = [{ date: '2026-01-15', totalQueries: 10, uniqueUsers: 3 }];
+    const db = fakeDb();
+    db.query.mockResolvedValueOnce({ all: jest.fn().mockResolvedValue(rows) });
+    const store = createAnalyticsStore({ getDb: () => db });
+
+    await expect(store.listQueryActivityByBucket('s', 'e', 'daily')).resolves.toEqual(rows);
+
+    const [query] = db.query.mock.calls[0];
+    // The exclusion rides the uniqueUsers computation, aliased to the
+    // queries collection — the analytics-collection predicate's own string.
+    expect(query).toContain('FILTER u.userId != null AND u.userId != ""');
+    // The query count of the bucket is untouched by the user exclusion.
+    expect(query).toContain('totalQueries = LENGTH(groups)');
+    // The uniqueUsers value is the DISTINCT count of the filtered set.
+    expect(query).toContain('RETURN DISTINCT u.userId');
   });
 });
 

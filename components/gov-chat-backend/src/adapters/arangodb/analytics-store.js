@@ -7,6 +7,11 @@ const { drain } = require('./cursor');
 // over the analytics collection reads it, so the dashboard's count and the
 // unique-users metric cannot drift apart on an empty-string userId.
 const ACTIVE_USER_PREDICATE = 'a.userId != null AND a.userId != ""';
+// The same exclusion at the queries-collection site (#2890): a null and an
+// empty-string userId are anonymous traffic, not a user. Named separately
+// from ACTIVE_USER_PREDICATE — the alias differs (a vs u) — so the two
+// strings cannot be merged into one that fits only one collection.
+const QUERIES_ACTIVE_USER_PREDICATE = 'u.userId != null AND u.userId != ""';
 const COUNT_UNIQUE_USERS_AQL = `
   LET usersList = (
     FOR a IN ${ANALYTICS_COLLECTION}
@@ -207,7 +212,13 @@ const QUERY_ACTIVITY_BY_BUCKET_AQL = `
   FOR q IN ${QUERIES_COLLECTION}
     FILTER q.timestamp >= @startDate AND q.timestamp <= @endDate
     COLLECT dateGroup = DATE_FORMAT(q.timestamp, @dateFormat) INTO groups
-    LET uniqueUsers = LENGTH(UNIQUE(groups[*].q.userId))
+    LET uniqueUsers = LENGTH(
+      (
+        FOR u IN groups[*].q
+          FILTER ${QUERIES_ACTIVE_USER_PREDICATE}
+          RETURN DISTINCT u.userId
+      )
+    )
     LET totalQueries = LENGTH(groups)
     RETURN {
       date: dateGroup,

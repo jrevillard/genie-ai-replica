@@ -120,7 +120,9 @@ test.describe('Chatbot — a pause survives a newer turn and the resumed answer 
 
   test.describe.configure({ timeout: LOGIN_BUDGET_TIMEOUT_MS });
 
-  test('a newer plain turn completes under a pending pause; the card stays decidable; the resumed answer is its own bubble', async ({ page }) => {
+  test('a newer plain turn completes under a pending pause; the card stays decidable; the resumed answer is its own bubble', async ({
+    page
+  }) => {
     // The login's worst case, the pause leg, the newer turn, the resumed
     // answer — each carries its own bound above; the ceiling composes them
     // with margin.
@@ -144,10 +146,9 @@ test.describe('Chatbot — a pause survives a newer turn and the resumed answer 
     await sendMessage(page, PLAIN_QUESTION);
     await waitForBotResponse(page, { timeout: ANSWER_BUDGET_MS }); // the newer turn
     const newerAnswer = await botBubbleTextAt(page, 0);
-    expect(
-      newerAnswer,
-      `the newer turn produced its own answer (observed: ${JSON.stringify(newerAnswer)})`
-    ).not.toBe('');
+    expect(newerAnswer, `the newer turn produced its own answer (observed: ${JSON.stringify(newerAnswer)})`).not.toBe(
+      ''
+    );
 
     // THE SURVIVAL: the pause card is still up — visible, titled,
     // decidable — on its own message above the newer turn. The pre-fix

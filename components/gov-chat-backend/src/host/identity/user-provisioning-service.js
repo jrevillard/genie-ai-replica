@@ -106,32 +106,36 @@ function getDb() {
 }
 
 /**
- * The user-deletion-store port's connector, one per resolved Arango handle
- * (a WeakMap, so a fresh handle in a test or a reconnect gets its own) and
- * shape-checked when it is wired (the sibling services' lifecycle).
+ * The per-handle connector cache both store ports share: ONE WeakMap per
+ * port (a fresh handle in a test or a reconnect gets its own), the factory
+ * called once per handle, the port shape checked when it is wired (the
+ * sibling services' lifecycle).
  */
-const USER_DELETION_STORE_METHODS = [
-  'findErasedTombstone',
-  'isSoftDeleted',
-  'removeUser',
-  'markDeleted'
-];
-let _deletionStores = new WeakMap();
-
-function deletionStoreFor(db) {
-  let store = _deletionStores.get(db);
+function storeFor(db, cache, factory, portName, methods) {
+  let store = cache.get(db);
   if (!store) {
-    store = adapterFactories().createUserDeletionStore({ getDb: () => db });
-    assertPort(store, 'user-deletion-store', USER_DELETION_STORE_METHODS);
-    _deletionStores.set(db, store);
+    store = factory({ getDb: () => db });
+    assertPort(store, portName, methods);
+    cache.set(db, store);
   }
   return store;
 }
 
-/**
- * The user-provisioning-store port's connector, one per resolved Arango handle
- * (a WeakMap, like the deletion store's) and shape-checked when it is wired.
- */
+/** The user-deletion-store port's connector, one per resolved Arango handle. */
+const USER_DELETION_STORE_METHODS = ['findErasedTombstone', 'isSoftDeleted', 'removeUser', 'markDeleted'];
+let _deletionStores = new WeakMap();
+
+function deletionStoreFor(db) {
+  return storeFor(
+    db,
+    _deletionStores,
+    (deps) => adapterFactories().createUserDeletionStore(deps),
+    'user-deletion-store',
+    USER_DELETION_STORE_METHODS
+  );
+}
+
+/** The user-provisioning-store port's connector, one per resolved Arango handle. */
 const USER_PROVISIONING_STORE_METHODS = [
   'findByIdentity',
   'findLegacyUserByEmail',
@@ -141,13 +145,13 @@ const USER_PROVISIONING_STORE_METHODS = [
 let _provisioningStores = new WeakMap();
 
 function provisioningStoreFor(db) {
-  let store = _provisioningStores.get(db);
-  if (!store) {
-    store = adapterFactories().createUserProvisioningStore({ getDb: () => db });
-    assertPort(store, 'user-provisioning-store', USER_PROVISIONING_STORE_METHODS);
-    _provisioningStores.set(db, store);
-  }
-  return store;
+  return storeFor(
+    db,
+    _provisioningStores,
+    (deps) => adapterFactories().createUserProvisioningStore(deps),
+    'user-provisioning-store',
+    USER_PROVISIONING_STORE_METHODS
+  );
 }
 
 /**

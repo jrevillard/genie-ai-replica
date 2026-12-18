@@ -2,13 +2,29 @@
 // collection names and the document-id format; the chat-history service keeps
 // its logging and error policy.
 const { aql } = require('arangojs');
+const { literal } = require('arangojs/aql');
 const { documentKey } = require('./document-key');
-const { COLLECTIONS, QUERIES_COLLECTION } = require('./collections');
+const { COLLECTIONS } = require('./collections');
 const { drain } = require('./cursor');
 const { inTransaction } = require('./transaction');
-const { NotFoundError } = require('../../domain/errors');
+
 const { notFoundOr } = require('./absence');
+const { findQueryDocument } = require('./query-document');
 const { isExpectedAbsence } = require('../../../shared-lib/arango-absence');
+
+// One visibility rule for a folder edge row, as an AQL fragment: the archived
+// gate always, the parent-scope gate when a parentFolderId rides (undefined =
+// no parent filter — the child-count subqueries gate on archived alone).
+// `folderVar` is the AQL row variable the rule reads.
+function folderVisibilityFilter(includeArchived, folderVar, parentFolderId) {
+  const v = literal(folderVar);
+  const archived = aql`FILTER ${includeArchived} ? true : (${v}.isArchived == false || ${v}.isArchived == null)`;
+  if (parentFolderId === undefined) {
+    return archived;
+  }
+  return aql`${archived}
+    FILTER ${parentFolderId} != null ? ${v}.parentFolderId == ${parentFolderId} : (${v}.parentFolderId == null || ${v}.parentFolderId == "" || !HAS(${v}, "parentFolderId"))`;
+}
 
 // The last message of a conversation, used by both list readers.
 // `convRef` is an AQL fragment naming the conversation key.
@@ -42,17 +58,6 @@ function createConversationStore({ getDb }) {
   const userDocId = (userKey) => (userKey == null ? null : `users/${documentKey(userKey)}`);
   const conversationDocId = (conversationId) => `conversations/${documentKey(conversationId)}`;
   const categoryDocId = (categoryId) => `serviceCategories/${documentKey(categoryId)}`;
-  // Only the queries/ prefix names the queries collection; a foreign prefix
-  // is a miss, never a lookup of another collection's key.
-  const queryDocKey = (queryId) => {
-    const key = documentKey(queryId);
-    // A prefixed id must name exactly this collection and one key: a copied
-    // edge id (queries/q1/messages/m2) must not resolve to m2.
-    if (typeof queryId === 'string' && queryId.includes('/') && queryId !== `queries/${key}`) {
-      throw new NotFoundError(`Query ${queryId} not found`);
-    }
-    return key;
-  };
   const all = (query) => drain(getDb(), query);
   // One existence idiom for every edge collection. The AQL must answer one
   // batch (LIMIT 1): inside a transaction step only the first arangojs call
@@ -339,7 +344,7 @@ function createConversationStore({ getDb }) {
             FILTER childEdge._from == ${userIdWithPrefix}
             LET childFolder = DOCUMENT(childEdge._to)
             FILTER childFolder != null
-            FILTER ${includeArchived} ? true : (childFolder.isArchived == false || childFolder.isArchived == null)
+            FILTER ${folderVisibilityFilter(includeArchived, 'childFolder')}
             COLLECT parentFolderId = childFolder.parentFolderId WITH COUNT INTO count
             RETURN { parentFolderId, count }
         )
@@ -352,8 +357,7 @@ function createConversationStore({ getDb }) {
           // a phantom all-null row.
           FILTER folder != null
 
-          FILTER ${includeArchived} ? true : (folder.isArchived == false || folder.isArchived == null)
-          FILTER ${parentFolderId} != null ? folder.parentFolderId == ${parentFolderId} : (folder.parentFolderId == null || folder.parentFolderId == "" || !HAS(folder, "parentFolderId"))
+          ${folderVisibilityFilter(includeArchived, 'folder', parentFolderId)}
 
           LET conversationCount = LENGTH(
             FOR convEdge IN folderConversations
@@ -397,8 +401,9 @@ function createConversationStore({ getDb }) {
 
     async countUserFolders(userKey, { includeArchived = false, parentFolderId = null } = {}) {
       const userIdWithPrefix = userDocId(userKey);
-      // The same visibility filters as findUserFolders, without the projection:
-      // the create route only needs the sibling count for the next order.
+      // The same visibility filters as findUserFolders (the shared fragment
+      // below), without the projection: the create route only needs the
+      // sibling count for the next order.
       const [count] = await all(aql`
         LET n = LENGTH(
           FOR edge IN userFolders
@@ -407,8 +412,7 @@ function createConversationStore({ getDb }) {
             LET folder = DOCUMENT(edge._to)
             FILTER folder != null
 
-            FILTER ${includeArchived} ? true : (folder.isArchived == false || folder.isArchived == null)
-            FILTER ${parentFolderId} != null ? folder.parentFolderId == ${parentFolderId} : (folder.parentFolderId == null || folder.parentFolderId == "" || !HAS(folder, "parentFolderId"))
+            ${folderVisibilityFilter(includeArchived, 'folder', parentFolderId)}
             RETURN 1
         )
         RETURN n
@@ -675,15 +679,10 @@ function createConversationStore({ getDb }) {
     },
 
     async findQuery(queryId) {
-      const key = queryDocKey(queryId);
-      try {
-        return await getDb().collection(QUERIES_COLLECTION).document(key);
-      } catch (error) {
-        // A missing document is the domain 404; a 404 for a missing collection
-        // or database is an infrastructure fault and stays a 500 (the shared
-        // predicate keeps 1203 out).
-        throw notFoundOr(error, `Query ${key} not found`);
-      }
+      // The id rule and the absence grading are the shared query-document
+      // helper's (document-key.js + query-document.js): one copy in the tool
+      // dir, this adapter included.
+      return findQueryDocument(getDb(), queryId);
     },
 
     async touchConversationStats(conversationId, snippet) {
@@ -803,7 +802,7 @@ function createConversationStore({ getDb }) {
             LET childFolderCount = LENGTH(
               FOR childFolder IN folders
                 FILTER childFolder.parentFolderId == folder._key
-                FILTER ${includeArchived} ? true : (childFolder.isArchived == false || childFolder.isArchived == null)
+                ${folderVisibilityFilter(includeArchived, 'childFolder')}
                 RETURN 1
             )
 
@@ -1270,4 +1269,4 @@ if (
   throw new Error('conversation-store: the port method list drifted from the connector');
 }
 
-module.exports = { createConversationStore, CONVERSATION_STORE_METHODS };
+module.exports = { createConversationStore };

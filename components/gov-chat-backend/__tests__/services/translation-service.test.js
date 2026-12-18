@@ -40,7 +40,8 @@ jest.mock(
       debug: jest.fn()
     },
     // Re-export the real one (pure, no deps): the service reads its env
-    // policy at load time.
+    // policy at load time. The knob's parse is a deep real import — it
+    // re-reads env at each isolated registry, which the #2666 suite pins.
     parsePositiveInt: require('../../../shared/lib/validation-utils').parsePositiveInt
   }),
   { virtual: true }

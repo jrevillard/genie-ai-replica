@@ -12,17 +12,12 @@
 const { aql } = require('arangojs');
 const { assertPort } = require('../../domain/port-check');
 const { isArangoNotFound } = require('./absence');
+const { repoDocOrNull } = require('./repo-doc');
 
 function createGraphRetractStore({ getDb }) {
   const store = {
     async fetchRepoDoc(repoId) {
-      const db = await getDb();
-      try {
-        return await db.collection('okf_repositories').document(repoId);
-      } catch (err) {
-        if (!isArangoNotFound(err)) throw err;
-        return null;
-      }
+      return repoDocOrNull(getDb, 'okf_repositories', repoId);
     },
 
     async listGraphs() {

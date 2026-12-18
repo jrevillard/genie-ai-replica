@@ -31,6 +31,29 @@ const CHAT_HISTORY_METHODS = [
  * @property {(queryId: string, userId: string) => Promise<Array|{forbidden: true}|null>} findMessagesForQuery
  *   (array on success, { forbidden: true } when the query belongs to another user, null when it does not exist)
  */
+// The two ownership-gate cores the conversation/folder twins share: the
+// access assert (warn + the shared 404 that never distinguishes a foreign
+// id from a missing one) and the ownership-filtered read (a truthy row when
+// owned, null otherwise; a transport-class failure — an ArangoDB outage —
+// propagates unchanged, never disguised as a record that does not exist).
+async function assertOwnedAccess(hasAccess, kind, id, userKey) {
+  if (!(await hasAccess(id, userKey))) {
+    const Kind = kind.charAt(0).toUpperCase() + kind.slice(1);
+    logger.warn(`User key ${userKey} has no access to ${kind} ${id}`);
+    throw new NotFoundError(`${Kind} ${id} not found`);
+  }
+}
+
+async function ownedRowOrNull(hasAccess, kind, id, userKey) {
+  try {
+    const owned = await hasAccess(id, userKey);
+    return owned ? { _key: id } : null;
+  } catch (error) {
+    logger.error(`Error checking ${kind} ownership for ${id}:`, error);
+    throw error;
+  }
+}
+
 class ChatHistoryService {
   constructor() {
     if (ChatHistoryService.instance) {
@@ -286,10 +309,7 @@ class ChatHistoryService {
    * @param {String} userKey - Caller's ArangoDB user key
    */
   async assertConversationAccess(conversationId, userKey) {
-    if (!(await this.conversationStore.hasConversationAccess(conversationId, userKey))) {
-      logger.warn(`User key ${userKey} has no access to conversation ${conversationId}`);
-      throw new NotFoundError(`Conversation ${conversationId} not found`);
-    }
+    await assertOwnedAccess(this.conversationStore.hasConversationAccess, 'conversation', conversationId, userKey);
   }
 
   /**
@@ -298,10 +318,7 @@ class ChatHistoryService {
    * @param {String} userKey - Caller's ArangoDB user key
    */
   async assertFolderAccess(folderId, userKey) {
-    if (!(await this.conversationStore.hasFolderAccess(folderId, userKey))) {
-      logger.warn(`User key ${userKey} has no access to folder ${folderId}`);
-      throw new NotFoundError(`Folder ${folderId} not found`);
-    }
+    await assertOwnedAccess(this.conversationStore.hasFolderAccess, 'folder', folderId, userKey);
   }
 
   /**
@@ -317,16 +334,7 @@ class ChatHistoryService {
    * @returns {Promise<Object|null>} A truthy row when owned, null otherwise.
    */
   async getOwnedConversation(conversationId, userKey) {
-    try {
-      const owned = await this.conversationStore.hasConversationAccess(conversationId, userKey);
-      return owned ? { _key: conversationId } : null;
-    } catch (error) {
-      // A transport-class failure (an ArangoDB outage) propagates
-      // unchanged, never disguised as a record that does not exist — an
-      // outage is not a not-found.
-      logger.error(`Error checking conversation ownership for ${conversationId}:`, error);
-      throw error;
-    }
+    return ownedRowOrNull(this.conversationStore.hasConversationAccess, 'conversation', conversationId, userKey);
   }
 
   /**
@@ -338,14 +346,7 @@ class ChatHistoryService {
    * @returns {Promise<Object|null>} A truthy row when owned, null otherwise.
    */
   async getOwnedFolder(folderId, userKey) {
-    try {
-      const owned = await this.conversationStore.hasFolderAccess(folderId, userKey);
-      return owned ? { _key: folderId } : null;
-    } catch (error) {
-      // A transport-class failure propagates — see getOwnedConversation.
-      logger.error(`Error checking folder ownership for ${folderId}:`, error);
-      throw error;
-    }
+    return ownedRowOrNull(this.conversationStore.hasFolderAccess, 'folder', folderId, userKey);
   }
 
   /**

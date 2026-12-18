@@ -3,6 +3,13 @@ const path = require('path');
 const { logger, dbService, formatSize } = require('../../../shared-lib');
 const { assertPort } = require('../../domain/port-check');
 
+// The connector shape list, ONE home: the constructor (deps optional) and
+// setConnectors (the injection point, all required) walk the same pairs.
+const CONNECTOR_ASSERTS = [
+  ['collectionUsage', 'collectionUsage', ['summarizeCollectionUsage']],
+  ['maintenance', 'maintenance', ['probeConnection', 'streamCollectionDocuments']]
+];
+
 class DatabaseOperationsService {
   constructor({ collectionUsage = null, maintenance = null } = {}) {
     this.backupDir = process.env.BACKUP_DIR || path.join(process.cwd(), 'database_backups');
@@ -17,8 +24,9 @@ class DatabaseOperationsService {
     // the injection point (the hexagon's rule).
     this.collectionUsage = collectionUsage;
     this.maintenance = maintenance;
-    if (this.collectionUsage) assertPort(this.collectionUsage, 'collectionUsage', ['summarizeCollectionUsage']);
-    if (this.maintenance) assertPort(this.maintenance, 'maintenance', ['probeConnection', 'streamCollectionDocuments']);
+    for (const [key, port, methods] of CONNECTOR_ASSERTS) {
+      if (this[key]) assertPort(this[key], port, methods);
+    }
     logger.info('DatabaseOperationsService constructor called');
   }
 
@@ -29,8 +37,10 @@ class DatabaseOperationsService {
    * @param {Object} deps.maintenance - database-maintenance adapter
    */
   setConnectors({ collectionUsage, maintenance }) {
-    assertPort(collectionUsage, 'collectionUsage', ['summarizeCollectionUsage']);
-    assertPort(maintenance, 'maintenance', ['probeConnection', 'streamCollectionDocuments']);
+    const deps = { collectionUsage, maintenance };
+    for (const [key, port, methods] of CONNECTOR_ASSERTS) {
+      assertPort(deps[key], port, methods);
+    }
     this.collectionUsage = collectionUsage;
     this.maintenance = maintenance;
   }

@@ -298,7 +298,7 @@ export default {
    */
   submitDecisionStream(queryId, pauseId, decision, callbacks) {
     const controller = new AbortController();
-    const baseUrl = window.APP_CONFIG?.apiUrl || process.env.VUE_APP_API_URL || 'http://localhost:3000/api';
+    const baseUrl = apiClient.urlFor('');
     const url = `${baseUrl}/queries/${encodeURIComponent(queryId)}/agent-pause/${encodeURIComponent(pauseId)}/decision`;
 
     const idle = buildIdleWatch(controller, callbacks);

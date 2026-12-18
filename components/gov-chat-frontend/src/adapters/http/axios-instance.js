@@ -137,9 +137,9 @@ async function handleResponseError(error, retry) {
             // The retried request re-enters this interceptor: a second 401
             // skips the refresh branch (._retryCount is set) and comes back
             // normalized to the {status, ...} envelope, which carries NO
-            // .response. Read the status from both shapes, or a retried 401
-            // looks like a server-side problem.
-            const retryStatus = retryError.response ? retryError.response.status : (retryError.status ?? null);
+            // .response. The shared two-shape read (this module's own
+            // helper), or a retried 401 looks like a server-side problem.
+            const retryStatus = httpErrorStatus(retryError);
             if (retryStatus !== 401) {
               return Promise.reject(retryError);
             }

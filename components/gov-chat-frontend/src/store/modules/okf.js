@@ -3067,12 +3067,9 @@ const actions = {
         return { ok: false, code: 'UNAVAILABLE' };
       }
       const rows = Array.isArray(page.concepts) ? page.concepts : [];
-      let titleFailed = false;
-      try {
-        titleFailed = await translateBrowserRows(rows);
-      } catch {
-        titleFailed = true;
-      }
+      // The helper swallows its own throws into the flag (the swallow IS
+      // the flag) — no call-site guard.
+      const titleFailed = await translateBrowserRows(rows);
       if (stale()) return { ok: true, stale: true };
       commit('appendBrowserConcepts', { repoId, rows });
       const total = typeof page.total === 'number' ? page.total : rows.length;
@@ -3112,12 +3109,9 @@ const actions = {
         return { ok: false, code: 'UNAVAILABLE' };
       }
       const rows = Array.isArray(page.concepts) ? page.concepts : [];
-      let titleFailed = false;
-      try {
-        titleFailed = await translateBrowserRows(rows);
-      } catch {
-        titleFailed = true;
-      }
+      // The helper swallows its own throws into the flag (the swallow IS
+      // the flag) — no call-site guard.
+      const titleFailed = await translateBrowserRows(rows);
       if (stale()) return { ok: true, stale: true };
       commit('appendBrowserConcepts', { repoId, rows });
       const total = typeof page.total === 'number' ? page.total : state.browser.concepts.length;

@@ -167,12 +167,7 @@
              headless mount gets the dedicated variant paragraph instead,
              which already names the Editor handoff. -->
         <span v-if="readOnly && head" class="okf-headtest__ro-hint">
-          {{
-            translate(
-              'okf.testingLab.readOnlyHint',
-              'Read-only — this control is an edit affordance; launch the Testing Lab from the Editor view to use it.'
-            )
-          }}
+          {{ readOnlyHintText }}
         </span>
         <div v-if="!readOnly" class="okf-headtest__pane-actions">
           <DsButton variant="secondary" small :disabled="busy" @click="onRebuild">
@@ -1133,12 +1128,7 @@
                tags suppress the repo's own subject). Hidden in the wizard
                (readOnly — the fix writes tags). -->
           <span v-if="readOnly && hasExplainableFailures" class="okf-headtest__ro-hint">
-            {{
-              translate(
-                'okf.testingLab.readOnlyHint',
-                'Read-only — this control is an edit affordance; launch the Testing Lab from the Editor view to use it.'
-              )
-            }}
+            {{ readOnlyHintText }}
           </span>
           <div v-if="!readOnly && hasExplainableFailures" class="okf-headtest__pane-actions">
             <DsButton
@@ -1170,12 +1160,7 @@
                recent runs, simulated against the gate before anything is
                recommended. Independent of the per-run batch advice. -->
           <span v-if="readOnly" class="okf-headtest__ro-hint">
-            {{
-              translate(
-                'okf.testingLab.readOnlyHint',
-                'Read-only — this control is an edit affordance; launch the Testing Lab from the Editor view to use it.'
-              )
-            }}
+            {{ readOnlyHintText }}
           </span>
           <div v-if="!readOnly" class="okf-headtest__pane-actions">
             <DsButton variant="secondary" small :disabled="busy !== null || advisorLoading" @click="onRecommend">
@@ -2353,6 +2338,15 @@ export default {
     };
   },
   computed: {
+    /** The three read-only hint spans share one text: the i18n key and its
+     * long fallback live once (the spans vary only in their v-if). */
+    readOnlyHintText() {
+      return this.translate(
+        'okf.testingLab.readOnlyHint',
+        'Read-only — this control is an edit affordance; launch the Testing Lab from the Editor view to use it.'
+      );
+    },
+
     /** 1-8g-x: what the run bar says. The phase comes from the server, so the
      * label names the actual stage ("scoring routes" / "checking the corpus")
      * instead of a generic spinner caption. */

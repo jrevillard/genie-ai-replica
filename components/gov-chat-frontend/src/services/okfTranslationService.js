@@ -76,6 +76,32 @@ function memoBody(key, value) {
  * @returns {Promise<{ok: boolean, text: string}>} ok:false carries the
  *   original text — the caller renders it unchanged.
  */
+// The one markdown-translate call both memoized arms share: the endpoint,
+// payload, non-empty validation and the warn-traced failure. `label` names
+// the caller in the warn (ops needs to tell a dead backend from an
+// unsupported locale).
+async function translateMarkdownDoc(markdown, locale, label) {
+  try {
+    const res = await apiClient.create(
+      'translate/markdown',
+      { markdown, source_lang: SOURCE_LANG, target_lang: locale },
+      CALL_OPTIONS
+    );
+    const translated = res && res.data && res.data.translated_markdown;
+    return typeof translated === 'string' && translated.length > 0
+      ? { ok: true, text: translated }
+      : { ok: false, text: markdown };
+  } catch (err) {
+    // The refusal and the outage land in the same arm: the original, kept.
+    console.warn(
+      `[okfTranslationService] translate/markdown failed for ${label}:`,
+      (err && err.status) || 'no status',
+      (err && err.message) || err
+    );
+    return { ok: false, text: markdown };
+  }
+}
+
 export async function translateConceptBody(repoId, conceptId, markdown, locale) {
   if (!needsTranslation(locale) || !markdown) return { ok: false, text: markdown || '' };
   const key = `${locale}:${repoId}:${conceptId}`;
@@ -88,29 +114,7 @@ export async function translateConceptBody(repoId, conceptId, markdown, locale) 
     bodyMemo.set(key, hit);
     return { ...hit };
   }
-  let result;
-  try {
-    const res = await apiClient.create(
-      'translate/markdown',
-      { markdown, source_lang: SOURCE_LANG, target_lang: locale },
-      CALL_OPTIONS
-    );
-    const translated = res && res.data && res.data.translated_markdown;
-    result =
-      typeof translated === 'string' && translated.length > 0
-        ? { ok: true, text: translated }
-        : { ok: false, text: markdown };
-  } catch (err) {
-    // The refusal and the outage land in the same arm: the original, kept
-    // — but the failure leaves a trace (ops needs to tell a dead backend
-    // from an unsupported locale).
-    console.warn(
-      `[okfTranslationService] translate/markdown failed for ${repoId}/${conceptId}:`,
-      (err && err.status) || 'no status',
-      (err && err.message) || err
-    );
-    result = { ok: false, text: markdown };
-  }
+  const result = await translateMarkdownDoc(markdown, locale, `${repoId}/${conceptId}`);
   if (result.ok) memoBody(key, result);
   return result;
 }
@@ -132,26 +136,7 @@ export async function translateFaq(markdown, locale) {
   // uncapped and never iterated — no recency refresh to mimic (titleMemo's
   // read shape, not bodyMemo's bounded-LRU one)
   if (hit) return { ...hit };
-  let result;
-  try {
-    const res = await apiClient.create(
-      'translate/markdown',
-      { markdown, source_lang: SOURCE_LANG, target_lang: locale },
-      CALL_OPTIONS
-    );
-    const translated = res && res.data && res.data.translated_markdown;
-    result =
-      typeof translated === 'string' && translated.length > 0
-        ? { ok: true, text: translated }
-        : { ok: false, text: markdown };
-  } catch (err) {
-    console.warn(
-      `[okfTranslationService] translate/markdown failed for faq/${locale}:`,
-      (err && err.status) || 'no status',
-      (err && err.message) || err
-    );
-    result = { ok: false, text: markdown };
-  }
+  const result = await translateMarkdownDoc(markdown, locale, `faq/${locale}`);
   if (result.ok) faqMemo.set(key, result);
   return result;
 }

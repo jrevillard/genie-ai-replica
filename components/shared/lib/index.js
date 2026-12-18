@@ -34,8 +34,7 @@ module.exports = {
   formatSize,
   readCollectionUsage,
   createClientCredentialsMinter,
-  parseOkfScope: okfScope.parseOkfScope,
+  // parseOkfScope / OKF_SCOPE_LEVELS / SIGNATURE_VERIFIED_DETAIL stay deep
+  // imports of their leaf modules — no component consumes them via the barrel.
   parseOkfScopes: okfScope.parseOkfScopes,
-  OKF_SCOPE_LEVELS: okfScope.LEVELS,
-  SIGNATURE_VERIFIED_DETAIL: authMarkers.SIGNATURE_VERIFIED_DETAIL
 };

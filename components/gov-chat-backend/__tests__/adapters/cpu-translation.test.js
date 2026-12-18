@@ -10,9 +10,11 @@ jest.mock('worker_threads', () => ({ Worker: jest.fn(() => mockWorker) }));
 jest.mock(
   '../../shared-lib',
   () => ({
-    // The real helper, not a copy: the timeout knob's parser is the thing
+    // The real helpers, not copies: the timeout knob's parser is the thing
     // under test (its clamping and fallback are pinned by its own suite).
     ...jest.requireActual('../../../shared/lib/validation-utils'),
+    parseTranslationTimeoutMs: jest.requireActual('../../../shared/lib/translation-timeout-knob')
+      .parseTranslationTimeoutMs,
     logger: { info: jest.fn(), error: jest.fn(), warn: jest.fn(), debug: jest.fn() }
   }),
   { virtual: true }

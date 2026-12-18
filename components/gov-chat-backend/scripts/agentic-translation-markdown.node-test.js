@@ -31,8 +31,8 @@ const remarkParse = require('remark-parse').default;
 const remarkStringify = require('remark-stringify').default;
 const { visit } = require('unist-util-visit');
 
-const { normalizeInlineSpacing } = require('../services/translation/markdown-normalize');
-const { splitEdges } = require('../services/translation/text-edges');
+const { normalizeInlineSpacing } = require('../src/domain/translation/markdown-normalize');
+const { splitEdges } = require('../src/domain/translation/text-edges');
 
 test('the leg markdown pipeline loads the real packages and round-trips its discipline', () => {
   const input = 'First point. **Bold** tail';

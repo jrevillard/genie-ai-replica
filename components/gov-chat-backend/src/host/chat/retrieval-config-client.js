@@ -307,6 +307,8 @@ function freshLastGoodConfig() {
   return Date.now() - _lastGoodConfig.captured_at > LKG_MAX_AGE_MS ? null : _lastGoodConfig;
 }
 
+// Internal — the egress guard (wave 2) pins this through the module's
+// exports only when its test lands; until then no test references it.
 async function fetchUpstream(path, bearerHeader, correlationId) {
   // Egress guard (review 2026-10-29): `path` is a hard-coded constant at
   // every call site today — reject anything that could turn the fixed-base
@@ -601,7 +603,6 @@ module.exports = {
   _internals: {
     effectiveScopesKey,
     parseOkfScopes,
-    fetchUpstream, // exposed so the egress guard (wave 2) can be pinned by a test
     REQUEST_TIMEOUT_MS,
     LKG_MAX_AGE_MS
   }

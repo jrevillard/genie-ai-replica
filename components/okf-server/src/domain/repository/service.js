@@ -150,39 +150,25 @@ function createRepositoryService(deps) {
 
   // The three counts are INDEPENDENT reads over the same page (each one
   // filters the concept meta rows by its own status), so they run
-  // TOGETHER: one round trip's latency instead of three.
-  async function attachIndexingPending(rows) {
+  // TOGETHER: one round trip's latency instead of three. One attach core:
+  // the empty guard, the fail-soft catch and the row mutation are the same;
+  // the status filter, the field and the warn label vary.
+  async function attachCount(rows, field, status, label) {
     if (!Array.isArray(rows) || rows.length === 0) return;
     try {
-      const counts = await store.metaCounts({ ids: rows.map((r) => r.repo_id), status: 'parsed' });
+      const query = { ids: rows.map((r) => r.repo_id) };
+      if (status) query.status = status;
+      const counts = await store.metaCounts(query);
       const byRepo = new Map(counts.map((c) => [c.repo_id, c.n]));
-      for (const r of rows) r.indexing_pending = byRepo.get(r.repo_id) || 0;
+      for (const r of rows) r[field] = byRepo.get(r.repo_id) || 0;
     } catch (err) {
-      deps.logger.warn('indexing_pending attach failed (non-fatal)', { error: err.message });
+      deps.logger.warn(`${label} attach failed (non-fatal)`, { error: err.message });
     }
   }
 
-  async function attachFailedCounts(rows) {
-    if (!Array.isArray(rows) || rows.length === 0) return;
-    try {
-      const counts = await store.metaCounts({ ids: rows.map((r) => r.repo_id), status: 'failed' });
-      const byRepo = new Map(counts.map((c) => [c.repo_id, c.n]));
-      for (const r of rows) r.failed_count = byRepo.get(r.repo_id) || 0;
-    } catch (err) {
-      deps.logger.warn('failed_count attach failed (non-fatal)', { error: err.message });
-    }
-  }
-
-  async function attachConceptCounts(rows) {
-    if (!Array.isArray(rows) || rows.length === 0) return;
-    try {
-      const counts = await store.metaCounts({ ids: rows.map((r) => r.repo_id) });
-      const byRepo = new Map(counts.map((c) => [c.repo_id, c.n]));
-      for (const r of rows) r.concept_count = byRepo.get(r.repo_id) || 0;
-    } catch (err) {
-      deps.logger.warn('concept_count attach failed (non-fatal)', { error: err.message });
-    }
-  }
+  const attachIndexingPending = (rows) => attachCount(rows, 'indexing_pending', 'parsed', 'indexing_pending');
+  const attachFailedCounts = (rows) => attachCount(rows, 'failed_count', 'failed', 'failed_count');
+  const attachConceptCounts = (rows) => attachCount(rows, 'concept_count', null, 'concept_count');
 
   const service = {
     LIFECYCLE_STATES,

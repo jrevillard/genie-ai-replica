@@ -4,7 +4,10 @@
 // through verbatim. On the CPU fallback, a foreign-language passage in a
 // document may come back translated. Best-effort only (David, 2026-12-12);
 // the GPU path is the production backend and carries the instruction.
-const { logger, parsePositiveInt } = require('../../../shared-lib');
+const { logger } = require('../../../shared-lib');
+// The knob's parse is a leaf of shared-lib, imported deep: it stays real
+// under the suites that mock the barrel.
+const { parseTranslationTimeoutMs } = require('../../../shared-lib/translation-timeout-knob');
 const { Worker } = require('worker_threads');
 const path = require('path');
 const { languageForLog } = require('../../domain/translation/language-log');
@@ -18,12 +21,10 @@ const { ownLanguageCode, hasOwnLanguage, supportedLanguages } = require('../../d
 // the default; values above 2^31-1 saturate at Node's setTimeout ceiling
 // (the largest delay it can arm). The timer rejects the PENDING
 // translation — it never touches another one (#2610).
-const rawTimeoutMs = process.env.TRANSLATION_TIMEOUT_MS;
-const TRANSLATION_TIMEOUT_MS = parsePositiveInt(
-  rawTimeoutMs !== undefined && /^\d+$/.test(rawTimeoutMs) ? rawTimeoutMs : undefined,
-  3600000,
-  { min: 1, max: 2147483647 }
-);
+// The per-call wait arms the SAME TRANSLATION_TIMEOUT_MS bound the
+// translation service races against — the shared parse (the
+// translation-timeout-knob rule, #2799), so all the bounds move together.
+const { value: TRANSLATION_TIMEOUT_MS, raw: rawTimeoutMs } = parseTranslationTimeoutMs();
 // Say what the knob resolved to: a misconfigured value (garbage → default,
 // above the ceiling → saturation) must not silently become a different
 // bound than the operator set.

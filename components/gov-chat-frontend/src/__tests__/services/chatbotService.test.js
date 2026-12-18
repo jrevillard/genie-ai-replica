@@ -1102,7 +1102,9 @@ describe('chatbotService', () => {
       await flush();
 
       expect(mockFetch).toHaveBeenCalledWith(
-        'http://localhost:3000/api/queries/q-turn-1/agent-pause/pause-1/decision',
+        // The base rides the adapter's ONE resolution (the same frozen base
+        // every other call site in this service posts against).
+        '/api/queries/q-turn-1/agent-pause/pause-1/decision',
         expect.objectContaining({
           method: 'POST',
           headers: expect.objectContaining({

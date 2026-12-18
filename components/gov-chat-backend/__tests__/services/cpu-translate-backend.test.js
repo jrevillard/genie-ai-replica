@@ -11,7 +11,8 @@ jest.mock(
   '../../shared-lib',
   () => ({
     // parsePositiveInt comes from the shared mock (the real pure function):
-    // the backend destructures it from the barrel for the #2666 knob.
+    // the backend destructures it from the barrel for its env knobs. The
+    // #2666 knob's parse is a deep real import — no mock entry needed.
     ...require('../mocks/shared-lib'),
     logger: {
       info: jest.fn(),

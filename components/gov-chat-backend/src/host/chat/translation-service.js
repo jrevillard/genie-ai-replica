@@ -1,5 +1,8 @@
 const { assertPort } = require('../../domain/port-check');
 const { logger, parsePositiveInt } = require('../../../shared-lib');
+// The knob's parse is a leaf of shared-lib, imported deep: it stays real
+// under the suites that mock the barrel.
+const { parseTranslationTimeoutMs } = require('../../../shared-lib/translation-timeout-knob');
 const nodeCrypto = require('crypto'); // For generating cache key
 
 const { normalizeInlineSpacing } = require('../../domain/translation/markdown-normalize');
@@ -32,20 +35,12 @@ const cacheEnabled = process.env.TRANSLATION_CACHE === 'on';
 const translationBackend = process.env.TRANSLATION_BACKEND || 'auto';
 
 // The outer race below bounds ONE translation (the whole markdown pipeline,
-// backend calls included). Default 1 hour for large documents;
-// TRANSLATION_TIMEOUT_MS shortens it for a deployment whose callers carry a
-// tighter HTTP deadline than that (#2666) — the same knob the CPU backend
-// reads for its own per-call bound, so both bounds move together. Only the
-// PLAIN DECIMAL INTEGER spelling is honored: parseInt would read '5e9' as
-// 5 — a 5 ms bound nobody asked for. Values below 1 fall back to the
-// default; values above 2^31-1 saturate at Node's setTimeout ceiling (the
-// largest delay it can arm).
-const rawTimeoutMs = process.env.TRANSLATION_TIMEOUT_MS;
-const TRANSLATION_TIMEOUT_MS = parsePositiveInt(
-  rawTimeoutMs !== undefined && /^\d+$/.test(rawTimeoutMs) ? rawTimeoutMs : undefined,
-  3600000,
-  { min: 1, max: 2147483647 }
-);
+// backend calls included). The TRANSLATION_TIMEOUT_MS parse is the shared
+// translation-timeout-knob rule (#2799) — the same value the CPU backend's
+// per-call wait arms, so all the bounds move together. Default 1 hour for
+// large documents; the knob shortens it for a deployment whose callers
+// carry a tighter HTTP deadline (#2666).
+const { value: TRANSLATION_TIMEOUT_MS, raw: rawTimeoutMs } = parseTranslationTimeoutMs();
 // Say what the knob resolved to: a misconfigured value (garbage → default,
 // above the ceiling → saturation) must not silently become a different
 // bound than the operator set.

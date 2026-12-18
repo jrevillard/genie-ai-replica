@@ -31,7 +31,6 @@ const COLLECTIONS = Object.freeze({
   CATEGORY_SERVICES: 'categoryServices',
   SERVICE_TRANSLATIONS: 'serviceTranslations',
   SERVICE_CATEGORY_TRANSLATIONS: 'serviceCategoryTranslations',
-  CATEGORY_TRANSLATIONS: 'categoryTranslations',
   SERVICE_TRANSLATIONS_EDGE: 'serviceTranslationsEdge',
   SERVICE_CATEGORY_TRANSLATIONS_EDGE: 'serviceCategoryTranslationsEdge'
 });

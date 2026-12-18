@@ -4637,10 +4637,14 @@ test:okf-server-integration:
         ARANGO_NO_AUTH: "1"
     - name: quay.io/keycloak/keycloak:26.8.2
       alias: keycloak
-      command: ["start-dev", "--http-port=8080"]
-      variables:
-        KC_BOOTSTRAP_ADMIN_USERNAME: admin
-        KC_BOOTSTRAP_ADMIN_PASSWORD: ci-keycloak-placeholder
+      # Bootstrap creds through the command (general options, documented as
+      # CLI equivalents of KC_BOOTSTRAP_ADMIN_*): the container's own startup
+      # args are the channel that provably reaches it.
+      command:
+        - start-dev
+        - --http-port=8080
+        - --bootstrap-admin-username=admin
+        - --bootstrap-admin-password=ci-keycloak-placeholder
     - name: $DOCREPO_IMAGE_DIGEST
       alias: doc-repo
       # The runner allows only if-not-present; the name is a digest (resolved

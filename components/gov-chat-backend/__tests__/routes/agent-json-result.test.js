@@ -199,6 +199,13 @@ const relayPatch = (callIndex = 0) => {
   });
   return arg.bindVars.value1;
 };
+// EVERY relay write this run made. The one-shot latch keeps the FIRST
+// fact, so a second write would be a second row here — the count is the
+// pin (reading one patch cannot see a later overwrite).
+const relayWrites = () =>
+  queryService.db.query.mock.calls
+    .map((call) => call[0])
+    .filter((arg) => arg.query.includes('MERGE(doc.metadata || {}') && !arg.query.includes('agent_run'));
 let analytics;
 
 beforeEach(() => {
@@ -498,6 +505,180 @@ describe('POST /api/queries — the agentic success contract', () => {
     // The LAST relay write is this branch's: an earlier error-path write
     // records the same value, so the first call cannot discriminate it.
     expect(relayPatch(queryService.db.query.mock.calls.length - 1).relay_outcome).toBe('interrupted');
+  });
+
+  it('a silent stream that dies on a transport error answers the no-answer contract, not the raw transport text', async () => {
+    // The upstream died before a single byte of seam content arrived. The
+    // client gets the SAME sentence the clean-end and close endings give
+    // it — the shared no-answer wording — and never the transport's own
+    // diagnostics ('socket hang up' is our upstream's failure mode, not the
+    // caller's business). The raw text stays in the log for the operator.
+    const mockStream = new Readable({ read() {} });
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
+
+    const responsePromise = postQuery();
+    responsePromise.catch(() => {});
+    for (let i = 0; i < 200 && mockStream.listenerCount('data') === 0; i++) {
+      await new Promise(setImmediate);
+    }
+    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
+    mockStream.emit('error', new Error('socket hang up'));
+
+    const response = await responsePromise;
+
+    expect(response.status).toBe(504);
+    expect(response.body).toEqual({
+      error: 'AGENT_SERVICE_UNAVAILABLE',
+      message: 'the upstream stream ended without an answer'
+    });
+    expect(collections.update).not.toHaveBeenCalled();
+    // The upstream died before any metadata: the honest RELAY outcome is
+    // `interrupted` (the BFF's own classification, ADR-017 D5).
+    expect(relayPatch(queryService.db.query.mock.calls.length - 1).relay_outcome).toBe('interrupted');
+    // The raw transport text never reaches the client — the log keeps it.
+    const { logger } = require('../mocks/shared-lib');
+    expect(logger.error).toHaveBeenCalledWith(
+      'AgentJsonResult.agent_stream_error',
+      expect.objectContaining({ error: 'socket hang up' })
+    );
+  });
+
+  it("a silent stream the wall-clock aborts answers the no-answer contract, and the outcome stays the deadline's", async () => {
+    // The deadline fired on a stream that never spoke: the client gets the
+    // shared no-answer sentence (same as every other silent ending), while
+    // the RELAY outcome keeps the honest fact — the deadline fired FIRST, so
+    // the one-shot latch keeps its `timed_out` and the teardown's
+    // `interrupted` never overwrites it. The message and the outcome are
+    // different fields for different audiences: the client is told there was
+    // no answer, the operator is told the run timed out.
+    process.env.AGENT_UPSTREAM_TIMEOUT_MS = '40000';
+    jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
+    try {
+      const mockStream = new Readable({ read() {} });
+      let capturedSignal = null;
+      axios.post.mockImplementation((_url, _body, opts) => {
+        capturedSignal = opts.signal;
+        return Promise.resolve({ status: 200, headers: {}, data: mockStream });
+      });
+
+      const responsePromise = postQuery();
+      responsePromise.catch(() => {});
+      for (let i = 0; i < 200 && mockStream.listenerCount('data') === 0; i++) {
+        await new Promise(setImmediate);
+      }
+      expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
+      // NO seam content at all — the stream never spoke.
+      jest.advanceTimersByTime(40000);
+      expect(capturedSignal.aborted).toBe(true);
+      mockStream.emit('close'); // the destroyed socket reports 'close' alone
+
+      const response = await responsePromise;
+
+      expect(response.status).toBe(504);
+      expect(response.body).toEqual({
+        error: 'AGENT_SERVICE_UNAVAILABLE',
+        message: 'the upstream stream ended without an answer'
+      });
+      expect(collections.update).not.toHaveBeenCalled();
+      // The deadline fired before the teardown: the latch keeps ITS fact —
+      // and keeps it the ONLY relay write (a second write would overwrite
+      // the timeout with the teardown's 'interrupted').
+      expect(relayWrites()).toHaveLength(1);
+      expect(relayWrites()[0].bindVars.value1.relay_outcome).toBe('timed_out');
+    } finally {
+      jest.useRealTimers();
+      delete process.env.AGENT_UPSTREAM_TIMEOUT_MS;
+    }
+  });
+
+  it('a last frame that lost its trailing newline still counts as spoken', async () => {
+    // The upstream's last frame arrived without its '\n\n' terminator and the
+    // socket was then destroyed ('close' alone). The trailing frame is still
+    // a frame: the entry flushes it at its settle point BEFORE judging the
+    // stream, so the verdict matches the streaming sibling's. Without the
+    // flush this entry would call a stream that delivered something 'ended
+    // without an answer'.
+    const mockStream = new Readable({ read() {} });
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
+
+    const responsePromise = postQuery();
+    responsePromise.catch(() => {});
+    for (let i = 0; i < 200 && mockStream.listenerCount('data') === 0; i++) {
+      await new Promise(setImmediate);
+    }
+    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
+    // NO trailing newline: the frame sits in the buffer, unparsed.
+    mockStream.push(`data: ${JSON.stringify(envelope('text_message_content', { text: 'partial' }, { seq: 0 }))}`);
+    await new Promise(setImmediate);
+    mockStream.emit('close'); // close ALONE — no 'end', no 'error'
+
+    const response = await responsePromise;
+
+    // It SPOKE: the answer is delivered (truncated — no terminal fact).
+    expect(response.status).toBe(201);
+    expect(response.body.response).toBe('partial');
+  });
+
+  it('a last frame cut before its newline is NOT counted when the transport itself failed', async () => {
+    // The transport error owns the terminal: the failure slot is set, so the
+    // remainder is not flushed and the trailing frame the socket cut before
+    // its newline does not count as arrived. The streaming sibling skips the
+    // flush on that ending too — the two entries judge the same bytes the
+    // same way.
+    const mockStream = new Readable({ read() {} });
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
+
+    const responsePromise = postQuery();
+    responsePromise.catch(() => {});
+    for (let i = 0; i < 200 && mockStream.listenerCount('data') === 0; i++) {
+      await new Promise(setImmediate);
+    }
+    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
+    // NO trailing newline: the frame sits in the buffer, unparsed.
+    mockStream.push(`data: ${JSON.stringify(envelope('text_message_content', { text: 'partial' }, { seq: 0 }))}`);
+    await new Promise(setImmediate);
+    mockStream.emit('error', new Error('socket hang up'));
+
+    const response = await responsePromise;
+
+    // The same verdict the streaming entry gives these bytes: the no-answer
+    // sentence, and no transport text.
+    expect(response.status).toBe(504);
+    expect(response.body).toEqual({
+      error: 'AGENT_SERVICE_UNAVAILABLE',
+      message: 'the upstream stream ended without an answer'
+    });
+    expect(collections.update).not.toHaveBeenCalled();
+  });
+
+  it('a trailing run_error cut before its newline does not discard the completed answer on a transport failure', async () => {
+    // The answer is complete (the run reached its terminal) and the socket
+    // then failed, with a run_error frame cut before its trailing newline.
+    // The transport failure owns the terminal: the remainder is not flushed,
+    // so the cut frame does not count — the same verdict the streaming
+    // sibling gives these bytes, and the completed answer stands (the run's
+    // error does not replace it).
+    const mockStream = new Readable({ read() {} });
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
+
+    const responsePromise = postQuery();
+    responsePromise.catch(() => {});
+    for (let i = 0; i < 200 && mockStream.listenerCount('data') === 0; i++) {
+      await new Promise(setImmediate);
+    }
+    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
+    mockStream.push(`data: ${JSON.stringify(envelope('text_message_content', { text: 'hi' }, { seq: 0 }))}\n\n`);
+    mockStream.push(`data: ${JSON.stringify(envelope('run_finished', { outcome: 'answered' }, { seq: 1 }))}\n\n`);
+    await new Promise(setImmediate);
+    // NO trailing newline: the frame sits in the buffer, unparsed.
+    mockStream.push(`data: ${JSON.stringify(envelope('run_error', { message: 'late boom' }, { seq: 2 }))}`);
+    await new Promise(setImmediate);
+    mockStream.emit('error', new Error('socket hang up'));
+
+    const response = await responsePromise;
+
+    expect(response.status).toBe(201);
+    expect(response.body.response).toBe('hi');
   });
 
   it('a run finishing with zero text events answers 201 with the empty response, doc answered', async () => {
@@ -910,6 +1091,12 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
 
     expect(response.status).toBe(504);
     expect(response.body.error).toBe('AGENT_SERVICE_UNAVAILABLE');
+    // The SPOKE half of the two-sided contract: a stream that delivered
+    // something keeps the transport text (it holds part of an answer, and
+    // the client is told what cut it short). The silent half is pinned by
+    // the sibling test below — one side unguarded would let a later change
+    // answer a partly-delivered answer with "ended without an answer".
+    expect(response.body.message).toBe('aborted');
     // The ONE honest outcome is the deadline's: the abort's
     // stream teardown reports interrupted, but the deadline fired first and
     // the latch keeps the fact that actually ended the run (the write is
@@ -993,6 +1180,60 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
 
       const response = await responsePromise;
       expect(response.status).toBe(504);
+    } finally {
+      jest.useRealTimers();
+      delete process.env.AGENT_UPSTREAM_TIMEOUT_MS;
+    }
+  });
+
+  it('a deadline abort after the answer still flushes a trailing usage record cut before its newline', async () => {
+    // The deadline fired on a run whose answer was in hand: the abort is the
+    // BFF's own teardown, NOT a transport failure — the remainder flush
+    // still runs there (the sibling's destroyed-stream ending), so the
+    // usage record cut before its trailing newline counts and the doc keeps
+    // the run's own outcome instead of the 'answered' fallback a dropped
+    // record would fabricate.
+    process.env.AGENT_UPSTREAM_TIMEOUT_MS = '40000';
+    jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
+    try {
+      const mockStream = new Readable({ read() {} });
+      let capturedSignal = null;
+      axios.post.mockImplementation((_url, _body, opts) => {
+        capturedSignal = opts.signal;
+        return Promise.resolve({ status: 200, headers: {}, data: mockStream });
+      });
+
+      const responsePromise = postQuery();
+      responsePromise.catch(() => {});
+      for (let i = 0; i < 200 && mockStream.listenerCount('data') === 0; i++) {
+        await new Promise(setImmediate);
+      }
+      mockStream.push(
+        `data: ${JSON.stringify(envelope('text_message_content', { text: 'Hello world.' }, { seq: 0 }))}\n\n`
+      );
+      mockStream.push(`data: ${JSON.stringify(envelope('run_finished', { outcome: 'answered' }, { seq: 1 }))}\n\n`);
+      await new Promise(setImmediate);
+      // The terminal usage record, cut before its trailing newline.
+      mockStream.push(`data: ${JSON.stringify({ usage_record: { ...USAGE_RECORD, outcome: 'budget_exhausted' } })}`);
+      await new Promise(setImmediate);
+      // The unbounded teardown window: the deadline fires there. The answer
+      // is in hand — the abort is not a timeout, and not a transport failure.
+      jest.advanceTimersByTime(40000);
+      expect(capturedSignal.aborted).toBe(true);
+      mockStream.emit('error', new Error('aborted'));
+
+      const response = await responsePromise;
+      expect(response.status).toBe(201);
+      expect(response.body.response).toBe('Hello world.');
+      // The flushed trailing frame counted: the run's own outcome survives.
+      expect(response.body.metadata.agent_run.usage_record).toEqual({
+        ...USAGE_RECORD,
+        outcome: 'budget_exhausted'
+      });
+      // The deadline's answer-in-hand branch ran: no relay fact applies.
+      expect(queryService.db.query.mock.calls.some((c) => c[0].bindVars?.value1?.relay_outcome === 'timed_out')).toBe(
+        false
+      );
     } finally {
       jest.useRealTimers();
       delete process.env.AGENT_UPSTREAM_TIMEOUT_MS;

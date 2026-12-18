@@ -358,6 +358,10 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
   let capturedPause = null;
   let usageRecord = null;
   let failure = null;
+  // Whether the transport itself failed: on that ending the failure owns the
+  // terminal and the remainder flush is skipped (the frame writer's same
+  // verdict), so a frame the socket cut before its newline does not count.
+  let transportFailed = false;
   // Whether the stream delivered ANY parsed seam content (a seam event or
   // the terminal usage record). The event-less end below reads it: a stream
   // that spoke never took the error contract, whatever it carried (the
@@ -497,6 +501,16 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
 
   stream.on('error', (error) => {
     clearDeadline();
+    // A genuine transport failure owns the terminal: the remainder flush is
+    // skipped on this ending (the sibling frame writer skips it too), so the
+    // two entries judge the same bytes the same way. An abort the BFF itself
+    // caused (the deadline teardown of an answered run) is NOT one — the
+    // flush still runs there, like the sibling's destroyed-stream ending.
+    // Set BEFORE the answer-in-hand branch below, which returns without
+    // touching the failure slot.
+    if (!controller.signal.aborted) {
+      transportFailed = true;
+    }
     if (failure) {
       // E.g. the run_error abort — the typed 502 already owns the terminal.
       return;
@@ -528,7 +542,7 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     stream.on('close', resolve);
   });
   clearDeadline();
-  if (!failure && buffer.trim()) {
+  if (!failure && !transportFailed && buffer.trim()) {
     // The trailing line that never got its newline is still a frame — flush
     // the remainder through the parser before the terminal (the frame
     // writer's same idiom): a lost usage_record or verdict must not be
@@ -540,17 +554,6 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
       handleSeamDataLine(remainder.slice(6));
     }
     buffer = '';
-  }
-  if (failure) {
-    throw failure;
-  }
-  if (controller.signal.aborted && !runCompleted) {
-    // A wall-clock abort whose stream terminated without an 'error' event
-    // (destroyed, 'close' only) is still a BFF-attributed timeout — never a
-    // truncated-but-complete answer. A run that already reached its terminal
-    // is NOT that case: the abort fired after the answer was complete (the
-    // end tick), and it must not discard it.
-    throw unavailable('Agent service unavailable or timed out');
   }
   if (!seamContentSeen) {
     // An event-less stream — no PARSEABLE seam content arrived (a stream of
@@ -564,12 +567,34 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     // below, with the truncation contract's interrupted outcome: the stream
     // SPOKE, so this crash gate does not claim it — but no terminal fact
     // arrived, so the turn is truncated, not a completed run.
+    //
+    // The check comes FIRST, ahead of the failure and the wall-clock abort
+    // branches: the client's one honest sentence for a stream that delivered
+    // nothing is the same whatever ended it (a clean end, a transport error,
+    // a destroyed stream, the deadline's abort) — the shared constant, the
+    // same words the streaming entry uses. A stream that DID speak keeps its
+    // ending-specific wording below.
     logger.error('AgentJsonResult.agent_stream_ended_without_answer', { queryId });
     persistRelayOutcome('interrupted');
     // Idempotent, like the run_error path: the agent must not keep
     // working behind a consumer that gave up on the stream.
     controller.abort();
     throw unavailable(SEAM_NO_ANSWER_MESSAGE);
+  }
+  if (failure) {
+    throw failure;
+  }
+  if (controller.signal.aborted && !runCompleted) {
+    // A wall-clock abort whose stream terminated without an 'error' event
+    // (destroyed, 'close' only) is still a BFF-attributed timeout — never a
+    // truncated-but-complete answer. A run that already reached its terminal
+    // is NOT that case: the abort fired after the answer was complete (the
+    // end tick), and it must not discard it.
+    //
+    // This branch is reached only by a stream that SPOKE (the event-less
+    // gate above took the silent ones): the client already holds part of an
+    // answer, so the wording names what cut it short.
+    throw unavailable('Agent service unavailable or timed out');
   }
   // A stream that settled with text but no terminal fact is TRUNCATED (the
   // abort gate above only covers an aborted leg): persisted as a complete

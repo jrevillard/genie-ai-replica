@@ -1628,7 +1628,12 @@ def _bound_graph_descriptions(graph_docs, ceiling: int | None) -> int:
 # the vLLM overflow markers above.
 # Both patterns are written lowercase: the classifier lowercases the haystack
 # first (the aggregated _overflow_message_from_exc body is already lowercase,
-# and TEI's "Given:" capitalizes in its raw form only).
+# and TEI's "Given:" capitalizes in its raw form only). The haystack is also
+# whitespace-normalized — every whitespace run (including the newlines an
+# aggregated exception body may insert between any two words) collapses to
+# one space — so a body that wraps the markers across lines still matches;
+# a multi-line body left unnormalized answers (None, None, None) and the
+# drain renders a raw dump instead of the diagnosable row.
 _EMBED_CAP_PATTERN = r"must have less than (\d+) tokens\. given: (\d+)"
 _EMBED_VLLM_CAP_PATTERN = r"maximum context length is (\d+) tokens.*?requested (\d+)"
 
@@ -1646,7 +1651,7 @@ def classify_embed_failure(message: str) -> tuple[str | None, int | None, int | 
     exceptions does not survive str()). Any unclassified failure answers
     (None, None, None).
     """
-    haystack = (message or "").lower()
+    haystack = " ".join((message or "").lower().split())
     m = re.search(_EMBED_CAP_PATTERN, haystack)
     if m:
         return "embed_input_too_long", int(m.group(1)), int(m.group(2))

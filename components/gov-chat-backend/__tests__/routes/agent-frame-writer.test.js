@@ -1869,6 +1869,52 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     }
   });
 
+  it('a deadline that fires after the run completed keeps the answer and writes no timed_out relay fact', async () => {
+    // The run finished and its text arrived; the usage record never comes.
+    // The deadline still ends the stalled stream (the teardown window is
+    // unbounded), but the answer is in hand: the abort is not a timeout —
+    // no relay fact applies (the JSON sibling's same guard) — and the
+    // teardown routes to the terminal instead of the error contract.
+    process.env.AGENT_UPSTREAM_TIMEOUT_MS = '40000';
+    jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
+    try {
+      setupAgentQuery();
+      const mockStream = new Readable({ read() {} });
+      let capturedSignal = null;
+      axios.post.mockImplementation((_url, _body, options) => {
+        capturedSignal = options.signal;
+        return Promise.resolve({ status: 200, headers: {}, data: mockStream });
+      });
+
+      const responsePromise = authPost('/api/queries/stream', {
+        sessionId: 's1',
+        messages: [{ role: 'user', content: 'q' }]
+      });
+      responsePromise.catch(() => {});
+      for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
+        await new Promise(setImmediate);
+      }
+      expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
+      mockStream.push(`data: ${JSON.stringify(envelope('text_message_content', { text: 'hi' }, { seq: 0 }))}\n\n`);
+      mockStream.push(`data: ${JSON.stringify(envelope('run_finished', { outcome: 'answered' }, { seq: 1 }))}\n\n`);
+      // setTimeout-based flushes never fire under the fake timers — settle
+      // the pushed chunks on the real macrotask queue instead.
+      await new Promise(setImmediate);
+      jest.advanceTimersByTime(40000);
+      expect(capturedSignal.aborted).toBe(true);
+      mockStream.emit('error', new Error('aborted'));
+
+      const response = await responsePromise;
+      const frames = parseSSEEvents(response.text);
+      expect(frames[frames.length - 1].type).toBe('done');
+      expect(frames.find((f) => f.type === 'error')).toBeUndefined();
+      expect(queryService.persistRelayOutcome).not.toHaveBeenCalled();
+    } finally {
+      jest.useRealTimers();
+      delete process.env.AGENT_UPSTREAM_TIMEOUT_MS;
+    }
+  });
+
   it('ignores an unknown seam kind instead of breaking the stream (additive envelope)', async () => {
     setupAgentQuery();
     // A kind the seam MAY add later (run_compacted — a plausible future

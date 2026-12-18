@@ -163,6 +163,11 @@ async function proxyAgentRun({
   // instead of an ANSWERED one (the legacy lane's answer_interrupted
   // honesty, which the agentic lanes were missing).
   let terminalSeen = false;
+  // The ANSWER is in hand: the run reached its terminal AND its text
+  // arrived (the JSON sibling's same predicate). A deadline or a teardown
+  // that fires after that ends a completed turn, not a failed one — the
+  // ending handlers route it to the terminal instead of the error contract.
+  const answerInHand = () => terminalSeen && /\S/.test(fullResponseText);
   // The attribution state. `runStart` is what the
   // `run_started` payload carried (persisted AT START, so a run whose final
   // frame never arrives keeps its versions); the writer pair below owns the
@@ -222,6 +227,17 @@ async function proxyAgentRun({
     streamDeadline = setTimeout(() => {
       streamDeadline = null;
       logger.warn('AgentFrameWriter.stream_deadline_exceeded', { queryId, timeoutMs: effectiveTimeoutMs });
+      // A run whose ANSWER is in hand is NOT a timeout: the usage record is
+      // what is missing (the agent service emits it after the terminal). The
+      // abort still ends the stalled stream, but no relay fact applies — the
+      // JSON sibling's same guard, so both entries keep the completed turn's
+      // real outcome.
+      if (answerInHand()) {
+        if (!controller.signal.aborted) {
+          controller.abort();
+        }
+        return;
+      }
       // The BFF-attributed deadline is an honest terminal fact:
       // the run's doc keeps its versions and reads `timed_out`. Latched —
       // the abort's stream teardown below must not overwrite it.
@@ -1050,6 +1066,16 @@ async function proxyAgentRun({
       return;
     }
     logger.error('AgentFrameWriter.agent_stream_error', { error: error.message, queryId });
+    // EXCEPT when the BFF itself caused the teardown of a run whose answer
+    // is in hand (the deadline abort): that ends a completed turn, not a
+    // failure of it — the JSON sibling's answer-in-hand branch. A GENUINE
+    // transport death keeps the error contract: the client is told what cut
+    // a stream that DID speak (the pinned spoke half below), and a stream
+    // without a terminal fact keeps it regardless.
+    if (controller.signal.aborted && answerInHand()) {
+      doAgentTerminal();
+      return;
+    }
     // NO flush here: a transport failure owns the terminal, and the sibling
     // JSON consumer does not flush the remainder on that ending either — so
     // both entries judge the same bytes the same way (a frame the socket
@@ -1118,9 +1144,10 @@ async function proxyAgentRun({
     // — or a usage record, or a run_paused — the socket cut before its
     // newline): the JSON sibling answers the same bytes as a completed turn —
     // a destroyed stream after the terminal is the run's own teardown, not a
-    // failure of the turn. A stream with no terminal fact keeps the error
-    // contract: it is truncated, and the truncated verdict below stays.
-    if (terminalSeen) {
+    // failure of the turn. A stream with no ANSWER in hand keeps the error
+    // contract: a truncated turn (or a textless terminal) is not a completed
+    // answer, and the interrupted verdict below stays.
+    if (answerInHand()) {
       doAgentTerminal();
       return;
     }

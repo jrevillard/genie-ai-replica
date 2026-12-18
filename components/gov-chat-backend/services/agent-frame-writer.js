@@ -439,7 +439,7 @@ async function proxyAgentRun({
       res.status(504).json({ error: 'AGENT_SERVICE_UNAVAILABLE', message: AGENT_SERVICE_TIMEOUT_MESSAGE });
       return;
     }
-    logger.error('AgentFrameWriter.upstream_request_failed', { queryId, error: error?.message });
+    logger.error('AgentFrameWriter.upstream_request_failed', { queryId, error: error?.message, code: error?.code });
     // The transport text is the BFF's own upstream diagnostic (it can name
     // the agent service's internal host and port): masked here, kept in the
     // log line above.

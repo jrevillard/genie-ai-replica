@@ -273,7 +273,7 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
       logger.error('AgentJsonResult.upstream_request_failed', { queryId, error: error?.message, code: error?.code });
       throw unavailable(AGENT_SERVICE_TIMEOUT_MESSAGE);
     }
-    logger.error('AgentJsonResult.upstream_request_failed', { queryId, error: error?.message });
+    logger.error('AgentJsonResult.upstream_request_failed', { queryId, error: error?.message, code: error?.code });
     // The transport text is the BFF's own upstream diagnostic (it can name
     // the agent service's internal host and port): masked here, kept in the
     // log line above.

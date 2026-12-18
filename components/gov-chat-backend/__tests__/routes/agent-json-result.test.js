@@ -1088,6 +1088,13 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
       message: 'Agent service unavailable or timed out'
     });
     expect(collections.update).not.toHaveBeenCalled();
+    // The 504 branch logs too: a time-to-headers outage is a storm of 504s,
+    // and the storm must be correlatable in the log.
+    const { logger } = require('../mocks/shared-lib');
+    expect(logger.error).toHaveBeenCalledWith(
+      'AgentJsonResult.upstream_request_failed',
+      expect.objectContaining({ error: 'timeout of 3600000ms exceeded', code: 'ECONNABORTED' })
+    );
   });
 
   it('a connect failure that is not a timeout answers 502 with the masked message, raw text in the log', async () => {

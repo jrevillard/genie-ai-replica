@@ -265,6 +265,12 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     });
   } catch (error) {
     if (error?.code === 'ECONNABORTED' || error?.code === 'ERR_CANCELED') {
+      // Every upstream-request refusal leaves a log line: this branch has no
+      // transport text to mask (there is no response body), but a
+      // time-to-headers outage is a storm of 504s and the storm must be
+      // correlatable in the log. The code tells the BFF timeout apart from
+      // a cancelled wait.
+      logger.error('AgentJsonResult.upstream_request_failed', { queryId, error: error?.message, code: error?.code });
       throw unavailable(AGENT_SERVICE_TIMEOUT_MESSAGE);
     }
     logger.error('AgentJsonResult.upstream_request_failed', { queryId, error: error?.message });

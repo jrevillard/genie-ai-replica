@@ -1527,8 +1527,8 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     final pauseId = e.pauseId;
     // A card without a pause id can never be decided (the decision POST is
     // keyed by it) and renders every control permanently disabled with no
-    // message: mount nothing and leave the turn to its interrupted path
-    // (the web store's twin guard, #2933).
+    // message: mount nothing, the turn keeps its truncated answer (the web
+    // store's twin guard, #2933; the silent dead end is #2944).
     if (pauseId == null || pauseId.isEmpty) return null;
     return {
       'pauseId': pauseId,

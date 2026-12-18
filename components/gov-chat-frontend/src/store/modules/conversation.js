@@ -361,9 +361,9 @@ const mutations = {
     // A card without a pause id can never be decided (the decision POST is
     // keyed by it) and renders every control permanently disabled with no
     // message: mount nothing, so the turn keeps its truncated answer instead
-    // of a dead decision surface (#2933). The BFF forwards the frame
-    // verbatim, so an older or malformed producer is the real source of the
-    // missing id.
+    // of a dead decision surface (#2933; the silent dead end is #2944). The
+    // BFF forwards the frame verbatim, so an older or malformed producer is
+    // the real source of the missing id.
     const pauseId = typeof frame?.pauseId === 'string' && frame.pauseId ? frame.pauseId : null;
     if (!pauseId) return;
     last.agentPause = {
@@ -579,21 +579,26 @@ function graftOkfIdentityOntoRestored(entry) {
 function streamHandlers({ commit, state, dispatch }, targetOf = () => undefined) {
   return {
     onChunk: (content) => {
-      commit('appendChunk', { text: content, target: targetOf() });
+      const target = targetOf();
+      commit('appendChunk', { text: content, target });
       // The collapse latch fires on the FIRST chunk of the turn; once it
-      // is latched the commit is a no-op, so the hot path skips it.
-      if (!state.agentActivity.collapsed) commit('collapseAgentActivity');
+      // is latched the commit is a no-op, so the hot path skips it. A
+      // bound stream whose turn is gone latches nothing on the open turn.
+      if (target !== null && !state.agentActivity.collapsed) commit('collapseAgentActivity');
     },
     onMetadata: (metadata) => {
       commit('status/setOnline', null, { root: true });
       if (metadata.responseTime) {
         commit('status/setResponseTime', metadata.responseTime, { root: true });
       }
+      const target = targetOf();
+      // A bound stream whose turn is gone writes nothing into the open
+      // conversation either: no source merge, no title resolution.
+      if (target === null) return;
       // One array instance for the answer card and the sidebar: the
       // repository metadata patch later lands in both through the same
       // objects.
       const sources = translateSources(metadata.source_documents);
-      const target = targetOf();
       commit('setLastBotMetadata', { metadata, sources, target });
       // The sidebar keeps its accumulated view; a source already cited
       // by an earlier turn is not added twice.

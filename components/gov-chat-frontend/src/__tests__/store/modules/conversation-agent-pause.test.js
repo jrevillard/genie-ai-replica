@@ -564,8 +564,10 @@ describe('conversation store — agent pause', () => {
       expect(newer.queryId).toBeUndefined();
       expect(newer.isStreaming).toBe(true);
       // The newer turn owns the conversation-level streaming state: the
-      // resumed stream's terminal frames never clear it under them.
+      // resumed stream's terminal frames never clear it under them, and the
+      // activity line latched by the chunk is not reset either.
       expect(entry.isStreaming).toBe(true);
+      expect(store.state.conversation.agentActivity.collapsed).toBe(true);
     });
 
     // Decide in conversation A, then load B (its own pause card) before the
@@ -614,7 +616,10 @@ describe('conversation store — agent pause', () => {
       const { store, callbacks } = await decideThenSwapInB();
       callbacks.onAccepted();
       callbacks.onChunk('x');
-      callbacks.onMetadata({ confidence_score: 0.1, source_documents: [] });
+      callbacks.onMetadata({
+        confidence_score: 0.1,
+        source_documents: [{ document_id: 'd-1', document_name: 'Doc', url: 'd-1.pdf' }]
+      });
       callbacks.onDone({ queryId: 'q-x' });
 
       const msg = lastMessage(store);
@@ -622,6 +627,11 @@ describe('conversation store — agent pause', () => {
       expect(msg.metadata).toBeUndefined();
       expect(msg.queryId).toBeUndefined();
       expect(msg.isStreaming).toBe(false);
+      // The dead stream's sources never join the open conversation, and
+      // its chunk never latches the activity line (the acceptance reset it).
+      const entry = store.state.conversation.conversations[store.state.conversation.openId];
+      expect(entry.relatedDocuments).toEqual([]);
+      expect(store.state.conversation.agentActivity.collapsed).toBe(false);
     });
 
     it('aborting the decision POST clears the in-flight window (the abort is its only terminal)', async () => {

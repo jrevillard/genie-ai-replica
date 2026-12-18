@@ -1,6 +1,15 @@
-// Copyright (C) 2026 International Telecommunication Union (ITU)
-// SPDX-License-Identifier: Apache-2.0
-//
+'use strict';
+
+// Leaf wave L7 (#2711): the arithmetic lives in the DOMAIN factory
+// src/domain/concept-ceiling/budget-mirror.js — createBudgetMirror
+// ({parsePositiveInt, env}); the DEFAULT constants stay module-level
+// literals THERE (tests/config-validator parses that file's source text
+// against dataprep's python — the move keeps every parse pattern intact).
+// THIS file is the lazy Proxy shim at the LEGACY path (23rd-slice
+// doctrine): ONE composed instance per process (the terms memo is shared
+// by every consumer), the env + the shared positive-int policy inject at
+// first touch.
+
 // contextual-budget-mirror — the MIRROR of dataprep's Contextual Retrieval
 // budget arithmetic, in Node, for the OKF concept-document ceiling (#1205,
 // closes #1588).
@@ -58,214 +67,69 @@
 // representative is generous by construction: it assumes a filename and a
 // two-label line, which is what the measured deployment carried.
 
-const { parsePositiveInt } = require('../shared-lib/validation-utils');
-
-/** dataprep: CHARS_PER_TOKEN = 4 (~4 chars/token for English prose). */
-const CHARS_PER_TOKEN = 4;
-
-/** dataprep: DATAPREP_CONTEXTUAL_MAX_TOKENS (default 512). */
-const CONTEXTUAL_MAX_TOKENS_DEFAULT = 512;
-
-/** dataprep: DATAPREP_LLM_LABEL_BATCH_SIZE (default 4). */
-const LABEL_LLM_BATCH_SIZE_DEFAULT = 4;
-
-/** dataprep: DATAPREP_CHUNK_SIZE (the global fallback, default 500). */
-const CHUNK_SIZE_DEFAULT = 500;
-
-/** The per-extension chunk-size map dataprep resolves
- * (genieai_dataprep_microservice.py: get_chunk_size_for_file). */
-const CHUNK_SIZE_EXTENSIONS = [
-  ['.pdf', 'DATAPREP_CHUNK_SIZE_PDF'],
-  ['.docx', 'DATAPREP_CHUNK_SIZE_DOCX'],
-  ['.xlsx', 'DATAPREP_CHUNK_SIZE_XLSX'],
-  ['.pptx', 'DATAPREP_CHUNK_SIZE_PPTX'],
-  ['.html', 'DATAPREP_CHUNK_SIZE_HTML'],
-  ['.txt', 'DATAPREP_CHUNK_SIZE_TXT'],
-  ['.md', 'DATAPREP_CHUNK_SIZE_MD']
-];
-
-/** dataprep: DOC_CONTEXT_HEADER. */
-const DOC_CONTEXT_HEADER = 'Document content (may be truncated):\n';
-
-/** dataprep: DOC_CONTEXT_TRUNCATION_MARKER. */
-const DOC_CONTEXT_TRUNCATION_MARKER = '...[truncated]';
-
-/** dataprep: _CONTEXTUAL_RETRIEVAL_PROMPT_DEFAULT, as dataprep MEASURES it —
- * `.strip()`ped (1014 of the literal's 1016 chars). The validator pins this
- * number against dataprep's source with the same strip applied. */
-const CONTEXTUAL_RETRIEVAL_PROMPT_DEFAULT_CHARS = 1014;
-
-/** The representative scaffolding a concept document carries: the filename
- * line and a two-label line, joined the way dataprep joins them
- * (a newline between the prefix and the header). */
-const REPRESENTATIVE_SCAFFOLD_PREFIX = 'Filename: concept.md\nDocument labels: category, service';
-
-/** Read an int env var, or the default when unset/unusable — the shared
- * positive-int policy (components/shared/lib/validation-utils), not a
- * fourth hand-rolled parse. */
-function intEnv(name, fallback) {
-  const raw = process.env[name];
-  if (raw === undefined || raw === null) return fallback;
-  return parsePositiveInt(String(raw).trim(), fallback, { min: 1 });
-}
-
-/** The env vars the budget terms read — the MEMO key below. Knobs change
- * only at deployment time, but the tests move them at runtime, so the key
- * is the VALUES: any change recomputes, everything else reuses. */
-const TERM_ENV_KEYS = [
-  'DATAPREP_LLM_LABEL_BATCH_SIZE',
-  'DATAPREP_CONTEXTUAL_MAX_TOKENS',
-  'DATAPREP_CHUNK_SIZE',
-  'DATAPREP_CHUNK_SIZE_PDF',
-  'DATAPREP_CHUNK_SIZE_DOCX',
-  'DATAPREP_CHUNK_SIZE_XLSX',
-  'DATAPREP_CHUNK_SIZE_PPTX',
-  'DATAPREP_CHUNK_SIZE_HTML',
-  'DATAPREP_CHUNK_SIZE_TXT',
-  'DATAPREP_CHUNK_SIZE_MD',
-  'CONTEXTUAL_RETRIEVAL_PROMPT'
-];
-
-/** The last computed terms and the env they were computed from. The ladder
- * runs on every concept GET, editor save, import batch and publish gate —
- * re-parsing a dozen env vars per call was the wasteful part. */
-let termsMemo = { key: null, terms: null };
-
-/** The batch size dataprep would use (DATAPREP_LLM_LABEL_BATCH_SIZE). */
-function labelBatchSize() {
-  return intEnv('DATAPREP_LLM_LABEL_BATCH_SIZE', LABEL_LLM_BATCH_SIZE_DEFAULT);
-}
-
-/** The output reservation dataprep would make:
- * DATAPREP_CONTEXTUAL_MAX_TOKENS per chunk of the batch. */
-function outputTokens() {
-  return intEnv('DATAPREP_CONTEXTUAL_MAX_TOKENS', CONTEXTUAL_MAX_TOKENS_DEFAULT) * labelBatchSize();
-}
-
-/** The SMALLEST chunk size the deployment configures — the one whose budget
- * is the largest, and therefore the one a document-agnostic ceiling must be
- * derived from (see the header). Unknown extensions fall back to dataprep's
- * global default, so that default is part of the set. */
-function smallestChunkSize() {
-  const globalDefault = intEnv('DATAPREP_CHUNK_SIZE', CHUNK_SIZE_DEFAULT);
-  let smallest = globalDefault;
-  for (const [, envName] of CHUNK_SIZE_EXTENSIONS) {
-    const size = intEnv(envName, globalDefault);
-    if (size < smallest) smallest = size;
-  }
-  return smallest;
-}
-
-/** The serialized user turn of a batch of chunks, as dataprep's
- * json.dumps produces it — python's DEFAULT separators (", " between
- * items, ": " after the keys) are part of the reservation, and the
- * ensure_ascii escaping is modeled at its WORST case: every chunk
- * character as a six-character \uXXXX escape (dataprep:
- * _batch_user_turn_chars measures the REAL turn per document; a
- * policy ceiling has no document, so it reserves the worst script).
- *
- * @param {number} batchSize number of chunks in the batch
- * @param {number} chunkChars characters per chunk
- * @returns {number} the serialized length in characters
- */
-function serializedBatchChars(batchSize, chunkChars) {
-  // The reservation is the WORST-CASE serialized shape: python's
-  // ensure_ascii escaping expands EVERY non-ASCII character to a
-  // six-character \uXXXX escape, and the ceiling must hold for every
-  // script a corpus can carry (an ASCII-only basis would let a CJK
-  // document at the ceiling pass the gate and truncate anyway — the
-  // exact #1588 condition, reborn for multilingual corpora). The JSON
-  // scaffolding around each item does not escape: the per-item cost is
-  // the scaffolding plus chunkChars × 6.
-  const itemOverhead = `{"index": 0, "text": ""}`.length;
-  const textChars = chunkChars * 6; // ensure_ascii worst case
-  return batchSize * (itemOverhead + textChars) + (batchSize > 0 ? batchSize - 1 : 0) * 2;
-}
-
-/** The prompt tokens reserved from the window: the per-chunk system prompt
- * (CONTEXTUAL_RETRIEVAL_PROMPT when the deployment sets it — stripped, the
- * way dataprep measures it — else dataprep's default length). */
-function promptTokens() {
-  // The env override is CONTEXTUAL_RETRIEVAL_PROMPT — the SAME spelling
-  // dataprep reads (a DATAPREP_-prefixed mirror name would be a knob
-  // nothing sets: the drift the mirror exists to prevent). dataprep
-  // strips the value before measuring (`_ctx_env.strip() or default`),
-  // so the mirror strips too.
-  const override = process.env.CONTEXTUAL_RETRIEVAL_PROMPT;
-  const chars =
-    override && String(override).trim() !== ''
-      ? String(override).trim().length
-      : CONTEXTUAL_RETRIEVAL_PROMPT_DEFAULT_CHARS;
-  return Math.ceil(chars / CHARS_PER_TOKEN);
-}
-
-/** The scaffold tokens reserved from the window (filename + labels + header
- * + truncation marker) — the representative allowance (see the header). */
-function scaffoldTokens() {
-  const chars =
-    REPRESENTATIVE_SCAFFOLD_PREFIX.length + 1 + DOC_CONTEXT_HEADER.length + DOC_CONTEXT_TRUNCATION_MARKER.length;
-  return Math.ceil(chars / CHARS_PER_TOKEN);
-}
-
-/**
- * The terms the derivation subtracts from the window.
- *
- * @returns {{prompt:number,batch:number,output:number,scaffold:number,total:number,chunkChars:number,batchSize:number}}
- */
-function budgetTerms() {
-  const key = JSON.stringify(TERM_ENV_KEYS.map((name) => process.env[name]));
-  if (termsMemo.key === key) return termsMemo.terms;
-  const batchSize = labelBatchSize();
-  const chunkChars = smallestChunkSize();
-  const prompt = promptTokens();
-  const batch = Math.ceil(serializedBatchChars(batchSize, chunkChars) / CHARS_PER_TOKEN);
-  const output = outputTokens();
-  const scaffold = scaffoldTokens();
-  const terms = { prompt, batch, output, scaffold, total: prompt + batch + output + scaffold, chunkChars, batchSize };
-  termsMemo = { key, terms };
-  return terms;
-}
-
-/** Test hook: forget the memo (a test that swapped the module's env and
- * wants a guaranteed-fresh computation can call it, though the env-keyed
- * memo above already recomputes on any change). */
-function _resetTermsForTesting() {
-  termsMemo = { key: null, terms: null };
-}
-
-/**
- * The concept-document ceiling implied by a serving-model window.
- *
- * Mirrors dataprep's `_resolve_doc_budget`: the usable window minus the
- * reservations, in tokens, converted to characters.
- *
- * @param {number} windowTokens the serving model's context window in tokens
- * @returns {{ceiling:number, usableTokens:number, terms:object, fits:boolean}}
- *   `fits` false = the window cannot even hold the reservations: dataprep
- *   skips contextualization there (raw chunks, no truncation), so there is
- *   NO ceiling to derive — the caller must fall back.
- */
-function deriveCeiling(windowTokens) {
-  const terms = budgetTerms();
-  const usableTokens = Number(windowTokens) - terms.total;
-  if (!Number.isFinite(usableTokens) || usableTokens <= 0) {
-    return { ceiling: 0, usableTokens: 0, terms, fits: false };
-  }
-  return { ceiling: usableTokens * CHARS_PER_TOKEN, usableTokens, terms, fits: true };
-}
-
-// The EXPORTS are the module's real consumers: the ceiling (deriveCeiling),
-// the readout controller (budgetTerms, deriveCeiling, CHARS_PER_TOKEN) and
-// the tests. The constants above are pinned by the config-validator, which
-// parses this file's SOURCE TEXT — they are deliberately NOT exported, so
-// the module's surface stays what is actually imported.
-module.exports = {
-  CHARS_PER_TOKEN,
-  budgetTerms,
-  deriveCeiling,
-  labelBatchSize,
-  outputTokens,
-  serializedBatchChars,
-  smallestChunkSize,
-  _resetTermsForTesting
+const STATIC_VALUES = {
+  CHARS_PER_TOKEN: require('../src/domain/concept-ceiling/budget-mirror').CHARS_PER_TOKEN
 };
+let cached = null;
+const promote = (name) =>
+  function () {
+    const { svc } = build();
+    return svc[name].apply(svc, arguments);
+  };
+
+function build() {
+  if (cached) return cached;
+  const { parsePositiveInt } = require('../shared-lib/validation-utils');
+  const { createBudgetMirror } = require('../src/domain/concept-ceiling/budget-mirror');
+  const svc = createBudgetMirror({ parsePositiveInt, env: process.env });
+  Object.assign(STATIC_VALUES, {
+    budgetTerms: promote('budgetTerms'),
+    deriveCeiling: promote('deriveCeiling'),
+    labelBatchSize: promote('labelBatchSize'),
+    outputTokens: promote('outputTokens'),
+    serializedBatchChars: promote('serializedBatchChars'),
+    smallestChunkSize: promote('smallestChunkSize'),
+    _resetTermsForTesting: promote('_resetTermsForTesting')
+  });
+  cached = { svc };
+  return cached;
+}
+
+const proxy = new Proxy(
+  {},
+  {
+    get(target, prop) {
+      if (prop === 'util.inspect.custom' || prop === '__esModule') return undefined;
+      build();
+      if (prop in STATIC_VALUES) return STATIC_VALUES[prop];
+      const { svc } = cached;
+      if (prop in svc) return svc[prop];
+      return undefined;
+    },
+    set(target, prop, value) {
+      build();
+      STATIC_VALUES[prop] = value;
+      return true;
+    },
+    has(target, prop) {
+      build();
+      if (prop in STATIC_VALUES) return true;
+      return prop in cached.svc;
+    },
+    ownKeys() {
+      build();
+      return [...new Set([...Reflect.ownKeys(STATIC_VALUES), ...Reflect.ownKeys(cached.svc)])];
+    },
+    getOwnPropertyDescriptor(target, prop) {
+      build();
+      if (prop in STATIC_VALUES) {
+        return { value: STATIC_VALUES[prop], writable: true, enumerable: true, configurable: true };
+      }
+      if (cached && prop in cached.svc) {
+        return { value: cached.svc[prop], writable: true, enumerable: true, configurable: true };
+      }
+      return undefined;
+    }
+  }
+);
+module.exports = proxy;

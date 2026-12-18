@@ -4521,19 +4521,69 @@ test:okf-server:
 # creates and drops its OWN database.
 
 
-test:okf-server-integration:
+# Resolves the doc-repo service image to a DIGEST for this pipeline.
+# `if-not-present` is the only pull policy the runner allows, so a warm cache
+# can serve a stale tag: a digest is content-addressed and cannot. The ref is
+# the branch candidate when the build produced one, the CURRENT main tag
+# otherwise (never a pinned digest - the main tag is resolved here, per run).
+resolve:docrepo-image:
   extends: .test_node
-  # After build: the doc-repo service may be this branch's candidate image.
-  # The need is OPTIONAL - a branch that built none falls back to the digest.
   stage: e2e
   needs:
     - job: build:document-repository
       optional: true
       artifacts: true
+  script:
+    - |
+      REF="${DOCREPO_IMAGE:-$CI_REGISTRY_IMAGE/genie-ai-document-repository:main}"
+      case "$REF" in
+        *@*) echo "DOCREPO_IMAGE=$REF" > docrepo-resolved.env ;;
+        *)
+          repo="${REF#$CI_REGISTRY/}"; repo="${repo%:*}"
+          tag="${REF##*:}"
+          digest=$(curl -sfI \
+            -H "JOB-TOKEN: $CI_JOB_TOKEN" \
+            -H "Accept: application/vnd.docker.distribution.manifest.list.v2+json,application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.v2+json,application/vnd.oci.image.manifest.v1+json" \
+            "$CI_REGISTRY/v2/$repo/manifests/$tag" \
+            | tr -d '\r' | awk 'tolower($1)=="docker-content-digest:"{print $2}')
+          test -n "$digest" || { echo "cannot resolve $REF to a digest" >&2; exit 1; }
+          echo "resolved $REF -> $digest"
+          echo "DOCREPO_IMAGE=${REF%:*}@$digest" > docrepo-resolved.env
+          ;;
+      esac
+  artifacts:
+    reports:
+      dotenv: docrepo-resolved.env
+  rules: &docrepo_integration_rules
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - "components/okf-server/src/adapters/**/*"
+        - "components/okf-server/src/ports/**/*"
+        - "components/okf-server/__tests__/integration/**/*"
+        - "components/okf-server/__tests__/adapters/keycloak-admin-real.test.js"
+        - "components/okf-server/__tests__/adapters/doc-repo-client-real.test.js"
+        - "components/okf-server/scripts/ci-bootstrap-docrepo.js"
+        # a doc-repo change rebuilds the candidate this job then tests
+        - "components/document-repository/**/*"
+        - "components/okf-server/package.json"
+        - "components/shared/**/*"
+        - ".gitlab-ci.yml"
+      when: on_success
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
+      when: on_success
+
+test:okf-server-integration:
+  extends: .test_node
+  # After build: the doc-repo service may be this branch's candidate image.
+  stage: e2e
+  needs:
+    - job: resolve:docrepo-image
+      artifacts: true
   services:
     # ONE real stack for every integration suite. Each image is the production
     # pin (see the version-alignment guard in tests/config-validator); doc-repo
-    # follows the moving `main` tag (hence pull_policy: always).
+    # is referenced by DIGEST (resolved per pipeline above), so the runner's
+    # if-not-present cache can never serve a different content than resolved.
     - name: library/arangodb:3.12.14
       alias: arangodb
       variables:
@@ -4546,8 +4596,8 @@ test:okf-server-integration:
         KC_BOOTSTRAP_ADMIN_PASSWORD: ci-keycloak-placeholder
     - name: $DOCREPO_IMAGE
       alias: doc-repo
-      # The runner allows only if-not-present: a unique candidate tag is
-      # always fresh; a moved main tag may come from the runner's cache.
+      # The runner allows only if-not-present; the name is a digest (resolved
+      # by resolve:docrepo-image), so a cache hit is the same content.
       pull_policy: if-not-present
       variables:
         ARANGO_URL: "http://arangodb:8529"
@@ -4559,10 +4609,9 @@ test:okf-server-integration:
         KEYCLOAK_EXPECTED_ISSUER: "http://keycloak:8080/realms/genie"
         PORT: "3001"
   variables:
-    # ALWAYS the current main image (operator ruling): the mutable tag is
-    # deliberate, and the branch candidate overrides it via the build job's
-    # dotenv artifact when one was built.
-    DOCREPO_IMAGE: "$CI_REGISTRY_IMAGE/genie-ai-document-repository:main"
+    # DOCREPO_IMAGE comes from resolve:docrepo-image's dotenv artifact: the
+    # branch candidate's digest when one was built, the current main's
+    # otherwise (operator ruling: always the CURRENT main, never a pin).
     ARANGO_TEST_URL: "http://arangodb:8529"
     KEYCLOAK_URL: "http://keycloak:8080"
     KEYCLOAK_ADMIN_USER: "admin"
@@ -4587,23 +4636,7 @@ test:okf-server-integration:
     expire_in: *retention_short
     paths:
       - components/okf-server/reports/jest-integration-all.json
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-      changes:
-        - "components/okf-server/src/adapters/**/*"
-        - "components/okf-server/src/ports/**/*"
-        - "components/okf-server/__tests__/integration/**/*"
-        - "components/okf-server/__tests__/adapters/keycloak-admin-real.test.js"
-        - "components/okf-server/__tests__/adapters/doc-repo-client-real.test.js"
-        - "components/okf-server/scripts/ci-bootstrap-docrepo.js"
-        # a doc-repo change rebuilds the candidate this job then tests
-        - "components/document-repository/**/*"
-        - "components/okf-server/package.json"
-        - "components/shared/**/*"
-        - ".gitlab-ci.yml"
-      when: on_success
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
-      when: on_success
+  rules: *docrepo_integration_rules
 
 # --- Contract jobs ---
 # NOTE: Contract stage removed — route handler tests already run in the test stage

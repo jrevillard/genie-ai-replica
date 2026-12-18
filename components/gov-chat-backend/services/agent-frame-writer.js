@@ -13,6 +13,7 @@ const {
   captureRunStart,
   seamRunOutcome,
   SEAM_NO_ANSWER_MESSAGE,
+  SEAM_SPOKE_CUT_MESSAGE,
   createAgentRunAttribution,
   readUpstreamBody,
   passthroughBody,
@@ -1045,10 +1046,11 @@ async function proxyAgentRun({
   // The ending verdict the 'error' and 'close' handlers share: the silent
   // stream answers the shared no-answer wording (the same sentence the JSON
   // entry answers with, logged under the one suffix both entries grep), and
-  // a stream that DID speak keeps its ending-specific wording — it holds
-  // part of an answer, and the client is told what cut it short. The relay
-  // fact is `interrupted` on both paths (the one-shot latch keeps a
-  // deadline's earlier `timed_out`).
+  // a stream that DID speak answers the shared cut wording — the SAME
+  // sentence whatever event carried the news and whatever caused the cut
+  // (#2905; the raw transport text stays in the 'error' handler's log
+  // event). The relay fact is `interrupted` on both paths (the one-shot
+  // latch keeps a deadline's earlier `timed_out`).
   const finishStreamEnding = (spokenMessage) => {
     if (!seamContentSeen) {
       // The no-answer fact under the event suffix the JSON entry and this
@@ -1102,7 +1104,7 @@ async function proxyAgentRun({
     // terminal, and the sibling JSON consumer does not flush the remainder
     // on that ending either — both entries judge the same bytes the same
     // way (the canonical rationale lives at flushTrailingFrame above).
-    finishStreamEnding(error.message);
+    finishStreamEnding(SEAM_SPOKE_CUT_MESSAGE);
   });
 
   stream.on('end', () => {
@@ -1150,7 +1152,7 @@ async function proxyAgentRun({
       doAgentTerminal();
       return;
     }
-    finishStreamEnding('the agent stream terminated');
+    finishStreamEnding(SEAM_SPOKE_CUT_MESSAGE);
   });
 }
 

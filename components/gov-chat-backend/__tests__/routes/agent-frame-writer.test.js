@@ -1466,11 +1466,13 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     expect(frames[frames.length - 1].type).toBe('error');
     expect(frames[frames.length - 1].code).toBe('AGENT_STREAM_ERROR');
     // The SPOKE half of the two-sided contract: a stream that delivered
-    // something keeps the transport text (it holds part of an answer, and
-    // the client is told what cut it short). The silent half is pinned by
-    // the sibling test below — one side unguarded would let a later change
-    // answer a partly-delivered answer with "ended without an answer".
-    expect(frames[frames.length - 1].message).toBe('socket hang up');
+    // something answers the SAME sentence every spoke-cut ending answers —
+    // 'the agent stream terminated', the close path's wording — whatever
+    // event carried the news and whatever caused the cut (#2905). The raw
+    // transport text stays in the log. The silent half is pinned by the
+    // sibling test below ("ended without an answer") — one side unguarded
+    // would let a later change answer a partly-delivered answer with it.
+    expect(frames[frames.length - 1].message).toBe('the agent stream terminated');
     expect(frames.find((f) => f.type === 'done')).toBeUndefined();
     expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
     // The client was told the run failed: the agent leg must not keep
@@ -1772,12 +1774,64 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
       const frames = parseSSEEvents(response.text);
       expect(frames.some((f) => f.type === 'chunk')).toBe(true);
       expect(frames[frames.length - 1].type).toBe('error');
+      // The spoke stream's one cut wording (#2905): the deadline teardown
+      // answers the close path's sentence, never the raw transport text
+      // ('aborted').
+      expect(frames[frames.length - 1].message).toBe('the agent stream terminated');
       expect(frames.find((f) => f.type === 'done')).toBeUndefined();
       expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
       // The BFF-attributed deadline is an honest RELAY fact: the doc
       // reads relay_outcome timed_out, and the abort's stream teardown
       // does NOT re-write it with `interrupted` (the one-relay-fact
       // latch).
+      expect(queryService.persistRelayOutcome).toHaveBeenCalledTimes(1);
+      expect(queryService.persistRelayOutcome).toHaveBeenCalledWith('q1', 'timed_out');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('a spoke stream the wall-clock deadline destroys via close alone answers the same cut wording', async () => {
+    // The mirror of the trickle test's ending (#2905): the same deadline
+    // destruction of a stream that spoke, reported as 'close' alone instead
+    // of an 'error' event. The wording must NOT depend on which event the
+    // socket happened to emit last: the close path answers the same
+    // sentence, and the relay latch keeps the deadline's `timed_out`.
+    process.env.AGENT_UPSTREAM_TIMEOUT_MS = '40000';
+    jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
+    try {
+      setupAgentQuery();
+      const mockStream = new Readable({ read() {} });
+      let capturedSignal = null;
+      axios.post.mockImplementation((_url, _body, options) => {
+        capturedSignal = options.signal;
+        return Promise.resolve({ status: 200, headers: {}, data: mockStream });
+      });
+
+      const responsePromise = authPost('/api/queries/stream', {
+        sessionId: 's1',
+        messages: [{ role: 'user', content: 'q' }]
+      });
+      responsePromise.catch(() => {});
+      for (let i = 0; i < 200 && mockStream.listenerCount('data') === 0; i++) {
+        await new Promise(setImmediate);
+      }
+      expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
+      mockStream.push(`data: ${JSON.stringify(envelope('text_message_content', { text: 'slow' }, { seq: 0 }))}\n\n`);
+      await new Promise(setImmediate);
+      jest.advanceTimersByTime(40000);
+      expect(capturedSignal.aborted).toBe(true);
+      mockStream.emit('close'); // close ALONE — no 'end', no 'error'
+
+      const response = await responsePromise;
+      const frames = parseSSEEvents(response.text);
+      expect(frames.some((f) => f.type === 'chunk')).toBe(true);
+      expect(frames[frames.length - 1].type).toBe('error');
+      expect(frames[frames.length - 1].message).toBe('the agent stream terminated');
+      expect(frames.find((f) => f.type === 'done')).toBeUndefined();
+      expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
+      // The one-relay-fact latch: the deadline's `timed_out` stands, the
+      // teardown's `interrupted` never overwrites it.
       expect(queryService.persistRelayOutcome).toHaveBeenCalledTimes(1);
       expect(queryService.persistRelayOutcome).toHaveBeenCalledWith('q1', 'timed_out');
     } finally {
@@ -1819,7 +1873,9 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     expect(frames.find((f) => f.code === 'AGENT_RUN_ERROR')).toBeUndefined();
     expect(frames[frames.length - 1]).toEqual({
       type: 'error',
-      message: 'socket hang up',
+      // The stream spoke: the one cut wording (#2905), never the raw
+      // transport text.
+      message: 'the agent stream terminated',
       code: 'AGENT_STREAM_ERROR'
     });
   });

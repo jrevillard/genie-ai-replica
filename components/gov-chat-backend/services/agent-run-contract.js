@@ -425,6 +425,18 @@ function seamRunOutcome(event, usageRecord) {
 // here changes the legacy lane's text too.
 const SEAM_NO_ANSWER_MESSAGE = 'the upstream stream ended without an answer';
 
+// The spoke-but-cut stream's pinned message (#2905): ONE home for the client
+// wording of a stream that DELIVERED seam content but was cut before its
+// terminal fact. Its consumers are the agent seam's two entries (the frame
+// writer's 'error' and 'close' handlers, the JSON consumer's failure slot
+// and wall-clock abort branch): before it, the same physical cut answered
+// the raw transport text, the timeout sentence or the close wording
+// depending on which entry served it and which socket event carried the
+// news. The raw transport text stays in each handler's own log event.
+// Unlike SEAM_NO_ANSWER_MESSAGE this wording is the agent lanes' own — the
+// legacy chatqna lane does not consume it.
+const SEAM_SPOKE_CUT_MESSAGE = 'the agent stream terminated';
+
 /**
  * The per-run attribution writer pair both consumers share — ONE home for
  * the fire-and-forget discipline (an attribution write failure must never
@@ -583,6 +595,7 @@ module.exports = {
   captureRunStart,
   seamRunOutcome,
   SEAM_NO_ANSWER_MESSAGE,
+  SEAM_SPOKE_CUT_MESSAGE,
   createAgentRunAttribution,
   passthroughBody,
   readUpstreamBody,

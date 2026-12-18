@@ -582,6 +582,35 @@ async function _rowHasLegacyClaim(db, repoId, conceptId) {
 }
 
 /**
+ * The legacy-claim probe with its failure handling, shared by both CAS-miss
+ * sites (the release and the 429 un-count): a probe that cannot run is
+ * named — never silently — and the caller answers with its conservative
+ * default (false), because the wording is evidence, not a decision (the
+ * CAS stays the sole decider on both paths).
+ *
+ * @param {object} db
+ * @param {string} repoId
+ * @param {string} conceptId
+ * @param {string} fallbackWording the tail of the probe-failure warn, naming
+ *   THIS path's conservative answer ('the refusal is answered as a lost
+ *   lease' / 'the miss is answered as released/reclaimed')
+ * @returns {Promise<boolean>} true when a nonce-less (pre-lease) claim holds
+ *   the row; false when it does not OR the probe could not run
+ */
+async function _probeLegacyClaim(db, repoId, conceptId, fallbackWording) {
+  try {
+    return await _rowHasLegacyClaim(db, repoId, conceptId);
+  } catch (probeError) {
+    logger.warn(`Ingest worker: the legacy-claim probe failed — ${fallbackWording}`, {
+      repo_id: repoId,
+      concept_id: conceptId,
+      error: probeError && probeError.message
+    });
+    return false;
+  }
+}
+
+/**
  * Release the claim on a row — CONDITIONAL on still holding the lease
  * (ADR agentic-017 D7: "a lost lease aborts the run — never continue on a
  * stolen slot").
@@ -658,19 +687,7 @@ async function _releaseClaim(db, repoId, conceptId, owner, patch = {}, opts = {}
     // the row, and it re-arms at the stale cutoff (#2932). The row is NOT
     // released: the pre-lease claimer may still be draining it, and only
     // the stale cutoff knows the claimer is gone.
-    let legacy = false;
-    try {
-      legacy = await _rowHasLegacyClaim(db, repoId, conceptId);
-    } catch (probeError) {
-      // The probe could not run: the conservative answer stands — the
-      // refusal keeps the lease-loss wording rather than diagnosing on a
-      // read that never landed.
-      logger.warn('Ingest worker: the legacy-claim probe failed — the refusal is answered as a lost lease', {
-        repo_id: repoId,
-        concept_id: conceptId,
-        error: probeError && probeError.message
-      });
-    }
+    const legacy = await _probeLegacyClaim(db, repoId, conceptId, 'the refusal is answered as a lost lease');
     if (legacy) {
       logger.warn(
         'Ingest worker: claim release refused — a legacy pre-lease claim (no lease token) holds the row; it re-arms at the stale cutoff',
@@ -739,6 +756,21 @@ function releaseLossReason(release) {
 }
 
 /**
+ * The LOSS-CLASS buckets, stated ONCE: the counter bucket a release state
+ * maps to whenever the release did not land AND the loss class is the fact
+ * worth counting. Both consumers (deferralBucket below, _releaseAndCount)
+ * read this map, so a new release state threads its bucket in one place —
+ * the two sites keep their own rules only for the states that are NOT loss
+ * classes: a LANDED release and a NO-TOKEN one (never attempted — its own
+ * bucket per site), and _releaseAndCount's non-loss states keep the cycle's
+ * own outcome.
+ */
+const RELEASE_LOSS_BUCKETS = {
+  refused: 'lease_lost',
+  legacy: 'legacy_claim'
+};
+
+/**
  * The counter bucket for a DEFERRAL site whose release did not land.
  *
  * A REFUSED release lost the lease (another replica owns the row now): the
@@ -761,8 +793,7 @@ function releaseLossReason(release) {
 function deferralBucket(release, ownBucket) {
   if (release === 'no_token') return 'release_not_attempted';
   if (release === 'landed') return ownBucket;
-  if (release === 'legacy') return 'legacy_claim';
-  return 'lease_lost';
+  return RELEASE_LOSS_BUCKETS[release] || 'lease_lost';
 }
 
 /**
@@ -832,7 +863,7 @@ async function _releaseDeferralAndCount(db, job, conceptId, patch, ownBucket) {
 async function _releaseAndCount(db, repoId, conceptId, owner, outcome, patch = {}) {
   try {
     const release = await _releaseClaim(db, repoId, conceptId, owner, patch);
-    recordJob(release === 'refused' ? 'lease_lost' : release === 'legacy' ? 'legacy_claim' : outcome, repoId);
+    recordJob(RELEASE_LOSS_BUCKETS[release] || outcome, repoId);
     return release;
   } catch (err) {
     // The write's state is unknown (an outage) — the cycle keeps its outcome.
@@ -911,21 +942,7 @@ async function _unclaimAttempt(db, repoId, conceptId, claimedAt, owner) {
         // predates the nonce scheme, so this nonce-conditional un-count
         // could never match it — the claim is NOT gone, and the log says so
         // instead of claiming a release that never happened (#2932).
-        let legacy = false;
-        try {
-          legacy = await _rowHasLegacyClaim(db, repoId, conceptId);
-        } catch (probeError) {
-          // The probe could not run: the miss keeps its designed line, but
-          // not silently — the operator would read "released/reclaimed" for
-          // a claim that may still hold the row, so the uncertainty is
-          // named first (the release path answers its probe failure the
-          // same way).
-          logger.warn('Ingest worker: the legacy-claim probe failed — the miss is answered as released/reclaimed', {
-            repo_id: repoId,
-            concept_id: conceptId,
-            error: probeError && probeError.message
-          });
-        }
+        const legacy = await _probeLegacyClaim(db, repoId, conceptId, 'the miss is answered as released/reclaimed');
         if (legacy) {
           logger.warn(
             'Ingest worker: 429 unclaim matched nothing — a legacy pre-lease claim (no lease token) holds the row; it re-arms at the stale cutoff',

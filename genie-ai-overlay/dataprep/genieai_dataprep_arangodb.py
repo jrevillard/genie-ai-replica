@@ -101,6 +101,20 @@ _VLLM_CONTEXT_OVERFLOW_MARKERS = (
 )
 
 
+def _normalize_ws(text: str) -> str:
+    """Collapse every whitespace run (spaces, tabs, newlines) to one space.
+
+    The invariant the marker consumers of the aggregated exception haystack
+    rely on: an endpoint's error body may wrap a marker phrase across lines
+    ('maximum context\\nlength is ...'), and a matcher left on the raw
+    fragments would miss exactly the bodies the aggregation exists to
+    rescue. Both matching boundaries call this — the aggregation's return
+    value and the embed-cap classifier's own input (whose contract accepts
+    raw messages, not only the aggregated haystack).
+    """
+    return " ".join(text.split())
+
+
 def _overflow_message_from_exc(exc: BaseException) -> str:
     """Aggregate every string-shaped field of an exception into one lowercased haystack.
 
@@ -147,13 +161,7 @@ def _overflow_message_from_exc(exc: BaseException) -> str:
             parts.append(msg)
     except Exception:
         pass
-    # Whitespace-normalized at the aggregation point so EVERY consumer that
-    # matches markers on this haystack (the vLLM input-overflow detector, the
-    # embed-cap classifier) sees the same single-line text: an endpoint's
-    # body may wrap a marker phrase across lines, and a matcher left on the
-    # raw fragments would miss exactly the bodies the aggregation exists to
-    # rescue.
-    return " ".join(" ".join(parts).split()).lower()
+    return _normalize_ws(" ".join(parts)).lower()
 
 
 # Class-name fragments of the timeout exceptions the model-endpoint clients
@@ -1634,13 +1642,12 @@ def _bound_graph_descriptions(graph_docs, ceiling: int | None) -> int:
 # the vLLM overflow markers above.
 # Both patterns are written lowercase: the classifier lowercases its input
 # first (TEI's "Given:" capitalizes in its raw form only). The input is also
-# whitespace-normalized — every whitespace run collapses to one space — so a
-# body that wraps the markers across lines still matches; a multi-line body
-# left unnormalized answers (None, None, None) and the drain renders a raw
-# dump instead of the diagnosable row. The aggregated _overflow_message_from_exc
-# body arrives lowercase and normalized already (the aggregation normalizes at
-# its own boundary, for the marker consumers too); this second pass covers the
-# raw-string callers.
+# whitespace-normalized (_normalize_ws — the invariant is documented there),
+# so a body that wraps the markers across lines still matches; a multi-line
+# body left unnormalized answers (None, None, None) and the drain renders a
+# raw dump instead of the diagnosable row. The aggregated
+# _overflow_message_from_exc body arrives lowercase and normalized already;
+# this second pass covers the raw-string callers.
 _EMBED_CAP_PATTERN = r"must have less than (\d+) tokens\. given: (\d+)"
 _EMBED_VLLM_CAP_PATTERN = r"maximum context length is (\d+) tokens.*?requested (\d+)"
 
@@ -1658,7 +1665,7 @@ def classify_embed_failure(message: str) -> tuple[str | None, int | None, int | 
     exceptions does not survive str()). Any unclassified failure answers
     (None, None, None).
     """
-    haystack = " ".join((message or "").lower().split())
+    haystack = _normalize_ws(message or "").lower()
     m = re.search(_EMBED_CAP_PATTERN, haystack)
     if m:
         return "embed_input_too_long", int(m.group(1)), int(m.group(2))

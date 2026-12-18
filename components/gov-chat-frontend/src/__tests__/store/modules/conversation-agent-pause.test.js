@@ -539,6 +539,9 @@ describe('conversation store — agent pause', () => {
       // The stream agrees with the reset: every resumed frame lands on the
       // pause-carrying message, never on the newer turn (#2922).
       callbacks.onChunk('the resumed answer');
+      // A non-owning stream's activity frames never drive the open line.
+      callbacks.onAgentActivity({ operation: 'tool', status: 'running' });
+      expect(store.state.conversation.agentActivity.operation).toBeNull();
       callbacks.onMetadata({ confidence_score: 0.9, source_documents: [] });
       callbacks.onDone({ queryId: 'q-resumed' });
       expect(pauseMsg.content).toBe('the resumed answer');
@@ -679,6 +682,10 @@ describe('conversation store — agent pause', () => {
       store.dispatch('conversation/abortStream');
       expect(controller.abort).toHaveBeenCalled();
       expect(store.state.conversation.agentPauseDeciding).toBe(false);
+      // The cleared window admits the next send: the guard never wedges.
+      const sends = mockSubmitQueryStream.mock.calls.length;
+      await store.dispatch('conversation/sendStream', { text: 'next' });
+      expect(mockSubmitQueryStream).toHaveBeenCalledTimes(sends + 1);
     });
 
     it('an acceptance resets only the card it was dispatched for', async () => {

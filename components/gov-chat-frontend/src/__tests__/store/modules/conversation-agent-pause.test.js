@@ -225,6 +225,14 @@ describe('conversation store — agent pause', () => {
       const msg = lastMessage(store);
       expect(msg.agentPause).toBeDefined();
       expect(msg.content).toBe('Let me check the calendar…');
+      // The card IS the retry: the transport failure never arms the
+      // question-level Retry over it (#2929), and the window closes so the
+      // card stays decidable.
+      expect(msg.isError).toBeFalsy();
+      expect(store.state.conversation.agentPauseDeciding).toBe(false);
+      // The transport wording still reaches the user through the offline
+      // status line.
+      expect(store.state.status.online).toBe(false);
     });
 
     it('a second decision dispatch while one POST is in flight is refused by the store (#2923)', async () => {
@@ -250,33 +258,6 @@ describe('conversation store — agent pause', () => {
       // The first POST's terminal clears the window.
       mockSubmitDecisionStream.mock.calls.at(-1)[3].onError(Object.assign(new Error('HTTP 409'), { status: 409 }));
       expect(store.state.conversation.agentPauseDeciding).toBe(false);
-    });
-
-    it('a transport failure of the decision POST never arms the question Retry over a live card (#2929)', async () => {
-      // The card IS the retry: isError over it would render a second
-      // decision surface (the question-level Retry) while the pause is
-      // still decidable and live server-side.
-      const store = createStoreWithConversation();
-      await startPausedTurn(store);
-      lastMessage(store).content = 'Let me check the calendar…';
-
-      store.dispatch('conversation/decideAgentPause', {
-        queryId: 'q-turn-1',
-        pauseId: 'pause-1',
-        decision: { call_index: 0, approve: true }
-      });
-      mockSubmitDecisionStream.mock.calls.at(-1)[3].onError(Object.assign(new Error('bad gateway'), { status: 502 }));
-
-      const msg = lastMessage(store);
-      expect(msg.agentPause).toBeDefined();
-      expect(msg.isError).toBeFalsy();
-      expect(msg.content).toBe('Let me check the calendar…');
-      const entry = store.state.conversation.conversations[store.state.conversation.openId];
-      expect(entry.isStreaming).toBe(false);
-      expect(store.state.conversation.agentPauseDeciding).toBe(false);
-      // The transport wording still reaches the user through the offline
-      // status line the shared handler writes.
-      expect(store.state.status.online).toBe(false);
     });
 
     it('an incomplete dispatch is refused before any state moves', async () => {

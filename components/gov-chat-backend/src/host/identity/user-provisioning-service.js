@@ -332,9 +332,13 @@ async function gateReactivation(authContext, issSub, blockedDoc, epochAtStart, l
 }
 
 // The fields a cleared-reactivation write carries (#1438, extended to the
-// race-recovery arms by #2889): the ONE statement of "reactivation = exactly
-// these fields" — the updateDoc spread and the recovery arms' stamping share
-// it, so a fourth field or a value change is one edit, not one per site.
+// race-recovery arms by #2889): ONE statement for THIS service's two sites —
+// the updateDoc spread and the main-catch recovery's stamping share it, so a
+// fourth field or a value change is one edit, not one per site. NOT shared
+// with the legacy-migration reactivation itself: adoptLegacyUser
+// (src/adapters/arangodb/user-provisioning-store.js) carries its own copy of
+// the same triple, and the adapter layer may not import from the host — keep
+// the two in step by hand when reactivation's fields change.
 const REACTIVATION_FIELDS = { deleted: false, deletedAt: null, active: true };
 
 const userProvisioningService = {

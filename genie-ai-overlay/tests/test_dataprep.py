@@ -3815,6 +3815,27 @@ class TestContextualRetrieval:
         warnings = [str(c.args[0]) for c in dp_module.logger.warning.call_args_list]
         assert any("DATAPREP_MAX_MODEL_LEN" in w and "2048" in w and "first-listed" in w for w in warnings)
 
+    def test_override_mismatch_names_an_ambiguous_model_as_ambiguous(self, monkeypatch):
+        """An ambiguous named model (its base name fits several ids) decided
+        the comparison by coin flip — the resolver's contract says the
+        consumer must SAY so, and the mismatch warning must not present the
+        first-listed window as confirmed truth ("align the override" would
+        align with a window nobody confirmed)."""
+        endpoint = _model_endpoint(
+            monkeypatch,
+            entries=[
+                {"id": "org-a/granite", "max_model_len": 2048},
+                {"id": "org-b/granite", "max_model_len": 65536},
+            ],
+        )
+        monkeypatch.setattr(dp_module, "_WINDOW_WARNED", set())
+        monkeypatch.setattr(dp_module, "DATAPREP_MAX_MODEL_LEN", 4096)
+        dp_module.logger.warning.reset_mock()
+        window, _ = dp_module._serving_model_window(endpoint, model="granite")
+        assert window == 4096
+        warnings = [str(c.args[0]) for c in dp_module.logger.warning.call_args_list]
+        assert any("DATAPREP_MAX_MODEL_LEN" in w and "2048" in w and "ambiguous" in w for w in warnings)
+
     def test_unknown_window_falls_back_to_the_smallest_profile(self, monkeypatch):
         """Fails closed: defaulting high would size for hardware nobody runs.
 

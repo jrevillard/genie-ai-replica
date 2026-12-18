@@ -1291,11 +1291,19 @@ def _serving_model_window(endpoint: str, model: str | None = None) -> tuple[int,
         )
         compared_model = model if comparison_source == "named" else None
         if compared and compared != DATAPREP_MAX_MODEL_LEN:
-            served = (
-                f"the window {endpoint} serves for {compared_model}"
-                if compared_model
-                else f"the first-listed window {endpoint} serves"
-            )
+            if compared_model:
+                served = f"the window {endpoint} serves for {compared_model}"
+            elif comparison_source == "ambiguous":
+                # The resolver's contract: an ambiguous name must be SAID to
+                # be ambiguous — the first-listed entry decided the comparison
+                # by coin flip, and "align the override" must not read as
+                # aligning with a window nobody confirmed.
+                served = (
+                    f"the first-listed window {endpoint} serves (the named model {model} is "
+                    f"ambiguous — its name fits several ids, the first-listed entry decided)"
+                )
+            else:
+                served = f"the first-listed window {endpoint} serves"
             _warn_once(
                 f"override|{endpoint}",
                 f"Contextual Retrieval: DATAPREP_MAX_MODEL_LEN={DATAPREP_MAX_MODEL_LEN} does not match "

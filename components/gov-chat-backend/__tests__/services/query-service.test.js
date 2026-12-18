@@ -1063,7 +1063,7 @@ describe('QueryService', () => {
       // dressed as an upstream failure (#2906). The BRAND is what the route
       // grades (isClientError reads isAppError), the TYPE is what makes it a
       // validation error. Shape, not class identity: jest.isolateModules
-      // loads a second copy of middleware/errors.js, so instanceof would
+      // loads a second copy of src/domain/errors.js, so instanceof would
       // compare two distinct classes.
       await expect(queryService.initStreamQuery(data, {})).rejects.toMatchObject({
         name: 'ValidationError',

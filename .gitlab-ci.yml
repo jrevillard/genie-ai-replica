@@ -4534,7 +4534,10 @@ test:okf-server-arango:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
         - "components/okf-server/src/adapters/**/*"
+        - "components/okf-server/src/ports/**/*"
         - "components/okf-server/__tests__/integration/**/*"
+        # A driver bump moves what the real engine accepts.
+        - "components/okf-server/package.json"
         - ".gitlab-ci.yml"
       when: on_success
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'

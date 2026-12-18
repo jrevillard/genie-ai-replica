@@ -106,9 +106,9 @@ function isDuplicateCollection(err) {
 
 /**
  * Document read that maps absence to null and rethrows everything else -
- * the fetch-then-classify copy six arangodb stores shared, in one place
- * (same-shape reads remain in evaluation-context, retrieval-config,
- * model-config, concept-meta, pii and version stores). The driver call shape stays exactly
+ * the fetch-then-classify copy six arangodb stores shared, in one place.
+ * A store whose read projects or classifies differently keeps its own (the
+ * list here would go stale - grep the adapters). The driver call shape stays exactly
  * `db.collection(collection).document(id)` (the through-shim suites route
  * the arango mock by statement shape).
  *

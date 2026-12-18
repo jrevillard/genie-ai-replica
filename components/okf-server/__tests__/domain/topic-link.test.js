@@ -382,7 +382,7 @@ describe('the store seams', () => {
   });
 
   test('getTopicLinkRunState strips the cursor and reports an interrupted run honestly', async () => {
-    const store = Object.assign({}, FULL_STORE, { readLease: jest.fn(async () => ({ heartbeat: null })) });
+    const store = Object.assign({}, FULL_STORE, { readLease: jest.fn(async () => null) });
     const svc = createTopicLinkService(makeDeps({ store }));
     // no state → null
     expect(await svc.getTopicLinkRunState({ repo_id: 'r1' })).toBeNull();
@@ -397,6 +397,13 @@ describe('the store seams', () => {
     // a terminal state passes through with the cursor stripped
     const done = await svc.getTopicLinkRunState({ repo_id: 'r1', topic_links: { status: 'done' } });
     expect(done.status).toBe('done');
+    // a LIVE lease held by another instance keeps the run 'running'
+    const alive = Object.assign({}, FULL_STORE, {
+      readLease: jest.fn(async () => ({ at: new Date().toISOString(), instance: 'other-instance' }))
+    });
+    const svcLive = createTopicLinkService(makeDeps({ store: alive }));
+    const outLive = await svcLive.getTopicLinkRunState({ repo_id: 'r1', topic_links: { status: 'running' } });
+    expect(outLive.status).toBe('running');
   });
 });
 

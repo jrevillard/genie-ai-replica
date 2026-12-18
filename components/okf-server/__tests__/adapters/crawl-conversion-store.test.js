@@ -49,7 +49,8 @@ test('stampSourceRow binds every stamped field and touches updated_at', async ()
   };
   await store.stampSourceRow(REPO, fields);
   const [{ aql, binds }] = db.calls;
-  expect(binds).toBe(fields);
+  expect(binds).toEqual({ repo_id: REPO, ...fields });
+  expect(aql).toContain('@repo_id');
   // kind is the adapter's literal ('crawl'), every other stamped field is a bind
   expect(aql).toContain("kind: 'crawl'");
   for (const k of Object.keys(fields).filter((k) => k !== 'kind')) expect(aql).toContain(`@${k}`);

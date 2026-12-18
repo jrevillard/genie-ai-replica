@@ -110,6 +110,7 @@ const KNOWN_ADAPTER_PACKAGES = {
   'adapters/crawl': ['fs', 'os', 'path', 'readline'],
   'adapters/doc-repo': [],
   'adapters/documents': ['mammoth', 'pdf-parse', 'turndown'],
+  'adapters/frontmatter': ['gray-matter'],
   'adapters/http': [],
   'adapters/zip': ['adm-zip']
 };

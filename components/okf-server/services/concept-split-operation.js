@@ -36,7 +36,7 @@ const { logger } = require('../shared-lib/logger');
 const { splitConceptBody, partPath, MAX_PARTS } = require('../src/domain/concept-split/concept-splitter');
 const { conceptTooLargeError, effectiveCeiling } = require('./concept-ceiling');
 const { workingGraphName } = require('./graph-lifecycle-service');
-const { runPool } = require('./run-pool');
+const { runPool } = require('../src/domain/run-pool');
 
 // The PII re-scan pool width (the scans are independent per part): the import
 // path runs concepts across lanes, so a split at the part cap must not hold

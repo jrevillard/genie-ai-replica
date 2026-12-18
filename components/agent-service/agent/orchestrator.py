@@ -437,7 +437,8 @@ async def _await_through_cancellations(task: "asyncio.Task[bool]") -> tuple[bool
     or ``None`` for a cancelled task) when it did not."""
     while True:
         try:
-            return True, await asyncio.shield(task)
+            value = await asyncio.shield(task)
+            return value, None
         except asyncio.CancelledError:
             if task.cancelled():
                 return None, None
@@ -605,7 +606,10 @@ async def _resume_segment(request: AgentRunRequest, *, pause_store, secret: str 
         # ends the wait instead of re-arming it — the task stays cancelled,
         # so the next shield cannot resurrect it.
         # The consume's own failure or cancellation answers no outcome: a
-        # failed or cancelled write never committed, nothing to undo.
+        # failed or cancelled write never committed, nothing to undo. A
+        # completed-FALSE consume is a lost race (the racing winner owns the
+        # record now): no re-arm either — an unconsume would un-arm a
+        # single-use record whose resume is already executing.
         outcome, _ = await _await_through_cancellations(consume_task)
         if outcome:
             # Held in ONE task before the wait: a repeated cancel re-awaits

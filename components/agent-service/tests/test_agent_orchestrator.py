@@ -1925,6 +1925,46 @@ def test_a_second_cancellation_during_the_outcome_wait_still_re_arms(tmp_path):
     assert pause_id not in store.consumed  # re-armed: the pause is decidable again
 
 
+def test_a_lost_consume_race_after_cancellation_is_never_unconsumed(tmp_path):
+    """The gate's consume can legitimately complete FALSE: this call lost
+    the racing pair, the racing winner consumed the record and its resume
+    is executing. A cancelled handler whose outcome wait observes that
+    False must NOT re-arm — an unconsume would un-arm a single-use record
+    the winner owns. MUTATION GATE: a helper that reports the outcome as a
+    constant truthy value (dropping the store's False) reds THIS pin — the
+    guard would unconsume the racing winner's record."""
+    consume_started = asyncio.Event()
+    release_consume = asyncio.Event()
+
+    class LosingConsumeStore(FakePauseStore):
+        async def consume(self, pause_id, nonce):
+            consume_started.set()
+            await release_consume.wait()
+            # The racing winner's write lands while OURS hangs on the
+            # to_thread worker; our conditional write then matches nothing.
+            self.consumed.add(pause_id)
+            return False
+
+    model = ScriptedLoopModel((ModelTurn(content="never reached"),))
+    store = LosingConsumeStore()
+    orchestrator, _ = _resume_orchestrator(model, tmp_path, pause_store=store)
+    pause_id = stored_pause(store)
+    request = _resume(pause_id, [{"call_index": 0, "approve": True}])
+
+    async def scenario():
+        task = asyncio.ensure_future(orchestrator.resume_segment(request))
+        await consume_started.wait()
+        task.cancel()  # the caller's death mid-consume
+        await asyncio.sleep(0.05)  # the guard parks on the shielded outcome wait
+        release_consume.set()  # the consume resolves: this call lost the race
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(scenario())
+
+    assert pause_id in store.consumed  # the winner's consumption stands; no re-arm touched it
+
+
 def test_a_gate_bypassing_run_call_is_the_loud_miswire(tmp_path):
     """A caller that passes a resume body WITHOUT the gate's segment (the
     second run surface, a future test) is a mis-wire: the run REFUSES

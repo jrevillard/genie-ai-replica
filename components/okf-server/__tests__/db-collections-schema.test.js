@@ -30,4 +30,12 @@ describe('the migrate tier carries the OKF schema okf-server demands', () => {
   test('the external files indexes are transcribed exactly', () => {
     expect(ddl.EXTERNAL_INDEXES).toEqual(EXTERNAL_INDEXES);
   });
+
+  test('the legacy-stamp one-shot derives its retention from the service constant (#2898)', () => {
+    // The migrations image cannot require okf-server's own modules, so the
+    // DDL carries its own copy of the job-doc retention — drift-guarded
+    // here like the collections and indexes above.
+    expect(ddl.JOB_DOC_TTL_SECONDS).toBe(require('../services/job-registry').JOB_DOC_TTL_SECONDS);
+    expect(ddl.JOB_DOC_TTL_SECONDS).toBe(7 * 24 * 60 * 60);
+  });
 });

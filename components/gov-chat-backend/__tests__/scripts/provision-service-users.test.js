@@ -32,6 +32,11 @@ class FakeSystemDb {
     };
   }
 
+  // The DDL one-shots' AQL (the #2898 legacy stamp — recorded, never applied).
+  async query(_aql, bind) {
+    this.calls.push(`query:okf_async_jobs:${bind.expires_at}`);
+  }
+
   async listUsers() {
     return this.users.map((user) => ({ user }));
   }

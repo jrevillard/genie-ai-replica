@@ -1030,14 +1030,25 @@ function statementUpdate(text) {
 /**
  * The position a NAME ends at: the next clause keyword, whatever it is.
  * Both collection readers end the name this way — one shared walk, so the
- * two readers cannot disagree about where a name stops.
+ * two readers cannot disagree about where a name stops. The walk reads a
+ * quoted literal or a regex WHOLE (the same skipQuoted scan the depth-0
+ * FOR finder of scannedCollection uses): a literal holding a clause
+ * keyword is a VALUE, and a walk that stopped inside it would cut the name
+ * mid-literal (#2897).
  *
  * @param {string} text the text the name was read from
  * @returns {number} the end position (the text length when no keyword follows)
  */
 function nameEndAt(text) {
-  for (let j = 0; j < text.length; j += 1) {
+  let j = 0;
+  while (j < text.length) {
+    const skipped = skipQuoted(text, j);
+    if (skipped >= 0) {
+      j = skipped;
+      continue;
+    }
     if (clauseKeywordAt(text, j)) return j;
+    j += 1;
   }
   return text.length;
 }
@@ -1509,6 +1520,7 @@ module.exports = {
   canonicalValue,
   legLocator,
   leasePredicate,
+  nameEndAt,
   payloadValue,
   scannedCollection,
   wholeFilter,

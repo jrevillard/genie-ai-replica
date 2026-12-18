@@ -142,42 +142,13 @@ describe('deep shared-lib imports bind to real exports', () => {
 //
 // So: resolve every deep shared-lib specifier against the IMAGE layout and
 // fail unless it lands exactly on /app/shared-lib/<module>.
-const IMAGE_LAYOUT = {
-  // sources → /app/<rel> (the whole component tree is copied)
-  'gov-chat-backend': { copied: null },
-  'okf-server': { copied: null },
-  // sources → /app/src/<rel> (only src/ is copied into the runtime image)
-  'document-repository': { copied: 'src/' }
-};
-
-// The layout above is a TRANSCRIPTION of the Dockerfiles' COPY lines — and a
-// transcription that drifts would shrink the gate's coverage silently (the
-// files it stops scanning simply stop being scanned). So the transcription is
-// itself checked against the Dockerfiles.
-//
-// The SHIPPED stage is what matters, not the builder stage: the builder
-// copies shared/lib from the build context, while the shipped image gets it
-// from the builder ('COPY --from=builder /app/shared-lib ./shared-lib'). A
-// fact-test that matched the file as a whole would be satisfied by the
-// BUILDER's lines and stay green when the shipped stage stops carrying
-// shared/lib (every container crash-loops at boot) or when that stage's
-// component COPY moves (the layout model is wrong).
-//
-// The shipped stage is the LAST one — Docker builds the last stage, and no
-// component here is built with --target. Anchoring on a literal string
-// instead ("the stage whose text mentions --from=builder … shared-lib")
-// would snap to the BUILDER stage when a comment carries that text, and to
-// an earlier stage when a later one becomes the image: both silently green.
-const IMAGE_COPY_FACTS = [
-  // The component's sources → the image root. Line-anchored, with the
-  // destination pinned: a comment cannot satisfy it, and a destination that
-  // is merely a PREFIX of the real one ('COPY okf-server/ ./app/') cannot
-  // either — that one puts the sources at /app/app/, and every deep import
-  // then resolves to /app/app/shared-lib: a MODULE_NOT_FOUND at boot.
-  { component: 'gov-chat-backend', runtimeMustContain: /^\s*COPY\s+gov-chat-backend\/\s+\.\/\s*$/m },
-  { component: 'okf-server', runtimeMustContain: /^\s*COPY\s+okf-server\/\s+\.\/\s*$/m },
-  { component: 'document-repository', runtimeMustContain: /^\s*COPY\s+document-repository\/src\/\s+\.\/src\/\s*$/m }
-];
+// DISCOVERED, not transcribed (#2891): a component's image carries
+// shared/lib when its SHIPPED stage copies shared/lib to ./shared-lib. The
+// list used to be a literal map, so a fourth image carrying shared/lib was
+// not scanned at all — the guard for a class covered only its members of the
+// day. The per-component source prefix and its image destination are derived
+// from the same Dockerfile, so the model cannot drift from the Dockerfiles:
+// there is no transcription left to check.
 
 /** The stage Docker ships: the LAST one (no --target is used for these
  * components). */
@@ -186,6 +157,64 @@ function shippedStage(dockerfileText) {
   return stages.length ? stages[stages.length - 1] : null;
 }
 
+function escapeRegex(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// A stage's COPY of the shared library to the image root. The source token
+// differs by context: the build context spells `shared/lib`, the image path
+// `shared-lib`.
+const sharedLibCopy = (source) => new RegExp(`^\\s*COPY\\s+(?:--\\S+\\s+)?\\S*${source}\\s+\\./shared-lib\\s*$`, 'm');
+// The image carries shared/lib at its ROOT, or it is not a shared-lib image.
+const SHIPPED_SHARED_LIB = sharedLibCopy('shared-lib');
+// A builder-stage copy, whatever the stage does with it later.
+const ANY_STAGE_SHARED_LIB = sharedLibCopy('shared/lib');
+
+/** The component's own COPY lines in one stage: 'COPY <component>/<source>
+ * ./<dest>' (or an absolute /app/<dest>). Longest source prefix first, so the
+ * most specific COPY wins ('src/' over ''). */
+function sourceCopies(stageText, component) {
+  return [
+    ...stageText.matchAll(
+      new RegExp(`^\\s*COPY\\s+(?:--\\S+\\s+)?${escapeRegex(component)}/(\\S*)\\s+(?:\\./|/app/)(\\S*)\\s*$`, 'gm')
+    )
+  ]
+    .map((m) => ({ source: m[1], dest: m[2] }))
+    .sort((a, b) => b.source.length - a.source.length);
+}
+
+function componentImageModel() {
+  const model = {};
+  for (const entry of fs.readdirSync(COMPONENTS, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const component = entry.name;
+    const dockerfilePath = path.join(COMPONENTS, component, 'Dockerfile');
+    if (!fs.existsSync(dockerfilePath)) continue;
+    const dockerfile = fs.readFileSync(dockerfilePath, 'utf8');
+    const shipped = shippedStage(dockerfile);
+    if (!shipped || !SHIPPED_SHARED_LIB.test(shipped)) {
+      // A builder that copied shared/lib into a shipped-less stage is the
+      // crash-loop image: every consumer answers MODULE_NOT_FOUND at boot.
+      // It must be a failure, never a silent drop out of the scan.
+      if (shipped && ANY_STAGE_SHARED_LIB.test(dockerfile)) {
+        throw new Error(`${component}: a stage copies shared/lib but the SHIPPED stage does not carry ./shared-lib`);
+      }
+      continue;
+    }
+    // The component's own sources, with the destination the image gives them.
+    const copies = sourceCopies(shipped, component);
+    if (!copies.length) {
+      throw new Error(
+        `${component}: its shipped stage carries shared/lib but no 'COPY ${component}/… .' line to derive the layout from`
+      );
+    }
+    model[component] = { copies };
+  }
+  return model;
+}
+
+const IMAGE_MODEL = componentImageModel();
+
 // A deep shared-lib import: a RELATIVE specifier naming shared-lib as a path
 // SEGMENT. The module segment is optional — the bare barrel ('../shared-lib')
 // is a shipped import too, and a wrong depth on it crashes the image exactly
@@ -193,13 +222,13 @@ function shippedStage(dockerfileText) {
 const DEEP_SPECIFIER = /require\(['"](\.\.?\/(?:[^'"]+\/)*shared-lib(?:\/[^'"]*)?)['"]\)/g;
 
 function imageRelativePath(component, file) {
-  const rel = path.relative(path.join(COMPONENTS, component), file);
-  const copied = IMAGE_LAYOUT[component].copied;
-  if (copied && !rel.startsWith(copied)) return null; // not in the runtime image
-  return rel.split(path.sep).join('/');
+  const rel = path.relative(path.join(COMPONENTS, component), file).split(path.sep).join('/');
+  const copy = IMAGE_MODEL[component].copies.find((c) => rel.startsWith(c.source));
+  if (!copy) return null; // not in the runtime image
+  return copy.dest + rel.slice(copy.source.length);
 }
 
-const imageFiles = Object.keys(IMAGE_LAYOUT).flatMap((component) =>
+const imageFiles = Object.keys(IMAGE_MODEL).flatMap((component) =>
   shippedJsFiles(path.join(COMPONENTS, component)).map((file) => ({ component, file }))
 );
 
@@ -230,42 +259,67 @@ describe('deep shared-lib imports resolve under the IMAGE layout', () => {
       perComponent[component] = (perComponent[component] || 0) + matches;
       total += matches;
     }
-    expect({ total, perComponent }).toEqual({
-      total: expect.any(Number),
-      perComponent: {
-        'gov-chat-backend': expect.any(Number),
-        'okf-server': expect.any(Number),
-        'document-repository': expect.any(Number)
-      }
-    });
+    // The component set is the DERIVED model: a fourth image carrying
+    // shared/lib joins the scan without this test being edited (#2891).
+    expect(Object.keys(perComponent).sort()).toEqual(Object.keys(IMAGE_MODEL).sort());
     // The floor: the shipped tree carries 228 specifiers; a drop of more
     // than a handful means the pattern stopped matching something.
     expect(total).toBeGreaterThanOrEqual(200);
-    for (const component of Object.keys(IMAGE_LAYOUT)) {
+    for (const component of Object.keys(IMAGE_MODEL)) {
       expect(perComponent[component]).toBeGreaterThan(0);
     }
   });
 
-  it.each(IMAGE_COPY_FACTS)(
-    '$component still copies what the layout model assumes',
-    ({ component, runtimeMustContain }) => {
-      const dockerfile = fs.readFileSync(path.join(COMPONENTS, component, 'Dockerfile'), 'utf8');
-      // The SHIPPED stage (the last one) must carry shared/lib — without it
-      // the image has no /app/shared-lib and every container crash-loops at
-      // boot; the builder's own copy proves nothing about it. The pattern is
-      // line-anchored so a COMMENT carrying that text cannot satisfy it, and
-      // the builder stage name is free ('--from=build' is as valid as
-      // '--from=builder').
-      const shipped = shippedStage(dockerfile);
-      expect(shipped).toMatch(/^\s*COPY\s+(?:--from=\S+\s+)?\S*shared-lib\s+\.\/shared-lib\s*$/m);
-      // The component's own COPY, line-anchored and with its DESTINATION:
-      // a bare contains() is satisfied by a comment, and by a destination
-      // that is merely a prefix of the real one ('COPY okf-server/ ./app/'
-      // puts the sources at /app/app/, and every deep import then resolves
-      // to /app/app/shared-lib — a MODULE_NOT_FOUND at boot).
-      expect(shipped).toMatch(runtimeMustContain);
+  // The images DROP node_modules/shared-lib, so the bare package specifier
+  // (which jest.moduleNameMapper happily resolves in every component) can
+  // never resolve at runtime. Zero occurrences in the shipped tree today:
+  // this pins that, so the next one is a red gate instead of a boot-time
+  // MODULE_NOT_FOUND (#2891).
+  const BARE_SPECIFIER = /require\(['"]shared-lib(?:\/[^'"]*)?['"]\)/g;
+  it('no shipped file imports shared-lib as a bare package specifier', () => {
+    const offenders = [];
+    for (const { file } of imageFiles) {
+      const source = fs.readFileSync(file, 'utf8');
+      for (const match of source.matchAll(BARE_SPECIFIER)) {
+        offenders.push({ file: path.relative(COMPONENTS, file), line: lineOf(source, match.index) });
+      }
     }
-  );
+    expect(offenders).toEqual([]);
+  });
+
+  it('every component that imports shared-lib is in the derived model', () => {
+    // The model is derived from Dockerfile spellings; a valid COPY written
+    // differently (trailing slash, an extra flag) would drop a component
+    // silently. Its own source is the independent witness: a component whose
+    // shipped code imports shared-lib must be in the model.
+    const missing = fs
+      .readdirSync(COMPONENTS, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .filter((component) => !(component in IMAGE_MODEL))
+      .filter((component) =>
+        shippedJsFiles(path.join(COMPONENTS, component)).some(
+          (file) => [...fs.readFileSync(file, 'utf8').matchAll(DEEP_SPECIFIER)].length > 0
+        )
+      );
+    expect(missing).toEqual([]);
+  });
+
+  it('the COPY model reads relative and absolute destinations, most specific first', () => {
+    // No shipped Dockerfile uses an absolute destination today, so the
+    // /app/ branch needs its own fixture or it is untested code.
+    const stage = [
+      'COPY demo/src/ /app/src/',
+      'COPY demo/ ./',
+      'COPY demo/package.json ./',
+      'COPY shared/lib ./shared-lib'
+    ].join('\n');
+    expect(sourceCopies(stage, 'demo')).toEqual([
+      { source: 'package.json', dest: '' },
+      { source: 'src/', dest: 'src/' },
+      { source: '', dest: '' }
+    ]);
+  });
 
   it('the shared-lib barrel resolves: Node resolves a directory require to its index.js', () => {
     // The bare barrel ('../shared-lib') is imported 62 times across the three
@@ -277,7 +331,16 @@ describe('deep shared-lib imports resolve under the IMAGE layout', () => {
   it.each(imageFiles)('$component/$file', ({ component, file }) => {
     const source = fs.readFileSync(file, 'utf8');
     const imageRel = imageRelativePath(component, file);
-    if (!imageRel) return; // not copied into the runtime image
+    if (!imageRel) {
+      // Not placed in the image by the derived model. That must be an
+      // EXEMPTION only for files that do not import shared-lib: a file with a
+      // deep import that the model cannot place is a coverage hole (a moved
+      // COPY line, a glob the model does not understand) and skipping it is
+      // exactly how the gate goes green over zero coverage (#2891 review).
+      // The it.each title names the file.
+      expect([...source.matchAll(DEEP_SPECIFIER)]).toEqual([]);
+      return;
+    }
     const imageDir = path.posix.dirname(imageRel);
 
     for (const match of source.matchAll(DEEP_SPECIFIER)) {

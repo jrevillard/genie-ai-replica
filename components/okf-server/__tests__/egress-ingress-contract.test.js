@@ -61,6 +61,13 @@ const DATAPREP_SRC = path.join(
  * URL: the sweep pins the BASE EXPRESSION so a config-external literal is
  * caught even before it runs. */
 function harvestAuthedAxiosCallSites(dir, acc = []) {
+  const record = (src, index, full, extra) =>
+    acc.push({
+      file: path.relative(ROOT, full),
+      line: src.slice(0, index).split('\n').length,
+      url: src.slice(index, index + 300),
+      ...extra
+    });
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     if (entry.name === '__tests__' || entry.name === 'node_modules') continue;
     const full = path.join(dir, entry.name);
@@ -70,18 +77,27 @@ function harvestAuthedAxiosCallSites(dir, acc = []) {
       const src = fs.readFileSync(full, 'utf8');
       const re = /authedAxios\s*\.\s*(?:get|post|patch|delete)\s*\(/g;
       let m;
-      while ((m = re.exec(src)) !== null) {
-        const line = src.slice(0, m.index).split('\n').length;
-        const window = src.slice(m.index, m.index + 300);
-        acc.push({ file: path.relative(ROOT, full), line, url: window });
-      }
+      while ((m = re.exec(src)) !== null) record(src, m.index, full);
+      // authedAxios can also be HANDED to a shared helper instead of called
+      // directly (the dataprep task-liveness probe, shared/lib). The base
+      // expression then lives in the caller's argument, so the handoff is a
+      // call site too: `helper(authedAxios, <base>, …)`. Object-literal
+      // injections (`{ authedAxios, config }`) are not HTTP targets and the
+      // `\(\s*` anchor keeps them out.
+      const handoff = /\b\w+\s*\(\s*authedAxios\s*,\s*([^,)]+)/g;
+      // The base expression itself, not the whole window: a neighbouring
+      // line mentioning an allowed base must not excuse a foreign one.
+      while ((m = handoff.exec(src)) !== null) record(src, m.index, full, { base: m[1].trim() });
     }
   }
   return acc;
 }
 
 const callSites = harvestAuthedAxiosCallSites(ROOT);
-const BASE_MARKERS = ['${config.documentRepository.url}', '${config.dataprep.url}'];
+// One policy, two shapes of evidence: a direct call interpolates the base
+// into its path (`${config.dataprep.url}/…`), a handoff passes the expression
+// itself (`helper(authedAxios, config.dataprep.url, …)`).
+const ALLOWED_BASES = ['config.documentRepository.url', 'config.dataprep.url'];
 
 describe('egress contract: every authedAxios call targets a configured internal service (#1358)', () => {
   test('the sweep is not vacuous — the drain call sites are all seen', () => {
@@ -91,12 +107,17 @@ describe('egress contract: every authedAxios call targets a configured internal 
   });
 
   test.each(callSites.map((c) => [`${c.file}:${c.line}`, c]))(
-    '%s names config.documentRepository.url or config.dataprep.url as its base',
+    '%s names an allowed internal base (path marker, or exact handoff expression)',
     (_label, site) => {
-      const ok = BASE_MARKERS.some((marker) => site.url.includes(marker));
+      // `!== undefined`, not truthiness: a handoff whose base captured empty
+      // must FAIL, not fall back to the window search.
+      const ok =
+        site.base !== undefined
+          ? ALLOWED_BASES.includes(site.base)
+          : ALLOWED_BASES.some((base) => site.url.includes('${' + base + '}'));
       // A one-line reason IN the failure: the guard admits exactly these two
       // origins, so a new base must either extend the guard DELIBERATELY
-      // (service-token.js assertAllowedUrl + this BASE_MARKERS list + a
+      // (service-token.js assertAllowedUrl + this ALLOWED_BASES list + a
       // regression test there) or route through plain axios with its own
       // justification — never silently.
       expect(ok).toBe(true);

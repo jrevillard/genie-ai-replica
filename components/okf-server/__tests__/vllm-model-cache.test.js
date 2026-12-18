@@ -33,6 +33,10 @@ function mockProbeSuccess(id, extra = {}) {
   axios.get = jest.fn().mockResolvedValue(modelsPayload(id, extra));
 }
 
+function mockMultiModelPayload(entries) {
+  axios.get = jest.fn().mockResolvedValue({ data: { data: entries } });
+}
+
 isolateVllmEnv(ENV_KEYS);
 
 beforeEach(() => {
@@ -955,10 +959,6 @@ describe('#1205 — getServedWindow (one probe, two fields)', () => {
 // first-listed entry as the fallback (core.model_cache.py's
 // resolve_serving_window posture).
 describe('#2888 — the named-model window', () => {
-  function mockMultiModelPayload(entries) {
-    axios.get = jest.fn().mockResolvedValue({ data: { data: entries } });
-  }
-
   beforeEach(() => {
     // The file-level beforeEach does not clear the mocked logger: without
     // this, the warn-free assertions below read the whole file's history.
@@ -1085,10 +1085,6 @@ describe('#2888 — the named-model window', () => {
 });
 
 describe('#2888 corrections — latch release + empty windows map', () => {
-  function mockMultiModelPayload(entries) {
-    axios.get = jest.fn().mockResolvedValue({ data: { data: entries } });
-  }
-
   beforeEach(() => {
     logger.warn.mockClear();
     logger.info.mockClear();

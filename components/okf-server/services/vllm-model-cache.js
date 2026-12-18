@@ -373,7 +373,6 @@ async function getServedWindow(baseUrl, { timeoutMs, apiKey, quiet = true, model
   try {
     const outcome = await sharedProbe(baseUrl, { timeoutMs, apiKey, quiet });
     const answer = { window: outcome.window ?? null, stale: Boolean(outcome.stale), error: outcome.err };
-    const modelsUrl = openAiModelsUrl(String(baseUrl || '').replace(/\/+$/, ''));
     // Nothing usable known — the Python twin's "fallback" tier (a null
     // first-listed window IS the no-answer posture): no reason, no gap
     // warn. An EMPTY windows map is nothing known too (a proxy listing
@@ -383,14 +382,20 @@ async function getServedWindow(baseUrl, { timeoutMs, apiKey, quiet = true, model
     if (!model || !outcome.windows || Object.keys(outcome.windows).length === 0) {
       return { ...answer, reason: answer.window === null ? null : 'first-listed' };
     }
+    // openAiModelsUrl carries the base-completion rule (the trailing-slash
+    // strip included): the models URL the gap keys name is the SAME string
+    // the probe cache-keys on, derived once, here.
+    const modelsUrl = openAiModelsUrl(baseUrl);
     const { key, gap, candidates } = resolveWindowKey(outcome.windows, model);
     if (key !== null && outcome.windows[key] != null) {
       // The gap CLOSED for this model: drop its latch signatures (the
       // Python twin's _refresh_endpoint_warnings) so a gap that closes and
       // later returns warns again instead of staying quiet for the
       // process lifetime.
-      for (const signature of [..._namedWindowWarned]) {
-        if (signature.startsWith(`${modelsUrl}|${model}|`)) _namedWindowWarned.delete(signature);
+      if (_namedWindowWarned.size > 0) {
+        for (const signature of _namedWindowWarned) {
+          if (signature.startsWith(`${modelsUrl}|${model}|`)) _namedWindowWarned.delete(signature);
+        }
       }
       return { ...answer, window: outcome.windows[key], reason: 'named' };
     }

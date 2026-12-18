@@ -36,7 +36,7 @@ describe('the okf-server DDL entry', () => {
   test('is idempotent: an existing collection with its indexes creates nothing', async () => {
     const calls = [];
     const db = {
-      query: async (_aql, _bind) => calls.push('query:okf_async_jobs'),
+      query: async () => {},
       collection: (name) => ({
         exists: async () => true,
         create: async () => calls.push(`create:${name}`),
@@ -68,7 +68,7 @@ describe('the okf-server DDL entry', () => {
     // would keep it and the uniqueness would be silently absent.
     const calls = [];
     const db = {
-      query: async (_aql, _bind) => calls.push('query:okf_async_jobs'),
+      query: async () => {},
       collection: (name) => ({
         exists: async () => true,
         create: async () => {},

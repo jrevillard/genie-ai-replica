@@ -639,7 +639,6 @@ const userProvisioningService = {
           if (refused) {
             return refused;
           }
-          raceReactivation = true;
         }
         logger.info(`[UserProvisioning] Migrating legacy user ${legacyUser._key} → iss_sub: ${issSub}`);
         try {
@@ -653,6 +652,15 @@ const userProvisioningService = {
             name: profile.name || legacyUser.name || null,
             at: now
           });
+          // The adoption succeeded: when the legacy document was soft-deleted
+          // the gate above passed and this migration IS the reactivation —
+          // the fields ride the write below and the run logs it. Set HERE,
+          // not at the gate: a lost adoption race (the 1210 recovery below)
+          // may end on a never-deleted winner, and the log must not
+          // over-claim the reactivation.
+          if (legacyUser.deleted === true) {
+            raceReactivation = true;
+          }
         } catch (migrationError) {
           // The read and the write race a concurrent provision of the same
           // identity: the unique index refuses the second write

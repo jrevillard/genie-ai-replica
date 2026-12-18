@@ -11,9 +11,9 @@ const {
   assembleAgentMetadata,
   captureRunStart,
   SEAM_NO_ANSWER_MESSAGE,
-  SEAM_STREAM_TERMINATED_MESSAGE,
   AGENT_SERVICE_UNAVAILABLE_MESSAGE,
   AGENT_SERVICE_TIMEOUT_MESSAGE,
+  transportDeathMessage,
   createAgentRunAttribution,
   readUpstreamBody,
   passthroughBody,
@@ -529,13 +529,10 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
       return;
     }
     logger.error('AgentJsonResult.agent_stream_error', { error: error.message, queryId });
-    // The spoke branch's wording names the CAUSE, never the transport's own
-    // diagnostic (masked, the log line above keeps it): a death the BFF's
-    // own deadline caused answers the timeout sentence, a genuine transport
-    // death answers the stream-cut sentence — the same classification the
-    // deadline settle branch below applies, and the same words the
-    // streaming entry answers on both teardown shapes.
-    failure = unavailable(controller.signal.aborted ? AGENT_SERVICE_TIMEOUT_MESSAGE : SEAM_STREAM_TERMINATED_MESSAGE);
+    // The spoke branch's wording names the CAUSE (the shared classifier's
+    // choice), never the transport's own diagnostic (masked, the log line
+    // above keeps it).
+    failure = unavailable(transportDeathMessage(controller.signal));
     // The upstream died before the final metadata: the doc
     // keeps its versions and reads `interrupted`. Latched — a deadline
     // fire's `timed_out` is never overwritten by the abort's teardown.

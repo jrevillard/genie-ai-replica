@@ -544,12 +544,10 @@ describe('POST /api/queries — the agentic success contract', () => {
   });
 
   it('a stream that spoke and then died on a transport error answers the stream-terminated wording, not the raw text', async () => {
-    // The SPOKE half of the two-sided contract (the streaming entry's
-    // sibling): a stream that delivered something is told apart from a
-    // silent one, and the client is told the stream was cut — the same
-    // static wording the close path and the streaming entry answer — but
-    // never the transport's own diagnostic (the BFF's upstream text can
-    // name the agent service's internal host and port; the log keeps it).
+    // The SPOKE half of the two-sided contract (the rationale lives at
+    // transportDeathMessage in agent-run-contract.js): a genuine transport
+    // death on a stream that spoke answers the stream-cut sentence, never
+    // the transport diagnostic.
     const mockStream = new Readable({ read() {} });
     axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
 
@@ -1150,14 +1148,10 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
 
     expect(response.status).toBe(504);
     expect(response.body.error).toBe('AGENT_SERVICE_UNAVAILABLE');
-    // The SPOKE half of the two-sided contract: a stream that delivered
-    // something is told apart from a silent one (it holds part of an
-    // answer), and the wording names the CAUSE — this death is the BFF's
-    // own deadline, so the timeout sentence answers whatever the teardown
-    // shape is (a genuine transport death answers the stream-cut sentence;
-    // the silent half is pinned by the sibling test below — one side
-    // unguarded would let a later change answer a partly-delivered answer
-    // with "ended without an answer").
+    // The SPOKE half of the two-sided contract (the rationale lives at
+    // transportDeathMessage in agent-run-contract.js): the wording names
+    // the CAUSE — this death is the BFF's own deadline, so the timeout
+    // sentence answers whatever the teardown shape is.
     expect(response.body.message).toBe('Agent service unavailable or timed out');
     // The ONE honest outcome is the deadline's: the abort's
     // stream teardown reports interrupted, but the deadline fired first and

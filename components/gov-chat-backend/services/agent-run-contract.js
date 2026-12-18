@@ -441,6 +441,15 @@ const SEAM_STREAM_TERMINATED_MESSAGE = 'the agent stream terminated';
 const AGENT_SERVICE_UNAVAILABLE_MESSAGE = 'Agent service unavailable';
 const AGENT_SERVICE_TIMEOUT_MESSAGE = 'Agent service unavailable or timed out';
 
+// The cause → sentence mapping for a stream death that spoke, ONE home
+// beside the sentences it chooses between: a death the BFF's own deadline
+// caused answers the timeout sentence, a genuine transport death answers
+// the stream-cut sentence. The disconnect path cannot reach this choice
+// (the frame writer's disconnect handler finishes the stream before any
+// terminal can classify).
+const transportDeathMessage = (signal) =>
+  signal?.aborted ? AGENT_SERVICE_TIMEOUT_MESSAGE : SEAM_STREAM_TERMINATED_MESSAGE;
+
 /**
  * The per-run attribution writer pair both consumers share — ONE home for
  * the fire-and-forget discipline (an attribution write failure must never
@@ -602,6 +611,7 @@ module.exports = {
   SEAM_STREAM_TERMINATED_MESSAGE,
   AGENT_SERVICE_UNAVAILABLE_MESSAGE,
   AGENT_SERVICE_TIMEOUT_MESSAGE,
+  transportDeathMessage,
   createAgentRunAttribution,
   passthroughBody,
   readUpstreamBody,

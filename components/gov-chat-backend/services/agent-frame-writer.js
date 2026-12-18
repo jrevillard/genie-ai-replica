@@ -13,9 +13,9 @@ const {
   captureRunStart,
   seamRunOutcome,
   SEAM_NO_ANSWER_MESSAGE,
-  SEAM_STREAM_TERMINATED_MESSAGE,
   AGENT_SERVICE_UNAVAILABLE_MESSAGE,
   AGENT_SERVICE_TIMEOUT_MESSAGE,
+  transportDeathMessage,
   createAgentRunAttribution,
   readUpstreamBody,
   passthroughBody,
@@ -1110,12 +1110,10 @@ async function proxyAgentRun({
     // terminal, and the sibling JSON consumer does not flush the remainder
     // on that ending either — both entries judge the same bytes the same
     // way (the canonical rationale lives at flushTrailingFrame above).
-    // The spoke half's wording names the CAUSE, never the transport's own
-    // diagnostic (masked, the log line above keeps it): a death the BFF's
-    // own deadline caused answers the timeout sentence, a genuine transport
-    // death answers the stream-cut sentence — the same words on both
-    // teardown shapes and on the JSON sibling.
-    finishStreamEnding(controller.signal.aborted ? AGENT_SERVICE_TIMEOUT_MESSAGE : SEAM_STREAM_TERMINATED_MESSAGE);
+    // The spoke half's wording names the CAUSE (the shared classifier's
+    // choice), never the transport's own diagnostic (masked, the log line
+    // above keeps it).
+    finishStreamEnding(transportDeathMessage(controller.signal));
   });
 
   stream.on('end', () => {
@@ -1163,10 +1161,9 @@ async function proxyAgentRun({
       doAgentTerminal();
       return;
     }
-    // Same cause classification as the 'error' path: a destroyed stream the
-    // deadline aborted answers the timeout sentence, a genuine destroy
-    // answers the stream-cut sentence.
-    finishStreamEnding(controller.signal.aborted ? AGENT_SERVICE_TIMEOUT_MESSAGE : SEAM_STREAM_TERMINATED_MESSAGE);
+    // Same cause classification as the 'error' path (the shared
+    // classifier's choice).
+    finishStreamEnding(transportDeathMessage(controller.signal));
   });
 }
 

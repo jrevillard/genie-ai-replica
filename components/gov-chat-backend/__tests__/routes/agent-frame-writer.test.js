@@ -934,10 +934,9 @@ describe('POST /api/queries/stream — pre-stream refusals (JSON, before any SSE
   });
 
   it('a connect failure before the stream answers 502 with the masked message, raw text in the log', async () => {
-    // The refused connection's transport text names the agent service's
-    // internal host and port — the BFF's own upstream diagnostic, never the
-    // caller's business. The client is told the service is unavailable; the
-    // log keeps the raw text for the operator.
+    // The transport text names the agent service's internal host and port —
+    // masked for the client, kept in the log (the rationale lives at
+    // AGENT_SERVICE_UNAVAILABLE_MESSAGE in agent-run-contract.js).
     setupAgentQuery();
     axios.post.mockRejectedValue(
       Object.assign(new Error('connect ECONNREFUSED 10.0.0.5:8000'), { code: 'ECONNREFUSED' })
@@ -1492,15 +1491,12 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     const frames = parseSSEEvents(response.text);
     expect(frames[frames.length - 1].type).toBe('error');
     expect(frames[frames.length - 1].code).toBe('AGENT_STREAM_ERROR');
-    // The SPOKE half of the two-sided contract: a stream that delivered
-    // something is told apart from a silent one (it holds part of an
-    // answer), and the client is told the stream was cut — the same static
-    // wording the close path answers — but never the transport's own
-    // diagnostic (the BFF's upstream text can name the agent service's
-    // internal host and port; the log keeps it). The silent half is pinned
-    // by the sibling test below — one side unguarded would let a later
-    // change answer a partly-delivered answer with "ended without an
-    // answer".
+    // The SPOKE half of the two-sided contract (the rationale lives at
+    // transportDeathMessage in agent-run-contract.js): a genuine transport
+    // death on a stream that spoke answers the stream-cut sentence, never
+    // the transport diagnostic. The silent half is pinned by the sibling
+    // test below — one side unguarded would let a later change answer a
+    // partly-delivered answer with "ended without an answer".
     expect(frames[frames.length - 1].message).toBe('the agent stream terminated');
     expect(frames.find((f) => f.type === 'done')).toBeUndefined();
     expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();

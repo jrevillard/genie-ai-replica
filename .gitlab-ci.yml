@@ -2422,6 +2422,7 @@ scan:okf-server:
     IMAGE_NAME: "genie-ai-okf-server"
   rules:
     - *train_skip
+    - if: $FORCE_IMAGE_REBUILD == "true"
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
     - if: $CI_PIPELINE_SOURCE == "web"
@@ -2530,6 +2531,7 @@ scan:pii-service:
     IMAGE_NAME: "genie-ai-pii-service"
   rules:
     - *train_skip
+    - if: $FORCE_IMAGE_REBUILD == "true"
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
     - if: $CI_PIPELINE_SOURCE == "web"
@@ -2672,6 +2674,7 @@ scan:retrieval-service:
     IMAGE_NAME: "genie-ai-retrieval-service"
   rules:
     - *train_skip
+    - if: $FORCE_IMAGE_REBUILD == "true"
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
     - if: $CI_PIPELINE_SOURCE == "web"
@@ -2725,6 +2728,7 @@ scan:agent-service:
     IMAGE_NAME: "genie-ai-agent-server"
   rules:
     - *train_skip
+    - if: $FORCE_IMAGE_REBUILD == "true"
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
     - if: $CI_PIPELINE_SOURCE == "web"
@@ -2777,6 +2781,7 @@ smoke:agent-service:
       docker run --rm --entrypoint python "$REGISTRY_REF" -c "import importlib.util, app; assert importlib.util.find_spec('pydantic_ai') is None, 'the published image carries the pydantic-ai runtime dependency — the VARIANT image was published'; assert importlib.util.find_spec('deepagents') is None and importlib.util.find_spec('langchain_core') is None, 'the published image carries the deep-agents runtime dependency — the VARIANT image was published'; print('agent-server app import OK')"
   rules:
     - *train_skip
+    - if: $FORCE_IMAGE_REBUILD == "true"
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
     - if: $CI_PIPELINE_SOURCE == "web"
@@ -3082,6 +3087,7 @@ scan:mock-scheduler:
     IMAGE_NAME: "genie-ai-mock-scheduler"
   rules:
     - *train_skip
+    - if: $FORCE_IMAGE_REBUILD == "true"
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
     - if: $CI_PIPELINE_SOURCE == "web"
@@ -3192,6 +3198,7 @@ scan:ragas-service:
     IMAGE_NAME: "genie-ai-ragas-service"
   rules:
     - *train_skip
+    - if: $FORCE_IMAGE_REBUILD == "true"
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
     - if: $CI_PIPELINE_SOURCE == "web"
@@ -3724,6 +3731,7 @@ smoke:dataprep-arango:
       docker run --rm --entrypoint python "$REGISTRY_REF" -c "import docling; from docling_core.types.legacy_doc.base import BaseText; print('docling legacy_doc OK'); import comps.dataprep.src.integrations.genieai_dataprep_arangodb; print('genieai_dataprep_arangodb import OK')"
   rules:
     - *train_skip
+    - if: $FORCE_IMAGE_REBUILD == "true"
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
     - if: $CI_PIPELINE_SOURCE == "web"

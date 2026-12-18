@@ -14,7 +14,6 @@ const tracingBaggage = require('./tracing-baggage'); // Propagator factory + bag
 const { formatSize, readCollectionUsage } = require('./format-utils'); // human-readable byte formatting + arangojs figures() decode
 const { createClientCredentialsMinter } = require('./client-credentials'); // ONE client_credentials minter (#1168) — cache/single-flight/failover core
 const okfScope = require('./okf-scope'); // the ONE okf:{tenant}:{repo}:{read|admin} grammar (okf-server + BFF)
-const authMarkers = require('./keycloak-auth-markers'); // the auth flow's shared details keys (no deps - the service pulls jose)
 
 module.exports = {
   logger: loggerModule.logger, // Export the Winston logger instance

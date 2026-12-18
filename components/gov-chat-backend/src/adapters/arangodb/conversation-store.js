@@ -1258,7 +1258,7 @@ function createConversationStore({ getDb }) {
 }
 
 // The port owns the member list (src/ports/conversation-store.js); this
-// connector re-exports it and guards against drift. A RENAME on either side
+// connector imports it and guards against drift. A RENAME on either side
 // alone fails the guard below instead of passing with a shrunken list.
 const { CONVERSATION_STORE_METHODS } = require('../../ports/conversation-store');
 const _implementedMethods = Object.keys(createConversationStore({ getDb: () => null }));

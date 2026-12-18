@@ -173,6 +173,17 @@ describe('conversation store — agent pause', () => {
       const controller = mockSubmitQueryStream.mock.results.at(-1).value;
       expect(controller.abort).toHaveBeenCalledTimes(1);
     });
+
+    it('a whitespace-only pause id is undecidable too', async () => {
+      // " " strings through the decision endpoints as %20 and serves
+      // nothing: the same dead surface a missing id would mount.
+      const store = createStoreWithConversation();
+      const callbacks = await startStream(store);
+      callbacks.onAgentPause({ ...PAUSE_FRAME, pauseId: '   ' });
+      const msg = lastMessage(store);
+      expect(msg.agentPause).toBeUndefined();
+      expect(msg.isError).toBe(true);
+    });
   });
 
   describe('the decision action', () => {

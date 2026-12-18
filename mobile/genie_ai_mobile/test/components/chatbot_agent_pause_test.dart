@@ -360,6 +360,26 @@ class _IdlessPauseMockClient extends _PauseMockClient {
   }
 }
 
+/// The mock whose question stream carries a WHITESPACE-only pause id: the
+/// mangled id that still passes a bare string check but names no pause any
+/// endpoint can serve (the web twin's whitespace case).
+class _WhitespacePauseMockClient extends _PauseMockClient {
+  _WhitespacePauseMockClient(super.tree);
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.url.path.endsWith('/api/queries/stream')) {
+      return _sse(
+        _frames([
+          {...approvalPauseFrame, 'pauseId': '   '},
+          {'type': 'done', 'queryId': 'q-pause-1'},
+        ]),
+      );
+    }
+    return super.send(request);
+  }
+}
+
 /// The mock whose question stream carries a DECIDABLE pause frame and
 /// then an id-less one: the second frame fails the turn before the
 /// terminal, so the earlier frame's card never stamps (an interrupted
@@ -503,6 +523,26 @@ void main() {
         find.textContaining('Error processing your request'),
         findsOneWidget,
       );
+    },
+  );
+
+  testWidgets(
+    'a whitespace-only pause id is undecidable too: no card, errored turn',
+    (tester) async {
+      // " " strings through the decision endpoints as %20 and serves
+      // nothing: the same dead surface a missing id would mount (the web
+      // twin's whitespace case).
+      final chatKey = GlobalKey<ChatBotComponentState>();
+      final mock = _WhitespacePauseMockClient(tree);
+      await mountPaused(tester, mock, chatKey: chatKey);
+
+      expect(find.byKey(const ValueKey('agent_pause_card')), findsNothing);
+      final answer = chatKey.currentState!.messages
+          .where((m) => m['role'] == 'assistant')
+          .last;
+      expect(answer['isError'], isTrue);
+      expect(answer['errorKey'], 'chatbot.processingError');
+      expect(answer['agentPause'], isNull);
     },
   );
 

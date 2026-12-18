@@ -75,12 +75,13 @@ function pauseHolder(messages, pauseId) {
 }
 
 // ONE definition of the undecidable pause frame — no usable pause id, so
-// no decision endpoint can ever serve it. The intake mutation (no card +
-// interrupted marking) and the stream handler (the terminal's abort) read
-// the same predicate, so the two can never disagree about which frame
-// ended the turn.
+// no decision endpoint can ever serve it. Blank-after-trim counts: a
+// whitespace id strings through the endpoints as %20 and serves nothing.
+// The intake mutation (no card + interrupted marking) and the stream
+// handler (the terminal's abort) read the same predicate, so the two can
+// never disagree about which frame ended the turn.
 function isUndecidablePauseFrame(frame) {
-  return typeof frame?.pauseId !== 'string' || !frame.pauseId;
+  return typeof frame?.pauseId !== 'string' || !frame.pauseId.trim();
 }
 
 // Closes the streaming turn and surfaces the retry affordance through

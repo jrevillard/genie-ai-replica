@@ -1527,10 +1527,12 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// undecidable from this client no matter what the UI renders — the
   /// card would be a permanently-dead surface (#2933). The callers fail
   /// the turn when this returns null, so the stream's `done` never
-  /// settles it as a silent partial answer (#2944).
+  /// settles it as a silent partial answer (#2944). Blank-after-trim
+  /// counts: a whitespace id strings through the endpoints as %20 and
+  /// serves nothing.
   Map<String, dynamic>? _pauseStateOf(SseAgentPauseEvent e) {
     final pauseId = e.pauseId;
-    if (pauseId == null || pauseId.isEmpty) return null;
+    if (pauseId == null || pauseId.trim().isEmpty) return null;
     return {
       'pauseId': pauseId,
       'kind': e.kind,

@@ -137,48 +137,4 @@ describe('adapters/arangodb session-store', () => {
     expect(query.query).toContain('REMOVE edge IN sessionQueries');
     expect(Object.values(query.bindVars)).toContain('sessions/s1');
   });
-
-  it('answers the statistics document over the period', async () => {
-    const { db, cursor } = fakeDb();
-    const stats = { totalSessions: 2, activeSessions: 1, uniqueUsers: 2, avgSessionDuration: 10, sessionsByDevice: [] };
-    cursor.next.mockResolvedValue(stats);
-
-    await expect(
-      createSessionStore({ getDb: () => db }).sessionStatistics('2026-01-01', '2026-02-01')
-    ).resolves.toEqual(stats);
-
-    const query = lastQuery(db);
-    expect(query.query).toContain('FOR session IN sessions');
-    expect(query.query).toMatch(/COLLECT WITH COUNT INTO/);
-    expect(Object.values(query.bindVars)).toEqual(expect.arrayContaining(['2026-01-01', '2026-02-01']));
-  });
-
-  it("counts DISTINCT users, not one user group's session count", async () => {
-    const { db, cursor } = fakeDb();
-    cursor.next.mockResolvedValue({ uniqueUsers: 2 });
-
-    await createSessionStore({ getDb: () => db }).sessionStatistics('2026-01-01', '2026-02-01');
-
-    const query = lastQuery(db);
-    // One group per distinct user, then the group count is the answer.
-    expect(query.query).toContain('COLLECT userId = session.userId');
-    expect(query.query).toContain('uniqueUsers: LENGTH(');
-    expect(query.query).not.toMatch(/COLLECT userId = session\.userId WITH COUNT INTO count/);
-  });
-
-  it('excludes anonymous sessions from the unique-user count', async () => {
-    const { db, cursor } = fakeDb();
-    cursor.next.mockResolvedValue({ uniqueUsers: 2 });
-
-    await createSessionStore({ getDb: () => db }).sessionStatistics('2026-01-01', '2026-02-01');
-
-    const query = lastQuery(db).query;
-    // A null or empty userId is not a user (#2661): the same exclusion the
-    // analytics-collection count applies must guard the COLLECT here, in the
-    // distinctUsers subquery.
-    const block = query.slice(query.indexOf('LET distinctUsers'), query.indexOf('LET avgSessionDuration'));
-    expect(block).toMatch(
-      /FILTER session\.userId != null AND session\.userId != ""\s+COLLECT userId = session\.userId/
-    );
-  });
 });

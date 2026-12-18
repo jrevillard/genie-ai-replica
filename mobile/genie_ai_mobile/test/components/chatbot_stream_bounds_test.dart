@@ -200,6 +200,8 @@ void main() {
       find.text('The assistant is not responding — the request timed out.'),
       findsNothing,
     );
+    // `done` is terminal: the turn is finalized, not left spinning.
+    expect(find.byKey(const ValueKey('streaming-indicator')), findsNothing);
     await controller.close();
   });
 
@@ -210,6 +212,12 @@ void main() {
       final client = _StreamMockClient(tree, controller);
 
       await mountAndSend(tester, client);
+      bool aborted = false;
+      unawaited(
+        (client.lastStreamRequest! as http.Abortable).abortTrigger!.then(
+          (_) => aborted = true,
+        ),
+      );
       controller.add(
         _frames([
           {
@@ -221,6 +229,7 @@ void main() {
       );
       await tester.pump();
 
+      expect(aborted, isTrue);
       expect(find.text('Agent run failed'), findsOneWidget);
       expect(find.text('No response received.'), findsNothing);
       await controller.close();

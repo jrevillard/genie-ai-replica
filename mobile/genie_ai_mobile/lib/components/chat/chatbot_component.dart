@@ -1139,6 +1139,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   }
 
   void _resetChat({bool keepLoading = false}) {
+    // The reset is a termination site too: an opening request and its
+    // silence watch are abandoned with the transcript.
+    _abortTurnRequest();
+    _streamIdleTimer?.cancel();
+    _streamIdleTimer = null;
     _streamSubscription?.cancel();
     _streamSubscription = null;
     setState(() {
@@ -1478,7 +1483,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
             .timeout(openTimeout);
         await onRefusal(refusalBody, streamedResponse.statusCode);
         // The refusal was answered in full: nothing left to abort.
-        _turnAbort = null;
+        if (identical(_turnAbort, abort)) _turnAbort = null;
         return null;
       }
       return streamedResponse;
@@ -1522,6 +1527,9 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     // own terminal events are ignored (the subscription is NOT cancelled
     // mid-delivery; the stream closes on its own, aborted when possible).
     bool turnSettled = false;
+    // The turn completed normally and was finalized: later frames, the
+    // stream's end and the abort's injected error are all ignored.
+    bool turnCompleted = false;
     List<dynamic>? sources;
     double? confidence;
     bool? isGrounded;
@@ -1591,7 +1599,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     /// fills an empty turn, the streaming state is released and the
     /// request is aborted.
     void failTurn({String? message, String? errorKey}) {
-      if (turnSettled) return;
+      if (turnSettled || turnCompleted) return;
       turnSettled = true;
       _streamIdleTimer?.cancel();
       _streamIdleTimer = null;
@@ -1624,11 +1632,108 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     /// first frame and re-armed on every parsed frame, it ends the turn
     /// when the stream goes silent past the turn budget.
     void armStreamIdleWatch() {
+      if (turnCompleted) return;
       _streamIdleTimer?.cancel();
       _streamIdleTimer = Timer(
         _turnStreamBudget,
         () => failTurn(errorKey: 'chatbot.streamTimeout'),
       );
+    }
+
+    /// Settles a completed turn: stamps the answer's fields and
+    /// metadata, releases the streaming state and records the turn as
+    /// completed.
+    void finalizeTurn() {
+      if (turnCompleted) return;
+      turnCompleted = true;
+      // The answer-translation OUTCOME, PRESENCE-KEYED (the
+      // vocabulary the restore reads — isTranslationFailed): the
+      // key is present only when a translation was actually
+      // attempted. 'ok' means the answer WAS translated, 'failed'
+      // means one was attempted and broke, absent means none was
+      // asked for (an English UI) or none was delivered (a skipped
+      // translation). Stamping 'ok' on every turn claimed a
+      // translation that never happened. NOT the V05 status below:
+      // this is the coarse outcome ('ok'/'failed'), that is the
+      // leg's vocabulary — one renamed token apart, so the names
+      // stay far apart on purpose.
+      final String? translationOutcome = answerTranslationFailed
+          ? 'failed'
+          : (translationMode == 'post-stream' ||
+                translationMode == 'streaming-units')
+          ? 'ok'
+          : null;
+
+      final msg = findStreamingMessage();
+      if (msg != null) {
+        setState(() {
+          msg['content'] = accumulatedContent.isNotEmpty
+              ? accumulatedContent
+              : tr('chatbot.noResponse');
+          msg['queryId'] = streamQueryId;
+          msg['sources'] = sources ?? [];
+          msg['confidence'] = confidence;
+          msg['isGrounded'] = isGrounded;
+          msg['translationFailed'] = answerTranslationFailed;
+          msg['metadata'] = {
+            'sources': sources,
+            'confidence_score': confidence,
+            'is_grounded': isGrounded,
+            'grounding_status': groundingStatus,
+            // Presence-keyed by the removeWhere below (absence =
+            // decision never reported — a legacy stream).
+            'insufficient_evidence': insufficient,
+            'query_translation_status': streamQueryTranslationStatus,
+            // The agentic lane's answer-side V05 status (the done
+            // frame's live carrier) under the backend's persisted
+            // lane-explicit key — the taxonomy the legacy lane's
+            // query-side fact above never shares. Diagnostic
+            // persistence: no restore consumer reads it back yet.
+            // Presence-keyed by the removeWhere below.
+            'answer_translation_status': streamAnswerTranslationStatus,
+            // The answer-translation outcome, in the vocabulary the
+            // restore reads (isTranslationFailed): the mobile save
+            // uploads THIS map (messages-post metadata), so the
+            // record it stores must carry what the live turn knew
+            // — the agent lane's server-side doc does not, and a
+            // restored failed translation would otherwise read as
+            // a delivered one.
+            'translation_status': translationOutcome,
+            // The delivery mode, folded when this turn learned it
+            // (web's storableMetadata): the restored conversation's
+            // scope caption reads it — a restored answer scopes its
+            // verdict exactly like a live one.
+            'translation_mode': ?translationMode,
+          }..removeWhere((key, value) => value == null);
+          // The turn's pause, beside the message's fields — the
+          // card renders from it and the decision POST reads it.
+          // It rides NO save vocabulary: the pause is live-SSE
+          // state, and a paused turn never joins the conversation.
+          if (turnPause != null) {
+            msg['agentPause'] = turnPause;
+          }
+        });
+      }
+
+      setState(() {
+        _isStreaming = false;
+        _isLoading = false;
+        _resetAgentActivityLine();
+      });
+
+      // NOTE: _activeServiceLabels is NOT cleared here. Quick Help is a
+      // persistent mode (parity with web: the selection stays in
+      // selectedContextItems until replaced/removed). Follow-up manual
+      // messages in the same Quick Help session remain filtered by the
+      // labels. Cleared only in _quickHelpPressed (re-set) or on context reset.
+
+      if (sources != null && sources!.isNotEmpty) {
+        _relatedDocuments = _mergeUniqueDocs(sources!, _relatedDocuments);
+        widget.onRelatedDocumentsUpdate(_relatedDocuments);
+      }
+      // The turn completed: its request needs no abort.
+      _turnAbort = null;
+      _updateQuickHelpVisibility();
     }
 
     try {
@@ -1639,7 +1744,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
           .transform(utf8.decoder)
           .listen(
             (chunk) {
-              if (!mounted || turnSettled) return;
+              if (!mounted || turnSettled || turnCompleted) return;
               final events = parser.parseChunk(chunk);
               // Only real frames reset the watch: SSE comments (the
               // backend's keepalives) parse to no event and must not keep
@@ -1648,6 +1753,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
               for (final event in events) {
                 final msg = findStreamingMessage();
                 if (msg == null) {
+                  // The placeholder was dropped (a reset or a new turn):
+                  // the silence watch and the request go with it.
+                  _streamIdleTimer?.cancel();
+                  _streamIdleTimer = null;
+                  _abortTurnRequest();
                   _streamSubscription?.cancel();
                   return;
                 }
@@ -1737,12 +1847,18 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                     if (queryTranslationStatus != null) {
                       streamAnswerTranslationStatus = queryTranslationStatus;
                     }
-                    // The answer is complete: the silence watch is
-                    // disarmed, exactly as the web clears it on `done`,
-                    // so a connection kept open past the last frame can
-                    // never flip a finished answer to errored.
+                    // The answer is complete: `done` is terminal, as it is
+                    // on the web (its reader stops there). The turn is
+                    // finalized now, so a connection kept open past the
+                    // last frame can neither flip a finished answer to
+                    // errored nor leave the streaming state pending.
                     _streamIdleTimer?.cancel();
                     _streamIdleTimer = null;
+                    finalizeTurn();
+                    // Close the request for real; the abort's injected
+                    // error reaches onError after the turn is completed
+                    // and is ignored there.
+                    _abortTurnRequest();
                   case SseErrorEvent(:final message, :final code):
                     // The error frame is the turn's terminal (the web
                     // failStream stops consuming here): finalize as
@@ -1759,9 +1875,9 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
               }
             },
             onDone: () {
-              // A settled turn already finalized itself; its stream's end
-              // must not re-stamp the message as a completed answer.
-              if (!mounted || turnSettled) return;
+              // A settled or completed turn already finalized itself; its
+              // stream's end must not re-stamp the message.
+              if (!mounted || turnSettled || turnCompleted) return;
               _streamIdleTimer?.cancel();
               _streamIdleTimer = null;
               for (final event in parser.flush()) {
@@ -1834,100 +1950,12 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                 return;
               }
 
-              // The answer-translation OUTCOME, PRESENCE-KEYED (the
-              // vocabulary the restore reads — isTranslationFailed): the
-              // key is present only when a translation was actually
-              // attempted. 'ok' means the answer WAS translated, 'failed'
-              // means one was attempted and broke, absent means none was
-              // asked for (an English UI) or none was delivered (a skipped
-              // translation). Stamping 'ok' on every turn claimed a
-              // translation that never happened. NOT the V05 status below:
-              // this is the coarse outcome ('ok'/'failed'), that is the
-              // leg's vocabulary — one renamed token apart, so the names
-              // stay far apart on purpose.
-              final String? translationOutcome = answerTranslationFailed
-                  ? 'failed'
-                  : (translationMode == 'post-stream' ||
-                        translationMode == 'streaming-units')
-                  ? 'ok'
-                  : null;
-
-              final msg = findStreamingMessage();
-              if (msg != null) {
-                setState(() {
-                  msg['content'] = accumulatedContent.isNotEmpty
-                      ? accumulatedContent
-                      : tr('chatbot.noResponse');
-                  msg['queryId'] = streamQueryId;
-                  msg['sources'] = sources ?? [];
-                  msg['confidence'] = confidence;
-                  msg['isGrounded'] = isGrounded;
-                  msg['translationFailed'] = answerTranslationFailed;
-                  msg['metadata'] = {
-                    'sources': sources,
-                    'confidence_score': confidence,
-                    'is_grounded': isGrounded,
-                    'grounding_status': groundingStatus,
-                    // Presence-keyed by the removeWhere below (absence =
-                    // decision never reported — a legacy stream).
-                    'insufficient_evidence': insufficient,
-                    'query_translation_status': streamQueryTranslationStatus,
-                    // The agentic lane's answer-side V05 status (the done
-                    // frame's live carrier) under the backend's persisted
-                    // lane-explicit key — the taxonomy the legacy lane's
-                    // query-side fact above never shares. Diagnostic
-                    // persistence: no restore consumer reads it back yet.
-                    // Presence-keyed by the removeWhere below.
-                    'answer_translation_status': streamAnswerTranslationStatus,
-                    // The answer-translation outcome, in the vocabulary the
-                    // restore reads (isTranslationFailed): the mobile save
-                    // uploads THIS map (messages-post metadata), so the
-                    // record it stores must carry what the live turn knew
-                    // — the agent lane's server-side doc does not, and a
-                    // restored failed translation would otherwise read as
-                    // a delivered one.
-                    'translation_status': translationOutcome,
-                    // The delivery mode, folded when this turn learned it
-                    // (web's storableMetadata): the restored conversation's
-                    // scope caption reads it — a restored answer scopes its
-                    // verdict exactly like a live one.
-                    'translation_mode': ?translationMode,
-                  }..removeWhere((key, value) => value == null);
-                  // The turn's pause, beside the message's fields — the
-                  // card renders from it and the decision POST reads it.
-                  // It rides NO save vocabulary: the pause is live-SSE
-                  // state, and a paused turn never joins the conversation.
-                  if (turnPause != null) {
-                    msg['agentPause'] = turnPause;
-                  }
-                });
-              }
-
-              setState(() {
-                _isStreaming = false;
-                _isLoading = false;
-                _resetAgentActivityLine();
-              });
-
-              // NOTE: _activeServiceLabels is NOT cleared here. Quick Help is a
-              // persistent mode (parity with web: the selection stays in
-              // selectedContextItems until replaced/removed). Follow-up manual
-              // messages in the same Quick Help session remain filtered by the
-              // labels. Cleared only in _quickHelpPressed (re-set) or on context reset.
-
-              if (sources != null && sources!.isNotEmpty) {
-                _relatedDocuments = _mergeUniqueDocs(
-                  sources!,
-                  _relatedDocuments,
-                );
-                widget.onRelatedDocumentsUpdate(_relatedDocuments);
-              }
+              finalizeTurn();
               // The turn completed: its request needs no abort.
               _turnAbort = null;
-              _updateQuickHelpVisibility();
             },
             onError: (error) {
-              if (!mounted) return;
+              if (!mounted || turnCompleted) return;
               debugPrint('[SSE] Stream error: $error');
               // A transport failure: the turn ended without an answer
               // frame, so it is errored with the generic caption (the web
@@ -2735,6 +2763,9 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         // A failed turn is not history (the web's isStorableTurn refuses an
         // errored message): saving it would reload as a normal answer.
         if (msg['isError'] == true) continue;
+        // Nor is an answer the server never acknowledged (no done frame):
+        // the same web predicate requires a bot message's queryId.
+        if (msg['role'] != 'user' && msg['queryId'] == null) continue;
 
         // CRITICAL: We save msg['content'] (Visible prompt), NOT actualContent (hidden prompt).
         // This ensures the user sees exactly what they clicked in history.

@@ -932,6 +932,36 @@ void main() {
     );
   });
 
+  testWidgets('the save skips an answer the server never acknowledged', (
+    tester,
+  ) async {
+    final chatKey = GlobalKey<ChatBotComponentState>();
+    final saving = _SavingStreamMockClient(tree);
+    final controller = await mountStreaming(
+      tester,
+      mock: saving,
+      chatKey: chatKey,
+    );
+
+    // A stream that ends after a chunk but without a done frame: no
+    // queryId, so the answer is not history (the web's isStorableTurn).
+    controller.add(
+      _frames([
+        {'type': 'chunk', 'content': 'Partial answer'},
+      ]),
+    );
+    await controller.close();
+    await tester.pumpAndSettle();
+
+    await chatKey.currentState!.saveConversation();
+    await tester.pumpAndSettle();
+
+    expect(
+      saving.savedMessageBodies.where((body) => body['sender'] == 'assistant'),
+      isEmpty,
+    );
+  });
+
   testWidgets(
     'the save omits translation_status when no translation was delivered',
     (tester) async {

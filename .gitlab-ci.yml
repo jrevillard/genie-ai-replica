@@ -5298,6 +5298,57 @@ test:backend-arango:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
       when: on_success
 
+# The BFF's Keycloak connector (the admin DELETE of the GDPR erasure and the
+# self-service Account API update, #2909) is only unit-tested against a
+# mocked fetch. This job runs the real-Keycloak suite against a REAL Keycloak
+# and a REAL ArangoDB: the deleteUser boundary is the real erasure flow, so
+# both services ride along. The suite bootstraps its own throwaway realm
+# (checked stale-drop, dropped after) mirroring the production
+# genie-proxy-client shape — including the KC 26.x `kc-admin-api` default
+# client scope WITHOUT which every admin call from a custom service client
+# answers 401 (measured live on 26.8.2; see configs/keycloak/genie-realm.yaml).
+# The image is the compose pin: a production bump must bump this tag too.
+test:backend-keycloak:
+  extends: .test_node
+  services:
+    - name: quay.io/keycloak/keycloak:26.8.2
+      alias: keycloak
+      # Dev-mode boot: no database provisioning needed for a throwaway
+      # server that dies with the job.
+      command: ["start-dev"]
+      variables:
+        KC_BOOTSTRAP_ADMIN_USERNAME: "admin"
+        KC_BOOTSTRAP_ADMIN_PASSWORD: "ci-keycloak-placeholder"
+        KC_HTTP_RELATIVE_PATH: "/auth"
+    - name: arangodb/arangodb:3.12.4
+      alias: arangodb
+      variables:
+        ARANGO_NO_AUTH: "1"
+  variables:
+    # The full base URL, exactly what the service's KEYCLOAK_URL carries in
+    # a deployment with the /auth path prefix — the suite is realm-relative
+    # on top of it either way.
+    KEYCLOAK_TEST_URL: "http://keycloak:8080/auth"
+    KEYCLOAK_TEST_ADMIN_USER: "admin"
+    KEYCLOAK_TEST_ADMIN_PASSWORD: "ci-keycloak-placeholder"
+    ARANGO_TEST_URL: "http://arangodb:8529"
+    ARANGO_TEST_USER: "root"
+    ARANGO_TEST_PASSWORD: "ci-husk-gate-placeholder"
+    JEST_JUNIT_OUTPUT_NAME: "jest-integration-keycloak.xml"
+  before_script:
+    # The REAL shared-lib barrel is exercised here (the suite re-exports the
+    # real minter and tombstone), unlike test:backend-arango whose tree suite
+    # dodges it with a virtual mock — so shared/lib's own dependencies must
+    # be installed first (the CI install order, see .claude/rules/TESTING.md).
+    - cd "$CI_PROJECT_DIR/components/shared/lib" && npm ci
+    - cd "$CI_PROJECT_DIR/components/gov-chat-backend" && npm ci
+  script:
+    - cd "$CI_PROJECT_DIR/components/gov-chat-backend"
+    - mkdir -p reports
+    - npx jest __tests__/integration --testPathPattern "integration/keycloak-admin-api" --maxWorkers=2 --workerIdleMemoryLimit=500MB --json --outputFile=reports/jest-integration-keycloak.json
+    # The suite SKIPs itself when KEYCLOAK_TEST_URL is unset: a job that
+    # lost the variable would go green having run nothing.
+    - node -e "const r = require('./reports/jest-integration-keycloak.json'); if (!r.numPassedTests) { console.error('no Keycloak-backed test ran (' + r.numPassedTests + ' passed) — the suite was skipped'); process.exit(1); }"
 test:docrepo-dataprep:
   extends: .test_node
   variables:
@@ -5341,6 +5392,23 @@ test:docrepo-dataprep:
     when: always
     expire_in: *retention_short
     reports:
+      junit: components/gov-chat-backend/reports/jest-integration-keycloak.xml
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - "components/gov-chat-backend/src/host/identity/**/*"
+        - "components/gov-chat-backend/src/adapters/arangodb/**/*"
+        - "components/gov-chat-backend/__tests__/integration/**/*"
+        - "configs/keycloak/**/*"
+        - "components/shared/**/*"
+        - "components/gov-chat-backend/package.json"
+        - "components/gov-chat-backend/package-lock.json"
+        - "docker-compose.yaml"
+        - ".gitlab-ci.yml"
+      when: on_success
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
+      when: on_success
+
       junit: components/document-repository/reports/jest-integration-dataprep.xml
   rules:
     # MR pipelines: the gate matters when the client code moves
@@ -5368,6 +5436,48 @@ test:docrepo-dataprep:
     # Branch pipelines (main / release/*): run it on every push, like every
     # sibling test job — the wire contract must stay green on the ref that
     # ships it, whatever moved.
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
+      when: on_success
+# The BFF's Redis connector (the translation cache and the provisioning
+# invalidation pub/sub, wired in main.js) is only unit-tested against a
+# mocked ioredis. This job runs the real-Redis suite against a REAL Redis —
+# the resilience contract (no offline queue, bounded retries) and the
+# pub/sub delivery are exactly what a mock cannot prove (#2909). The image
+# is the compose pin: a production bump must bump this tag too.
+test:backend-redis:
+  extends: .test_node
+  services:
+    - name: redis:7.2-alpine
+      alias: redis
+  variables:
+    REDIS_TEST_URL: "redis://redis:6379"
+    JEST_JUNIT_OUTPUT_NAME: "jest-integration-redis.xml"
+  before_script:
+    - cd "$CI_PROJECT_DIR/components/gov-chat-backend" && npm ci
+  script:
+    - cd "$CI_PROJECT_DIR/components/gov-chat-backend"
+    - mkdir -p reports
+    - npx jest __tests__/integration --testPathPattern "integration/cache-client.redis" --maxWorkers=2 --workerIdleMemoryLimit=500MB --json --outputFile=reports/jest-integration-redis.json
+    # The suite SKIPs itself when REDIS_TEST_URL is unset: a job that lost
+    # the variable would go green having run nothing.
+    - node -e "const r = require('./reports/jest-integration-redis.json'); if (!r.numPassedTests) { console.error('no Redis-backed test ran (' + r.numPassedTests + ' passed) — the suite was skipped'); process.exit(1); }"
+  artifacts:
+    when: always
+    expire_in: *retention_short
+    reports:
+      junit: components/gov-chat-backend/reports/jest-integration-redis.xml
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - "components/gov-chat-backend/src/adapters/redis/**/*"
+        - "components/gov-chat-backend/src/host/chat/translation-service.js"
+        - "components/gov-chat-backend/src/domain/translation/translation-cache-key.js"
+        - "components/gov-chat-backend/__tests__/integration/**/*"
+        - "components/gov-chat-backend/package.json"
+        - "components/gov-chat-backend/package-lock.json"
+        - "docker-compose.yaml"
+        - ".gitlab-ci.yml"
+      when: on_success
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
       when: on_success
 

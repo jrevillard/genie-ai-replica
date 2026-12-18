@@ -1013,11 +1013,11 @@ async function proxyAgentRun({
   // guard applies: only a `data: ` line reaches the parser (a trailing SSE
   // comment is dropped, never a spurious seam_parse_error).
   //
-  // EVERY ending flushes it, not only 'end': the sibling JSON consumer
-  // flushes at its settle point, so a frame the socket cut before its
-  // trailing newline is the SAME frame on both entries — otherwise one
-  // entry judges the stream silent and the other judges it spoke, and the
-  // two answer the same bytes differently.
+  // The endings that flush it are the ones the sibling JSON consumer flushes
+  // it on: a clean end and a destroyed stream. A transport FAILURE does not
+  // — there the failure owns the terminal on both entries (the sibling
+  // skips the flush once its failure slot is set), so the two entries judge
+  // the same bytes the same way.
   const flushTrailingFrame = () => {
     const remainder = buffer.trim();
     if (remainder.startsWith('data: ')) {
@@ -1050,12 +1050,14 @@ async function proxyAgentRun({
       return;
     }
     logger.error('AgentFrameWriter.agent_stream_error', { error: error.message, queryId });
-    // The trailing frame is still a frame: flush it before the spoke/silent
-    // decision, so this entry and the JSON sibling judge the SAME bytes.
-    flushTrailingFrame();
+    // NO flush here: a transport failure owns the terminal, and the sibling
+    // JSON consumer does not flush the remainder on that ending either — so
+    // both entries judge the same bytes the same way (a frame the socket
+    // cut before its trailing newline counts on a clean end and on a
+    // destroyed stream, and on neither when the transport itself failed).
     if (!seamContentSeen) {
-      // The no-answer fact under the event name the JSON entry and this
-      // file's own 'end' path use — one name to grep on both entries.
+      // The no-answer fact under the event suffix the JSON entry and this
+      // file's own 'end' path use — one suffix to grep on both entries.
       logger.error('AgentFrameWriter.agent_stream_ended_without_answer', { queryId });
     }
     // A stream that delivered NOTHING parseable gets the shared no-answer
@@ -1102,8 +1104,8 @@ async function proxyAgentRun({
     // decision, so this entry and the JSON sibling judge the SAME bytes.
     flushTrailingFrame();
     if (!seamContentSeen) {
-      // The no-answer fact under the event name the JSON entry and this
-      // file's own 'end' path use — one name to grep on both entries.
+      // The no-answer fact under the event suffix the JSON entry and this
+      // file's own 'end' path use — one suffix to grep on both entries.
       logger.error('AgentFrameWriter.agent_stream_ended_without_answer', { queryId });
     }
     // The same silent-stream contract as the 'end' and 'error' paths: a

@@ -1628,6 +1628,77 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     expect(frames[frames.length - 1].message).toBe('the agent stream terminated');
   });
 
+  it('a last frame cut before its newline is NOT counted when the transport itself failed', async () => {
+    // The transport error owns the terminal: the sibling JSON consumer skips
+    // the remainder flush on that ending (its failure slot is set), so this
+    // entry skips it too — the two entries judge the same bytes the same
+    // way. Without the parity, one entry would call the stream silent and
+    // the other would call it spoke, and the same bytes would get two
+    // different answers.
+    setupAgentQuery();
+    const mockStream = new Readable({ read() {} });
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
+
+    const responsePromise = authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'q' }]
+    });
+    responsePromise.catch(() => {});
+    for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
+      await flush(10);
+    }
+    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
+    // NO trailing newline: the frame sits in the buffer, unparsed.
+    mockStream.push(`data: ${JSON.stringify(envelope('text_message_content', { text: 'partial' }, { seq: 0 }))}`);
+    await flush();
+    mockStream.emit('error', new Error('socket hang up'));
+
+    const response = await responsePromise;
+    const frames = parseSSEEvents(response.text);
+    // The same verdict the JSON entry gives these bytes: the no-answer
+    // sentence, no chunk, and no transport text.
+    expect(frames).toHaveLength(1);
+    expect(frames[0]).toEqual({
+      type: 'error',
+      message: 'the upstream stream ended without an answer',
+      code: 'AGENT_STREAM_ERROR'
+    });
+  });
+
+  it('a trailing run_error frame cut before its newline answers the run error, not the no-answer sentence', async () => {
+    // The frame the socket cut before its trailing newline is still a frame:
+    // the flush on the destroyed-stream ending reads it, so the run's OWN
+    // error answers the client — the same contract the JSON entry applies
+    // to a run_error (the agent authored it, and the agent owns the
+    // outcome: the BFF writes no relay fact).
+    setupAgentQuery();
+    const mockStream = new Readable({ read() {} });
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
+
+    const responsePromise = authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'q' }]
+    });
+    responsePromise.catch(() => {});
+    for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
+      await flush(10);
+    }
+    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
+    mockStream.push(`data: ${JSON.stringify(envelope('run_error', { message: 'the run blew up' }, { seq: 0 }))}`);
+    await flush();
+    mockStream.emit('close'); // close ALONE — no 'end', no 'error'
+
+    const response = await responsePromise;
+    const frames = parseSSEEvents(response.text);
+    expect(frames[frames.length - 1]).toEqual({
+      type: 'error',
+      message: 'the run blew up',
+      code: 'AGENT_RUN_ERROR'
+    });
+    // No RELAY fact: the run's outcome has ONE author (the agent).
+    expect(queryService.persistRelayOutcome).not.toHaveBeenCalled();
+  });
+
   it('a stream that trickles past the wall-clock bound is aborted and ends with the error contract', async () => {
     // 40000 > reserves + floor: the effective timeout is the configured one,
     // so the deadline timer is a real 40000 ms bound on the BODY.

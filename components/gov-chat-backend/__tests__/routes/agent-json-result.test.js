@@ -619,6 +619,38 @@ describe('POST /api/queries — the agentic success contract', () => {
     expect(response.body.response).toBe('partial');
   });
 
+  it('a last frame cut before its newline is NOT counted when the transport itself failed', async () => {
+    // The transport error owns the terminal: the failure slot is set, so the
+    // remainder is not flushed and the trailing frame the socket cut before
+    // its newline does not count as arrived. The streaming sibling skips the
+    // flush on that ending too — the two entries judge the same bytes the
+    // same way.
+    const mockStream = new Readable({ read() {} });
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
+
+    const responsePromise = postQuery();
+    responsePromise.catch(() => {});
+    for (let i = 0; i < 200 && mockStream.listenerCount('data') === 0; i++) {
+      await new Promise(setImmediate);
+    }
+    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
+    // NO trailing newline: the frame sits in the buffer, unparsed.
+    mockStream.push(`data: ${JSON.stringify(envelope('text_message_content', { text: 'partial' }, { seq: 0 }))}`);
+    await new Promise(setImmediate);
+    mockStream.emit('error', new Error('socket hang up'));
+
+    const response = await responsePromise;
+
+    // The same verdict the streaming entry gives these bytes: the no-answer
+    // sentence, and no transport text.
+    expect(response.status).toBe(504);
+    expect(response.body).toEqual({
+      error: 'AGENT_SERVICE_UNAVAILABLE',
+      message: 'the upstream stream ended without an answer'
+    });
+    expect(collections.update).not.toHaveBeenCalled();
+  });
+
   it('a run finishing with zero text events answers 201 with the empty response, doc answered', async () => {
     // Mirrors the streaming contract: lifecycle frames and the terminal
     // usage record without a single text_message_content — an honest empty

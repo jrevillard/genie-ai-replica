@@ -1076,7 +1076,11 @@ async function proxyAgentRun({
   });
 
   stream.on('error', (error) => {
-    cleanupKeepalive();
+    // The keepalive is NOT cleaned here: the completed-turn terminal below
+    // needs it emitting through the post-stream translation (a zero-byte
+    // wire lets an idle-timeout proxy sever the SSE before done — the
+    // doAgentTerminal comment), and every other path cleans it itself
+    // (finishWithErrorFrame) or already finished (the close handler).
     if (streamFinished) {
       // E.g. the disconnect abort — already handled by the close handler.
       return;

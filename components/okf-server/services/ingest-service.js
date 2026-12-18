@@ -182,7 +182,7 @@ function build() {
     maxConceptDocChars,
     conceptTooLargeError,
     stringify,
-    runPool: require('./run-pool').runPool,
+    runPool: require('../src/domain/run-pool').runPool,
     recordOp,
     withSpan,
     logger,

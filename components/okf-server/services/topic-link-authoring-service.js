@@ -21,7 +21,7 @@ function build() {
   const { logger } = require('../shared-lib/logger');
   const { withSpan } = require('../shared-lib/tracing');
   const { parsePositiveInt } = require('../shared-lib/validation-utils');
-  const { runPool } = require('./run-pool');
+  const { runPool } = require('../src/domain/run-pool');
   const { writeAudit } = require('./audit-service');
   const modelCache = require('./vllm-model-cache');
   const { AsyncJobGate } = require('../src/domain/import/async-job-gate');

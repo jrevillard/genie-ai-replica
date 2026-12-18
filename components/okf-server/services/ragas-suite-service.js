@@ -82,7 +82,7 @@ const COLLECTION = 'okf_head_test_runs'; // kinds: ragas_suite | ragas_run | rag
 
 // only sidecar is consumed here — the secret/base/guard live in the
 // shared client module (editing them there, never here, keeps one contract)
-const { sidecar } = require('./ragas-sidecar-client');
+const { sidecar } = require('../src/adapters/http/ragas-sidecar-client');
 // Generation and evaluation are LONG jobs (minutes to hours for large
 // suites), so they run sidecar-side as 202+poll background jobs — no HTTP
 // connection is held open. This budget is the poller's LIVENESS HORIZON —

@@ -716,6 +716,20 @@ class VllmModelClient:
                         reason,
                         _transport_failure_note(close_failure),
                     )
+                elif assembler.finish_reason is not None:
+                    # The delivery is COMPLETE: a finish reason reached the
+                    # assembler, so the turn below passes the honesty checks
+                    # and its deltas already streamed to the sink. A close-time
+                    # transport failure is the teardown of an answer in hand,
+                    # not a generation failure — the same call the BFF makes
+                    # for the same shape (its answerInHand: a teardown failure
+                    # after a complete delivery is not a turn failure).
+                    # Raising here would discard a fully assembled turn, so it
+                    # is logged instead.
+                    logger.warning(
+                        "the generation stream's close failed after a completed delivery: %s",
+                        _transport_failure_note(close_failure),
+                    )
                 else:
                     raise VllmTransientError(
                         f"{_unread_note(unread_events)}the generation call failed closing the stream: "

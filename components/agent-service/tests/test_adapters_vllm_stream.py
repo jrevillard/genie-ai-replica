@@ -1050,17 +1050,30 @@ def test_a_failure_without_an_unreadable_body_keeps_its_plain_message():
 
 # ---------------------------------------------------------------------
 # The close-time failure (#2751): a transport failure raised while the
-# stream generator is being CLOSED is a transport failure too
+# stream generator is being CLOSED is a transport failure too — except
+# when the delivery is already complete (#2889): an answer in hand is
+# not a generation failure, the same call the BFF makes for the same
+# shape.
 # ---------------------------------------------------------------------
 
 
-def _close_failing():
+def _close_failing(events=None):
     """The transport whose TEARDOWN fails, over a stream that otherwise
-    completes: the close is the only failure the call can see."""
+    completes: the close is the only failure the call can see. An
+    ``events`` override serves an incomplete delivery."""
     return _CloseFailingStreamTransport(
-        _sse([_content_chunk("first"), _content_chunk("second", finish_reason="stop"), "[DONE]"]),
+        events
+        if events is not None
+        else _sse([_content_chunk("first"), _content_chunk("second", finish_reason="stop"), "[DONE]"]),
         httpx.ReadError("connection reset while closing"),
     )
+
+
+def _incomplete_close_failing():
+    """The teardown failure over a stream that never finished: no finish
+    reason reached the assembler, so the delivery is incomplete and the
+    close failure is the typed transient (#2751)."""
+    return _close_failing(_sse([_content_chunk("partial")]))
 
 
 def _abort_on_first(text):
@@ -1071,10 +1084,11 @@ def _abort_on_first(text):
 
 def test_a_close_time_transport_failure_is_the_typed_transient():
     """A transport failure raised by the aclose teardown (never by an
-    ``anext`` read) escaped ``complete()`` raw: the port promises every
-    transport failure becomes a ``VllmTransientError``, whatever the
-    delivery path and wherever in the stream's life it is raised (#2751)."""
-    transport = _close_failing()
+    ``anext`` read) over an INCOMPLETE delivery is the typed transient:
+    the port promises every transport failure becomes a
+    ``VllmTransientError``, whatever the delivery path and wherever in
+    the stream's life it is raised (#2751)."""
+    transport = _incomplete_close_failing()
 
     with pytest.raises(VllmTransientError) as exc:
         asyncio.run(_collect(transport, lambda t: None))
@@ -1082,6 +1096,30 @@ def test_a_close_time_transport_failure_is_the_typed_transient():
     assert "ReadError" in str(exc.value)
     assert isinstance(exc.value.__cause__, httpx.ReadError)
     assert transport.closed
+
+
+def test_a_close_failure_after_a_completed_delivery_keeps_the_turn(caplog):
+    """#2889 of the stream contract: the stream delivered every chunk with
+    its finish reason — the answer is complete — and the ``aclose``
+    teardown hits a connection reset while releasing the pooled
+    connection. Raising there would discard a fully assembled turn whose
+    deltas the client already saw, and make the adapter contradict the
+    BFF, which keeps the answer for the same shape (answerInHand: a
+    teardown failure after a complete delivery is not a turn failure).
+    The close failure is logged, the turn stands."""
+    transport = _close_failing()
+    seen = []
+
+    with caplog.at_level(logging.WARNING, logger=_VLLM_LOGGER):
+        turn, _ = asyncio.run(_collect(transport, seen.append))
+
+    assert seen == ["first", "second"]
+    assert turn.content == "firstsecond"
+    assert turn.finish_reason == "stop"
+    assert transport.closed
+    warnings = [r for r in caplog.records if "close failed after a completed delivery" in r.getMessage()]
+    assert len(warnings) == 1
+    assert "connection reset while closing" in warnings[0].getMessage()
 
 
 def test_a_close_time_failure_never_replaces_the_sink_abort():
@@ -1137,8 +1175,10 @@ def test_a_close_failure_classifies_even_under_the_callers_handled_exception():
     """The close failure must be classified from THIS call's own in-flight
     exception, never from the thread's innermost HANDLED one: a caller that
     awaits complete() inside its own except block must still get the typed
-    transient, not a warning and a silently truncated turn (#2751)."""
-    transport = _close_failing()
+    transient, not a warning and a silently truncated turn (#2751). The
+    delivery here is incomplete (no finish reason) — a COMPLETED delivery
+    keeps its turn instead (#2889)."""
+    transport = _incomplete_close_failing()
 
     async def _run():
         try:

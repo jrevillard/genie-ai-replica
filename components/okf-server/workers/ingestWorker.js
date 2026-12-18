@@ -551,40 +551,19 @@ async function _stampClaim(db, repoId, conceptId, priorClaimedAt, owner) {
 }
 
 /**
- * True when the row's CURRENT claim predates the lease-token scheme:
- * `worker_claimed_at` carries but the claim carries no nonce (the pre-lease
- * shape — AQL attribute access on a null or scalar yields null — or any
- * claim written without one). Shared by the release and the 429 un-count:
- * both CAS on the nonce, and a miss against a claim that never carried one
- * is the same rolling-upgrade window on both (#2932).
+ * The legacy-claim probe with its failure handling, shared by both CAS-miss
+ * sites (the release and the 429 un-count): both CAS on the nonce, and a
+ * miss against a claim that never carried one is the same rolling-upgrade
+ * window on both (#2932). True when the row's CURRENT claim predates the
+ * lease-token scheme: `worker_claimed_at` carries but the claim carries no
+ * nonce (the pre-lease shape — AQL attribute access on a null or scalar
+ * yields null — or any claim written without one).
  *
  * The probe is a SECOND read: the row can change between the CAS miss and
  * the probe (a stale-cutoff re-arm, another replica's fresh claim), so the
  * answer is the wording's evidence, not a transactional fact — the release
- * and the un-count stay decided by the CAS alone.
- *
- * @param {object} db
- * @param {string} repoId
- * @param {string} conceptId
- * @returns {Promise<boolean>} true when a nonce-less (pre-lease) claim holds the row
- */
-async function _rowHasLegacyClaim(db, repoId, conceptId) {
-  const probe = await (
-    await db.query(aql`
-    FOR m IN okf_concepts_meta
-      FILTER m.repo_id == ${repoId} AND m.concept_id == ${conceptId}
-      FILTER m.worker_claimed_at != null AND m.worker_claimed_by.nonce == null
-      LIMIT 1
-      RETURN 1
-  `)
-  ).all();
-  return probe.length > 0;
-}
-
-/**
- * The legacy-claim probe with its failure handling, shared by both CAS-miss
- * sites (the release and the 429 un-count): a probe that cannot run is
- * named — never silently — and the caller answers with its conservative
+ * and the un-count stay decided by the CAS alone. A probe that cannot run
+ * is named — never silently — and the caller answers with its conservative
  * default (false), because the wording is evidence, not a decision (the
  * CAS stays the sole decider on both paths).
  *
@@ -599,7 +578,16 @@ async function _rowHasLegacyClaim(db, repoId, conceptId) {
  */
 async function _probeLegacyClaim(db, repoId, conceptId, fallbackWording) {
   try {
-    return await _rowHasLegacyClaim(db, repoId, conceptId);
+    const probe = await (
+      await db.query(aql`
+      FOR m IN okf_concepts_meta
+        FILTER m.repo_id == ${repoId} AND m.concept_id == ${conceptId}
+        FILTER m.worker_claimed_at != null AND m.worker_claimed_by.nonce == null
+        LIMIT 1
+        RETURN 1
+    `)
+    ).all();
+    return probe.length > 0;
   } catch (probeError) {
     logger.warn(`Ingest worker: the legacy-claim probe failed — ${fallbackWording}`, {
       repo_id: repoId,
@@ -726,7 +714,8 @@ const RELEASE_STATES = {
   landed: { outcome: '', reason: '' },
   refused: { outcome: 'the release was refused (the lease was lost)', reason: 'the lease was lost' },
   legacy: {
-    outcome: 'the release was refused (a legacy pre-lease claim held the row at the probe — it re-arms at the stale cutoff)',
+    outcome:
+      'the release was refused (a legacy pre-lease claim held the row at the probe — it re-arms at the stale cutoff)',
     reason: 'a legacy pre-lease claim holds the row (it re-arms at the stale cutoff)'
   },
   unknown: {
@@ -950,20 +939,15 @@ async function _unclaimAttempt(db, repoId, conceptId, claimedAt, owner) {
         // could never match it — the claim is NOT gone, and the log says so
         // instead of claiming a release that never happened (#2932).
         const legacy = await _probeLegacyClaim(db, repoId, conceptId, 'the miss is answered as released/reclaimed');
-        if (legacy) {
-          logger.warn(
-            'Ingest worker: 429 unclaim matched nothing — a legacy pre-lease claim (no lease token) holds the row; it re-arms at the stale cutoff',
-            {
-              repo_id: repoId,
-              concept_id: conceptId
-            }
-          );
-        } else {
-          logger.warn('Ingest worker: 429 unclaim matched nothing — claim already released/reclaimed', {
+        logger.warn(
+          legacy
+            ? 'Ingest worker: 429 unclaim matched nothing — a legacy pre-lease claim (no lease token) holds the row; it re-arms at the stale cutoff'
+            : 'Ingest worker: 429 unclaim matched nothing — claim already released/reclaimed',
+          {
             repo_id: repoId,
             concept_id: conceptId
-          });
-        }
+          }
+        );
       }
       return;
     } catch (err) {

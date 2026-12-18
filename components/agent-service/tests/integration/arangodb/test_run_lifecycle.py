@@ -75,7 +75,10 @@ def test_the_open_dispatch_finalize_finish_cycle_is_green(arango_db):
     assert rows[1]["error_code"] == "TIMEOUT"
 
 
-def test_an_approved_dispatch_records_the_approver_and_encrypts_the_arguments(arango_db):
+def test_an_approved_dispatch_records_the_approver_and_the_key(arango_db):
+    """RunAudit's own contract: the approval facts ride exactly when a key
+    resolved, and the approver is the validated caller identity. The
+    at-rest encryption is the adapter's contract, proven in test_run_store."""
     store = ArangoRunStore(arango_db, audit_key=AUDIT_KEY)
     now = time.time()
     asyncio.run(store.start_run(RunRecord(run_id=RUN, started_at=now, pipeline="errand", expires_at=now + RETENTION_S)))
@@ -83,5 +86,3 @@ def test_an_approved_dispatch_records_the_approver_and_encrypts_the_arguments(ar
     row = arango_db.collection("agentToolAudit").get(f"{RUN}:0")
     assert row["approved_by"] == BINDING
     assert row["idempotency_key"] == "idem-1"
-    assert row["args_encrypted_present"] is True
-    assert "call-approved" not in row["args_encrypted"]

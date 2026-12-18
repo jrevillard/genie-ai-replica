@@ -42,17 +42,19 @@ function authHeader(user, password) {
   };
 }
 
-// The service container is RUNNING long before ArangoDB answers: the CI
+// The service container is RUNNING long before the server answers: the CI
 // job must wait for the server, not for the container. Bounded, and it
 // fails loudly instead of skipping. Every poll is bounded TOO (a fetch
 // with no signal can stall on the headers far past the deadline — the
-// poll that hangs must not outlive the wait).
-async function waitForServer(url, headers, timeoutMs) {
+// poll that hangs must not outlive the wait). The probe defaults to the
+// ArangoDB version endpoint; the Keycloak suite passes its own readiness
+// probe (the master realm's well-known document) onto the same loop.
+async function waitForServer(url, headers, timeoutMs, probe = '/_api/version', serverName = 'ArangoDB') {
   const deadline = Date.now() + timeoutMs;
   let lastError;
   while (Date.now() < deadline) {
     try {
-      const response = await fetch(`${url}/_api/version`, {
+      const response = await fetch(`${url}${probe}`, {
         headers,
         // AbortSignal.timeout THROWS RangeError on a negative delay: a
         // scheduling stall between the loop check and this call would put
@@ -70,7 +72,7 @@ async function waitForServer(url, headers, timeoutMs) {
     }
     await new Promise((resolve) => setTimeout(resolve, 1000));
   }
-  throw new Error(`ArangoDB at ${url} did not answer within ${timeoutMs}ms: ${lastError?.message}`);
+  throw new Error(`${serverName} at ${url} did not answer within ${timeoutMs}ms: ${lastError?.message}`);
 }
 
 // The body of an HTTP lifecycle answer, guarded: an intermediate proxy

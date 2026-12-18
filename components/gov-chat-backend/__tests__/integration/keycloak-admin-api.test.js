@@ -71,6 +71,7 @@ const {
   WAIT_BUDGET_MS,
   HOOK_TIMEOUT_MS,
   authHeader,
+  waitForServer,
   recreateDatabase,
   dropDatabase,
   databaseConfig
@@ -121,27 +122,6 @@ const describeWithServices = KEYCLOAK_TEST_URL && ARANGO_TEST_URL ? describe : d
 
 // The ArangoDB lifecycle calls carry the same credentials the driver does.
 const AUTH = authHeader(ARANGO_USER, ARANGO_PASSWORD);
-
-async function pollUntilReady() {
-  // A Keycloak service container is RUNNING long before it serves: the
-  // master realm's well-known document is the readiness signal (bounded,
-  // like the ArangoDB wait in ./helpers/arango.js).
-  const deadline = Date.now() + WAIT_BUDGET_MS;
-  let lastError;
-  while (Date.now() < deadline) {
-    try {
-      const response = await fetch(`${KEYCLOAK_TEST_URL}/realms/master/.well-known/openid-configuration`, {
-        signal: AbortSignal.timeout(Math.max(0, deadline - Date.now()))
-      });
-      if (response.ok) return;
-      lastError = new Error(`HTTP ${response.status}`);
-    } catch (err) {
-      lastError = err;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-  }
-  throw new Error(`Keycloak at ${KEYCLOAK_TEST_URL} did not answer within ${WAIT_BUDGET_MS}ms: ${lastError?.message}`);
-}
 
 async function masterAdminToken() {
   const body = new URLSearchParams({
@@ -206,7 +186,19 @@ describeWithServices('the Keycloak admin/account contract (against a real Keyclo
   let savedEnv;
 
   beforeAll(async () => {
-    await Promise.all([pollUntilReady(), recreateDatabase(ARANGO_TEST_URL, DB_NAME, AUTH)]);
+    await Promise.all([
+      // The Keycloak readiness probe rides the shared hardened wait loop
+      // (./helpers/arango.js) under its own name: the master realm's
+      // well-known document is the signal the server is serving.
+      waitForServer(
+        KEYCLOAK_TEST_URL,
+        {},
+        WAIT_BUDGET_MS,
+        '/realms/master/.well-known/openid-configuration',
+        'Keycloak'
+      ),
+      recreateDatabase(ARANGO_TEST_URL, DB_NAME, AUTH)
+    ]);
     masterToken = await masterAdminToken();
 
     // --- realm bootstrap (checked stale-drop first, like the DB) ---

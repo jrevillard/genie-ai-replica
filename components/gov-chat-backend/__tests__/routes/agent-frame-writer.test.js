@@ -955,7 +955,32 @@ describe('POST /api/queries/stream — pre-stream refusals (JSON, before any SSE
     const { logger } = require('../mocks/shared-lib');
     expect(logger.error).toHaveBeenCalledWith(
       'AgentFrameWriter.upstream_request_failed',
-      expect.objectContaining({ error: 'connect ECONNREFUSED 10.0.0.5:8000' })
+      expect.objectContaining({ error: 'connect ECONNREFUSED 10.0.0.5:8000', code: 'ECONNREFUSED' })
+    );
+  });
+
+  it('a pre-stream timeout answers 504 with the masked message, and logs the branch', async () => {
+    // The timeout-shaped branch answers without the transport text, like the
+    // masked-502 branch beside it — and it must log too: a time-to-headers
+    // outage is a storm of 504s, and the storm must be correlatable in the
+    // log.
+    setupAgentQuery();
+    axios.post.mockRejectedValue(Object.assign(new Error('timeout of 3600000ms exceeded'), { code: 'ECONNABORTED' }));
+
+    const response = await authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'hello' }]
+    });
+
+    expect(response.status).toBe(504);
+    expect(response.body).toEqual({
+      error: 'AGENT_SERVICE_UNAVAILABLE',
+      message: 'Agent service unavailable or timed out'
+    });
+    const { logger } = require('../mocks/shared-lib');
+    expect(logger.error).toHaveBeenCalledWith(
+      'AgentFrameWriter.upstream_request_failed',
+      expect.objectContaining({ error: 'timeout of 3600000ms exceeded', code: 'ECONNABORTED' })
     );
   });
 });

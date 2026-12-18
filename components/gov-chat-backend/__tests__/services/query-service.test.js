@@ -1058,7 +1058,14 @@ describe('QueryService', () => {
 
     it('should throw when messages and text are both missing', async () => {
       const data = { userId: 'u1', sessionId: 's1' };
+      // A TYPED caller error: the request is invalid, and the route renders
+      // it with its own status and message — the caller error is never
+      // dressed as an upstream failure (#2906).
       await expect(queryService.initStreamQuery(data, {})).rejects.toThrow('Missing required query data');
+      await expect(queryService.initStreamQuery(data, {})).rejects.toMatchObject({
+        isAppError: true,
+        statusCode: 400
+      });
     });
 
     it('should resolve categoryId from categoryLabel', async () => {

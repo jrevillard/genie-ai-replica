@@ -7,7 +7,7 @@ process.env.CHATQNA_STREAM_TIMEOUT = '5000';
 
 const { Readable } = require('stream');
 const translationService = require('../../src/host/chat/translation-service');
-const { AppError, NotFoundError } = require('../../src/domain/errors');
+const { AppError, NotFoundError, ValidationError } = require('../../src/domain/errors');
 
 // Mock shared-lib — virtual because it only exists after Docker packaging
 jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: true });
@@ -3220,6 +3220,21 @@ describe('SSE stream error: the transport text never reaches the client (#2906)'
     expect(response.body.error).toBe('STREAM_ERROR');
     expect(response.body.message).toBe('the upstream stream ended without an answer');
     expect(response.body.message).not.toContain('collection not found');
+  });
+
+  it('an invalid request keeps the caller error, never an upstream failure', async () => {
+    // A CALLER error is not an internal diagnostic: the request is invalid
+    // and its message names what the caller must fix. The lane's sentence
+    // would be false here — the upstream was never called — so the typed
+    // error keeps its own status and message.
+    queryService.initStreamQuery.mockRejectedValue(
+      new ValidationError('Missing required query data. Fields: messages')
+    );
+
+    const response = await authPost('/api/queries/stream', { sessionId: 's1' });
+
+    expect(response.status).toBe(400);
+    expect(response.body.message).toBe('Missing required query data. Fields: messages');
   });
 
   it('a streamed-translation stream that delivered nothing answers the no-answer sentence', async () => {

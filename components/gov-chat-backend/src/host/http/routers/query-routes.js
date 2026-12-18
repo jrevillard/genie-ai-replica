@@ -796,6 +796,11 @@ module.exports = (queryService) => {
           res.status(error.statusCode).json({ error: error.code, message: error.message });
         } else if (error.code === 'ECONNABORTED' || error.code === 'ERR_CANCELED') {
           res.status(504).json({ error: 'CHATQNA_UNAVAILABLE', message: 'ChatQnA service unavailable or timed out' });
+        } else if (respondTypedError(res, error, 'QueryService.stream_client_error')) {
+          // A CALLER error (the 400 of an invalid request): it names what
+          // the caller must fix. It is not an internal diagnostic and never
+          // an upstream failure — the upstream was never called. (No query
+          // id in the log: the failure precedes the query's own creation.)
         } else {
           // The upstream ANSWERED (chatqna refused the turn): the recorded
           // V02 contract has the client see the upstream's status prose — a

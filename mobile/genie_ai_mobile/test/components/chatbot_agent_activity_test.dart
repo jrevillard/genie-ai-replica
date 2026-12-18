@@ -718,43 +718,44 @@ void main() {
     );
   });
 
-  testWidgets('a grounded English turn renders no verdict note and no caption', (
-    tester,
-  ) async {
-    final controller = await mountStreaming(tester);
+  testWidgets(
+    'a grounded English turn renders no verdict note and no caption',
+    (tester) async {
+      final controller = await mountStreaming(tester);
 
-    controller.add(
-      _frames([
-        {'type': 'chunk', 'content': 'Answer'},
-        {
-          'type': 'metadata',
-          'source_documents': <dynamic>[],
-          'confidence_score': 0.9,
-          'grounding_status': 'grounded',
-          'is_grounded': true,
-        },
-        {'type': 'done', 'queryId': 'q1'},
-      ]),
-    );
-    await controller.close();
-    await tester.pumpAndSettle();
+      controller.add(
+        _frames([
+          {'type': 'chunk', 'content': 'Answer'},
+          {
+            'type': 'metadata',
+            'source_documents': <dynamic>[],
+            'confidence_score': 0.9,
+            'grounding_status': 'grounded',
+            'is_grounded': true,
+          },
+          {'type': 'done', 'queryId': 'q1'},
+        ]),
+      );
+      await controller.close();
+      await tester.pumpAndSettle();
 
-    expect(
-      find.text('AI-generated — not based on library documents'),
-      findsNothing,
-    );
-    expect(
-      find.text('Response verification could not be completed.'),
-      findsNothing,
-    );
-    // EN UI: no translation was delivered, no scope caption.
-    expect(
-      find.text(
-        'Grounding was verified on the original-language answer — this translation is not covered by that check.',
-      ),
-      findsNothing,
-    );
-  });
+      expect(
+        find.text('AI-generated — not based on library documents'),
+        findsNothing,
+      );
+      expect(
+        find.text('Response verification could not be completed.'),
+        findsNothing,
+      );
+      // EN UI: no translation was delivered, no scope caption.
+      expect(
+        find.text(
+          'Grounding was verified on the original-language answer — this translation is not covered by that check.',
+        ),
+        findsNothing,
+      );
+    },
+  );
 
   testWidgets(
     'the translated-grounded caption renders when a delivery mode rode the stream',
@@ -905,6 +906,72 @@ void main() {
     expect(assistantBodies, hasLength(1));
     return assistantBodies.single['metadata'] as Map<String, dynamic>;
   }
+
+  testWidgets('the save skips an errored turn', (tester) async {
+    final chatKey = GlobalKey<ChatBotComponentState>();
+    final saving = _SavingStreamMockClient(tree);
+    final controller = await mountStreaming(
+      tester,
+      mock: saving,
+      chatKey: chatKey,
+    );
+
+    controller.add(
+      _frames([
+        {'type': 'error', 'message': 'Agent run failed', 'code': 'AGENT_ERROR'},
+      ]),
+    );
+    await controller.close();
+    await tester.pumpAndSettle();
+
+    await chatKey.currentState!.saveConversation();
+    await tester.pumpAndSettle();
+
+    expect(
+      saving.savedMessageBodies.where((body) => body['sender'] == 'assistant'),
+      isEmpty,
+    );
+    // Positive control: the save ran and kept the user's question.
+    expect(
+      saving.savedMessageBodies.where((body) => body['sender'] == 'user'),
+      hasLength(1),
+    );
+  });
+
+  testWidgets('the save skips an answer the server never acknowledged', (
+    tester,
+  ) async {
+    final chatKey = GlobalKey<ChatBotComponentState>();
+    final saving = _SavingStreamMockClient(tree);
+    final controller = await mountStreaming(
+      tester,
+      mock: saving,
+      chatKey: chatKey,
+    );
+
+    // A stream that ends after a chunk but without a done frame: no
+    // queryId, so the answer is not history (the web's isStorableTurn).
+    controller.add(
+      _frames([
+        {'type': 'chunk', 'content': 'Partial answer'},
+      ]),
+    );
+    await controller.close();
+    await tester.pumpAndSettle();
+
+    await chatKey.currentState!.saveConversation();
+    await tester.pumpAndSettle();
+
+    expect(
+      saving.savedMessageBodies.where((body) => body['sender'] == 'assistant'),
+      isEmpty,
+    );
+    // Positive control: the save ran and kept the user's question.
+    expect(
+      saving.savedMessageBodies.where((body) => body['sender'] == 'user'),
+      hasLength(1),
+    );
+  });
 
   testWidgets(
     'the save omits translation_status when no translation was delivered',

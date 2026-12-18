@@ -271,8 +271,7 @@ const Map<String, dynamic> frLocale = {
     "deleteFolder": "Supprimer le dossier",
     "deleteFolderConfirm":
         "Êtes-vous sûr de vouloir supprimer le dossier '{name}' ?",
-    "chatsMoveWarning":
-        "Tous les chats de ce dossier seront déplacés vers le dossier par défaut.",
+    "chatsMoveWarning": "Tous les chats de ce dossier seront déplacés vers le dossier par défaut.",
     "weatherError":
         "Impossible de charger les données météo. Veuillez réessayer.",
     "weatherTitle": "Prévisions météo",
@@ -293,17 +292,14 @@ const Map<String, dynamic> frLocale = {
       "snow": "Neige",
     },
     "folders": "Dossiers",
-    "emptyFolder":
-        "Ce dossier est vide. Déplacez des conversations ici depuis le menu de chat.",
+    "emptyFolder": "Ce dossier est vide. Déplacez des conversations ici depuis le menu de chat.",
     "title": "Infos et Ressources",
     "noChats": "Aucun chat récent",
     "relatedDocs": "Documents liés",
     "noDocuments": "Aucun document lié",
     "faq": "Foire aux questions",
-    "faqTranslationUnavailable":
-        "Traduction indisponible — la version originale en anglais est affichée.",
-    "okfConceptTruncated":
-        "L’aperçu est tronqué — le document est plus long que ce qui peut être affiché ici.",
+    "faqTranslationUnavailable": "Traduction indisponible — la version originale en anglais est affichée.",
+    "okfConceptTruncated": "L’aperçu est tronqué — le document est plus long que ce qui peut être affiché ici.",
     "okfSourceUnavailable":
         "Cette source n’est pas disponible pour consultation.",
     "documentOpenError": "Impossible de consulter le document",
@@ -319,8 +315,7 @@ const Map<String, dynamic> frLocale = {
     "noFolder": "Sans dossier",
     "starredChats": "Chats favoris",
     "archivedChats": "Chats archivés",
-    "noStarredChats":
-        "Aucune conversation favorite pour le moment. Marquez une conversation pour l'ajouter ici.",
+    "noStarredChats": "Aucune conversation favorite pour le moment. Marquez une conversation pour l'ajouter ici.",
     "noArchivedChats": "Aucune conversation archivée pour le moment.",
     "noSearchResults": "Aucune conversation trouvée pour \"{term}\"",
     "loadingChats": "Chargement des conversations...",
@@ -515,15 +510,13 @@ const Map<String, dynamic> frLocale = {
     "emailAddressPlaceholder": "Votre adresse e-mail",
     "password": "Mot de passe",
     "resetUserData": "Réinitialiser les données utilisateur",
-    "resetUserDataDesc":
-        "Cela effacera toutes vos données de profil et votre historique de chat.",
+    "resetUserDataDesc": "Cela effacera toutes vos données de profil et votre historique de chat.",
     "manageMyAccount": "Manage My Account",
     "manageMyAccountDesc": "Update your email, password, and account settings.",
     "cannotOpenAccountConsole":
         "Unable to open account console. Please try again.",
     "deleteAccount": "Supprimer le compte",
-    "deleteAccountDesc":
-        "Cela supprimera définitivement votre compte et toutes les données associées.",
+    "deleteAccountDesc": "Cela supprimera définitivement votre compte et toutes les données associées.",
     "edit": "Modifier",
     "standardAccount": "Compte standard",
     "confirmEmailChange": "Confirmer le changement d'e-mail",
@@ -531,10 +524,8 @@ const Map<String, dynamic> frLocale = {
     "cancel": "Annuler",
     "account": {
       "title": "Compte",
-      "resetDescription":
-          "Cela effacera toutes vos données de profil et votre historique de chat.",
-      "confirmReset":
-          "Êtes-vous sûr de vouloir réinitialiser toutes vos données ? Cette action est irréversible.",
+      "resetDescription": "Cela effacera toutes vos données de profil et votre historique de chat.",
+      "confirmReset": "Êtes-vous sûr de vouloir réinitialiser toutes vos données ? Cette action est irréversible.",
       "resetComplete": "Vos données ont été réinitialisées.",
     },
     "language": {"title": "Langue", "selectLabel": "Langue d'affichage"},
@@ -544,11 +535,9 @@ const Map<String, dynamic> frLocale = {
       "darkTheme": "Sombre",
       "systemTheme": "Système",
     },
-    "confirmDeleteAccount":
-        "Êtes-vous sûr de vouloir supprimer votre compte ? Cette action est irréversible.",
+    "confirmDeleteAccount": "Êtes-vous sûr de vouloir supprimer votre compte ? Cette action est irréversible.",
     "confirmAccountDeletion": "Confirmer la suppression du compte",
-    "accountDeletionWarning":
-        "Avertissement : Cette action est permanente et irréversible. Toutes vos données seront définitivement supprimées.",
+    "accountDeletionWarning": "Avertissement : Cette action est permanente et irréversible. Toutes vos données seront définitivement supprimées.",
     "deletionReason": "Raison de la suppression (facultatif) :",
     "deletionReasonPlaceholder":
         "Qu'est-ce qui vous a décidé à supprimer votre compte ?",
@@ -564,12 +553,9 @@ const Map<String, dynamic> frLocale = {
     "processing": "Traitement...",
     "userDataReset":
         "Vos données de profil ont été réinitialisées avec succès.",
-    "userDataResetFilesFailed":
-        "Vos données de profil ont été réinitialisées, mais certains fichiers stockés n'ont pas pu être supprimés. Veuillez contacter un administrateur.",
-    "accountDeletedFilesFailed":
-        "Votre compte a été supprimé, mais certains fichiers stockés n’ont pas pu être supprimés. Veuillez contacter un administrateur.",
-    "failedToResetUserData":
-        "Échec de la réinitialisation de vos données de profil. Veuillez réessayer plus tard.",
+    "userDataResetFilesFailed": "Vos données de profil ont été réinitialisées, mais certains fichiers stockés n'ont pas pu être supprimés. Veuillez contacter un administrateur.",
+    "accountDeletedFilesFailed": "Votre compte a été supprimé, mais certains fichiers stockés n’ont pas pu être supprimés. Veuillez contacter un administrateur.",
+    "failedToResetUserData": "Échec de la réinitialisation de vos données de profil. Veuillez réessayer plus tard.",
     "changingEmailTo": "Changement de votre e-mail vers",
     "will": "va",
     "logOutSystem": "Vous déconnecter du système",
@@ -577,29 +563,25 @@ const Map<String, dynamic> frLocale = {
         "Envoyer un lien de vérification à votre nouvel e-mail",
     "requireVerification":
         "Nécessiter une vérification avant de pouvoir vous reconnecter",
-    "checkNewEmailVerification":
-        "Veuillez vérifier votre nouvel e-mail pour les instructions de vérification.",
+    "checkNewEmailVerification": "Veuillez vérifier votre nouvel e-mail pour les instructions de vérification.",
     "unableToVerifyEmail":
         "Impossible de vérifier l'e-mail. Veuillez réessayer.",
     "emailAlreadyInUse": "L'e-mail est déjà utilisé",
     "enterValidEmail": "Veuillez entrer une adresse e-mail valide",
     "failedToUpdateEmail":
         "Échec de la mise à jour de l'e-mail. Veuillez réessayer.",
-    "unableToLoadUser":
-        "Impossible de charger les informations utilisateur. Veuillez réessayer.",
+    "unableToLoadUser": "Impossible de charger les informations utilisateur. Veuillez réessayer.",
     "retry": "Réessayer",
     "user": "Utilisateur",
     "loadingUserInfo": "Chargement des informations utilisateur...",
     "resetUserDataTitle": "Réinitialiser les données utilisateur",
-    "confirmResetUserData":
-        "Êtes-vous sûr de vouloir réinitialiser toutes vos données de profil ? Cela effacera toutes vos informations de profil et votre historique de chat, mais conservera vos identifiants de compte.",
+    "confirmResetUserData": "Êtes-vous sûr de vouloir réinitialiser toutes vos données de profil ? Cela effacera toutes vos informations de profil et votre historique de chat, mais conservera vos identifiants de compte.",
     "reset": "Réinitialiser",
     "deleteAccountTitle": "Supprimer le compte",
   },
   "userProfile": {
     "title": "Profil utilisateur",
-    "privacyInfo":
-        "En fournissant plus d'informations, vous obtiendrez des réponses plus précises et significatives du chatbot. Veuillez consulter notre",
+    "privacyInfo": "En fournissant plus d'informations, vous obtiendrez des réponses plus précises et significatives du chatbot. Veuillez consulter notre",
     "privacyPolicyLink": "Politique de confidentialité",
     "tabComingSoon":
         "Cet onglet est en cours de développement et sera bientôt disponible.",
@@ -608,10 +590,8 @@ const Map<String, dynamic> frLocale = {
     "saveError": "Erreur lors de l'enregistrement du profil",
     "confirmSaveTitle": "Enregistrer le profil",
     "confirmSave": "Êtes-vous sûr de vouloir enregistrer ces modifications ?",
-    "confirmCancel":
-        "Vous avez des modifications non enregistrées. Êtes-vous sûr de vouloir annuler ?",
-    "confirmLeave":
-        "Êtes-vous sûr de vouloir quitter ? Les modifications non enregistrées seront perdues.",
+    "confirmCancel": "Vous avez des modifications non enregistrées. Êtes-vous sûr de vouloir annuler ?",
+    "confirmLeave": "Êtes-vous sûr de vouloir quitter ? Les modifications non enregistrées seront perdues.",
     "confirmDiscardChanges": "Ignorer les modifications non enregistrées ?",
     "uploadPhoto": "Télécharger une photo",
     "uploadFile": "Télécharger un fichier",
@@ -724,8 +704,7 @@ const Map<String, dynamic> frLocale = {
       "childcare": "Soutien à la garde d'enfants",
       "foodAssistance": "Aide alimentaire / programmes sociaux",
       "housingAssistance": "Aide au logement",
-      "policeRecords":
-          "Casiers judiciaires (antécédents criminels, arrestations, accusations)",
+      "policeRecords": "Casiers judiciaires (antécédents criminels, arrestations, accusations)",
       "courtCases": "Historique des affaires judiciaires",
       "finesPenalties": "Amendes et pénalités",
       "paroleProbation": "Statut de libération conditionnelle ou probatoire",
@@ -784,13 +763,10 @@ const Map<String, dynamic> frLocale = {
       "profileIncomplete": "Votre profil est incomplet",
     },
     "instructions": {
-      "fullNameHelp":
-          "Entrez votre nom légal complet tel qu'il apparaît sur vos documents officiels",
+      "fullNameHelp": "Entrez votre nom légal complet tel qu'il apparaît sur vos documents officiels",
       "dobHelp": "Entrez votre date de naissance au format MM/JJ/AAAA",
-      "uploadPhotoHelp":
-          "Téléchargez une photo récente. Le fichier doit être JPG, PNG ou GIF et faire moins de 2 Mo",
-      "passwordHelp":
-          "Le mot de passe doit contenir au moins 8 caractères avec une majuscule, un chiffre et un caractère spécial",
+      "uploadPhotoHelp": "Téléchargez une photo récente. Le fichier doit être JPG, PNG ou GIF et faire moins de 2 Mo",
+      "passwordHelp": "Le mot de passe doit contenir au moins 8 caractères avec une majuscule, un chiffre et un caractère spécial",
       "documentHelp": "Formats acceptés : PDF, JPG, PNG (max 5 Mo)",
       "requiredFields": "Les champs marqués d'un * sont obligatoires",
       "selectFromList": "Veuillez sélectionner une option dans la liste",
@@ -1034,8 +1010,7 @@ const Map<String, dynamic> frLocale = {
     "sourceUnavailable": "Cette source n’est pas disponible pour consultation.",
     "aiGeneratedNoDocs":
         "Généré par IA — non basé sur les documents de la bibliothèque",
-    "translationUnavailable":
-        "Traduction indisponible — cette réponse peut contenir du texte non traduit.",
+    "translationUnavailable": "Traduction indisponible — cette réponse peut contenir du texte non traduit.",
     "placeholder": "Tapez votre demande ici...",
     "sendButton": "Envoyer",
     "fileReceived": "Fichier reçu avec succès.",
@@ -1044,6 +1019,7 @@ const Map<String, dynamic> frLocale = {
     "unsupportedLanguage":
         "Cette langue n'est pas disponible pour ce déploiement.",
     "noResponse": "Aucune réponse reçue.",
+    "streamTimeout": "L'assistant ne répond pas — la requête a expiré.",
     "attachFile": "Joindre un fichier",
     "fileTooLarge":
         "Le fichier est trop volumineux. La taille maximale est {maxSize}.",
@@ -1055,21 +1031,14 @@ const Map<String, dynamic> frLocale = {
     "newChat": "Nouveau chat",
     "clearContext":
         "Effacer le contexte et commencer une nouvelle conversation",
-    "unsavedChanges":
-        "Vous avez des modifications non enregistrées. Êtes-vous sûr de vouloir commencer un nouveau chat ?",
+    "unsavedChanges": "Vous avez des modifications non enregistrées. Êtes-vous sûr de vouloir commencer un nouveau chat ?",
     "whatCanIHelp": "Comment puis-je vous aider aujourd'hui ?",
-    "quickHelpLabelGone":
-        "Problème de configuration : le label « {labels} » n'existe plus dans la hiérarchie de connaissances. Ce bouton est inutilisable tant que sa configuration n'est pas mise à jour.",
-    "quickHelpCategoryGone":
-        "Problème de configuration : la catégorie de ce bouton n'existe plus dans la hiérarchie de connaissances. Ce bouton est inutilisable tant que sa configuration n'est pas mise à jour.",
-    "quickHelpTitleMissing":
-        "Problème de configuration : ce bouton n'a pas de titre dans cette langue. Ce bouton est inutilisable tant que sa configuration n'est pas mise à jour.",
-    "quickHelpScopeUnavailable":
-        "Indisponible temporairement : la hiérarchie de connaissances n'a pas pu être chargée, le périmètre de ce bouton ne peut donc pas être vérifié. Ce bouton est inutilisable tant que la hiérarchie n'est pas disponible.",
-    "scopeNotNameable":
-        "Problème de configuration : le périmètre sélectionné ne porte pas de nom anglais dans la hiérarchie de connaissances, le périmètre de la requête ne peut donc pas être déterminé. La requête n'a pas été envoyée.",
-    "scopeTagGone":
-        "Cette conversation a été enregistrée dans le périmètre \"{tags}\", que ni la hiérarchie de connaissances ni la configuration de l'Aide rapide ne contient plus. Les questions de suivi sont refusées jusqu'à ce que le contexte soit effacé.",
+    "quickHelpLabelGone": "Problème de configuration : le label « {labels} » n'existe plus dans la hiérarchie de connaissances. Ce bouton est inutilisable tant que sa configuration n'est pas mise à jour.",
+    "quickHelpCategoryGone": "Problème de configuration : la catégorie de ce bouton n'existe plus dans la hiérarchie de connaissances. Ce bouton est inutilisable tant que sa configuration n'est pas mise à jour.",
+    "quickHelpTitleMissing": "Problème de configuration : ce bouton n'a pas de titre dans cette langue. Ce bouton est inutilisable tant que sa configuration n'est pas mise à jour.",
+    "quickHelpScopeUnavailable": "Indisponible temporairement : la hiérarchie de connaissances n'a pas pu être chargée, le périmètre de ce bouton ne peut donc pas être vérifié. Ce bouton est inutilisable tant que la hiérarchie n'est pas disponible.",
+    "scopeNotNameable": "Problème de configuration : le périmètre sélectionné ne porte pas de nom anglais dans la hiérarchie de connaissances, le périmètre de la requête ne peut donc pas être déterminé. La requête n'a pas été envoyée.",
+    "scopeTagGone": "Cette conversation a été enregistrée dans le périmètre \"{tags}\", que ni la hiérarchie de connaissances ni la configuration de l'Aide rapide ne contient plus. Les questions de suivi sont refusées jusqu'à ce que le contexte soit effacé.",
     "justChat": "Simple discussion",
     "queryContext": "Contexte de la requête",
     "contextAdded": "Contexte ajouté à votre requête",
@@ -1083,8 +1052,7 @@ const Map<String, dynamic> frLocale = {
     "saveConfirmTitle": "Enregistrer la conversation existante",
     "saveConfirmMessage": "Enregistrer la conversation existante ?",
     "loadConfirmTitle": "Charger la conversation existante",
-    "loadConfirmMessage":
-        "Vous avez des modifications non enregistrées. Voulez-vous les ignorer et charger la conversation sélectionnée, ou enregistrer la conversation actuelle d'abord ?",
+    "loadConfirmMessage": "Vous avez des modifications non enregistrées. Voulez-vous les ignorer et charger la conversation sélectionnée, ou enregistrer la conversation actuelle d'abord ?",
     "loadAndDiscard": "Charger et ignorer",
     "saveAndLoad": "Enregistrer et charger",
     "saveAndStartNew": "Enregistrer et commencer un nouveau",
@@ -1107,10 +1075,8 @@ const Map<String, dynamic> frLocale = {
       "namedFailed": "{operation} — échec.",
       "verificationUnavailable":
           "La vérification de la réponse n'a pas pu être effectuée.",
-      "verificationNotApplicable":
-          "Aucune réponse fondée sur des preuves n’a été produite — vérification non applicable.",
-      "verificationTranslationScope":
-          "La vérification a porté sur la réponse dans la langue d’origine — la traduction n’a pas été vérifiée.",
+      "verificationNotApplicable": "Aucune réponse fondée sur des preuves n’a été produite — vérification non applicable.",
+      "verificationTranslationScope": "La vérification a porté sur la réponse dans la langue d’origine — la traduction n’a pas été vérifiée.",
       "operations": {
         "search_knowledge": {
           "running": "Recherche dans la base de connaissances…",
@@ -1135,8 +1101,7 @@ const Map<String, dynamic> frLocale = {
     "removeContext": "Retirer le contexte",
     "dialogs": {
       "newChatTitle": "Commencer un nouveau chat ?",
-      "newChatContent":
-          "Vous avez des modifications non enregistrées. Commencer un nouveau chat quand même ?",
+      "newChatContent": "Vous avez des modifications non enregistrées. Commencer un nouveau chat quand même ?",
       "loadChatTitle": "Charger la conversation ?",
       "loadChatContent":
           "Vous avez des modifications non enregistrées. Charger quand même ?",
@@ -1186,8 +1151,7 @@ const Map<String, dynamic> frLocale = {
   },
   "responseRating": {
     "title": "Aidez-nous à nous améliorer",
-    "note":
-        "Vos commentaires seront utilisés pour mieux ajuster le chatbot et améliorer les réponses au fil du temps.",
+    "note": "Vos commentaires seront utilisés pour mieux ajuster le chatbot et améliorer les réponses au fil du temps.",
     "chatbotResponse": "Réponse du chatbot :",
     "ratingLabels": {
       "1": "Inutile",
@@ -1210,12 +1174,10 @@ const Map<String, dynamic> frLocale = {
     "remove": "Retirer",
     "uploading": "Téléchargement...",
     "notifications": {
-      "dropError":
-          "Seuls les fichiers peuvent être déposés. Veuillez vérifier que vous faites glisser un fichier valide depuis votre ordinateur.",
+      "dropError": "Seuls les fichiers peuvent être déposés. Veuillez vérifier que vous faites glisser un fichier valide depuis votre ordinateur.",
       "typeNotAllowed":
           "Le type de fichier \"{extension}\" n'est pas autorisé.",
-      "shortcutUnsupported":
-          "Les fichiers de raccourci (.url) ne sont pas pris en charge. Veuillez faire glisser le fichier réel.",
+      "shortcutUnsupported": "Les fichiers de raccourci (.url) ne sont pas pris en charge. Veuillez faire glisser le fichier réel.",
       "duplicate": "Le fichier \"{fileName}\" a déjà été ajouté.",
       "uploadSuccess": "{fileName} téléchargé avec succès",
       "uploadFailed": "Échec du téléchargement de {fileName}.",
@@ -1224,20 +1186,16 @@ const Map<String, dynamic> frLocale = {
   "about": {
     "title": "À propos",
     "version": "Version",
-    "description":
-        "Genie AI est votre assistant intelligent pour naviguer dans les services et informations gouvernementaux.",
+    "description": "Genie AI est votre assistant intelligent pour naviguer dans les services et informations gouvernementaux.",
     "techStack": "Pile technologique",
     "copyright": "Tous droits réservés.",
   },
   'welcomeMessage': 'Bienvenue ! Comment puis-je vous aider aujourd\'hui ?',
   "okfBrowser": {
-    "translationFallback":
-        "Certains contenus n'ont pas pu être traduits — affichage de l'original.",
+    "translationFallback": "Certains contenus n'ont pas pu être traduits — affichage de l'original.",
     "title": "Parcourir le dépôt",
-    "currentNotice":
-        "Affiche ce qui est indexé actuellement — pas nécessairement la version citée.",
-    "versionDrift":
-        "Ce concept a été republié depuis sa citation — vous lisez la version {served}, la citation portait {requested}.",
+    "currentNotice": "Affiche ce qui est indexé actuellement — pas nécessairement la version citée.",
+    "versionDrift": "Ce concept a été republié depuis sa citation — vous lisez la version {served}, la citation portait {requested}.",
     "selectHint":
         "Sélectionnez un concept dans la vue arborescente pour le lire ici.",
     "showMore": "Afficher plus",

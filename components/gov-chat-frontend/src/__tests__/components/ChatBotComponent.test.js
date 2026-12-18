@@ -7379,7 +7379,7 @@ describe('W9 browse affordance (answer cards)', () => {
       const wrapper = await mountWithPause(APPROVAL_PAUSE);
       const store = wrapper.vm.$store;
       // the first decision accepted: the card clears, the resumed stream opens
-      store.commit('conversation/beginAgentResume');
+      store.commit('conversation/beginAgentResume', 'pause-1');
       // the core pauses again on the resumed run — a new pause frame lands
       store.commit('conversation/agentPauseFrame', {
         ...APPROVAL_PAUSE,

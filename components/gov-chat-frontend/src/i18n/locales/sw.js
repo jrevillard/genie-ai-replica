@@ -345,7 +345,8 @@ export default {
         error: 'Imeshindwa kuendesha uchambuzi wa usalama',
         success: 'Ukaguzi wa usalama umekamilika',
         loading: 'Inafanya ukaguzi wa usalama...',
-        refreshFailed: 'Uchanganuzi umekamilika, lakini kuburudisha matokeo kumeshindikana'
+        refreshFailed: 'Uchanganuzi umekamilika, lakini kuburudisha matokeo kumeshindikana',
+        skipped: 'Uchunguzi wa usalama umeachwa: {reason} — kagua kupitia VL LogSQL badala yake.'
       },
       cancel: 'Ghairi',
       save: 'Hifadhi Mabadiliko'
@@ -1620,6 +1621,7 @@ export default {
     },
     confirm: {
       killCrawlTitle: 'Simamisha kazi ya crawl',
+      killCrawl: 'Una uhakika unataka kusimamisha kazi hii ya kuvinjari? Data ya sehemu inaweza kuhifadhiwa.',
       ingest: 'Una uhakika unataka kuchakata faili hii? Hii itaanza mchakato wa data.',
       retract: 'Una uhakika unataka kuondoa faili hii?',
       delete: 'Una uhakika unataka kufuta faili hii kabisa? Kitendo hiki hakiwezi kutenduliwa.',
@@ -2047,6 +2049,10 @@ export default {
       dupRepo: 'Jina hilo la hazina lipo tayari — chagua lingine.',
       failed: 'Uingizaji haukuweza kuanzishwa. Angalia hati kisha ujaribu tena.'
     },
+    publish: {
+      piiScanError:
+        'Kichanganuzi hakifikikiwi — uchapishaji unabaki umezuiwa (kushindwa kufungwa) hadi uchunguzi ufaulu.'
+    },
     editor: {
       resizeMeta: 'Buruta kubadili ukubwa wa dirisha la metadata',
       resizeTip: 'Buruta kubadili ukubwa — bofya mara mbili kuweka upya',
@@ -2117,6 +2123,8 @@ export default {
         sheetApplyCoversAll: '«Tumia marekebisho» inaghughulikia zote.',
         sheetShowMore: 'Onyesha zaidi',
         sheetFilter: 'Chuja kwa kitambulisho cha dhana',
+        staleAfterTip:
+          'stale_after ni tarehe ya ubichi na lazima iandikwe YYYY-MM-DD. Thamani za umbo lingine la tarehe husawazishwa linapotumika; zisizo tarehe kabisa hufutwa. Hakuna kingine kwenye ukurasa kinachobadilika.',
         applySummary: 'Marekebisho {n} yametumika.',
         applyFailed: 'Marekebisho {n} yametumika — {f} dhana IMESHINDWA. Bonyeza «Tumia marekebisho» kujaribu tena.',
         failuresMore: 'na {n} zaidi',
@@ -2906,6 +2914,8 @@ export default {
         clonePh: 'Chagua hazina unayotaka kunakili kutoka humo',
         cloning: 'Inanakili mada kwenye hazina hii…',
         cloneNeed: 'Chagua kwanza hazina unayotaka kunakili kutoka humo.',
+        cloneTip:
+          'Uigaji unakili mada PAMOJA na lebo zake kwenye hazina yako mpya — hakuna kinachowekwa ndani; nakala ni rasimu ya kawaida unayoweza kuihariri kwa uhuru. Ni hazina ambazo hazihudumi bado pekee zinazoweza kuigwa.',
         cloneBusy: 'Hazina iliyotangulia bado inaondolewa — nenda Nyuma kisha Endelea tena baada ya muda mfupi.',
         cloneFailed: 'Kunakili kumeshindwa — jaribu tena.'
       },
@@ -3056,6 +3066,8 @@ export default {
         topicsOk: 'Mada zimekaguliwa',
         topicsPending: 'No topics yet',
         topicsServing: 'Topics serving',
+        noFrontmatter:
+          'Lebo za frontmatter hazijaidhinishwa — LLM inaweza kuziandaa katika Curate, kisha zidhinishe kabla ya uchapishaji.',
         noTopics: 'Bado hakuna mada — rudi kwenye Curate kuzalisha au kuandika.',
         frozen:
           'Hazina hii inatoa huduma — muhtasari wa kusoma tu hapa. Fungua Mhariri kudhibiti matoleo au kurejesha.',
@@ -3299,7 +3311,8 @@ export default {
         citation:
           'Kurasa zinarejelea nyaraka katika metadata zao lakini hakuna kinachounganisha na ukurasa wa Vyanzo — hivyo marejeleo hayafiki grafu na hayawezi kutembezwa au kutajwa wakati wa kujibu. Rekebisha: bofya mara moja huunganisha kurasa zote zinazorejelea.',
         index_failed:
-          'Ukurasa uliingizwa lakini ujenzi wa faharasa ya utafutaji wake umeshindwa — hauwezi kupatikana hadi uorodheshwe upya. Kuhifadhi ukurasa kwenye mhariri kunarudia ujenzi.'
+          'Ukurasa uliingizwa lakini ujenzi wa faharasa ya utafutaji wake umeshindwa — hauwezi kupatikana hadi uorodheshwe upya. Kuhifadhi ukurasa kwenye mhariri kunarudia ujenzi.',
+        list: 'Haya ni kila kitu kitakachodhoofisha majibu mara hazina itakapoanza kuhudumu: frontmatter isiyofuata vipimo, kurasa ambazo hakuna ukurasa mwingine unaounganisha nazo (upataji wa grafu hauwezi kuzihusisha), kurasa zinazokaribiana sana (utafutaji hurudisha nyenzo zilezile mara kwa mara), nukuu zisizounganishwa (hazifikii grafu kamwe), na kurasa ambazo ujenzi wa faharasa yao ulishindikana. Kila mstari unaeleza kilicho kibaya na jinsi ya kukirekebisha.'
       },
       piiRescan: 'Re-scan all pages',
       piiRescanWorking: 'Re-scanning every page…',
@@ -3839,6 +3852,7 @@ export default {
         explainBusy: 'Inaeleza — model inapendekeza lebo zilizozuiwa…',
         addTag: 'Ongeza kwenye lebo zilizozuiwa',
         suggestNone: 'Hakuna lebo iliyozuiwa iliyopendekezwa — kagua hoja dhidi ya wanzo uliotangaza kwa mkono.',
+        explainNone: 'Maelezo yalifanya kazi na hayakupendekeza lebo zozote zilizokatazwa kwa swali hili.',
         added: 'Imeongezwa kwenye lebo zilizozuiwa — jenga upya kichwa ili kuzitumia.',
         rebuildRerun: 'Jenga upya kichwa & endesha tena',
         savingTag: 'Inahifadhi lebo iliyozuiwa…',
@@ -4015,6 +4029,7 @@ export default {
         deleteCancel: 'Ghairi',
         unnamedFallback: 'vipima isiyo na jina',
         bindingOpen: 'Imeunganishwa kwa upelekaji — hakuna muktadha wa tathmini',
+        batchEmpty: 'Maelezo yalifanya kazi na hayakurudisha ushauri wowote kwa run hii ya suite.',
         binding: 'Inapimwa katika “{name}” (v{version} · hifadhi {repos})',
         boundary: 'Scope boundary',
         boundaryHeld: '{held} held',
@@ -4045,6 +4060,8 @@ export default {
           'Kipima kimechukua muda mrefu zaidi ya kawaida — kinaweza kutokea kwenye vilivyohifadhiwa; angalia baada ya dakika moja.',
         probe: 'Jaribio la korpusi limefaili',
         suiteDelete: 'Imeshindwa kufuta kipima',
+        runTimeout:
+          'Run hii inachukua muda mrefu isivyo kawaida — inaendelea upande wa seva na itaonekana kwenye historia ya runs; fungua suite hii tena baada ya dakika.',
         noFrontmatter:
           'Hazina ya hii bado ina lebe za kichwa — tengeneza lebe kwenye Frontmatter (au tumia Pendekeza lebe), kisha tengeneza vipima.'
       },
@@ -4077,7 +4094,8 @@ export default {
         rowActionsTitle: 'Kubadilisha kwa msingi wa makusanyo — makusanyo yajibu haya "hasi": yabadilishe kuwa chanya',
         flipToPositive: 'Geuza kuwa chanya',
         ungroundedNote:
-          '{n} hasi zilizoshindwa zisio na misingi katika makusanyo wala lebe salama — hazina ya mashindano lazima iyashinde.'
+          '{n} hasi zilizoshindwa zisio na misingi katika makusanyo wala lebe salama — hazina ya mashindano lazima iyashinde.',
+        none: 'Mshauri alifanya kazi na hakupendekeza mabadiliko yoyote ya lebo kwa runs za hivi karibuni.'
       },
       probe: {
         answerable: 'ina jibu',

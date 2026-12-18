@@ -194,9 +194,8 @@ class _HangingDecisionMockClient extends _PauseMockClient {
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
-    if (RegExp(
-          r'^/api/queries/[^/]+/agent-pause/[^/]+/decision$',
-        ).firstMatch(request.url.path) !=
+    if (RegExp(r'^/api/queries/[^/]+/agent-pause/[^/]+/decision$')
+            .firstMatch(request.url.path) !=
         null) {
       decisionPaths.add(request.url.path);
       decisionBodies.add(
@@ -535,9 +534,11 @@ void main() {
 
       expect(find.byKey(const ValueKey('agent_pause_card')), findsNothing);
       expect(find.byKey(const ValueKey('agent_pause_refusal')), findsNothing);
+      // The frame's prose is the errored turn's visible reason: the turn is
+      // marked errored instead of reading as a completed "No response".
       expect(
         find.text('the pause path is not served by this deployment'),
-        findsNothing,
+        findsOneWidget,
       );
       expect(mock.decisionPaths, hasLength(1));
     },

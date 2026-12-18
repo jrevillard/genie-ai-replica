@@ -296,8 +296,7 @@ const Map<String, dynamic> deLocale = {
       "snow": "Schnee",
     },
     "folders": "Ordner",
-    "emptyFolder":
-        "Dieser Ordner ist leer. Verschiebe Unterhaltungen hierher aus dem Chat-Menü.",
+    "emptyFolder": "Dieser Ordner ist leer. Verschiebe Unterhaltungen hierher aus dem Chat-Menü.",
     "title": "Infos & Ressourcen",
     "noChats": "Keine aktuellen Chats",
     "relatedDocs": "Verwandte Dokumente",
@@ -305,8 +304,7 @@ const Map<String, dynamic> deLocale = {
     "faq": "Häufig gestellte Fragen",
     "faqTranslationUnavailable":
         "Übersetzung nicht verfügbar – das englische Original wird angezeigt.",
-    "okfConceptTruncated":
-        "Die Vorschau ist gekürzt — das Dokument ist länger als hier angezeigt werden kann.",
+    "okfConceptTruncated": "Die Vorschau ist gekürzt — das Dokument ist länger als hier angezeigt werden kann.",
     "okfSourceUnavailable": "Diese Quelle kann nicht angezeigt werden.",
     "documentOpenError": "Dokument konnte nicht geöffnet werden",
     "tab": {
@@ -321,8 +319,7 @@ const Map<String, dynamic> deLocale = {
     "noFolder": "Kein Ordner",
     "starredChats": "Favorisierte Chats",
     "archivedChats": "Archivierte Chats",
-    "noStarredChats":
-        "Noch keine favorisierten Unterhaltungen. Markiere eine Unterhaltung, um sie hier hinzuzufügen.",
+    "noStarredChats": "Noch keine favorisierten Unterhaltungen. Markiere eine Unterhaltung, um sie hier hinzuzufügen.",
     "noArchivedChats": "Noch keine archivierten Unterhaltungen.",
     "noSearchResults": "Keine Unterhaltungen für \"{term}\" gefunden",
     "loadingChats": "Lade Unterhaltungen...",
@@ -534,8 +531,7 @@ const Map<String, dynamic> deLocale = {
       "title": "Konto",
       "resetDescription":
           "Dies löscht alle deine Profildaten und den Chatverlauf.",
-      "confirmReset":
-          "Bist du sicher, dass du alle deine Daten zurücksetzen möchtest? Dies kann nicht rückgängig gemacht werden.",
+      "confirmReset": "Bist du sicher, dass du alle deine Daten zurücksetzen möchtest? Dies kann nicht rückgängig gemacht werden.",
       "resetComplete": "Deine Daten wurden zurückgesetzt.",
     },
     "language": {"title": "Sprache", "selectLabel": "Anzeigesprache"},
@@ -545,11 +541,9 @@ const Map<String, dynamic> deLocale = {
       "darkTheme": "Dunkel",
       "systemTheme": "System",
     },
-    "confirmDeleteAccount":
-        "Bist du sicher, dass du dein Konto löschen möchtest? Diese Aktion kann nicht rückgängig gemacht werden.",
+    "confirmDeleteAccount": "Bist du sicher, dass du dein Konto löschen möchtest? Diese Aktion kann nicht rückgängig gemacht werden.",
     "confirmAccountDeletion": "Kontolöschung bestätigen",
-    "accountDeletionWarning":
-        "Warnung: Diese Aktion ist dauerhaft und kann nicht rückgängig gemacht werden. Alle deine Daten werden unwiderruflich gelöscht.",
+    "accountDeletionWarning": "Warnung: Diese Aktion ist dauerhaft und kann nicht rückgängig gemacht werden. Alle deine Daten werden unwiderruflich gelöscht.",
     "deletionReason": "Grund für die Löschung (optional):",
     "deletionReasonPlaceholder":
         "Warum hast du dich entschieden, dein Konto zu löschen?",
@@ -564,12 +558,9 @@ const Map<String, dynamic> deLocale = {
     "confirmChange": "Änderung bestätigen",
     "processing": "Verarbeite...",
     "userDataReset": "Deine Profildaten wurden erfolgreich zurückgesetzt.",
-    "userDataResetFilesFailed":
-        "Deine Profildaten wurden zurückgesetzt, aber einige gespeicherte Dateien konnten nicht entfernt werden. Bitte kontaktiere einen Administrator.",
-    "accountDeletedFilesFailed":
-        "Ihr Konto wurde gelöscht, aber einige gespeicherte Dateien konnten nicht entfernt werden. Bitte kontaktieren Sie einen Administrator.",
-    "failedToResetUserData":
-        "Zurücksetzen der Profildaten fehlgeschlagen. Bitte versuche es später erneut.",
+    "userDataResetFilesFailed": "Deine Profildaten wurden zurückgesetzt, aber einige gespeicherte Dateien konnten nicht entfernt werden. Bitte kontaktiere einen Administrator.",
+    "accountDeletedFilesFailed": "Ihr Konto wurde gelöscht, aber einige gespeicherte Dateien konnten nicht entfernt werden. Bitte kontaktieren Sie einen Administrator.",
+    "failedToResetUserData": "Zurücksetzen der Profildaten fehlgeschlagen. Bitte versuche es später erneut.",
     "changingEmailTo": "Ändere deine E-Mail zu",
     "will": "wird",
     "logOutSystem": "Dich aus dem System abmelden",
@@ -585,21 +576,18 @@ const Map<String, dynamic> deLocale = {
     "enterValidEmail": "Bitte gib eine gültige E-Mail-Adresse ein",
     "failedToUpdateEmail":
         "Aktualisieren der E-Mail fehlgeschlagen. Bitte versuche es erneut.",
-    "unableToLoadUser":
-        "Benutzerinformationen konnten nicht geladen werden. Bitte versuche es erneut.",
+    "unableToLoadUser": "Benutzerinformationen konnten nicht geladen werden. Bitte versuche es erneut.",
     "retry": "Wiederholen",
     "user": "Benutzer",
     "loadingUserInfo": "Lade Benutzerinformationen...",
     "resetUserDataTitle": "Benutzerdaten zurücksetzen",
-    "confirmResetUserData":
-        "Bist du sicher, dass du alle deine Profildaten zurücksetzen möchtest? Dies löscht alle Profilinformationen und den Chatverlauf, behält aber deine Zugangsdaten.",
+    "confirmResetUserData": "Bist du sicher, dass du alle deine Profildaten zurücksetzen möchtest? Dies löscht alle Profilinformationen und den Chatverlauf, behält aber deine Zugangsdaten.",
     "reset": "Zurücksetzen",
     "deleteAccountTitle": "Konto löschen",
   },
   "userProfile": {
     "title": "Benutzerprofil",
-    "privacyInfo":
-        "Durch die Bereitstellung weiterer Informationen erhältst du genauere und sinnvollere Antworten vom Chatbot. Bitte lies unsere",
+    "privacyInfo": "Durch die Bereitstellung weiterer Informationen erhältst du genauere und sinnvollere Antworten vom Chatbot. Bitte lies unsere",
     "privacyPolicyLink": "Datenschutzrichtlinie",
     "tabComingSoon":
         "Dieser Tab ist in Entwicklung und wird bald verfügbar sein.",
@@ -609,10 +597,8 @@ const Map<String, dynamic> deLocale = {
     "confirmSaveTitle": "Profil speichern",
     "confirmSave":
         "Bist du sicher, dass du diese Änderungen speichern möchtest?",
-    "confirmCancel":
-        "Du hast ungespeicherte Änderungen. Bist du sicher, dass du abbrechen möchtest?",
-    "confirmLeave":
-        "Bist du sicher, dass du gehen möchtest? Ungespeicherte Änderungen gehen verloren.",
+    "confirmCancel": "Du hast ungespeicherte Änderungen. Bist du sicher, dass du abbrechen möchtest?",
+    "confirmLeave": "Bist du sicher, dass du gehen möchtest? Ungespeicherte Änderungen gehen verloren.",
     "confirmDiscardChanges": "Ungespeicherte Änderungen verwerfen?",
     "uploadPhoto": "Foto hochladen",
     "uploadFile": "Datei hochladen",
@@ -786,13 +772,10 @@ const Map<String, dynamic> deLocale = {
       "profileIncomplete": "Dein Profil ist unvollständig",
     },
     "instructions": {
-      "fullNameHelp":
-          "Gib deinen vollen gesetzlichen Namen ein, wie er auf deinen offiziellen Dokumenten erscheint",
+      "fullNameHelp": "Gib deinen vollen gesetzlichen Namen ein, wie er auf deinen offiziellen Dokumenten erscheint",
       "dobHelp": "Gib dein Geburtsdatum im Format MM/TT/JJJJ ein",
-      "uploadPhotoHelp":
-          "Lade ein aktuelles Foto hoch. Datei muss JPG, PNG oder GIF sein und weniger als 2MB",
-      "passwordHelp":
-          "Passwort muss mindestens 8 Zeichen lang sein, mit einem Großbuchstaben, einer Zahl und einem Sonderzeichen",
+      "uploadPhotoHelp": "Lade ein aktuelles Foto hoch. Datei muss JPG, PNG oder GIF sein und weniger als 2MB",
+      "passwordHelp": "Passwort muss mindestens 8 Zeichen lang sein, mit einem Großbuchstaben, einer Zahl und einem Sonderzeichen",
       "documentHelp": "Akzeptierte Formate: PDF, JPG, PNG (max 5MB)",
       "requiredFields": "Mit * gekennzeichnete Felder sind Pflichtfelder",
       "selectFromList": "Bitte wähle eine Option aus der Liste",
@@ -1035,8 +1018,7 @@ const Map<String, dynamic> deLocale = {
     "sourceUnavailable": "Diese Quelle kann nicht angezeigt werden.",
     "aiGeneratedNoDocs":
         "KI-generiert — nicht auf Bibliotheksdokumenten basierend",
-    "translationUnavailable":
-        "Übersetzung nicht verfügbar — diese Antwort kann unübersetzten Text enthalten.",
+    "translationUnavailable": "Übersetzung nicht verfügbar — diese Antwort kann unübersetzten Text enthalten.",
     "placeholder": "Gib deine Anfrage hier ein...",
     "sendButton": "Senden",
     "fileReceived": "Datei erfolgreich empfangen.",
@@ -1045,6 +1027,7 @@ const Map<String, dynamic> deLocale = {
     "unsupportedLanguage":
         'Diese Sprache ist für diese Installation nicht verfügbar.',
     "noResponse": "Keine Antwort erhalten.",
+    "streamTimeout": "Der Assistent antwortet nicht – die Anfrage hat das Zeitlimit überschritten.",
     "attachFile": "Datei anhängen",
     "fileTooLarge": "Datei ist zu groß. Maximale Größe ist {maxSize}.",
     "saveChat": "Chat speichern",
@@ -1054,21 +1037,14 @@ const Map<String, dynamic> deLocale = {
     "selectFolder": "Ordner auswählen",
     "newChat": "Neuer Chat",
     "clearContext": "Kontext löschen und neue Unterhaltung beginnen",
-    "unsavedChanges":
-        "Du hast ungespeicherte Änderungen. Bist du sicher, dass du einen neuen Chat beginnen möchtest?",
+    "unsavedChanges": "Du hast ungespeicherte Änderungen. Bist du sicher, dass du einen neuen Chat beginnen möchtest?",
     "whatCanIHelp": "Wie kann ich dir heute helfen?",
-    "quickHelpLabelGone":
-        "Konfigurationsproblem: das Label „{labels}“ existiert nicht mehr in der Wissenshierarchie. Diese Schaltfläche kann nicht verwendet werden, bis ihre Konfiguration aktualisiert wurde.",
-    "quickHelpCategoryGone":
-        "Konfigurationsproblem: die Kategorie dieser Schaltfläche existiert nicht mehr in der Wissenshierarchie. Diese Schaltfläche kann nicht verwendet werden, bis ihre Konfiguration aktualisiert wurde.",
-    "quickHelpTitleMissing":
-        "Konfigurationsproblem: diese Schaltfläche hat in dieser Sprache keinen Titel. Diese Schaltfläche kann nicht verwendet werden, bis ihre Konfiguration aktualisiert wurde.",
-    "quickHelpScopeUnavailable":
-        "Vorübergehend nicht verfügbar: die Wissenshierarchie konnte nicht geladen werden, daher kann der Umfang dieser Schaltfläche nicht überprüft werden. Diese Schaltfläche kann nicht verwendet werden, bis die Hierarchie verfügbar ist.",
-    "scopeNotNameable":
-        "Konfigurationsproblem: der ausgewählte Bereich trägt keinen englischen Namen in der Wissenshierarchie, daher kann der Umfang der Abfrage nicht bestimmt werden. Die Abfrage wurde nicht gesendet.",
-    "scopeTagGone":
-        "Diese Unterhaltung wurde im Bereich \"{tags}\" gespeichert, den weder die Wissenshierarchie noch die Quick-Hilfe-Konfiguration mehr führt. Folgefragen werden abgelehnt, bis der Kontext gelöscht wird.",
+    "quickHelpLabelGone": "Konfigurationsproblem: das Label „{labels}“ existiert nicht mehr in der Wissenshierarchie. Diese Schaltfläche kann nicht verwendet werden, bis ihre Konfiguration aktualisiert wurde.",
+    "quickHelpCategoryGone": "Konfigurationsproblem: die Kategorie dieser Schaltfläche existiert nicht mehr in der Wissenshierarchie. Diese Schaltfläche kann nicht verwendet werden, bis ihre Konfiguration aktualisiert wurde.",
+    "quickHelpTitleMissing": "Konfigurationsproblem: diese Schaltfläche hat in dieser Sprache keinen Titel. Diese Schaltfläche kann nicht verwendet werden, bis ihre Konfiguration aktualisiert wurde.",
+    "quickHelpScopeUnavailable": "Vorübergehend nicht verfügbar: die Wissenshierarchie konnte nicht geladen werden, daher kann der Umfang dieser Schaltfläche nicht überprüft werden. Diese Schaltfläche kann nicht verwendet werden, bis die Hierarchie verfügbar ist.",
+    "scopeNotNameable": "Konfigurationsproblem: der ausgewählte Bereich trägt keinen englischen Namen in der Wissenshierarchie, daher kann der Umfang der Abfrage nicht bestimmt werden. Die Abfrage wurde nicht gesendet.",
+    "scopeTagGone": "Diese Unterhaltung wurde im Bereich \"{tags}\" gespeichert, den weder die Wissenshierarchie noch die Quick-Hilfe-Konfiguration mehr führt. Folgefragen werden abgelehnt, bis der Kontext gelöscht wird.",
     "justChat": "Einfacher Chat",
     "queryContext": "Abfragekontext",
     "contextAdded": "Kontext zu deiner Anfrage hinzugefügt",
@@ -1082,8 +1058,7 @@ const Map<String, dynamic> deLocale = {
     "saveConfirmTitle": "Bestehende Unterhaltung speichern",
     "saveConfirmMessage": "Bestehende Unterhaltung speichern?",
     "loadConfirmTitle": "Bestehende Unterhaltung laden",
-    "loadConfirmMessage":
-        "Du hast ungespeicherte Änderungen. Möchtest du sie verwerfen und die ausgewählte Unterhaltung laden oder die aktuelle Unterhaltung zuerst speichern?",
+    "loadConfirmMessage": "Du hast ungespeicherte Änderungen. Möchtest du sie verwerfen und die ausgewählte Unterhaltung laden oder die aktuelle Unterhaltung zuerst speichern?",
     "loadAndDiscard": "Laden und verwerfen",
     "saveAndLoad": "Speichern und laden",
     "saveAndStartNew": "Speichern und neu beginnen",
@@ -1107,10 +1082,8 @@ const Map<String, dynamic> deLocale = {
       "namedFailed": "{operation} — fehlgeschlagen.",
       "verificationUnavailable":
           "Die Überprüfung der Antwort konnte nicht abgeschlossen werden.",
-      "verificationNotApplicable":
-          "Es wurde keine belegbasierte Antwort formuliert — Überprüfung nicht anwendbar.",
-      "verificationTranslationScope":
-          "Die Überprüfung galt der Antwort in der Originalsprache — die Übersetzung wurde nicht geprüft.",
+      "verificationNotApplicable": "Es wurde keine belegbasierte Antwort formuliert — Überprüfung nicht anwendbar.",
+      "verificationTranslationScope": "Die Überprüfung galt der Antwort in der Originalsprache — die Übersetzung wurde nicht geprüft.",
       "operations": {
         "search_knowledge": {
           "running": "Durchsuche die Wissensbasis…",
@@ -1128,8 +1101,7 @@ const Map<String, dynamic> deLocale = {
       "title": "Der Assistent benötigt Ihre Entscheidung, um fortzufahren:",
       "approve": "Genehmigen",
       "decline": "Ablehnen",
-      "decisionFailed":
-          "Die Entscheidung konnte nicht übermittelt werden. Bitte versuchen Sie es erneut.",
+      "decisionFailed": "Die Entscheidung konnte nicht übermittelt werden. Bitte versuchen Sie es erneut.",
     },
     "contextPrefix": "Kontext:",
     "removeContext": "Kontext entfernen",
@@ -1185,8 +1157,7 @@ const Map<String, dynamic> deLocale = {
   },
   "responseRating": {
     "title": "Hilf uns zu verbessern",
-    "note":
-        "Dein Feedback wird verwendet, um den Chatbot besser abzustimmen und die Antworten im Laufe der Zeit zu verbessern.",
+    "note": "Dein Feedback wird verwendet, um den Chatbot besser abzustimmen und die Antworten im Laufe der Zeit zu verbessern.",
     "chatbotResponse": "Chatbot-Antwort:",
     "ratingLabels": {
       "1": "Nutzlos",
@@ -1208,11 +1179,9 @@ const Map<String, dynamic> deLocale = {
     "remove": "Entfernen",
     "uploading": "Hochladen...",
     "notifications": {
-      "dropError":
-          "Nur Dateien können abgelegt werden. Bitte prüfen Sie, ob Sie eine gültige Datei von Ihrem Computer ziehen.",
+      "dropError": "Nur Dateien können abgelegt werden. Bitte prüfen Sie, ob Sie eine gültige Datei von Ihrem Computer ziehen.",
       "typeNotAllowed": "Dateityp \"{extension}\" ist nicht erlaubt.",
-      "shortcutUnsupported":
-          "Verknüpfungsdateien (.url) werden nicht unterstützt. Bitte ziehen Sie die eigentliche Datei.",
+      "shortcutUnsupported": "Verknüpfungsdateien (.url) werden nicht unterstützt. Bitte ziehen Sie die eigentliche Datei.",
       "duplicate": "Datei \"{fileName}\" wurde bereits hinzugefügt.",
       "uploadSuccess": "{fileName} erfolgreich hochgeladen",
       "uploadFailed": "Fehler beim Hochladen von {fileName}.",
@@ -1221,20 +1190,16 @@ const Map<String, dynamic> deLocale = {
   "about": {
     "title": "Über",
     "version": "Version",
-    "description":
-        "Genie AI ist dein intelligenter Assistent für die Navigation durch staatliche Dienstleistungen und Informationen.",
+    "description": "Genie AI ist dein intelligenter Assistent für die Navigation durch staatliche Dienstleistungen und Informationen.",
     "techStack": "Tech-Stack",
     "copyright": "Alle Rechte vorbehalten.",
   },
   'welcomeMessage': 'Willkommen! Wie kann ich Ihnen heute helfen?',
   "okfBrowser": {
-    "translationFallback":
-        "Einige Inhalte konnten nicht übersetzt werden — der Originaltext wird angezeigt.",
+    "translationFallback": "Einige Inhalte konnten nicht übersetzt werden — der Originaltext wird angezeigt.",
     "title": "Repository durchsuchen",
-    "currentNotice":
-        "Zeigt, was aktuell indexiert ist — nicht notwendigerweise die zitierte Version.",
-    "versionDrift":
-        "Dieses Konzept wurde nach der Zitierung neu veröffentlicht — Sie lesen Version {served}, das Zitat trug {requested}.",
+    "currentNotice": "Zeigt, was aktuell indexiert ist — nicht notwendigerweise die zitierte Version.",
+    "versionDrift": "Dieses Konzept wurde nach der Zitierung neu veröffentlicht — Sie lesen Version {served}, das Zitat trug {requested}.",
     "selectHint": "Wähle ein Konzept aus dem Baum, um es hier zu lesen.",
     "showMore": "Mehr anzeigen",
     "back": "Zurück",

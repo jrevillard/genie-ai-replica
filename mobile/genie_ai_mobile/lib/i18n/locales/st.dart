@@ -272,8 +272,7 @@ const Map<String, dynamic> stLocale = {
     "deleteFolder": "Hlakola Sephuthedi",
     "deleteFolderConfirm":
         "Na o na le bonnete ba hore o batla ho hlakola sephuthedi sa '{name}'?",
-    "chatsMoveWarning":
-        "Dipuisano tsohle tse fapaneng le sephuthedi sena di tla iswa sephutheding sa mantlha.",
+    "chatsMoveWarning": "Dipuisano tsohle tse fapaneng le sephuthedi sena di tla iswa sephutheding sa mantlha.",
     "weatherError":
         "Ho hlotsoe ho fumana dintlha tsa lemo. Ka kopo, leka hape.",
     "weatherTitle": "Ditebello tsa Lemo",
@@ -294,8 +293,7 @@ const Map<String, dynamic> stLocale = {
       "snow": "Lehlwa",
     },
     "folders": "Diphuthedi",
-    "emptyFolder":
-        "Sephuthedi sena se letho. Tsamaisa dipuisano mona ho tswa ho lenane la dipuisano.",
+    "emptyFolder": "Sephuthedi sena se letho. Tsamaisa dipuisano mona ho tswa ho lenane la dipuisano.",
     "title": "Dintlha le Lisebelisoa",
     "noChats": "Ha ho dipuisano tsa morao tjena",
     "relatedDocs": "Ditokomane tse Amanang",
@@ -319,8 +317,7 @@ const Map<String, dynamic> stLocale = {
     "noFolder": "Ha ho Sephuthedi",
     "starredChats": "Dipuisano tse Lenyedisoang",
     "archivedChats": "Dipuisano tse Bolokiloeng",
-    "noStarredChats":
-        "Ha ho dipuisano tse lenyedisitsweng ha jwale. Lenyedisa puisano ho e kenya mona.",
+    "noStarredChats": "Ha ho dipuisano tse lenyedisitsweng ha jwale. Lenyedisa puisano ho e kenya mona.",
     "noArchivedChats": "Ha ho dipuisano tse bolokiloeng ha jwale.",
     "noSearchResults": "Ha ho dipuisano tse fumanweng bakeng sa \"{term}\"",
     "loadingChats": "Ho jarolla dipuisano...",
@@ -514,15 +511,13 @@ const Map<String, dynamic> stLocale = {
     "emailAddressPlaceholder": "Aterese ya imeile ya hao",
     "password": "Phasewete",
     "resetUserData": "Seta Dintlha tsa Mosebedisi Botjha",
-    "resetUserDataDesc":
-        "Sena se tla hlakola dintlha tsohle tsa profaele ya hao le nalane ya dipuisano.",
+    "resetUserDataDesc": "Sena se tla hlakola dintlha tsohle tsa profaele ya hao le nalane ya dipuisano.",
     "manageMyAccount": "Manage My Account",
     "manageMyAccountDesc": "Update your email, password, and account settings.",
     "cannotOpenAccountConsole":
         "Unable to open account console. Please try again.",
     "deleteAccount": "Hlakola Ak'haonte",
-    "deleteAccountDesc":
-        "Sena se tla hlakola ak'haonte ya hao ka ho sa feleng le dintlha tsohle tse amanang le eona.",
+    "deleteAccountDesc": "Sena se tla hlakola ak'haonte ya hao ka ho sa feleng le dintlha tsohle tse amanang le eona.",
     "edit": "Fetola",
     "standardAccount": "Ak'haonte e Tlwaelehileng",
     "confirmEmailChange": "Netefatsa Phetoho ya Imeile",
@@ -530,10 +525,8 @@ const Map<String, dynamic> stLocale = {
     "cancel": "Hlakola",
     "account": {
       "title": "Ak'haonte",
-      "resetDescription":
-          "Sena se tla hlakola dintlha tsohle tsa profaele ya hao le nalane ya dipuisano.",
-      "confirmReset":
-          "Na o na le bonnete ba hore o batla ho seta dintlha tsohle tsa hao botjha? Sena se ke ke sa etsolloa.",
+      "resetDescription": "Sena se tla hlakola dintlha tsohle tsa profaele ya hao le nalane ya dipuisano.",
+      "confirmReset": "Na o na le bonnete ba hore o batla ho seta dintlha tsohle tsa hao botjha? Sena se ke ke sa etsolloa.",
       "resetComplete": "Dintlha tsa hao di setilwe botjha.",
     },
     "language": {"title": "Puo", "selectLabel": "Puo ya Ponahatso"},
@@ -543,11 +536,9 @@ const Map<String, dynamic> stLocale = {
       "darkTheme": "Lefifi",
       "systemTheme": "Sistimi",
     },
-    "confirmDeleteAccount":
-        "Na o na le bonnete ba hore o batla ho hlakola ak'haonte ya hao? Ketso ena e ke ke ya etsolloa.",
+    "confirmDeleteAccount": "Na o na le bonnete ba hore o batla ho hlakola ak'haonte ya hao? Ketso ena e ke ke ya etsolloa.",
     "confirmAccountDeletion": "Netefatsa ho Hlakolwa ha Ak'haonte",
-    "accountDeletionWarning":
-        "Temoso: Ketso ena ke ya ka ho sa feleng mme e ke ke ya etsolloa. Dintlha tsohle tsa hao di tla hlakolwa ka ho sa feleng.",
+    "accountDeletionWarning": "Temoso: Ketso ena ke ya ka ho sa feleng mme e ke ke ya etsolloa. Dintlha tsohle tsa hao di tla hlakolwa ka ho sa feleng.",
     "deletionReason": "Lebaka la ho hlakola (ha ho tlamehe):",
     "deletionReasonPlaceholder":
         "Ke eng e entseng hore o etse qeto ya ho hlakola ak'haonte ya hao?",
@@ -563,12 +554,9 @@ const Map<String, dynamic> stLocale = {
     "processing": "Ho sebetsa...",
     "userDataReset":
         "Dintlha tsa profaele ya hao di setilwe botjha ka katleho.",
-    "userDataResetFilesFailed":
-        "Dintlha tsa profaele ya hao di setilwe botjha, empa faele tse ling tsa boleng ha ea tlosa. Ka kopo ikopanye le motsamaisi.",
-    "accountDeletedFilesFailed":
-        "Akaunti ya hao e phumotse, empa faele tse ling tsa boleng ha ea tlosa. Ka kopo ikopanye le motsamaisi.",
-    "failedToResetUserData":
-        "Ho hlotsoe ho seta dintlha tsa profaele ya hao botjha. Ka kopo leka hape hamorao.",
+    "userDataResetFilesFailed": "Dintlha tsa profaele ya hao di setilwe botjha, empa faele tse ling tsa boleng ha ea tlosa. Ka kopo ikopanye le motsamaisi.",
+    "accountDeletedFilesFailed": "Akaunti ya hao e phumotse, empa faele tse ling tsa boleng ha ea tlosa. Ka kopo ikopanye le motsamaisi.",
+    "failedToResetUserData": "Ho hlotsoe ho seta dintlha tsa profaele ya hao botjha. Ka kopo leka hape hamorao.",
     "changingEmailTo": "Ho fetola imeile ya hao ho isa ho",
     "will": "e tla",
     "logOutSystem": "Ho o ntshetsa kantle ho sistimi",
@@ -588,15 +576,13 @@ const Map<String, dynamic> stLocale = {
     "user": "Mosebedisi",
     "loadingUserInfo": "Ho jarolla dintlha tsa mosebedisi...",
     "resetUserDataTitle": "Seta Dintlha tsa Mosebedisi Botjha",
-    "confirmResetUserData":
-        "Na o na le bonnete ba hore o batla ho seta dintlha tsohle tsa profaele botjha? Sena se tla hlakola dintlha tsohle tsa profaele le nalane ya dipuisano, empa e tla boloka dintlha tsa ak'haonte.",
+    "confirmResetUserData": "Na o na le bonnete ba hore o batla ho seta dintlha tsohle tsa profaele botjha? Sena se tla hlakola dintlha tsohle tsa profaele le nalane ya dipuisano, empa e tla boloka dintlha tsa ak'haonte.",
     "reset": "Seta Botjha",
     "deleteAccountTitle": "Hlakola Ak'haonte",
   },
   "userProfile": {
     "title": "Profaele ya Mosebedisi",
-    "privacyInfo":
-        "Ka ho fana ka dintlha tse ding, o tla fumana dikarabo tse nepahetseng le tse nang le moelelo ho tswa ho lenaneo. Ka kopo sheba rona",
+    "privacyInfo": "Ka ho fana ka dintlha tse ding, o tla fumana dikarabo tse nepahetseng le tse nang le moelelo ho tswa ho lenaneo. Ka kopo sheba rona",
     "privacyPolicyLink": "Pholisi ya Lekunutu",
     "tabComingSoon": "Karolo ena e ntse e etsoa 'me e tla fumaneha haufinyane.",
     "saveSuccess": "Profaele e bolokilwe ka katleho",
@@ -605,15 +591,12 @@ const Map<String, dynamic> stLocale = {
     "confirmSaveTitle": "Boloka Profaele",
     "confirmSave":
         "Na o na le bonnete ba hore o batla ho boloka diphetoho tsee?",
-    "confirmCancel":
-        "O na le diphetoho tse sa bolokwang. Na o na le bonnete ba hore o batla ho hlakola?",
-    "confirmLeave":
-        "Na o na le bonnete ba hore o batla ho tswa? Diphetoho tse sa bolokwang di tla lahleha.",
+    "confirmCancel": "O na le diphetoho tse sa bolokwang. Na o na le bonnete ba hore o batla ho hlakola?",
+    "confirmLeave": "Na o na le bonnete ba hore o batla ho tswa? Diphetoho tse sa bolokwang di tla lahleha.",
     "confirmDiscardChanges": "O batla ho lahla diphetoho tse sa bolokwang?",
     "uploadPhoto": "Kenya Senepe",
     "uploadFile": "Kenya Faele",
-    "photoRequirements":
-        "Senepe se tlameha ho hlakisa sefahleho sa hao se feletseng, 'me e be sa morao tjena",
+    "photoRequirements": "Senepe se tlameha ho hlakisa sefahleho sa hao se feletseng, 'me e be sa morao tjena",
     "biometricRequirements":
         "Ke lifaele tsa dintlha tsa semmuso tsa biometric feela tse amoheloang",
     "documentUpload": "Ho Kenya Tokomane",
@@ -781,13 +764,10 @@ const Map<String, dynamic> stLocale = {
       "profileIncomplete": "Profaele ya hao ha e a fella",
     },
     "instructions": {
-      "fullNameHelp":
-          "Kenya mabitso a hao a felletseng a molao joalo ka ha a hlaha ditokomaneng tsa hao tsa semmuso",
+      "fullNameHelp": "Kenya mabitso a hao a felletseng a molao joalo ka ha a hlaha ditokomaneng tsa hao tsa semmuso",
       "dobHelp": "Kenya letsatsi la hao la tlhaho ka mokgwa wa MM/DD/YYYY",
-      "uploadPhotoHelp":
-          "Kenya senepe sa morao tjena. Faele e lokela ho ba JPG, PNG, kapa GIF mme e be tlas'a 2MB",
-      "passwordHelp":
-          "Phasewete e tlameha ho ba le ditlhaku tse 8 ho be le tlhaku e kgolo e le nngwe, nomoro e le nngwe, le letshwao le le leng le ikgethang",
+      "uploadPhotoHelp": "Kenya senepe sa morao tjena. Faele e lokela ho ba JPG, PNG, kapa GIF mme e be tlas'a 2MB",
+      "passwordHelp": "Phasewete e tlameha ho ba le ditlhaku tse 8 ho be le tlhaku e kgolo e le nngwe, nomoro e le nngwe, le letshwao le le leng le ikgethang",
       "documentHelp": "Mekhwa e amoheloang: PDF, JPG, PNG (boholo ke 5MB)",
       "requiredFields": "Mabokose a tšoailoeng ka * a ea hlokahala",
       "selectFromList": "Ka kopo kgetha e nngwe ho tswa lenaneng",
@@ -1038,6 +1018,7 @@ const Map<String, dynamic> stLocale = {
     "unsupportedLanguage":
         'This language is not available for this deployment.',
     "noResponse": "No response received.",
+    "streamTimeout": "Mothisi ha a araba — kopo e feta nako.",
     "attachFile": "Hlomathisa Faele",
     "fileTooLarge": "Faele e kholo haholo. Boholo ke {maxSize}.",
     "saveChat": "Boloka Puisano",
@@ -1047,21 +1028,14 @@ const Map<String, dynamic> stLocale = {
     "selectFolder": "Kgetha Sephuthedi",
     "newChat": "Puisano e Ntjha",
     "clearContext": "Hlakola moelelo o fetileng 'me u qale puisano e ncha",
-    "unsavedChanges":
-        "O na le diphetoho tse sa bolokwang. Na u na le bonnete ba hore u batla ho qala puisano e ncha?",
+    "unsavedChanges": "O na le diphetoho tse sa bolokwang. Na u na le bonnete ba hore u batla ho qala puisano e ncha?",
     "whatCanIHelp": "Nka u thusa joang kajeno?",
-    "quickHelpLabelGone":
-        "Configuration problem: the label \"{labels}\" no longer exists in the knowledge hierarchy. This button cannot be used until its configuration is updated.",
-    "quickHelpCategoryGone":
-        "Configuration problem: this button's category no longer exists in the knowledge hierarchy. This button cannot be used until its configuration is updated.",
-    "quickHelpTitleMissing":
-        "Configuration problem: this button has no title in this language. This button cannot be used until its configuration is updated.",
-    "quickHelpScopeUnavailable":
-        "Temporarily unavailable: the knowledge hierarchy could not be loaded, so this button's scope cannot be verified. This button cannot be used until the hierarchy is available.",
-    "scopeNotNameable":
-        "Configuration problem: the selected scope has no English name in the knowledge hierarchy, so the query cannot be scoped. It was not sent.",
-    "scopeTagGone":
-        "This conversation was saved in the scope \"{tags}\", which neither the knowledge hierarchy nor the Quick Help configuration carries any more. Follow-up questions are refused until the context is cleared.",
+    "quickHelpLabelGone": "Configuration problem: the label \"{labels}\" no longer exists in the knowledge hierarchy. This button cannot be used until its configuration is updated.",
+    "quickHelpCategoryGone": "Configuration problem: this button's category no longer exists in the knowledge hierarchy. This button cannot be used until its configuration is updated.",
+    "quickHelpTitleMissing": "Configuration problem: this button has no title in this language. This button cannot be used until its configuration is updated.",
+    "quickHelpScopeUnavailable": "Temporarily unavailable: the knowledge hierarchy could not be loaded, so this button's scope cannot be verified. This button cannot be used until the hierarchy is available.",
+    "scopeNotNameable": "Configuration problem: the selected scope has no English name in the knowledge hierarchy, so the query cannot be scoped. It was not sent.",
+    "scopeTagGone": "This conversation was saved in the scope \"{tags}\", which neither the knowledge hierarchy nor the Quick Help configuration carries any more. Follow-up questions are refused until the context is cleared.",
     "justChat": "Puisano feela",
     "queryContext": "Moelelo oa Potso",
     "contextAdded": "Moelelo o kentsoe potsong ea hao",
@@ -1075,8 +1049,7 @@ const Map<String, dynamic> stLocale = {
     "saveConfirmTitle": "Boloka Puisano e Teng",
     "saveConfirmMessage": "U batla ho boloka puisano ee e teng?",
     "loadConfirmTitle": "Jarolla Puisano e Teng",
-    "loadConfirmMessage":
-        "U na le diphetoho tse sa bolokwang. U batla ho li lahla 'me u jarolle puisano e khethiloeng, kapa boloka puisano ea hona joale pele?",
+    "loadConfirmMessage": "U na le diphetoho tse sa bolokwang. U batla ho li lahla 'me u jarolle puisano e khethiloeng, kapa boloka puisano ea hona joale pele?",
     "loadAndDiscard": "Jarolla 'me u Lahle",
     "saveAndLoad": "Boloka le ho Jarolla",
     "saveAndStartNew": "Boloka 'me u Qale e Ncha",
@@ -1099,10 +1072,8 @@ const Map<String, dynamic> stLocale = {
       "namedFailed": "{operation} — e hlolehile.",
       "verificationUnavailable":
           "Ha e khonehe ho phethahatsa netefatso ea karabo.",
-      "verificationNotApplicable":
-          "Ha ho na karabo e thehiloeng holim’a bopaki — netefatso ha ea sebetsa.",
-      "verificationTranslationScope":
-          "Netefatso e ne e sebetsa karabong ea puo ea pele — phetolelo ha ea hlahlojoa.",
+      "verificationNotApplicable": "Ha ho na karabo e thehiloeng holim’a bopaki — netefatso ha ea sebetsa.",
+      "verificationTranslationScope": "Netefatso e ne e sebetsa karabong ea puo ea pele — phetolelo ha ea hlahlojoa.",
       "operations": {
         "search_knowledge": {
           "running": "E batla tsebo…",
@@ -1126,11 +1097,9 @@ const Map<String, dynamic> stLocale = {
     "removeContext": "Tlosa Moelelo",
     "dialogs": {
       "newChatTitle": "Qala Puisano e Ncha?",
-      "newChatContent":
-          "U na le diphetoho tse sa bolokwang. U batla ho qala puisano e ncha leha ho le joalo?",
+      "newChatContent": "U na le diphetoho tse sa bolokwang. U batla ho qala puisano e ncha leha ho le joalo?",
       "loadChatTitle": "Jarolla Puisano?",
-      "loadChatContent":
-          "U na le diphetoho tse sa bolokwang. U batla ho jarolla leha ho le joalo?",
+      "loadChatContent": "U na le diphetoho tse sa bolokwang. U batla ho jarolla leha ho le joalo?",
       "saveTitle": "Boloka Puisano",
       "saveHint": "Kenya sehlooho sa puisano",
       "exportTitle": "Romela Puisano ho PDF",
@@ -1177,8 +1146,7 @@ const Map<String, dynamic> stLocale = {
   },
   "responseRating": {
     "title": "Re Thuse ho Ntlafatsa",
-    "note":
-        "Maikutlo a hao a tla sebelisoa ho ntlafatsa lenaneo lena le dikarabo nakong e tlang.",
+    "note": "Maikutlo a hao a tla sebelisoa ho ntlafatsa lenaneo lena le dikarabo nakong e tlang.",
     "chatbotResponse": "Karabo ea Chatbot:",
     "ratingLabels": {
       "1": "Ha e na thuso",
@@ -1200,11 +1168,9 @@ const Map<String, dynamic> stLocale = {
     "remove": "Tlosa",
     "uploading": "Ho kenya...",
     "notifications": {
-      "dropError":
-          "Ke lifaele feela tse ka theoloang. Ka kopo sheba hore o ntse o hula faele e nepahetseng ho tsoa komporong ea hao.",
+      "dropError": "Ke lifaele feela tse ka theoloang. Ka kopo sheba hore o ntse o hula faele e nepahetseng ho tsoa komporong ea hao.",
       "typeNotAllowed": "Mofuta oa faele oa \"{extension}\" ha oa lumelloa.",
-      "shortcutUnsupported":
-          "Lifaele tse khaoletsang (.url) ha lia tšehetsoa. Ka kopo hula faele ea nnete.",
+      "shortcutUnsupported": "Lifaele tse khaoletsang (.url) ha lia tšehetsoa. Ka kopo hula faele ea nnete.",
       "duplicate": "Faele \"{fileName}\" e se e kentswe.",
       "uploadSuccess": "{fileName} e kentsoe ka katleho",
       "uploadFailed": "Ho hlotsoe ho kenya {fileName}.",
@@ -1213,8 +1179,7 @@ const Map<String, dynamic> stLocale = {
   "about": {
     "title": "Mabapi",
     "version": "Mofuta",
-    "description":
-        "Genie AI ke motataisi oa hao ea bohlale bakeng sa lits'ebeletso tsa mmuso le tlhahisoleseling.",
+    "description": "Genie AI ke motataisi oa hao ea bohlale bakeng sa lits'ebeletso tsa mmuso le tlhahisoleseling.",
     "techStack": "Mahlale a morao-rao",
     "copyright": "Litokelo tsohle li sirelelitsoe.",
   },
@@ -1223,10 +1188,8 @@ const Map<String, dynamic> stLocale = {
     "translationFallback":
         "Dikahare tse ling ha di a fetoloa — tsa pele li bontšoa.",
     "title": "Sheba polokelo",
-    "currentNotice":
-        "E bontša se ngolotsoeng kaharano hona joale — e se mofuta o ntseng o boleloa.",
-    "versionDrift":
-        "Polelo ena e phatlaladitswe hape ka mora hore e qotsitsoe — o bala mofuta oa {served}, qoutu e ne e jara {requested}.",
+    "currentNotice": "E bontša se ngolotsoeng kaharano hona joale — e se mofuta o ntseng o boleloa.",
+    "versionDrift": "Polelo ena e phatlaladitswe hape ka mora hore e qotsitsoe — o bala mofuta oa {served}, qoutu e ne e jara {requested}.",
     "selectHint": "Khetha kgopolo sehlareng ho e bala mona.",
     "showMore": "Bontša e eng",
     "back": "Morao",

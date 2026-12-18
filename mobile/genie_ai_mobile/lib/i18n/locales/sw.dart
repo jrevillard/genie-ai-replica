@@ -270,8 +270,7 @@ const Map<String, dynamic> swLocale = {
     "chatTitlePlaceholder": "Weka kichwa cha gumzo hili",
     "deleteFolder": "Futa Folda",
     "deleteFolderConfirm": "Una uhakika unataka kufuta folda ya '{name}'?",
-    "chatsMoveWarning":
-        "Mazungumzo yote katika folda hii yatahamishiwa kwenye folda chaguo-msingi.",
+    "chatsMoveWarning": "Mazungumzo yote katika folda hii yatahamishiwa kwenye folda chaguo-msingi.",
     "weatherError":
         "Haikuweza kupakia data ya hali ya hewa. Tafadhali jaribu tena.",
     "weatherTitle": "Utabiri wa Hali ya Hewa",
@@ -292,8 +291,7 @@ const Map<String, dynamic> swLocale = {
       "snow": "Theluji",
     },
     "folders": "Folda",
-    "emptyFolder":
-        "Folda hii ni tupu. Hamisha mazungumzo hapa kutoka kwenye menyu ya gumzo.",
+    "emptyFolder": "Folda hii ni tupu. Hamisha mazungumzo hapa kutoka kwenye menyu ya gumzo.",
     "title": "Taarifa na Rasilimali",
     "noChats": "Hakuna gumzo za hivi karibuni",
     "relatedDocs": "Nyaraka Zinazohusiana",
@@ -317,8 +315,7 @@ const Map<String, dynamic> swLocale = {
     "noFolder": "Hakuna Folda",
     "starredChats": "Gumzo za Nyota",
     "archivedChats": "Gumzo za Kumbukumbu",
-    "noStarredChats":
-        "Hakuna mazungumzo yenye nyota bado. Weka nyota kwenye mazungumzo ili kuyaongeza hapa.",
+    "noStarredChats": "Hakuna mazungumzo yenye nyota bado. Weka nyota kwenye mazungumzo ili kuyaongeza hapa.",
     "noArchivedChats": "Hakuna mazungumzo yaliyohifadhiwa bado.",
     "noSearchResults": "Hakuna mazungumzo yaliyopatikana kwa \"{term}\"",
     "loadingChats": "Inapakia mazungumzo...",
@@ -530,8 +527,7 @@ const Map<String, dynamic> swLocale = {
       "title": "Akaunti",
       "resetDescription":
           "Hii itafuta data yako yote ya wasifu na historia ya gumzo.",
-      "confirmReset":
-          "Una uhakika unataka kuweka upya data yako yote? Hii haiwezi kubatilishwa.",
+      "confirmReset": "Una uhakika unataka kuweka upya data yako yote? Hii haiwezi kubatilishwa.",
       "resetComplete": "Data yako imewekwa upya.",
     },
     "language": {"title": "Lugha", "selectLabel": "Lugha ya Onyesho"},
@@ -541,11 +537,9 @@ const Map<String, dynamic> swLocale = {
       "darkTheme": "Giza",
       "systemTheme": "Mfumo",
     },
-    "confirmDeleteAccount":
-        "Una uhakika unataka kufuta akaunti yako? Kitendo hiki hakiwezi kubatilishwa.",
+    "confirmDeleteAccount": "Una uhakika unataka kufuta akaunti yako? Kitendo hiki hakiwezi kubatilishwa.",
     "confirmAccountDeletion": "Thibitisha Ufutaji wa Akaunti",
-    "accountDeletionWarning":
-        "Onyo: Kitendo hiki ni cha kudumu na hakiwezi kubatilishwa. Data yako yote itafutwa kabisa.",
+    "accountDeletionWarning": "Onyo: Kitendo hiki ni cha kudumu na hakiwezi kubatilishwa. Data yako yote itafutwa kabisa.",
     "deletionReason": "Sababu ya kufuta (hiari):",
     "deletionReasonPlaceholder":
         "Ni nini kilichokufanya uamue kufuta akaunti yako?",
@@ -560,12 +554,9 @@ const Map<String, dynamic> swLocale = {
     "confirmChange": "Thibitisha Mabadiliko",
     "processing": "Inachakata...",
     "userDataReset": "Data ya wasifu wako imewekwa upya kikamilifu.",
-    "userDataResetFilesFailed":
-        "Data ya wasifu wako imewekwa upya, lakini baadhi ya faili zilizohifadhiwa hazikuweza kufutwa. Tafadhali wasiliana na msimamizi.",
-    "accountDeletedFilesFailed":
-        "Akaunti yako imefutwa, lakini baadhi ya faili zilizohifadhiwa hazikuweza kufutwa. Tafadhali wasiliana na msimamizi.",
-    "failedToResetUserData":
-        "Imeshindwa kuweka upya data ya wasifu wako. Tafadhali jaribu tena baadaye.",
+    "userDataResetFilesFailed": "Data ya wasifu wako imewekwa upya, lakini baadhi ya faili zilizohifadhiwa hazikuweza kufutwa. Tafadhali wasiliana na msimamizi.",
+    "accountDeletedFilesFailed": "Akaunti yako imefutwa, lakini baadhi ya faili zilizohifadhiwa hazikuweza kufutwa. Tafadhali wasiliana na msimamizi.",
+    "failedToResetUserData": "Imeshindwa kuweka upya data ya wasifu wako. Tafadhali jaribu tena baadaye.",
     "changingEmailTo": "Inabadilisha barua pepe yako kuwa",
     "will": "ita",
     "logOutSystem": "Kukutoa kwenye mfumo",
@@ -573,8 +564,7 @@ const Map<String, dynamic> swLocale = {
         "Kutuma kiungo cha uthibitishaji kwa barua pepe yako mpya",
     "requireVerification":
         "Kuhitaji uthibitishaji kabla ya kuweza kuingia tena",
-    "checkNewEmailVerification":
-        "Tafadhali angalia barua pepe yako mpya kwa maelekezo ya uthibitishaji.",
+    "checkNewEmailVerification": "Tafadhali angalia barua pepe yako mpya kwa maelekezo ya uthibitishaji.",
     "unableToVerifyEmail":
         "Imeshindwa kuthibitisha barua pepe. Tafadhali jaribu tena.",
     "emailAlreadyInUse": "Barua pepe tayari inatumika",
@@ -587,15 +577,13 @@ const Map<String, dynamic> swLocale = {
     "user": "Mtumiaji",
     "loadingUserInfo": "Inapakia taarifa za mtumiaji...",
     "resetUserDataTitle": "Weka Upya Data ya Mtumiaji",
-    "confirmResetUserData":
-        "Una uhakika unataka kuweka upya data yote ya wasifu wako? Hii itafuta taarifa zote za wasifu na historia ya gumzo, lakini itahifadhi sifa zako za akaunti.",
+    "confirmResetUserData": "Una uhakika unataka kuweka upya data yote ya wasifu wako? Hii itafuta taarifa zote za wasifu na historia ya gumzo, lakini itahifadhi sifa zako za akaunti.",
     "reset": "Weka Upya",
     "deleteAccountTitle": "Futa Akaunti",
   },
   "userProfile": {
     "title": "Wasifu wa Mtumiaji",
-    "privacyInfo":
-        "Kwa kutoa taarifa zaidi, utapata majibu sahihi na ya maana zaidi kutoka kwa roboti ya gumzo. Tafadhali pitia yetu",
+    "privacyInfo": "Kwa kutoa taarifa zaidi, utapata majibu sahihi na ya maana zaidi kutoka kwa roboti ya gumzo. Tafadhali pitia yetu",
     "privacyPolicyLink": "Sera ya Faragha",
     "tabComingSoon":
         "Kichupo hiki kiko katika maendeleo na kitapatikana hivi karibuni.",
@@ -606,8 +594,7 @@ const Map<String, dynamic> swLocale = {
     "confirmSave": "Una uhakika unataka kuhifadhi mabadiliko haya?",
     "confirmCancel":
         "Una mabadiliko ambayo hayajahifadhiwa. Una uhakika unataka kughairi?",
-    "confirmLeave":
-        "Una uhakika unataka kuondoka? Mabadiliko yoyote ambayo hayajahifadhiwa yatapotea.",
+    "confirmLeave": "Una uhakika unataka kuondoka? Mabadiliko yoyote ambayo hayajahifadhiwa yatapotea.",
     "confirmDiscardChanges": "Tupa mabadiliko ambayo hayajahifadhiwa?",
     "uploadPhoto": "Pakia Picha",
     "uploadFile": "Pakia Faili",
@@ -780,13 +767,10 @@ const Map<String, dynamic> swLocale = {
       "profileIncomplete": "Wasifu wako haujakamilika",
     },
     "instructions": {
-      "fullNameHelp":
-          "Weka jina lako kamili la kisheria kama linavyoonekana kwenye nyaraka zako rasmi",
+      "fullNameHelp": "Weka jina lako kamili la kisheria kama linavyoonekana kwenye nyaraka zako rasmi",
       "dobHelp": "Weka tarehe yako ya kuzaliwa katika umbizo la MM/DD/YYYY",
-      "uploadPhotoHelp":
-          "Pakia picha ya hivi karibuni. Faili lazima liwe JPG, PNG, au GIF na chini ya 2MB",
-      "passwordHelp":
-          "Nenosiri lazima liwe na angalau herufi 8 na herufi kubwa moja, nambari moja, na alama maalum moja",
+      "uploadPhotoHelp": "Pakia picha ya hivi karibuni. Faili lazima liwe JPG, PNG, au GIF na chini ya 2MB",
+      "passwordHelp": "Nenosiri lazima liwe na angalau herufi 8 na herufi kubwa moja, nambari moja, na alama maalum moja",
       "documentHelp":
           "Umbizo zinazokubalika: PDF, JPG, PNG (kiwango cha juu 5MB)",
       "requiredFields": "Sehemu zilizo na * zinahitajika",
@@ -1028,8 +1012,7 @@ const Map<String, dynamic> swLocale = {
     "sourcesBarLabel": "Vyanzo vinavyohusiana ({n})",
     "sourceUnavailable": "Chanzo hiki hakipatiki kutazamwa.",
     "aiGeneratedNoDocs": "Imezalishwa na AI — haizingatii nyaraka za maktaba",
-    "translationUnavailable":
-        "Tafsiri hazipatikani — jibu hili linaweza kuwa na maandishi ambayo hayajatafsiriwa.",
+    "translationUnavailable": "Tafsiri hazipatikani — jibu hili linaweza kuwa na maandishi ambayo hayajatafsiriwa.",
     "placeholder": "Andika swali lako hapa...",
     "sendButton": "Tuma",
     "fileReceived": "Faili imepokelewa.",
@@ -1037,6 +1020,7 @@ const Map<String, dynamic> swLocale = {
     "processingError": "Hitilafu kuchakata ombi lako.",
     "unsupportedLanguage": 'Lugha hii haipatikani katika mfumo huu.',
     "noResponse": "Hakuna jibu lililopokelewa.",
+    "streamTimeout": "Msaidizi hajibu — omba limeisha muda.",
     "attachFile": "Ambatanisha Faili",
     "fileTooLarge": "Faili ni kubwa mno. Ukubwa wa juu ni {maxSize}.",
     "saveChat": "Hifadhi Gumzo",
@@ -1046,21 +1030,14 @@ const Map<String, dynamic> swLocale = {
     "selectFolder": "Chagua Folda",
     "newChat": "Gumzo Mpya",
     "clearContext": "Futa muktadha na anza mazungumzo mapya",
-    "unsavedChanges":
-        "Una mabadiliko ambayo hayajahifadhiwa. Una uhakika unataka kuanza gumzo mpya?",
+    "unsavedChanges": "Una mabadiliko ambayo hayajahifadhiwa. Una uhakika unataka kuanza gumzo mpya?",
     "whatCanIHelp": "Ninawezaje kukusaidia leo?",
-    "quickHelpLabelGone":
-        "Tatizo la usanidi: lebo \"{labels}\" haipo tena katika mpangilio wa maarifa. Kitufe hiki hakiwezi kutumika hadi usanidi wake ukoreshwe.",
-    "quickHelpCategoryGone":
-        "Tatizo la usanidi: kundi la kitufe hiki haipo tena katika mpangilio wa maarifa. Kitufe hiki hakiwezi kutumika hadi usanidi wake ukoreshwe.",
-    "quickHelpTitleMissing":
-        "Tatizo la usanidi: kitufe hiki haina kichwa katika lugha hii. Kitufe hiki hakiwezi kutumika hadi usanidi wake ukoreshwe.",
-    "quickHelpScopeUnavailable":
-        "Haipatikani kwa muda: mpangilio wa maarifa haukuweza kupakiwa, hivyo kwa hiyo upeo wa kitufe hiki hauwezi kuthibitishwa. Kitufe hiki hakiwezi kutumika hadi mpangilio upo.",
-    "scopeNotNameable":
-        "Tatizo la usanidi: kipimo kilichochaguliwa hikija na jina la Kiingereza katika mpangilio wa maarifa, hivyo huwezi kufafanua upeo wa swali. Swali halikutumwa.",
-    "scopeTagGone":
-        "Mazungumzo hii yilihifadhiwa katika kipimo \"{tags}\", ambacho hakitumiki tena katika mpangilio wa maarifa wala katika usanidi wa Msaada wa Haraka. Maswali yafuatayo yanakataliwa hadi muktadha ufutwe.",
+    "quickHelpLabelGone": "Tatizo la usanidi: lebo \"{labels}\" haipo tena katika mpangilio wa maarifa. Kitufe hiki hakiwezi kutumika hadi usanidi wake ukoreshwe.",
+    "quickHelpCategoryGone": "Tatizo la usanidi: kundi la kitufe hiki haipo tena katika mpangilio wa maarifa. Kitufe hiki hakiwezi kutumika hadi usanidi wake ukoreshwe.",
+    "quickHelpTitleMissing": "Tatizo la usanidi: kitufe hiki haina kichwa katika lugha hii. Kitufe hiki hakiwezi kutumika hadi usanidi wake ukoreshwe.",
+    "quickHelpScopeUnavailable": "Haipatikani kwa muda: mpangilio wa maarifa haukuweza kupakiwa, hivyo kwa hiyo upeo wa kitufe hiki hauwezi kuthibitishwa. Kitufe hiki hakiwezi kutumika hadi mpangilio upo.",
+    "scopeNotNameable": "Tatizo la usanidi: kipimo kilichochaguliwa hikija na jina la Kiingereza katika mpangilio wa maarifa, hivyo huwezi kufafanua upeo wa swali. Swali halikutumwa.",
+    "scopeTagGone": "Mazungumzo hii yilihifadhiwa katika kipimo \"{tags}\", ambacho hakitumiki tena katika mpangilio wa maarifa wala katika usanidi wa Msaada wa Haraka. Maswali yafuatayo yanakataliwa hadi muktadha ufutwe.",
     "justChat": "Mazungumzo tu",
     "queryContext": "Muktadha wa Swali",
     "contextAdded": "Muktadha umeongezwa kwenye swali lako",
@@ -1074,8 +1051,7 @@ const Map<String, dynamic> swLocale = {
     "saveConfirmTitle": "Hifadhi Mazungumzo Yaliyopo",
     "saveConfirmMessage": "Hifadhi mazungumzo yaliyopo?",
     "loadConfirmTitle": "Pakia Mazungumzo Yaliyopo",
-    "loadConfirmMessage":
-        "Una mabadiliko ambayo hayajahifadhiwa. Je, unataka kuyatupa na kupakia mazungumzo yaliyochaguliwa, au kuhifadhi mazungumzo ya sasa kwanza?",
+    "loadConfirmMessage": "Una mabadiliko ambayo hayajahifadhiwa. Je, unataka kuyatupa na kupakia mazungumzo yaliyochaguliwa, au kuhifadhi mazungumzo ya sasa kwanza?",
     "loadAndDiscard": "Pakia na Tupa",
     "saveAndLoad": "Hifadhi na Pakia",
     "saveAndStartNew": "Hifadhi na Anza Mpya",
@@ -1097,10 +1073,8 @@ const Map<String, dynamic> swLocale = {
       "namedCompleted": "{operation} — imekamilika.",
       "namedFailed": "{operation} — imeshindikana.",
       "verificationUnavailable": "Uthibitisho wa jibu haukukamilika.",
-      "verificationNotApplicable":
-          "Hakuna jibu lililotungwa kwa msingi wa uthibitisho — uhakiki hauhusiki.",
-      "verificationTranslationScope":
-          "Uthibitisho ulihusu jibu katika lugha yake ya asili — tafsiri haikuhakikiwa.",
+      "verificationNotApplicable": "Hakuna jibu lililotungwa kwa msingi wa uthibitisho — uhakiki hauhusiki.",
+      "verificationTranslationScope": "Uthibitisho ulihusu jibu katika lugha yake ya asili — tafsiri haikuhakikiwa.",
       "operations": {
         "search_knowledge": {
           "running": "Inatafuta kwenye hazina ya maarifa…",
@@ -1175,8 +1149,7 @@ const Map<String, dynamic> swLocale = {
   },
   "responseRating": {
     "title": "Tusaidie Kuboresha",
-    "note":
-        "Maoni yako yatatumika kuboresha roboti ya gumzo na majibu kadri muda unavyokwenda.",
+    "note": "Maoni yako yatatumika kuboresha roboti ya gumzo na majibu kadri muda unavyokwenda.",
     "chatbotResponse": "Jibu la Roboti ya Gumzo:",
     "ratingLabels": {
       "1": "Halifai",
@@ -1198,8 +1171,7 @@ const Map<String, dynamic> swLocale = {
     "remove": "Ondoa",
     "uploading": "Inapakia...",
     "notifications": {
-      "dropError":
-          "Faili pekee ndizo zinaweza kudondoshwa. Tafadhali hakikisha unaburuta faili sahihi kutoka kwenye kompyuta yako.",
+      "dropError": "Faili pekee ndizo zinaweza kudondoshwa. Tafadhali hakikisha unaburuta faili sahihi kutoka kwenye kompyuta yako.",
       "typeNotAllowed": "Aina ya faili \"{extension}\" hairuhusiwi.",
       "shortcutUnsupported":
           "Faili za mkato (.url) hazitumiki. Tafadhali buruta faili halisi.",
@@ -1211,20 +1183,16 @@ const Map<String, dynamic> swLocale = {
   "about": {
     "title": "Kuhusu",
     "version": "Toleo",
-    "description":
-        "Genie AI ni msaidizi wako mahiri wa kuvinjari huduma na taarifa za serikali.",
+    "description": "Genie AI ni msaidizi wako mahiri wa kuvinjari huduma na taarifa za serikali.",
     "techStack": "Teknolojia",
     "copyright": "Haki zote zimehifadhiwa.",
   },
   'welcomeMessage': 'Karibu! Ninawezaje kusaidia leo?',
   "okfBrowser": {
-    "translationFallback":
-        "Baadhi ya maudhui hayakuweza kutafsiriwa — toleo la asili linaonyeshwa.",
+    "translationFallback": "Baadhi ya maudhui hayakuweza kutafsiriwa — toleo la asili linaonyeshwa.",
     "title": "Vinjari ghala",
-    "currentNotice":
-        "Inaonyesha kilichopangwa kwa faharasa sasa — si lazima liwe toleo lililotajwa.",
-    "versionDrift":
-        "Dhana hii ilichapishwa tena baada ya kutajwa — unasoma toleo {served}, nukuu ilibeba {requested}.",
+    "currentNotice": "Inaonyesha kilichopangwa kwa faharasa sasa — si lazima liwe toleo lililotajwa.",
+    "versionDrift": "Dhana hii ilichapishwa tena baada ya kutajwa — unasoma toleo {served}, nukuu ilibeba {requested}.",
     "selectHint": "Chagua dhana kutoka kwenye mti kuisoma hapa.",
     "showMore": "Onyesha zaidi",
     "back": "Nyuma",

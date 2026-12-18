@@ -3142,8 +3142,9 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       return;
     }
     debugPrint('chat.citation unavailable ${citationLogTag(doc)}');
-    ScaffoldMessenger.of(context)
-        .showSnackBar(SnackBar(content: Text(tr('chatbot.sourceUnavailable'))));
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(tr('chatbot.sourceUnavailable'))));
   }
 
   // ===========================================================================

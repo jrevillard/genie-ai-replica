@@ -298,8 +298,10 @@ const Map<String, dynamic> idLocale = {
     "relatedDocs": "Dokumen Terkait",
     "noDocuments": "Tidak ada dokumen terkait",
     "faq": "Pertanyaan yang Sering Diajukan",
-    "faqTranslationUnavailable": "Terjemahan tidak tersedia — versi aslinya dalam bahasa Inggris ditampilkan.",
-    "okfConceptTruncated": "Pratinjau dipotong — dokumen lebih panjang dari yang dapat ditampilkan di sini.",
+    "faqTranslationUnavailable":
+        "Terjemahan tidak tersedia — versi aslinya dalam bahasa Inggris ditampilkan.",
+    "okfConceptTruncated":
+        "Pratinjau dipotong — dokumen lebih panjang dari yang dapat ditampilkan di sini.",
     "okfSourceUnavailable": "Sumber ini tidak tersedia untuk dilihat.",
     "documentOpenError": "Gagal membuka dokumen",
     "tab": {
@@ -314,7 +316,8 @@ const Map<String, dynamic> idLocale = {
     "noFolder": "Tanpa Folder",
     "starredChats": "Obrolan Berbintang",
     "archivedChats": "Obrolan Diarsipkan",
-    "noStarredChats": "Belum ada percakapan berbintang. Beri bintang pada percakapan untuk menambahkannya di sini.",
+    "noStarredChats":
+        "Belum ada percakapan berbintang. Beri bintang pada percakapan untuk menambahkannya di sini.",
     "noArchivedChats": "Belum ada percakapan yang diarsipkan.",
     "noSearchResults": "Tidak ditemukan percakapan untuk \"{term}\"",
     "loadingChats": "Memuat percakapan...",
@@ -524,7 +527,8 @@ const Map<String, dynamic> idLocale = {
       "title": "Akun",
       "resetDescription":
           "Ini akan menghapus semua data profil dan riwayat obrolan Anda.",
-      "confirmReset": "Apakah Anda yakin ingin menyetel ulang semua data Anda? Ini tidak dapat dibatalkan.",
+      "confirmReset":
+          "Apakah Anda yakin ingin menyetel ulang semua data Anda? Ini tidak dapat dibatalkan.",
       "resetComplete": "Data Anda telah disetel ulang.",
     },
     "language": {"title": "Bahasa", "selectLabel": "Bahasa Tampilan"},
@@ -534,9 +538,11 @@ const Map<String, dynamic> idLocale = {
       "darkTheme": "Gelap",
       "systemTheme": "Sistem",
     },
-    "confirmDeleteAccount": "Apakah Anda yakin ingin menghapus akun Anda? Tindakan ini tidak dapat dibatalkan.",
+    "confirmDeleteAccount":
+        "Apakah Anda yakin ingin menghapus akun Anda? Tindakan ini tidak dapat dibatalkan.",
     "confirmAccountDeletion": "Konfirmasi Penghapusan Akun",
-    "accountDeletionWarning": "Peringatan: Tindakan ini bersifat permanen dan tidak dapat dibatalkan. Semua data Anda akan dihapus secara permanen.",
+    "accountDeletionWarning":
+        "Peringatan: Tindakan ini bersifat permanen dan tidak dapat dibatalkan. Semua data Anda akan dihapus secara permanen.",
     "deletionReason": "Alasan penghapusan (opsional):",
     "deletionReasonPlaceholder":
         "Apa yang membuat Anda memutuskan untuk menghapus akun Anda?",
@@ -550,8 +556,10 @@ const Map<String, dynamic> idLocale = {
     "confirmChange": "Konfirmasi Perubahan",
     "processing": "Memproses...",
     "userDataReset": "Data profil Anda telah berhasil disetel ulang.",
-    "userDataResetFilesFailed": "Data profil Anda telah disetel ulang, tetapi beberapa file tersimpan tidak dapat dihapus. Silakan hubungi administrator.",
-    "accountDeletedFilesFailed": "Akun Anda telah dihapus, tetapi beberapa file yang tersimpan tidak dapat dihapus. Silakan hubungi administrator.",
+    "userDataResetFilesFailed":
+        "Data profil Anda telah disetel ulang, tetapi beberapa file tersimpan tidak dapat dihapus. Silakan hubungi administrator.",
+    "accountDeletedFilesFailed":
+        "Akun Anda telah dihapus, tetapi beberapa file yang tersimpan tidak dapat dihapus. Silakan hubungi administrator.",
     "failedToResetUserData":
         "Gagal menyetel ulang data profil Anda. Silakan coba lagi nanti.",
     "changingEmailTo": "Mengubah email Anda menjadi",
@@ -573,13 +581,15 @@ const Map<String, dynamic> idLocale = {
     "user": "Pengguna",
     "loadingUserInfo": "Memuat informasi pengguna...",
     "resetUserDataTitle": "Setel Ulang Data Pengguna",
-    "confirmResetUserData": "Apakah Anda yakin ingin menyetel ulang semua data profil Anda? Ini akan menghapus semua informasi profil dan riwayat obrolan Anda, tetapi tetap menyimpan kredensial akun Anda.",
+    "confirmResetUserData":
+        "Apakah Anda yakin ingin menyetel ulang semua data profil Anda? Ini akan menghapus semua informasi profil dan riwayat obrolan Anda, tetapi tetap menyimpan kredensial akun Anda.",
     "reset": "Setel Ulang",
     "deleteAccountTitle": "Hapus Akun",
   },
   "userProfile": {
     "title": "Profil Pengguna",
-    "privacyInfo": "Dengan memberikan lebih banyak informasi, Anda akan mendapatkan respons yang lebih akurat dan bermakna dari chatbot. Silakan tinjau kami",
+    "privacyInfo":
+        "Dengan memberikan lebih banyak informasi, Anda akan mendapatkan respons yang lebih akurat dan bermakna dari chatbot. Silakan tinjau kami",
     "privacyPolicyLink": "Kebijakan Privasi",
     "tabComingSoon":
         "Tab ini sedang dalam pengembangan dan akan segera tersedia.",
@@ -588,8 +598,10 @@ const Map<String, dynamic> idLocale = {
     "saveError": "Kesalahan menyimpan profil",
     "confirmSaveTitle": "Simpan Profil",
     "confirmSave": "Apakah Anda yakin ingin menyimpan perubahan ini?",
-    "confirmCancel": "Anda memiliki perubahan yang belum disimpan. Apakah Anda yakin ingin membatalkan?",
-    "confirmLeave": "Apakah Anda yakin ingin pergi? Perubahan yang belum disimpan akan hilang.",
+    "confirmCancel":
+        "Anda memiliki perubahan yang belum disimpan. Apakah Anda yakin ingin membatalkan?",
+    "confirmLeave":
+        "Apakah Anda yakin ingin pergi? Perubahan yang belum disimpan akan hilang.",
     "confirmDiscardChanges": "Buang perubahan yang belum disimpan?",
     "uploadPhoto": "Unggah Foto",
     "uploadFile": "Unggah Berkas",
@@ -761,10 +773,13 @@ const Map<String, dynamic> idLocale = {
       "profileIncomplete": "Profil Anda tidak lengkap",
     },
     "instructions": {
-      "fullNameHelp": "Masukkan nama lengkap resmi Anda seperti yang tertera pada dokumen resmi Anda",
+      "fullNameHelp":
+          "Masukkan nama lengkap resmi Anda seperti yang tertera pada dokumen resmi Anda",
       "dobHelp": "Masukkan tanggal lahir Anda dalam format BB/HH/TTTT",
-      "uploadPhotoHelp": "Unggah foto terbaru. Berkas harus berupa JPG, PNG, atau GIF dan kurang dari 2MB",
-      "passwordHelp": "Kata sandi harus terdiri dari minimal 8 karakter dengan satu huruf besar, satu angka, dan satu karakter khusus",
+      "uploadPhotoHelp":
+          "Unggah foto terbaru. Berkas harus berupa JPG, PNG, atau GIF dan kurang dari 2MB",
+      "passwordHelp":
+          "Kata sandi harus terdiri dari minimal 8 karakter dengan satu huruf besar, satu angka, dan satu karakter khusus",
       "documentHelp": "Format yang diterima: PDF, JPG, PNG (maks 5MB)",
       "requiredFields": "Kolom yang ditandai dengan * wajib diisi",
       "selectFromList": "Silakan pilih opsi dari daftar",
@@ -1006,7 +1021,8 @@ const Map<String, dynamic> idLocale = {
     "sourceUnavailable": "Sumber ini tidak tersedia untuk dilihat.",
     "aiGeneratedNoDocs":
         "Dihasilkan oleh AI — tidak berdasarkan dokumen perpustakaan",
-    "translationUnavailable": "Terjemahan tidak tersedia — jawaban ini mungkin memuat teks yang belum diterjemahkan.",
+    "translationUnavailable":
+        "Terjemahan tidak tersedia — jawaban ini mungkin memuat teks yang belum diterjemahkan.",
     "placeholder": "Ketik pertanyaan Anda di sini...",
     "sendButton": "Kirim",
     "fileReceived": "Berkas berhasil diterima.",
@@ -1024,14 +1040,21 @@ const Map<String, dynamic> idLocale = {
     "selectFolder": "Pilih Folder",
     "newChat": "Obrolan Baru",
     "clearContext": "Hapus konteks dan mulai percakapan baru",
-    "unsavedChanges": "Anda memiliki perubahan yang belum disimpan. Apakah Anda yakin ingin memulai obrolan baru?",
+    "unsavedChanges":
+        "Anda memiliki perubahan yang belum disimpan. Apakah Anda yakin ingin memulai obrolan baru?",
     "whatCanIHelp": "Bagaimana saya bisa membantu Anda hari ini?",
-    "quickHelpLabelGone": "Masalah konfigurasi: label \"{labels}\" tidak lagi ada dalam hierarki pengetahuan. Tombol ini tidak dapat digunakan sampai konfigurasinya diperbarui.",
-    "quickHelpCategoryGone": "Masalah konfigurasi: kategori tombol ini tidak lagi ada dalam hierarki pengetahuan. Tombol ini tidak dapat digunakan sampai konfigurasinya diperbarui.",
-    "quickHelpTitleMissing": "Masalah konfigurasi: tombol ini tidak memiliki judul dalam bahasa ini. Tombol ini tidak dapat digunakan sampai konfigurasinya diperbarui.",
-    "quickHelpScopeUnavailable": "Sementara tidak tersedia: hierarki pengetahuan tidak dapat dimuat, sehingga cakupan tombol ini tidak dapat diverifikasi. Tombol ini tidak dapat digunakan sampai hierarki tersedia.",
-    "scopeNotNameable": "Masalah konfigurasi: cakupan yang dipilih tidak memiliki nama Inggris dalam hierarki pengetahuan, sehingga cakupan kueri tidak dapat ditentukan. Kueri tidak dikirim.",
-    "scopeTagGone": "Percakapan ini disimpan dengan cakupan \"{tags}\", yang tidak lagi ada baik dalam hierarki pengetahuan maupun dalam konfigurasi Bantuan Cepat. Pertanyaan lanjutan ditolak sampai konteks dibersihkan.",
+    "quickHelpLabelGone":
+        "Masalah konfigurasi: label \"{labels}\" tidak lagi ada dalam hierarki pengetahuan. Tombol ini tidak dapat digunakan sampai konfigurasinya diperbarui.",
+    "quickHelpCategoryGone":
+        "Masalah konfigurasi: kategori tombol ini tidak lagi ada dalam hierarki pengetahuan. Tombol ini tidak dapat digunakan sampai konfigurasinya diperbarui.",
+    "quickHelpTitleMissing":
+        "Masalah konfigurasi: tombol ini tidak memiliki judul dalam bahasa ini. Tombol ini tidak dapat digunakan sampai konfigurasinya diperbarui.",
+    "quickHelpScopeUnavailable":
+        "Sementara tidak tersedia: hierarki pengetahuan tidak dapat dimuat, sehingga cakupan tombol ini tidak dapat diverifikasi. Tombol ini tidak dapat digunakan sampai hierarki tersedia.",
+    "scopeNotNameable":
+        "Masalah konfigurasi: cakupan yang dipilih tidak memiliki nama Inggris dalam hierarki pengetahuan, sehingga cakupan kueri tidak dapat ditentukan. Kueri tidak dikirim.",
+    "scopeTagGone":
+        "Percakapan ini disimpan dengan cakupan \"{tags}\", yang tidak lagi ada baik dalam hierarki pengetahuan maupun dalam konfigurasi Bantuan Cepat. Pertanyaan lanjutan ditolak sampai konteks dibersihkan.",
     "justChat": "Obrolan saja",
     "queryContext": "Konteks Kueri",
     "contextAdded": "Konteks ditambahkan ke kueri Anda",
@@ -1045,7 +1068,8 @@ const Map<String, dynamic> idLocale = {
     "saveConfirmTitle": "Simpan Percakapan yang Ada",
     "saveConfirmMessage": "Simpan percakapan yang ada?",
     "loadConfirmTitle": "Muat Percakapan yang Ada",
-    "loadConfirmMessage": "Anda memiliki perubahan yang belum disimpan. Apakah Anda ingin membuangnya dan memuat percakapan yang dipilih, atau menyimpan percakapan saat ini terlebih dahulu?",
+    "loadConfirmMessage":
+        "Anda memiliki perubahan yang belum disimpan. Apakah Anda ingin membuangnya dan memuat percakapan yang dipilih, atau menyimpan percakapan saat ini terlebih dahulu?",
     "loadAndDiscard": "Muat dan Buang",
     "saveAndLoad": "Simpan dan Muat",
     "saveAndStartNew": "Simpan dan Mulai Baru",
@@ -1067,8 +1091,10 @@ const Map<String, dynamic> idLocale = {
       "namedCompleted": "{operation} — selesai.",
       "namedFailed": "{operation} — gagal.",
       "verificationUnavailable": "Verifikasi respons tidak dapat diselesaikan.",
-      "verificationNotApplicable": "Tidak ada jawaban berbasis bukti yang disusun — verifikasi tidak berlaku.",
-      "verificationTranslationScope": "Verifikasi mencakup jawaban dalam bahasa aslinya — terjemahan tidak diverifikasi.",
+      "verificationNotApplicable":
+          "Tidak ada jawaban berbasis bukti yang disusun — verifikasi tidak berlaku.",
+      "verificationTranslationScope":
+          "Verifikasi mencakup jawaban dalam bahasa aslinya — terjemahan tidak diverifikasi.",
       "operations": {
         "search_knowledge": {
           "running": "Mencari di basis pengetahuan…",
@@ -1092,7 +1118,8 @@ const Map<String, dynamic> idLocale = {
     "removeContext": "Hapus Konteks",
     "dialogs": {
       "newChatTitle": "Mulai Obrolan Baru?",
-      "newChatContent": "Anda memiliki perubahan yang belum disimpan. Tetap mulai obrolan baru?",
+      "newChatContent":
+          "Anda memiliki perubahan yang belum disimpan. Tetap mulai obrolan baru?",
       "loadChatTitle": "Muat Percakapan?",
       "loadChatContent":
           "Anda memiliki perubahan yang belum disimpan. Tetap muat?",
@@ -1142,7 +1169,8 @@ const Map<String, dynamic> idLocale = {
   },
   "responseRating": {
     "title": "Bantu Kami Meningkatkan",
-    "note": "Umpan balik Anda akan digunakan untuk menyetel chatbot dengan lebih baik dan meningkatkan respons dari waktu ke waktu.",
+    "note":
+        "Umpan balik Anda akan digunakan untuk menyetel chatbot dengan lebih baik dan meningkatkan respons dari waktu ke waktu.",
     "chatbotResponse": "Respons Chatbot:",
     "ratingLabels": {
       "1": "Tidak Berguna",
@@ -1164,9 +1192,11 @@ const Map<String, dynamic> idLocale = {
     "remove": "Hapus",
     "uploading": "Mengunggah...",
     "notifications": {
-      "dropError": "Hanya berkas yang dapat dilepas. Harap periksa apakah Anda menyeret berkas yang valid dari komputer Anda.",
+      "dropError":
+          "Hanya berkas yang dapat dilepas. Harap periksa apakah Anda menyeret berkas yang valid dari komputer Anda.",
       "typeNotAllowed": "Jenis berkas \"{extension}\" tidak diizinkan.",
-      "shortcutUnsupported": "Berkas pintasan (.url) tidak didukung. Harap seret berkas yang sebenarnya.",
+      "shortcutUnsupported":
+          "Berkas pintasan (.url) tidak didukung. Harap seret berkas yang sebenarnya.",
       "duplicate": "Berkas \"{fileName}\" sudah ditambahkan.",
       "uploadSuccess": "Berhasil mengunggah {fileName}",
       "uploadFailed": "Gagal mengunggah {fileName}.",
@@ -1175,7 +1205,8 @@ const Map<String, dynamic> idLocale = {
   "about": {
     "title": "Tentang",
     "version": "Versi",
-    "description": "Genie AI adalah asisten cerdas Anda untuk menavigasi layanan dan informasi pemerintah.",
+    "description":
+        "Genie AI adalah asisten cerdas Anda untuk menavigasi layanan dan informasi pemerintah.",
     "techStack": "Tech Stack",
     "copyright": "Hak cipta dilindungi undang-undang.",
   },
@@ -1187,7 +1218,8 @@ const Map<String, dynamic> idLocale = {
     "title": "Jelajahi repositori",
     "currentNotice":
         "Menampilkan yang terindeks saat ini — belum tentu versi yang dikutip.",
-    "versionDrift": "Konsep ini dipublikasikan ulang setelah dikutip — Anda membaca versi {served}, kutipan membawa {requested}.",
+    "versionDrift":
+        "Konsep ini dipublikasikan ulang setelah dikutip — Anda membaca versi {served}, kutipan membawa {requested}.",
     "selectHint": "Pilih konsep dari pohon untuk membacanya di sini.",
     "showMore": "Tampilkan lebih banyak",
     "back": "Kembali",

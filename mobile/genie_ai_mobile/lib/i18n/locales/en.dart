@@ -306,7 +306,8 @@ const Map<String, dynamic> enLocale = {
     "faq": "Frequently Asked Questions",
     "faqTranslationUnavailable":
         "Translation unavailable — showing the original English.",
-    "okfConceptTruncated": "The preview is truncated — the document is longer than can be shown here.",
+    "okfConceptTruncated":
+        "The preview is truncated — the document is longer than can be shown here.",
     "okfSourceUnavailable": "This source is not available to view.",
     "documentOpenError": "Could not open the document",
     "tab": {
@@ -534,7 +535,8 @@ const Map<String, dynamic> enLocale = {
       "title": "Account",
       "resetDescription":
           "This will clear all your profile data and chat history.",
-      "confirmReset": "Are you sure you want to reset all your data? This cannot be undone.",
+      "confirmReset":
+          "Are you sure you want to reset all your data? This cannot be undone.",
       "resetComplete": "Your data has been reset.",
     },
     "language": {"title": "Language", "selectLabel": "Display Language"},
@@ -544,9 +546,11 @@ const Map<String, dynamic> enLocale = {
       "darkTheme": "Dark",
       "systemTheme": "System",
     },
-    "confirmDeleteAccount": "Are you sure you want to delete your account? This action cannot be undone.",
+    "confirmDeleteAccount":
+        "Are you sure you want to delete your account? This action cannot be undone.",
     "confirmAccountDeletion": "Confirm Account Deletion",
-    "accountDeletionWarning": "Warning: This action is permanent and cannot be undone. All your data will be permanently deleted.",
+    "accountDeletionWarning":
+        "Warning: This action is permanent and cannot be undone. All your data will be permanently deleted.",
     "deletionReason": "Reason for deletion (optional):",
     "deletionReasonPlaceholder": "What made you decide to delete your account?",
     "enterPasswordConfirm": "Enter your password to confirm:",
@@ -560,8 +564,10 @@ const Map<String, dynamic> enLocale = {
     "confirmChange": "Confirm Change",
     "processing": "Processing...",
     "userDataReset": "Your profile data has been successfully reset.",
-    "userDataResetFilesFailed": "Your profile data has been reset, but some stored files could not be removed. Please contact an administrator.",
-    "accountDeletedFilesFailed": "Your account has been deleted, but some stored files could not be removed. Please contact an administrator.",
+    "userDataResetFilesFailed":
+        "Your profile data has been reset, but some stored files could not be removed. Please contact an administrator.",
+    "accountDeletedFilesFailed":
+        "Your account has been deleted, but some stored files could not be removed. Please contact an administrator.",
     "failedToResetUserData":
         "Failed to reset your profile data. Please try again later.",
     "changingEmailTo": "Changing your email to",
@@ -580,13 +586,15 @@ const Map<String, dynamic> enLocale = {
     "user": "User",
     "loadingUserInfo": "Loading user information...",
     "resetUserDataTitle": "Reset User Data",
-    "confirmResetUserData": "Are you sure you want to reset all your profile data? This will clear all your profile information and chat history, but keep your account credentials.",
+    "confirmResetUserData":
+        "Are you sure you want to reset all your profile data? This will clear all your profile information and chat history, but keep your account credentials.",
     "reset": "Reset",
     "deleteAccountTitle": "Delete Account",
   },
   "userProfile": {
     "title": "User Profile",
-    "privacyInfo": "By providing more information, you'll get more accurate and meaningful responses from the chatbot. Please review our",
+    "privacyInfo":
+        "By providing more information, you'll get more accurate and meaningful responses from the chatbot. Please review our",
     "privacyPolicyLink": "Privacy Policy",
     "tabComingSoon":
         "This tab is under development and will be available soon.",
@@ -771,8 +779,10 @@ const Map<String, dynamic> enLocale = {
       "fullNameHelp":
           "Enter your full legal name as it appears on your official documents",
       "dobHelp": "Enter your date of birth in MM/DD/YYYY format",
-      "uploadPhotoHelp": "Upload a recent photo. File must be JPG, PNG, or GIF and less than 2MB",
-      "passwordHelp": "Password must be at least 8 characters with one uppercase letter, one number, and one special character",
+      "uploadPhotoHelp":
+          "Upload a recent photo. File must be JPG, PNG, or GIF and less than 2MB",
+      "passwordHelp":
+          "Password must be at least 8 characters with one uppercase letter, one number, and one special character",
       "documentHelp": "Accepted formats: PDF, JPG, PNG (max 5MB)",
       "requiredFields": "Fields marked with * are required",
       "selectFromList": "Please select an option from the list",
@@ -1036,12 +1046,18 @@ const Map<String, dynamic> enLocale = {
     "unsavedChanges":
         "You have unsaved changes. Are you sure you want to start a new chat?",
     "whatCanIHelp": "How can I help you today?",
-    "quickHelpLabelGone": "Configuration problem: the label \"{labels}\" no longer exists in the knowledge hierarchy. This button cannot be used until its configuration is updated.",
-    "quickHelpCategoryGone": "Configuration problem: this button's category no longer exists in the knowledge hierarchy. This button cannot be used until its configuration is updated.",
-    "quickHelpTitleMissing": "Configuration problem: this button has no title in this language. This button cannot be used until its configuration is updated.",
-    "quickHelpScopeUnavailable": "Temporarily unavailable: the knowledge hierarchy could not be loaded, so this button's scope cannot be verified. This button cannot be used until the hierarchy is available.",
-    "scopeNotNameable": "Configuration problem: the selected scope has no English name in the knowledge hierarchy, so the query cannot be scoped. It was not sent.",
-    "scopeTagGone": "This conversation was saved in the scope \"{tags}\", which neither the knowledge hierarchy nor the Quick Help configuration carries any more. Follow-up questions are refused until the context is cleared.",
+    "quickHelpLabelGone":
+        "Configuration problem: the label \"{labels}\" no longer exists in the knowledge hierarchy. This button cannot be used until its configuration is updated.",
+    "quickHelpCategoryGone":
+        "Configuration problem: this button's category no longer exists in the knowledge hierarchy. This button cannot be used until its configuration is updated.",
+    "quickHelpTitleMissing":
+        "Configuration problem: this button has no title in this language. This button cannot be used until its configuration is updated.",
+    "quickHelpScopeUnavailable":
+        "Temporarily unavailable: the knowledge hierarchy could not be loaded, so this button's scope cannot be verified. This button cannot be used until the hierarchy is available.",
+    "scopeNotNameable":
+        "Configuration problem: the selected scope has no English name in the knowledge hierarchy, so the query cannot be scoped. It was not sent.",
+    "scopeTagGone":
+        "This conversation was saved in the scope \"{tags}\", which neither the knowledge hierarchy nor the Quick Help configuration carries any more. Follow-up questions are refused until the context is cleared.",
     "justChat": "Just Chat",
     "queryContext": "Query Context",
     "contextAdded": "Context added to your query",
@@ -1055,7 +1071,8 @@ const Map<String, dynamic> enLocale = {
     "saveConfirmTitle": "Save Existing Conversation",
     "saveConfirmMessage": "Save existing conversation?",
     "loadConfirmTitle": "Load Existing Conversation",
-    "loadConfirmMessage": "You have unsaved changes. Do you want to discard them and load the selected conversation, or save the current conversation first?",
+    "loadConfirmMessage":
+        "You have unsaved changes. Do you want to discard them and load the selected conversation, or save the current conversation first?",
     "loadAndDiscard": "Load and Discard",
     "saveAndLoad": "Save and Load",
     "saveAndStartNew": "Save and Start New",
@@ -1082,7 +1099,8 @@ const Map<String, dynamic> enLocale = {
           "Response verification could not be completed.",
       "verificationNotApplicable":
           "No evidence-based answer was drafted — verification not applicable.",
-      "verificationTranslationScope": "The verification covered the original-language answer — the translation was not verified.",
+      "verificationTranslationScope":
+          "The verification covered the original-language answer — the translation was not verified.",
       "operations": {
         "search_knowledge": {
           "running": "Searching knowledge…",
@@ -1160,7 +1178,8 @@ const Map<String, dynamic> enLocale = {
   },
   "responseRating": {
     "title": "Help Us Improve",
-    "note": "Your feedback will be used to better tune the chatbot and improve responses over time.",
+    "note":
+        "Your feedback will be used to better tune the chatbot and improve responses over time.",
     "chatbotResponse": "Chatbot Response:",
     "ratingLabels": {
       "1": "Useless",
@@ -1182,9 +1201,11 @@ const Map<String, dynamic> enLocale = {
     "remove": "Remove",
     "uploading": "Uploading...",
     "notifications": {
-      "dropError": "Only files can be dropped. Please check you are dragging a valid file from your computer.",
+      "dropError":
+          "Only files can be dropped. Please check you are dragging a valid file from your computer.",
       "typeNotAllowed": "File type \"{extension}\" is not allowed.",
-      "shortcutUnsupported": "Shortcut files (.url) are not supported. Please drag the actual file.",
+      "shortcutUnsupported":
+          "Shortcut files (.url) are not supported. Please drag the actual file.",
       "duplicate": "File \"{fileName}\" has already been added.",
       "uploadSuccess": "Successfully uploaded {fileName}",
       "uploadFailed": "Failed to upload {fileName}.",
@@ -1193,7 +1214,8 @@ const Map<String, dynamic> enLocale = {
   "about": {
     "title": "About",
     "version": "Version",
-    "description": "Genie AI is your intelligent assistant for navigating government services and information.",
+    "description":
+        "Genie AI is your intelligent assistant for navigating government services and information.",
     "techStack": "Tech Stack",
     "copyright": "All rights reserved.",
   },
@@ -1202,8 +1224,10 @@ const Map<String, dynamic> enLocale = {
     "translationFallback":
         "Some content could not be translated — showing the original.",
     "title": "Browse repository",
-    "currentNotice": "Showing what is indexed now — not necessarily the version that was cited.",
-    "versionDrift": "This concept was re-published since it was cited — you are reading version {served}, the citation carried {requested}.",
+    "currentNotice":
+        "Showing what is indexed now — not necessarily the version that was cited.",
+    "versionDrift":
+        "This concept was re-published since it was cited — you are reading version {served}, the citation carried {requested}.",
     "selectHint": "Select a concept from the tree to read it here.",
     "showMore": "Show more",
     "back": "Back",

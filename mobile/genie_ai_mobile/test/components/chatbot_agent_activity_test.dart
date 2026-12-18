@@ -718,44 +718,43 @@ void main() {
     );
   });
 
-  testWidgets(
-    'a grounded English turn renders no verdict note and no caption',
-    (tester) async {
-      final controller = await mountStreaming(tester);
+  testWidgets('a grounded English turn renders no verdict note and no caption', (
+    tester,
+  ) async {
+    final controller = await mountStreaming(tester);
 
-      controller.add(
-        _frames([
-          {'type': 'chunk', 'content': 'Answer'},
-          {
-            'type': 'metadata',
-            'source_documents': <dynamic>[],
-            'confidence_score': 0.9,
-            'grounding_status': 'grounded',
-            'is_grounded': true,
-          },
-          {'type': 'done', 'queryId': 'q1'},
-        ]),
-      );
-      await controller.close();
-      await tester.pumpAndSettle();
+    controller.add(
+      _frames([
+        {'type': 'chunk', 'content': 'Answer'},
+        {
+          'type': 'metadata',
+          'source_documents': <dynamic>[],
+          'confidence_score': 0.9,
+          'grounding_status': 'grounded',
+          'is_grounded': true,
+        },
+        {'type': 'done', 'queryId': 'q1'},
+      ]),
+    );
+    await controller.close();
+    await tester.pumpAndSettle();
 
-      expect(
-        find.text('AI-generated — not based on library documents'),
-        findsNothing,
-      );
-      expect(
-        find.text('Response verification could not be completed.'),
-        findsNothing,
-      );
-      // EN UI: no translation was delivered, no scope caption.
-      expect(
-        find.text(
-          'Grounding was verified on the original-language answer — this translation is not covered by that check.',
-        ),
-        findsNothing,
-      );
-    },
-  );
+    expect(
+      find.text('AI-generated — not based on library documents'),
+      findsNothing,
+    );
+    expect(
+      find.text('Response verification could not be completed.'),
+      findsNothing,
+    );
+    // EN UI: no translation was delivered, no scope caption.
+    expect(
+      find.text(
+        'Grounding was verified on the original-language answer — this translation is not covered by that check.',
+      ),
+      findsNothing,
+    );
+  });
 
   testWidgets(
     'the translated-grounded caption renders when a delivery mode rode the stream',

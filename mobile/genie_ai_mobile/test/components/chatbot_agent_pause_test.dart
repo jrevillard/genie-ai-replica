@@ -194,8 +194,9 @@ class _HangingDecisionMockClient extends _PauseMockClient {
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
-    if (RegExp(r'^/api/queries/[^/]+/agent-pause/[^/]+/decision$')
-            .firstMatch(request.url.path) !=
+    if (RegExp(
+          r'^/api/queries/[^/]+/agent-pause/[^/]+/decision$',
+        ).firstMatch(request.url.path) !=
         null) {
       decisionPaths.add(request.url.path);
       decisionBodies.add(

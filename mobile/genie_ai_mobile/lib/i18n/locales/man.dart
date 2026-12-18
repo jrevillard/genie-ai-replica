@@ -542,7 +542,8 @@ const Map<String, dynamic> manLocale = {
     "confirmDeleteAccount":
         "I lafita i la akawunto kilin la? Nyin te yelema la tukung.",
     "confirmAccountDeletion": "Akawunto Kilin laating",
-    "accountDeletionWarning": "Hakuurula: Nyin baara te yelema la tukung fey. I la kumo biling be kilin na fey.",
+    "accountDeletionWarning":
+        "Hakuurula: Nyin baara te yelema la tukung fey. I la kumo biling be kilin na fey.",
     "deletionReason": "Kilin kumo (ni i lafita):",
     "deletionReasonPlaceholder": "Mune yaata i la akawunto kilin na?",
     "enterPasswordConfirm": "I la passwordo dundi laatingo kama:",
@@ -555,8 +556,10 @@ const Map<String, dynamic> manLocale = {
     "confirmChange": "Yelema laating",
     "processing": "A be yelema la...",
     "userDataReset": "I la moo kumo kutaayaata a benta.",
-    "userDataResetFilesFailed": "I la moo kumo kutaayaata a benta, koma kabaata kumoy mana faga ben. A nyoofa yelamasaaying.",
-    "accountDeletedFilesFailed": "I la kaunti fitita benta, koma kabaata kumoy mana faga ben. A nyoofa yelamasaaying.",
+    "userDataResetFilesFailed":
+        "I la moo kumo kutaayaata a benta, koma kabaata kumoy mana faga ben. A nyoofa yelamasaaying.",
+    "accountDeletedFilesFailed":
+        "I la kaunti fitita benta, koma kabaata kumoy mana faga ben. A nyoofa yelamasaaying.",
     "failedToResetUserData":
         "I la moo kumo kutaayaa manta. A nyoofa yelamasaaying.",
     "changingEmailTo": "I la imeelo be yelema la k'a ke",
@@ -573,13 +576,15 @@ const Map<String, dynamic> manLocale = {
     "user": "Moo",
     "loadingUserInfo": "Moo kumo be sabang na...",
     "resetUserDataTitle": "Moo Kumo Kutaayaa",
-    "confirmResetUserData": "I lafita i la moo kumo biling kutaayaa la? Nyin be i la moo kumo ani kuma tariku kilin na, bari i la akawunto kumo be too.",
+    "confirmResetUserData":
+        "I lafita i la moo kumo biling kutaayaa la? Nyin be i la moo kumo ani kuma tariku kilin na, bari i la akawunto kumo be too.",
     "reset": "Kutaayaa",
     "deleteAccountTitle": "Akawunto Kilin",
   },
   "userProfile": {
     "title": "Moo Kumpoo",
-    "privacyInfo": "Ni i ka kumo doolu dii tukung, i be kihoo nyimma soto la kuma-lo-boto la. I yandi nna",
+    "privacyInfo":
+        "Ni i ka kumo doolu dii tukung, i be kihoo nyimma soto la kuma-lo-boto la. I yandi nna",
     "privacyPolicyLink": "Kumpa Sariyaalu",
     "tabComingSoon": "Nyin page be baara la saaying, a be bong na ne.",
     "saveSuccess": "Kumpoo marata a benta",
@@ -762,8 +767,10 @@ const Map<String, dynamic> manLocale = {
       "fullNameHelp":
           "I la toko biling safee n'a safeeta i la kaitolu la nyooma",
       "dobHelp": "I la bang tilo safee MM/DD/YYYY nyooma",
-      "uploadPhotoHelp": "Nuunoo kuta wulu. Kaito ka kanyaming le JPG, PNG, wama GIF ani 2MB koto",
-      "passwordHelp": "Passwordo ka kanyaming le karafisi 8 soto ani karafisi baa kiling, nomboo kiling, ani karafisi soto kiling",
+      "uploadPhotoHelp":
+          "Nuunoo kuta wulu. Kaito ka kanyaming le JPG, PNG, wama GIF ani 2MB koto",
+      "passwordHelp":
+          "Passwordo ka kanyaming le karafisi 8 soto ani karafisi baa kiling, nomboo kiling, ani karafisi soto kiling",
       "documentHelp": "Kaitolu lafita: PDF, JPG, PNG (5MB fanaa)",
       "requiredFields": "Filolu lotolu * lafeng na le",
       "selectFromList": "Taa kiling ke listoo kono",
@@ -1027,12 +1034,18 @@ const Map<String, dynamic> manLocale = {
     "unsavedChanges":
         "I sota yelema baliyaalu la. I lafita kuma kuta daminang na?",
     "whatCanIHelp": "N si i demba nyaadii bii?",
-    "quickHelpLabelGone": "Configuration problem: the label \"{labels}\" no longer exists in the knowledge hierarchy. This button cannot be used until its configuration is updated.",
-    "quickHelpCategoryGone": "Configuration problem: this button's category no longer exists in the knowledge hierarchy. This button cannot be used until its configuration is updated.",
-    "quickHelpTitleMissing": "Configuration problem: this button has no title in this language. This button cannot be used until its configuration is updated.",
-    "quickHelpScopeUnavailable": "Temporarily unavailable: the knowledge hierarchy could not be loaded, so this button's scope cannot be verified. This button cannot be used until the hierarchy is available.",
-    "scopeNotNameable": "Configuration problem: the selected scope has no English name in the knowledge hierarchy, so the query cannot be scoped. It was not sent.",
-    "scopeTagGone": "This conversation was saved in the scope \"{tags}\", which neither the knowledge hierarchy nor the Quick Help configuration carries any more. Follow-up questions are refused until the context is cleared.",
+    "quickHelpLabelGone":
+        "Configuration problem: the label \"{labels}\" no longer exists in the knowledge hierarchy. This button cannot be used until its configuration is updated.",
+    "quickHelpCategoryGone":
+        "Configuration problem: this button's category no longer exists in the knowledge hierarchy. This button cannot be used until its configuration is updated.",
+    "quickHelpTitleMissing":
+        "Configuration problem: this button has no title in this language. This button cannot be used until its configuration is updated.",
+    "quickHelpScopeUnavailable":
+        "Temporarily unavailable: the knowledge hierarchy could not be loaded, so this button's scope cannot be verified. This button cannot be used until the hierarchy is available.",
+    "scopeNotNameable":
+        "Configuration problem: the selected scope has no English name in the knowledge hierarchy, so the query cannot be scoped. It was not sent.",
+    "scopeTagGone":
+        "This conversation was saved in the scope \"{tags}\", which neither the knowledge hierarchy nor the Quick Help configuration carries any more. Follow-up questions are refused until the context is cleared.",
     "justChat": "Feewre tanngay",
     "queryContext": "Nyininka kumo",
     "contextAdded": "Kumo kafuta i la nyininka la",
@@ -1046,7 +1059,8 @@ const Map<String, dynamic> manLocale = {
     "saveConfirmTitle": "Saaying kumoo mara",
     "saveConfirmMessage": "Saaying kumoo mara?",
     "loadConfirmTitle": "Saaying kumoo sabang",
-    "loadConfirmMessage": "I sota yelema baliyaalu la. I lafita i fili la ani kumoo sabang, wama saaying kumoo mara foloo?",
+    "loadConfirmMessage":
+        "I sota yelema baliyaalu la. I lafita i fili la ani kumoo sabang, wama saaying kumoo mara foloo?",
     "loadAndDiscard": "Sabang ani Fili",
     "saveAndLoad": "Mara ani Sabang",
     "saveAndStartNew": "Mara ani Kuta Daminang",
@@ -1069,8 +1083,10 @@ const Map<String, dynamic> manLocale = {
       "namedFailed": "{operation} — failsit.",
       "verificationUnavailable":
           "Response verification could not be completed.",
-      "verificationNotApplicable": "Cha row coyrlie jeeraghit er ny chummey veih bun-sourceyn — shickyraghey neu-chosoylagh.",
-      "verificationTranslationScope": "Hickyraghey dhen coyrlie ayns y chengey bunneydagh — cha nel y chyndaa shickyrit.",
+      "verificationNotApplicable":
+          "Cha row coyrlie jeeraghit er ny chummey veih bun-sourceyn — shickyraghey neu-chosoylagh.",
+      "verificationTranslationScope":
+          "Hickyraghey dhen coyrlie ayns y chengey bunneydagh — cha nel y chyndaa shickyrit.",
       "operations": {
         "search_knowledge": {
           "running": "Searching knowledge…",
@@ -1178,7 +1194,8 @@ const Map<String, dynamic> manLocale = {
   "about": {
     "title": "A kumo",
     "version": "Baara nding (Version)",
-    "description": "Genie AI mu i la londi demba moo ti mansa serivisolu ani londi kumo la.",
+    "description":
+        "Genie AI mu i la londi demba moo ti mansa serivisolu ani londi kumo la.",
     "techStack": "Baara fengo",
     "copyright": "Sariyaalu biling maratolu.",
   },
@@ -1187,8 +1204,10 @@ const Map<String, dynamic> manLocale = {
     "translationFallback":
         "Jipañ bar kein rej jañin kajjeḷọk — ren kōṃṃane kōn kōṇake anan.",
     "title": "Browse y repository",
-    "currentNotice": "Ta shoh fockley magh cre ta goll er oltchiaragley nish — cha nee yn wershoon va cit shickyr.",
-    "versionDrift": "Ta yn chionyallagh er ve foillsit reesht lurg y tramlt — t'ou lhaih yn lhieggan {served}, va {requested} 'sy tramlt.",
+    "currentNotice":
+        "Ta shoh fockley magh cre ta goll er oltchiaragley nish — cha nee yn wershoon va cit shickyr.",
+    "versionDrift":
+        "Ta yn chionyallagh er ve foillsit reesht lurg y tramlt — t'ou lhaih yn lhieggan {served}, va {requested} 'sy tramlt.",
     "selectHint": "Tagh concept ass y billey dy lhaih aynshoh.",
     "showMore": "Jeeagh ny smoo",
     "back": "Ass",

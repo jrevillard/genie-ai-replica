@@ -678,21 +678,15 @@ class VllmModelClient:
             in_flight = failure
             raise
         finally:
-            # The teardown's failure is a transport failure with THREE
-            # cases. An exception already propagating from THIS call (the
-            # sink's abort, the wrapped transport failure above, a
-            # cancellation) is the one that must win, and so is an engine
-            # error the stream already delivered (assembler.error — the
-            # check below raises with the ENGINE's message); the close
-            # failure is logged, never raised over either. A COMPLETED
-            # delivery (a finish reason reached the assembler — the turn
-            # below passes the honesty checks) keeps its turn too: the
-            # close failure is the teardown of an answer in hand, not a
-            # generation failure (#2829), and is logged. Only a close that
-            # raises while the delivery is incomplete becomes the typed
-            # transient the port promises. The catch below stays
-            # Exception, so a BaseException raised BY the close still
-            # propagates as itself.
+            # The teardown's failure is classified by the ladder in the
+            # catch below — three logged cases, and only an INCOMPLETE
+            # delivery's close failure becomes the typed transient. What
+            # this preamble owns: an exception already propagating from
+            # THIS call (the sink's abort, the wrapped transport failure
+            # above, a cancellation) is the one that must win, whatever
+            # the close does, and the catch below stays Exception so a
+            # BaseException raised BY the close still propagates as
+            # itself.
             if unread_events:
                 # One line per stream, and the COUNT only: a body can
                 # carry personal data, and a per-body line would flood the

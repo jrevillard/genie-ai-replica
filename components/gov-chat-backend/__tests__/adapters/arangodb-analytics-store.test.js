@@ -237,8 +237,9 @@ describe('adapters/arangodb analytics-store — activity series', () => {
     expect(query).toContain('FILTER u.userId != null AND u.userId != ""');
     // The query count of the bucket is untouched by the user exclusion.
     expect(query).toContain('totalQueries = LENGTH(groups)');
-    // The uniqueUsers value is the DISTINCT count of the filtered set.
-    expect(query).toContain('RETURN DISTINCT u.userId');
+    // (The exclusion's own pins — the subquery shape, the predicate and the
+    // DISTINCT count — belong to the interval shape test above; this test
+    // owns only what that test cannot express: totalQueries staying whole.)
   });
 });
 

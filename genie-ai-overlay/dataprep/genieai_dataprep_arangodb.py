@@ -1289,10 +1289,13 @@ def _serving_model_window(endpoint: str, model: str | None = None) -> tuple[int,
         compared, _comparison_authoritative, comparison_source = resolve_serving_window(
             endpoint, override=0, fallback=0, model=model
         )
-        compared_model = model if comparison_source == "named" else None
         if compared and compared != DATAPREP_MAX_MODEL_LEN:
-            if compared_model:
-                served = f"the window {endpoint} serves for {compared_model}"
+            # The resolver answers "named" only when a model was named and its
+            # own entry served the window, so keying the wording on the source
+            # is the whole story: "named" names the model, "ambiguous" says
+            # the coin flip, anything else is the first-listed window.
+            if comparison_source == "named":
+                served = f"the window {endpoint} serves for {model}"
             elif comparison_source == "ambiguous":
                 # The resolver's contract: an ambiguous name must be SAID to
                 # be ambiguous — the first-listed entry decided the comparison

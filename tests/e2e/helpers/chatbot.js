@@ -277,6 +277,26 @@ async function waitForBotResponse(page, options = {}) {
 }
 
 /**
+ * One bot bubble, addressed FROM THE END of the conversation — the read a
+ * multi-turn spec needs once a later turn has landed above the turn it
+ * captured (`getLastBotMessage` answers only "the last one").
+ *
+ * @param {object} page - the Playwright page
+ * @param {number} indexFromEnd - 0 = the newest bot bubble, 1 = the one
+ *   before it, ...
+ * @returns {Promise<string>} the bubble's trimmed text ('' when absent)
+ */
+async function botBubbleTextAt(page, indexFromEnd) {
+  const botMessages = page.locator(BOT_BUBBLE);
+  const count = await botMessages.count();
+  const at = count - 1 - indexFromEnd;
+  if (at < 0) {
+    return '';
+  }
+  return (await botMessages.nth(at).innerText()).trim();
+}
+
+/**
  * The turn's streaming flag, read from the page.
  *
  * The WIRING between the wait and the page-side read is what #1738 was
@@ -744,6 +764,7 @@ module.exports = {
   waitForAgentPause,
   clickAgentPauseOption,
   waitForBotResponse,
+  botBubbleTextAt,
   waitForBotMessage,
   sseBody,
   sseFrame,

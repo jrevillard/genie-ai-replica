@@ -145,6 +145,31 @@ class _InputPauseMockClient extends _PauseMockClient {
   }
 }
 
+/// A malformed pause frame: the id the decision POST is keyed by is
+/// missing. A card mounted from it could never be decided.
+class _IdlessPauseMockClient extends _PauseMockClient {
+  _IdlessPauseMockClient(super.tree);
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.url.path.endsWith('/api/queries/stream')) {
+      final idless = Map<String, dynamic>.from(approvalPauseFrame)
+        ..remove('pauseId');
+      return http.StreamedResponse(
+        http.ByteStream.fromBytes(
+          _frames([
+            idless,
+            {'type': 'done', 'queryId': 'q-pause-1'},
+          ]),
+        ),
+        200,
+        headers: {'content-type': 'text/event-stream'},
+      );
+    }
+    return super.send(request);
+  }
+}
+
 /// The pause mock that also plays the SAVE side: every messages-post
 /// body is captured — the wire the save uploads, the record this suite's
 /// reload-posture pin reads.
@@ -404,6 +429,15 @@ void main() {
       expect(find.byKey(const ValueKey('agent_pause_option_0')), findsNothing);
     },
   );
+
+  testWidgets('a pause frame without a pause id mounts no card (#2933)', (
+    tester,
+  ) async {
+    // Every control of such a card is disabled forever with no message:
+    // the turn is left to its interrupted path instead.
+    await mountPaused(tester, _IdlessPauseMockClient(tree));
+    expect(find.byKey(const ValueKey('agent_pause_card')), findsNothing);
+  });
 
   testWidgets(
     'an input pause renders its options as buttons and no approve/decline pair',

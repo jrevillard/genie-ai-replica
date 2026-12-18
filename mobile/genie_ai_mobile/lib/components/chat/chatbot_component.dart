@@ -1523,9 +1523,15 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// snake_case rows. ONE builder for both arms that receive the frame
   /// (the live event loop and the end-of-stream flush), so the next
   /// envelope field is edited once.
-  Map<String, dynamic> _pauseStateOf(SseAgentPauseEvent e) {
+  Map<String, dynamic>? _pauseStateOf(SseAgentPauseEvent e) {
+    final pauseId = e.pauseId;
+    // A card without a pause id can never be decided (the decision POST is
+    // keyed by it) and renders every control permanently disabled with no
+    // message: mount nothing and leave the turn to its interrupted path
+    // (the web store's twin guard, #2933).
+    if (pauseId == null || pauseId.isEmpty) return null;
     return {
-      'pauseId': e.pauseId,
+      'pauseId': pauseId,
       'kind': e.kind,
       'items': e.items,
       'options': ?e.options,

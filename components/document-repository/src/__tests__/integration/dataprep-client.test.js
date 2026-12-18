@@ -168,9 +168,6 @@ describeReal('the dataprep client over real HTTP (#2919)', () => {
   const stub = new DataprepStub();
   const FILE_ID = '4242';
   const FILE_CONTENT = 'hello dataprep, this is the integration suite';
-  // The suite's operating budget (fast backoff sleeps); the mid-test
-  // budget override restores THIS, not a second literal.
-  const SUITE_BUSY_BUDGET_MS = '5000';
   let tmpDir;
   let controller;
   let metadataService;
@@ -196,15 +193,13 @@ describeReal('the dataprep client over real HTTP (#2919)', () => {
       DATAPREP_PORT: process.env.DATAPREP_PORT,
       UPLOAD_DIR: process.env.UPLOAD_DIR,
       DOC_REPO_INGEST_BUSY_RETRIES: process.env.DOC_REPO_INGEST_BUSY_RETRIES,
-      DOC_REPO_INGEST_BUSY_BASE_MS: process.env.DOC_REPO_INGEST_BUSY_BASE_MS,
-      DOC_REPO_INGEST_BUSY_BUDGET_MS: process.env.DOC_REPO_INGEST_BUSY_BUDGET_MS
+      DOC_REPO_INGEST_BUSY_BASE_MS: process.env.DOC_REPO_INGEST_BUSY_BASE_MS
     };
     process.env.DATAPREP_HOST = `${GATE.protocol}//${GATE.hostname}`;
     process.env.DATAPREP_PORT = String(port);
     process.env.UPLOAD_DIR = tmpDir;
     process.env.DOC_REPO_INGEST_BUSY_RETRIES = '3';
     process.env.DOC_REPO_INGEST_BUSY_BASE_MS = '5';
-    process.env.DOC_REPO_INGEST_BUSY_BUDGET_MS = SUITE_BUSY_BUDGET_MS;
     jest.resetModules();
     controller = require('../../controllers/fileController');
     metadataService = require('../../services/metadataService');
@@ -364,18 +359,16 @@ describeReal('the dataprep client over real HTTP (#2919)', () => {
 
   test('the batch busy-retry stops at its wall-clock budget after the first 429', async () => {
     stub.program({ [`POST ${INGEST_PATH}`]: () => kickBusy() });
-    process.env.DOC_REPO_INGEST_BUSY_BUDGET_MS = '1';
 
-    try {
-      // Attempt 0's very first delay already overruns a 1ms budget: the
-      // 429 rethrows immediately, no retry attempt is paid.
-      await expect(
-        controller._ingestFileByIdWithBusyRetry(FILE_ID, undefined, { deadline: Date.now() + 1 })
-      ).rejects.toMatchObject({ response: { status: 429 }, busyRetries: 0 });
-      expect(stub.callsTo(INGEST_PATH)).toHaveLength(1);
-    } finally {
-      process.env.DOC_REPO_INGEST_BUSY_BUDGET_MS = SUITE_BUSY_BUDGET_MS;
-    }
+    // The budget mechanism is the busyState.deadline the route computes
+    // from DOC_REPO_INGEST_BUSY_BUDGET_MS (fileController.js) — the helper
+    // reads the deadline, never the env. A 1ms deadline makes attempt 0's
+    // very first delay already overrun: the 429 rethrows immediately, no
+    // retry attempt is paid.
+    await expect(
+      controller._ingestFileByIdWithBusyRetry(FILE_ID, undefined, { deadline: Date.now() + 1 })
+    ).rejects.toMatchObject({ response: { status: 429 }, busyRetries: 0 });
+    expect(stub.callsTo(INGEST_PATH)).toHaveLength(1);
   });
 
   test('a 409 ingest-already-running is carved out of the failure path, never marked an error', async () => {

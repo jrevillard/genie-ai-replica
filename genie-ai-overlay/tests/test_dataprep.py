@@ -3758,11 +3758,83 @@ class TestContextualRetrieval:
         raw-chunk fallback). The disagreement is surfaced."""
         monkeypatch.setattr(dp_module, "DATAPREP_MAX_MODEL_LEN", 65536)
         endpoint = _model_endpoint(monkeypatch, 2048)  # the endpoint serves 2048
+        monkeypatch.setattr(dp_module, "_WINDOW_WARNED", set())
         dp_module.logger.warning.reset_mock()
         window, _ = dp_module._serving_model_window(endpoint)
         assert window == 65536
         warnings = [str(c.args[0]) for c in dp_module.logger.warning.call_args_list]
         assert any("DATAPREP_MAX_MODEL_LEN" in w and "2048" in w for w in warnings)
+
+    def test_override_mismatch_is_judged_against_the_named_model_window(self, monkeypatch):
+        """#2883: with DATAPREP_MAX_MODEL_LEN set and a model named, the
+        mismatch warning compares the override against THAT model's own
+        window — not the first-listed entry's. An override matching the
+        named model's window is CORRECT and must not be flagged (the
+        first-listed comparison warned about a correct override and could
+        hide a real one); one disagreeing with it is flagged, naming the
+        model the comparison used."""
+        endpoint = _model_endpoint(
+            monkeypatch,
+            entries=[
+                {"id": "small-model", "max_model_len": 2048},
+                {"id": "contextual-model", "max_model_len": 65536},
+            ],
+        )
+        monkeypatch.setattr(dp_module, "_WINDOW_WARNED", set())
+        monkeypatch.setattr(dp_module, "DATAPREP_CONTEXTUAL_MODEL", "contextual-model")
+        monkeypatch.setattr(dp_module, "DATAPREP_MAX_MODEL_LEN", 65536)
+        dp_module.logger.warning.reset_mock()
+        window, _ = dp_module._serving_model_window(endpoint, model="contextual-model")
+        assert window == 65536
+        assert dp_module.logger.warning.call_args_list == []
+
+        monkeypatch.setattr(dp_module, "DATAPREP_MAX_MODEL_LEN", 4096)
+        dp_module.logger.warning.reset_mock()
+        window, _ = dp_module._serving_model_window(endpoint, model="contextual-model")
+        assert window == 4096
+        warnings = [str(c.args[0]) for c in dp_module.logger.warning.call_args_list]
+        assert any("DATAPREP_MAX_MODEL_LEN" in w and "contextual-model" in w and "4096" in w for w in warnings)
+
+    def test_override_mismatch_falls_back_to_the_first_listed_window(self, monkeypatch):
+        """#2883: when the named model's own lookup has no answer (the name
+        is unlisted), the comparison falls back to the first-listed entry's
+        window — the only comparison there is — and the warning says the
+        first-listed window is what it used."""
+        endpoint = _model_endpoint(
+            monkeypatch,
+            entries=[
+                {"id": "small-model", "max_model_len": 2048},
+                {"id": "contextual-model", "max_model_len": 65536},
+            ],
+        )
+        monkeypatch.setattr(dp_module, "_WINDOW_WARNED", set())
+        monkeypatch.setattr(dp_module, "DATAPREP_MAX_MODEL_LEN", 4096)
+        dp_module.logger.warning.reset_mock()
+        window, _ = dp_module._serving_model_window(endpoint, model="unlisted-model")
+        assert window == 4096
+        warnings = [str(c.args[0]) for c in dp_module.logger.warning.call_args_list]
+        assert any("DATAPREP_MAX_MODEL_LEN" in w and "2048" in w and "first-listed" in w for w in warnings)
+
+    def test_override_mismatch_names_an_ambiguous_model_as_ambiguous(self, monkeypatch):
+        """An ambiguous named model (its base name fits several ids) decided
+        the comparison by coin flip — the resolver's contract says the
+        consumer must SAY so, and the mismatch warning must not present the
+        first-listed window as confirmed truth ("align the override" would
+        align with a window nobody confirmed)."""
+        endpoint = _model_endpoint(
+            monkeypatch,
+            entries=[
+                {"id": "org-a/granite", "max_model_len": 2048},
+                {"id": "org-b/granite", "max_model_len": 65536},
+            ],
+        )
+        monkeypatch.setattr(dp_module, "_WINDOW_WARNED", set())
+        monkeypatch.setattr(dp_module, "DATAPREP_MAX_MODEL_LEN", 4096)
+        dp_module.logger.warning.reset_mock()
+        window, _ = dp_module._serving_model_window(endpoint, model="granite")
+        assert window == 4096
+        warnings = [str(c.args[0]) for c in dp_module.logger.warning.call_args_list]
+        assert any("DATAPREP_MAX_MODEL_LEN" in w and "2048" in w and "ambiguous" in w for w in warnings)
 
     def test_unknown_window_falls_back_to_the_smallest_profile(self, monkeypatch):
         """Fails closed: defaulting high would size for hardware nobody runs.

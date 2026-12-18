@@ -2883,7 +2883,8 @@ export default {
             this.showNotification(
               this.translate(
                 'admin.operations.runSecurityScan.skipped',
-                `Security scan skipped: ${response.data.reason || 'no file source available'} — review via VL LogSQL instead.`
+                'Security scan skipped: {reason} — review via VL LogSQL instead.',
+                { reason: response.data.reason || 'no file source available' }
               ),
               'warning'
             );

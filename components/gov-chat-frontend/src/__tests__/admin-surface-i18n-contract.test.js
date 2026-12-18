@@ -17,13 +17,7 @@
 
 const path = require('path');
 
-const {
-  deepGet,
-  filesUnder,
-  extractLiteralKeys,
-  missingCatalogueKeys,
-  KNOWN_MISSING_ADMIN_KEYS
-} = require('./helpers/i18nKeys');
+const { deepGet, filesUnder, extractLiteralKeys, missingCatalogueKeys } = require('./helpers/i18nKeys');
 
 const SRC = path.join(__dirname, '..', '..');
 const en = require('../i18n/locales/en.js').default;
@@ -64,13 +58,10 @@ describe('Admin surfaces i18n contract (dashboard + FileDetailsDialog)', () => {
     }
   );
 
-  test('the unguarded remainder is exactly the tracked set (#2913) — neither grows nor lingers', () => {
-    // The widened scan exposed pre-existing catalogue gaps, filed as #2913
-    // (fixing them needs 14-locale text, deliberately out of this change's
-    // scope). This suite's surfaces account for two of them; the nine okf.*
-    // ones belong to okf-surface-i18n-contract's set. Exact equality, no
-    // intersection filter: a NEW missing key, a catalogued key, or a tracked
-    // key whose call site disappeared all turn the suite red.
-    expect(missing).toEqual([...KNOWN_MISSING_ADMIN_KEYS].sort());
+  test('the unguarded remainder is empty (#2913) — no key grows unguarded', () => {
+    // Exact equality against the empty set: a NEW missing key turns the
+    // suite red. Never allow a key here to silence a new failure: fix it
+    // or file it first.
+    expect(missing).toEqual([]);
   });
 });

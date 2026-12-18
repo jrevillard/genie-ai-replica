@@ -3152,7 +3152,7 @@ describe('SSE stream error: the transport text never reaches the client (#2906)'
     queryService.parseChatQnASSELine.mockImplementation((data) => JSON.parse(data));
     queryService.finalizeStreamQuery.mockResolvedValue(undefined);
     axios.post.mockRejectedValue(
-      Object.assign(new Error('connect ECONNREFUSED 10.0.0.5:8888'), { code: 'ECONNREFUSED' })
+      Object.assign(new Error('connect ECONNREFUSED 10.0.0.5:8888'), { code: 'ECONNREFUSED', isAxiosError: true })
     );
 
     const response = await authPost('/api/queries/stream', {
@@ -3185,6 +3185,7 @@ describe('SSE stream error: the transport text never reaches the client (#2906)'
     axios.post.mockRejectedValue(
       Object.assign(new Error('Request failed with status code 422'), {
         code: 'ERR_BAD_REQUEST',
+        isAxiosError: true,
         response: { status: 422 }
       })
     );
@@ -3202,11 +3203,31 @@ describe('SSE stream error: the transport text never reaches the client (#2906)'
     });
   });
 
+  it('a database failure answers the lane sentence, never the database text', async () => {
+    // The database's own errors carry a `response` too (arangojs's
+    // ArangoError carries the response body): their text is an internal
+    // diagnostic like any other, and the upstream-answer exemption is
+    // AXIOS-SPECIFIC for exactly that reason.
+    queryService.initStreamQuery.mockRejectedValue(
+      Object.assign(new Error('collection not found'), {
+        response: { body: { errorMessage: 'collection not found' } }
+      })
+    );
+
+    const response = await authPost('/api/queries/stream', { sessionId: 's1' });
+
+    expect(response.status).toBe(500);
+    expect(response.body.error).toBe('STREAM_ERROR');
+    expect(response.body.message).toBe('the upstream stream ended without an answer');
+    expect(response.body.message).not.toContain('collection not found');
+  });
+
   it('a streamed-translation stream that delivered nothing answers the no-answer sentence', async () => {
     // The unit relay buffers the English source until a unit boundary
     // completes, so the upstream can have SPOKEN while the client holds
     // nothing: the buffered text is dropped when the stream breaks before
     // the flush. The sentence follows what the client HOLDS.
+    process.env.STREAMING_TRANSLATION_ENABLED = '1';
     translationService.init.mockResolvedValue(undefined);
     translationService.translateMarkdown.mockResolvedValue('Bonjour.');
     const mockStream = legacyStreamHarness();
@@ -3230,11 +3251,13 @@ describe('SSE stream error: the transport text never reaches the client (#2906)'
       code: 'CHATQNA_STREAM_ERROR'
     });
     expect(response.text).not.toContain(RAW_TRANSPORT_TEXT);
+    delete process.env.STREAMING_TRANSLATION_ENABLED;
   });
 
   it('a streamed-translation stream that delivered a unit answers the terminated sentence', async () => {
     // The same lane with the relay ACTIVE and a unit delivered: the client
     // holds part of an answer, so it is told the stream terminated.
+    process.env.STREAMING_TRANSLATION_ENABLED = '1';
     translationService.init.mockResolvedValue(undefined);
     translationService.translateMarkdown.mockResolvedValue('Bonjour.');
     const mockStream = legacyStreamHarness();
@@ -3256,6 +3279,7 @@ describe('SSE stream error: the transport text never reaches the client (#2906)'
       code: 'CHATQNA_STREAM_ERROR'
     });
     expect(response.text).not.toContain(RAW_TRANSPORT_TEXT);
+    delete process.env.STREAMING_TRANSLATION_ENABLED;
   });
 });
 

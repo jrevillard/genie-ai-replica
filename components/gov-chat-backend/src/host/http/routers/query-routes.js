@@ -167,6 +167,16 @@ const interruptedMetadata = (captured) => ({ ...(captured || emptyStreamMetadata
 const streamFailureMessage = (clientHasAnswer) =>
   clientHasAnswer ? 'the upstream stream terminated' : SEAM_NO_ANSWER_MESSAGE;
 
+// Did the UPSTREAM answer (an HTTP response), as opposed to failing on the
+// wire or before the call? Only an answer keeps its own prose on the wire
+// (the recorded V02 contract: a 422 becomes an SSE error frame carrying the
+// upstream's status).
+//
+// The test is AXIOS-SPECIFIC on purpose: the database's own errors carry a
+// `response` too (arangojs's ArangoError carries the response body), and
+// their text is an internal diagnostic like any other.
+const upstreamAnswered = (error) => Boolean(error?.isAxiosError && error?.response);
+
 module.exports = (queryService) => {
   // Apply authentication middleware to all routes
   router.use(keycloakAuthMiddleware.authenticate);
@@ -789,18 +799,18 @@ module.exports = (queryService) => {
         } else {
           // The upstream ANSWERED (chatqna refused the turn): the recorded
           // V02 contract has the client see the upstream's status prose — a
-          // 422 becomes an SSE error frame with it. A transport or setup
-          // failure never reaches the client with its raw text (the refused
-          // socket, its address): the lane's user-facing sentence answers,
-          // and nothing could have reached the client anyway — the only
-          // awaits in this block precede the upstream call.
-          const message = error.response ? error.message : SEAM_NO_ANSWER_MESSAGE;
+          // 422 becomes an SSE error frame with it. Every other failure
+          // (transport, setup, the database) never reaches the client with
+          // its raw text: the lane's user-facing sentence answers, and
+          // nothing could have reached the client anyway — the only awaits
+          // in this block precede the upstream call.
+          const message = upstreamAnswered(error) ? error.message : SEAM_NO_ANSWER_MESSAGE;
           res.status(500).json({ error: 'STREAM_ERROR', message });
         }
       } else {
         // The same contract on the SSE frame: the upstream's answer keeps its
-        // recorded prose, a transport failure answers the lane's vocabulary.
-        const message = error.response ? error.message : SEAM_NO_ANSWER_MESSAGE;
+        // recorded prose, every other failure answers the lane's vocabulary.
+        const message = upstreamAnswered(error) ? error.message : SEAM_NO_ANSWER_MESSAGE;
         writeSSEFrame(res, { type: 'error', message, code: 'STREAM_ERROR' });
         res.end();
       }

@@ -1022,6 +1022,7 @@ const Map<String, dynamic> arLocale = {
     "processingError": "خطأ في معالجة طلبك.",
     "unsupportedLanguage": 'هذه اللغة غير متاحة في هذا التثبيت.',
     "noResponse": "لم يتم تلقي أي رد.",
+    "streamTimeout": "لا يستجيب المساعد — انتهت مهلة الطلب.",
     "attachFile": "إرفاق ملف",
     "fileTooLarge": "الملف كبير جداً. الحجم الأقصى هو {maxSize}.",
     "saveChat": "حفظ المحادثة",

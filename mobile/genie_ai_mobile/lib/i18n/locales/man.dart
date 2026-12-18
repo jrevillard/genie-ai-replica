@@ -1021,6 +1021,7 @@ const Map<String, dynamic> manLocale = {
     "unsupportedLanguage":
         'This language is not available for this deployment.',
     "noResponse": "No response received.",
+    "streamTimeout": "Dɛmɔgɔ tɛ a jaabi la — sɛbɛnni in ka tuma dan.",
     "attachFile": "Kaito dii",
     "fileTooLarge": "Kaito baa tiyaata. A ka kanyaming le {maxSize} koto.",
     "saveChat": "Kumoo mara",

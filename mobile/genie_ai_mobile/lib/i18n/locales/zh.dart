@@ -925,6 +925,7 @@ const Map<String, dynamic> zhLocale = {
     "processingError": "处理您的请求时出错。",
     "unsupportedLanguage": '此语言在当前部署中不可用。',
     "noResponse": "未收到回复。",
+    "streamTimeout": "助手没有响应——请求已超时。",
     "attachFile": "附加文件",
     "fileTooLarge": "文件过大。最大大小为 {maxSize}。",
     "saveChat": "保存聊天",

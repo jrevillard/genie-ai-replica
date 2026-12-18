@@ -4,9 +4,11 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:genie_ai_mobile/components/shared/notification_host.dart';
 import 'package:genie_ai_mobile/main.dart';
 import 'package:genie_ai_mobile/services/connectivity_service.dart';
 import 'package:genie_ai_mobile/services/genie_ai_config.dart';
+import 'package:genie_ai_mobile/services/notification_service.dart';
 import 'package:http/http.dart' as http;
 
 import 'helpers/chatbot_harness.dart';
@@ -223,5 +225,21 @@ void main() {
     // must keep the question off the wire — a drop of the `serviceCount`
     // argument would empty the count and let this send through.
     expect(mock.bodies, isEmpty);
+  });
+
+  testWidgets('the app shell draws NotificationService events', (tester) async {
+    addTearDown(NotificationService.resetForTesting);
+    await pumpMainScreen(
+      tester,
+      QuickHelpTreeMockClient(quickHelpTreeFixture()),
+    );
+
+    expect(find.byType(NotificationHost), findsOneWidget);
+
+    NotificationService.info('shell notice');
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(find.text('shell notice'), findsOneWidget);
   });
 }

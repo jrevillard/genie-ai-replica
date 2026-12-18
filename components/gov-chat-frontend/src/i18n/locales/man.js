@@ -346,7 +346,7 @@ export default {
         success: 'Kantari ñiningo benta',
         loading: 'A ka kantari ñiningo ke...',
         refreshFailed: 'Filiya benta, koma kijeraalu fiti mang ben',
-        skipped: 'Security scan skipped: {reason} — review via VL LogSQL instead.'
+        skipped: 'Security scan skipped: {reason} — VL LogSQL kono review ke.'
       },
       cancel: 'A bula',
       save: 'Yailamawol mara'
@@ -1610,7 +1610,7 @@ export default {
     },
     confirm: {
       killCrawlTitle: 'Crawl faha kilaa',
-      killCrawl: 'Are you sure you want to stop this crawling task? Partial data may be saved.',
+      killCrawl: 'Crawling task shoh stop ka u sure? Partial data marata na ken.',
       ingest: 'I lafiya la ka nying fayiloo dung le ti? Nying si data lataramoo damina.',
       retract: 'I lafiya la ka nying fayiloo bota le ti?',
       delete: 'I lafiya la ka nying fayiloo fiti abada le ti? Nying kwoo mang si murung.',

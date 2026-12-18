@@ -58,8 +58,9 @@ function isRefusedRequest(error) {
 // pause card. NEVER "the last message" — the send flow pushes the user
 // message and the new bot placeholder before the pause is abandoned, so the
 // holder is then not last, and a last-only write lands on the wrong bubble.
-// One home for the identity rule (beginAgentResume, agentPauseRefused and
-// abandonAgentPause all read it).
+// The synchronous paths read it (abandonAgentPause). An async answer must
+// not: it matches the card it was dispatched for by pause id
+// (pauseHolderById below), never the newest card of whatever is open then.
 function pauseHolder(messages) {
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];

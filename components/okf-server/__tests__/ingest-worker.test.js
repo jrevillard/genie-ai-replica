@@ -469,6 +469,36 @@ describe('ingestWorker._processOneJob (content-only — claim a parsed meta row 
     expect(conceptMeta.upsertConceptMeta).not.toHaveBeenCalled();
   });
 
+  test('a 429 un-count refused by a LEGACY pre-lease claim is not called released/reclaimed', async () => {
+    // The same rolling-upgrade window the release covers (#2932): a row
+    // claimed by the pre-lease code carries worker_claimed_at without a
+    // nonce, so this lane's nonce-conditional un-count CAS could never
+    // match it. The claim is NOT gone — the log must say a legacy claim
+    // holds the row, not that it was already released.
+    programQueries([
+      { repo_id: REPO, concept_id: 'a', graph_name: `OKF_${REPO}`, frontmatter: {}, body: '# a', ingest_attempts: 1 }
+    ]);
+    const busy = Object.assign(new Error('429'), { response: { status: 429 } });
+    authedAxios.post.mockResolvedValueOnce({ status: 200 }); // retract OK — drive the failure through the KICK
+    authedAxios.post.mockRejectedValue(busy);
+    const programmed = mockDb.query.getMockImplementation();
+    mockDb.query.mockImplementation(async (q) => {
+      const text = queryText(q);
+      if (text.includes('ingest_attempts: MAX([')) {
+        return { all: async () => [] }; // the un-count CAS matches nothing
+      }
+      if (text.includes('nonce ==')) {
+        return { all: async () => [{ legacy: true }] }; // the probe: the claim carries no nonce
+      }
+      return programmed(q);
+    });
+    const res = await worker._processOneJob();
+    expect(res).toEqual({ outcome: 'busy', concept_id: 'a' });
+    const warns = logLines().map((l) => l.message);
+    expect(warns.some((m) => m.includes('legacy pre-lease claim'))).toBe(true);
+    expect(warns.some((m) => m.includes('claim already released/reclaimed'))).toBe(false);
+  });
+
   // Issue #1391: the unclaim UPDATE races concurrent meta writers (rocksDB
   // 1200 write-write conflict). A single best-effort write that loses the
   // race leaves a GHOST claim — the row counts as in-flight in the fair pick

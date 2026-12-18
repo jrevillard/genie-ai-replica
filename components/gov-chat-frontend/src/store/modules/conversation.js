@@ -678,8 +678,21 @@ const actions = {
         // binding, a second client): the WINNER owns the turn — the loser's
         // POST answered 409 and never opened an SSE, so its stream
         // terminates as a no-op. The shared onError's failStream would mark
-        // the winner's in-flight answer errored mid-stream.
-        if (error?.code === 'PAUSE_ALREADY_DECIDED') return;
+        // the winner's in-flight answer errored mid-stream, so this branch
+        // never calls it. The refusal still renders on the card (#2875): a
+        // second device's card is NOT the winner's turn, it stays on screen
+        // and every re-tap fails identically in silence without it. After a
+        // local acceptance beginAgentResume already removed the card, so
+        // agentPauseRefused no-ops for the double-tap loser.
+        if (error?.code === 'PAUSE_ALREADY_DECIDED') {
+          commit('status/setOnline', null, { root: true });
+          commit(
+            'agentPauseRefused',
+            error.message ||
+              t('chatbot.agentPause.decisionFailed', 'The decision could not be delivered. Please try again.')
+          );
+          return;
+        }
         // Every other 4xx is a refusal the endpoint wrote a reason for
         // (410 expired naming the lifetime, 404 a foreign or missing
         // turn): the reason renders on the card. The deployment answered —

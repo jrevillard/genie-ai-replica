@@ -99,6 +99,10 @@ jest.mock('@/services/repoOkfService', () => ({
     update: jest.fn(),
     getMetrics: jest.fn(),
     reingestFailed: jest.fn(),
+    renameConcept: jest.fn(),
+    resplit: jest.fn(),
+    splitConcept: jest.fn(),
+    autocorrect: jest.fn(),
     scanConceptPii: jest.fn(),
     startRepoPiiScan: jest.fn(),
     getRepoPiiScan: jest.fn(),
@@ -190,6 +194,37 @@ describe('repo/lifecycle/version/validation pass-throughs', () => {
     repoOkfService.mintVersion.mockRejectedValueOnce(new Error('gate'));
     await store.dispatch('okf/mintVersion', { repoId: 'r1', body: {} });
     expect(store.state.okf.error).toBe('gate');
+    // The ten remaining setError sites (#2892) follow the same shape: a
+    // messageless rejection stores null, never an English literal.
+    const cases = [
+      ['createFromCrawl', () => c2o.convertCrawlToOkf.mockRejectedValueOnce(new Error()), { fileId: 'f1' }],
+      ['createRepo', () => okfRepoOps.createRepo.mockRejectedValueOnce(new Error()), { name: 'repo' }],
+      ['createConcept', () => okfRepoOps.addConcept.mockRejectedValueOnce(new Error()), { repoId: 'r1', title: 't' }],
+      [
+        'renameConcept',
+        () => repoOkfService.renameConcept.mockRejectedValueOnce(new Error()),
+        { repoId: 'r1', conceptId: 'c1', newName: 'n' }
+      ],
+      [
+        'deleteConcept',
+        () => okfRepoOps.deleteConcept.mockRejectedValueOnce(new Error()),
+        { repoId: 'r1', conceptId: 'c1' }
+      ],
+      ['reingestFailed', () => repoOkfService.reingestFailed.mockRejectedValueOnce(new Error()), { repoId: 'r1' }],
+      ['saveFrontmatter', () => conceptService.get.mockRejectedValueOnce(new Error()), { repoId: 'r1', shape: {} }],
+      ['resplitRepo', () => repoOkfService.resplit.mockRejectedValueOnce(new Error()), { repoId: 'r1', mode: 'auto' }],
+      [
+        'splitConcept',
+        () => repoOkfService.splitConcept.mockRejectedValueOnce(new Error()),
+        { repoId: 'r1', conceptId: 'c1' }
+      ],
+      ['autocorrectRepo', () => repoOkfService.autocorrect.mockRejectedValueOnce(new Error()), { repoId: 'r1' }]
+    ];
+    for (const [action, arm, payload] of cases) {
+      arm();
+      await store.dispatch(`okf/${action}`, payload);
+      expect([action, store.state.okf.error]).toEqual([action, null]);
+    }
   });
 
   it('mintVersion passes through; failures map MINT_FAILED', async () => {

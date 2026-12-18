@@ -17,7 +17,7 @@
 
 const path = require('path');
 
-const { deepGet, filesUnder, extractLiteralKeys } = require('./helpers/i18nKeys');
+const { deepGet, filesUnder, extractLiteralKeys, KNOWN_MISSING_CATALOGUE_KEYS } = require('./helpers/i18nKeys');
 
 const SRC = path.join(__dirname, '..', '..');
 const en = require('../i18n/locales/en.js').default;
@@ -39,13 +39,35 @@ describe('Admin surfaces i18n contract (dashboard + FileDetailsDialog)', () => {
     // "the old >=20 floor still passed when the set dropped 21→20"). A key
     // dropped from a surface must be a conscious bump of this number, not a
     // silently shrinking guard.
-    expect(used.length).toBe(287);
+    expect(used.length).toBe(337);
+    // The extraction spans lines (#2886/#2893): these keys are authored on
+    // their own line after `translate(`, so the old per-line scan never saw
+    // them and their catalogue existence went unguarded.
+    expect(used).toContain('admin.documents.ingestQueuedSuccess');
+    expect(used).toContain('details.tabs.dashboardHint');
   });
 
-  test.each(used)('%s exists in the shipped en catalogue as a non-empty string', (key) => {
-    const v = deepGet(en, key);
-    if (typeof v !== 'string' || v.length === 0) {
-      throw new Error(`"${key}" (referenced at ${literal.get(key)}) is not a non-empty catalogue string`);
+  test.each(used.filter((k) => !KNOWN_MISSING_CATALOGUE_KEYS.has(k)))(
+    '%s exists in the shipped en catalogue as a non-empty string',
+    (key) => {
+      const v = deepGet(en, key);
+      if (typeof v !== 'string' || v.length === 0) {
+        throw new Error(`"${key}" (referenced at ${literal.get(key)}) is not a non-empty catalogue string`);
+      }
     }
+  );
+
+  test('the unguarded remainder is exactly the tracked set (#2913) — neither grows nor lingers', () => {
+    // The widened scan exposed 11 pre-existing catalogue gaps, filed as #2913
+    // (fixing them needs 14-locale text, deliberately out of this change's
+    // scope). This ratchet is what keeps the exclusion honest: a NEW missing
+    // key turns the suite red instead of being silently absorbed, and a key
+    // that gets catalogued stays red until it is removed from the shared set.
+    const missing = used.filter((k) => {
+      const v = deepGet(en, k);
+      return typeof v !== 'string' || v.length === 0;
+    });
+    const tracked = [...KNOWN_MISSING_CATALOGUE_KEYS].filter((k) => used.includes(k)).sort();
+    expect(missing).toEqual(tracked);
   });
 });

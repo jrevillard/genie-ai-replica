@@ -54,6 +54,13 @@ function filesUnder(src, p, acc = []) {
  * that share this helper count the same call sites. The pattern decides the
  * namespace: pass /(translate|\$t)\(\s*['"`](okf[A-Za-z0-9_.]*)['"`]/ to
  * anchor on okf.*, or the prefix-free form for whole-surface contracts.
+ *
+ * The scan runs over the WHOLE source, not line by line (#2886/#2893): the
+ * patterns separate the call from its key with \s*, which spans newlines, so
+ * a key authored on its own line after `translate(` is a live reference like
+ * any other. A per-line scan silently dropped those call sites from every
+ * contract that imports this helper, shrinking the guarded set while the
+ * pinned count stayed green.
  */
 function extractLiteralKeys(files, pattern, base) {
   // matchAll requires a global regex; accept plain patterns from callers.
@@ -64,13 +71,38 @@ function extractLiteralKeys(files, pattern, base) {
       .readFileSync(f, 'utf8')
       .replace(/\/\*[\s\S]*?\*\//g, ' ')
       .replace(/(^|[^:])\/\/[^\n]*/g, '$1 ');
-    src.split(/\r?\n/).forEach((line, i) => {
-      for (const m of line.matchAll(re)) {
-        if (!literal.has(m[1])) literal.set(m[1], `${path.relative(base, f)}:${i + 1}`);
+    for (const m of src.matchAll(re)) {
+      if (!literal.has(m[1])) {
+        const line = src.slice(0, m.index).split('\n').length;
+        literal.set(m[1], `${path.relative(base, f)}:${line}`);
       }
-    });
+    }
   }
   return literal;
 }
 
-module.exports = { flattenKeys, deepGet, filesUnder, extractLiteralKeys };
+/**
+ * Keys the whole-source extraction (#2886/#2893) finds referenced but the en
+ * catalogue does not carry yet (#2913). They are PRE-EXISTING gaps, not
+ * regressions of the extraction: each is a live translate() call site
+ * rendering its English fallback in every locale. The contract suites exclude
+ * them from the per-key existence assertion, and a ratchet test in each suite
+ * requires the measured remainder to equal this set EXACTLY — a new gap fails
+ * the suite, and a key that gets catalogued fails until its line is removed
+ * here. Never add a key to silence a NEW failure: fix it or file it first.
+ */
+const KNOWN_MISSING_CATALOGUE_KEYS = new Set([
+  'admin.operations.runSecurityScan.skipped',
+  'details.confirm.killCrawl',
+  'okf.editor.autocorrect.staleAfterTip',
+  'okf.glossary.cloneSource',
+  'okf.publish.piiScanError',
+  'okf.steps.publish.noFrontmatter',
+  'okf.testingLab.advisor.none',
+  'okf.testingLab.error.runTimeout',
+  'okf.testingLab.suites.batchEmpty',
+  'okf.testingLab.teach.explainNone',
+  'okf.validation.tip.list'
+]);
+
+module.exports = { flattenKeys, deepGet, filesUnder, extractLiteralKeys, KNOWN_MISSING_CATALOGUE_KEYS };

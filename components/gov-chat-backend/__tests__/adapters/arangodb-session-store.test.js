@@ -177,8 +177,6 @@ describe('adapters/arangodb session-store', () => {
     // analytics-collection count applies must guard the COLLECT here, in the
     // distinctUsers subquery.
     const block = query.slice(query.indexOf('LET distinctUsers'), query.indexOf('LET avgSessionDuration'));
-    const filterAt = block.indexOf('FILTER session.userId != null AND session.userId != ""');
-    expect(filterAt).toBeGreaterThan(-1);
-    expect(filterAt).toBeLessThan(block.indexOf('COLLECT userId = session.userId'));
+    expect(block).toMatch(/FILTER session\.userId != null AND session\.userId != ""\s+COLLECT userId = session\.userId/);
   });
 });

@@ -153,6 +153,30 @@ async function refuseUnsupportedLanguage(targetLanguage) {
 // agentic-003).
 const interruptedMetadata = (captured) => ({ ...(captured || emptyStreamMetadata()), answer_interrupted: true });
 
+// The client's sentence for a broken legacy chatqna stream.
+//
+// The raw transport text (socket hang up, proxy wording, socket paths) is an
+// operator diagnostic: it stays in the log and never reaches the client. The
+// discriminator is what the CLIENT HOLDS, not how the stream ended — the same
+// shape #2887 gave the agent seam:
+//   - the client holds no answer → the shared no-answer sentence, the one this
+//     lane's clean-end path already answers;
+//   - the client holds part of an answer → the upstream died mid-answer: it
+//     is told the stream terminated, never how the socket died, and never
+//     that nothing arrived.
+const streamFailureMessage = (clientHoldsAnswer) =>
+  clientHoldsAnswer ? 'the upstream stream terminated' : SEAM_NO_ANSWER_MESSAGE;
+
+// Did the UPSTREAM answer (an HTTP response), as opposed to failing on the
+// wire or before the call? Only an answer keeps its own prose on the wire
+// (the recorded V02 contract: a 422 becomes an SSE error frame carrying the
+// upstream's status).
+//
+// The test is AXIOS-SPECIFIC on purpose: the database's own errors carry a
+// `response` too (arangojs's ArangoError carries the response body), and
+// their text is an internal diagnostic like any other.
+const upstreamAnswered = (error) => Boolean(error?.isAxiosError && error?.response);
+
 module.exports = (queryService) => {
   // Apply authentication middleware to all routes
   router.use(keycloakAuthMiddleware.authenticate);
@@ -674,17 +698,33 @@ module.exports = (queryService) => {
       stream.on('error', (error) => {
         cleanupKeepalive();
         logger.error('QueryService.opea_stream_error', { error: error.message, queryId });
+        // The raw transport text stays in the log above (the operator's
+        // diagnostic); the client answers the lane's user-facing vocabulary —
+        // the shared no-answer sentence when it holds no answer, the
+        // terminated sentence when it holds part of one.
+        // Did any answer text reach the CLIENT? The two paths answer the
+        // question differently: without the relay every chunk is written as it
+        // arrives, so the answer text IS what the client holds; with the relay
+        // the English source is buffered until a unit boundary completes, so
+        // the upstream can have spoken while the client holds nothing (the
+        // buffered text is dropped when the stream breaks before the flush).
+        // The broken stream's sentence turns on this fact, never on what the
+        // upstream said.
+        const clientHoldsAnswer = streamRelay ? streamRelay.hasDeliveredContent() : fullResponseText !== '';
+        const message = streamFailureMessage(clientHoldsAnswer);
         if (!res.headersSent) {
-          res.status(502).json({ error: 'CHATQNA_STREAM_ERROR', message: error.message });
+          // The deployed order writes the SSE headers before the upstream
+          // call, so the response is already an SSE stream here; the branch
+          // is the guard for a future reorder, and it answers the same
+          // sentence.
+          res.status(502).json({ error: 'CHATQNA_STREAM_ERROR', message });
         } else {
           // Marked handled: the error frame IS the terminal (error frame then
           // end — no metadata, no done), and the `res.on('close')` listener
           // above must not turn the already-errored stream into a partial
           // save.
           doneState.handled = true;
-          res.write(
-            `data: ${JSON.stringify({ type: 'error', message: error.message, code: 'CHATQNA_STREAM_ERROR' })}\n\n`
-          );
+          writeSSEFrame(res, { type: 'error', message, code: 'CHATQNA_STREAM_ERROR' });
           res.end();
         }
       });
@@ -742,6 +782,15 @@ module.exports = (queryService) => {
         // would be written to a destroyed socket — an error nobody reads.
         return;
       }
+      // The upstream ANSWERED (chatqna refused the turn): the recorded
+      // V02 contract has the client see the upstream's status prose — a
+      // 422 becomes an SSE error frame with it. Every other failure
+      // (transport, setup, the database) never reaches the client with
+      // its raw text: the lane's user-facing sentence answers, and
+      // nothing could have reached the client anyway — the only awaits
+      // in this block precede the upstream call.
+      const message = upstreamAnswered(error) ? error.message : SEAM_NO_ANSWER_MESSAGE;
+
       if (!res.headersSent) {
         if (error.statusCode === 401) {
           // An expired/invalid bearer caught during fan-out
@@ -756,11 +805,18 @@ module.exports = (queryService) => {
           res.status(error.statusCode).json({ error: error.code, message: error.message });
         } else if (error.code === 'ECONNABORTED' || error.code === 'ERR_CANCELED') {
           res.status(504).json({ error: 'CHATQNA_UNAVAILABLE', message: 'ChatQnA service unavailable or timed out' });
+        } else if (respondTypedError(res, error, 'QueryService.stream_client_error')) {
+          // A CALLER error (the 400 of an invalid request): it names what
+          // the caller must fix. It is not an internal diagnostic and never
+          // an upstream failure — the upstream was never called. (No query
+          // id in the log: the failure precedes the query's own creation.)
         } else {
-          res.status(500).json({ error: 'STREAM_ERROR', message: error.message });
+          res.status(500).json({ error: 'STREAM_ERROR', message });
         }
       } else {
-        res.write(`data: ${JSON.stringify({ type: 'error', message: error.message, code: 'STREAM_ERROR' })}\n\n`);
+        // The same contract on the SSE frame: the upstream's answer keeps its
+        // recorded prose, every other failure answers the lane's vocabulary.
+        writeSSEFrame(res, { type: 'error', message, code: 'STREAM_ERROR' });
         res.end();
       }
     }
@@ -989,11 +1045,16 @@ module.exports = (queryService) => {
         return;
       }
       if (error.statusCode === 401) {
+        // A typed auth refusal (the bearer is invalid or expired): its own
+        // message is the client's to read.
         res.status(401).json({ error: 'UNAUTHENTICATED', message: error.message });
       } else if (error.statusCode && error.code) {
         res.status(error.statusCode).json({ error: error.code, message: error.message });
       } else {
-        res.status(500).json({ message: error.message });
+        // The raw text is already in the log line above (the operator's
+        // diagnostic): the client gets a fixed sentence, never internal
+        // detail from a throw below the relay.
+        res.status(500).json({ message: 'Internal server error' });
       }
     }
   });
@@ -1317,7 +1378,13 @@ module.exports = (queryService) => {
       const query = await queryService.createQuery(queryData, { authorization: req.headers.authorization }, options);
       res.status(201).json(query);
     } catch (error) {
-      logger.error(`Error creating query: ${error.message}`, { stack: error.stack });
+      // A caller error is an expected outcome, not a fault: the admin
+      // error-rate tile counts ERROR lines.
+      if (isClientError(error)) {
+        logger.warn(`Error creating query: ${error.message}`);
+      } else {
+        logger.error(`Error creating query: ${error.message}`, { stack: error.stack });
+      }
       // Review 2026-10-29 round 3: a bearer failure caught while resolving the
       // OKF fan-out posture (OkfAuthzUnauthorizedError, statusCode 401)
       // propagates — the same error already maps to 401 on the streaming path;
@@ -1347,6 +1414,12 @@ module.exports = (queryService) => {
       // carries `body`, never `code`).
       if (error.statusCode && error.code) {
         return res.status(error.statusCode).json({ error: error.code, message: error.message });
+      }
+      // A CALLER error without a machine code (a ValidationError): it names
+      // what the caller must fix, so it keeps its own status and message.
+      // No query id exists yet: the failure precedes the query's creation.
+      if (respondTypedError(res, error, 'QueryService.create_query_client_error')) {
+        return;
       }
       res.status(500).json({ message: error.message });
     }

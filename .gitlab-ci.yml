@@ -5247,9 +5247,10 @@ test:backend-arango:
     - cd "$CI_PROJECT_DIR/components/gov-chat-backend"
     - mkdir -p reports
     # The whole integration directory: the husk gate, the sibling tree suite,
-    # the dashboard aggregate suite and the provisioning lookups suite — they
-    # share the lifecycle scaffolding (helpers/arango.js) and therefore the
-    # same wait-for-server safety — at zero extra services.
+    # the dashboard aggregate suite and the provisioning lookups suite, plus
+    # (#2909) the Keycloak and Redis connector suites — the latter two skip
+    # without their URL variables but share the lifecycle discipline (the
+    # checked stale-drop) and the same wait-for-server safety.
     # Capped like every other jest invocation (the worker-memory contract):
     # four files run in the two workers the cap allows — a worker whose
     # heap crosses --workerIdleMemoryLimit is recycled, so the file count
@@ -5398,6 +5399,10 @@ test:docrepo-dataprep:
       changes:
         - "components/gov-chat-backend/src/host/identity/**/*"
         - "components/gov-chat-backend/src/adapters/arangodb/**/*"
+        # The file store the erasure flow wires for its uploads cleanup.
+        - "components/gov-chat-backend/src/adapters/local-fs/**/*"
+        # The JIT whitelist whose shape updateOwnProfile forwards.
+        - "components/gov-chat-backend/src/domain/user/**/*"
         - "components/gov-chat-backend/__tests__/integration/**/*"
         - "configs/keycloak/**/*"
         - "components/shared/**/*"
@@ -5472,6 +5477,9 @@ test:backend-redis:
         - "components/gov-chat-backend/src/adapters/redis/**/*"
         - "components/gov-chat-backend/src/host/chat/translation-service.js"
         - "components/gov-chat-backend/src/domain/translation/translation-cache-key.js"
+        # The invalidation publisher: the suite pins its channel, its
+        # payload shape and the delivery itself.
+        - "components/gov-chat-backend/src/host/identity/user-provisioning-service.js"
         - "components/gov-chat-backend/__tests__/integration/**/*"
         - "components/gov-chat-backend/package.json"
         - "components/gov-chat-backend/package-lock.json"

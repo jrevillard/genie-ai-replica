@@ -471,6 +471,21 @@ describe('PUT /api/me', () => {
     expect(response.body.message).toBe('Internal server error');
   });
 
+  it('should return 409 when Keycloak reports a duplicate email', async () => {
+    // The typed Keycloak 409 is genuinely reachable since the Account API
+    // contract fix — a duplicate email must reach the client as a
+    // conflict, not as the generic 500.
+    const error = new Error('Conflict in Keycloak operation (e.g. duplicate email)');
+    error.status = 409;
+    keycloakProxyService.updateOwnProfile.mockRejectedValue(error);
+
+    const response = await authPut('/api/me', { email: 'taken@example.org' });
+
+    expect(response.status).toBe(409);
+    expect(response.body.success).toBe(false);
+    expect(response.body.message).toContain('duplicate email');
+  });
+
   it('should return 404 when user not found', async () => {
     const error = new Error('User not found');
     error.status = 404;

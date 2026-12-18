@@ -203,6 +203,7 @@ describeWithServices('the Keycloak admin/account contract (against a real Keyclo
   let carolId;
   let tmpUploadDir;
   let erasureTombstoneKey;
+  let savedEnv;
 
   beforeAll(async () => {
     await Promise.all([pollUntilReady(), recreateDatabase(ARANGO_TEST_URL, DB_NAME, AUTH)]);
@@ -301,7 +302,15 @@ describeWithServices('the Keycloak admin/account contract (against a real Keyclo
     // --- stage the env the service reads, THEN load it ---
     // The proxy service reads KEYCLOAK_URL/REALM at load and the minter's
     // endpoints lazily; the profile service singleton mkdirs UPLOAD_DIR at
-    // construction. Everything must stand before the first require.
+    // construction. Everything must stand before the first require. The
+    // staged keys are saved and restored in afterAll: files in one jest
+    // worker share env, and a later file in the same run must not inherit
+    // the throwaway realm's wiring.
+    savedEnv = Object.fromEntries(
+      ['KEYCLOAK_URL', 'KEYCLOAK_REALM', 'KEYCLOAK_PROXY_CLIENT_ID', 'KEYCLOAK_PROXY_CLIENT_SECRET', 'UPLOAD_DIR'].map(
+        (key) => [key, process.env[key]]
+      )
+    );
     process.env.KEYCLOAK_URL = KEYCLOAK_TEST_URL;
     process.env.KEYCLOAK_REALM = REALM;
     process.env.KEYCLOAK_PROXY_CLIENT_ID = PROXY_CLIENT_ID;
@@ -336,6 +345,13 @@ describeWithServices('the Keycloak admin/account contract (against a real Keyclo
   }, HOOK_TIMEOUT_MS);
 
   afterAll(async () => {
+    for (const [key, value] of Object.entries(savedEnv || {})) {
+      if (value === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = value;
+      }
+    }
     try {
       // A fresh mint: the bootstrap token is long dead by the time the
       // suite ends (60s lifespan), and the throwaway realm must not

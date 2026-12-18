@@ -30,12 +30,22 @@ const describeWithRedis = REDIS_TEST_URL ? describe : describe.skip;
 describeWithRedis('the redis cache-client contract (against a real Redis)', () => {
   let createRedisCacheClient;
   let clients;
+  let savedEnv;
 
   beforeAll(async () => {
     // The factory resolves the endpoint from the TRANSLATION_CACHE_* env
     // at call time — one resolver, so every client on the instance dials
     // the same server for the same setting.
     const parsed = new URL(REDIS_TEST_URL);
+    // The staged keys are saved and restored in afterAll: files in one
+    // jest worker share env, and a later file in the same run must not
+    // inherit this suite's endpoint.
+    savedEnv = Object.fromEntries(
+      ['TRANSLATION_CACHE_HOST', 'TRANSLATION_CACHE_PORT', 'TRANSLATION_CACHE_PASSWORD'].map((key) => [
+        key,
+        process.env[key]
+      ])
+    );
     process.env.TRANSLATION_CACHE_HOST = parsed.hostname;
     process.env.TRANSLATION_CACHE_PORT = String(parsed.port || 6379);
     if (parsed.password) process.env.TRANSLATION_CACHE_PASSWORD = parsed.password;
@@ -65,11 +75,25 @@ describeWithRedis('the redis cache-client contract (against a real Redis)', () =
   function client(options) {
     const created = createRedisCacheClient(options);
     clients.push(created);
-    return new Promise((resolve, reject) => {
-      created.once('error', reject);
+    return new Promise((resolve) => {
+      // ioredis retries through transient handshake failures; the helper
+      // must not fail on an error the resilience contract itself recovers
+      // from, so 'error' never rejects — the wait is bounded by the test
+      // timeout, and the afterEach quit covers the connection either way.
+      created.on('error', () => {});
       created.once('ready', () => resolve(created));
     });
   }
+
+  afterAll(async () => {
+    for (const [key, value] of Object.entries(savedEnv || {})) {
+      if (value === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = value;
+      }
+    }
+  });
 
   it('dials the endpoint REDIS_TEST_URL names', async () => {
     const parsed = new URL(REDIS_TEST_URL);

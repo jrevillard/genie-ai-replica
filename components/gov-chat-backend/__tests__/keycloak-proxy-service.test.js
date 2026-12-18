@@ -817,7 +817,7 @@ describe('keycloak-proxy-service', () => {
       const currentRepresentation = { username: 'jdoe', email: 'old@test.com', firstName: 'Jane' };
       global.fetch = jest
         .fn()
-        .mockResolvedValueOnce({ ok: true, status: 200, json: async () => currentRepresentation })
+        .mockResolvedValueOnce({ ok: true, status: 200, text: async () => JSON.stringify(currentRepresentation) })
         .mockResolvedValueOnce(mockOkResponse(204));
 
       await keycloakProxyService.updateOwnProfile('user-access-token', { email: 'new@test.com' });
@@ -846,7 +846,7 @@ describe('keycloak-proxy-service', () => {
     it('should throw on Account API write error', async () => {
       global.fetch = jest
         .fn()
-        .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ username: 'jdoe' }) })
+        .mockResolvedValueOnce({ ok: true, status: 200, text: async () => JSON.stringify({ username: 'jdoe' }) })
         .mockResolvedValueOnce({ ok: false, status: 409, text: async () => 'Duplicate email' });
 
       await expect(keycloakProxyService.updateOwnProfile('token', { email: 'dup@test.com' })).rejects.toThrow(

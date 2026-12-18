@@ -1468,5 +1468,101 @@ describe('UserProvisioningService', () => {
       await expect(userProvisioningService.provisionUser(token)).rejects.toThrow('unique constraint violated');
       expect(mockDb.query.mock.calls.length).toBe(6); // tomb + read + legacy + INSERT + re-read + INSERT
     });
+
+    it('gates the recovery re-read when it names a soft-deleted document (#2889)', async () => {
+      // The INSERT loses the unique-index race and the winner is
+      // soft-deleted by the time the recovery re-read runs: the updateDoc
+      // was built from the FIRST read (isReactivation false), so the
+      // re-targeted write would refresh a deleted document without the
+      // reactivation gate (#1438's shape). The gate runs on the re-read's
+      // target; on a pass the write carries the reactivation fields and the
+      // sign-in stays one request.
+      const deletedWinner = {
+        _key: 'user-1',
+        iss_sub: 'iss/sub-1',
+        email: 'test@test.com',
+        deleted: true,
+        deletedAt: '2026-01-01T00:00:00.000Z'
+      };
+      mockDb.query
+        .mockResolvedValueOnce(createMockCursor([])) // tombstone — miss
+        .mockResolvedValueOnce(createMockCursor([])) // iss_sub read — miss
+        .mockResolvedValueOnce(createMockCursor([])) // legacy lookup — miss
+        // INSERT refused by the unique index: the other replica inserted first
+        .mockRejectedValueOnce(Object.assign(new Error('unique constraint violated'), { errorNum: 1210, code: 409 }))
+        .mockResolvedValueOnce(createMockCursor([deletedWinner])) // the re-read names the (now deleted) winner
+        .mockResolvedValueOnce(
+          createMockCursor([
+            { new: { ...deletedWinner, deleted: false, deletedAt: null, active: true }, old: deletedWinner }
+          ])
+        ) // UPDATE by the winner's _key
+        .mockResolvedValueOnce(createMockCursor([])); // post-write re-check — miss
+      mockCheckUserStatusInKeycloak.mockResolvedValue({ active: true, disabled: false });
+
+      const result = await userProvisioningService.provisionUser(token, AUTH);
+      expect(result.deleted).toBe(false);
+      expect(mockCheckUserStatusInKeycloak).toHaveBeenCalledWith(AUTH.token, AUTH.issuer);
+
+      const writeCall = 5;
+      expect(stringsOf(writeCall)).toContain('UPDATE');
+      const updateDoc = mockDb.query.mock.calls[writeCall][0].values[1];
+      expect(updateDoc).toMatchObject({ deleted: false, deletedAt: null, active: true });
+      // The pass path also logs the reactivation — the first-read gate's
+      // own 'User re-activated' line never fired (the first read saw
+      // nothing), so the #1438 audit trail rides this line.
+      const { logger } = require('../../shared-lib');
+      expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('User re-activated'));
+    });
+
+    it('answers the gate refusal when the recovery re-read names a soft-deleted document (#2889)', async () => {
+      // Keycloak does not confirm the account enabled: the recovery refuses
+      // like the first-read gate — the blocked document is served and no
+      // re-targeted write runs.
+      const deletedWinner = { _key: 'user-1', iss_sub: 'iss/sub-1', email: 'test@test.com', deleted: true };
+      mockDb.query
+        .mockResolvedValueOnce(createMockCursor([])) // tombstone — miss
+        .mockResolvedValueOnce(createMockCursor([])) // iss_sub read — miss
+        .mockResolvedValueOnce(createMockCursor([])) // legacy lookup — miss
+        .mockRejectedValueOnce(Object.assign(new Error('unique constraint violated'), { errorNum: 1210, code: 409 })) // INSERT refused
+        .mockResolvedValueOnce(createMockCursor([deletedWinner])); // the re-read names the deleted winner
+      mockCheckUserStatusInKeycloak.mockResolvedValue({ active: false, disabled: true });
+
+      const result = await userProvisioningService.provisionUser(token, AUTH);
+      expect(result.deleted).toBe(true);
+      // tomb + read + legacy + INSERT + re-read — the UPDATE never runs
+      expect(mockDb.query.mock.calls.length).toBe(5);
+    });
+
+    it('gates the migration recovery when the re-read names a soft-deleted provisioned document (#2889)', async () => {
+      // The migration arm's 1210 recovery re-targets at the provisioned
+      // document the concurrent replica inserted; when that document is
+      // soft-deleted inside the window, the same gate applies before the
+      // re-targeted write.
+      const legacyDoc = { _key: 'legacy-1', email: 'test@test.com', iss_sub: null };
+      const deletedWinner = { _key: 'user-1', iss_sub: 'iss/sub-1', email: 'test@test.com', deleted: true };
+      mockDb.query
+        .mockResolvedValueOnce(createMockCursor([])) // tombstone — miss
+        .mockResolvedValueOnce(createMockCursor([])) // iss_sub read — none yet
+        .mockResolvedValueOnce(createMockCursor([legacyDoc])) // legacy lookup — a legacy document shares the email
+        // The migration write is refused by the unique index
+        .mockRejectedValueOnce(Object.assign(new Error('unique constraint violated'), { errorNum: 1210, code: 409 }))
+        .mockResolvedValueOnce(createMockCursor([deletedWinner])) // the re-read names the provisioned (deleted) document
+        .mockResolvedValueOnce(
+          createMockCursor([
+            { new: { ...deletedWinner, deleted: false, deletedAt: null, active: true }, old: deletedWinner }
+          ])
+        ) // UPDATE by the provisioned document's _key
+        .mockResolvedValueOnce(createMockCursor([])); // post-write re-check — miss
+      mockCheckUserStatusInKeycloak.mockResolvedValue({ active: true, disabled: false });
+
+      const result = await userProvisioningService.provisionUser(token, AUTH);
+      expect(result.deleted).toBe(false);
+      expect(mockCheckUserStatusInKeycloak).toHaveBeenCalledWith(AUTH.token, AUTH.issuer);
+
+      const writeCall = 5;
+      expect(stringsOf(writeCall)).toContain('UPDATE');
+      const updateDoc = mockDb.query.mock.calls[writeCall][0].values[1];
+      expect(updateDoc).toMatchObject({ deleted: false, deletedAt: null, active: true });
+    });
   });
 });

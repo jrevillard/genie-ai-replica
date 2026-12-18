@@ -331,6 +331,16 @@ async function gateReactivation(authContext, issSub, blockedDoc, epochAtStart, l
   return blockedDoc;
 }
 
+// The fields a cleared-reactivation write carries (#1438, extended to the
+// race-recovery arms by #2889): ONE statement for THIS service's two sites —
+// the updateDoc spread and the main-catch recovery's stamping share it, so a
+// fourth field or a value change is one edit, not one per site. NOT shared
+// with the legacy-migration reactivation itself: adoptLegacyUser
+// (src/adapters/arangodb/user-provisioning-store.js) carries its own copy of
+// the same triple, and the adapter layer may not import from the host — keep
+// the two in step by hand when reactivation's fields change.
+const REACTIVATION_FIELDS = { deleted: false, deletedAt: null, active: true };
+
 const userProvisioningService = {
   /**
    * Clear cache and reset initialization flag.
@@ -601,6 +611,13 @@ const userProvisioningService = {
       logger.info(`[UserProvisioning] User re-activated: ${issSub}`);
     }
 
+    // Whether a recovery arm rediscovered a soft-deleted document and its
+    // reactivation gate PASSED (#2889): the updateDoc below must then carry
+    // the reactivation fields though the FIRST read named nothing, and the
+    // end-of-run classification must log the reactivation — the first-read
+    // gate's own 'User re-activated' line never fires on these paths.
+    let raceReactivation = false;
+
     // Migrate legacy user: if a user without iss_sub shares the same email,
     // update it with iss_sub so the write below updates it instead of
     // inserting a duplicate.
@@ -635,6 +652,15 @@ const userProvisioningService = {
             name: profile.name || legacyUser.name || null,
             at: now
           });
+          // The adoption succeeded: when the legacy document was soft-deleted
+          // the gate above passed and this migration IS the reactivation —
+          // the fields ride the write below and the run logs it. Set HERE,
+          // not at the gate: a lost adoption race (the 1210 recovery below)
+          // may end on a never-deleted winner, and the log must not
+          // over-claim the reactivation.
+          if (legacyUser.deleted === true) {
+            raceReactivation = true;
+          }
         } catch (migrationError) {
           // The read and the write race a concurrent provision of the same
           // identity: the unique index refuses the second write
@@ -648,6 +674,18 @@ const userProvisioningService = {
             `[UserProvisioning] Legacy migration lost the iss_sub unique-index race — the provisioned document takes the update: ${issSub}`
           );
           targetUser = await provisioningStoreFor(db).findByIdentity(issSub);
+          // The re-read may name the provisioned document SOFT-DELETED (the
+          // race winner was disabled inside the window): the re-targeted
+          // migration write would refresh it without the reactivation gate
+          // (#1438's shape, #2889). The same gate applies; on a pass the
+          // write below clears the deleted flag like the first-read gate.
+          if (targetUser && targetUser.deleted === true) {
+            const refused = await gateReactivation(authContext, issSub, targetUser, epochAtStart, 'Race recovery');
+            if (refused) {
+              return refused;
+            }
+            raceReactivation = true;
+          }
         }
         // Evict this iss_sub's cache line so the write's own cache write
         // reflects the migrated profile. Plain delete: this is the provision's
@@ -672,7 +710,7 @@ const userProvisioningService = {
       ...profile,
       sub: decodedToken.sub,
       updatedAt: now,
-      ...(isReactivation ? { deleted: false, deletedAt: null, active: true } : {})
+      ...(isReactivation || raceReactivation ? REACTIVATION_FIELDS : {})
     };
 
     // The read and the write race other replicas (the in-flight lock is
@@ -700,6 +738,24 @@ const userProvisioningService = {
         `[UserProvisioning] Provision write raced a concurrent replica (${writeError.errorNum}) — re-reading the provisioned identity: ${issSub}`
       );
       targetUser = await provisioningStoreFor(db).findByIdentity(issSub);
+      // The recovery's re-read may name a SOFT-DELETED document: the INSERT
+      // race winner can be disabled (deleted: true) by the time the re-read
+      // runs. The updateDoc was built from the FIRST read — isReactivation
+      // false — so the re-targeted write would refresh a deleted document
+      // without the reactivation gate (#1438's shape, #2889). The rediscovered
+      // target is routed through the same gate; on a refusal the sign-in is
+      // answered with the blocked document, exactly like the first-read gate,
+      // and on a pass the write carries the reactivation fields. When the
+      // FIRST read already saw the deletion (isReactivation true), the gate
+      // ran and the fields are already in place.
+      if (targetUser && targetUser.deleted === true && !isReactivation) {
+        const refused = await gateReactivation(authContext, issSub, targetUser, epochAtStart, 'Race recovery');
+        if (refused) {
+          return refused;
+        }
+        Object.assign(updateDoc, REACTIVATION_FIELDS);
+        raceReactivation = true;
+      }
       result = await write();
     }
 
@@ -740,7 +796,9 @@ const userProvisioningService = {
     }
 
     // Log differentiated events
-    if (!isReactivation && result.created) {
+    if (raceReactivation) {
+      logger.info(`[UserProvisioning] User re-activated: ${issSub}`);
+    } else if (!isReactivation && result.created) {
       logger.info(`[UserProvisioning] User provisioned: ${issSub}`);
     } else if (!isReactivation) {
       logger.info(`[UserProvisioning] User profile updated: ${issSub}`);

@@ -233,13 +233,11 @@ describe('adapters/arangodb analytics-store — activity series', () => {
 
     const [query] = db.query.mock.calls[0];
     // The exclusion rides the uniqueUsers computation, aliased to the
-    // queries collection — the analytics-collection predicate's own string.
-    expect(query).toContain('FILTER u.userId != null AND u.userId != ""');
-    // The query count of the bucket is untouched by the user exclusion.
+    // queries collection; its own pins — the subquery shape, the predicate
+    // and the DISTINCT count — belong to the interval shape test above.
+    // This test owns only what that test cannot express: the query count
+    // of the bucket staying whole under the user exclusion.
     expect(query).toContain('totalQueries = LENGTH(groups)');
-    // (The exclusion's own pins — the subquery shape, the predicate and the
-    // DISTINCT count — belong to the interval shape test above; this test
-    // owns only what that test cannot express: totalQueries staying whole.)
   });
 });
 

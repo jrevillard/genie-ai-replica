@@ -534,6 +534,24 @@ describe('conversation store — agent pause', () => {
       expect(entry.isStreaming).toBe(false);
     });
 
+    it('an async answer with no pause id never falls back to the newest card', async () => {
+      // The no-id reading (newest card) belongs to the SYNCHRONOUS abandon
+      // path only. A callback that lost its id must no-op, never paint or
+      // reset whatever card happens to be open.
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+
+      store.commit('conversation/agentPauseRefused', { message: 'late refusal' });
+      store.commit('conversation/beginAgentResume', undefined);
+
+      const msg = lastMessage(store);
+      expect(msg.agentPause).toBeDefined();
+      expect(msg.agentPause.refusal).toBeUndefined();
+      expect(msg.isStreaming).toBe(false);
+      const entry = store.state.conversation.conversations[store.state.conversation.openId];
+      expect(entry.isStreaming).toBe(false);
+    });
+
     // ── the in-stream refusal terminal is gone: the store owns single-use ──
 
     it('an AGENT_RESUME_REFUSED terminal ends the turn like any stream failure — the card does not come back', async () => {

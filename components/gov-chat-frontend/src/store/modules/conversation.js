@@ -341,6 +341,9 @@ const mutations = {
   // decision) keeps its placeholder — the resumed run replaces the PAUSED
   // turn, never the newest bubble.
   beginAgentResume(st, pauseId) {
+    // No id, no target: the async readings below must never fall back to
+    // "the newest card" (that fallback is the synchronous abandon rule).
+    if (!pauseId) return;
     const entry = st.conversations[st.openId];
     const target = pauseHolder(entry.messages, pauseId);
     // The card is gone (the conversation was replaced, or a local acceptance
@@ -361,6 +364,7 @@ const mutations = {
   // Same identity rule as beginAgentResume: the pause id the user tapped,
   // never the newest card of whatever conversation is open now.
   agentPauseRefused(st, { pauseId, message }) {
+    if (!pauseId) return;
     const entry = st.conversations[st.openId];
     const holder = pauseHolder(entry.messages, pauseId);
     if (holder) holder.agentPause.refusal = message;

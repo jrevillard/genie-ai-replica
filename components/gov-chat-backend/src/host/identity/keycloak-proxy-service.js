@@ -392,7 +392,7 @@ const keycloakProxyService = {
     try {
       representation = JSON.parse(currentText);
     } catch (err) {
-      throw this._mapKeycloakError(current.status, currentText, '/account', { cause: err });
+      throw this._mapKeycloakError(current.status, currentText, '/account', err);
     }
 
     const response = await fetch(url, {

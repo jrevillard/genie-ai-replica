@@ -3057,9 +3057,10 @@ test:agent-service-arango:
   stage: test
   image: python:3.11-slim
   services:
-    # The engine version tracks the production pin (docker-compose.yaml and
-    # components/arangodb/compose.yaml): the suites prove the AQL against the
-    # engine that will run it, so a production bump must bump this tag too.
+    # The same engine tag test:backend-arango runs: 3.12.4 is the last public
+    # 3.12 patch (arangodb/arangodb has no 3.12.14 tag), while the deployed
+    # engine is the mirrored library/arangodb:3.12.14 pinned by
+    # docker-compose.yaml and the chart (issue #2241).
     - name: arangodb/arangodb:3.12.4
       alias: arangodb
       variables:
@@ -3078,7 +3079,10 @@ test:agent-service-arango:
     # --timeout: this lane raises the per-test cap because the first test
     # waits for the service container to start serving (the suite's own wait
     # is bounded at 120 s; the project default cap is 60 s).
-    - python -m pytest tests/integration -q --timeout=180 --junitxml=reports/pytest-integration.xml
+    # Only the ArangoDB tree: the http/ contract suites need an OKF or
+    # doc-repo service this job does not serve, and a permanently-skipped
+    # suite must not dilute the report check below.
+    - python -m pytest tests/integration/arangodb -q --timeout=180 --junitxml=reports/pytest-integration.xml
     - python tests/integration/check_report.py reports/pytest-integration.xml
   artifacts:
     when: always

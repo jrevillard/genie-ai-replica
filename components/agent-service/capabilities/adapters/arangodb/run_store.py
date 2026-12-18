@@ -97,17 +97,22 @@ def _mac(mac_key: bytes, domain: bytes, material: bytes) -> str:
     return hmac.new(mac_key, domain + material, hashlib.sha256).hexdigest()
 
 
-def _row_material(row: dict) -> dict:
+def _row_material(row: dict, *, strict: bool = False) -> dict:
     """The MAC'd fields of one row, integral floats normalized to ints.
 
     ArangoDB answers an integral double as an int (a written ``1.0`` reads
     back as ``1``), so without the normalization the writer's material and
     the reader's would differ for a legitimate row and the integrity gate
     would report a false red. Both sides go through this ONE function.
+
+    ``strict`` is the WRITE side: a field the doc lacks is a KeyError there
+    (a field added to ``_ROW_MAC_FIELDS`` but forgotten in the doc must not
+    be silently MAC'd as null); the reader tolerates a missing field, which
+    is itself a finding it reports.
     """
     material = {}
     for name in _ROW_MAC_FIELDS:
-        value = row.get(name)
+        value = row[name] if strict else row.get(name)
         if isinstance(value, float) and value.is_integer():
             value = int(value)
         material[name] = value
@@ -252,13 +257,11 @@ class ArangoRunStore:
         if args_encrypted is not None:
             doc["args_encrypted"] = args_encrypted
         # The MAC material IS the doc's own fields — the writer and the
-        # reader share ONE key list, so neither can drift apart. The writer
-        # indexes (a field added to the list but forgotten in the doc is a
-        # KeyError here, never a silently MAC'd null); the reader tolerates.
+        # reader share ONE key list, so neither can drift apart.
         doc["row_mac"] = _mac(
             self._mac_key,
             b"row\0",
-            canonical_json(_row_material({name: doc[name] for name in _ROW_MAC_FIELDS})).encode("utf-8"),
+            canonical_json(_row_material(doc, strict=True)).encode("utf-8"),
         )
         try:
             await asyncio.to_thread(self._db.collection(_AUDIT).insert, doc)

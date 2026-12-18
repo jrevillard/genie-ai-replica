@@ -12,6 +12,8 @@ stored envelope really carries no plaintext.
 import asyncio
 import time
 
+import pytest
+
 from agent.pause_store import PauseCorrupt, PauseRecord
 from capabilities.adapters.arangodb.pause import ArangoPauseStore
 
@@ -92,11 +94,8 @@ def test_a_tampered_blob_is_corrupt(arango_db):
     adapter = store(arango_db)
     asyncio.run(adapter.save(record()))
     arango_db.collection("agentPauses").update({"_key": "pause-1", "blob": "not-a-fernet-token"})
-    try:
+    with pytest.raises(PauseCorrupt):
         asyncio.run(adapter.load("pause-1"))
-    except PauseCorrupt:
-        return
-    raise AssertionError("a tampered blob loaded instead of raising PauseCorrupt")
 
 
 def test_a_foreign_keyed_blob_is_corrupt(arango_db):
@@ -104,8 +103,5 @@ def test_a_foreign_keyed_blob_is_corrupt(arango_db):
     the key is the identity of the writer, so a mismatch is a corrupt
     payload, never a silent plaintext read."""
     asyncio.run(store(arango_db, secret=OTHER_SECRET).save(record()))
-    try:
+    with pytest.raises(PauseCorrupt):
         asyncio.run(store(arango_db).load("pause-1"))
-    except PauseCorrupt:
-        return
-    raise AssertionError("a foreign-keyed blob loaded instead of raising PauseCorrupt")

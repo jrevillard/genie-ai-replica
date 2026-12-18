@@ -160,6 +160,19 @@ describe('conversation store — agent pause', () => {
       expect(lastMessage(store).agentPause).toBeUndefined();
       expect(lastMessage(store).isError).toBe(true);
     });
+
+    it('an id-less frame aborts the live stream, the way the abort does', async () => {
+      // The interruption releases the send guard (entry.isStreaming=false)
+      // before the stream's own terminal lands: were the stream left
+      // alive, its `done` could commit onto a turn the user starts in
+      // that gap (the old queryId stamped on the new placeholder). The
+      // undecidable frame kills the controller, exactly like abortStream.
+      const store = createStoreWithConversation();
+      const callbacks = await startStream(store);
+      callbacks.onAgentPause({ ...PAUSE_FRAME, pauseId: undefined });
+      const controller = mockSubmitQueryStream.mock.results.at(-1).value;
+      expect(controller.abort).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe('the decision action', () => {

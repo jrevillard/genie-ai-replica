@@ -74,6 +74,15 @@ function pauseHolder(messages, pauseId) {
   return null;
 }
 
+// ONE definition of the undecidable pause frame — no usable pause id, so
+// no decision endpoint can ever serve it. The intake mutation (no card +
+// interrupted marking) and the stream handler (the terminal's abort) read
+// the same predicate, so the two can never disagree about which frame
+// ended the turn.
+function isUndecidablePauseFrame(frame) {
+  return typeof frame?.pauseId !== 'string' || !frame.pauseId;
+}
+
 // Closes the streaming turn and surfaces the retry affordance through
 // isError.
 function markEntryInterrupted(entry) {
@@ -332,7 +341,7 @@ const mutations = {
     // The interrupted marker (the abort's own path) replaces the silent
     // partial answer with the error row and the Retry affordance; the
     // stream's later `done` frame clears nothing of it.
-    if (typeof frame?.pauseId !== 'string' || !frame.pauseId) {
+    if (isUndecidablePauseFrame(frame)) {
       delete last.agentPause;
       markEntryInterrupted(entry);
       return;
@@ -614,7 +623,15 @@ function streamHandlers({ commit, state, dispatch }) {
     // streaming message (the mutation above); the card is the only
     // consumer.
     onAgentActivity: (frame) => commit('agentActivityFrame', frame),
-    onAgentPause: (frame) => commit('agentPauseFrame', frame),
+    onAgentPause: (frame) => {
+      commit('agentPauseFrame', frame);
+      // An undecidable frame interrupted the turn: kill the stream the way
+      // the abort does, so its terminal (`done` follows the pause on the
+      // wire) can never commit onto a turn the user starts in the gap the
+      // interruption opened (#2944's review — the release of the send guard
+      // before the stream's own terminal).
+      if (isUndecidablePauseFrame(frame)) dispatch('abortStream');
+    },
     onAgentVerdict: (verdict) => {
       if (verdict && typeof verdict.translation_mode === 'string') {
         commit('setLastBotProperty', ['translationMode', verdict.translation_mode]);

@@ -360,6 +360,28 @@ class _IdlessPauseMockClient extends _PauseMockClient {
   }
 }
 
+/// The mock whose question stream carries a DECIDABLE pause frame and
+/// then an id-less one: the second frame fails the turn before the
+/// terminal, so the earlier frame's card never stamps (an interrupted
+/// turn keeps no decidable surface — the web twin's second test).
+class _DecidableThenIdlessMockClient extends _PauseMockClient {
+  _DecidableThenIdlessMockClient(super.tree);
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.url.path.endsWith('/api/queries/stream')) {
+      return _sse(
+        _frames([
+          approvalPauseFrame,
+          {...approvalPauseFrame, 'pauseId': null},
+          {'type': 'done', 'queryId': 'q-pause-1'},
+        ]),
+      );
+    }
+    return super.send(request);
+  }
+}
+
 /// The ElevatedButton a DsButton renders, read through the declared
 /// handles: the card's button handle wraps the DS handle.
 ElevatedButton pauseButtonOf(WidgetTester tester, String handle) =>
@@ -481,6 +503,26 @@ void main() {
         find.textContaining('Error processing your request'),
         findsOneWidget,
       );
+    },
+  );
+
+  testWidgets(
+    'a decidable pause frame followed by an id-less one ends the turn errored with no card',
+    (tester) async {
+      // The web twin's second shape: the id-less frame fails the turn
+      // (the finalize never runs), so the decidable card an earlier frame
+      // captured must never stamp beside the error state.
+      final chatKey = GlobalKey<ChatBotComponentState>();
+      final mock = _DecidableThenIdlessMockClient(tree);
+      await mountPaused(tester, mock, chatKey: chatKey);
+
+      expect(find.byKey(const ValueKey('agent_pause_card')), findsNothing);
+      final answer = chatKey.currentState!.messages
+          .where((m) => m['role'] == 'assistant')
+          .last;
+      expect(answer['isError'], isTrue);
+      expect(answer['errorKey'], 'chatbot.processingError');
+      expect(answer['agentPause'], isNull);
     },
   );
 

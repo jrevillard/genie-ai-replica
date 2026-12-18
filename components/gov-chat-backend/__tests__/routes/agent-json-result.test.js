@@ -1094,6 +1094,24 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
     );
   });
 
+  it('a non-JSON upstream error body stays in the log (bounded), never in the client body', async () => {
+    // Same rule as the streaming entry: an HTML error page is kept for the
+    // operator through the bounded text fallback, and the client only ever
+    // sees the status sentence.
+    const html = `<html>upstream at 10.0.0.5:8000 ${'x'.repeat(2500)}</html>`;
+    axios.post.mockResolvedValue({ status: 500, headers: {}, data: dataStream(html) });
+
+    const response = await postQuery();
+
+    expect(response.status).toBe(502);
+    expect(response.body).toEqual({ error: 'AGENT_SERVICE_UNAVAILABLE', message: 'agent service answered 500' });
+    const { logger } = require('../mocks/shared-lib');
+    expect(logger.error).toHaveBeenCalledWith(
+      'AgentJsonResult.upstream_status_error',
+      expect.objectContaining({ status: 500, body: html.slice(0, 2000) })
+    );
+  });
+
   it('a connect failure or timeout answers 504 AGENT_SERVICE_UNAVAILABLE', async () => {
     axios.post.mockRejectedValue(Object.assign(new Error('timeout of 3600000ms exceeded'), { code: 'ECONNABORTED' }));
 

@@ -546,7 +546,8 @@ async function proxyAgentRun({
     // downstream proxy's transport diagnostic naming an internal host and
     // port). The status is the client-visible fact; the body stays in the
     // log for the operator — a non-JSON body (an HTML error page) included,
-    // bounded because the full body can run to the reader's 64 KiB cap.
+    // its text fallback bounded to 2000 chars (a parsed body logs whole, as
+    // before; the raw body can run to the reader's 64 KiB cap).
     logger.error('AgentFrameWriter.upstream_status_error', {
       queryId,
       status,

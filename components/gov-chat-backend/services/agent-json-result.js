@@ -352,7 +352,8 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     // downstream proxy's transport diagnostic naming an internal host and
     // port). The status is the client-visible fact; the body stays in the
     // log for the operator — a non-JSON body (an HTML error page) included,
-    // bounded because the full body can run to the reader's 64 KiB cap.
+    // its text fallback bounded to 2000 chars (a parsed body logs whole, as
+    // before; the raw body can run to the reader's 64 KiB cap).
     logger.error('AgentJsonResult.upstream_status_error', {
       queryId,
       status,
@@ -547,10 +548,10 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     // never spoke is answered by the event-less gate below instead.
     // The STATUS tells the client who failed: a genuine transport error is
     // an upstream failure (502); 504 stays for the BFF-attributed deadline
-    // teardown (the aborted case) and for an ending that carries no
-    // transport error to attribute (a close-only destroy), so a retry
-    // policy or monitor keyed on 504 never reads this rapid death as a
-    // timeout of its own making.
+    // teardown (the aborted case), so a retry policy or monitor keyed on
+    // 504 never reads this rapid death as a timeout of its own making.
+    // This branch sees only an 'error' event; a close-only destroy is
+    // classified in the event-less gate below.
     failure = unavailable(SEAM_SPOKE_CUT_MESSAGE, controller.signal.aborted ? 504 : 502);
     // The upstream died before the final metadata: the doc
     // keeps its versions and reads `interrupted`. Latched — a deadline

@@ -943,6 +943,29 @@ describe('POST /api/queries/stream — pre-stream refusals (JSON, before any SSE
     );
   });
 
+  it('a non-JSON upstream error body stays in the log (bounded), never in the client body', async () => {
+    // The masking keeps the diagnostic in the log: an HTML error page from a
+    // downstream proxy is not lost just because it is not JSON. The text
+    // fallback is bounded to 2000 chars; the client only ever sees the
+    // status sentence.
+    setupAgentQuery();
+    const html = `<html>upstream at 10.0.0.5:8000 ${'x'.repeat(2500)}</html>`;
+    axios.post.mockResolvedValue({ status: 500, headers: {}, data: dataStream(html) });
+
+    const response = await authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'hello' }]
+    });
+
+    expect(response.status).toBe(502);
+    expect(response.body).toEqual({ error: 'AGENT_SERVICE_UNAVAILABLE', message: 'agent service answered 500' });
+    const { logger } = require('../mocks/shared-lib');
+    expect(logger.error).toHaveBeenCalledWith(
+      'AgentFrameWriter.upstream_status_error',
+      expect.objectContaining({ status: 500, body: html.slice(0, 2000) })
+    );
+  });
+
   it('a connect failure before the stream answers 502 with the masked message, raw text in the log', async () => {
     // The transport text names the agent service's internal host and port —
     // masked for the client, kept in the log (the rationale lives at

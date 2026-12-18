@@ -14,6 +14,8 @@ const {
   seamRunOutcome,
   SEAM_NO_ANSWER_MESSAGE,
   SEAM_SPOKE_CUT_MESSAGE,
+  AGENT_SERVICE_UNAVAILABLE_MESSAGE,
+  AGENT_SERVICE_TIMEOUT_MESSAGE,
   createAgentRunAttribution,
   readUpstreamBody,
   passthroughBody,
@@ -428,11 +430,14 @@ async function proxyAgentRun({
     // and logs it as such.
     streamFinished = true;
     if (error?.code === 'ECONNABORTED' || error?.code === 'ERR_CANCELED') {
-      res.status(504).json({ error: 'AGENT_SERVICE_UNAVAILABLE', message: 'Agent service unavailable or timed out' });
+      res.status(504).json({ error: 'AGENT_SERVICE_UNAVAILABLE', message: AGENT_SERVICE_TIMEOUT_MESSAGE });
       return;
     }
     logger.error('AgentFrameWriter.upstream_request_failed', { queryId, error: error?.message });
-    res.status(502).json({ error: 'AGENT_SERVICE_UNAVAILABLE', message: error?.message });
+    // The transport text is the BFF's own upstream diagnostic (it can name
+    // the agent service's internal host and port): masked here, kept in the
+    // log line above.
+    res.status(502).json({ error: 'AGENT_SERVICE_UNAVAILABLE', message: AGENT_SERVICE_UNAVAILABLE_MESSAGE });
     return;
   }
 

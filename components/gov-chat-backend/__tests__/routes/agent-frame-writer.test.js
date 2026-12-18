@@ -1915,6 +1915,57 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     }
   });
 
+  it('a deadline abort after the answer still flushes a trailing usage record cut before its newline', async () => {
+    // The sibling JSON entry flushes the remainder on this ending (the
+    // abort is the BFF's own teardown, not a transport failure): the usage
+    // record the socket cut before its newline counts there, and the
+    // completed turn keeps the run's own outcome instead of the 'answered'
+    // fallback a dropped record would fabricate. Both entries judge the
+    // same bytes the same way.
+    process.env.AGENT_UPSTREAM_TIMEOUT_MS = '40000';
+    jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
+    try {
+      setupAgentQuery();
+      const mockStream = new Readable({ read() {} });
+      let capturedSignal = null;
+      axios.post.mockImplementation((_url, _body, options) => {
+        capturedSignal = options.signal;
+        return Promise.resolve({ status: 200, headers: {}, data: mockStream });
+      });
+
+      const responsePromise = authPost('/api/queries/stream', {
+        sessionId: 's1',
+        messages: [{ role: 'user', content: 'q' }]
+      });
+      responsePromise.catch(() => {});
+      for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
+        await new Promise(setImmediate);
+      }
+      expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
+      mockStream.push(`data: ${JSON.stringify(envelope('text_message_content', { text: 'hi' }, { seq: 0 }))}\n\n`);
+      mockStream.push(`data: ${JSON.stringify(envelope('run_finished', { outcome: 'answered' }, { seq: 1 }))}\n\n`);
+      // setTimeout-based flushes never fire under the fake timers — settle
+      // the pushed chunks on the real macrotask queue instead.
+      await new Promise(setImmediate);
+      // The terminal usage record, cut before its trailing newline.
+      mockStream.push(`data: ${JSON.stringify({ usage_record: { ...USAGE_RECORD, outcome: 'budget_exhausted' } })}`);
+      await new Promise(setImmediate);
+      jest.advanceTimersByTime(40000);
+      expect(capturedSignal.aborted).toBe(true);
+      mockStream.emit('error', new Error('aborted'));
+
+      const response = await responsePromise;
+      const frames = parseSSEEvents(response.text);
+      expect(frames[frames.length - 1].type).toBe('done');
+      const metadata = frames.find((f) => f.type === 'metadata');
+      expect(metadata.agent_run.usage_record).toEqual({ ...USAGE_RECORD, outcome: 'budget_exhausted' });
+      expect(metadata.agent_run.outcome).toBe('budget_exhausted');
+    } finally {
+      jest.useRealTimers();
+      delete process.env.AGENT_UPSTREAM_TIMEOUT_MS;
+    }
+  });
+
   it('ignores an unknown seam kind instead of breaking the stream (additive envelope)', async () => {
     setupAgentQuery();
     // A kind the seam MAY add later (run_compacted — a plausible future

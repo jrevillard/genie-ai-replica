@@ -1042,6 +1042,22 @@ async function proxyAgentRun({
     buffer = '';
   };
 
+  // The ending verdict the 'error' and 'close' handlers share: the silent
+  // stream answers the shared no-answer wording (the same sentence the JSON
+  // entry answers with, logged under the one suffix both entries grep), and
+  // a stream that DID speak keeps its ending-specific wording — it holds
+  // part of an answer, and the client is told what cut it short. The relay
+  // fact is `interrupted` on both paths (the one-shot latch keeps a
+  // deadline's earlier `timed_out`).
+  const finishStreamEnding = (spokenMessage) => {
+    if (!seamContentSeen) {
+      // The no-answer fact under the event suffix the JSON entry and this
+      // file's own 'end' path use — one suffix to grep on both entries.
+      logger.error('AgentFrameWriter.agent_stream_ended_without_answer', { queryId });
+    }
+    finishWithErrorFrame(seamContentSeen ? spokenMessage : SEAM_NO_ANSWER_MESSAGE, 'AGENT_STREAM_ERROR', 'interrupted');
+  };
+
   // Multi-byte UTF-8 characters can split across chunk boundaries — decode on
   // the stream, never per chunk.
   stream.setEncoding('utf8');
@@ -1066,33 +1082,23 @@ async function proxyAgentRun({
       return;
     }
     logger.error('AgentFrameWriter.agent_stream_error', { error: error.message, queryId });
-    // EXCEPT when the BFF itself caused the teardown of a run whose answer
-    // is in hand (the deadline abort): that ends a completed turn, not a
-    // failure of it — the JSON sibling's answer-in-hand branch. A GENUINE
-    // transport death keeps the error contract: the client is told what cut
-    // a stream that DID speak (the pinned spoke half below), and a stream
-    // without a terminal fact keeps it regardless.
+    // The BFF's own teardown of a run whose answer is in hand (the deadline
+    // abort) ends a completed turn, not a failure of it — the JSON
+    // sibling's answer-in-hand branch: the trailing frame is still flushed
+    // and judged there (the flush skips only a genuine transport failure),
+    // and the terminal reads what arrived. A GENUINE transport death keeps
+    // the error contract, unflushed — the sibling's verdict, and the pinned
+    // spoke half below.
     if (controller.signal.aborted && answerInHand()) {
+      flushTrailingFrame();
       doAgentTerminal();
       return;
     }
-    // NO flush here: a transport failure owns the terminal, and the sibling
-    // JSON consumer does not flush the remainder on that ending either — so
-    // both entries judge the same bytes the same way (a frame the socket
-    // cut before its trailing newline counts on a clean end and on a
-    // destroyed stream, and on neither when the transport itself failed).
-    if (!seamContentSeen) {
-      // The no-answer fact under the event suffix the JSON entry and this
-      // file's own 'end' path use — one suffix to grep on both entries.
-      logger.error('AgentFrameWriter.agent_stream_ended_without_answer', { queryId });
-    }
-    // A stream that delivered NOTHING parseable gets the shared no-answer
-    // wording, whatever ended it — the same sentence the JSON entry answers
-    // with. The raw transport text stays in the log above (the operator's
-    // diagnostic) and never reaches the client on that path. A stream that
-    // DID speak keeps the transport error: it holds part of an answer, and
-    // the client is told what cut it short.
-    finishWithErrorFrame(seamContentSeen ? error.message : SEAM_NO_ANSWER_MESSAGE, 'AGENT_STREAM_ERROR', 'interrupted');
+    // NO flush on every other ending here: a transport failure owns the
+    // terminal, and the sibling JSON consumer does not flush the remainder
+    // on that ending either — both entries judge the same bytes the same
+    // way (the canonical rationale lives at flushTrailingFrame above).
+    finishStreamEnding(error.message);
   });
 
   stream.on('end', () => {
@@ -1129,17 +1135,6 @@ async function proxyAgentRun({
     // The trailing frame is still a frame: flush it before the spoke/silent
     // decision, so this entry and the JSON sibling judge the SAME bytes.
     flushTrailingFrame();
-    if (!seamContentSeen) {
-      // The no-answer fact under the event suffix the JSON entry and this
-      // file's own 'end' path use — one suffix to grep on both entries.
-      logger.error('AgentFrameWriter.agent_stream_ended_without_answer', { queryId });
-    }
-    // The same silent-stream contract as the 'end' and 'error' paths: a
-    // stream that delivered NOTHING parseable answers the shared no-answer
-    // wording, so the two entries say the same thing about the same
-    // stream. A stream that DID speak keeps its own wording — it holds part
-    // of an answer, and the client is told the stream was cut.
-    //
     // EXCEPT when the flushed trailing frame COMPLETED the run (a run_finished
     // — or a usage record, or a run_paused — the socket cut before its
     // newline): the JSON sibling answers the same bytes as a completed turn —
@@ -1151,11 +1146,7 @@ async function proxyAgentRun({
       doAgentTerminal();
       return;
     }
-    finishWithErrorFrame(
-      seamContentSeen ? 'the agent stream terminated' : SEAM_NO_ANSWER_MESSAGE,
-      'AGENT_STREAM_ERROR',
-      'interrupted'
-    );
+    finishStreamEnding('the agent stream terminated');
   });
 }
 

@@ -1236,7 +1236,9 @@ def _serving_model_window(endpoint: str, model: str | None = None) -> tuple[int,
        lookup: state it only when discovery cannot answer. When it
        disagrees with the served window, that is warned about too: an
        override larger than what the server accepts recreates exactly the
-       silent overflow this issue exists to stop.
+       silent overflow this issue exists to stop. The comparison is against
+       the named model's OWN window when one is named and its lookup answers
+       (#2883), the first-listed entry's otherwise — the warning says which.
     2. Otherwise the endpoint is probed (core/model_cache.py) — the window
        *model* names when the payload lists it (its OWN window, even from a
        non-first entry), the first-listed entry otherwise. The tier rule
@@ -1276,14 +1278,31 @@ def _serving_model_window(endpoint: str, model: str | None = None) -> tuple[int,
         endpoint, override=DATAPREP_MAX_MODEL_LEN, fallback=DERIVE_FALLBACK_WINDOW, model=model
     )
     if source == "override":
-        # Only this tier needs the discovered value (the mismatch comparison);
-        # the resolver already read it on the discovery tiers.
-        discovered = get_max_model_len(endpoint)
-        if discovered and discovered != DATAPREP_MAX_MODEL_LEN:
+        # The mismatch comparison uses the window of the model the generation
+        # requests name when one is named and its own lookup answers (#2883):
+        # a multi-model endpoint lists several windows, and comparing against
+        # the FIRST-listed entry warned about a CORRECT override — and hid a
+        # real one — whenever the named model was not the first entry. Without
+        # a named model, or when its own lookup has no answer (unlisted,
+        # unusable, nothing known), the first-listed window is the only
+        # comparison there is.
+        compared, compared_model = None, None
+        if model:
+            compared = get_max_model_len(endpoint, model=model)
+            if compared is not None:
+                compared_model = model
+        if compared is None:
+            compared = get_max_model_len(endpoint)
+        if compared and compared != DATAPREP_MAX_MODEL_LEN:
+            served = (
+                f"the window {endpoint} serves for {compared_model}"
+                if compared_model
+                else f"the first-listed window {endpoint} serves"
+            )
             _warn_once(
                 f"override|{endpoint}",
-                f"Contextual Retrieval: DATAPREP_MAX_MODEL_LEN={DATAPREP_MAX_MODEL_LEN} does not match the "
-                f"window {endpoint} serves ({discovered} tokens) — document contexts sized for "
+                f"Contextual Retrieval: DATAPREP_MAX_MODEL_LEN={DATAPREP_MAX_MODEL_LEN} does not match "
+                f"{served} ({compared} tokens) — document contexts sized for "
                 f"{DATAPREP_MAX_MODEL_LEN} are rejected when it is the larger of the two, and the "
                 f"batches fall back to raw chunks. Align the override with the served window.",
             )

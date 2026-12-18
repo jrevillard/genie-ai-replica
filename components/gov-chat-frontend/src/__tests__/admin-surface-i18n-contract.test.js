@@ -17,7 +17,7 @@
 
 const path = require('path');
 
-const { deepGet, filesUnder, extractLiteralKeys, KNOWN_MISSING_CATALOGUE_KEYS } = require('./helpers/i18nKeys');
+const { deepGet, filesUnder, extractLiteralKeys, KNOWN_MISSING_ADMIN_KEYS } = require('./helpers/i18nKeys');
 
 const SRC = path.join(__dirname, '..', '..');
 const en = require('../i18n/locales/en.js').default;
@@ -47,7 +47,7 @@ describe('Admin surfaces i18n contract (dashboard + FileDetailsDialog)', () => {
     expect(used).toContain('details.tabs.dashboardHint');
   });
 
-  test.each(used.filter((k) => !KNOWN_MISSING_CATALOGUE_KEYS.has(k)))(
+  test.each(used.filter((k) => !KNOWN_MISSING_ADMIN_KEYS.has(k)))(
     '%s exists in the shipped en catalogue as a non-empty string',
     (key) => {
       const v = deepGet(en, key);
@@ -58,16 +58,16 @@ describe('Admin surfaces i18n contract (dashboard + FileDetailsDialog)', () => {
   );
 
   test('the unguarded remainder is exactly the tracked set (#2913) — neither grows nor lingers', () => {
-    // The widened scan exposed 11 pre-existing catalogue gaps, filed as #2913
+    // The widened scan exposed pre-existing catalogue gaps, filed as #2913
     // (fixing them needs 14-locale text, deliberately out of this change's
-    // scope). This ratchet is what keeps the exclusion honest: a NEW missing
-    // key turns the suite red instead of being silently absorbed, and a key
-    // that gets catalogued stays red until it is removed from the shared set.
+    // scope). This suite's surfaces account for two of them; the nine okf.*
+    // ones belong to okf-surface-i18n-contract's set. Exact equality, no
+    // intersection filter: a NEW missing key, a catalogued key, or a tracked
+    // key whose call site disappeared all turn the suite red.
     const missing = used.filter((k) => {
       const v = deepGet(en, k);
       return typeof v !== 'string' || v.length === 0;
     });
-    const tracked = [...KNOWN_MISSING_CATALOGUE_KEYS].filter((k) => used.includes(k)).sort();
-    expect(missing).toEqual(tracked);
+    expect(missing).toEqual([...KNOWN_MISSING_ADMIN_KEYS].sort());
   });
 });

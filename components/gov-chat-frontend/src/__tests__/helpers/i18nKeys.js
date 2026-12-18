@@ -69,7 +69,10 @@ function extractLiteralKeys(files, pattern, base) {
   for (const f of files) {
     const src = fs
       .readFileSync(f, 'utf8')
-      .replace(/\/\*[\s\S]*?\*\//g, ' ')
+      // Blank a block comment WITHOUT eating its newlines: the reported
+      // `file:line` is counted in this stripped text, and collapsing a
+      // multi-line comment to one space shifted every line below it.
+      .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '))
       .replace(/(^|[^:])\/\/[^\n]*/g, '$1 ');
     for (const m of src.matchAll(re)) {
       if (!literal.has(m[1])) {
@@ -85,15 +88,18 @@ function extractLiteralKeys(files, pattern, base) {
  * Keys the whole-source extraction (#2886/#2893) finds referenced but the en
  * catalogue does not carry yet (#2913). They are PRE-EXISTING gaps, not
  * regressions of the extraction: each is a live translate() call site
- * rendering its English fallback in every locale. The contract suites exclude
- * them from the per-key existence assertion, and a ratchet test in each suite
- * requires the measured remainder to equal this set EXACTLY — a new gap fails
- * the suite, and a key that gets catalogued fails until its line is removed
- * here. Never add a key to silence a NEW failure: fix it or file it first.
+ * rendering its English fallback in every locale.
+ *
+ * ONE SET PER SUITE, and each ratchet asserts exact equality against its own
+ * measured remainder: a new gap fails the suite, a key that gets catalogued
+ * fails until its line is removed, and a key whose call site disappears also
+ * fails (a shared set with an intersection filter could hide that last case
+ * forever). Never add a key to silence a NEW failure: fix it or file it
+ * first.
  */
-const KNOWN_MISSING_CATALOGUE_KEYS = new Set([
-  'admin.operations.runSecurityScan.skipped',
-  'details.confirm.killCrawl',
+const KNOWN_MISSING_ADMIN_KEYS = new Set(['admin.operations.runSecurityScan.skipped', 'details.confirm.killCrawl']);
+
+const KNOWN_MISSING_OKF_KEYS = new Set([
   'okf.editor.autocorrect.staleAfterTip',
   'okf.glossary.cloneSource',
   'okf.publish.piiScanError',
@@ -105,4 +111,11 @@ const KNOWN_MISSING_CATALOGUE_KEYS = new Set([
   'okf.validation.tip.list'
 ]);
 
-module.exports = { flattenKeys, deepGet, filesUnder, extractLiteralKeys, KNOWN_MISSING_CATALOGUE_KEYS };
+module.exports = {
+  flattenKeys,
+  deepGet,
+  filesUnder,
+  extractLiteralKeys,
+  KNOWN_MISSING_ADMIN_KEYS,
+  KNOWN_MISSING_OKF_KEYS
+};

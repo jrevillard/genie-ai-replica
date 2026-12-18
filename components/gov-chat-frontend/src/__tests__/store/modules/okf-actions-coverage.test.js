@@ -221,6 +221,9 @@ describe('repo/lifecycle/version/validation pass-throughs', () => {
       ['autocorrectRepo', () => repoOkfService.autocorrect.mockRejectedValueOnce(new Error()), { repoId: 'r1' }]
     ];
     for (const [action, arm, payload] of cases) {
+      // A sentinel proves the catch ran: without it a case whose mock never
+      // fired (or an action that returned early) would still read null.
+      store.commit('okf/setError', 'sentinel');
       arm();
       await store.dispatch(`okf/${action}`, payload);
       expect([action, store.state.okf.error]).toEqual([action, null]);

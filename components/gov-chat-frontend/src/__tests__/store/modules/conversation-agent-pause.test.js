@@ -356,6 +356,9 @@ describe('conversation store — agent pause', () => {
     });
 
     it('a 409 already decided without a server reason falls back to the catalogue wording', async () => {
+      // The real service shape when the refusal body carries no message:
+      // openSsePost throws `HTTP 409` (plus status and code). That status
+      // placeholder must not reach the card as the reason.
       const store = createStoreWithConversation();
       await startPausedTurn(store);
 
@@ -366,11 +369,32 @@ describe('conversation store — agent pause', () => {
       });
       mockSubmitDecisionStream.mock.calls
         .at(-1)[3]
-        .onError(Object.assign(new Error(), { status: 409, code: 'PAUSE_ALREADY_DECIDED' }));
+        .onError(Object.assign(new Error('HTTP 409'), { status: 409, code: 'PAUSE_ALREADY_DECIDED' }));
 
       const msg = lastMessage(store);
       expect(msg.agentPause.refusal).toBe('The decision could not be delivered. Please try again.');
       expect(msg.isError).toBeFalsy();
+    });
+
+    it('a bare PAUSE_ALREADY_DECIDED code with no 4xx status is still a refusal, never a stream failure', async () => {
+      // The code check exists for exactly this shape: without it the error
+      // falls to the shared handler, which marks the winner's stream errored.
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+
+      store.dispatch('conversation/decideAgentPause', {
+        queryId: 'q-turn-1',
+        pauseId: 'pause-1',
+        decision: { call_index: 0, approve: true }
+      });
+      mockSubmitDecisionStream.mock.calls
+        .at(-1)[3]
+        .onError(Object.assign(new Error('already decided'), { code: 'PAUSE_ALREADY_DECIDED' }));
+
+      const msg = lastMessage(store);
+      expect(msg.agentPause.refusal).toBe('already decided');
+      expect(msg.isError).toBeFalsy();
+      expect(msg.isStreaming).toBe(false);
     });
 
     it('a decision refusal (410) renders the backend’s reason on the card and never arms the question Retry', async () => {

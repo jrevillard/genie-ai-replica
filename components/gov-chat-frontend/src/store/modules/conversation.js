@@ -674,37 +674,35 @@ const actions = {
       },
       onError: (error) => {
         commit('setAgentPauseDeciding', false);
-        // A duplicate decision (the double-tap that raced the disabled
-        // binding, a second client): the WINNER owns the turn — the loser's
-        // POST answered 409 and never opened an SSE, so its stream
-        // terminates as a no-op. The shared onError's failStream would mark
-        // the winner's in-flight answer errored mid-stream, so this branch
-        // never calls it. The refusal still renders on the card (#2875): a
-        // second device's card is NOT the winner's turn, it stays on screen
-        // and every re-tap fails identically in silence without it. After a
-        // local acceptance beginAgentResume already removed the card, so
-        // agentPauseRefused no-ops for the double-tap loser.
-        if (error?.code === 'PAUSE_ALREADY_DECIDED') {
+        // A decision refusal renders its reason ON the card and never arms
+        // the question's Retry: the deployment answered, the card stays (the
+        // retry IS the card), and the online view is restored.
+        //
+        // Two shapes reach here. A duplicate decision (the double-tap that
+        // raced the disabled binding, a second client) answers 409 already
+        // decided: the WINNER owns the turn, and the shared onError's
+        // failStream would mark the winner's in-flight answer errored
+        // mid-stream — so this path never calls it. The refusal still
+        // renders (#2875): a second device's card is NOT the winner's turn,
+        // it stays on screen and every re-tap fails identically in silence
+        // without it. After a local acceptance beginAgentResume already
+        // removed the card, so agentPauseRefused no-ops for the double-tap
+        // loser. Every other 4xx is a refusal the endpoint wrote a reason
+        // for (410 expired naming the lifetime, 404 a foreign or missing
+        // turn).
+        const refused =
+          error?.code === 'PAUSE_ALREADY_DECIDED' ||
+          (Number.isInteger(error?.status) && error.status >= 400 && error.status < 500);
+        if (refused) {
           commit('status/setOnline', null, { root: true });
-          commit(
-            'agentPauseRefused',
-            error.message ||
-              t('chatbot.agentPause.decisionFailed', 'The decision could not be delivered. Please try again.')
-          );
-          return;
-        }
-        // Every other 4xx is a refusal the endpoint wrote a reason for
-        // (410 expired naming the lifetime, 404 a foreign or missing
-        // turn): the reason renders on the card. The deployment answered —
-        // the online view is restored, the card stays (the retry IS the
-        // card), and the question's Retry affordance is never armed.
-        if (Number.isInteger(error?.status) && error.status >= 400 && error.status < 500) {
-          commit('status/setOnline', null, { root: true });
-          commit(
-            'agentPauseRefused',
-            error.message ||
-              t('chatbot.agentPause.decisionFailed', 'The decision could not be delivered. Please try again.')
-          );
+          // The service synthesizes `HTTP <status>` when the refusal body
+          // carries no message: a status code is not a reason a user can act
+          // on, so the catalogue wording replaces it.
+          const reason =
+            typeof error?.message === 'string' && !/^HTTP \d{3}$/.test(error.message)
+              ? error.message
+              : t('chatbot.agentPause.decisionFailed', 'The decision could not be delivered. Please try again.');
+          commit('agentPauseRefused', reason);
           return;
         }
         // 5xx / transport: the shared handler's vocabulary (the offline

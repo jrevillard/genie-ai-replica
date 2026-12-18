@@ -1564,5 +1564,63 @@ describe('UserProvisioningService', () => {
       const updateDoc = mockDb.query.mock.calls[writeCall][0].values[1];
       expect(updateDoc).toMatchObject({ deleted: false, deletedAt: null, active: true });
     });
+
+    it('does not log a reactivation when a SECOND race re-read names an active document', async () => {
+      // The stacked second race: the migration arm's 1210 recovery found a
+      // soft-deleted provisioned document, its gate PASSED, and the
+      // reactivation flag was set — then the re-targeted write was refused
+      // 1202 and the second recovery's re-read names an ACTIVE document.
+      // The final write reactivates nothing, so the end-of-run audit log
+      // must not claim 'User re-activated' off the stale flag.
+      const legacyDoc = { _key: 'legacy-1', email: 'test@test.com', iss_sub: null };
+      const deletedWinner = { _key: 'user-1', iss_sub: 'iss/sub-1', email: 'test@test.com', deleted: true };
+      const activeWinner = { _key: 'user-1', iss_sub: 'iss/sub-1', email: 'test@test.com', deleted: false };
+      mockDb.query
+        .mockResolvedValueOnce(createMockCursor([])) // tombstone — miss
+        .mockResolvedValueOnce(createMockCursor([])) // iss_sub read — none yet
+        .mockResolvedValueOnce(createMockCursor([legacyDoc])) // legacy lookup — a legacy document shares the email
+        .mockRejectedValueOnce(Object.assign(new Error('unique constraint violated'), { errorNum: 1210, code: 409 })) // the migration write is refused
+        .mockResolvedValueOnce(createMockCursor([deletedWinner])) // the migration re-read names the (deleted) provisioned document — gate passes, flag set
+        .mockRejectedValueOnce(Object.assign(new Error('document not found'), { errorNum: 1202, code: 404 })) // the re-targeted write is refused: the racer refreshed the document
+        .mockResolvedValueOnce(createMockCursor([activeWinner])) // the second recovery's re-read names it ACTIVE
+        .mockResolvedValueOnce(
+          createMockCursor([{ new: activeWinner, old: activeWinner }])
+        ) // the UPDATE on the active document lands
+        .mockResolvedValueOnce(createMockCursor([])); // post-write re-check — miss
+      mockCheckUserStatusInKeycloak.mockResolvedValue({ active: true, disabled: false });
+
+      const result = await userProvisioningService.provisionUser(token, AUTH);
+      expect(result.deleted).toBe(false);
+
+      const { logger } = require('../../shared-lib');
+      expect(logger.info).not.toHaveBeenCalledWith(expect.stringContaining('User re-activated'));
+    });
+
+    it('does not log a reactivation when a SECOND race re-read misses (INSERT fall-through)', async () => {
+      // Same stacked shape, different second recovery: the re-targeted
+      // write is refused 1202 because the document was REMOVED mid-provision
+      // — the re-read names nothing and the write falls through to INSERT.
+      // The fresh document is not a reactivation; the stale flag from the
+      // migration arm must not say otherwise.
+      const legacyDoc = { _key: 'legacy-1', email: 'test@test.com', iss_sub: null };
+      const deletedWinner = { _key: 'user-1', iss_sub: 'iss/sub-1', email: 'test@test.com', deleted: true };
+      mockDb.query
+        .mockResolvedValueOnce(createMockCursor([])) // tombstone — miss
+        .mockResolvedValueOnce(createMockCursor([])) // iss_sub read — none yet
+        .mockResolvedValueOnce(createMockCursor([legacyDoc])) // legacy lookup — a legacy document shares the email
+        .mockRejectedValueOnce(Object.assign(new Error('unique constraint violated'), { errorNum: 1210, code: 409 })) // the migration write is refused
+        .mockResolvedValueOnce(createMockCursor([deletedWinner])) // the migration re-read names the (deleted) provisioned document — gate passes, flag set
+        .mockRejectedValueOnce(Object.assign(new Error('document not found'), { errorNum: 1202, code: 404 })) // the re-targeted write is refused: the document was removed
+        .mockResolvedValueOnce(createMockCursor([])) // the second recovery's re-read misses
+        .mockResolvedValueOnce(createMockCursor([{ new: { ...deletedWinner, deleted: false }, old: null }])) // the INSERT
+        .mockResolvedValueOnce(createMockCursor([])); // post-write re-check — miss
+      mockCheckUserStatusInKeycloak.mockResolvedValue({ active: true, disabled: false });
+
+      const result = await userProvisioningService.provisionUser(token, AUTH);
+      expect(result._key).toBe('user-1');
+
+      const { logger } = require('../../shared-lib');
+      expect(logger.info).not.toHaveBeenCalledWith(expect.stringContaining('User re-activated'));
+    });
   });
 });

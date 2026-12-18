@@ -755,6 +755,17 @@ const userProvisioningService = {
         }
         Object.assign(updateDoc, REACTIVATION_FIELDS);
         raceReactivation = true;
+      } else if (raceReactivation && !(targetUser && targetUser.deleted === true)) {
+        // The stacked second race (#2935): an EARLIER arm on this run (the
+        // legacy migration's 1210 recovery) set the flag on a soft-deleted
+        // target, and THIS recovery's re-read names an ACTIVE document or
+        // nothing at all — the re-targeted write reactivates nothing. Clear
+        // the stale flag so the end-of-run audit log claims only
+        // reactivations that happened. The reactivation fields an earlier
+        // arm already merged into updateDoc are idempotent no-ops on a
+        // never-deleted document (and unused on the INSERT fall-through),
+        // so only the audit trail needs the correction.
+        raceReactivation = false;
       }
       result = await write();
     }

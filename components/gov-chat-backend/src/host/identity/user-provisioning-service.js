@@ -621,8 +621,10 @@ const userProvisioningService = {
     // Whether a recovery arm rediscovered a soft-deleted document and its
     // reactivation gate PASSED (#2889): the updateDoc below must then carry
     // the reactivation fields though the FIRST read named nothing, and the
-    // end-of-run classification must log the reactivation — the first-read
-    // gate's own 'User re-activated' line never fires on these paths.
+    // end-of-run classification must log the reactivation. It is tracked
+    // SEPARATELY from isReactivation because the recovery gate below skips
+    // only on FIRST-read provenance — a claim from a migration arm does not
+    // suppress a later recovery gate on a newly-deleted target.
     let raceReactivation = false;
 
     // Migrate legacy user: if a user without iss_sub shares the same email,
@@ -822,9 +824,9 @@ const userProvisioningService = {
     // cleared above when a stacked race's re-read names a live target).
     if (raceReactivation || isReactivation) {
       logger.info(`[UserProvisioning] User re-activated: ${issSub}`);
-    } else if (!isReactivation && result.created) {
+    } else if (result.created) {
       logger.info(`[UserProvisioning] User provisioned: ${issSub}`);
-    } else if (!isReactivation) {
+    } else {
       logger.info(`[UserProvisioning] User profile updated: ${issSub}`);
     }
 

@@ -1236,7 +1236,9 @@ def _serving_model_window(endpoint: str, model: str | None = None) -> tuple[int,
        lookup: state it only when discovery cannot answer. When it
        disagrees with the served window, that is warned about too: an
        override larger than what the server accepts recreates exactly the
-       silent overflow this issue exists to stop.
+       silent overflow this issue exists to stop. The comparison is against
+       the named model's OWN window when one is named and its lookup answers
+       (#2883), the first-listed entry's otherwise — the warning says which.
     2. Otherwise the endpoint is probed (core/model_cache.py) — the window
        *model* names when the payload lists it (its OWN window, even from a
        non-first entry), the first-listed entry otherwise. The tier rule
@@ -1276,14 +1278,39 @@ def _serving_model_window(endpoint: str, model: str | None = None) -> tuple[int,
         endpoint, override=DATAPREP_MAX_MODEL_LEN, fallback=DERIVE_FALLBACK_WINDOW, model=model
     )
     if source == "override":
-        # Only this tier needs the discovered value (the mismatch comparison);
-        # the resolver already read it on the discovery tiers.
-        discovered = get_max_model_len(endpoint)
-        if discovered and discovered != DATAPREP_MAX_MODEL_LEN:
+        # The mismatch comparison is the SAME named-vs-first-listed selection
+        # the resolver just ran on the discovery tiers (#2883) — re-run it
+        # WITHOUT the override so it answers what the endpoint serves: a
+        # multi-model endpoint lists several windows, and comparing against
+        # the FIRST-listed entry warned about a CORRECT override — and hid a
+        # real one — whenever the named model was not the first entry. The
+        # tier rule stays core's; this consumer only keys its wording on
+        # which tier answered.
+        compared, _comparison_authoritative, comparison_source = resolve_serving_window(
+            endpoint, override=0, fallback=0, model=model
+        )
+        if compared and compared != DATAPREP_MAX_MODEL_LEN:
+            # The resolver answers "named" only when a model was named and its
+            # own entry served the window, so keying the wording on the source
+            # is the whole story: "named" names the model, "ambiguous" says
+            # the coin flip, anything else is the first-listed window.
+            if comparison_source == "named":
+                served = f"the window {endpoint} serves for {model}"
+            elif comparison_source == "ambiguous":
+                # The resolver's contract: an ambiguous name must be SAID to
+                # be ambiguous — the first-listed entry decided the comparison
+                # by coin flip, and "align the override" must not read as
+                # aligning with a window nobody confirmed.
+                served = (
+                    f"the first-listed window {endpoint} serves — the named model {model} is "
+                    f"ambiguous, its name fits several ids, the first-listed entry decided"
+                )
+            else:
+                served = f"the first-listed window {endpoint} serves"
             _warn_once(
                 f"override|{endpoint}",
-                f"Contextual Retrieval: DATAPREP_MAX_MODEL_LEN={DATAPREP_MAX_MODEL_LEN} does not match the "
-                f"window {endpoint} serves ({discovered} tokens) — document contexts sized for "
+                f"Contextual Retrieval: DATAPREP_MAX_MODEL_LEN={DATAPREP_MAX_MODEL_LEN} does not match "
+                f"{served} ({compared} tokens) — document contexts sized for "
                 f"{DATAPREP_MAX_MODEL_LEN} are rejected when it is the larger of the two, and the "
                 f"batches fall back to raw chunks. Align the override with the served window.",
             )

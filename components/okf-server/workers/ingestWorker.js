@@ -587,9 +587,12 @@ async function _stampClaim(db, repoId, conceptId, priorClaimedAt, owner) {
  * @param {string} [opts.requireIndexStatus]  release only when the row still
  *   carries this index_status (the re-index retry demotes a 'failed' row back
  *   to 'parsed' — a row re-ingested meanwhile must not be demoted)
- * @returns {Promise<'landed'|'refused'|'no_token'>} 'landed' when the write
+ * @returns {Promise<'landed'|'refused'|'no_match'|'no_token'>} 'landed' when the write
  *   landed (the lease was still ours), 'refused' when the CAS matched no row
- *   (the lease was LOST — another replica owns the row now), 'no_token' when
+ *   (the lease was LOST — another replica owns the row now), 'no_match' when
+ *   the CAS carried the index-status filter and matched no row (the cause is
+ *   UNATTRIBUTABLE — the lease was lost, or the row was re-ingested
+ *   meanwhile and its claim is still ours), 'no_token' when
  *   the release was never attempted at all (no lease token: nothing was
  *   written and nothing was lost)
  */
@@ -618,6 +621,21 @@ async function _releaseClaim(db, repoId, conceptId, owner, patch = {}, opts = {}
   `)
   ).all();
   if (!rows.length) {
+    if (requiredStatus != null) {
+      // The CAS carries the index-status filter, so the miss is
+      // UNATTRIBUTABLE: the lease was lost, or the row was re-ingested
+      // meanwhile (its claim is still OURS — the re-index retry must not
+      // demote it). Name the miss and both causes; never a replica
+      // takeover (#2945).
+      logger.warn(
+        'Ingest worker: claim release refused — the CAS matched no row (the lease was lost, or the row was re-ingested meanwhile)',
+        {
+          repo_id: repoId,
+          concept_id: conceptId
+        }
+      );
+      return 'no_match';
+    }
     logger.warn('Ingest worker: claim release refused — the lease was lost (another replica owns the row)', {
       repo_id: repoId,
       concept_id: conceptId
@@ -633,7 +651,10 @@ async function _releaseClaim(db, repoId, conceptId, owner, patch = {}, opts = {}
  * this table, so the two surfaces cannot drift when the enum grows.
  *
  * A LOST lease is evidence: the CAS matched no row, so another replica owns
- * the row now. A release with NO TOKEN was never attempted: nothing was
+ * the row now. A NO-MATCH release also matched no row, but its CAS carries
+ * the index-status filter — the miss may be a re-ingested row whose claim is
+ * still ours — so it names the miss instead of attributing a cause (#2945).
+ * A release with NO TOKEN was never attempted: nothing was
  * written and nothing was lost (#2632). An UNEXECUTABLE release (the query
  * threw) leaves the write state unknown; the dataprep failure that
  * triggered the cycle is NOT the cause of a failed release, and the log
@@ -642,6 +663,11 @@ async function _releaseClaim(db, repoId, conceptId, owner, patch = {}, opts = {}
 const RELEASE_STATES = {
   landed: { outcome: '', reason: '' },
   refused: { outcome: 'the release was refused (the lease was lost)', reason: 'the lease was lost' },
+  no_match: {
+    outcome:
+      'the release was refused (the CAS matched no row — the lease was lost, or the row was re-ingested meanwhile)',
+    reason: 'the CAS matched no row — the lease was lost, or the row was re-ingested meanwhile'
+  },
   unknown: {
     outcome: 'the claim release could not be executed (the write state is unknown)',
     // The deferral sites' wording for an unexecutable release is #2598's, still open.
@@ -655,7 +681,7 @@ const RELEASE_STATES = {
 
 /**
  * What the release did, in the operator-facing words.
- * @param {'landed'|'refused'|'unknown'|'no_token'} release
+ * @param {'landed'|'refused'|'no_match'|'unknown'|'no_token'} release
  * @returns {string} the outcome (empty when the release landed)
  */
 function releaseOutcome(release) {
@@ -664,7 +690,7 @@ function releaseOutcome(release) {
 
 /**
  * WHY a release did not land — the parenthetical the container log states.
- * @param {'landed'|'refused'|'unknown'|'no_token'} release
+ * @param {'landed'|'refused'|'no_match'|'unknown'|'no_token'} release
  * @returns {string} the reason (empty when the release landed)
  */
 function releaseLossReason(release) {
@@ -682,7 +708,9 @@ function releaseLossReason(release) {
  * 'lease_lost' (which would claim a loss that never happened) (#2632).
  *
  * An UNEXECUTABLE release (the query threw) still counts as a loss here:
- * that site's outcome shape is #2598's, still open.
+ * that site's outcome shape is #2598's, still open. A NO-MATCH release never
+ * reaches this table: only the re-index reset's release carries the
+ * index-status filter, and no deferral site does.
  *
  * @param {'landed'|'refused'|'unknown'|'no_token'} release
  * @param {string} ownBucket the site's own bucket ('deferred' / 'deferred_live')
@@ -1768,12 +1796,13 @@ async function _processOneJob() {
           { index_status: 'parsed', reindex_retry: true },
           { requireIndexStatus: 'failed' }
         );
-        // The log states what HAPPENED: a refused release (the lease was
-        // lost, or the row was re-ingested meanwhile) did NOT reset the
-        // concept — and saying it did would hide a self-heal that never
-        // ran behind a concept that still carries no chunks. A release with
-        // NO lease token was never attempted: nothing was written and
-        // nothing was lost (#2632).
+        // The log states what HAPPENED: a no-match release (this release's
+        // CAS carries the status filter, so the miss cannot attribute its
+        // cause — the lease was lost, or the row was re-ingested meanwhile)
+        // did NOT reset the concept — and saying it did would hide a
+        // self-heal that never ran behind a concept that still carries no
+        // chunks. A release with NO lease token was never attempted:
+        // nothing was written and nothing was lost (#2632).
         if (reset === 'landed') {
           logger.warn('Ingest worker: re-index failed after retract — reset to parsed for ONE retry', {
             concept_id: conceptId,

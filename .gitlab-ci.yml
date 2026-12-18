@@ -4537,13 +4537,15 @@ resolve:docrepo-image:
     # node:22-alpine has no curl, and the registry v2 API only accepts a Bearer
     # token (JOB-TOKEN is not a registry credential): resolve with node's global
     # fetch through the /jwt/auth token flow.
+    # <<'EOF' is quoted on purpose: unquoted, the shell would expand the JS
+    # template literals before node ever sees them.
     - |
       node --input-type=module - <<'EOF' > docrepo-resolved.env
       const ref =
         process.env.DOCREPO_IMAGE ||
         `${process.env.CI_REGISTRY_IMAGE}/genie-ai-document-repository:main`;
       if (ref.includes('@')) {
-        console.log(`DOCREPO_IMAGE=${ref}`);
+        console.log(`DOCREPO_IMAGE_DIGEST=${ref}`);
         process.exit(0);
       }
       const colon = ref.lastIndexOf(':');
@@ -4592,7 +4594,9 @@ resolve:docrepo-image:
         process.exit(1);
       }
       console.error(`resolved ${ref} -> ${digest}`);
-      console.log(`DOCREPO_IMAGE=${repoFull}@${digest}`);
+      // Distinct from the DOCREPO_IMAGE input: a project-level or manual
+      // override of the input can never leak into the service reference.
+      console.log(`DOCREPO_IMAGE_DIGEST=${repoFull}@${digest}`);
       EOF
   artifacts:
     reports:
@@ -4637,7 +4641,7 @@ test:okf-server-integration:
       variables:
         KC_BOOTSTRAP_ADMIN_USERNAME: admin
         KC_BOOTSTRAP_ADMIN_PASSWORD: ci-keycloak-placeholder
-    - name: $DOCREPO_IMAGE
+    - name: $DOCREPO_IMAGE_DIGEST
       alias: doc-repo
       # The runner allows only if-not-present; the name is a digest (resolved
       # by resolve:docrepo-image), so a cache hit is the same content.
@@ -4652,8 +4656,8 @@ test:okf-server-integration:
         KEYCLOAK_EXPECTED_ISSUER: "http://keycloak:8080/realms/genie"
         PORT: "3001"
   variables:
-    # DOCREPO_IMAGE comes from resolve:docrepo-image's dotenv artifact: the
-    # branch candidate's digest when one was built, the current main's
+    # DOCREPO_IMAGE_DIGEST comes from resolve:docrepo-image's dotenv artifact:
+    # the branch candidate's digest when one was built, the current main's
     # otherwise (operator ruling: always the CURRENT main, never a pin).
     ARANGO_TEST_URL: "http://arangodb:8529"
     KEYCLOAK_URL: "http://keycloak:8080"

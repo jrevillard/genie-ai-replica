@@ -12,9 +12,10 @@ the fakes returned plain lists and never could). Iterate instead: the
 cursor is its own iterator and the driver fetches the next batch on demand.
 
 That fetch is BLOCKING HTTP past the first batch, so the iteration belongs
-in a worker thread: :func:`fetch_all` is the ONE place an adapter executes a
-query, and the invariant lives in the mechanism rather than in a comment at
-each call site.
+in a worker thread: :func:`fetch_all` is the shared execute-and-materialize
+for the read paths that consume a cursor. Two sites keep a direct execute:
+the lane's claim renews under a settle event that must fire when its write
+returns, and the memory write executes statements whose result it ignores.
 """
 
 import asyncio

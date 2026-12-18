@@ -131,10 +131,11 @@ class ArangoMemoryStore:
             "LIMIT @limit "
             "RETURN d"
         )
-        # fetch_all runs the whole execute-and-materialize OFF the event loop
-        # and under the budget's deadline. The deadline bounds that call; a
-        # stalled page-2 fetch holds the leg, fail-soft, until the driver's
-        # own timeouts.
+        # fetch_all runs the whole execute-and-materialize OFF the event loop,
+        # so the budget's deadline now covers the materialization too: a
+        # stalled page-2 fetch releases the leg at the deadline (the worker
+        # thread lingers until the driver's own timeout). The recall's limit
+        # keeps a cursor to about one driver page.
         materialized = await run_within_deadline(
             lambda: fetch_all(self._db.aql, query, bind_vars={"user_id": user_id, "now": self._now(), "limit": limit}),
             budget,

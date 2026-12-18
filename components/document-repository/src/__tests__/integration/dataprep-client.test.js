@@ -177,7 +177,7 @@ describeReal('the dataprep client over real HTTP (#2919)', () => {
   let controller;
   let metadataService;
   let fileService;
-  let savedBusyEnv;
+  let savedEnv;
 
   beforeAll(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'docrepo-dataprep-int-'));
@@ -187,18 +187,24 @@ describeReal('the dataprep client over real HTTP (#2919)', () => {
     // gate's host/port ARE the stub's bind address (port 0 = ephemeral).
     const gate = new URL(GATE_URL);
     const { port } = await stub.listen(parseInt(gate.port, 10) || 0);
-    process.env.DATAPREP_HOST = `${gate.protocol}//${gate.hostname}`;
-    process.env.DATAPREP_PORT = String(port);
-    process.env.UPLOAD_DIR = tmpDir;
     // Small, fast busy-wait knobs — the batch retry test runs real backoff
     // sleeps, and the production defaults (2s base, 45s budget) would turn
-    // it into a 30s test. Restored after the suite so a leaked value cannot
-    // reach another suite in the same worker.
-    savedBusyEnv = {
+    // it into a 30s test. Every value this suite sets (the three config
+    // rows below AND the knobs) is restored after the suite, so a leaked
+    // value cannot reach another suite in the same worker: a suite loading
+    // appConfig after this one must not read a dead stub address, a deleted
+    // tmpdir, or test-sized knobs.
+    savedEnv = {
+      DATAPREP_HOST: process.env.DATAPREP_HOST,
+      DATAPREP_PORT: process.env.DATAPREP_PORT,
+      UPLOAD_DIR: process.env.UPLOAD_DIR,
       DOC_REPO_INGEST_BUSY_RETRIES: process.env.DOC_REPO_INGEST_BUSY_RETRIES,
       DOC_REPO_INGEST_BUSY_BASE_MS: process.env.DOC_REPO_INGEST_BUSY_BASE_MS,
       DOC_REPO_INGEST_BUSY_BUDGET_MS: process.env.DOC_REPO_INGEST_BUSY_BUDGET_MS
     };
+    process.env.DATAPREP_HOST = `${gate.protocol}//${gate.hostname}`;
+    process.env.DATAPREP_PORT = String(port);
+    process.env.UPLOAD_DIR = tmpDir;
     process.env.DOC_REPO_INGEST_BUSY_RETRIES = '3';
     process.env.DOC_REPO_INGEST_BUSY_BASE_MS = '5';
     process.env.DOC_REPO_INGEST_BUSY_BUDGET_MS = '5000';
@@ -211,7 +217,7 @@ describeReal('the dataprep client over real HTTP (#2919)', () => {
   afterAll(async () => {
     await stub.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
-    for (const [key, value] of Object.entries(savedBusyEnv)) {
+    for (const [key, value] of Object.entries(savedEnv)) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;
     }

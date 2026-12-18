@@ -575,10 +575,15 @@ async def _resume_segment(request: AgentRunRequest, *, pause_store, secret: str 
         # A SECOND cancellation must not abort the outcome wait: the loop
         # re-awaits the SAME consume task on every new CancelledError, so
         # the re-arm below runs whenever the write commits, however many
-        # times the caller's death is delivered. A CancelledError that comes
-        # FROM the consume itself (the task was cancelled, the write never
-        # happened) ends the wait instead of re-arming it — the task stays
-        # cancelled, so the next shield cannot resurrect it.
+        # times the caller's death is delivered. The wait is bounded by the
+        # store's own per-call request timeout (ARANGO_REQUEST_TIMEOUT_S on
+        # the client the host builds, assembly.py) — a cancelled handler now
+        # lives until the write's own bound, not forever: a wedged store
+        # call resolves or errors inside it, and this guard re-arms or
+        # reports instead of stranding. A CancelledError that comes FROM the
+        # consume itself (the task was cancelled, the write never happened)
+        # ends the wait instead of re-arming it — the task stays cancelled,
+        # so the next shield cannot resurrect it.
         outcome = False
         while True:
             try:

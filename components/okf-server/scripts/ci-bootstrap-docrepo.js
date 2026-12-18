@@ -83,18 +83,22 @@ async function userToken() {
 // management port answers only if the service `command` is delivered.
 async function probe(label, url) {
   try {
-    const res = await fetch(url);
-    console.error(`probe ${label}: HTTP ${res.status}`);
+    const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
+    console.error(`probe ${label} (${url}): HTTP ${res.status}`);
   } catch (e) {
-    console.error(`probe ${label}: ${e.cause?.code || e.message}`);
+    console.error(`probe ${label} (${url}): ${e.cause?.code || e.message}`);
   }
 }
 
 async function main() {
-  await probe('arango no-auth', `${process.env.ARANGO_TEST_URL}/_api/version`);
-  await probe('keycloak management health', `${KC.replace(/:8080$/, ':9000')}/health/ready`);
   await waitFor(`${KC}/realms/master`, 'Keycloak');
   await waitFor(`${DOCREPO}/health`, 'doc-repo');
+  // Probed after the waits: a refusal here is a real refusal, not a boot race.
+  await probe('arango no-auth', `${process.env.ARANGO_TEST_URL}/_api/version`);
+  const management = new URL(KC);
+  management.port = '9000';
+  management.pathname = '/health/ready';
+  await probe('keycloak management health', management.toString());
 
   const tok = await adminToken();
   // the realm doc-repo validates against

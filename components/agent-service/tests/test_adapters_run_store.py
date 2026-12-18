@@ -198,7 +198,11 @@ def _seed_row(db, *, rank: int = 0, mutate: dict | None = None, secret: str = SE
         material.update(mutate)
     doc = dict(material)
     doc["_key"] = f"{RUN_ID}:{rank}"
-    doc["row_mac"] = _row_mac(material, secret)
+    # The reader normalizes integral floats to ints (ArangoDB answers a
+    # written 1.0 as 1): the seeded MAC is over the same normalized material,
+    # or a legitimate seeded row would read red.
+    normalized = {k: int(v) if isinstance(v, float) and v.is_integer() else v for k, v in material.items()}
+    doc["row_mac"] = _row_mac(normalized, secret)
     db.docs[doc["_key"]] = doc
 
 

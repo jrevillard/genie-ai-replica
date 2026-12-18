@@ -252,8 +252,14 @@ class ArangoRunStore:
         if args_encrypted is not None:
             doc["args_encrypted"] = args_encrypted
         # The MAC material IS the doc's own fields — the writer and the
-        # reader share ONE key list, so neither can drift apart.
-        doc["row_mac"] = _mac(self._mac_key, b"row\0", canonical_json(_row_material(doc)).encode("utf-8"))
+        # reader share ONE key list, so neither can drift apart. The writer
+        # indexes (a field added to the list but forgotten in the doc is a
+        # KeyError here, never a silently MAC'd null); the reader tolerates.
+        doc["row_mac"] = _mac(
+            self._mac_key,
+            b"row\0",
+            canonical_json(_row_material({name: doc[name] for name in _ROW_MAC_FIELDS})).encode("utf-8"),
+        )
         try:
             await asyncio.to_thread(self._db.collection(_AUDIT).insert, doc)
         except Exception as failure:  # noqa: BLE001 - classified to the outage
@@ -280,9 +286,12 @@ class ArangoRunStore:
         failures: list[str] = []
         try:
             record = await asyncio.to_thread(self._db.collection(_RUNS).get, run_id)
-            rows = await asyncio.to_thread(self._db.aql.execute, _ROWS_AQL, bind_vars={"run_id": run_id})
-            # Iteration, never list(): its length hint reads __len__.
-            rows = [row for row in rows]
+            # Materialized INSIDE the thread: past the first driver batch the
+            # fetch is blocking HTTP, and it must never run on the loop (the
+            # memory adapter's discipline).
+            rows = await asyncio.to_thread(
+                lambda: [row for row in self._db.aql.execute(_ROWS_AQL, bind_vars={"run_id": run_id})]
+            )
         except Exception as failure:  # noqa: BLE001 - classified to the outage
             raise RunStoreUnavailable(f"the audit read failed: {type(failure).__name__}: {failure}") from failure
         if record is None:

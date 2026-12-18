@@ -183,16 +183,16 @@ Everything else requires a valid Keycloak JWT.
 | `NOT_FOUND`            | 404    | Resource does not exist                                                                                                                                                    |
 | `VALIDATION_FAILED`    | 422    | **Not emitted.** Backend uses `ValidationError` (HTTP 400) — no dedicated envelope code is sent; either implement 422 or drop the row                                      |
 | `RATE_LIMITED`         | 429    | Emitted by Kong, **not** the backend (Kong enforces 1000/min per consumer on express-api and returns plain text `API rate limit exceeded`, not the standard JSON envelope). **Compose / Swarm only** — the Kubernetes edge (Envoy Gateway) configures no rate limit, so this code never appears there |
-| `CHATQNA_STREAM_ERROR` | 502    | Upstream ChatQnA streaming error (ArangoDB / ChatQnA / Keycloak upstream errors propagate through this code)                                                               |
+| `CHATQNA_STREAM_ERROR` | 200 / 502 | Upstream ChatQnA streaming error (ArangoDB / ChatQnA / Keycloak upstream errors propagate through this code). The SSE headers are sent before the upstream call, so the reachable shape is an HTTP 200 whose stream ends with the error frame (`type: error`, `code: CHATQNA_STREAM_ERROR`); the 502 body is the guard for a reordered header write |
 | `INTERNAL`             | 500    | Unhandled exception                                                                                                                                                        |
 | `TOKEN_INVALID`        | 401    | `keycloak-auth-middleware.js:79,157`                                                                                                                                       |
 | `TOKEN_EXPIRED`        | 401    | `keycloak-auth-middleware.js:150`                                                                                                                                          |
 | `PROVISIONING_FAILED`  | 500    | `keycloak-auth-middleware.js:106`                                                                                                                                          |
 | `INTERNAL_ERROR`       | 500    | `keycloak-auth-middleware.js:165`                                                                                                                                          |
-| `STREAMING_DISABLED`   | 501    | `query-routes.js:146`                                                                                                                                                      |
-| `STREAM_ERROR`         | varies | `query-routes.js:389` (generic upstream stream failure)                                                                                                                    |
+| `STREAMING_DISABLED`   | 501    | `query-routes.js:412`                                                                                                                                                      |
+| `STREAM_ERROR`         | varies | `query-routes.js:814` (generic upstream stream failure)                                                                                                                    |
 | `CITY_NOT_FOUND`       | 503    | `services/weather-service.js:199` (no city within lookup radius)                                                                                                           |
-| `CHATQNA_UNAVAILABLE`  | 504    | `query-routes.js:384` (ChatQnA timeout / aborted)                                                                                                                          |
+| `CHATQNA_UNAVAILABLE`  | 504    | `query-routes.js:807` (ChatQnA timeout / aborted)                                                                                                                          |
 | `Not Found`            | 404    | Sensitive-path blocker (`index.js:566`), 404 fallback (`index.js:822`)                                                                                                     |
 
 > **Note:** the legacy `UNAUTHORIZED` code is **not** emitted. Clients
@@ -943,6 +943,7 @@ The 501 response body:
 | HTTP 501 `STREAMING_DISABLED`                                        | `OPEA_STREAMING=false`                                                                                               |
 | HTTP 401 `UNAUTHENTICATED`                                           | Bearer token missing or invalid                                                                                      |
 | HTTP 400 `UNSUPPORTED_LANGUAGE`                                      | The requested language is not one the deployment can serve. Refused before the stream opens — nothing was generated  |
+| HTTP 400 (an invalid request, no envelope code)                       | The request body misses a required field. The caller's own message names it — refused before the stream opens            |
 | Stream starts then stops with `CHATQNA_STREAM_ERROR`                 | Upstream OPEA ChatQnA failure (timeouts, refused)                                                                    |
 | Stream starts then stops with `STREAM_ERROR`                         | Generic upstream stream error                                                                                        |
 | Answer arrives in English, `done` carries `translationFailed: true`  | The translation backend did not answer. Not a stream failure — the answer is complete, only its language is not      |

@@ -2389,6 +2389,7 @@ build:okf-server:
     DOCKERFILE: "components/okf-server/Dockerfile"
   rules:
     - *train_skip
+    - if: $FORCE_IMAGE_REBUILD == "true"
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
     - if: $CI_PIPELINE_SOURCE == "web"
@@ -2450,6 +2451,7 @@ promote:retrieval-service:
     IMAGE_NAME: "genie-ai-retrieval-service"
   rules:
     - *train_skip
+    - if: $FORCE_IMAGE_REBUILD == "true"
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
     - if: $CI_PIPELINE_SOURCE == "web"
@@ -2474,6 +2476,7 @@ promote:okf-server:
     IMAGE_NAME: "genie-ai-okf-server"
   rules:
     - *train_skip
+    - if: $FORCE_IMAGE_REBUILD == "true"
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
     - if: $CI_PIPELINE_SOURCE == "web"
@@ -2498,6 +2501,7 @@ build:pii-service:
     DOCKERFILE: "components/pii-service/Dockerfile"
   rules:
     - *train_skip
+    - if: $FORCE_IMAGE_REBUILD == "true"
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
     - if: $CI_PIPELINE_SOURCE == "web"
@@ -2550,6 +2554,7 @@ promote:pii-service:
     IMAGE_NAME: "genie-ai-pii-service"
   rules:
     - *train_skip
+    - if: $FORCE_IMAGE_REBUILD == "true"
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
     - if: $CI_PIPELINE_SOURCE == "web"
@@ -2642,6 +2647,7 @@ build:retrieval-service:
     DOCKERFILE: "components/retrieval-service/Dockerfile"
   rules:
     - *train_skip
+    - if: $FORCE_IMAGE_REBUILD == "true"
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
     - if: $CI_PIPELINE_SOURCE == "web"
@@ -2694,6 +2700,7 @@ build:agent-service:
     BUILD_TARGET: "runtime"
   rules:
     - *train_skip
+    - if: $FORCE_IMAGE_REBUILD == "true"
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
     - if: $CI_PIPELINE_SOURCE == "web"
@@ -2823,6 +2830,7 @@ promote:agent-service:
       fi
   rules:
     - *train_skip
+    - if: $FORCE_IMAGE_REBUILD == "true"
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
     - if: $CI_PIPELINE_SOURCE == "web"
@@ -2849,6 +2857,7 @@ promote:agent-service:
 # file's own convention): the same trigger surface as the base family.
 .agent_variant_rules: &agent_variant_rules
   - *train_skip
+  - if: $FORCE_IMAGE_REBUILD == "true"
   - if: $CI_PIPELINE_SOURCE == "schedule"
     when: never
   - if: $CI_PIPELINE_SOURCE == "web"
@@ -3048,6 +3057,7 @@ build:mock-scheduler:
     DOCKERFILE: "components/mock-scheduler/Dockerfile"
   rules:
     - *train_skip
+    - if: $FORCE_IMAGE_REBUILD == "true"
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
     - if: $CI_PIPELINE_SOURCE == "web"
@@ -3096,6 +3106,7 @@ promote:mock-scheduler:
     IMAGE_NAME: "genie-ai-mock-scheduler"
   rules:
     - *train_skip
+    - if: $FORCE_IMAGE_REBUILD == "true"
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
     - if: $CI_PIPELINE_SOURCE == "web"
@@ -3156,6 +3167,7 @@ build:ragas-service:
     DOCKERFILE: "components/ragas-service/Dockerfile"
   rules:
     - *train_skip
+    - if: $FORCE_IMAGE_REBUILD == "true"
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
     - if: $CI_PIPELINE_SOURCE == "web"
@@ -3204,6 +3216,7 @@ promote:ragas-service:
     IMAGE_NAME: "genie-ai-ragas-service"
   rules:
     - *train_skip
+    - if: $FORCE_IMAGE_REBUILD == "true"
     - if: $CI_PIPELINE_SOURCE == "schedule"
       when: never
     - if: $CI_PIPELINE_SOURCE == "web"

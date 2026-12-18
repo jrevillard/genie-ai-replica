@@ -33,6 +33,10 @@ def test_a_run_with_a_real_test_passes(tmp_path):
     assert main(_report(tmp_path, passed=1, skipped=0)) == 0
 
 
+def test_a_mixed_run_passes(tmp_path):
+    assert main(_report(tmp_path, passed=2, skipped=3)) == 0
+
+
 def test_an_all_skipped_run_is_refused(tmp_path):
     assert main(_report(tmp_path, passed=0, skipped=1)) == 1
 

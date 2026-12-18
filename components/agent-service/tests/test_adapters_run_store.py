@@ -269,6 +269,15 @@ def test_record_tool_call_stores_the_digest_and_mac_never_the_arguments():
     assert doc["row_mac"] == _row_mac(_row_material(material))
 
 
+def test_the_writer_material_is_strict_about_every_mac_field():
+    """A field added to the key list but forgotten in the written doc must be
+    a KeyError, never a silently MAC'd null that verifies green forever."""
+    with pytest.raises(KeyError):
+        _row_material({"run_id": RUN_ID}, strict=True)
+    # The reader tolerates a missing field: that absence is its own finding.
+    assert _row_material({"run_id": RUN_ID})["rank"] is None
+
+
 def test_second_call_takes_the_next_rank():
     db = FakeDb()
     store = _store(db)

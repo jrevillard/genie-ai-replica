@@ -914,8 +914,17 @@ async function _unclaimAttempt(db, repoId, conceptId, claimedAt, owner) {
         let legacy = false;
         try {
           legacy = await _rowHasLegacyClaim(db, repoId, conceptId);
-        } catch {
-          /* the probe is wording evidence only — the miss keeps its line */
+        } catch (probeError) {
+          // The probe could not run: the miss keeps its designed line, but
+          // not silently — the operator would read "released/reclaimed" for
+          // a claim that may still hold the row, so the uncertainty is
+          // named first (the release path answers its probe failure the
+          // same way).
+          logger.warn('Ingest worker: the legacy-claim probe failed — the miss is answered as released/reclaimed', {
+            repo_id: repoId,
+            concept_id: conceptId,
+            error: probeError && probeError.message
+          });
         }
         if (legacy) {
           logger.warn(

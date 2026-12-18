@@ -499,6 +499,40 @@ describe('ingestWorker._processOneJob (content-only — claim a parsed meta row 
     expect(warns.some((m) => m.includes('claim already released/reclaimed'))).toBe(false);
   });
 
+  test('a FAILED legacy-claim probe on the 429 un-count says so before falling back', async () => {
+    // The un-count's probe is wording evidence, and when it cannot run the
+    // miss keeps its default line — but silently: the operator would read
+    // "claim already released/reclaimed" for a claim that may still hold
+    // the row, with no marker that the disambiguation never landed. The
+    // release path warns on its probe failure; the un-count mirrors it.
+    programQueries([
+      { repo_id: REPO, concept_id: 'a', graph_name: `OKF_${REPO}`, frontmatter: {}, body: '# a', ingest_attempts: 1 }
+    ]);
+    const busy = Object.assign(new Error('429'), { response: { status: 429 } });
+    authedAxios.post.mockResolvedValueOnce({ status: 200 }); // retract OK — drive the failure through the KICK
+    authedAxios.post.mockRejectedValue(busy);
+    const programmed = mockDb.query.getMockImplementation();
+    mockDb.query.mockImplementation(async (q) => {
+      const text = queryText(q);
+      if (text.includes('ingest_attempts: MAX([')) {
+        return { all: async () => [] }; // the un-count CAS matches nothing
+      }
+      if (text.includes('nonce ==')) {
+        throw new Error('arangodb blip'); // the legacy-claim probe cannot run
+      }
+      return programmed(q);
+    });
+    const res = await worker._processOneJob();
+    expect(res).toEqual({ outcome: 'busy', concept_id: 'a' });
+    const warns = logLines().map((l) => l.message);
+    // The probe failure is named before the fallback line is used.
+    expect(warns.some((m) => m.includes('the legacy-claim probe failed'))).toBe(true);
+    // The fallback keeps its designed wording (the miss is a designed
+    // outcome either way) — the warn marks the uncertainty, the fallback
+    // states the miss.
+    expect(warns.some((m) => m.includes('claim already released/reclaimed'))).toBe(true);
+  });
+
   // Issue #1391: the unclaim UPDATE races concurrent meta writers (rocksDB
   // 1200 write-write conflict). A single best-effort write that loses the
   // race leaves a GHOST claim — the row counts as in-flight in the fair pick

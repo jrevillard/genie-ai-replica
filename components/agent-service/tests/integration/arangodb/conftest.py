@@ -21,11 +21,12 @@ import uuid
 
 import pytest
 
-# The throwaway database. Never the deployment's own name: the fixture
-# deletes it on entry and exit.
 # The throwaway database, UNIQUE per run: two integration runs against the
 # same server (two worktrees, a local run beside an agent) must not delete
-# each other's database on entry.
+# each other's database on entry. Never the deployment's own name. A run
+# killed before its teardown leaves an orphan ``agent-integration-test-*``
+# database on a long-lived shared server - sweep those by hand (CI's service
+# containers are ephemeral, so CI is unaffected).
 ARANGO_TEST_DB = f"agent-integration-test-{os.getpid()}-{uuid.uuid4().hex[:8]}"
 
 # The CI service container is RUNNING long before ArangoDB serves.

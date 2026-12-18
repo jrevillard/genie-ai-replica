@@ -4580,10 +4580,11 @@ describe('the jest worker-memory cap contract (#1419)', () => {
   const TEST_RUNNER_LOOKING =
     /\bjest\b|(^|\s)(npm|yarn|pnpm)(( +--?[\w-]+)(=[^\s]+)?( +[^-\s][^\s]*)?)* +(test|run test)\b/;
   // A command that merely READS a jest-produced report is not an
-  // invocation: it runs node, not jest. The predicate is pinned to the
-  // report reader of test:backend-arango — a new jest-touching node -e
-  // command matches TEST_RUNNER_LOOKING but not this predicate, so it
-  // fails the accounting below. The node -e token may carry a prefix
+  // invocation: it runs node, not jest. The predicate serves the
+  // numPassedTests readers of the three integration jobs (arango,
+  // keycloak, redis) — a new jest-touching node -e command matches
+  // TEST_RUNNER_LOOKING but not this predicate, so it fails the
+  // accounting below. The node -e token may carry a prefix
   // (`timeout 300 node -e ...`), so the match is position-independent.
   // The new test:okf-server-integration reader writes
   // reports/jest-integration-all.json, which the integration prefix

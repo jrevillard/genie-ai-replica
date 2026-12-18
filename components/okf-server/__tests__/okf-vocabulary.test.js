@@ -80,7 +80,9 @@ describe('okf-vocabulary', () => {
   describe('no consumer restates the vocabulary', () => {
     const consumers = {
       'concept-meta-service': '../services/concept-meta-service',
-      'llm-curation-service': '../services/llm-curation-service',
+      // L15: the curation consumer IS the domain factory now — the shim
+      // re-exports its statics and restates nothing.
+      'llm-curation-service': '../src/domain/llm-curation/service',
       'type-inference-service': '../services/type-inference-service',
       'conformance-service': '../services/conformance-service'
     };
@@ -88,7 +90,7 @@ describe('okf-vocabulary', () => {
     for (const [name, rel] of Object.entries(consumers)) {
       test(`${name} imports the shared vocabulary`, () => {
         const raw = require('fs').readFileSync(require.resolve(rel), 'utf8');
-        expect(raw).toMatch(/require\('\.\.\/src\/domain\/repository\/okf-vocabulary'\)/);
+        expect(raw).toMatch(/require\('\.\.\/(src\/domain\/)?repository\/okf-vocabulary'\)/);
         // Match CODE, not comments: the files explain the drift in prose and
         // quote the old literals verbatim, so stripping comments first is what
         // makes this a statement about the code rather than the prose.

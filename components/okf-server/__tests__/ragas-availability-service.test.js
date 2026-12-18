@@ -8,7 +8,7 @@
 
 'use strict';
 
-const availability = require('../services/ragas-availability-service');
+const availability = require('../src/domain/ragas/availability-service');
 
 const { REASONS, NOTES, assess, assessAll, unavailable, refusalFor } = availability;
 

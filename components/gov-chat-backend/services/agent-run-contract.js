@@ -442,8 +442,8 @@ const SEAM_SPOKE_CUT_MESSAGE = 'the agent stream terminated';
 // the agent service's internal host and port), so it never reaches a client
 // — the log carries it. A connect failure that never established a stream
 // answers the unavailable sentence; the established timeout sentence (the
-// ECONNABORTED/ERR_CANCELED pre-stream body, the JSON wall-clock settle
-// branch) hoists here beside it, ONE home on both entries.
+// ECONNABORTED/ERR_CANCELED pre-stream body on both entries) hoists here
+// beside it, ONE home on both entries.
 const AGENT_SERVICE_UNAVAILABLE_MESSAGE = 'Agent service unavailable';
 const AGENT_SERVICE_TIMEOUT_MESSAGE = 'Agent service unavailable or timed out';
 

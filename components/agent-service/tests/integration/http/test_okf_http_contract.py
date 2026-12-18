@@ -9,7 +9,7 @@ those mappings against the deployed service's actual answers instead of a
 fake transport.
 
 It SELF-SKIPS without ``AGENT_OKF_TEST_URL`` (a developer without a stack is
-not a failure); the CI job that runs the integration tree refuses a run
+not a failure); the CI job that runs the ArangoDB tree refuses a run
 where everything skipped. Optional knobs, each an individual skip when
 absent: ``AGENT_OKF_TEST_BEARER`` (a caller token), ``AGENT_OKF_TEST_CONCEPT``
 (``<repo_id>/<concept_id>`` that exists).

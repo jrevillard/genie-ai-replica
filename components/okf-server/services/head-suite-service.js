@@ -83,7 +83,7 @@ const evaluationContextService = require('./evaluation-context-service');
 const { rerankTexts } = require('./rerank-client');
 // #2322 — the suite xlsx legs ride the SAME sidecar client as the ragas
 // service (one egress guard, one typed-unavailable mapping).
-const { sidecar } = require('./ragas-sidecar-client');
+const { sidecar } = require('../src/adapters/http/ragas-sidecar-client');
 // #2334 WI-3 — the deterministic forbidden-collision detector (pure; no
 // LLM, no DB): token/lemma overlap between a repo's forbidden tags and
 // its queries, with the run's measured forbidden_cosine as evidence.

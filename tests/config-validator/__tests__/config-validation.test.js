@@ -4459,9 +4459,10 @@ describe('the jest worker-memory cap contract (#1419)', () => {
   };
 
   test('every product-component jest invocation carries both cap flags', () => {
-    // The guard must SEE the class it protects: five capped jobs today,
-    // test:backend-arango among them (a job deleted from the CI file
-    // would otherwise shrink this set without failing anything).
+    // The guard must SEE the class it protects: seven capped jobs today,
+    // the three integration-shaped ones (arango, keycloak, redis) among
+    // them (a job deleted from the CI file would otherwise shrink this
+    // set without failing anything).
     // A silent-empty pass here would mean the extraction broke, not that
     // the pipeline is compliant.
     const invocations = toInvocations(ciBlocks());
@@ -4499,6 +4500,8 @@ describe('the jest worker-memory cap contract (#1419)', () => {
       'config:validate',
       'test:backend',
       'test:backend-arango',
+      'test:backend-keycloak',
+      'test:backend-redis',
       'test:doc-repo',
       'test:docrepo-dataprep',
       'test:frontend',
@@ -4592,21 +4595,20 @@ describe('the jest worker-memory cap contract (#1419)', () => {
   test('every test-runner-looking CI command is matched or pinned (#1676)', () => {
     const looking = commandsOf(ciBlocks()).filter((cmd) => TEST_RUNNER_LOOKING.test(cmd));
     // The guard must SEE the class it protects: today's population is the
-    // four materialized template lines, the two hand-rolled single-file
-    // npx jest lines (test:backend-arango and test:docrepo-dataprep),
-    // config:validate's two lines, and the three pinned report readers
-    // (11 commands).
+    // four materialized template lines, the four integration npx jest
+    // lines (arango, docrepo-dataprep, keycloak, redis), config:validate's
+    // two lines, the okf-server-integration npx jest line and the pinned
+    // readers (16 commands).
     // The floor guards catastrophic extraction breakage, not per-line
     // drift — individual lines are pinned by the owner-set and exempt-jobs
     // inventories above.
     expect(looking.length).toBeGreaterThanOrEqual(5);
     // Nothing outside the matcher's vocabulary except the pinned readers.
     expect(looking.filter((cmd) => !JEST_INVOCATION.test(cmd) && !isJestReportReader(cmd))).toEqual([]);
-    // The pin is not vacuous: exactly the three report readers ride the
-    // exemption today - test:backend-arango's, test:docrepo-dataprep's and
-    // test:okf-server-integration's, each a single-file jest job carrying a
-    // numPassedTests anti-skip guard.
-    expect(looking.filter((cmd) => isJestReportReader(cmd))).toHaveLength(3);
+    // The pin is not vacuous: exactly the numPassedTests report readers
+    // of the integration jobs ride the exemption today (arango,
+    // docrepo-dataprep, okf-server-integration, keycloak, redis).
+    expect(looking.filter((cmd) => isJestReportReader(cmd))).toHaveLength(5);
   });
 
   test('an exotic runner spelling is looking-but-unmatched (#1676)', () => {

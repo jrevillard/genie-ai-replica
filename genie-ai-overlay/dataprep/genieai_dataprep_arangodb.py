@@ -147,7 +147,13 @@ def _overflow_message_from_exc(exc: BaseException) -> str:
             parts.append(msg)
     except Exception:
         pass
-    return " ".join(parts).lower()
+    # Whitespace-normalized at the aggregation point so EVERY consumer that
+    # matches markers on this haystack (the vLLM input-overflow detector, the
+    # embed-cap classifier) sees the same single-line text: an endpoint's
+    # body may wrap a marker phrase across lines, and a matcher left on the
+    # raw fragments would miss exactly the bodies the aggregation exists to
+    # rescue.
+    return " ".join(" ".join(parts).split()).lower()
 
 
 # Class-name fragments of the timeout exceptions the model-endpoint clients
@@ -1626,14 +1632,15 @@ def _bound_graph_descriptions(graph_docs, ceiling: int | None) -> int:
 # model's maximum context length is 4096 tokens. However, you requested 5000
 # tokens". Both classified by substring markers, the same lock-out decision as
 # the vLLM overflow markers above.
-# Both patterns are written lowercase: the classifier lowercases the haystack
-# first (the aggregated _overflow_message_from_exc body is already lowercase,
-# and TEI's "Given:" capitalizes in its raw form only). The haystack is also
-# whitespace-normalized — every whitespace run (including the newlines an
-# aggregated exception body may insert between any two words) collapses to
-# one space — so a body that wraps the markers across lines still matches;
-# a multi-line body left unnormalized answers (None, None, None) and the
-# drain renders a raw dump instead of the diagnosable row.
+# Both patterns are written lowercase: the classifier lowercases its input
+# first (TEI's "Given:" capitalizes in its raw form only). The input is also
+# whitespace-normalized — every whitespace run collapses to one space — so a
+# body that wraps the markers across lines still matches; a multi-line body
+# left unnormalized answers (None, None, None) and the drain renders a raw
+# dump instead of the diagnosable row. The aggregated _overflow_message_from_exc
+# body arrives lowercase and normalized already (the aggregation normalizes at
+# its own boundary, for the marker consumers too); this second pass covers the
+# raw-string callers.
 _EMBED_CAP_PATTERN = r"must have less than (\d+) tokens\. given: (\d+)"
 _EMBED_VLLM_CAP_PATTERN = r"maximum context length is (\d+) tokens.*?requested (\d+)"
 

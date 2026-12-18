@@ -1583,9 +1583,7 @@ describe('UserProvisioningService', () => {
         .mockResolvedValueOnce(createMockCursor([deletedWinner])) // the migration re-read names the (deleted) provisioned document — gate passes, flag set
         .mockRejectedValueOnce(Object.assign(new Error('document not found'), { errorNum: 1202, code: 404 })) // the re-targeted write is refused: the racer refreshed the document
         .mockResolvedValueOnce(createMockCursor([activeWinner])) // the second recovery's re-read names it ACTIVE
-        .mockResolvedValueOnce(
-          createMockCursor([{ new: activeWinner, old: activeWinner }])
-        ) // the UPDATE on the active document lands
+        .mockResolvedValueOnce(createMockCursor([{ new: activeWinner, old: activeWinner }])) // the UPDATE on the active document lands
         .mockResolvedValueOnce(createMockCursor([])); // post-write re-check — miss
       mockCheckUserStatusInKeycloak.mockResolvedValue({ active: true, disabled: false });
 

@@ -12,6 +12,8 @@ const {
   captureRunStart,
   SEAM_NO_ANSWER_MESSAGE,
   SEAM_SPOKE_CUT_MESSAGE,
+  AGENT_SERVICE_UNAVAILABLE_MESSAGE,
+  AGENT_SERVICE_TIMEOUT_MESSAGE,
   createAgentRunAttribution,
   readUpstreamBody,
   passthroughBody,
@@ -263,10 +265,13 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     });
   } catch (error) {
     if (error?.code === 'ECONNABORTED' || error?.code === 'ERR_CANCELED') {
-      throw unavailable('Agent service unavailable or timed out');
+      throw unavailable(AGENT_SERVICE_TIMEOUT_MESSAGE);
     }
     logger.error('AgentJsonResult.upstream_request_failed', { queryId, error: error?.message });
-    throw unavailable(error?.message, 502);
+    // The transport text is the BFF's own upstream diagnostic (it can name
+    // the agent service's internal host and port): masked here, kept in the
+    // log line above.
+    throw unavailable(AGENT_SERVICE_UNAVAILABLE_MESSAGE, 502);
   }
 
   // The wall-clock bound arms HERE — before the status ladder: the axios

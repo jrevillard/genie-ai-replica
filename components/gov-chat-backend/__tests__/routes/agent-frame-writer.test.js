@@ -932,6 +932,32 @@ describe('POST /api/queries/stream — pre-stream refusals (JSON, before any SSE
     expect(response.body.error).toBe('AGENT_SERVICE_UNAVAILABLE');
     expect(response.body.message).toBe('kaboom');
   });
+
+  it('a connect failure before the stream answers 502 with the masked message, raw text in the log', async () => {
+    // The transport text names the agent service's internal host and port —
+    // masked for the client, kept in the log (the rationale lives at
+    // AGENT_SERVICE_UNAVAILABLE_MESSAGE in agent-run-contract.js).
+    setupAgentQuery();
+    axios.post.mockRejectedValue(
+      Object.assign(new Error('connect ECONNREFUSED 10.0.0.5:8000'), { code: 'ECONNREFUSED' })
+    );
+
+    const response = await authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'hello' }]
+    });
+
+    expect(response.status).toBe(502);
+    expect(response.body).toEqual({
+      error: 'AGENT_SERVICE_UNAVAILABLE',
+      message: 'Agent service unavailable'
+    });
+    const { logger } = require('../mocks/shared-lib');
+    expect(logger.error).toHaveBeenCalledWith(
+      'AgentFrameWriter.upstream_request_failed',
+      expect.objectContaining({ error: 'connect ECONNREFUSED 10.0.0.5:8000' })
+    );
+  });
 });
 
 describe('POST /api/queries/stream — the error and verdict contracts', () => {

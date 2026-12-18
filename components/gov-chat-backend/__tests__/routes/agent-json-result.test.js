@@ -1090,6 +1090,30 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
     expect(collections.update).not.toHaveBeenCalled();
   });
 
+  it('a connect failure that is not a timeout answers 502 with the masked message, raw text in the log', async () => {
+    // The refused connection's transport text names the agent service's
+    // internal host and port — the BFF's own upstream diagnostic, never the
+    // caller's business. The client is told the service is unavailable; the
+    // log keeps the raw text for the operator.
+    axios.post.mockRejectedValue(
+      Object.assign(new Error('connect ECONNREFUSED 10.0.0.5:8000'), { code: 'ECONNREFUSED' })
+    );
+
+    const response = await postQuery();
+
+    expect(response.status).toBe(502);
+    expect(response.body).toEqual({
+      error: 'AGENT_SERVICE_UNAVAILABLE',
+      message: 'Agent service unavailable'
+    });
+    expect(collections.update).not.toHaveBeenCalled();
+    const { logger } = require('../mocks/shared-lib');
+    expect(logger.error).toHaveBeenCalledWith(
+      'AgentJsonResult.upstream_request_failed',
+      expect.objectContaining({ error: 'connect ECONNREFUSED 10.0.0.5:8000' })
+    );
+  });
+
   // The wall-clock-abort driver: one chunk trickles in, the deadline fires,
   // the leg is aborted — then `terminate` emits the stream's end-of-life
   // event (a real adapter errors an aborted socket; a destroyed one can

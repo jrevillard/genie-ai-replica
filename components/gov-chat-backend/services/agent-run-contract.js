@@ -437,6 +437,16 @@ const SEAM_NO_ANSWER_MESSAGE = 'the upstream stream ended without an answer';
 // legacy chatqna lane does not consume it.
 const SEAM_SPOKE_CUT_MESSAGE = 'the agent stream terminated';
 
+// The client-facing wordings for the PRE-STREAM transport failures (#2907):
+// the raw transport text is the BFF's own upstream diagnostic (it can name
+// the agent service's internal host and port), so it never reaches a client
+// — the log carries it. A connect failure that never established a stream
+// answers the unavailable sentence; the established timeout sentence (the
+// ECONNABORTED/ERR_CANCELED pre-stream body on both entries) hoists here
+// beside it, ONE home on both entries.
+const AGENT_SERVICE_UNAVAILABLE_MESSAGE = 'Agent service unavailable';
+const AGENT_SERVICE_TIMEOUT_MESSAGE = 'Agent service unavailable or timed out';
+
 /**
  * The per-run attribution writer pair both consumers share — ONE home for
  * the fire-and-forget discipline (an attribution write failure must never
@@ -596,6 +606,8 @@ module.exports = {
   seamRunOutcome,
   SEAM_NO_ANSWER_MESSAGE,
   SEAM_SPOKE_CUT_MESSAGE,
+  AGENT_SERVICE_UNAVAILABLE_MESSAGE,
+  AGENT_SERVICE_TIMEOUT_MESSAGE,
   createAgentRunAttribution,
   passthroughBody,
   readUpstreamBody,

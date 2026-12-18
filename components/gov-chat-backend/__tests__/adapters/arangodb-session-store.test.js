@@ -172,9 +172,13 @@ describe('adapters/arangodb session-store', () => {
 
     await createSessionStore({ getDb: () => db }).sessionStatistics('2026-01-01', '2026-02-01');
 
-    const query = lastQuery(db);
+    const query = lastQuery(db).query;
     // A null or empty userId is not a user (#2661): the same exclusion the
-    // analytics-collection count applies must guard the COLLECT here.
-    expect(query.query).toContain('FILTER session.userId != null AND session.userId != ""');
+    // analytics-collection count applies must guard the COLLECT here, in the
+    // distinctUsers subquery.
+    const block = query.slice(query.indexOf('LET distinctUsers'), query.indexOf('LET avgSessionDuration'));
+    const filterAt = block.indexOf('FILTER session.userId != null AND session.userId != ""');
+    expect(filterAt).toBeGreaterThan(-1);
+    expect(filterAt).toBeLessThan(block.indexOf('COLLECT userId = session.userId'));
   });
 });

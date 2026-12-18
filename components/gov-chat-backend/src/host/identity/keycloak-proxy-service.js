@@ -176,9 +176,10 @@ const keycloakProxyService = {
    * @param {number} status - HTTP status code
    * @param {string} body - Response body text
    * @param {string} path - API path for context
+   * @param {Error} [cause] - the underlying parse/connect error, when there is one
    * @returns {Error} Structured error
    */
-  _mapKeycloakError(status, body, path) {
+  _mapKeycloakError(status, body, path, cause) {
     let message;
     switch (status) {
       case 401:
@@ -188,7 +189,11 @@ const keycloakProxyService = {
         message = 'Insufficient permissions for Keycloak operation';
         break;
       case 404:
-        message = 'User not found in Keycloak';
+        // An admin /users lookup 404 IS a missing user; on the /account
+        // route a 404 means the endpoint itself is missing (wrong realm,
+        // wrong path, a server that no longer serves the REST account
+        // route) — the user-facing diagnostic must not chase a phantom.
+        message = path === '/account' ? 'Keycloak account endpoint not found' : 'User not found in Keycloak';
         break;
       case 409:
         message = 'Conflict in Keycloak operation (e.g. duplicate email)';
@@ -198,7 +203,7 @@ const keycloakProxyService = {
     }
 
     logger.error('[KeycloakProxy] API error', { status, path, body: body.substring(0, 200) });
-    const error = new Error(message);
+    const error = cause ? new Error(message, { cause }) : new Error(message);
     error.status = status;
     error.keycloakBody = body;
     return error;
@@ -376,15 +381,28 @@ const keycloakProxyService = {
       headers,
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
     });
+    const currentText = await current.text();
     if (!current.ok) {
-      const text = await current.text();
-      throw this._mapKeycloakError(current.status, text, '/account');
+      throw this._mapKeycloakError(current.status, currentText, '/account');
     }
-    const representation = await current.json();
+    // The 200 body can still be the account console's HTML (an
+    // intermediary that stripped the Accept header): parse it guarded so
+    // the failure stays a typed Keycloak error, not a raw SyntaxError.
+    let representation;
+    try {
+      representation = JSON.parse(currentText);
+    } catch (err) {
+      throw this._mapKeycloakError(current.status, currentText, '/account', { cause: err });
+    }
 
     const response = await fetch(url, {
       method: 'POST',
       headers,
+      // The merge is last-writer-wins over the WHOLE representation (no
+      // ETag/If-Match — the Account API serves none): a concurrent profile
+      // write landing between the read and the post is overwritten by this
+      // stale copy. Accepted: the fields this call writes are the JIT set,
+      // and the pre-fix behavior lost every update outright.
       body: JSON.stringify({ ...representation, ...data }),
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS)
     });

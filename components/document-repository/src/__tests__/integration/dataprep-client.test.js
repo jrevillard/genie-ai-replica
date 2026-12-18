@@ -444,8 +444,11 @@ describeReal('the dataprep client over real HTTP (#2919)', () => {
     const result = await controller._ingestFileById(FILE_ID);
 
     // #1262's fail-open direction: dead/unknown/transport all answer false
-    // = safe to proceed.
+    // = safe to proceed. The probe must have RUN and failed — a guard that
+    // never probes at all would answer the same success for a different,
+    // unguarded reason.
     expect(result.success).toBe(true);
+    expect(stub.callsTo(TASK_STATUS_PATH)).toHaveLength(1);
     expect(stub.callsTo(INGEST_PATH)).toHaveLength(1);
   });
 });

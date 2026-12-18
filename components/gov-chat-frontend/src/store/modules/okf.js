@@ -968,7 +968,7 @@ const actions = {
       return { ok: true, repo };
     } catch (err) {
       const code = err && err.code ? err.code : 'CRAWL_TO_OKF_FAILED';
-      commit('setError', err.message || 'createFromCrawl failed');
+      commit('setError', err.message || null);
       return { ok: false, code, message: err.message };
     }
   },
@@ -1036,7 +1036,7 @@ const actions = {
       pushRepoToDraft(this, commit, repo.repo_id);
       return { ok: true, repo };
     } catch (err) {
-      commit('setError', err.message || 'createRepo failed');
+      commit('setError', err.message || null);
       // Preserve the server's code (DUPLICATE_REPO etc.) — Entry's curated
       // refusal copy keys off it; a hardcoded CREATE_FAILED made the branch
       // unreachable (max-review F11, 2026-09-27).
@@ -1073,7 +1073,7 @@ const actions = {
       await dispatch('fetchConcepts', repoId);
       return { ok: true, ...result };
     } catch (err) {
-      commit('setError', err.message || 'createConcept failed');
+      commit('setError', err.message || null);
       return { ok: false, code: 'CREATE_FAILED', message: err.message };
     }
   },
@@ -1218,7 +1218,7 @@ const actions = {
       await dispatch('fetchConcepts', repoId);
       return { ok: true };
     } catch (err) {
-      commit('setError', err.message || 'renameConcept failed');
+      commit('setError', err.message || null);
       return {
         ok: false,
         code: (err && ((err.data && err.data.error) || err.code)) || 'RENAME_FAILED',
@@ -1235,7 +1235,7 @@ const actions = {
       await dispatch('fetchConcepts', repoId);
       return { ok: true };
     } catch (err) {
-      commit('setError', err.message || 'deleteConcept failed');
+      commit('setError', err.message || null);
       return { ok: false, code: 'DELETE_FAILED', message: err.message };
     }
   },
@@ -1267,7 +1267,7 @@ const actions = {
       if (repo) commit('upsertRepo', repo);
       return { ok: true, requeued: result.requeued || 0, conceptIds: result.concept_ids || [] };
     } catch (err) {
-      commit('setError', err.message || 'reingestFailed failed');
+      commit('setError', err.message || null);
       return { ok: false, code: 'REINGEST_FAILED', message: err.message };
     }
   },
@@ -1621,7 +1621,7 @@ const actions = {
       commit('setFrontmatterEntry', { repoId, entry: { shape, dirty: false, savedAt: new Date() } });
       return { ok: true, step: 'done', yaml: yamlResult, doc: docResult };
     } catch (err) {
-      commit('setError', err.message || 'saveFrontmatter failed');
+      commit('setError', err.message || null);
       return {
         ok: false,
         code: err && err.code ? err.code : 'SAVE_FAILED',
@@ -1676,7 +1676,7 @@ const actions = {
       await dispatch('fetchConcepts', repoId);
       return { ok: true, ...summary };
     } catch (err) {
-      commit('setError', err.message || 'resplitRepo failed');
+      commit('setError', err.message || null);
       return { ok: false, code: 'RESPLIT_FAILED', message: err.message };
     }
   },
@@ -1695,7 +1695,7 @@ const actions = {
       await dispatch('fetchConcepts', repoId);
       return { ok: true, ...summary };
     } catch (err) {
-      commit('setError', err.message || 'splitConcept failed');
+      commit('setError', err.message || null);
       return {
         ok: false,
         code: (err && ((err.data && err.data.error) || err.code)) || 'SPLIT_FAILED',
@@ -1726,7 +1726,7 @@ const actions = {
       }
       return { ok: true, ...normalized };
     } catch (err) {
-      commit('setError', err.message || 'autocorrectRepo failed');
+      commit('setError', err.message || null);
       return { ok: false, code: 'AUTOCORRECT_FAILED', message: err.message };
     }
   },

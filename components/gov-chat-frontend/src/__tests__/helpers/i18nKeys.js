@@ -54,6 +54,13 @@ function filesUnder(src, p, acc = []) {
  * that share this helper count the same call sites. The pattern decides the
  * namespace: pass /(translate|\$t)\(\s*['"`](okf[A-Za-z0-9_.]*)['"`]/ to
  * anchor on okf.*, or the prefix-free form for whole-surface contracts.
+ *
+ * The scan runs over the WHOLE source, not line by line (#2886/#2893): the
+ * patterns separate the call from its key with \s*, which spans newlines, so
+ * a key authored on its own line after `translate(` is a live reference like
+ * any other. A per-line scan silently dropped those call sites from every
+ * contract that imports this helper, shrinking the guarded set while the
+ * pinned count stayed green.
  */
 function extractLiteralKeys(files, pattern, base) {
   // matchAll requires a global regex; accept plain patterns from callers.
@@ -62,15 +69,67 @@ function extractLiteralKeys(files, pattern, base) {
   for (const f of files) {
     const src = fs
       .readFileSync(f, 'utf8')
-      .replace(/\/\*[\s\S]*?\*\//g, ' ')
+      // Blank a block comment WITHOUT eating its newlines: the reported
+      // `file:line` is counted in this stripped text, and collapsing a
+      // multi-line comment to one space shifted every line below it.
+      .replace(/\/\*[\s\S]*?\*\//g, (m) => m.replace(/[^\n]/g, ' '))
       .replace(/(^|[^:])\/\/[^\n]*/g, '$1 ');
-    src.split(/\r?\n/).forEach((line, i) => {
-      for (const m of line.matchAll(re)) {
-        if (!literal.has(m[1])) literal.set(m[1], `${path.relative(base, f)}:${i + 1}`);
+    for (const m of src.matchAll(re)) {
+      if (!literal.has(m[1])) {
+        const line = src.slice(0, m.index).split('\n').length;
+        literal.set(m[1], `${path.relative(base, f)}:${line}`);
       }
-    });
+    }
   }
   return literal;
 }
 
-module.exports = { flattenKeys, deepGet, filesUnder, extractLiteralKeys };
+/**
+ * The keys of `used` the catalogue does not carry as non-empty strings. One
+ * definition shared by the per-key assertion and the tracked-set ratchet of
+ * every contract suite, so the two can never disagree about what "missing"
+ * means.
+ */
+function missingCatalogueKeys(used, catalogue) {
+  return used.filter((k) => {
+    const v = deepGet(catalogue, k);
+    return typeof v !== 'string' || v.length === 0;
+  });
+}
+
+/**
+ * Keys the whole-source extraction (#2886/#2893) finds referenced but the en
+ * catalogue does not carry yet (#2913). They are PRE-EXISTING gaps, not
+ * regressions of the extraction: each is a live translate() call site
+ * rendering its English fallback in every locale.
+ *
+ * ONE SET PER SUITE, and each ratchet asserts exact equality against its own
+ * measured remainder: a new gap fails the suite, a key that gets catalogued
+ * fails until its line is removed, and a key whose call site disappears also
+ * fails (a shared set with an intersection filter could hide that last case
+ * forever). Never add a key to silence a NEW failure: fix it or file it
+ * first.
+ */
+const KNOWN_MISSING_ADMIN_KEYS = new Set(['admin.operations.runSecurityScan.skipped', 'details.confirm.killCrawl']);
+
+const KNOWN_MISSING_OKF_KEYS = new Set([
+  'okf.editor.autocorrect.staleAfterTip',
+  'okf.glossary.cloneSource',
+  'okf.publish.piiScanError',
+  'okf.steps.publish.noFrontmatter',
+  'okf.testingLab.advisor.none',
+  'okf.testingLab.error.runTimeout',
+  'okf.testingLab.suites.batchEmpty',
+  'okf.testingLab.teach.explainNone',
+  'okf.validation.tip.list'
+]);
+
+module.exports = {
+  flattenKeys,
+  deepGet,
+  filesUnder,
+  extractLiteralKeys,
+  missingCatalogueKeys,
+  KNOWN_MISSING_ADMIN_KEYS,
+  KNOWN_MISSING_OKF_KEYS
+};

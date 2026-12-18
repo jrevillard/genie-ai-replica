@@ -4500,6 +4500,45 @@ test:okf-server:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
       when: on_success
 
+# The okf-server real-ArangoDB integration suites (the BFF's
+# test:backend-arango model): the adapter statements are proven against the
+# engine that will run them - the driver's bind rules, the two-slot DOCUMENT
+# bind and the lease's conditional writes are things a fake db cannot see.
+# The service container is a throwaway on the runner's private network
+# (ARANGO_NO_AUTH: nothing to protect, discarded with the job) and the suite
+# creates and drops its OWN database.
+test:okf-server-arango:
+  extends: .test_capped_jest
+  services:
+    # Tracks the production pin (docker-compose.yaml) like the BFF's job.
+    - name: arangodb/arangodb:3.12.4
+      alias: arangodb
+      variables:
+        ARANGO_NO_AUTH: "1"
+  variables:
+    ARANGO_TEST_URL: "http://arangodb:8529"
+    ARANGO_TEST_USER: "root"
+    ARANGO_TEST_PASSWORD: "ci-placeholder"
+  before_script:
+    - cd components/shared/lib && npm ci
+    - cd - && cd components/okf-server && npm ci
+  script:
+    - cd "$CI_PROJECT_DIR/components/okf-server"
+    - mkdir -p reports
+    - npx jest __tests__/integration --json --outputFile=reports/jest-integration-arango.json
+    # The suites SKIP themselves when ARANGO_TEST_URL is unset: a job that
+    # lost the variable must not go green having run nothing.
+    - node -e "const r = require('./reports/jest-integration-arango.json'); if (!r.numPassedTests) { console.error('no ArangoDB-backed test ran (' + r.numPassedTests + ' passed) - the suites were skipped'); process.exit(1); }"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - "components/okf-server/src/adapters/**/*"
+        - "components/okf-server/__tests__/integration/**/*"
+        - ".gitlab-ci.yml"
+      when: on_success
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
+      when: on_success
+
 # --- Contract jobs ---
 # NOTE: Contract stage removed — route handler tests already run in the test stage
 # (test:backend, test:doc-repo). The `test:contract` npm script remains as a

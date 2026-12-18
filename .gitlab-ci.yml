@@ -5348,7 +5348,7 @@ test:backend-keycloak:
   script:
     - cd "$CI_PROJECT_DIR/components/gov-chat-backend"
     - mkdir -p reports
-    - npx jest --testPathPattern "integration/keycloak-admin-api" --maxWorkers=2 --workerIdleMemoryLimit=500MB --json --outputFile=reports/jest-integration-keycloak.json
+    - npx jest --testPathPatterns "integration/keycloak-admin-api" --maxWorkers=2 --workerIdleMemoryLimit=500MB --json --outputFile=reports/jest-integration-keycloak.json
     # The suite SKIPs itself when KEYCLOAK_TEST_URL is unset: a job that
     # lost the variable would go green having run nothing.
     - node -e "const r = require('./reports/jest-integration-keycloak.json'); if (!r.numPassedTests) { console.error('no Keycloak-backed test ran (' + r.numPassedTests + ' passed) — the suite was skipped'); process.exit(1); }"
@@ -5406,8 +5406,10 @@ test:docrepo-dataprep:
         # The JIT whitelist whose shape updateOwnProfile forwards.
         - "components/gov-chat-backend/src/domain/user/**/*"
         # Its own suite file (the arango job keeps the whole-directory glob;
-        # this job needs only its own suite self-triggering).
+        # this job needs only its own suite self-triggering) and the shared
+        # helpers it imports.
         - "components/gov-chat-backend/__tests__/integration/keycloak-admin-api.test.js"
+        - "components/gov-chat-backend/__tests__/integration/helpers/**/*"
         - "configs/keycloak/**/*"
         - "components/shared/**/*"
         - "components/gov-chat-backend/package.json"
@@ -5466,7 +5468,7 @@ test:backend-redis:
   script:
     - cd "$CI_PROJECT_DIR/components/gov-chat-backend"
     - mkdir -p reports
-    - npx jest --testPathPattern "integration/cache-client.redis" --maxWorkers=2 --workerIdleMemoryLimit=500MB --json --outputFile=reports/jest-integration-redis.json
+    - npx jest --testPathPatterns "integration/cache-client.redis" --maxWorkers=2 --workerIdleMemoryLimit=500MB --json --outputFile=reports/jest-integration-redis.json
     # The suite SKIPs itself when REDIS_TEST_URL is unset: a job that lost
     # the variable would go green having run nothing.
     - node -e "const r = require('./reports/jest-integration-redis.json'); if (!r.numPassedTests) { console.error('no Redis-backed test ran (' + r.numPassedTests + ' passed) — the suite was skipped'); process.exit(1); }"

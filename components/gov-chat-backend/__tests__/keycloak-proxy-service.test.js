@@ -843,6 +843,28 @@ describe('keycloak-proxy-service', () => {
       );
     });
 
+    it('should name the failure when the account endpoint answers a non-JSON 200', async () => {
+      // The console HTML (an intermediary that stripped the Accept header)
+      // answers 200: the failure class is the parse, not an HTTP error, so
+      // it gets its own typed 502 instead of the mapper's borrowed status.
+      global.fetch = jest
+        .fn()
+        .mockResolvedValueOnce({
+          ok: true,
+          status: 200,
+          headers: { get: () => 'text/html' },
+          text: async () => '<!doctype html><html>'
+        })
+        .mockResolvedValueOnce(mockOkResponse(204));
+
+      await expect(keycloakProxyService.updateOwnProfile('token', { firstName: 'X' })).rejects.toMatchObject({
+        status: 502,
+        message: 'the Keycloak account endpoint answered a non-JSON body'
+      });
+      // The POST must not have been attempted over an unreadable body.
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+    });
+
     it('should throw on Account API write error', async () => {
       global.fetch = jest
         .fn()

@@ -4546,8 +4546,9 @@ test:okf-server-integration:
         KC_BOOTSTRAP_ADMIN_PASSWORD: ci-keycloak-placeholder
     - name: $DOCREPO_IMAGE
       alias: doc-repo
-      # The main tag moves: resolve it at every run, never a cached layer.
-      pull_policy: always
+      # The runner allows only if-not-present: a unique candidate tag is
+      # always fresh; a moved main tag may come from the runner's cache.
+      pull_policy: if-not-present
       variables:
         ARANGO_URL: "http://arangodb:8529"
         ARANGO_DB: "_system"

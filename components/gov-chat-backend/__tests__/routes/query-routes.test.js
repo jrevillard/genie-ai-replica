@@ -1463,6 +1463,14 @@ describe('POST /', () => {
 
     expect(response.status).toBe(400);
     expect(response.body.message).toContain('Missing required query data');
+    // A caller error is not a fault: the admin error-rate tile counts ERROR
+    // lines, so the message goes to warn, never error.
+    const { logger } = require('../../shared-lib');
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('Missing required query data'));
+    expect(logger.error).not.toHaveBeenCalledWith(
+      expect.stringContaining('Missing required query data'),
+      expect.anything()
+    );
   });
 
   it('maps a typed error through its own statusCode and code', async () => {

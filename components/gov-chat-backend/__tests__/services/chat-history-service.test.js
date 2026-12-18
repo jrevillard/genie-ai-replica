@@ -1272,6 +1272,8 @@ describe('ChatHistoryService', () => {
       ).resolves.toBeDefined();
       // The conversation and both messages are stored: a 500 here would make
       // a retry create a second conversation with duplicate messages.
+      expect(mockConversations.save).toHaveBeenCalled();
+      expect(mockMessages.save).toHaveBeenCalledTimes(2);
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('edge hiccup'));
     });
 

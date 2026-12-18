@@ -1508,6 +1508,40 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
   });
 
+  it('a stream destroyed with a trailing run_finished cut before its newline still completes the turn', async () => {
+    // The socket cut the run_finished frame before its trailing newline and
+    // destroyed the stream: the close path flushes the trailing frame, and
+    // the run COMPLETED there — a destroyed stream after the terminal is
+    // the run's own teardown, not a failure of the turn. The JSON sibling
+    // answers the same bytes as a completed turn. A close with NO terminal
+    // fact keeps the truncated error contract (the sibling test above).
+    setupAgentQuery();
+    const mockStream = new Readable({ read() {} });
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
+
+    const responsePromise = authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'q' }]
+    });
+    responsePromise.catch(() => {});
+    for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
+      await flush(10);
+    }
+    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
+    mockStream.push(`data: ${JSON.stringify(envelope('text_message_content', { text: 'hi' }, { seq: 0 }))}\n\n`);
+    await flush();
+    // NO trailing newline: the run_finished frame sits in the buffer.
+    mockStream.push(`data: ${JSON.stringify(envelope('run_finished', { outcome: 'answered' }, { seq: 1 }))}`);
+    await flush();
+    mockStream.emit('close'); // close ALONE — no 'end', no 'error'
+
+    const response = await responsePromise;
+    const frames = parseSSEEvents(response.text);
+    expect(frames[frames.length - 1].type).toBe('done');
+    expect(frames.find((f) => f.type === 'error')).toBeUndefined();
+    expect(queryService.finalizeStreamQuery).toHaveBeenCalledTimes(1);
+  });
+
   it('a silent stream that dies on a transport error answers the no-answer contract, not the raw transport text', async () => {
     // The upstream died before a single byte of seam content arrived. The
     // client gets the SAME sentence the clean-end ending gives it — the

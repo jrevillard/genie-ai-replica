@@ -501,12 +501,16 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
 
   stream.on('error', (error) => {
     clearDeadline();
-    // The transport failed: the failure owns the terminal — the remainder
-    // flush is skipped on this ending (the sibling frame writer skips it
-    // too), so the two entries judge the same bytes the same way. Set
-    // BEFORE the answer-in-hand branch below, which returns without
+    // A genuine transport failure owns the terminal: the remainder flush is
+    // skipped on this ending (the sibling frame writer skips it too), so the
+    // two entries judge the same bytes the same way. An abort the BFF itself
+    // caused (the deadline teardown of an answered run) is NOT one — the
+    // flush still runs there, like the sibling's destroyed-stream ending.
+    // Set BEFORE the answer-in-hand branch below, which returns without
     // touching the failure slot.
-    transportFailed = true;
+    if (!controller.signal.aborted) {
+      transportFailed = true;
+    }
     if (failure) {
       // E.g. the run_error abort — the typed 502 already owns the terminal.
       return;

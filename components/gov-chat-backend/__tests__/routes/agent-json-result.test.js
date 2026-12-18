@@ -1186,6 +1186,60 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
     }
   });
 
+  it('a deadline abort after the answer still flushes a trailing usage record cut before its newline', async () => {
+    // The deadline fired on a run whose answer was in hand: the abort is the
+    // BFF's own teardown, NOT a transport failure — the remainder flush
+    // still runs there (the sibling's destroyed-stream ending), so the
+    // usage record cut before its trailing newline counts and the doc keeps
+    // the run's own outcome instead of the 'answered' fallback a dropped
+    // record would fabricate.
+    process.env.AGENT_UPSTREAM_TIMEOUT_MS = '40000';
+    jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
+    try {
+      const mockStream = new Readable({ read() {} });
+      let capturedSignal = null;
+      axios.post.mockImplementation((_url, _body, opts) => {
+        capturedSignal = opts.signal;
+        return Promise.resolve({ status: 200, headers: {}, data: mockStream });
+      });
+
+      const responsePromise = postQuery();
+      responsePromise.catch(() => {});
+      for (let i = 0; i < 200 && mockStream.listenerCount('data') === 0; i++) {
+        await new Promise(setImmediate);
+      }
+      mockStream.push(
+        `data: ${JSON.stringify(envelope('text_message_content', { text: 'Hello world.' }, { seq: 0 }))}\n\n`
+      );
+      mockStream.push(`data: ${JSON.stringify(envelope('run_finished', { outcome: 'answered' }, { seq: 1 }))}\n\n`);
+      await new Promise(setImmediate);
+      // The terminal usage record, cut before its trailing newline.
+      mockStream.push(`data: ${JSON.stringify({ usage_record: { ...USAGE_RECORD, outcome: 'budget_exhausted' } })}`);
+      await new Promise(setImmediate);
+      // The unbounded teardown window: the deadline fires there. The answer
+      // is in hand — the abort is not a timeout, and not a transport failure.
+      jest.advanceTimersByTime(40000);
+      expect(capturedSignal.aborted).toBe(true);
+      mockStream.emit('error', new Error('aborted'));
+
+      const response = await responsePromise;
+      expect(response.status).toBe(201);
+      expect(response.body.response).toBe('Hello world.');
+      // The flushed trailing frame counted: the run's own outcome survives.
+      expect(response.body.metadata.agent_run.usage_record).toEqual({
+        ...USAGE_RECORD,
+        outcome: 'budget_exhausted'
+      });
+      // The deadline's answer-in-hand branch ran: no relay fact applies.
+      expect(queryService.db.query.mock.calls.some((c) => c[0].bindVars?.value1?.relay_outcome === 'timed_out')).toBe(
+        false
+      );
+    } finally {
+      jest.useRealTimers();
+      delete process.env.AGENT_UPSTREAM_TIMEOUT_MS;
+    }
+  });
+
   it('a deadline that fires after the answer arrived keeps the answer (the abort is not a 504)', async () => {
     // The run finished and its text arrived; the usage record never comes.
     // The bound still fires (the teardown window is unbounded), but the turn

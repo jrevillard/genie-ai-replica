@@ -1113,6 +1113,17 @@ async function proxyAgentRun({
     // wording, so the two entries say the same thing about the same
     // stream. A stream that DID speak keeps its own wording — it holds part
     // of an answer, and the client is told the stream was cut.
+    //
+    // EXCEPT when the flushed trailing frame COMPLETED the run (a run_finished
+    // — or a usage record, or a run_paused — the socket cut before its
+    // newline): the JSON sibling answers the same bytes as a completed turn —
+    // a destroyed stream after the terminal is the run's own teardown, not a
+    // failure of the turn. A stream with no terminal fact keeps the error
+    // contract: it is truncated, and the truncated verdict below stays.
+    if (terminalSeen) {
+      doAgentTerminal();
+      return;
+    }
     finishWithErrorFrame(
       seamContentSeen ? 'the agent stream terminated' : SEAM_NO_ANSWER_MESSAGE,
       'AGENT_STREAM_ERROR',

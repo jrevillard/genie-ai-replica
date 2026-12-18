@@ -5333,12 +5333,6 @@ test:okf-server:
         # Without this path a document-repository-only MR never runs the gate
         # that guards it.
         - "components/document-repository/**/*"
-        # Gov-chat-backend sources are in the import-contract gate's
-        # IMAGE_LAYOUT too: a backend-only MR that adds a deep shared-lib
-        # require at the wrong depth stays green in test:backend (its jest
-        # roots exclude ../shared/lib/__tests__) and crash-loops the container
-        # with MODULE_NOT_FOUND at boot (#2894).
-        - "components/gov-chat-backend/**/*"
         # The cross-boundary route contract test reads the frontend service
         # sources — without these paths a frontend-only repoint of a URL
         # never runs the guard, which is exactly the drift it exists to

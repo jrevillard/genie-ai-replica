@@ -109,11 +109,14 @@ describe('egress contract: every authedAxios call targets a configured internal 
   });
 
   test.each(callSites.map((c) => [`${c.file}:${c.line}`, c]))(
-    '%s names config.documentRepository.url or config.dataprep.url as its base',
+    '%s names an allowed internal base (path marker, or exact handoff expression)',
     (_label, site) => {
-      const ok = site.base
-        ? ALLOWED_HANDOFF_BASES.includes(site.base)
-        : BASE_MARKERS.some((marker) => site.url.includes(marker));
+      // `!== undefined`, not truthiness: a handoff whose base captured empty
+      // must FAIL, not fall back to the window search.
+      const ok =
+        site.base !== undefined
+          ? ALLOWED_HANDOFF_BASES.includes(site.base)
+          : BASE_MARKERS.some((marker) => site.url.includes(marker));
       // A one-line reason IN the failure: the guard admits exactly these two
       // origins, so a new base must either extend the guard DELIBERATELY
       // (service-token.js assertAllowedUrl + this BASE_MARKERS list + a

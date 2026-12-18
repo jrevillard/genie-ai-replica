@@ -166,6 +166,19 @@ const SHIPPED_SHARED_LIB = /^\s*COPY\s+(?:--\S+\s+)?\S*shared-lib\s+\.\/shared-l
 // A builder-stage copy, whatever the stage does with it later.
 const ANY_STAGE_SHARED_LIB = /^\s*COPY\s+(?:--\S+\s+)?\S*shared\/lib\s+\.\/shared-lib\s*$/m;
 
+/** The component's own COPY lines in one stage: 'COPY <component>/<source>
+ * ./<dest>' (or an absolute /app/<dest>). Longest source prefix first, so the
+ * most specific COPY wins ('src/' over ''). */
+function sourceCopies(stageText, component) {
+  return [
+    ...stageText.matchAll(
+      new RegExp(`^\\s*COPY\\s+(?:--\\S+\\s+)?${escapeRegex(component)}/(\\S*)\\s+(?:\\./|/app/)(\\S*)\\s*$`, 'gm')
+    )
+  ]
+    .map((m) => ({ source: m[1], dest: m[2] }))
+    .sort((a, b) => b.source.length - a.source.length);
+}
+
 function componentImageModel() {
   const model = {};
   for (const entry of fs.readdirSync(COMPONENTS, { withFileTypes: true })) {
@@ -187,13 +200,7 @@ function componentImageModel() {
     // The component's own sources, with the destination the image gives
     // them: 'COPY <component>/<source> ./<dest>'. Longest source prefix
     // first, so the most specific COPY wins ('src/' over '').
-    const copies = [
-      ...shipped.matchAll(
-        new RegExp(`^\\s*COPY\\s+(?:--\\S+\\s+)?${escapeRegex(component)}/(\\S*)\\s+(?:\\./|/app/)(\\S*)\\s*$`, 'gm')
-      )
-    ]
-      .map((m) => ({ source: m[1], dest: m[2] }))
-      .sort((a, b) => b.source.length - a.source.length);
+    const copies = sourceCopies(shipped, component);
     if (!copies.length) {
       throw new Error(
         `${component}: its shipped stage carries shared/lib but no 'COPY ${component}/… .' line to derive the layout from`
@@ -227,6 +234,11 @@ describe('deep shared-lib imports resolve under the IMAGE layout', () => {
   it('scans the components whose images carry shared/lib', () => {
     // A silently empty scan would pass every other test in this file.
     expect(imageFiles.length).toBeGreaterThan(50);
+    // The model is derived, so a component that LOSES its Dockerfile COPY
+    // would leave silently. Floor it: these three images carry shared/lib.
+    expect(Object.keys(IMAGE_MODEL)).toEqual(
+      expect.arrayContaining(['gov-chat-backend', 'document-repository', 'okf-server'])
+    );
     expect(
       imageFiles.some((f) =>
         f.file.endsWith(path.join('document-repository', 'src', 'controllers', 'fileController.js'))
@@ -276,6 +288,22 @@ describe('deep shared-lib imports resolve under the IMAGE layout', () => {
       }
     }
     expect(offenders).toEqual([]);
+  });
+
+  it('the COPY model reads relative and absolute destinations, most specific first', () => {
+    // No shipped Dockerfile uses an absolute destination today, so the
+    // /app/ branch needs its own fixture or it is untested code.
+    const stage = [
+      'COPY demo/src/ /app/src/',
+      'COPY demo/ ./',
+      'COPY demo/package.json ./',
+      'COPY shared/lib ./shared-lib'
+    ].join('\n');
+    expect(sourceCopies(stage, 'demo')).toEqual([
+      { source: 'package.json', dest: '' },
+      { source: 'src/', dest: 'src/' },
+      { source: '', dest: '' }
+    ]);
   });
 
   it('the shared-lib barrel resolves: Node resolves a directory require to its index.js', () => {

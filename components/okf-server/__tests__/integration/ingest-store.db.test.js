@@ -16,6 +16,8 @@ const GRAPH = 'OKF_ingest_repo_v1';
 const TEST_URL = process.env.ARANGO_TEST_URL;
 const describeWithDatabase = TEST_URL ? describe : describe.skip;
 
+jest.setTimeout(HOOK_TIMEOUT_MS);
+
 let venue;
 let store;
 let db;

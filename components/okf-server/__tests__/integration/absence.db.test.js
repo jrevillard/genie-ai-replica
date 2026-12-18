@@ -20,6 +20,8 @@ const DB_NAME = 'okf_hex_integration_absence';
 const TEST_URL = process.env.ARANGO_TEST_URL;
 const describeWithDatabase = TEST_URL ? describe : describe.skip;
 
+jest.setTimeout(HOOK_TIMEOUT_MS);
+
 let venue;
 let db;
 

@@ -14,6 +14,8 @@ const DRAFTS = 'okf_studio_drafts';
 const TEST_URL = process.env.ARANGO_TEST_URL;
 const describeWithDatabase = TEST_URL ? describe : describe.skip;
 
+jest.setTimeout(HOOK_TIMEOUT_MS);
+
 let venue;
 let drafts;
 let conv;

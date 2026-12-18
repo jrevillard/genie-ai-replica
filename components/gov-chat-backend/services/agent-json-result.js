@@ -11,6 +11,7 @@ const {
   assembleAgentMetadata,
   captureRunStart,
   SEAM_NO_ANSWER_MESSAGE,
+  SEAM_SPOKE_CUT_MESSAGE,
   createAgentRunAttribution,
   readUpstreamBody,
   passthroughBody,
@@ -523,7 +524,11 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
       return;
     }
     logger.error('AgentJsonResult.agent_stream_error', { error: error.message, queryId });
-    failure = unavailable(error.message);
+    // The spoke stream's one cut wording (#2905): the raw transport text
+    // stays in the log line above — the client gets the same sentence the
+    // close-only ending answers (SEAM_SPOKE_CUT_MESSAGE). A stream that
+    // never spoke is answered by the event-less gate below instead.
+    failure = unavailable(SEAM_SPOKE_CUT_MESSAGE);
     // The upstream died before the final metadata: the doc
     // keeps its versions and reads `interrupted`. Latched — a deadline
     // fire's `timed_out` is never overwritten by the abort's teardown.
@@ -593,8 +598,10 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     //
     // This branch is reached only by a stream that SPOKE (the event-less
     // gate above took the silent ones): the client already holds part of an
-    // answer, so the wording names what cut it short.
-    throw unavailable('Agent service unavailable or timed out');
+    // answer, so the wording is the one cut sentence (SEAM_SPOKE_CUT_MESSAGE)
+    // — the same the 'error' handler answers for the same destruction
+    // (#2905), never a per-branch vocabulary.
+    throw unavailable(SEAM_SPOKE_CUT_MESSAGE);
   }
   // A stream that settled with text but no terminal fact is TRUNCATED (the
   // abort gate above only covers an aborted leg): persisted as a complete

@@ -1045,6 +1045,8 @@ const Map<String, dynamic> deLocale = {
     "unsupportedLanguage":
         'Diese Sprache ist für diese Installation nicht verfügbar.',
     "noResponse": "Keine Antwort erhalten.",
+    "streamTimeout":
+        "Der Assistent antwortet nicht – die Anfrage hat das Zeitlimit überschritten.",
     "attachFile": "Datei anhängen",
     "fileTooLarge": "Datei ist zu groß. Maximale Größe ist {maxSize}.",
     "saveChat": "Chat speichern",

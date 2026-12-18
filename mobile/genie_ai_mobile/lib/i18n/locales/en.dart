@@ -1033,6 +1033,7 @@ const Map<String, dynamic> enLocale = {
     "unsupportedLanguage":
         'This language is not available for this deployment.',
     "noResponse": "No response received.",
+    "streamTimeout": "The assistant is not responding — the request timed out.",
     "attachFile": "Attach File",
     "fileTooLarge": "File is too large. Maximum size is {maxSize}.",
     "saveChat": "Save Chat",

@@ -4,7 +4,7 @@ const config = require('../config/appConfig');
 const Joi = require('joi');
 const path = require('path');
 const fs = require('fs').promises;
-const { logger, dbService } = require('../../shared-lib');
+const { logger, dbService, isDataprepTaskAlive } = require('../../shared-lib');
 const archiver = require('archiver');
 const axios = require('axios');
 
@@ -1587,20 +1587,15 @@ class FileController {
    * consumes. False on ANY failure: dead/unknown = safe to proceed, so a
    * dataprep outage never blocks the degraded re-ingest remedy (#1262). */
   async _dataprepTaskAlive(fileId) {
-    try {
-      const probe = await axios.post(
-        `${config.dataprep.host}:${config.dataprep.port}${config.dataprep.taskStatusPath}`,
-        { fileId },
-        // Bound the probe like okf-server's dataprepTaskAlive does: a
-        // dataprep that accepts the connection but never answers must not
-        // hang the whole degraded re-ingest request.
-        { timeout: 10000 }
-      );
-      return !!(probe.data && probe.data.alive);
-    } catch (err) {
-      logger.warn(`[FILE-CONTROLLER] Task liveness probe failed for ${fileId} — treating task as dead: ${err.message}`);
-      return false;
-    }
+    // The wire contract (path, body, bounded timeout, fail-open) is shared
+    // with okf-server's ingest worker: one implementation, so a contract
+    // change cannot land on one side only.
+    return isDataprepTaskAlive(axios, `${config.dataprep.host}:${config.dataprep.port}`, fileId, {
+      onError: (err) =>
+        logger.warn(
+          `[FILE-CONTROLLER] Task liveness probe failed for ${fileId} — treating task as dead: ${err.message}`
+        )
+    });
   }
 
   // --- OKF Bundle Ingest (Story 2.5) ---

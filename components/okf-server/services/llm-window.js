@@ -14,10 +14,15 @@
 // THE THREE TIERS, MIRRORED FROM DATAPREP:
 //   1. operator-stated — DATAPREP_MAX_MODEL_LEN > 0. No request at all.
 //   2. discovered      — the endpoint's /v1/models answers with the served
-//                        window. TTL-cached (MODEL_DETECT_TTL — the same
-//                        knob dataprep's python twin reads, so one .env
-//                        line tunes both worlds) and stale-served on a
-//                        failed probe.
+//                        window: THE NAMED MODEL'S OWN entry when the env
+//                        names one (#2888 — DATAPREP_CONTEXTUAL_MODEL,
+//                        else VLLM_MODEL_ID: the model dataprep's requests
+//                        name; the exact id first, then the un-namespaced
+//                        alias, an ambiguous name no coin flip), the
+//                        first-listed entry otherwise. TTL-cached
+//                        (MODEL_DETECT_TTL — the same knob dataprep's
+//                        python twin reads, so one .env line tunes both
+//                        worlds) and stale-served on a failed probe.
 //   3. unknown         — the endpoint is down or does not expose the
 //                        field. NOT dataprep's fail-closed 2048 guess: that
 //                        guess is right for SIZING A REQUEST (a budget that
@@ -74,6 +79,21 @@ function operatorStatedWindow() {
   return coerceWindow(process.env.DATAPREP_MAX_MODEL_LEN);
 }
 
+/** The model the derivation resolves the window FOR: the model dataprep's
+ * generation requests name (dataprep: DATAPREP_CONTEXTUAL_MODEL when set,
+ * VLLM_MODEL_ID otherwise, none when neither knob is set — the generation
+ * names the first-listed model, whose window plain discovery answers).
+ * The ceiling and dataprep's document-context budget must answer the SAME
+ * window for the same endpoint (#2888): on a multi-model gateway a
+ * first-listed pick here would derive the concept ceiling from one model's
+ * window while dataprep sizes its budget from another's.
+ *
+ * @returns {string|null} the model id, or null when neither knob is set
+ */
+function contextualModel() {
+  return (process.env.DATAPREP_CONTEXTUAL_MODEL || '').trim() || (process.env.VLLM_MODEL_ID || '').trim() || null;
+}
+
 /**
  * Resolve the window (async — network I/O; never on a write path).
  *
@@ -93,7 +113,7 @@ async function resolveWindow() {
   }
 
   try {
-    const result = await getServedWindow(base, { apiKey: credentialForBase(base) });
+    const result = await getServedWindow(base, { apiKey: credentialForBase(base), model: contextualModel() });
     if (result.window !== null && result.window !== undefined) {
       const source = result.stale ? WINDOW_SOURCES.STALE : WINDOW_SOURCES.DISCOVERED;
       applyWindow(result.window, source, null);

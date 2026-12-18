@@ -46,6 +46,14 @@ function markTriggeringQuestion(messages, fromExclusiveEnd) {
   }
 }
 
+// The refusal boundary, shared by the stream handler and the pause-decision
+// POST: a 4xx is a request the backend refused (the deployment is up and
+// answered), anything else is a broken path. One home, so the two paths can
+// never disagree about whether a turn was refused or failed.
+function isRefusedRequest(error) {
+  return Number.isInteger(error?.status) && error.status >= 400 && error.status < 500;
+}
+
 // The message HOLDING a pending pause: the last bot message carrying the
 // pause card. NEVER "the last message" — the send flow pushes the user
 // message and the new bot placeholder before the pause is abandoned, so the
@@ -606,7 +614,7 @@ function streamHandlers({ commit, state, dispatch }) {
       // answered, so it stays online and the reason it gave is what the
       // user is shown. Anything else — a 5xx, a dropped connection —
       // leaves the deployment down.
-      const refused = Number.isInteger(error?.status) && error.status >= 400 && error.status < 500;
+      const refused = isRefusedRequest(error);
       // Server error frames carry their own user-facing message — prose
       // without an i18n key, shown as it was written; a frame without a
       // message falls back to the generic failure. Transport-level
@@ -674,24 +682,37 @@ const actions = {
       },
       onError: (error) => {
         commit('setAgentPauseDeciding', false);
-        // A duplicate decision (the double-tap that raced the disabled
-        // binding, a second client): the WINNER owns the turn — the loser's
-        // POST answered 409 and never opened an SSE, so its stream
-        // terminates as a no-op. The shared onError's failStream would mark
-        // the winner's in-flight answer errored mid-stream.
-        if (error?.code === 'PAUSE_ALREADY_DECIDED') return;
-        // Every other 4xx is a refusal the endpoint wrote a reason for
-        // (410 expired naming the lifetime, 404 a foreign or missing
-        // turn): the reason renders on the card. The deployment answered —
-        // the online view is restored, the card stays (the retry IS the
-        // card), and the question's Retry affordance is never armed.
-        if (Number.isInteger(error?.status) && error.status >= 400 && error.status < 500) {
+        // A decision refusal renders its reason ON the card and never arms
+        // the question's Retry: the deployment answered, the card stays (the
+        // retry IS the card), and the online view is restored.
+        //
+        // Two shapes reach here. A duplicate decision (the double-tap that
+        // raced the disabled binding, a second client) answers 409 already
+        // decided: the WINNER owns the turn, and the shared onError's
+        // failStream would mark the winner's in-flight answer errored
+        // mid-stream — so this path never calls it. The refusal still
+        // renders (#2875): a second device's card is NOT the winner's turn,
+        // it stays on screen and every re-tap fails identically in silence
+        // without it. After a local acceptance beginAgentResume already
+        // removed the card, so agentPauseRefused no-ops for the double-tap
+        // loser. Every other 4xx is a refusal the endpoint wrote a reason
+        // for (410 expired naming the lifetime, 404 a foreign or missing
+        // turn) — 401 included: the service has already tried the silent
+        // refresh and the login escalation, so what arrives here is still a
+        // refusal that must not arm the question's Retry.
+        const refused = error?.code === 'PAUSE_ALREADY_DECIDED' || isRefusedRequest(error);
+        if (refused) {
           commit('status/setOnline', null, { root: true });
-          commit(
-            'agentPauseRefused',
-            error.message ||
-              t('chatbot.agentPause.decisionFailed', 'The decision could not be delivered. Please try again.')
-          );
+          // The service synthesizes exactly `HTTP <status>` when the refusal
+          // body carries no message: a status code is not a reason a user can
+          // act on, so the catalogue wording replaces it. Any other text is
+          // the endpoint's own reason and renders verbatim.
+          const statusOnly = Number.isInteger(error?.status) && error.message === `HTTP ${error.status}`;
+          const reason =
+            typeof error?.message === 'string' && error.message && !statusOnly
+              ? error.message
+              : t('chatbot.agentPause.decisionFailed', 'The decision could not be delivered. Please try again.');
+          commit('agentPauseRefused', reason);
           return;
         }
         // 5xx / transport: the shared handler's vocabulary (the offline

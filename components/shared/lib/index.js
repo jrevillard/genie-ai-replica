@@ -6,6 +6,7 @@ const dbService = require('./db-connection-service');
 const { isExpectedAbsence, hasNotFoundStatus } = require('./arango-absence'); // canonical ArangoDB absence predicate + the shared bare-404 status literal
 const { isArangoDuplicateName } = require('./arango-duplicate-name'); // canonical ArangoDB duplicate-name predicate (errorNum 1207 collection/view, 1925 graph)
 const { isIngestAlreadyRunning } = require('./dataprep-ingest-contract'); // canonical dataprep ingest-already-running (409 idempotency guard) predicate
+const { isDataprepTaskAlive } = require('./dataprep-task-status'); // canonical dataprep task-liveness probe (okf-server + doc-repo)
 const validationUtils = require('./validation-utils'); // parsePositiveInt helper
 const erasureTombstone = require('./erasure-tombstone'); // GDPR erasure tombstone digest (erasure + provisioning contract)
 const meltModule = require('./melt'); // MELT hexagonal seam (port + adapters + client); unconditional so a missing submodule fails loudly with MODULE_NOT_FOUND
@@ -25,6 +26,7 @@ module.exports = {
   hasNotFoundStatus,
   isArangoDuplicateName,
   isIngestAlreadyRunning,
+  isDataprepTaskAlive,
   securityHeaders,
   SecurityMiddleware,
   melt: meltModule,

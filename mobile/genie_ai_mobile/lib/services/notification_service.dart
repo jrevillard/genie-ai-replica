@@ -34,6 +34,6 @@ class NotificationService {
 
   static void success(String msg) => show(msg, type: NotificationType.success);
   static void error(String msg) => show(msg, type: NotificationType.error);
-  static void info(String msg) => show(msg);
+  static void info(String msg) => show(msg, type: NotificationType.info);
   static void warning(String msg) => show(msg, type: NotificationType.warning);
 }

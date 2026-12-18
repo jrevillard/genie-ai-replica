@@ -17,7 +17,13 @@
 
 const path = require('path');
 
-const { deepGet, filesUnder, extractLiteralKeys } = require('./helpers/i18nKeys');
+const {
+  deepGet,
+  filesUnder,
+  extractLiteralKeys,
+  missingCatalogueKeys,
+  KNOWN_MISSING_ADMIN_KEYS
+} = require('./helpers/i18nKeys');
 
 const SRC = path.join(__dirname, '..', '..');
 const en = require('../i18n/locales/en.js').default;
@@ -30,6 +36,7 @@ const files = filesUnder(SRC, SURFACES[0])
 
 const literal = extractLiteralKeys(files, /(?:translate|\$t)\(\s*['"`]([A-Za-z][A-Za-z0-9_.]*)['"`]/, SRC);
 const used = [...literal.keys()].sort();
+const missing = missingCatalogueKeys(used, en);
 
 describe('Admin surfaces i18n contract (dashboard + FileDetailsDialog)', () => {
   test('the extraction is not vacuous — both surfaces are scanned and reference the catalogue', () => {
@@ -39,13 +46,31 @@ describe('Admin surfaces i18n contract (dashboard + FileDetailsDialog)', () => {
     // "the old >=20 floor still passed when the set dropped 21→20"). A key
     // dropped from a surface must be a conscious bump of this number, not a
     // silently shrinking guard.
-    expect(used.length).toBe(287);
+    expect(used.length).toBe(337);
+    // The extraction spans lines (#2886/#2893): these keys are authored on
+    // their own line after `translate(`, so the old per-line scan never saw
+    // them and their catalogue existence went unguarded.
+    expect(used).toContain('admin.documents.ingestQueuedSuccess');
+    expect(used).toContain('details.tabs.dashboardHint');
   });
 
-  test.each(used)('%s exists in the shipped en catalogue as a non-empty string', (key) => {
-    const v = deepGet(en, key);
-    if (typeof v !== 'string' || v.length === 0) {
-      throw new Error(`"${key}" (referenced at ${literal.get(key)}) is not a non-empty catalogue string`);
+  test.each(used.filter((k) => !missing.includes(k)))(
+    '%s exists in the shipped en catalogue as a non-empty string',
+    (key) => {
+      const v = deepGet(en, key);
+      if (typeof v !== 'string' || v.length === 0) {
+        throw new Error(`"${key}" (referenced at ${literal.get(key)}) is not a non-empty catalogue string`);
+      }
     }
+  );
+
+  test('the unguarded remainder is exactly the tracked set (#2913) — neither grows nor lingers', () => {
+    // The widened scan exposed pre-existing catalogue gaps, filed as #2913
+    // (fixing them needs 14-locale text, deliberately out of this change's
+    // scope). This suite's surfaces account for two of them; the nine okf.*
+    // ones belong to okf-surface-i18n-contract's set. Exact equality, no
+    // intersection filter: a NEW missing key, a catalogued key, or a tracked
+    // key whose call site disappeared all turn the suite red.
+    expect(missing).toEqual([...KNOWN_MISSING_ADMIN_KEYS].sort());
   });
 });

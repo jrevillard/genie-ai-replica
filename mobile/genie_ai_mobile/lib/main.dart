@@ -33,6 +33,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import 'package:genie_ai_mobile/components/shared/nav_bar_component.dart';
+import 'package:genie_ai_mobile/components/shared/notification_host.dart';
 import 'package:genie_ai_mobile/config/keycloak_config.dart';
 import 'package:genie_ai_mobile/design_system/tokens/spacing.dart';
 import 'package:genie_ai_mobile/components/sidebar/sidebar_component.dart';
@@ -459,6 +460,9 @@ class _MainScreenState extends State<MainScreen> {
       body: SafeArea(
         child: Stack(
           children: [
+            // The notification surface: it draws NotificationService's
+            // events as snack bars through the app's ScaffoldMessenger.
+            const NotificationHost(),
             // 1. MAIN LAYOUT (Navbar + Content)
             Column(
               children: [

@@ -44,6 +44,10 @@ module.exports = {
   isExpectedAbsence: require('../../../../shared/lib/arango-absence').isExpectedAbsence,
   // Same story for the shared bare-404 status literal the composite ORs in.
   hasNotFoundStatus: require('../../../../shared/lib/arango-absence').hasNotFoundStatus,
+  // The dataprep task-liveness probe: a real pure module (no deps), so the
+  // mock re-exports it rather than stubbing the behaviour the #1262 tests
+  // exist to pin (an alive task must stop the degraded re-ingest).
+  isDataprepTaskAlive: require('../../../../shared/lib/dataprep-task-status').isDataprepTaskAlive,
   setScopeName: jest.fn(),
   // Each of these INVOKES its callback rather than returning undefined. A bare
   // `jest.fn()` turns a wrong assumption into a silent no-op: the shutdown

@@ -1032,6 +1032,7 @@ const Map<String, dynamic> ruLocale = {
     "processingError": "Ошибка обработки вашего запроса.",
     "unsupportedLanguage": 'Этот язык недоступен в текущем развёртывании.',
     "noResponse": "Ответ не получен.",
+    "streamTimeout": "Ассистент не отвечает — время ожидания запроса истекло.",
     "attachFile": "Прикрепить файл",
     "fileTooLarge": "Файл слишком большой. Максимальный размер {maxSize}.",
     "saveChat": "Сохранить чат",

@@ -19,6 +19,7 @@ const {
   createAgentRunAttribution,
   readUpstreamBody,
   passthroughBody,
+  loggableUpstreamBody,
   runRefusal503LogEvent,
   agentHttpAgent,
   agentHttpsAgent,
@@ -545,13 +546,11 @@ async function proxyAgentRun({
     // unrecognized status its authorship is unverified (it can be a
     // downstream proxy's transport diagnostic naming an internal host and
     // port). The status is the client-visible fact; the body stays in the
-    // log for the operator — a non-JSON body (an HTML error page) included,
-    // its text fallback bounded to 2000 chars (a parsed body logs whole, as
-    // before; the raw body can run to the reader's 64 KiB cap).
+    // log for the operator (loggableUpstreamBody bounds the text fallback).
     logger.error('AgentFrameWriter.upstream_status_error', {
       queryId,
       status,
-      body: parsed ?? text.slice(0, 2000)
+      body: loggableUpstreamBody(parsed, text)
     });
     streamFinished = true;
     return res.status(502).json({ error: 'AGENT_SERVICE_UNAVAILABLE', message: `agent service answered ${status}` });

@@ -949,7 +949,6 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
     // authorship at an unrecognized status): the status is the sentence,
     // and the body stays in the log.
     expect(response.body.message).toBe('agent service answered 409');
-    expect(response.body.message).not.toContain('single use');
   });
 
   it('an unconfigured surface (503) passes the upstream body through verbatim', async () => {

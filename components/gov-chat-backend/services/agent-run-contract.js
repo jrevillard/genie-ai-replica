@@ -495,6 +495,22 @@ function createAgentRunAttribution({ queryService, queryId, logPrefix, gate }) {
  */
 const passthroughBody = (parsed) => (parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null);
 
+// The text fallback's bound in a logged upstream body. A parsed body logs
+// whole (structured, and the pre-existing shape); the raw text is the one
+// that can run to readUpstreamBody's 64 KiB cap (an HTML error page), and
+// the head is what names the fault.
+const UPSTREAM_LOG_TEXT_CHARS = 2000;
+
+/**
+ * The payload for an upstream-body log line: the parsed body when there is
+ * one, else the raw text's bounded prefix. ONE home — both agent entries log
+ * the same upstream refusals, and the bound must not drift between them.
+ * @param {Object|null} parsed - The parsed upstream body (null when not JSON).
+ * @param {string} text - The raw upstream body text.
+ * @returns {Object|string}
+ */
+const loggableUpstreamBody = (parsed, text) => parsed ?? text.slice(0, UPSTREAM_LOG_TEXT_CHARS);
+
 // The typed 503 refusal bodies the agent service answers, each keeping a log
 // event of its own — the ONE home for the split, so the two consumers cannot
 // classify the same upstream refusal under different event names (the
@@ -610,6 +626,7 @@ module.exports = {
   AGENT_SERVICE_TIMEOUT_MESSAGE,
   createAgentRunAttribution,
   passthroughBody,
+  loggableUpstreamBody,
   readUpstreamBody,
   runRefusal503LogEvent,
   // The shared keepAlive pair — BOTH run-body call sites dial with these.

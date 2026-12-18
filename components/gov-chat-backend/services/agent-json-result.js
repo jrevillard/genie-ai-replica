@@ -17,6 +17,7 @@ const {
   createAgentRunAttribution,
   readUpstreamBody,
   passthroughBody,
+  loggableUpstreamBody,
   runRefusal503LogEvent,
   agentHttpAgent,
   agentHttpsAgent
@@ -351,13 +352,11 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     // unrecognized status its authorship is unverified (it can be a
     // downstream proxy's transport diagnostic naming an internal host and
     // port). The status is the client-visible fact; the body stays in the
-    // log for the operator — a non-JSON body (an HTML error page) included,
-    // its text fallback bounded to 2000 chars (a parsed body logs whole, as
-    // before; the raw body can run to the reader's 64 KiB cap).
+    // log for the operator (loggableUpstreamBody bounds the text fallback).
     logger.error('AgentJsonResult.upstream_status_error', {
       queryId,
       status,
-      body: parsed ?? text.slice(0, 2000)
+      body: loggableUpstreamBody(parsed, text)
     });
     throw unavailable(`agent service answered ${status}`, 502);
   }
@@ -381,6 +380,10 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
   // terminal and the remainder flush is skipped (the frame writer's same
   // verdict), so a frame the socket cut before its newline does not count.
   let transportFailed = false;
+  // WHO failed, for the client status: a genuine transport error is the
+  // upstream's failure (502); 504 is the BFF-attributed deadline (and the
+  // unclassified silent ending). One predicate for every status site below.
+  const upstreamFailureStatus = () => (transportFailed ? 502 : 504);
   // Whether the stream delivered ANY parsed seam content (a seam event or
   // the terminal usage record). The event-less end below reads it: a stream
   // that spoke never took the error contract, whatever it carried (the
@@ -546,14 +549,13 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     // stays in the log line above — the client gets the same sentence the
     // close-only ending answers (SEAM_SPOKE_CUT_MESSAGE). A stream that
     // never spoke is answered by the event-less gate below instead.
-    // The STATUS tells the client who failed: a genuine transport error is
-    // an upstream failure (502); 504 stays for the BFF-attributed deadline
-    // teardown (the aborted case), so a retry policy or monitor keyed on
-    // 504 never reads this rapid death as a timeout of its own making.
+    // The STATUS tells the client who failed (upstreamFailureStatus): 502 on
+    // a genuine transport error, so a retry policy or monitor keyed on 504
+    // never reads this rapid death as a timeout of its own making.
     // This branch sees only an 'error' event; a close-only destroy sets no
     // failure here and is classified by the gates below (the event-less
     // gate when nothing spoke).
-    failure = unavailable(SEAM_SPOKE_CUT_MESSAGE, controller.signal.aborted ? 504 : 502);
+    failure = unavailable(SEAM_SPOKE_CUT_MESSAGE, upstreamFailureStatus());
     // The upstream died before the final metadata: the doc
     // keeps its versions and reads `interrupted`. Latched — a deadline
     // fire's `timed_out` is never overwritten by the abort's teardown.
@@ -609,11 +611,11 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     // Idempotent, like the run_error path: the agent must not keep
     // working behind a consumer that gave up on the stream.
     controller.abort();
-    // Same status rule as the spoke failure above: a transport error is the
-    // upstream's failure (502), everything else (a clean silent end, the
-    // deadline's abort, a close-only destroy with nothing to attribute)
-    // keeps the silent-run default (504).
-    throw unavailable(SEAM_NO_ANSWER_MESSAGE, transportFailed ? 502 : 504);
+    // Same status rule as the spoke failure above (upstreamFailureStatus):
+    // a transport error is the upstream's failure (502); a clean silent end,
+    // the deadline's abort and a close-only destroy with nothing to
+    // attribute keep the silent-run default (504).
+    throw unavailable(SEAM_NO_ANSWER_MESSAGE, upstreamFailureStatus());
   }
   if (failure) {
     throw failure;

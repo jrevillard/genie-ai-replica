@@ -781,7 +781,7 @@ const RELEASE_LOSS_BUCKETS = {
  * lost, and the defer did NOT land either — so it gets its own bucket
  * rather than the site's (which means "the park landed") and rather than
  * 'lease_lost' (which would claim a loss that never happened) (#2632). A
- * release blocked by a LEGACY pre-lease claim did land its attempt on a row
+ * release blocked by a LEGACY pre-lease claim did make its attempt on a row
  * nobody took: no lease was lost either, and the row re-arms at the stale
  * cutoff — its own bucket, for the same reason (#2932).
  *

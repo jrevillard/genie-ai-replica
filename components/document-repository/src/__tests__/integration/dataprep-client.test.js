@@ -35,6 +35,8 @@ const os = require('os');
 const path = require('path');
 const fs = require('fs');
 
+const { createMockFileRecord } = require('../mocks/files');
+
 // The component's OWN storage legs stand in at the module boundary (they
 // are ArangoDB-backed and have suites of their own); the wire to dataprep
 // stays real. The factories survive jest.resetModules() in beforeAll — the
@@ -48,13 +50,12 @@ jest.mock('../../services/fileService', () => ({
 }));
 
 const GATE_URL = process.env.DATAPREP_TEST_URL || '';
-if (GATE_URL) {
-  // Fail LOUD on an unparseable gate: a typo'd value must not silently
-  // skip the suite in a run whose operator believes it executed.
-  const parsed = new URL(GATE_URL); // throws RangeError on garbage
-  if (parsed.protocol !== 'http:') {
-    throw new Error(`DATAPREP_TEST_URL must be an http:// URL, got ${GATE_URL}`);
-  }
+// Parsed ONCE here — the beforeAll bind reuses this object. Fail LOUD on an
+// unparseable gate: a typo'd value must not silently skip the suite in a run
+// whose operator believes it executed.
+const GATE = GATE_URL ? new URL(GATE_URL) : null;
+if (GATE_URL && GATE.protocol !== 'http:') {
+  throw new Error(`DATAPREP_TEST_URL must be an http:// URL, got ${GATE_URL}`);
 }
 
 const describeReal = GATE_URL ? describe : describe.skip;
@@ -83,7 +84,6 @@ class DataprepStub {
     this.calls = [];
     this.programmed = {};
     this.server = null;
-    this.port = null;
   }
 
   /** program({'POST /v1/dataprep/ingest_file': (body) => ({status, body})}) */
@@ -96,12 +96,8 @@ class DataprepStub {
     res.end(JSON.stringify(body));
   }
 
-  _routeFor(method, pathname) {
-    return `${method} ${pathname}`;
-  }
-
   async _dispatch(method, pathname, body, res) {
-    const route = this._routeFor(method, pathname);
+    const route = `${method} ${pathname}`;
     if (![INGEST_PATH, TASK_STATUS_PATH, RETRACT_PATH].includes(pathname)) {
       return this._answer(res, 404, { detail: `dataprep-stub: unknown path ${pathname}` });
     }
@@ -152,8 +148,7 @@ class DataprepStub {
       });
       this.server.once('error', reject);
       this.server.listen(port, '127.0.0.1', () => {
-        this.port = this.server.address().port;
-        resolve({ port: this.port });
+        resolve({ port: this.server.address().port });
       });
     });
   }
@@ -173,6 +168,9 @@ describeReal('the dataprep client over real HTTP (#2919)', () => {
   const stub = new DataprepStub();
   const FILE_ID = '4242';
   const FILE_CONTENT = 'hello dataprep, this is the integration suite';
+  // The suite's operating budget (fast backoff sleeps); the mid-test
+  // budget override restores THIS, not a second literal.
+  const SUITE_BUSY_BUDGET_MS = '5000';
   let tmpDir;
   let controller;
   let metadataService;
@@ -185,8 +183,7 @@ describeReal('the dataprep client over real HTTP (#2919)', () => {
     // The client's config is read once at module load: point it at the stub
     // and at the temp upload dir BEFORE the controller modules load. The
     // gate's host/port ARE the stub's bind address (port 0 = ephemeral).
-    const gate = new URL(GATE_URL);
-    const { port } = await stub.listen(parseInt(gate.port, 10) || 0);
+    const { port } = await stub.listen(parseInt(GATE.port, 10) || 0);
     // Small, fast busy-wait knobs — the batch retry test runs real backoff
     // sleeps, and the production defaults (2s base, 45s budget) would turn
     // it into a 30s test. Every value this suite sets (the three config
@@ -202,12 +199,12 @@ describeReal('the dataprep client over real HTTP (#2919)', () => {
       DOC_REPO_INGEST_BUSY_BASE_MS: process.env.DOC_REPO_INGEST_BUSY_BASE_MS,
       DOC_REPO_INGEST_BUSY_BUDGET_MS: process.env.DOC_REPO_INGEST_BUSY_BUDGET_MS
     };
-    process.env.DATAPREP_HOST = `${gate.protocol}//${gate.hostname}`;
+    process.env.DATAPREP_HOST = `${GATE.protocol}//${GATE.hostname}`;
     process.env.DATAPREP_PORT = String(port);
     process.env.UPLOAD_DIR = tmpDir;
     process.env.DOC_REPO_INGEST_BUSY_RETRIES = '3';
     process.env.DOC_REPO_INGEST_BUSY_BASE_MS = '5';
-    process.env.DOC_REPO_INGEST_BUSY_BUDGET_MS = '5000';
+    process.env.DOC_REPO_INGEST_BUSY_BUDGET_MS = SUITE_BUSY_BUDGET_MS;
     jest.resetModules();
     controller = require('../../controllers/fileController');
     metadataService = require('../../services/metadataService');
@@ -232,8 +229,13 @@ describeReal('the dataprep client over real HTTP (#2919)', () => {
     fileService.addIngestionLog.mockResolvedValue({});
   });
 
+  // The record shape rides the component's CANONICAL factory
+  // (createMockFileRecord, src/__tests__/mocks/files.js — deep-merges the
+  // dataprep block); the suite overrides only what THIS suite's wire
+  // assertions read. A field the controller starts reading gets added to
+  // the shared factory, not to a private copy.
   function fileFixture(overrides = {}) {
-    return {
+    return createMockFileRecord({
       file_id: FILE_ID,
       file_name: 'integration-notice.txt',
       file_type: 'txt',
@@ -246,7 +248,17 @@ describeReal('the dataprep client over real HTTP (#2919)', () => {
       is_bundle: false,
       dataprep: { status: 'Pending', ingest_date: null, retract_date: null },
       ...overrides
-    };
+    });
+  }
+
+  // The degraded re-ingest's premise: the file indexed but incomplete, its
+  // chunks still in the graph — the state whose remedy the three degraded
+  // tests exercise.
+  function degradedFixture() {
+    return fileFixture({
+      dataprep: { status: 'Ingested with Warnings', ingest_date: null, retract_date: null },
+      chunk_count: 3
+    });
   }
 
   // The producer's own success shape (genieai_dataprep_microservice.py,
@@ -362,7 +374,7 @@ describeReal('the dataprep client over real HTTP (#2919)', () => {
       ).rejects.toMatchObject({ response: { status: 429 }, busyRetries: 0 });
       expect(stub.callsTo(INGEST_PATH)).toHaveLength(1);
     } finally {
-      process.env.DOC_REPO_INGEST_BUSY_BUDGET_MS = '5000';
+      process.env.DOC_REPO_INGEST_BUSY_BUDGET_MS = SUITE_BUSY_BUDGET_MS;
     }
   });
 
@@ -383,12 +395,7 @@ describeReal('the dataprep client over real HTTP (#2919)', () => {
   });
 
   test('the degraded re-ingest probes task_status and refuses while the task is alive', async () => {
-    metadataService.getMetadataById.mockResolvedValue(
-      fileFixture({
-        dataprep: { status: 'Ingested with Warnings', ingest_date: null, retract_date: null },
-        chunk_count: 3
-      })
-    );
+    metadataService.getMetadataById.mockResolvedValue(degradedFixture());
     stub.program({ [`POST ${TASK_STATUS_PATH}`]: () => ({ status: 200, body: { alive: true } }) });
 
     const err = await controller._ingestFileById(FILE_ID).catch((e) => e);
@@ -398,19 +405,12 @@ describeReal('the dataprep client over real HTTP (#2919)', () => {
     expect(err.ingestAlreadyRunning).toBe(true);
     expect(String(err.message)).toContain('already running');
     // The probe is the ONLY wire call — no retract, no kick behind a live task.
-    expect(stub.calls).toHaveLength(1);
-    expect(stub.calls[0]).toMatchObject({ method: 'POST', path: TASK_STATUS_PATH, body: { fileId: FILE_ID } });
-    expect(stub.callsTo(RETRACT_PATH)).toHaveLength(0);
-    expect(stub.callsTo(INGEST_PATH)).toHaveLength(0);
+    expect(stub.calls.map((call) => call.path)).toEqual([TASK_STATUS_PATH]);
+    expect(stub.calls[0]).toMatchObject({ method: 'POST', body: { fileId: FILE_ID } });
   });
 
   test('the degraded re-ingest retracts and re-kicks once the probe reports the task dead', async () => {
-    metadataService.getMetadataById.mockResolvedValue(
-      fileFixture({
-        dataprep: { status: 'Ingested with Warnings', ingest_date: null, retract_date: null },
-        chunk_count: 3
-      })
-    );
+    metadataService.getMetadataById.mockResolvedValue(degradedFixture());
     stub.program({
       [`POST ${TASK_STATUS_PATH}`]: () => ({ status: 200, body: { alive: false } }),
       [`POST ${RETRACT_PATH}`]: () => ({ status: 200, body: { success: true } }),
@@ -434,12 +434,7 @@ describeReal('the dataprep client over real HTTP (#2919)', () => {
   });
 
   test('a failing task_status probe fails OPEN — an unreachable dataprep never blocks the remedy', async () => {
-    metadataService.getMetadataById.mockResolvedValue(
-      fileFixture({
-        dataprep: { status: 'Ingested with Warnings', ingest_date: null, retract_date: null },
-        chunk_count: 3
-      })
-    );
+    metadataService.getMetadataById.mockResolvedValue(degradedFixture());
     stub.program({
       [`POST ${TASK_STATUS_PATH}`]: () => ({ status: 500, body: { detail: 'dataprep-stub: programmed outage' } }),
       [`POST ${RETRACT_PATH}`]: () => ({ status: 200, body: { success: true } }),

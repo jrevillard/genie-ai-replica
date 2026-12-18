@@ -426,6 +426,26 @@ class ResumeRefused(RuntimeError):
         self.status = status
 
 
+async def _await_through_cancellations(task: "asyncio.Task[bool]") -> tuple[bool | None, Exception | None]:
+    """Await a task shielded, surviving repeated cancellations of THIS
+    coroutine: every new ``CancelledError`` re-awaits the SAME task, so a
+    caller's death storm cannot abort the wait the way a single one would
+    (#2926). The task's OWN cancellation ends the wait — a cancelled task
+    never completes, and the next shield cannot resurrect it — and so does
+    the task's own failure. Returns ``(value, failure)``: the task's result
+    when it completed, ``None`` (with ``failure`` carrying the exception,
+    or ``None`` for a cancelled task) when it did not."""
+    while True:
+        try:
+            return True, await asyncio.shield(task)
+        except asyncio.CancelledError:
+            if task.cancelled():
+                return None, None
+            continue
+        except Exception as failure:  # noqa: BLE001 — the caller decides what a failed task means
+            return None, failure
+
+
 async def _resume_segment(request: AgentRunRequest, *, pause_store, secret: str = "") -> ResumedSegment:
     """The resume's ordered refusals, each with its HTTP status (ADR-017
     D3: the state lives in the agent's store, so the gate LOADS the
@@ -584,37 +604,22 @@ async def _resume_segment(request: AgentRunRequest, *, pause_store, secret: str 
         # consume itself (the task was cancelled, the write never happened)
         # ends the wait instead of re-arming it — the task stays cancelled,
         # so the next shield cannot resurrect it.
-        outcome = False
-        while True:
-            try:
-                outcome = await asyncio.shield(consume_task)
-                break
-            except asyncio.CancelledError:
-                if consume_task.cancelled():
-                    break  # the consume itself died cancelled: nothing committed
-                continue  # a repeated cancellation of THIS coroutine: wait again
-            except Exception:  # noqa: BLE001 — the write failed, never committed: nothing to undo
-                break
+        # The consume's own failure or cancellation answers no outcome: a
+        # failed or cancelled write never committed, nothing to undo.
+        outcome, _ = await _await_through_cancellations(consume_task)
         if outcome:
             # Held in ONE task before the wait: a repeated cancel re-awaits
             # the same unconsume instead of spawning a second one against a
-            # still-running first.
+            # still-running first. Best-effort, never masks the cancel: a
+            # failed re-arm warns and re-raises the cancellation.
             unconsume_task = asyncio.ensure_future(pause_store.unconsume(body.pause_id, record.nonce))
-            while True:
-                try:
-                    await asyncio.shield(unconsume_task)
-                    break
-                except asyncio.CancelledError:
-                    if unconsume_task.cancelled():
-                        break
-                    continue
-                except Exception as rearm_failure:  # noqa: BLE001 — best-effort, never masks the cancel
-                    logger.warning(
-                        "the gate's interrupted consume could not re-arm its pause: %s: %s",
-                        type(rearm_failure).__name__,
-                        rearm_failure,
-                    )
-                    break
+            _, rearm_failure = await _await_through_cancellations(unconsume_task)
+            if rearm_failure is not None:
+                logger.warning(
+                    "the gate's interrupted consume could not re-arm its pause: %s: %s",
+                    type(rearm_failure).__name__,
+                    rearm_failure,
+                )
         raise
     if not consumed:
         raise ResumeRefused("this pause was already decided — single use", status=409)

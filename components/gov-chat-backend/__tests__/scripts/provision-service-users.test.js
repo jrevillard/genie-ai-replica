@@ -123,14 +123,6 @@ describe('the per-service ArangoDB users (#2457)', () => {
     }
   });
 
-  test('fails fast on a missing password before any write', async () => {
-    const db = new FakeSystemDb();
-    await expect(withEnv({ ARANGO_DB: 'genie-ai' }, () => entry.up(db))).rejects.toThrow(
-      /BACKEND_ARANGO_PASSWORD \(backend\)/
-    );
-    expect(db.calls).toEqual([]);
-  });
-
   test('one run names EVERY missing key — an upgraded .env discovers them all at once (#2930)', async () => {
     const db = new FakeSystemDb();
     await expect(withEnv({ ARANGO_DB: 'genie-ai' }, () => entry.up(db))).rejects.toThrow(

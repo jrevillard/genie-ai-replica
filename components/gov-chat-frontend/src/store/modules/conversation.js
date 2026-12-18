@@ -250,8 +250,8 @@ const mutations = {
   },
   finishStream(st, payload) {
     const { queryId, target } = payload && typeof payload === 'object' ? payload : { queryId: payload };
-    // A bound stream whose turn is gone (see turnMessage) writes nothing.
-    if (target === null) return;
+    // A bound stream whose turn is gone carries target === null: turnMessage
+    // writes nothing for it and it owns no newest turn, so no guard is needed.
     const entry = st.conversations[st.openId];
     // Only the stream owning the newest turn moves the conversation-level
     // streaming state: a resumed run finishing under a newer turn leaves
@@ -265,8 +265,8 @@ const mutations = {
     if (last && last.sender === 'bot') last.isStreaming = false;
   },
   failStream(st, { message = '', errorKey = null, target } = {}) {
-    // A bound stream whose turn is gone (see turnMessage) writes nothing.
-    if (target === null) return;
+    // target === null (bound but gone) is inert here too: no newest turn, no
+    // message to write (see turnMessage).
     const entry = st.conversations[st.openId];
     const ownsEntry = ownsNewestTurn(entry, target);
     if (ownsEntry) {

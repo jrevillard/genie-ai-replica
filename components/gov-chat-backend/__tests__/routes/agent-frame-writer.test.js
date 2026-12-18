@@ -1816,6 +1816,55 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     }
   });
 
+  it('a stream the wall-clock bound destroys close-only still answers the timeout sentence', async () => {
+    // The deadline aborted the leg and the destroyed stream settles 'close'
+    // WITHOUT an 'error' event (the destroy-only teardown shape): the close
+    // path reads the same cause the 'error' path does — the BFF's own
+    // deadline — so the timeout sentence answers here too, whatever shape
+    // the teardown takes (the sibling test above pins the 'error' shape).
+    process.env.AGENT_UPSTREAM_TIMEOUT_MS = '40000';
+    jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
+    try {
+      setupAgentQuery();
+      const mockStream = new Readable({ read() {} });
+      let capturedSignal = null;
+      axios.post.mockImplementation((_url, _body, options) => {
+        capturedSignal = options.signal;
+        return Promise.resolve({ status: 200, headers: {}, data: mockStream });
+      });
+
+      const responsePromise = authPost('/api/queries/stream', {
+        sessionId: 's1',
+        messages: [{ role: 'user', content: 'q' }]
+      });
+      responsePromise.catch(() => {});
+      for (let i = 0; i < 200 && mockStream.listenerCount('data') === 0; i++) {
+        await new Promise(setImmediate);
+      }
+      expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
+      mockStream.push(`data: ${JSON.stringify(envelope('text_message_content', { text: 'slow' }, { seq: 0 }))}\n\n`);
+      await new Promise(setImmediate);
+      jest.advanceTimersByTime(40000);
+      expect(capturedSignal.aborted).toBe(true);
+      // close ALONE — no 'end', no 'error': the destroy-only teardown.
+      mockStream.emit('close');
+
+      const response = await responsePromise;
+      const frames = parseSSEEvents(response.text);
+      expect(frames.some((f) => f.type === 'chunk')).toBe(true);
+      expect(frames[frames.length - 1].type).toBe('error');
+      expect(frames[frames.length - 1].message).toBe('Agent service unavailable or timed out');
+      expect(frames.find((f) => f.type === 'done')).toBeUndefined();
+      expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
+      // The deadline fired first: its `timed_out` is the one honest relay
+      // fact, and the close-only teardown does not overwrite it.
+      expect(queryService.persistRelayOutcome).toHaveBeenCalledTimes(1);
+      expect(queryService.persistRelayOutcome).toHaveBeenCalledWith('q1', 'timed_out');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('a trailing run_error cut before its newline does not answer the run error on a transport failure', async () => {
     // The answer is complete (the run reached its terminal) and the socket
     // then failed, with a run_error frame cut before its trailing newline.

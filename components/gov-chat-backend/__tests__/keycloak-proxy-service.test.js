@@ -809,20 +809,45 @@ describe('keycloak-proxy-service', () => {
   // Actual verification of markUserAsDeleted behavior is in user-provisioning-service.test.js
 
   describe('updateOwnProfile', () => {
-    it('should update profile via Account API with user token', async () => {
-      global.fetch = jest.fn().mockResolvedValueOnce(mockOkResponse(200));
+    // The Account API v3 (KC 26.x) update is a POST of the FULL account
+    // representation after a GET — a partial body is refused (400) and the
+    // route has no PUT (404). Measured live; the integration suite pins it
+    // against a real server.
+    it('should read the current representation and POST the merged profile', async () => {
+      const currentRepresentation = { username: 'jdoe', email: 'old@test.com', firstName: 'Jane' };
+      global.fetch = jest
+        .fn()
+        .mockResolvedValueOnce({ ok: true, status: 200, json: async () => currentRepresentation })
+        .mockResolvedValueOnce(mockOkResponse(204));
 
       await keycloakProxyService.updateOwnProfile('user-access-token', { email: 'new@test.com' });
 
-      expect(global.fetch).toHaveBeenCalledTimes(1);
-      const [url, options] = global.fetch.mock.calls[0];
-      expect(url).toContain('/realms/genie/account');
-      expect(options.method).toBe('PUT');
-      expect(options.headers.Authorization).toBe('Bearer user-access-token');
+      expect(global.fetch).toHaveBeenCalledTimes(2);
+      const [getUrl, getOptions] = global.fetch.mock.calls[0];
+      const [postUrl, postOptions] = global.fetch.mock.calls[1];
+      expect(getUrl).toContain('/realms/genie/account');
+      expect(getOptions.method).toBeUndefined();
+      expect(getOptions.headers.Accept).toBe('application/json');
+      expect(getOptions.headers.Authorization).toBe('Bearer user-access-token');
+      expect(postUrl).toBe(getUrl);
+      expect(postOptions.method).toBe('POST');
+      expect(postOptions.headers.Accept).toBe('application/json');
+      expect(JSON.parse(postOptions.body)).toEqual({ username: 'jdoe', email: 'new@test.com', firstName: 'Jane' });
     });
 
-    it('should throw on Account API error', async () => {
+    it('should throw on Account API read error', async () => {
       global.fetch = jest.fn().mockResolvedValueOnce({ ok: false, status: 409, text: async () => 'Duplicate email' });
+
+      await expect(keycloakProxyService.updateOwnProfile('token', { email: 'dup@test.com' })).rejects.toThrow(
+        'Conflict in Keycloak operation'
+      );
+    });
+
+    it('should throw on Account API write error', async () => {
+      global.fetch = jest
+        .fn()
+        .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ username: 'jdoe' }) })
+        .mockResolvedValueOnce({ ok: false, status: 409, text: async () => 'Duplicate email' });
 
       await expect(keycloakProxyService.updateOwnProfile('token', { email: 'dup@test.com' })).rejects.toThrow(
         'Conflict in Keycloak operation'

@@ -4429,9 +4429,10 @@ describe('the jest worker-memory cap contract (#1419)', () => {
   };
 
   test('every product-component jest invocation carries both cap flags', () => {
-    // The guard must SEE the class it protects: five capped jobs today,
-    // test:backend-arango among them (a job deleted from the CI file
-    // would otherwise shrink this set without failing anything).
+    // The guard must SEE the class it protects: seven capped jobs today,
+    // the three integration-shaped ones (arango, keycloak, redis) among
+    // them (a job deleted from the CI file would otherwise shrink this
+    // set without failing anything).
     // A silent-empty pass here would mean the extraction broke, not that
     // the pipeline is compliant.
     const invocations = toInvocations(ciBlocks());
@@ -4469,6 +4470,8 @@ describe('the jest worker-memory cap contract (#1419)', () => {
       'config:validate',
       'test:backend',
       'test:backend-arango',
+      'test:backend-keycloak',
+      'test:backend-redis',
       'test:doc-repo',
       'test:frontend',
       'test:okf-server'
@@ -4557,17 +4560,19 @@ describe('the jest worker-memory cap contract (#1419)', () => {
   test('every test-runner-looking CI command is matched or pinned (#1676)', () => {
     const looking = commandsOf(ciBlocks()).filter((cmd) => TEST_RUNNER_LOOKING.test(cmd));
     // The guard must SEE the class it protects: today's population is the
-    // four materialized template lines, the arango npx jest line,
-    // config:validate's two lines, and the pinned reader (~8 commands).
+    // four materialized template lines, the three integration npx jest
+    // lines (arango, keycloak, redis), config:validate's two lines, and
+    // the pinned readers (~10 commands).
     // The floor guards catastrophic extraction breakage, not per-line
     // drift — individual lines are pinned by the owner-set and exempt-jobs
     // inventories above.
     expect(looking.length).toBeGreaterThanOrEqual(5);
     // Nothing outside the matcher's vocabulary except the pinned reader.
     expect(looking.filter((cmd) => !JEST_INVOCATION.test(cmd) && !isJestReportReader(cmd))).toEqual([]);
-    // The pin is not vacuous: exactly the report reader of
-    // test:backend-arango rides the exemption today.
-    expect(looking.filter((cmd) => isJestReportReader(cmd))).toHaveLength(1);
+    // The pin is not vacuous: exactly the numPassedTests report readers
+    // of the three integration jobs (arango, keycloak, redis) ride the
+    // exemption today.
+    expect(looking.filter((cmd) => isJestReportReader(cmd))).toHaveLength(3);
   });
 
   test('an exotic runner spelling is looking-but-unmatched (#1676)', () => {

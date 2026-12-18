@@ -71,6 +71,7 @@ pids
 
 # Coverage directory
 coverage/
+coverage-json/
 .nyc_output
 .coverage
 

@@ -4531,10 +4531,10 @@ test:okf-server-integration:
       optional: true
       artifacts: true
   variables:
-    # main's image, pinned by digest (resolved from tag main on 2026-12-18 -
-    # re-pin when main moves); overridden by the build job's dotenv artifact
-    # when this branch built a candidate.
-    DOCREPO_IMAGE: "$CI_REGISTRY_IMAGE/genie-ai-document-repository@sha256:1b6277d6f7db631210b2e5b5051d7b02b2f7044d08a09f38bb820823ab4512cd"
+    # ALWAYS the current main image (operator ruling): a mutable tag here is
+    # deliberate - the branch candidate overrides it via the build job's
+    # dotenv artifact when one was built.
+    DOCREPO_IMAGE: "$CI_REGISTRY_IMAGE/genie-ai-document-repository:main"
   services:
     # ONE real stack for every integration suite. Each image is the production
     # pin (see the version-alignment guard in tests/config-validator); the

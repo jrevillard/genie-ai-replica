@@ -27,6 +27,7 @@ const { parsePositiveInt } = require('../shared-lib/validation-utils');
 // (doc-repo's ingest path consumes the same; a producer contract change is
 // one edit). Any other 409 fails CLOSED onto this worker's error path (#1259).
 const { isIngestAlreadyRunning } = require('../shared-lib/dataprep-ingest-contract');
+const { isDataprepTaskAlive } = require('../shared-lib/dataprep-task-status');
 const dbService = require('../shared-lib/db-connection-service');
 const { logger } = require('../shared-lib/logger');
 const { withSpan } = require('../shared-lib/tracing');
@@ -235,20 +236,13 @@ function leaseLostAql(row) {
  * ingestion task? False on ANY failure (dead/unknown/transport = safe to
  * reclaim: the kick path re-parks under §5.5 when dataprep is unreachable). */
 async function dataprepTaskAlive(fileId) {
-  try {
-    const probe = await authedAxios.post(
-      `${config.dataprep.url}/v1/dataprep/task_status`,
-      { fileId },
-      { timeout: 10000 }
-    );
-    return !!(probe.data && probe.data.alive);
-  } catch (err) {
-    logger.warn('Ingest worker: task liveness probe failed — treating task as dead', {
-      file_id: fileId,
-      error: err.message
-    });
-    return false;
-  }
+  return isDataprepTaskAlive(authedAxios, config.dataprep.url, fileId, {
+    onError: (err) =>
+      logger.warn('Ingest worker: task liveness probe failed — treating task as dead', {
+        file_id: fileId,
+        error: err.message
+      })
+  });
 }
 
 /** REVIEW FIX #5: the stuck-parsed reaper's claim-age grace must cover the

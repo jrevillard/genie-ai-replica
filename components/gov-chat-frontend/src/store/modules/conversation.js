@@ -289,7 +289,10 @@ const mutations = {
         // the notification in its own translation context; null when the
         // reason is prose the server wrote.
         last.errorKey = errorKey || null;
-        markTriggeringQuestion(entry.messages, target === undefined ? entry.messages.length - 1 : entry.messages.indexOf(last));
+        markTriggeringQuestion(
+          entry.messages,
+          target === undefined ? entry.messages.length - 1 : entry.messages.indexOf(last)
+        );
       }
     }
   },
@@ -755,7 +758,10 @@ const actions = {
     // new turn replaces the decision surface (the endpoint stays valid
     // server-side — the BFF owns the pause's truth).
     commit('abandonAgentPause');
-    const controller = chatbotService.submitQueryStream(queryData, streamHandlers({ commit, state, dispatch }, () => undefined));
+    const controller = chatbotService.submitQueryStream(
+      queryData,
+      streamHandlers({ commit, state, dispatch }, () => undefined)
+    );
     activeController = controller;
   },
   // The decision POST returns the resumed run's SSE: the same consumption

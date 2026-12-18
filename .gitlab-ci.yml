@@ -2643,8 +2643,8 @@ build:document-repository:
     IMAGE_NAME: "genie-ai-document-repository"
     CONTEXT: "components/"
     DOCKERFILE: "components/document-repository/Dockerfile"
-  # The integration job tests THIS candidate when the branch built one, and its
-  # pinned digest otherwise - automatic, never a manual choice.
+  # The integration job tests THIS candidate when the branch built one, and the
+  # current main image's digest otherwise - automatic, never a manual choice.
   after_script:
     - |
       if [ "$CI_JOB_STATUS" = "success" ]; then
@@ -4534,23 +4534,66 @@ resolve:docrepo-image:
       optional: true
       artifacts: true
   script:
+    # node:22-alpine has no curl, and the registry v2 API only accepts a Bearer
+    # token (JOB-TOKEN is not a registry credential): resolve with node's global
+    # fetch through the /jwt/auth token flow.
     - |
-      REF="${DOCREPO_IMAGE:-$CI_REGISTRY_IMAGE/genie-ai-document-repository:main}"
-      case "$REF" in
-        *@*) echo "DOCREPO_IMAGE=$REF" > docrepo-resolved.env ;;
-        *)
-          repo="${REF#$CI_REGISTRY/}"; repo="${repo%:*}"
-          tag="${REF##*:}"
-          digest=$(curl -sfI \
-            -H "JOB-TOKEN: $CI_JOB_TOKEN" \
-            -H "Accept: application/vnd.docker.distribution.manifest.list.v2+json,application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.v2+json,application/vnd.oci.image.manifest.v1+json" \
-            "$CI_REGISTRY/v2/$repo/manifests/$tag" \
-            | tr -d '\r' | awk 'tolower($1)=="docker-content-digest:"{print $2}')
-          test -n "$digest" || { echo "cannot resolve $REF to a digest" >&2; exit 1; }
-          echo "resolved $REF -> $digest"
-          echo "DOCREPO_IMAGE=${REF%:*}@$digest" > docrepo-resolved.env
-          ;;
-      esac
+      node --input-type=module - <<'EOF' > docrepo-resolved.env
+      const ref =
+        process.env.DOCREPO_IMAGE ||
+        `${process.env.CI_REGISTRY_IMAGE}/genie-ai-document-repository:main`;
+      if (ref.includes('@')) {
+        console.log(`DOCREPO_IMAGE=${ref}`);
+        process.exit(0);
+      }
+      const colon = ref.lastIndexOf(':');
+      const hasTag = colon > ref.lastIndexOf('/');
+      const repoFull = hasTag ? ref.slice(0, colon) : ref;
+      const tag = hasTag ? ref.slice(colon + 1) : 'latest';
+      const registry = process.env.CI_REGISTRY;
+      const repo = repoFull.startsWith(`${registry}/`)
+        ? repoFull.slice(registry.length + 1)
+        : repoFull;
+      const auth = new URL(`${process.env.CI_SERVER_URL}/jwt/auth`);
+      auth.searchParams.set('service', 'container_registry');
+      auth.searchParams.set('scope', `repository:${repo}:pull`);
+      const basic =
+        process.env.CI_REGISTRY_USER && process.env.CI_REGISTRY_PASSWORD
+          ? `Basic ${Buffer.from(
+              `${process.env.CI_REGISTRY_USER}:${process.env.CI_REGISTRY_PASSWORD}`
+            ).toString('base64')}`
+          : null;
+      const tokenRes = await fetch(auth, basic ? { headers: { Authorization: basic } } : {});
+      if (!tokenRes.ok) {
+        console.error(`jwt/auth answered HTTP ${tokenRes.status} for ${repo}`);
+        process.exit(1);
+      }
+      const { token } = await tokenRes.json();
+      const manifestRes = await fetch(
+        `https://${registry}/v2/${repo}/manifests/${tag}`,
+        {
+          method: 'HEAD',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: [
+              'application/vnd.docker.distribution.manifest.list.v2+json',
+              'application/vnd.oci.image.index.v1+json',
+              'application/vnd.docker.distribution.manifest.v2+json',
+              'application/vnd.oci.image.manifest.v1+json',
+            ].join(', '),
+          },
+        }
+      );
+      const digest = manifestRes.headers.get('docker-content-digest');
+      if (!manifestRes.ok || !digest) {
+        console.error(
+          `cannot resolve ${ref}: HTTP ${manifestRes.status}, digest=${digest}`
+        );
+        process.exit(1);
+      }
+      console.error(`resolved ${ref} -> ${digest}`);
+      console.log(`DOCREPO_IMAGE=${repoFull}@${digest}`);
+      EOF
   artifacts:
     reports:
       dotenv: docrepo-resolved.env

@@ -17,12 +17,16 @@ one.
 
 import os
 import time
+import uuid
 
 import pytest
 
 # The throwaway database. Never the deployment's own name: the fixture
 # deletes it on entry and exit.
-ARANGO_TEST_DB = "agent-integration-test"
+# The throwaway database, UNIQUE per run: two integration runs against the
+# same server (two worktrees, a local run beside an agent) must not delete
+# each other's database on entry.
+ARANGO_TEST_DB = f"agent-integration-test-{os.getpid()}-{uuid.uuid4().hex[:8]}"
 
 # The CI service container is RUNNING long before ArangoDB serves.
 WAIT_BUDGET_S = 120

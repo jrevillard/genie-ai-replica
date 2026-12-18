@@ -13,7 +13,14 @@ import xml.etree.ElementTree as ET
 
 
 def main(path: str) -> int:
-    root = ET.parse(path).getroot()
+    try:
+        root = ET.parse(path).getroot()
+    except (OSError, ET.ParseError) as failure:
+        print(
+            f"the integration report {path} is missing or unreadable: {type(failure).__name__}: {failure}",
+            file=sys.stderr,
+        )
+        return 1
     suites = [root] if root.tag == "testsuite" else root.findall("testsuite")
     tests = sum(int(suite.get("tests", 0)) for suite in suites)
     skipped = sum(int(suite.get("skipped", 0)) for suite in suites)

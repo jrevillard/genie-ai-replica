@@ -153,6 +153,19 @@ async function refuseUnsupportedLanguage(targetLanguage) {
 // agentic-003).
 const interruptedMetadata = (captured) => ({ ...(captured || emptyStreamMetadata()), answer_interrupted: true });
 
+// The client's sentence for a broken legacy chatqna stream.
+//
+// The raw transport text (socket hang up, proxy wording, socket paths) is an
+// operator diagnostic: it stays in the log and never reaches the client. The
+// discriminator is what ARRIVED, not how the stream ended — the same shape
+// #2887 gave the agent seam:
+//   - nothing usable arrived → the shared no-answer sentence, the one this
+//     lane's clean-end path already answers;
+//   - part of an answer arrived → the upstream died mid-turn and the client
+//     holds a partial answer: it is told the stream terminated, never how the
+//     socket died, and never that nothing arrived.
+const streamFailureMessage = (contentSeen) => (contentSeen ? 'the upstream stream terminated' : SEAM_NO_ANSWER_MESSAGE);
+
 module.exports = (queryService) => {
   // Apply authentication middleware to all routes
   router.use(keycloakAuthMiddleware.authenticate);
@@ -398,6 +411,11 @@ module.exports = (queryService) => {
     const queryData = { ...req.body, userId };
     let opeaController = null;
     let keepalive = null;
+    // Did the upstream deliver a content frame? Declared OUTSIDE the try so
+    // the catch reads it too: the client's sentence for a broken stream
+    // depends on what arrived (streamFailureMessage), and the catch is the
+    // other half of that contract.
+    let contentSeen = false;
 
     // The language the client asked for, resolved once: the same resolution
     // decides whether the request is refused and translates the answer.
@@ -631,6 +649,7 @@ module.exports = (queryService) => {
           const parsed = queryService.parseChatQnASSELine(dataContent);
 
           if (parsed.type === 'chunk') {
+            contentSeen = true;
             fullResponseText += parsed.content;
             if (streamRelay) {
               // Buffer EN; commit complete units to the translator at
@@ -674,17 +693,20 @@ module.exports = (queryService) => {
       stream.on('error', (error) => {
         cleanupKeepalive();
         logger.error('QueryService.opea_stream_error', { error: error.message, queryId });
+        // The raw transport text stays in the log above (the operator's
+        // diagnostic); the client answers the lane's user-facing vocabulary —
+        // the shared no-answer sentence when nothing usable arrived, the
+        // terminated sentence when it holds part of an answer.
+        const message = streamFailureMessage(contentSeen);
         if (!res.headersSent) {
-          res.status(502).json({ error: 'CHATQNA_STREAM_ERROR', message: error.message });
+          res.status(502).json({ error: 'CHATQNA_STREAM_ERROR', message });
         } else {
           // Marked handled: the error frame IS the terminal (error frame then
           // end — no metadata, no done), and the `res.on('close')` listener
           // above must not turn the already-errored stream into a partial
           // save.
           doneState.handled = true;
-          res.write(
-            `data: ${JSON.stringify({ type: 'error', message: error.message, code: 'CHATQNA_STREAM_ERROR' })}\n\n`
-          );
+          res.write(`data: ${JSON.stringify({ type: 'error', message, code: 'CHATQNA_STREAM_ERROR' })}\n\n`);
           res.end();
         }
       });
@@ -757,10 +779,18 @@ module.exports = (queryService) => {
         } else if (error.code === 'ECONNABORTED' || error.code === 'ERR_CANCELED') {
           res.status(504).json({ error: 'CHATQNA_UNAVAILABLE', message: 'ChatQnA service unavailable or timed out' });
         } else {
-          res.status(500).json({ error: 'STREAM_ERROR', message: error.message });
+          // The setup failed before anything usable arrived: the raw
+          // transport text (the refused socket, its address) is an operator
+          // diagnostic and stays in the log above — the client gets the
+          // lane's user-facing sentence.
+          res.status(500).json({ error: 'STREAM_ERROR', message: streamFailureMessage(contentSeen) });
         }
       } else {
-        res.write(`data: ${JSON.stringify({ type: 'error', message: error.message, code: 'STREAM_ERROR' })}\n\n`);
+        // The same contract on the SSE frame: the error text is the
+        // operator's, the client's is the lane's vocabulary.
+        res.write(
+          `data: ${JSON.stringify({ type: 'error', message: streamFailureMessage(contentSeen), code: 'STREAM_ERROR' })}\n\n`
+        );
         res.end();
       }
     }

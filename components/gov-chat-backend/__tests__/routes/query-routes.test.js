@@ -2999,9 +2999,12 @@ describe('SSE stream error mid-stream (story 2.4 — the close-guard contract)',
       .map((line) => JSON.parse(line.slice(6)));
     expect(frames[frames.length - 1]).toEqual({
       type: 'error',
-      message: 'socket hang up',
+      message: 'the upstream stream terminated',
       code: 'CHATQNA_STREAM_ERROR'
     });
+    // The transport text is the operator's diagnostic: it stays in the log
+    // and never reaches the client (#2906).
+    expect(response.text).not.toContain('socket hang up');
     expect(frames.find((f) => f.type === 'done')).toBeUndefined();
     expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
   });
@@ -3047,6 +3050,123 @@ describe('SSE stream error mid-stream (story 2.4 — the close-guard contract)',
     expect(frames.find((f) => f.type === 'done')).toBeUndefined();
     // An empty answer is nothing to finalize: the doc stays unanswered.
     expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
+  });
+});
+
+// ============================================================
+// The transport-text contract of the legacy chatqna lane (#2906):
+// the upstream's transport error text is an operator diagnostic —
+// it stays in the log and never reaches the client, in the body
+// before the headers and in the SSE error frame after them.
+//
+// The client's sentence depends on what ARRIVED, not on how the
+// stream ended: a silent stream answers the shared no-answer
+// sentence (the one the clean-end path answers), a stream that
+// spoke answers the terminated sentence — it holds part of an
+// answer, and it is told the stream died, never how.
+// ============================================================
+describe('SSE stream error: the transport text never reaches the client (#2906)', () => {
+  const RAW_TRANSPORT_TEXT = 'socket hang up';
+
+  function legacyStreamHarness() {
+    queryService.initStreamQuery.mockResolvedValue({
+      queryId: 'q1',
+      opeaUrl: 'http://chatqna:8888/v1/chatqna',
+      opeaPayload: { messages: [] }
+    });
+    queryService.parseChatQnASSELine.mockImplementation((data) => JSON.parse(data));
+    queryService.finalizeStreamQuery.mockResolvedValue(undefined);
+    const mockStream = new Readable({ read() {} });
+    axios.post.mockResolvedValue({ data: mockStream });
+    return mockStream;
+  }
+
+  // supertest starts lazily (on .then) — kick it off, then wait for the
+  // relay's stream listeners before driving the stream (an 'error' event
+  // with no listener crashes the worker instead of failing the test).
+  function startStream() {
+    const responsePromise = authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'hello' }]
+    });
+    responsePromise.catch(() => {});
+    return responsePromise;
+  }
+
+  async function waitForStreamListeners(mockStream) {
+    for (let i = 0; i < 100 && mockStream.listenerCount('data') === 0; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
+  }
+
+  function framesOf(response) {
+    return response.text
+      .split('\n')
+      .filter((line) => line.startsWith('data: '))
+      .map((line) => JSON.parse(line.slice(6)));
+  }
+
+  it('a transport error on a SILENT stream answers the shared no-answer sentence', async () => {
+    const mockStream = legacyStreamHarness();
+    const responsePromise = startStream(mockStream);
+    await waitForStreamListeners(mockStream);
+
+    // The socket dies before a single chunk arrived: nothing usable was
+    // delivered, so the client gets the shared no-answer sentence — the
+    // one the clean-end path answers for the same fact.
+    mockStream.emit('error', new Error(RAW_TRANSPORT_TEXT));
+
+    const response = await responsePromise;
+    const frames = framesOf(response);
+    expect(frames[frames.length - 1]).toEqual({
+      type: 'error',
+      message: 'the upstream stream ended without an answer',
+      code: 'CHATQNA_STREAM_ERROR'
+    });
+    expect(response.text).not.toContain(RAW_TRANSPORT_TEXT);
+    // An empty answer is nothing to finalize: the doc stays unanswered.
+    expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
+  });
+
+  it('a setup failure answers the no-answer sentence in the body, never the raw text', async () => {
+    queryService.initStreamQuery.mockRejectedValue(new Error('connect ECONNREFUSED 10.0.0.5:8529'));
+
+    const response = await authPost('/api/queries/stream', { sessionId: 's1' });
+
+    expect(response.status).toBe(500);
+    expect(response.body.error).toBe('STREAM_ERROR');
+    expect(response.body.message).toBe('the upstream stream ended without an answer');
+    // The refused socket and its address are the operator's diagnostic.
+    expect(response.body.message).not.toContain('ECONNREFUSED');
+    expect(response.body.message).not.toContain('10.0.0.5');
+  });
+
+  it('a refused upstream socket answers the no-answer sentence in the SSE frame, never the raw text', async () => {
+    queryService.initStreamQuery.mockResolvedValue({
+      queryId: 'q1',
+      opeaUrl: 'http://chatqna:8888/v1/chatqna',
+      opeaPayload: { messages: [] }
+    });
+    queryService.parseChatQnASSELine.mockImplementation((data) => JSON.parse(data));
+    queryService.finalizeStreamQuery.mockResolvedValue(undefined);
+    axios.post.mockRejectedValue(
+      Object.assign(new Error('connect ECONNREFUSED 10.0.0.5:8888'), { code: 'ECONNREFUSED' })
+    );
+
+    const response = await authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'hello' }]
+    });
+
+    const frames = framesOf(response);
+    expect(frames[frames.length - 1]).toEqual({
+      type: 'error',
+      message: 'the upstream stream ended without an answer',
+      code: 'STREAM_ERROR'
+    });
+    expect(response.text).not.toContain('ECONNREFUSED');
+    expect(response.text).not.toContain('10.0.0.5');
   });
 });
 

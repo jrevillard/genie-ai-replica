@@ -37,9 +37,9 @@ const MIRROR_FILE = path.join('components', 'okf-server', 'src', 'domain', 'conc
  * use (#1588's class, one layer down). */
 const COMPOSE_FILE = 'docker-compose.yaml';
 /** The okf-server file that carries the window sanity ceiling
- * (vllm-model-cache.js — NOT the budget mirror; the ceiling gates the
+ * (vllm-model-cache.js (now src/domain/model-config/ — giant wave L14) — NOT the budget mirror; the ceiling gates the
  * WINDOW, which that module owns). */
-const VLLM_CACHE_FILE = path.join('components', 'okf-server', 'services', 'vllm-model-cache.js');
+const VLLM_CACHE_FILE = path.join('components', 'okf-server', 'src', 'domain', 'model-config', 'vllm-model-cache.js');
 /** The python twin that owns the window sanity ceiling the mirror gates
  * with — the two worlds must agree on whether a stated window is absurd. */
 const MODEL_CACHE_FILE = path.join('genie-ai-overlay', 'core', 'model_cache.py');

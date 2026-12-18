@@ -11,63 +11,64 @@ const DB_NAME = 'okf_hex_integration';
 const REPOS = 'okf_repositories';
 const REPO = 'repo-integration-1';
 
+const TEST_URL = process.env.ARANGO_TEST_URL;
+const describeWithDatabase = TEST_URL ? describe : describe.skip;
+
 let venue;
 let store;
 let db;
 
-beforeAll(async () => {
-  venue = await openArango(DB_NAME);
-  if (venue.skip) return;
-  db = venue.db;
-  store = createTopicLinkStore({ getDb: async () => db });
-}, HOOK_TIMEOUT_MS);
+describeWithDatabase('topic-link store against a real ArangoDB', () => {
+  beforeAll(async () => {
+    venue = await openArango(DB_NAME);
+    if (venue.skip) return;
+    db = venue.db;
+    store = createTopicLinkStore({ getDb: async () => db });
+  }, HOOK_TIMEOUT_MS);
 
-afterAll(async () => {
-  if (venue && !venue.skip) await venue.close();
-}, HOOK_TIMEOUT_MS);
+  afterAll(async () => {
+    if (venue && !venue.skip) await venue.close();
+  }, HOOK_TIMEOUT_MS);
 
-const live = () => !!(venue && !venue.skip);
+  test(
+    'every statement executes on the real engine (binds, not just text)',
+    async () => {
+      const repos = await db.createCollection(REPOS);
+      // _key === repo_id for this collection (the adapter's DOCUMENT contract)
+      await repos.save({ _key: REPO, name: 'integration', topic_links: null });
 
-test(
-  'every statement executes on the real engine (binds, not just text)',
-  async () => {
-    if (!live()) return;
-    const repos = await db.createCollection(REPOS);
-    // _key === repo_id for this collection (the adapter's DOCUMENT contract)
-    await repos.save({ _key: REPO, name: 'integration', topic_links: null });
+      await store.patchRunState(REPO, { cursor: { batches: [] } });
+      await expect(store.readRunState(REPO)).resolves.toMatchObject({ topic_links: { cursor: { batches: [] } } });
+      await expect(store.readLease(REPO)).resolves.toBeNull();
 
-    await store.patchRunState(REPO, { cursor: { batches: [] } });
-    await expect(store.readRunState(REPO)).resolves.toMatchObject({ topic_links: { cursor: { batches: [] } } });
-    await expect(store.readLease(REPO)).resolves.toBeNull();
+      const hb = { at: new Date().toISOString(), instance: 'inst-a' };
+      await expect(store.takeLease({ repo_id: REPO, instance: 'inst-a', hb, fresh_ms: 60000 })).resolves.toBe(true);
+      // a second instance cannot take a live lease...
+      await expect(
+        store.takeLease({ repo_id: REPO, instance: 'inst-b', hb: { at: hb.at, instance: 'inst-b' }, fresh_ms: 60000 })
+      ).resolves.toBe(false);
+      // ...the owner refreshes it...
+      await expect(store.refreshLease({ repo_id: REPO, instance: 'inst-a', hb })).resolves.toBe(true);
+      // ...and a non-owner cannot
+      await expect(store.refreshLease({ repo_id: REPO, instance: 'inst-b', hb })).resolves.toBe(false);
+      await store.releaseLease({ repo_id: REPO, instance: 'inst-a' });
+      await expect(store.readLease(REPO)).resolves.toBeNull();
+      // after the release another instance takes it
+      await expect(
+        store.takeLease({ repo_id: REPO, instance: 'inst-b', hb: { at: hb.at, instance: 'inst-b' }, fresh_ms: 60000 })
+      ).resolves.toBe(true);
+    },
+    HOOK_TIMEOUT_MS
+  );
 
-    const hb = { at: new Date().toISOString(), instance: 'inst-a' };
-    await expect(store.takeLease({ repo_id: REPO, instance: 'inst-a', hb, fresh_ms: 60000 })).resolves.toBe(true);
-    // a second instance cannot take a live lease...
-    await expect(
-      store.takeLease({ repo_id: REPO, instance: 'inst-b', hb: { at: hb.at, instance: 'inst-b' }, fresh_ms: 60000 })
-    ).resolves.toBe(false);
-    // ...the owner refreshes it...
-    await expect(store.refreshLease({ repo_id: REPO, instance: 'inst-a', hb })).resolves.toBe(true);
-    // ...and a non-owner cannot
-    await expect(store.refreshLease({ repo_id: REPO, instance: 'inst-b', hb })).resolves.toBe(false);
-    await store.releaseLease({ repo_id: REPO, instance: 'inst-a' });
-    await expect(store.readLease(REPO)).resolves.toBeNull();
-    // after the release another instance takes it
-    await expect(
-      store.takeLease({ repo_id: REPO, instance: 'inst-b', hb: { at: hb.at, instance: 'inst-b' }, fresh_ms: 60000 })
-    ).resolves.toBe(true);
-  },
-  HOOK_TIMEOUT_MS
-);
-
-test(
-  'an absent repository answers null, never a driver error',
-  async () => {
-    if (!live()) return;
-    // The adapter answers the row or null; the domain service normalizes
-    // null to { topic_links: null, heartbeat: null }.
-    await expect(store.readRunState('no-such-repo')).resolves.toBeNull();
-    await expect(store.readLease('no-such-repo')).resolves.toBeNull();
-  },
-  HOOK_TIMEOUT_MS
-);
+  test(
+    'an absent repository answers null, never a driver error',
+    async () => {
+      // The adapter answers the row or null; the domain service normalizes
+      // null to { topic_links: null, heartbeat: null }.
+      await expect(store.readRunState('no-such-repo')).resolves.toBeNull();
+      await expect(store.readLease('no-such-repo')).resolves.toBeNull();
+    },
+    HOOK_TIMEOUT_MS
+  );
+});

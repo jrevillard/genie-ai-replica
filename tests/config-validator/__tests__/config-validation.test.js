@@ -4435,7 +4435,8 @@ describe('the jest worker-memory cap contract (#1419)', () => {
       'test:backend-arango',
       'test:doc-repo',
       'test:frontend',
-      'test:okf-server'
+      'test:okf-server',
+      'test:okf-server-arango'
     ]);
   });
 
@@ -4529,9 +4530,10 @@ describe('the jest worker-memory cap contract (#1419)', () => {
     expect(looking.length).toBeGreaterThanOrEqual(5);
     // Nothing outside the matcher's vocabulary except the pinned reader.
     expect(looking.filter((cmd) => !JEST_INVOCATION.test(cmd) && !isJestReportReader(cmd))).toEqual([]);
-    // The pin is not vacuous: exactly the report reader of
-    // test:backend-arango rides the exemption today.
-    expect(looking.filter((cmd) => isJestReportReader(cmd))).toHaveLength(1);
+    // The pin is not vacuous: exactly the two report readers - the
+    // BFF's test:backend-arango and OKF's test:okf-server-arango - ride
+    // the exemption today.
+    expect(looking.filter((cmd) => isJestReportReader(cmd))).toHaveLength(2);
   });
 
   test('an exotic runner spelling is looking-but-unmatched (#1676)', () => {
@@ -4686,17 +4688,28 @@ describe('every integration suite gates itself on ARANGO_TEST_URL', () => {
   // carrying the line plus a top-level test would still need the CI
   // gate itself to catch.
   test('every test file in __tests__/integration carries the URL gate', () => {
-    const dir = path.join(ROOT, 'components/gov-chat-backend/__tests__/integration');
-    const files = fs
-      .readdirSync(dir, { recursive: true })
-      .filter((f) => f.endsWith('.test.js'))
-      .sort();
-    expect(files.length).toBeGreaterThanOrEqual(2);
+    // One entry per component carrying an integration directory, with the
+    // floor that proves the scan is not vacuous.
+    const dirs = [
+      ['components/gov-chat-backend/__tests__/integration', 2],
+      ['components/okf-server/__tests__/integration', 1]
+    ];
 
-    for (const file of files) {
-      const source = fs.readFileSync(path.join(dir, file), 'utf-8');
-      if (!/TEST_URL\s*\?\s*describe\s*:\s*describe\.skip/.test(source)) {
-        throw new Error(`${file} must gate itself: const describeWithDatabase = TEST_URL ? describe : describe.skip`);
+    for (const [rel, floor] of dirs) {
+      const dir = path.join(ROOT, rel);
+      const files = fs
+        .readdirSync(dir, { recursive: true })
+        .filter((f) => f.endsWith('.test.js'))
+        .sort();
+      expect(files.length).toBeGreaterThanOrEqual(floor);
+
+      for (const file of files) {
+        const source = fs.readFileSync(path.join(dir, file), 'utf-8');
+        if (!/TEST_URL\s*\?\s*describe\s*:\s*describe\.skip/.test(source)) {
+          throw new Error(
+            `${rel}/${file} must gate itself: const describeWithDatabase = TEST_URL ? describe : describe.skip`
+          );
+        }
       }
     }
   });

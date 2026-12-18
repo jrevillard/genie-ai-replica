@@ -1488,7 +1488,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       }
       return streamedResponse;
     } catch (_) {
-      // The send was abandoned (failure or timeout): abort it for real.
+      // A newer owner (a reset, a dispose, a new turn) already released the
+      // request: its abort is not this opener's failure to report. Web
+      // parity: an aborted stream is swallowed, never surfaced.
+      if (!identical(_turnAbort, abort)) return null;
+      // The send failed or timed out on its own: abort it for real.
       _abortTurnRequest();
       rethrow;
     }

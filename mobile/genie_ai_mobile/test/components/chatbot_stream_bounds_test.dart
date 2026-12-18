@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:genie_ai_mobile/components/chat/chatbot_component.dart';
 import 'package:genie_ai_mobile/utils/theme_manager.dart';
 import 'package:http/http.dart' as http;
 
@@ -78,12 +79,17 @@ void main() {
 
   /// Mounts the chatbot and sends one scoped question over the streaming
   /// path, leaving the turn open.
-  Future<void> mountAndSend(WidgetTester tester, http.BaseClient client) async {
+  Future<void> mountAndSend(
+    WidgetTester tester,
+    http.BaseClient client, {
+    GlobalKey<ChatBotComponentState>? chatKey,
+  }) async {
     usePhoneSurface(tester);
     mockChatbotConfigAsset(tester, config);
     await pumpChatBot(
       tester,
       client,
+      chatKey: chatKey,
       httpClient: client,
       streamBaseUrl: 'http://mock',
     );
@@ -179,6 +185,36 @@ void main() {
     expect(aborted, isTrue);
     // Drain the opener's own timeout so no timer outlives the test.
     await tester.pump(const Duration(seconds: 301));
+  });
+
+  testWidgets('a chat reset abandons the opener silently', (tester) async {
+    final client = _HangingStreamMockClient(tree);
+    final chatKey = GlobalKey<ChatBotComponentState>();
+
+    await mountAndSend(tester, client, chatKey: chatKey);
+    bool aborted = false;
+    unawaited(client.abortTrigger!.then((_) => aborted = true));
+
+    // Discard the chat while the opener is still pending.
+    await tester.tap(find.byIcon(Icons.add_circle_outline));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Discard & New'));
+    await tester.pump();
+
+    expect(aborted, isTrue);
+    // Let the opener's own timeout fire: the abandoned request must not
+    // report a turn failure in the fresh chat.
+    await tester.pump(const Duration(seconds: 301));
+    await tester.pump();
+
+    // No failed answer was added to the fresh chat.
+    expect(
+      chatKey.currentState!.messages.where(
+        (message) =>
+            message['role'] == 'assistant' && message['isError'] == true,
+      ),
+      isEmpty,
+    );
   });
 
   testWidgets('a done frame finalizes the turn and aborts the request', (

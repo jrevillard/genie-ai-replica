@@ -86,9 +86,15 @@ function createArangoErrors({ isExpectedAbsence, hasNotFoundStatus }) {
     return !!(err && err.errorNum === 1203);
   }
 
-  /** Unique-constraint violation (errorNum 1210/1185 or HTTP 409) — the unique-index race guard. */
+  /** Unique-constraint violation (errorNum 1210/1185) - the unique-index race
+   * guard. A bare HTTP 409 is only consulted when the driver gave no
+   * errorNum: a 1200 revision conflict or a 1205 locked collection is a
+   * different fault. */
   function isArangoUniqueViolation(err) {
-    return !!(err && (err.errorNum === 1210 || err.errorNum === 1185 || err.code === 409));
+    if (!err) return false;
+    const n = err.errorNum != null ? Number(err.errorNum) : null;
+    if (n != null) return n === 1210 || n === 1185;
+    return err.code === 409;
   }
 
   /** Concurrent-modification conflict (errorNum 1200, HTTP 409) — the

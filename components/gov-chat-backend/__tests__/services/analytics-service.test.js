@@ -22,7 +22,11 @@ jest.mock('arangojs', () => ({
   aql: (strings, ...values) => ({ _aql: true, strings, values })
 }));
 
-jest.mock('../../services/service-category-service', () => require('../mocks/service-category-service'));
+jest.mock('../../src/host/catalog/service-category-service', () => ({
+  init: jest.fn().mockResolvedValue(undefined),
+  getAllCategoriesWithServices: jest.fn().mockResolvedValue([]),
+  getCategoryTranslations: jest.fn().mockResolvedValue([])
+}));
 
 function createMockCollection() {
   return {
@@ -79,7 +83,12 @@ beforeEach(() => {
   dbService.getConnection.mockResolvedValue(mockDb);
 
   jest.isolateModules(() => {
-    analyticsService = require('../../services/analytics-service');
+    analyticsService = require('../../src/host/admin/analytics-service');
+    // The composition root injects the connectors in production; the suite
+    // injects the real adapters here, over the mock db.
+    analyticsService.setAnalyticsStore(
+      require('../../src/adapters/arangodb/analytics-store').createAnalyticsStore({ getDb: () => mockDb })
+    );
   });
   analyticsService.initialized = false;
 });
@@ -90,13 +99,9 @@ describe('AnalyticsService', () => {
   });
 
   describe('init', () => {
-    it('should initialize all collections', async () => {
+    it('should initialize the collections it reads', async () => {
       expect(mockDb.collection).toHaveBeenCalledWith('analytics');
       expect(mockDb.collection).toHaveBeenCalledWith('events');
-      expect(mockDb.collection).toHaveBeenCalledWith('queries');
-      expect(mockDb.collection).toHaveBeenCalledWith('users');
-      expect(mockDb.collection).toHaveBeenCalledWith('sessions');
-      expect(mockDb.collection).toHaveBeenCalledWith('serviceCategories');
       expect(analyticsService.initialized).toBe(true);
     });
 
@@ -111,7 +116,7 @@ describe('AnalyticsService', () => {
       const { dbService: ds } = require('../../shared-lib');
       ds.getConnection.mockRejectedValueOnce(new Error('DB down'));
       jest.isolateModules(() => {
-        analyticsService = require('../../services/analytics-service');
+        analyticsService = require('../../src/host/admin/analytics-service');
       });
       analyticsService.initialized = false;
       await expect(analyticsService.init()).rejects.toThrow('DB down');
@@ -255,7 +260,8 @@ describe('AnalyticsService', () => {
       const aggregate = mockDb.query.mock.calls[1][0];
 
       await analyticsService.getUniqueUsersCount('2026-01-01', '2026-01-31');
-      const metric = mockDb.query.mock.calls[3][0];
+      // calls: [0] the dashboard's probe, [1] its aggregate, [2] the metric.
+      const metric = mockDb.query.mock.calls[2][0];
 
       const predicateLines = (query) =>
         query
@@ -513,9 +519,11 @@ describe('AnalyticsService', () => {
       const start = query.indexOf(`LET ${bound[1]} = (`);
       if (start === -1) throw new Error(`no let binds ${bound[1]}`);
       const block = query.slice(start);
-      // The next TOP-LEVEL let (the ones at the template's own indent)
-      // closes the block; the lets nested inside it are indented deeper.
-      const next = block.search(/\n {8}LET /);
+      // The next TOP-LEVEL let closes the block: same indent as the one
+      // that opened it (nested lets are indented deeper). Derived, not
+      // hard-coded - the AQL lives in the store at its own indent.
+      const indent = query.slice(query.lastIndexOf('\n', start) + 1, start);
+      const next = block.search(new RegExp(`\n${indent}LET `));
       return (next === -1 ? block : block.slice(0, next)).trimEnd();
     };
 

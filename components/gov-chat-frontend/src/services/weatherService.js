@@ -1,4 +1,7 @@
-import httpService from './httpService';
+import { assertApiClient } from '../ports/api-client';
+import httpApiClient from '../adapters/http';
+
+const apiClient = assertApiClient(httpApiClient, ['create']);
 
 export default {
   /**
@@ -8,7 +11,7 @@ export default {
    */
   async getWeather(locationData) {
     try {
-      const response = await httpService.post('weather', {
+      const response = await apiClient.create('weather', {
         latitude: locationData.latitude,
         longitude: locationData.longitude,
         userId: locationData.userId

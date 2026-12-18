@@ -1,5 +1,8 @@
 'use strict';
 
+const fs = require('fs');
+const path = require('path');
+
 require('../setup-env');
 
 jest.mock('dotenv', () => ({ config: jest.fn() }));
@@ -8,7 +11,8 @@ jest.mock(
   '../../shared-lib',
   () => ({
     // parsePositiveInt comes from the shared mock (the real pure function):
-    // the backend destructures it from the barrel for the #2666 knob.
+    // the backend destructures it from the barrel for its env knobs. The
+    // #2666 knob's parse is a deep real import — no mock entry needed.
     ...require('../mocks/shared-lib'),
     logger: {
       info: jest.fn(),
@@ -52,7 +56,7 @@ jest.mock('worker_threads', () => {
   };
 });
 
-const CpuTranslateBackend = require('../../services/translation/cpu-translate-backend');
+const CpuTranslateBackend = require('../../src/adapters/cpu-translation/translation');
 const { TRANSLATION_TIMEOUT_MS } = CpuTranslateBackend._internals;
 
 describe('CpuTranslateBackend', () => {
@@ -114,6 +118,15 @@ describe('CpuTranslateBackend', () => {
     });
 
     it('should spawn worker and send init message', () => {
+      // The worker must exist beside its adapter: a moved adapter with a
+      // stale worker path only fails asynchronously in production.
+      const workerPath = path.join(
+        path.dirname(require.resolve('../../src/adapters/cpu-translation/translation')),
+        'cpu-translation-worker.js'
+      );
+      expect(fs.existsSync(workerPath)).toBe(true);
+      // What the adapter actually hands the Worker, not just a name match.
+      expect(Worker).toHaveBeenCalledWith(workerPath, expect.anything());
       expect(Worker).toHaveBeenCalledWith(
         expect.stringContaining('cpu-translation-worker.js'),
         expect.objectContaining({
@@ -685,7 +698,7 @@ describe('CpuTranslateBackend', () => {
         try {
           let WithOverride;
           jest.isolateModules(() => {
-            WithOverride = require('../../services/translation/cpu-translate-backend');
+            WithOverride = require('../../src/adapters/cpu-translation/translation');
           });
           expect(WithOverride._internals.TRANSLATION_TIMEOUT_MS).toBe(5000);
         } finally {
@@ -705,7 +718,7 @@ describe('CpuTranslateBackend', () => {
         try {
           let WithOverride;
           jest.isolateModules(() => {
-            WithOverride = require('../../services/translation/cpu-translate-backend');
+            WithOverride = require('../../src/adapters/cpu-translation/translation');
           });
           fresh = new WithOverride();
           // The suite's own translate tests set these on the shared backend
@@ -751,7 +764,7 @@ describe('CpuTranslateBackend', () => {
           try {
             let WithBad;
             jest.isolateModules(() => {
-              WithBad = require('../../services/translation/cpu-translate-backend');
+              WithBad = require('../../src/adapters/cpu-translation/translation');
             });
             expect(WithBad._internals.TRANSLATION_TIMEOUT_MS).toBe(3600000);
             // The refused value says so: a misconfigured knob must not
@@ -780,7 +793,7 @@ describe('CpuTranslateBackend', () => {
           try {
             let WithOverflow;
             jest.isolateModules(() => {
-              WithOverflow = require('../../services/translation/cpu-translate-backend');
+              WithOverflow = require('../../src/adapters/cpu-translation/translation');
             });
             expect(WithOverflow._internals.TRANSLATION_TIMEOUT_MS).toBe(2147483647);
           } finally {
@@ -798,7 +811,7 @@ describe('CpuTranslateBackend', () => {
         process.env.TRANSLATION_TIMEOUT_MS = '5000';
         try {
           jest.isolateModules(() => {
-            require('../../services/translation/cpu-translate-backend');
+            require('../../src/adapters/cpu-translation/translation');
           });
           expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('TRANSLATION_TIMEOUT_MS=5000'));
           // Nothing refused: the honored value draws no knob warn (scoped
@@ -820,7 +833,7 @@ describe('CpuTranslateBackend', () => {
         try {
           let WithEmpty;
           jest.isolateModules(() => {
-            WithEmpty = require('../../services/translation/cpu-translate-backend');
+            WithEmpty = require('../../src/adapters/cpu-translation/translation');
           });
           expect(WithEmpty._internals.TRANSLATION_TIMEOUT_MS).toBe(3600000);
           expect(logger.warn).not.toHaveBeenCalled();

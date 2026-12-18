@@ -32,36 +32,36 @@ Before contributing to GENIE.AI, all contributors must review and agree to the f
    - Quick start guide and development setup
    - Deployment instructions
 
-5. **[site/content/en/docs/deployment/install-guide.md](site/content/en/docs/deployment/install-guide.md)** - Technical Setup
+5. **[site/content/en/docs/deploy/install-guide.md](site/content/en/docs/deploy/install-guide.md)** - Technical Setup
    - Detailed installation and configuration instructions
    - Environment setup and prerequisites
    - Docker and Kubernetes deployment guides
    - Troubleshooting and best practices
 
-6. **[UNICC-ITU-Genie-AI Code Management Process.md](UNICC-ITU-Genie-AI%20Code%20Management%20Process.md)** - Development Workflow
+6. **[ITU-Genie-AI Code Management Process.md](ITU-Genie-AI%20Code%20Management%20Process.md)** - Development Workflow
    - Repository access and branching strategy
    - Code submission and review processes
    - GitLab configuration for challenge teams
    - Conflict resolution and communication guidelines
 
 ### Specialized Documentation
-7. **[site/content/en/docs/rag/data-labeling.md](site/content/en/docs/rag/data-labeling.md)** - Data Labeling for RAG
+7. **[site/content/en/docs/rag-pipeline/data-labeling.md](site/content/en/docs/rag-pipeline/data-labeling.md)** - Data Labeling for RAG
    - Understanding the hybrid RAG pipeline
    - Data labeling and enrichment strategies
    - Knowledge graph integration
    - Best practices for domain-specific labeling
 
-8. **[proposed-repo-structure-changes.md](proposed-repo-structure-changes.md)** - Repository Architecture
-   - Current and proposed repository structure
+8. **[site/content/en/docs/contribute/repo-layout.md](site/content/en/docs/contribute/repo-layout.md)** - Repository Architecture
+   - Current repository structure
    - Component organization and shared libraries
-   - Modularity and scalability considerations
+   - Where new code belongs
 
 ## 🎯 Areas of Contribution
 
 ### 1. Collection of Data for Fine-Tuning and Testing
 - **What**: Contribute relevant datasets for refining and testing AI models
 - **Ideal Contributors**: Data scientists, researchers, academic institutions, governmental bodies
-- **Documentation**: Review [site/content/en/docs/rag/data-labeling.md](site/content/en/docs/rag/data-labeling.md) for data preparation guidelines
+- **Documentation**: Review [site/content/en/docs/rag-pipeline/data-labeling.md](site/content/en/docs/rag-pipeline/data-labeling.md) for data preparation guidelines
 
 ### 2. Open-Source Fine-Tuned LLMs and Embedding Models
 - **What**: Contribute fully open-source fine-tuned models
@@ -71,7 +71,7 @@ Before contributing to GENIE.AI, all contributors must review and agree to the f
 ### 3. RAG Methods for Public Sector Needs
 - **What**: Develop Retrieval-Augmented Generation methods for public sector applications
 - **Ideal Contributors**: AI researchers, ML engineers, public sector technology experts
-- **Context**: See [site/content/en/docs/rag/data-labeling.md](site/content/en/docs/rag/data-labeling.md) for hybrid RAG approach
+- **Context**: See [site/content/en/docs/rag-pipeline/data-labeling.md](site/content/en/docs/rag-pipeline/data-labeling.md) for hybrid RAG approach
 
 ### 4. Under-Served Language Optimization
 - **What**: Optimize AI solutions for under-served languages
@@ -83,22 +83,21 @@ Before contributing to GENIE.AI, all contributors must review and agree to the f
 ### For All Contributors
 1. **Review Documentation**: Read all required documentation listed above
 2. **Accept CLA**: Review and accept [CLA.md](CLA.md)
-3. **Setup Environment**: Follow [site/content/en/docs/deployment/install-guide.md](site/content/en/docs/deployment/install-guide.md)
-4. **Understand Process**: Review [UNICC-ITU-Genie-AI Code Management Process.md](UNICC-ITU-Genie-AI%20Code%20Management%20Process.md)
+3. **Setup Environment**: Follow [site/content/en/docs/deploy/install-guide.md](site/content/en/docs/deploy/install-guide.md)
+4. **Understand Process**: Review [ITU-Genie-AI Code Management Process.md](ITU-Genie-AI%20Code%20Management%20Process.md)
 5. **Follow Standards**: Ensure all code meets [STANDARDS.md](STANDARDS.md) requirements
 
 ### For Challenge Participants
 If you're participating in the **GenAI for Good Challenge**, please note:
 - Challenge-specific provisions are in [CLA.md](CLA.md) (Appendix)
-- Team branch setup is detailed in [UNICC-ITU-Genie-AI Code Management Process.md](UNICC-ITU-Genie-AI%20Code%20Management%20Process.md)
-- Submission deadline: **1 December 2025**
+- Team branch setup is detailed in [ITU-Genie-AI Code Management Process.md](ITU-Genie-AI%20Code%20Management%20Process.md)
 - Focus areas: Agriculture (Lesotho), Health (The Gambia), Climate (Bangladesh)
 
 ## 📝 Submission Process
 
-1. **Branch Strategy**: Follow the branching strategy in [UNICC-ITU-Genie-AI Code Management Process.md](UNICC-ITU-Genie-AI%20Code%20Management%20Process.md)
+1. **Branch Strategy**: Follow the branching strategy in [ITU-Genie-AI Code Management Process.md](ITU-Genie-AI%20Code%20Management%20Process.md)
 2. **Code Quality**: Ensure compliance with [STANDARDS.md](STANDARDS.md)
-3. **Testing**: Test thoroughly using guidelines from [site/content/en/docs/deployment/install-guide.md](site/content/en/docs/deployment/install-guide.md)
+3. **Testing**: Test thoroughly using guidelines from [site/content/en/docs/deploy/install-guide.md](site/content/en/docs/deploy/install-guide.md)
 4. **Third-Party Check**: Update [THIRD_PARTY.md](THIRD_PARTY.md) for any new dependencies
 5. **Submit**: Create merge request following the code management process
 
@@ -109,10 +108,10 @@ If you're participating in the **GenAI for Good Challenge**, please note:
 - **[STANDARDS.md](STANDARDS.md)** - Coding standards and best practices
 - **[CLA.md](CLA.md)** - Contributor license agreement
 - **[THIRD_PARTY.md](THIRD_PARTY.md)** - Third-party software disclosure
-- **[site/content/en/docs/deployment/install-guide.md](site/content/en/docs/deployment/install-guide.md)** - Setup and configuration
-- **[site/content/en/docs/rag/data-labeling.md](site/content/en/docs/rag/data-labeling.md)** - Data labeling guidelines
-- **[UNICC-ITU-Genie-AI Code Management Process.md](UNICC-ITU-Genie-AI%20Code%20Management%20Process.md)** - Development workflow
-- **[proposed-repo-structure-changes.md](proposed-repo-structure-changes.md)** - Repository architecture
+- **[site/content/en/docs/deploy/install-guide.md](site/content/en/docs/deploy/install-guide.md)** - Setup and configuration
+- **[site/content/en/docs/rag-pipeline/data-labeling.md](site/content/en/docs/rag-pipeline/data-labeling.md)** - Data labeling guidelines
+- **[ITU-Genie-AI Code Management Process.md](ITU-Genie-AI%20Code%20Management%20Process.md)** - Development workflow
+- **[site/content/en/docs/contribute/repo-layout.md](site/content/en/docs/contribute/repo-layout.md)** - Repository architecture
 
 ### External Resources
 - **[Contributor Covenant](https://www.contributor-covenant.org/)** - Code of conduct
@@ -123,7 +122,6 @@ If you're participating in the **GenAI for Good Challenge**, please note:
 
 - **GitLab Repository**: https://gitlab.com/international-telecommunications-union/genie-ai/
 - **Issue Tracker**: https://gitlab.com/international-telecommunications-union/genie-ai/-/issues
-- **Challenge Website**: https://ieeeht.org/get-involved/funding-opportunities/genai-for-good/
 
 For questions about contributions, please open an issue in the GitLab repository or contact the GENIE.AI Project Team. 
 

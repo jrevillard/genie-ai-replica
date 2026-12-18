@@ -87,7 +87,7 @@ jest.mock('../../services/notificationService', () => ({
 // CAP-3: the okf open flow is mocked (the real one fetches through
 // conceptService); the pure helpers stay real. W9 (review r0): fetchOkfConcept
 // joins the mocked set — the composition tests register the REAL okf module,
-// whose per-hop fetch must hit a seam mock, not httpService.
+// whose per-hop fetch must hit a seam mock, not apiClient.
 const mockTreePage = jest.fn();
 const mockResolveRepo = jest.fn();
 const mockHopFetch = jest.fn();

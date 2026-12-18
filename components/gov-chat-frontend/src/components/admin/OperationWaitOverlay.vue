@@ -1,6 +1,6 @@
 <template>
   <!-- #2195 — the Studio's operation-wait panel (fence-clean build:
-       mounted inside AdminDashboard; httpService untouched). Rendered off
+       mounted inside AdminDashboard; the api client untouched). Rendered off
        the operations' data path: state arrives as plain service snapshots
        through the subscription, never through the reactive arrays the
        operation feeds.

@@ -172,7 +172,7 @@ describe('OkfPiiOccurrences — Re-scan PERSISTS (2026-10-12)', () => {
     await w.vm.rescan();
     await settle(w);
 
-    // httpService rejects with {status, data:{...}} — the message must reach
+    // apiClient rejects with {status, data:{...}} — the message must reach
     // the panel. A swallowed rejection is the exact bug being fixed.
     const err = w.find('.okf-pii__error');
     expect(err.exists()).toBe(true);

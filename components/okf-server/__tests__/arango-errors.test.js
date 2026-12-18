@@ -8,7 +8,32 @@
 // collection raised errorNum 1203 / 'collection or view not found', which the
 // document-level classifier must keep EXCLUDING.
 
-const { isArangoNotFound, isArangoCollectionNotFound, isConnectionError } = require('../services/arango-errors');
+const {
+  isArangoNotFound,
+  isArangoCollectionNotFound,
+  isConnectionError,
+  isArangoLockTimeout
+} = require('../services/arango-errors');
+
+describe('isArangoLockTimeout (#2536 — the document-lock contention class)', () => {
+  test("classifies the server's own lock-wait message, case-insensitively", () => {
+    expect(isArangoLockTimeout(new Error('AQL: timeout waiting to lock key [node #6: UpdateNode]'))).toBe(true);
+    expect(isArangoLockTimeout(new Error('TIMEOUT WAITING TO LOCK KEY — operation timed out'))).toBe(true);
+  });
+
+  test('does NOT classify the other timeout classes (a plain timeout is not a lock wait)', () => {
+    expect(isArangoLockTimeout(new Error('operation timed out'))).toBe(false);
+    expect(isArangoLockTimeout(new Error('network timeout'))).toBe(false);
+    expect(isArangoLockTimeout(new Error('request timed out while writing socket'))).toBe(false);
+  });
+
+  test('non-error inputs are false (no .message, no object)', () => {
+    expect(isArangoLockTimeout(null)).toBe(false);
+    expect(isArangoLockTimeout(undefined)).toBe(false);
+    expect(isArangoLockTimeout('timeout waiting to lock')).toBe(false); // a bare string has no .message
+    expect(isArangoLockTimeout({ message: 42 })).toBe(false);
+  });
+});
 
 describe('arango-error classifiers (strict, errorNum-authoritative)', () => {
   test('isArangoNotFound: 1202 and 1204 are absence', () => {

@@ -615,31 +615,43 @@ async function resolveModelOverride(pick = {}) {
   };
 }
 
-/** The model the ENV judge runs on — the same name the ragas sidecar
- * judges with. The sidecar has NO discovery: its compose block defaults
- * RAGAS_JUDGE_MODEL to VLLM_LLM_MODEL_ID on ANY judge base
- * (`${RAGAS_JUDGE_MODEL:-${VLLM_LLM_MODEL_ID:-}}`), and an empty result
- * means its judge is not configured at all (the engine requires a model
- * name). The record mirrors exactly that — including on a foreign judge
- * base, where the pin names a model the base may not serve: every judge
- * row then 404s, and the record naming the pin is what surfaces why. */
-function envJudgeModel() {
+/** The model the ENV judge runs on. SINCE #1217 the sidecar's compose
+ * default is explicit-only (the !640 policy mirrored to Python): unset,
+ * the SIDECAR discovers the served model on the judge base.
+ *
+ * The SIDECAR's own answer is the truth — it is the model that judged.
+ * It wins over THIS process's own RAGAS_JUDGE_MODEL: on Kubernetes the
+ * two containers read DIFFERENT env maps (okf.server.env here,
+ * okf.ragas.env for the sidecar), so the local pin can name a model the
+ * sidecar never judged (#2710).
+ *
+ * Before the sidecar answered, the local pin is the best guess available
+ * (it is the pin the deployment states); behind it, the deployment's VLLM
+ * spelling — which names the model that judged only when the judge base IS
+ * the deployment endpoint. */
+function envJudgeModel(effectiveModel) {
+  // The SIDECAR's own answer: the model it judged with, read back from
+  // the sidecar's run record.
+  if (effectiveModel) return effectiveModel;
+  // The PRE-ANSWER guess — this process's own pin.
   const named = (process.env.RAGAS_JUDGE_MODEL || '').trim();
   if (named) return named;
-  // The SIDECAR's spelling only: its compose default fills the judge name
-  // from VLLM_LLM_MODEL_ID alone — a raw VLLM_MODEL_ID (okf-server's own
-  // escape hatch) never reaches it, so naming it here would describe a
-  // judge that does not exist.
+  // The deployment's spelling — the SIDECAR's spelling only: the
+  // VLLM_LLM_MODEL_ID pin. A raw VLLM_MODEL_ID (okf-server's own escape
+  // hatch) never reaches it, so naming it here would describe a judge
+  // that does not exist.
   return modelCache.envPinLLMSpelling() || null;
 }
 
-/** What the run's fidelity block records — name + model, never the key. */
-function judgeFidelity(override) {
+/** What the run's fidelity block records — name + model, never the key.
+ * `effectiveModel` is the sidecar's own answer (the model it judged
+ * with); it makes the env path truthful under discovery (#2710). */
+function judgeFidelity(override, effectiveModel) {
   if (!override) {
     return {
       source: process.env.RAGAS_JUDGE_BASE_URL ? 'env' : 'builtin-default',
       config: null,
-      model: envJudgeModel()
+      model: envJudgeModel(effectiveModel)
     };
   }
   return { source: override.source, config: override.config_name, model: override.model };

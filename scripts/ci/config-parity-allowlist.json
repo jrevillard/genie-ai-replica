@@ -458,7 +458,6 @@
         "OKF_RAGAS_SERVE_URL": "the chart's chatqna Service is named chatqna; Compose's container is chatqna-xeon-backend-server — same application, either surface's own DNS",
         "RAGAS_JUDGE_BASE_URL": "the chart derives the LLM endpoint from the OPEA GPU tier (external nodeHost or the in-cluster service); Compose points at its own vllm container",
         "TEI_EMBED_HOST": "the chart derives the embedding endpoint from the OPEA GPU tier (external nodeHost or the in-cluster service); Compose names its own TEI container — a name that exists on neither Kubernetes surface, so the derived address is the only live one here",
-        "RAGAS_JUDGE_MODEL": "the chart flows the deployment's declared model id (opea.models.*); Compose carries an unresolvable nested default that resolves to empty at runtime — with the id empty the judge falls back to the server's served model, with it set the judge names the model explicitly",
         "EMBEDDING_MODEL_ID": "the chart flows the deployment's declared model id (opea.models.*); Compose carries an unresolvable nested default that resolves to empty at runtime — with the id empty the judge falls back to the server's served model, with it set the judge names the model explicitly"
       },
       "secretProvided": {
@@ -491,7 +490,8 @@
       "codeDefault": {
         "KEYCLOAK_DISCOVERY_TIMEOUT_MS": "the shared OIDC verifier applies its own 5000ms discovery budget when the variable is unset, and Compose leaves it unset too — both surfaces run the same default",
         "KEYCLOAK_EXPECTED_ISSUER": "the variable pins a strict issuer only when set; on this service it is unset on both surfaces, so the verifier accepts the discovery issuer plus the KEYCLOAK_PUBLIC_URL / KEYCLOAK_BROWSER_ISSUER aliases",
-        "KEYCLOAK_DISCOVERY_URL": "Compose leaves it empty and the shared verifier falls back to KEYCLOAK_URL, which the chart sets to the in-cluster Keycloak Service. The realm's hostname is PINNED to the public origin, so the discovery document fetched in-cluster publishes the PUBLIC issuer: the browser's tokens and the verifier's document agree without an alias. A deployment whose discovery host must differ from KEYCLOAK_URL sets it through the service's `env` map (services.<service>.env)."
+        "KEYCLOAK_DISCOVERY_URL": "Compose leaves it empty and the shared verifier falls back to KEYCLOAK_URL, which the chart sets to the in-cluster Keycloak Service. The realm's hostname is PINNED to the public origin, so the discovery document fetched in-cluster publishes the PUBLIC issuer: the browser's tokens and the verifier's document agree without an alias. A deployment whose discovery host must differ from KEYCLOAK_URL sets it through the service's `env` map (services.<service>.env).",
+        "RAGAS_JUDGE_MODEL": "SINCE #1217 Compose is explicit-only (unset = the served model is DISCOVERED on the judge base) and the chart mirrors that contract since #2709: neither surface names the judge model, both discover it. The deployment's declared model id is NOT flowed into the row — a judge base serving another model 404s on every call. A deliberate pin is PER-DEPLOYMENT: the two containers read different env maps, so it belongs in BOTH okf.server.env and okf.ragas.env (this row asserts the DEFAULT render, where neither map sets it)."
       }
     },
     "pii-service": {
@@ -505,8 +505,10 @@
         "VLLM_ENDPOINT": "the deployment's own LLM base, the anchor of the #1209 credential-scoping rule (#2771): the chart derives it from the OPEA GPU tier (external nodeHost or the in-cluster service); Compose takes the operator's VLLM_ENDPOINT, defaulting to its own vllm container (the remote-GPU topology sets the GPU node's /llm path)",
         "RAGAS_JUDGE_BASE_URL": "the chart derives the LLM endpoint from the OPEA GPU tier (external nodeHost or the in-cluster service); Compose points at its own vllm container",
         "RAGAS_EMBED_BASE_URL": "the chart derives the embedding endpoint from the OPEA GPU tier (external nodeHost or the in-cluster service); Compose names its own TEI container — a name that exists on neither Kubernetes surface, so the derived address is the only live one here",
-        "RAGAS_JUDGE_MODEL": "the chart flows the deployment's declared model id (opea.models.*); Compose carries an unresolvable nested default that resolves to empty at runtime — with the id empty the judge falls back to the server's served model, with it set the judge names the model explicitly",
         "RAGAS_EMBED_MODEL": "the chart flows the deployment's declared model id (opea.models.*); Compose carries an unresolvable nested default that resolves to empty at runtime — with the id empty the judge falls back to the server's served model, with it set the judge names the model explicitly"
+      },
+      "codeDefault": {
+        "RAGAS_JUDGE_MODEL": "SINCE #1217 Compose is explicit-only (unset = the served model is DISCOVERED on the judge base) and the chart mirrors that contract since #2709: neither surface names the judge model, both discover it. The deployment's declared model id is NOT flowed into the row — a judge base serving another model 404s on every call. A deliberate pin is PER-DEPLOYMENT: the two containers read different env maps, so it belongs in BOTH okf.ragas.env and okf.server.env (this row asserts the DEFAULT render, where neither map sets it)."
       },
       "secretProvided": {
         "RAGAS_INTERNAL_SECRET": {

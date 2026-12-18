@@ -7,13 +7,15 @@ const mockPut = jest.fn();
 const mockDelete = jest.fn();
 const mockPatch = jest.fn();
 
-jest.mock('@/services/httpService', () => ({
-  get: (...args) => mockGet(...args),
-  post: (...args) => mockPost(...args),
-  put: (...args) => mockPut(...args),
-  delete: (...args) => mockDelete(...args),
-  patch: (...args) => mockPatch(...args)
-}));
+jest.mock('@/adapters/http', () =>
+  require('@/__tests__/helpers/httpAdapterMock').createHttpAdapterMock({
+    read: (...args) => mockGet(...args),
+    create: (...args) => mockPost(...args),
+    replace: (...args) => mockPut(...args),
+    remove: (...args) => mockDelete(...args),
+    amend: (...args) => mockPatch(...args)
+  })
+);
 
 // Mock keycloakAuthService — file-level import triggers module load
 const mockSigninSilent = jest.fn();
@@ -231,7 +233,7 @@ describe('chatbotService', () => {
 
       expect(controller).toBeInstanceOf(AbortController);
       expect(mockFetch).toHaveBeenCalledWith(
-        'http://localhost:3000/api/queries/stream',
+        '/api/queries/stream',
         expect.objectContaining({
           method: 'POST',
           headers: expect.objectContaining({
@@ -321,7 +323,7 @@ describe('chatbotService', () => {
     });
 
     // #1820 — dead SSO session on the stream path: ONE silent-refresh round
-    // trip, then the httpService escalation contract (login only when the
+    // trip, then the apiClient escalation contract (login only when the
     // stored user is gone/expired). Never a loop.
     describe('#1820 dead-session recovery', () => {
       const okResponse = () => {
@@ -1100,7 +1102,9 @@ describe('chatbotService', () => {
       await flush();
 
       expect(mockFetch).toHaveBeenCalledWith(
-        'http://localhost:3000/api/queries/q-turn-1/agent-pause/pause-1/decision',
+        // The base rides the adapter's ONE resolution (the same frozen base
+        // every other call site in this service posts against).
+        '/api/queries/q-turn-1/agent-pause/pause-1/decision',
         expect.objectContaining({
           method: 'POST',
           headers: expect.objectContaining({

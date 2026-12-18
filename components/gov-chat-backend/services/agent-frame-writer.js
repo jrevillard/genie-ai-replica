@@ -26,7 +26,7 @@ const { writeSSEFrame } = require('./sse-frame');
 // vocabulary the JSON consumer derives. Safe direction — agent-json-result
 // requires the contract module, never this file.
 const { applyAbstentionOverlay } = require('./agent-json-result');
-const { wantsTranslation, streamingTranslationEnabled } = require('./translation/language-request');
+const { wantsTranslation, streamingTranslationEnabled } = require('../src/domain/translation/language-request');
 const { createStreamUnitRelay } = require('./translation/stream-unit-relay');
 const { createWholeAnswerTranslator } = require('./translation/agentic-translation-leg');
 

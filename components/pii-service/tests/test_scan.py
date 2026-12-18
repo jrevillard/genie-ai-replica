@@ -132,6 +132,7 @@ def test_real_engine_detects_person():
     types = r.json()["results"][0]["counts_by_type"]
     assert "PERSON" in types
 
+
 def test_url_entity_in_default_entities():
     """#2247 (GDPR Art 4(1) online identifiers): URL is scanned. presidio's
     UrlRecognizer ships in the image; if the entity ever leaves the default
@@ -154,4 +155,3 @@ def test_real_engine_detects_url():
     assert r.status_code == 200
     types = r.json()["results"][0]["counts_by_type"]
     assert "URL" in types
-

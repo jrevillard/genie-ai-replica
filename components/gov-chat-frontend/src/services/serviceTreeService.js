@@ -1,12 +1,15 @@
 // src/services/serviceTreeService.js - Connect ServiceTreePanelComponent to backend
-import httpService from './httpService';
+import { assertApiClient } from '../ports/api-client';
+import httpApiClient from '../adapters/http';
+
+const apiClient = assertApiClient(httpApiClient, ['create', 'read', 'remove', 'replace']);
 
 // Both hierarchy fetches are BOUNDED: a request that never answers left the
 // hierarchy 'loading' forever — the grid hidden, the spinner turning, the
 // await unresolved, no error anywhere. A timeout turns it into the visible
 // FAILED state the callers describe.
 //
-// The timeout goes in the THIRD argument of httpService.get — its axios
+// The timeout goes in the THIRD argument of apiClient.read — its axios
 // options. The second argument is the query: it reads `params` from it and
 // sends the rest as query parameters, so a timeout placed there is dropped
 // on the floor and axios waits forever. The bound only exists if axios
@@ -61,7 +64,7 @@ export default {
   async getAllCategories(locale = 'en') {
     try {
       // This points to the PUBLIC endpoint that returns simple data
-      const response = await httpService.get(
+      const response = await apiClient.read(
         'service-categories/categories',
         { params: { locale } },
         { timeout: TREE_FETCH_TIMEOUT_MS }
@@ -99,7 +102,7 @@ export default {
   async getAdminCategories(locale = 'en') {
     try {
       // This points to the ADMIN endpoint that returns detailed data
-      const response = await httpService.get(
+      const response = await apiClient.read(
         'service-categories/categories/detailed',
         { params: { locale } },
         { timeout: TREE_FETCH_TIMEOUT_MS }
@@ -126,7 +129,7 @@ export default {
    */
   async getCategoryServices(categoryId, locale = 'en') {
     try {
-      const response = await httpService.get(`service-categories/categories/${categoryId}`, {
+      const response = await apiClient.read(`service-categories/categories/${categoryId}`, {
         params: { locale }
       });
 
@@ -145,7 +148,7 @@ export default {
    */
   async searchServices(query, locale = 'en') {
     try {
-      const response = await httpService.get('service-categories/search', {
+      const response = await apiClient.read('service-categories/search', {
         params: { query, locale }
       });
 
@@ -166,7 +169,7 @@ export default {
       // This endpoint matches the one created in service-category-routes.js.
       // Bounded like every fetch in this file: a request that never answers
       // would leave the edit form 'loading' forever, Save disabled with it.
-      const response = await httpService.get(
+      const response = await apiClient.read(
         `service-categories/${categoryId}/translations`,
         {},
         { timeout: TREE_FETCH_TIMEOUT_MS }
@@ -191,7 +194,7 @@ export default {
     try {
       // This endpoint matches the one created in service-category-routes.js.
       // Bounded like every fetch in this file.
-      const response = await httpService.get(
+      const response = await apiClient.read(
         `service-categories/services/${serviceId}/translations`,
         {},
         { timeout: TREE_FETCH_TIMEOUT_MS }
@@ -212,7 +215,7 @@ export default {
   async createCategory(payload) {
     try {
       // Send the payload directly to our new single-item creation endpoint
-      const response = await httpService.post('service-categories', toWritePayload(payload));
+      const response = await apiClient.create('service-categories', toWritePayload(payload));
       return response.data;
     } catch (error) {
       console.error('Error creating category:', error);
@@ -229,7 +232,7 @@ export default {
   async updateCategory(categoryId, payload) {
     try {
       // Assumes a PUT endpoint at /service-categories/:id
-      const response = await httpService.put(`service-categories/${categoryId}`, toWritePayload(payload));
+      const response = await apiClient.replace(`service-categories/${categoryId}`, toWritePayload(payload));
       return response.data;
     } catch (error) {
       console.error(`Error updating category ${categoryId}:`, error);
@@ -246,7 +249,7 @@ export default {
   async createService(categoryId, payload) {
     try {
       // Assumes a POST endpoint at /service-categories/:id/services
-      const response = await httpService.post(`service-categories/${categoryId}/services`, toWritePayload(payload));
+      const response = await apiClient.create(`service-categories/${categoryId}/services`, toWritePayload(payload));
       return response.data;
     } catch (error) {
       console.error(`Error creating service for category ${categoryId}:`, error);
@@ -263,7 +266,7 @@ export default {
   async updateService(serviceId, payload) {
     try {
       // Assumes a PUT endpoint at /service-categories/services/:id
-      const response = await httpService.put(`service-categories/services/${serviceId}`, toWritePayload(payload));
+      const response = await apiClient.replace(`service-categories/services/${serviceId}`, toWritePayload(payload));
       return response.data;
     } catch (error) {
       console.error(`Error updating service ${serviceId}:`, error);
@@ -279,7 +282,7 @@ export default {
   async deleteCategory(categoryId) {
     try {
       // This endpoint matches the DELETE /:categoryId route in service-category-routes.js
-      const response = await httpService.delete(`service-categories/${categoryId}`);
+      const response = await apiClient.remove(`service-categories/${categoryId}`);
       return response.data;
     } catch (error) {
       console.error(`Error deleting category ${categoryId}:`, error);
@@ -295,7 +298,7 @@ export default {
   async deleteService(serviceId) {
     try {
       // This endpoint is based on the previously defined roadmap
-      const response = await httpService.delete(`service-categories/services/${serviceId}`);
+      const response = await apiClient.remove(`service-categories/services/${serviceId}`);
       return response.data;
     } catch (error) {
       console.error(`Error deleting service ${serviceId}:`, error);

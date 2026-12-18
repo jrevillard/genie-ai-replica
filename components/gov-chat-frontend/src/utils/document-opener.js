@@ -98,8 +98,8 @@ export async function resolveOkfRepoId(conceptId) {
     return { repoId: null, status: OKF_REPO_UNAVAILABLE };
   } catch {
     // A rejected session gets the generic error too: the login redirect is
-    // NOT guaranteed (httpService redirects only when the stored user is
-    // missing or expired), so silence here would be a dead click.
+    // NOT guaranteed (the axios-instance 401 interceptor redirects only when
+    // the stored user is missing or expired), so silence here would be a dead click.
     return { repoId: null, status: OKF_REPO_FAILED };
   }
 }
@@ -126,6 +126,22 @@ export function okfRepoFailureNotice(status) {
     key: 'chatbot.documentOpenError',
     fallback: 'Could not open the document'
   };
+}
+
+/**
+ * #2594 — the BROWSER CARD's title: frontmatter title, else the stored
+ * meta title. ONE spelling of the rungs the browser's selectedTitle
+ * computed renders and translateBrowserConcept translates — the drift
+ * failure mode (the hook translates a field the dialog no longer renders,
+ * a quiet no-op) dies here. Whitespace-only rungs fall through, so the
+ * caller's own final fallback (the humanized id) applies.
+ */
+export function browserCardTitle(meta) {
+  if (!meta || typeof meta !== 'object') return '';
+  const fm = meta.frontmatter;
+  if (fm && typeof fm.title === 'string' && fm.title.trim()) return fm.title;
+  if (typeof meta.title === 'string' && meta.title.trim()) return meta.title;
+  return '';
 }
 
 /**

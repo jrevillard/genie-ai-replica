@@ -707,7 +707,7 @@ spec:
               kinds: ["Pod"]
       verifyImages:
         - imageReferences:
-            - "registry.gitlab.com/un/itu/genie-ai/*"
+            - "registry.gitlab.com/international-telecommunications-union/genie-ai/*"
           attestors:
             - entries:
                 - keys:

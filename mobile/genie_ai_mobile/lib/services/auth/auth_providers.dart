@@ -9,6 +9,7 @@ import 'auth_notifier.dart';
 import 'auth_state.dart';
 import 'connectivity_checker.dart';
 import 'insecure_http_client.dart';
+import '../http/timeout_client.dart';
 import 'token_storage.dart';
 import 'token_refresher.dart';
 
@@ -40,10 +41,17 @@ final keycloakServiceProvider = Provider<KeycloakService>((ref) {
   final http.Client client = config.allowInsecureConnections
       ? InsecureHttpClient()
       : http.Client();
-  ref.onDispose(client.close);
+  // #380: the auth chain rides its own transport (it must not depend on the
+  // API graph), and without a bound its endpoints hang the same way —
+  // end_session's GET and a cache-miss discovery are awaited inside logout()'s
+  // Future.wait, so an unresponsive Keycloak held logout open forever. One
+  // wrapper here bounds every transport call this service makes (headers
+  // only — bodies are never cut).
+  final timeoutClient = TimeoutClient(inner: client);
+  ref.onDispose(timeoutClient.close);
   return KeycloakService(
     keycloakConfig: config,
-    httpClient: client,
+    httpClient: timeoutClient,
     logger: ref.read(authLoggerProvider),
   );
 });

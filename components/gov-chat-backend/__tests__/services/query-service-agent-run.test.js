@@ -30,7 +30,7 @@ jest.mock(
 jest.mock('../../shared-lib/validation-utils', () => require('../mocks/shared-lib'), { virtual: true });
 jest.mock('arangojs', () => ({ aql: (strings, ...values) => ({ _aql: true, strings, values }) }));
 
-const queryService = require('../../services/query-service');
+const queryService = require('../../src/host/chat/query-service');
 
 let dbQuery;
 
@@ -194,7 +194,19 @@ describe('resolveAgentPause', () => {
 
   beforeEach(() => {
     ownedRow = pauseDoc();
-    queryService.db = { query: jest.fn().mockResolvedValue({ next: async () => ownedRow }) };
+    // The owned read goes through the query-store: its owner-filtered read
+    // answers the caller's row, its failure is the read's failure.
+    queryService.queryStore = {
+      findOwnedQuery: jest.fn(async () => {
+        if (ownedRow instanceof Error) throw ownedRow;
+        // The store's absent read is the domain 404 (findQueryDocument).
+        if (!ownedRow) {
+          const { NotFoundError } = require('../../src/domain/errors');
+          throw new NotFoundError('Query q1 not found');
+        }
+        return ownedRow;
+      })
+    };
   });
 
   it('returns the pause and the facts the resumed run needs — including the persisted request messages', async () => {
@@ -262,7 +274,7 @@ describe('resolveAgentPause', () => {
     // error mapping answers 5xx); the 404 stays reserved for a genuine
     // not-found.
     const outage = new Error('connection refused');
-    queryService.db = { query: jest.fn().mockRejectedValue(outage) };
+    ownedRow = outage;
 
     await expect(queryService.resolveAgentPause('q1', 'user-1', 'pause-123')).rejects.toBe(outage);
   });

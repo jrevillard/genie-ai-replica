@@ -1355,6 +1355,7 @@ export default {
     okfOriginalSource: '原始来源',
     okfBrowseRepo: '浏览知识库',
     okfBrowser: {
+      translationFallback: '部分内容无法翻译 — 正在显示原文。',
       title: '浏览知识库',
       currentNotice: '显示当前已索引的内容，不一定是被引用的版本。',
       versionDrift: '该概念在被引用后已重新发布——您正在阅读版本 {served}，引用时携带的是 {requested}。',
@@ -2939,6 +2940,9 @@ export default {
         versionSummary: '{n} 个版本 · 最新 v{latest}'
       },
       publish: {
+        labReadOnlyLead: '向导内只读 — 头向量调整位于从编辑器视图打开的测试实验室中。',
+        labReadOnlyHint:
+          '此向导中的测试实验室为只读 — 可自由运行测试套件；修复工具（重建头向量、解释失败、解释与建议、顾问建议、禁用标签编辑）位于从编辑器视图打开的测试实验室中。',
         frontmatterPending: '尚未起草 frontmatter 标签',
         frontmatterPartial: 'frontmatter 标签 — 需要审核',
         frontmatterOk: 'frontmatter 标签已批准',
@@ -3431,6 +3435,8 @@ export default {
       }
     },
     testingLab: {
+      readOnlyBadge: '只读',
+      readOnlyHint: '只读 — 此控件是编辑功能；请从编辑器视图打开测试实验室来使用它。',
       guide: {
         open: '测试实验室工作原理'
       },
@@ -3612,6 +3618,7 @@ export default {
         version: '头向量版本',
         computedAt: '计算时间',
         staleNote: '标签在头向量构建后发生了变更——请先重建再信任这些测试。',
+        missingNoteReadOnly: '尚无头向量 — 它在发布时构建。重建操作位于从编辑器视图打开的测试实验室中。',
         missingNote: '尚无头向量。它在发布时构建；若当时嵌入服务不可用，现在可从已存储的标签重建。',
         rebuild: '重建头向量',
         rebuildTip: '将已存储的标签重新嵌入为新的头向量。每个标签字段一次嵌入调用。',
@@ -3792,7 +3799,10 @@ export default {
         tripwireRevert: '查看回滚选项',
         generationShortfall: '已生成 {got}/{want} 条正向用例——生成器未达目标。若覆盖重要请重新生成。',
         generationShortfallStalled: '已生成 {got}/{want} 条正向用例——生成器中途停滞。若覆盖重要请重新生成。',
+        readOnlyHandoff:
+          '只读实验室 — 您可以在此运行测试套件；进一步的无头调整（重建头向量、解释失败、解释与建议、顾问建议、禁用标签编辑）在从编辑器视图打开的测试实验室中进行。',
         staleSnapshot: '自该测试集生成以来标签已发生变更——请重新生成以获得最新的禁用行。',
+        generationFailed: '生成失败 — 模型调用未完成({error})。',
         ledger: {
           title: '修改台账',
           tip: '每一条已应用的 frontmatter 修改都会连同证据与理由记录在案。机器可读的 TSV 导出走仓库端点；回滚仍在上方面板。',

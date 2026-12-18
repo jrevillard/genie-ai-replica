@@ -31,6 +31,7 @@ function runTracingBootProbe({ componentDir, tracingFile }) {
     NODE_ENV: 'development',
     ENABLE_OBSERVABILITY: '1',
     SHARED_LIB,
+    COMPONENT_DIR: componentDir,
     NODE_PATH: path.join(componentDir, 'node_modules'),
     TRACING_PATH: path.join(componentDir, tracingFile)
   };

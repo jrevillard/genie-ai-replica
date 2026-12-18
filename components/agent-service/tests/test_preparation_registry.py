@@ -25,7 +25,8 @@ BACKEND_SOURCE = (
     REPO_ROOT
     / "components"
     / "gov-chat-backend"
-    / "services"
+    / "src"
+    / "domain"
     / "translation"
     / "language-maps"
     / "language-registry.json"

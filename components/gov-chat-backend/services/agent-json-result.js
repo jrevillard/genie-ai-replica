@@ -18,7 +18,7 @@ const {
   agentHttpAgent,
   agentHttpsAgent
 } = require('./agent-run-contract');
-const { wantsTranslation } = require('./translation/language-request');
+const { wantsTranslation } = require('../src/domain/translation/language-request');
 const { createWholeAnswerTranslator } = require('./translation/agentic-translation-leg');
 
 // The non-streaming JSON consumer of the agent-service seam.

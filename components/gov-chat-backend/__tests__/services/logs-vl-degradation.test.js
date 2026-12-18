@@ -34,7 +34,7 @@ jest.mock(
   { virtual: true }
 );
 
-jest.mock('../../services/path-sanitizer', () => ({
+jest.mock('../../src/domain/security/path-sanitizer', () => ({
   isValidDateStr: jest.fn()
 }));
 
@@ -43,7 +43,8 @@ let mockVlClient;
 function mountService() {
   let service;
   jest.isolateModules(() => {
-    service = require('../../services/logs-service');
+    service = require('../../src/host/admin/logs-service');
+    service.setLogReader(require('../../src/adapters/victorialogs/log-reader'));
     service.initialized = false;
     service.setVictoriaLogsClient(mockVlClient);
   });
@@ -60,7 +61,7 @@ beforeEach(() => {
     hits: jest.fn().mockResolvedValue({})
   };
 
-  const { isValidDateStr } = require('../../services/path-sanitizer');
+  const { isValidDateStr } = require('../../src/domain/security/path-sanitizer');
   isValidDateStr.mockReturnValue(true);
 });
 
@@ -234,7 +235,7 @@ describe('Validation / programmer errors propagate unchanged (NOT wrapped)', () 
     }
     expect(captured).toBe(typeErr); // same instance, NOT wrapped
     expect(captured.name).toBe('TypeError');
-    const { VlUnavailableError } = require('../../services/logs-service');
+    const { VlUnavailableError } = require('../../src/host/admin/logs-service');
     expect(captured).not.toBeInstanceOf(VlUnavailableError);
   });
 

@@ -117,10 +117,26 @@ function isConnectionError(err) {
   return candidates.some((s) => typeof s === 'number' && RETRIABLE_STATUS.has(s));
 }
 
+/** Document-lock timeout — the concurrent-writer contention class (#2536,
+ * live 2026-12-11: "AQL: timeout waiting to lock key ... [UpdateNode]").
+ * Deliberately a NARROW message match, and an honest exception to this
+ * file's strict-errorNum rule: no stable errorNum for this class is on
+ * record (the incident's ArangoError carries the class in the server's own
+ * message; the number was not captured), and the failure direction is
+ * benign — a misclassification only changes the HTTP status of an
+ * ALREADY-failing request (409 instead of 500), never fabricates a
+ * success (the masking the header warns about was absence-classification:
+ * an outage read as "no rows"). The regex is literal — the server names
+ * the class. */
+function isArangoLockTimeout(err) {
+  return !!(err && typeof err.message === 'string' && /timeout waiting to lock/i.test(err.message));
+}
+
 module.exports = {
   isArangoNotFound,
   isArangoCollectionNotFound,
   isArangoUniqueViolation,
   isArangoConflict,
+  isArangoLockTimeout,
   isConnectionError
 };

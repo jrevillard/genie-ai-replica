@@ -5,9 +5,18 @@ jest.mock('../shared-lib/logger', () => ({
 }));
 jest.mock('../shared-lib/tracing', () => ({ withSpan: jest.fn((n, fn) => fn()) }));
 jest.mock('../shared-lib/db-connection-service', () => ({ getConnection: jest.fn() }));
+// NO workingGraphName member: the real repository shim never exported
+// one (HIGH-1, MR4b review) — the mock used to PROVIDE the missing
+// member and mask the dead call. The graph name comes from the REAL
+// graph-lifecycle function, on a version-0 draft repo → OKF_repo-1_v1.
 jest.mock('../services/repository-service', () => ({
-  getById: jest.fn(async () => ({ repo_id: 'repo-1', lifecycle_state: 'review', ingested_at: null })),
-  workingGraphName: jest.fn(() => 'OKF_repo-1_v1')
+  getById: jest.fn(async () => ({
+    repo_id: 'repo-1',
+    name: 'repo-1',
+    version: 0,
+    lifecycle_state: 'review',
+    ingested_at: null
+  }))
 }));
 jest.mock('../services/audit-service', () => ({ writeAudit: jest.fn().mockResolvedValue({}) }));
 jest.mock('adm-zip', () => jest.fn());
@@ -107,5 +116,27 @@ describe('renameConcept (#2231 — the id follows the filename, references follo
     expect(arg.action).toBe('concept.rename');
     expect(arg.details.old_concept_id).toBe('old-concept');
     expect(arg.details.new_concept_id).toBe('new-concept');
+  });
+});
+
+describe('the graph wiring (the shim → the repository facet)', () => {
+  test('the graph follow targets the WORKING graph name (MR4a wiring-watch lesson)', async () => {
+    const binds = [];
+    const orig = mockDb.query;
+    mockDb.query = jest.fn(async (q) => {
+      if (q && q.bindVars && q.bindVars['@col']) binds.push(q.bindVars['@col']);
+      return orig(q);
+    });
+    await service.renameConcept('repo-1', 'old-concept', 'new-concept', {});
+    // the REAL late-bound target exists (the MR4a wiring-watch lesson:
+    // a mock-provided member proves nothing about production)
+    expect(typeof require('../services/graph-lifecycle-service').workingGraphName).toBe('function');
+    expect(binds).toContain('OKF_repo-1_v1_SOURCE');
+  });
+});
+
+describe('the shim enumeration surface (HIGH-2, MR4b review)', () => {
+  test('Object.keys of the shim lists the members exactly once', () => {
+    expect(Object.keys(service).sort()).toEqual(['deriveConceptId', 'renameConcept']);
   });
 });

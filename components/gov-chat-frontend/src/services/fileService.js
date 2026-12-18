@@ -1,5 +1,8 @@
 // src/services/fileService.js - File Upload Service
-import httpService from './httpService';
+import { assertApiClient } from '../ports/api-client';
+import httpApiClient from '../adapters/http';
+
+const apiClient = assertApiClient(httpApiClient, ['create', 'read', 'remove', 'urlFor']);
 
 export default {
   /**
@@ -16,7 +19,7 @@ export default {
       formData.append('context', context);
       formData.append('entityId', entityId);
 
-      const response = await httpService.post('files/upload', formData, {
+      const response = await apiClient.create('files/upload', formData, {
         headers: {
           'Content-Type': 'multipart/form-data'
         }
@@ -47,7 +50,7 @@ export default {
       formData.append('context', context);
       formData.append('entityId', entityId);
 
-      const response = await httpService.post('files/upload-multiple', formData, {
+      const response = await apiClient.create('files/upload-multiple', formData, {
         headers: {
           'Content-Type': 'multipart/form-data'
         }
@@ -66,7 +69,7 @@ export default {
    * @returns {String} File URL
    */
   getFileUrl(fileId) {
-    return `${httpService.baseUrl}/files/${fileId}`;
+    return apiClient.urlFor(`/files/${fileId}`);
   },
 
   /**
@@ -76,7 +79,7 @@ export default {
    */
   async deleteFile(fileId) {
     try {
-      const response = await httpService.delete(`files/${fileId}`);
+      const response = await apiClient.remove(`files/${fileId}`);
       return response.data;
     } catch (error) {
       console.error('Error deleting file:', error);
@@ -91,7 +94,7 @@ export default {
    */
   async getFileMetadata(fileId) {
     try {
-      const response = await httpService.get(`files/${fileId}/metadata`);
+      const response = await apiClient.read(`files/${fileId}/metadata`);
       return response.data;
     } catch (error) {
       console.error('Error getting file metadata:', error);
@@ -107,7 +110,7 @@ export default {
    */
   async getEntityFiles(entityId, context) {
     try {
-      const response = await httpService.get('files', {
+      const response = await apiClient.read('files', {
         params: { entityId, context }
       });
 
@@ -126,7 +129,7 @@ export default {
    */
   getPreviewUrl(fileId, options = {}) {
     const { width, height, quality } = options;
-    let url = `${httpService.baseUrl}/files/${fileId}/preview`;
+    let url = apiClient.urlFor(`/files/${fileId}/preview`);
 
     const params = new URLSearchParams();
     if (width) params.append('width', width);

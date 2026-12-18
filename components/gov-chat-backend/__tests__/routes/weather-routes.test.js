@@ -5,21 +5,15 @@ require('../setup-env');
 // Mock shared-lib — virtual because it only exists after Docker packaging
 jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: true });
 
-// Mock keycloak-auth-service (used by middleware)
-jest.mock('../../services/keycloak-auth-service', () => ({
-  verifyToken: jest.fn(),
-  checkUserStatusInKeycloak: jest.fn()
-}));
-
 // Mock user-provisioning-service (used by middleware)
-jest.mock('../../services/user-provisioning-service', () => ({
+jest.mock('../../src/host/identity/user-provisioning-service', () => ({
   provisionUser: jest.fn(),
   initialize: jest.fn(),
   markUserAsDeleted: jest.fn()
 }));
 
 // Mock weather service with proper implementation
-jest.mock('../../services/weather-service', () => {
+jest.mock('../../src/host/weather/weather-service', () => {
   return jest.fn().mockImplementation(() => ({
     init: jest.fn().mockResolvedValue(undefined),
     getWeather: jest.fn().mockResolvedValue({
@@ -31,23 +25,23 @@ jest.mock('../../services/weather-service', () => {
 });
 
 // Mock ALL other services loaded by index.js (even unused ones)
-jest.mock('../../services/admin-dashboard-service', () => ({}));
-jest.mock('../../services/user-profile-service', () => ({}));
-jest.mock('../../services/analytics-service', () => ({
+jest.mock('../../src/host/admin/analytics-service', () => ({
   init: jest.fn().mockResolvedValue(undefined)
 }));
-jest.mock('../../services/query-service', () => ({}));
-jest.mock('../../services/chat-history-service', () => ({}));
-jest.mock('../../services/service-category-service', () => ({}));
-jest.mock('../../services/database-operations-service', () => ({}));
-jest.mock('../../services/translation-service', () => ({}));
-jest.mock('../../services/session-service', () => ({
+jest.mock('../../src/host/admin/admin-dashboard-service', () => ({}));
+jest.mock('../../src/host/identity/user-profile-service', () => ({}));
+jest.mock('../../src/host/chat/query-service', () => ({}));
+jest.mock('../../src/host/catalog/service-category-service', () => ({}));
+jest.mock('../../src/host/identity/session-service', () => ({
   getUserSessions: jest.fn(),
   endSession: jest.fn(),
   createSession: jest.fn()
 }));
-jest.mock('../../services/logs-service', () => ({}));
-jest.mock('../../services/security-scan-service', () => ({}));
+jest.mock('../../src/host/chat/history/chat-history-service', () => ({}));
+jest.mock('../../src/host/admin/database-operations-service', () => ({}));
+jest.mock('../../src/host/chat/translation-service', () => ({}));
+jest.mock('../../src/host/admin/logs-service', () => ({}));
+jest.mock('../../src/host/admin/security-scan-service', () => ({}));
 
 // Mock swagger dependencies
 jest.mock(
@@ -70,7 +64,7 @@ jest.mock(
 );
 
 // Mock keycloak-auth-middleware — allow pass-through, override for 401/403 tests
-jest.mock('../../middleware/keycloak-auth-middleware', () => ({
+jest.mock('../../src/host/http/middleware/keycloak-auth-middleware', () => ({
   keycloakAuthMiddleware: {
     authenticate: jest.fn((req, res, next) => next()),
     requireAdmin: jest.fn((req, res, next) => next())
@@ -86,12 +80,12 @@ afterAll(() => {
   process.exit = originalExit;
 });
 
-const { createApp } = require('../../index');
+const { createApp } = require('../../src/host/main');
 const request = require('supertest');
 const { createValidToken } = require('../fixtures/tokens');
-const WeatherService = require('../../services/weather-service');
+const WeatherService = require('../../src/host/weather/weather-service');
 
-const { keycloakAuthMiddleware } = require('../../middleware/keycloak-auth-middleware');
+const { keycloakAuthMiddleware } = require('../../src/host/http/middleware/keycloak-auth-middleware');
 
 const validToken = createValidToken();
 

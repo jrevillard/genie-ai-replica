@@ -518,7 +518,7 @@ file.
   sampled texts yield a code, so the branch is never exercised by the recorded
   measurement.
 * **Registry** — `genie-ai-overlay/chatqna/language-registry.json`, a symlink to
-  the backend's shared registry (`components/gov-chat-backend/services/translation/language-maps/language-registry.json`):
+  the backend's shared registry (`components/gov-chat-backend/src/domain/translation/language-maps/language-registry.json`):
   **41 language codes**. The path is overridable with `LANGUAGE_REGISTRY_FILEPATH`
   (unset on the venue).
 

@@ -54,8 +54,7 @@ def test_placeholder_national_ids_are_context_gated():
                 "below-threshold recognizer without context is a silent no-op"
             )
             assert app_module.effective_recognizer_score(p) >= app_module.DEFAULT_SCORE_THRESHOLD, (
-                f"{entity} {p['name']} cannot cross the threshold — the "
-                "context gate makes it a silent false-negative"
+                f"{entity} {p['name']} cannot cross the threshold — the context gate makes it a silent false-negative"
             )
 
 
@@ -144,9 +143,7 @@ def test_sub_threshold_registration_alarms(capsys):
     """A pattern whose EFFECTIVE score sits below the threshold raises the
     CRITICAL alarm (the silent false-negative the shipped invariant guards,
     now covering operator overrides at registration)."""
-    app_module.warn_sub_threshold_patterns(
-        "XX_NATIONAL_ID", [{"name": "too-low", "regex": "\\d{4}", "score": 0.2}]
-    )
+    app_module.warn_sub_threshold_patterns("XX_NATIONAL_ID", [{"name": "too-low", "regex": "\\d{4}", "score": 0.2}])
     out = capsys.readouterr().out
     assert "CRITICAL" in out
     assert "XX_NATIONAL_ID" in out
@@ -156,9 +153,7 @@ def test_sub_threshold_registration_alarms(capsys):
 def test_at_threshold_registration_is_silent(capsys):
     """An override that CAN fire (score >= threshold, no context) stays quiet —
     activation is a deliberate act, not an alarm."""
-    app_module.warn_sub_threshold_patterns(
-        "XX_NATIONAL_ID", [{"name": "activated", "regex": "\\d{4}", "score": 0.4}]
-    )
+    app_module.warn_sub_threshold_patterns("XX_NATIONAL_ID", [{"name": "activated", "regex": "\\d{4}", "score": 0.4}])
     assert "CRITICAL" not in capsys.readouterr().out
 
 
@@ -192,9 +187,7 @@ class TestRealEngineContextGating:
     def test_activated_override_fires_bare(self):
         """An ACTIVATED override (score above threshold, no context) fires on
         a bare number — activation is the deployment's deliberate act."""
-        override = json.dumps(
-            {"ZZ_NATIONAL_ID": [{"name": "zz", "regex": "\\b\\d{8}\\b", "score": 0.4}]}
-        )
+        override = json.dumps({"ZZ_NATIONAL_ID": [{"name": "zz", "regex": "\\b\\d{8}\\b", "score": 0.4}]})
         old = os.environ.get("OKF_PII_NATIONAL_ID_PATTERNS")
         os.environ["OKF_PII_NATIONAL_ID_PATTERNS"] = override
         try:
@@ -229,9 +222,7 @@ class TestRealEngineContextGating:
         a bare number near 'international' fired again (the crawl-job-id FP
         class, resurrected through the context channel). Whole-word matching
         closes the channel without losing the real form."""
-        res = self._scan(
-            "The international survey collected 99113095 responses this year."
-        )
+        res = self._scan("The international survey collected 99113095 responses this year.")
         assert "LS_NATIONAL_ID" not in res["counts_by_type"]
         res = self._scan("National identity register entry 12345678 updated.")
         assert "LS_NATIONAL_ID" in res["counts_by_type"]

@@ -3,13 +3,13 @@
 /**
  * Regression tests for repoOkfService URL paths.
  *
- * Bug fix: the OKF service originally called `httpService.get('/api/okf/...')`.
- * `httpService.baseUrl` already ends with `/api` (injected at container start
+ * Bug fix: the OKF service originally called `apiClient.read('/api/okf/...')`.
+ * the api base URL already ends with `/api` (injected at container start
  * via `window.APP_CONFIG.apiUrl` or `process.env.VUE_APP_API_URL`), so the
  * final URL became `…/api/api/okf/repos?lifecycle=all` → backend logged 404.
  *
  * The convention used everywhere else in the codebase is for services to call
- * `httpService.get('/admin/...')` etc. (no `/api` prefix); these tests pin
+ * `apiClient.read('/admin/...')` etc. (no `/api` prefix); these tests pin
  * that convention for the OKF services so future refactors can't reintroduce
  * the double prefix.
  */
@@ -20,13 +20,15 @@ const mockPut = jest.fn();
 const mockDelete = jest.fn();
 const mockPatch = jest.fn();
 
-jest.mock('@/services/httpService', () => ({
-  get: (...args) => mockGet(...args),
-  post: (...args) => mockPost(...args),
-  put: (...args) => mockPut(...args),
-  delete: (...args) => mockDelete(...args),
-  patch: (...args) => mockPatch(...args)
-}));
+jest.mock('@/adapters/http', () =>
+  require('@/__tests__/helpers/httpAdapterMock').createHttpAdapterMock({
+    read: (...args) => mockGet(...args),
+    create: (...args) => mockPost(...args),
+    replace: (...args) => mockPut(...args),
+    remove: (...args) => mockDelete(...args),
+    amend: (...args) => mockPatch(...args)
+  })
+);
 
 const repoOkfService = require('@/services/repoOkfService').default;
 

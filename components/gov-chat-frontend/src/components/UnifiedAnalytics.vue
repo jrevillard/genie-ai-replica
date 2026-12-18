@@ -767,33 +767,7 @@ export default {
     },
 
     calculateTimeSeriesParams() {
-      let interval, startDate;
-
-      const endDate = this.selectedDate || new Date().toISOString().split('T')[0];
-
-      switch (this.selectedPeriod) {
-        case 'daily':
-          interval = 'hourly';
-          startDate = endDate;
-          break;
-
-        case 'weekly':
-          interval = 'daily';
-          startDate = new Date(new Date(endDate).setDate(new Date(endDate).getDate() - 6)).toISOString().split('T')[0];
-          break;
-
-        case 'monthly':
-          interval = 'daily';
-          startDate = new Date(new Date(endDate).setDate(new Date(endDate).getDate() - 29)).toISOString().split('T')[0];
-          break;
-
-        case 'all-time':
-          interval = 'monthly';
-          startDate = '2020-01-01';
-          break;
-      }
-
-      return { interval, startDate, endDate };
+      return analyticsService.calculateTimeSeriesParams(this.selectedPeriod, this.selectedDate);
     },
 
     calculatePercentChange(current, previous) {

@@ -54,11 +54,11 @@
 
 const { logger, parsePositiveInt } = require('../../shared-lib');
 const { planTranslation, SKIP_STATUSES, usageAvailable } = require('../agent-residual-budget');
-const GpuTranslateBackend = require('./gpu-translate-backend');
-const { normalizeInlineSpacing } = require('./markdown-normalize');
-const { splitEdges } = require('./text-edges');
-const { normalizeRequestedLanguage } = require('./language-request');
-const { languageForLog } = require('./language-log');
+const GpuTranslateBackend = require('../../src/adapters/vllm/translation');
+const { normalizeInlineSpacing } = require('../../src/domain/translation/markdown-normalize');
+const { splitEdges } = require('../../src/domain/translation/text-edges');
+const { normalizeRequestedLanguage } = require('../../src/domain/translation/language-request');
+const { languageForLog } = require('../../src/domain/translation/language-log');
 
 // The routing decision this leg serves. The backend selection is keyed on
 // it: the leg never inspects TRANSLATION_BACKEND or probes anything, and

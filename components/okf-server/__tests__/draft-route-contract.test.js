@@ -9,15 +9,16 @@
 // (or a coordinated repoint of both sides to the same wrong path) passes
 // both suites; that is how #1056 shipped. This test mounts the REAL
 // okf-server Express app and replays every `/okf/` URL the frontend service
-// builds — verb and path extracted from the httpService calls in the
+// builds — verb and path extracted from the api-client calls in the
 // frontend SOURCE, never restated here, so the two sides cannot drift
 // independently.
 //
 // Mapping: the frontend builds paths like `/okf/repos/:id/draft` against
-// httpService's base URL (`/api`), so the server-side path is `/api` + the
+// the api client's base URL (`/api`), so the server-side path is `/api` + the
 // template. `${...}` interpolations are substituted with a concrete repo id.
-// Only `httpService.<verb>(`...`)` call sites are extracted — comments may
-// legitimately mention path shapes and must not enter the contract.
+// Only `apiClient.<capability>(`...`)` call sites are extracted (the
+// capability mapped back to its HTTP verb) — comments may legitimately
+// mention path shapes and must not enter the contract.
 //
 // An authenticated, scope-carrying caller is required for the assertion to
 // be meaningful: the router-wide `requireScope('read')` gate runs BEFORE
@@ -66,7 +67,7 @@ function authScoped(okfScopes) {
 }
 
 /**
- * Every `httpService.<verb>(`/okf/...`)` call the frontend studioService
+ * Every `apiClient.<capability>(`/okf/...`)` call the frontend studioService
  * makes: { verb, template }. Template literals only, call sites only.
  * Memoized: the file is read once per suite run, not once per assertion.
  */
@@ -83,9 +84,12 @@ function frontendOkfCalls() {
     return cachedCalls;
   }
   const calls = [];
-  const re = /httpService\.(get|post|put|delete|patch)\(`(\/okf\/[^`]*)`/g;
+  // The frontend reaches HTTP through its api-client port: the capability
+  // name maps back to the verb the server route is registered under.
+  const VERB_OF = { read: 'get', create: 'post', replace: 'put', amend: 'patch', remove: 'delete' };
+  const re = /apiClient\.(read|create|replace|amend|remove)\(`(\/okf\/[^`]*)`/g;
   let m;
-  while ((m = re.exec(src)) !== null) calls.push({ verb: m[1], template: m[2] });
+  while ((m = re.exec(src)) !== null) calls.push({ verb: VERB_OF[m[1]], template: m[2] });
   cachedCalls = calls;
   return calls;
 }

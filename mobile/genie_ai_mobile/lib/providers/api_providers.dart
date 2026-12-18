@@ -6,6 +6,7 @@ import '../config/keycloak_config.dart';
 import '../services/auth/auth_interceptor.dart';
 import '../services/auth/auth_providers.dart';
 import '../services/auth/insecure_http_client.dart';
+import '../services/http/timeout_client.dart';
 
 final authenticatedApiProvider = Provider<ApiClient>((ref) {
   final config = getConfig();
@@ -14,9 +15,12 @@ final authenticatedApiProvider = Provider<ApiClient>((ref) {
   final client = config.allowInsecureConnections
       ? InsecureHttpClient()
       : http.Client();
+  // #380: ONE bound here covers every call that rides this chain — the
+  // generated API calls and the chat SSE send alike. Headers only; a
+  // streamed body is never cut (see TimeoutClient's doc).
+  final timeoutClient = TimeoutClient(inner: client);
 
   final interceptor = AuthInterceptor(
-    inner: client,
     tokenStorage: tokenStorage,
     // #2019 half-two: this closure used to read `authProvider.notifier` —
     // an element inside authProvider's own listener tree, so Riverpod 3
@@ -26,10 +30,11 @@ final authenticatedApiProvider = Provider<ApiClient>((ref) {
     // re-entering the auth graph.
     onRefreshToken: () => ref.read(tokenRefresherProvider).refresh(),
     logger: logger,
+    inner: timeoutClient,
   );
   ref.onDispose(() {
     interceptor.close();
-    client.close();
+    timeoutClient.close();
   });
 
   return ApiClient(basePath: config.backendUrl)..client = interceptor;

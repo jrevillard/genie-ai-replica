@@ -4,7 +4,7 @@
 //
 // Covers the single-channel behaviour after the T8 cleanup:
 //   - `getLogsInRange` / `searchLogs` / `getLogsSummary` /
-//     `getDebugYesterday` happy paths through
+//     `debugYesterdayLogs` happy paths through
 //     `VictoriaLogsClient` (canonical `{logs, total, limit, offset}`
 //     envelope).
 //   - VL outage surfaces as `VlUnavailableError` (503, body
@@ -35,7 +35,7 @@ jest.mock('zlib', () => ({
   gunzip: jest.fn()
 }));
 
-jest.mock('../../services/path-sanitizer', () => ({
+jest.mock('../../src/domain/security/path-sanitizer', () => ({
   isValidDateStr: jest.fn()
 }));
 
@@ -53,10 +53,11 @@ beforeEach(() => {
     query: jest.fn().mockResolvedValue([]),
     hits: jest.fn().mockResolvedValue({})
   };
-  const { isValidDateStr } = require('../../services/path-sanitizer');
+  const { isValidDateStr } = require('../../src/domain/security/path-sanitizer');
   isValidDateStr.mockReturnValue(true);
   jest.isolateModules(() => {
-    logsService = require('../../services/logs-service');
+    logsService = require('../../src/host/admin/logs-service');
+    logsService.setLogReader(require('../../src/adapters/victorialogs/log-reader'));
     logsService.initialized = false;
     logsService.setVictoriaLogsClient(mockVlClient);
   });
@@ -458,7 +459,7 @@ describe('LogsService VictoriaLogs rewrite', () => {
     });
   });
 
-  describe('getDebugYesterday — VL path', () => {
+  describe('debugYesterdayLogs — VL path', () => {
     it('returns success envelope with sample lines', async () => {
       const rows = [{ message: 'sample-1' }, { message: 'sample-2' }];
       mockVlClient.query.mockResolvedValueOnce(rows);
@@ -514,7 +515,7 @@ describe('LogsService VictoriaLogs rewrite', () => {
     // lives inline in `_vlOrThrow` and the dead-method tests are gone.
     // The new contract is asserted via the
     // `VlUnavailableError` tests in the `getLogsInRange` / `getLogsSummary`
-    // / `getDebugYesterday` / `searchLogs` suites
+    // / `debugYesterdayLogs` / `searchLogs` suites
     // (see above + `logs-vl-degradation.test.js`).
 
     it('passes the user-supplied q through to VL without a dedup suffix', () => {

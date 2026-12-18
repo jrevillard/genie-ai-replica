@@ -76,6 +76,12 @@
         <DsPill v-if="labelsStale" variant="warning">
           {{ translate('okf.testingLab.badge.labelsStale', 'Labels stale — re-ingest to apply') }}
         </DsPill>
+        <!-- #2628 — the wizard mount is read-only: SAY so. A curator who
+             opens this Lab from step 10 must know before running that it
+             is a viewer, not that fix affordances are silently missing. -->
+        <DsPill v-if="readOnly" variant="info" class="okf-headtest__ro-badge">
+          {{ translate('okf.testingLab.readOnlyBadge', 'read-only') }}
+        </DsPill>
       </span>
     </p>
 
@@ -139,6 +145,14 @@
             </span>
           </div>
         </template>
+        <p v-else-if="readOnly" class="okf-headtest__empty-pane">
+          {{
+            translate(
+              'okf.testingLab.head.missingNoteReadOnly',
+              'No vectorized head yet — it is built at publish. The Rebuild action lives in the Testing Lab launched from the Editor view.'
+            )
+          }}
+        </p>
         <p v-else class="okf-headtest__empty-pane">
           {{
             translate(
@@ -147,6 +161,14 @@
             )
           }}
         </p>
+        <!-- #2628 — say it, don't hide it: the readOnly suppression of a
+             fix affordance leaves a hint line (the suiteForbiddenStale
+             pattern), never an empty comment node. Only WITH a head — the
+             headless mount gets the dedicated variant paragraph instead,
+             which already names the Editor handoff. -->
+        <span v-if="readOnly && head" class="okf-headtest__ro-hint">
+          {{ readOnlyHintText }}
+        </span>
         <div v-if="!readOnly" class="okf-headtest__pane-actions">
           <DsButton variant="secondary" small :disabled="busy" @click="onRebuild">
             {{ translate('okf.testingLab.head.rebuild', 'Rebuild head') }}
@@ -518,6 +540,18 @@
 
       <!-- ─────────────────────── TAB 3: SUITES ─────────────────────── -->
       <div v-show="tab === 'suites'" class="okf-headtest__pane" data-test-id="okf-lab-pane-suites">
+        <!-- #2628 — the handoff reads BEFORE any suite exists: the run
+             button below is deliberately ungated, so a curator can run in
+             the wizard and only then learn the fix affordances live in
+             the Editor-view Lab. -->
+        <span v-if="readOnly" class="okf-headtest__ro-handoff">
+          {{
+            translate(
+              'okf.testingLab.suites.readOnlyHandoff',
+              'Read-only Lab — you can run suites here; further head adjustments (head rebuild, Explain failures, Explain & suggest, Advisor recommendations, forbidden-tag edits) happen in the Testing Lab launched from the Editor view.'
+            )
+          }}
+        </span>
         <!-- 1-8f: optional suite name — lands on the suite doc and renders
              in the Saved-suites table (the key stays the identity). -->
         <div class="okf-headtest__pane-actions">
@@ -760,6 +794,23 @@
                   'Tags changed since this suite was generated — regenerate for fresh forbidden rows.'
                 )
               }}
+            </span>
+            <!-- #2476: an ABORTED generation (the model call threw) is
+                 LOUDER than a shortfall — the record names the error class
+                 and carries the retry guidance (what to do / what NOT to
+                 do), so a hollow suite can never read as success. -->
+            <span
+              v-if="suiteGenerationFailure"
+              class="okf-headtest__stale-suite"
+              data-test-id="suite-generation-failed"
+            >
+              {{
+                translate(
+                  'okf.testingLab.suites.generationFailed',
+                  'Generation FAILED — the model call did not complete ({error}).'
+                ).replace('{error}', () => suiteGenerationFailure.error)
+              }}
+              {{ suiteGenerationFailure.guidance }}
             </span>
             <!-- #2173: the suite record says the generator came up SHORT of
                  the requested positives (that class has no deterministic
@@ -1076,6 +1127,9 @@
                the Explain button must not vanish exactly when the added
                tags suppress the repo's own subject). Hidden in the wizard
                (readOnly — the fix writes tags). -->
+          <span v-if="readOnly && hasExplainableFailures" class="okf-headtest__ro-hint">
+            {{ readOnlyHintText }}
+          </span>
           <div v-if="!readOnly && hasExplainableFailures" class="okf-headtest__pane-actions">
             <DsButton
               variant="secondary"
@@ -1105,6 +1159,9 @@
           <!-- 1-8d: the COMPREHENSIVE advisor — every query class across
                recent runs, simulated against the gate before anything is
                recommended. Independent of the per-run batch advice. -->
+          <span v-if="readOnly" class="okf-headtest__ro-hint">
+            {{ readOnlyHintText }}
+          </span>
           <div v-if="!readOnly" class="okf-headtest__pane-actions">
             <DsButton variant="secondary" small :disabled="busy !== null || advisorLoading" @click="onRecommend">
               {{ translate('okf.testingLab.advisor.run', 'Advisor: recommend tag changes') }}
@@ -1910,6 +1967,15 @@
               <tr v-for="s in allSavedSuites" :key="s._key">
                 <td>
                   <DsPill v-if="s.__ragas" variant="accent" label="RAGAS" class="okf-headtest__suite-kind" />
+                  <!-- #2476 review round: a suite whose generation FAILED
+                       (the hollow 0-positive case) cannot read as a valid
+                       row — the list badges it. -->
+                  <DsPill
+                    v-if="!s.__ragas && s.generation_status === 'failed'"
+                    variant="danger"
+                    class="okf-headtest__suite-kind"
+                    >FAILED</DsPill
+                  >
                   <!-- 1-8f: inline rename — commit on blur/Enter when changed. -->
                   <input
                     v-if="!s.__ragas"
@@ -2272,6 +2338,15 @@ export default {
     };
   },
   computed: {
+    /** The three read-only hint spans share one text: the i18n key and its
+     * long fallback live once (the spans vary only in their v-if). */
+    readOnlyHintText() {
+      return this.translate(
+        'okf.testingLab.readOnlyHint',
+        'Read-only — this control is an edit affordance; launch the Testing Lab from the Editor view to use it.'
+      );
+    },
+
     /** 1-8g-x: what the run bar says. The phase comes from the server, so the
      * label names the actual stage ("scoring routes" / "checking the corpus")
      * instead of a generic spinner caption. */
@@ -3085,6 +3160,16 @@ export default {
       const got = g.kept.positive || 0;
       if (!(want > 0) || got >= want) return null;
       return { want, got, stalled: !!g.stalled };
+    },
+    /** #2476: the generation ABORTED — the LLM leg threw (timeout /
+     * connection / HTTP status) and the old catch proceeded silently,
+     * stamping a 0-positive suite as success. The record now says so:
+     * the banner names the error class and carries the retry guidance.
+     * Null when the generation completed (or a legacy suite predates it). */
+    suiteGenerationFailure() {
+      const g = this.suite && this.suite.payload && this.suite.payload.generation;
+      if (!g || !g.aborted) return null;
+      return { error: g.error || '', guidance: g.guidance || '' };
     },
     /** 1-8d: the Revert panel's entries, display-capped at 10 (the server
      * already bounds its history at 10 — the slice is belt and braces). */
@@ -5157,6 +5242,16 @@ export default {
 .okf-headtest__stale-suite {
   font-size: var(--text-xs);
   color: var(--warning);
+}
+/* #2628/#2663 — the readOnly hint lines + the suites-pane handoff: the
+   suiteForbiddenStale pattern — block, warning-red, wrapping inside the
+   pane (never a sliver, never muted gray). */
+.okf-headtest__ro-hint,
+.okf-headtest__ro-handoff {
+  display: block;
+  font-size: var(--text-xs);
+  color: var(--danger);
+  overflow-wrap: anywhere;
 }
 /* 1-8d: the Revert-tags panel — same neutral surface as the advice
    panels; the highlight ring marks the tripwire's jump target. */

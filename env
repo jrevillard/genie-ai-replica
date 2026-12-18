@@ -2557,6 +2557,16 @@ GENIE_AI_TEMPO_PROXY_IMAGE_TAG=${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-late
 # OKF_TOPIC_LINK_TIMEOUT_MS=60000
 #   Default: 60000 per assistant call (a large batch prompt takes ~25s).
 #   Compose: yes (empty passthrough). Ansible: guarded.
+# --- okf-server: the repo-transition hold bound (#2537) ---------------------
+# A lifecycle transition (or a direct version mint) that wedges must not hold
+# its repo's transition gate forever: past the bound the CALLER is answered
+# 503 TRANSITION_HOLD_BOUND while the in-flight work continues and the gate
+# stays held until the work actually settles (two transitions can never
+# overlap one repo). A work settling after its bound fired is logged.
+# OKF_TRANSITION_HOLD_BOUND_MS=600000
+#   Default: 600000 (10 min) — measured publishes are seconds; a long requeue
+#   on a busy GPU host is minutes. 0 disables the bound (not recommended).
+#   Compose: yes (empty passthrough). Ansible: guarded.
 # OKF_TOPIC_LINK_LANES=4
 #   Default: 4 concurrent assistant calls. Lower it when the GPU is shared and
 #   you want the pass to queue rather than compete for the model server.
@@ -2598,6 +2608,14 @@ GENIE_AI_TEMPO_PROXY_IMAGE_TAG=${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-late
 #   This is also how long a run that died has to wait before its lease expires
 #   and the next start may resume it.
 #   Compose: yes (empty passthrough). Ansible: guarded.
+
+# OKF_LLM_CALL_BUDGET_MS=60000
+#   Default: 60000 — the DEFAULT per-call LLM budget every okf-server model
+#   call is charged against (#2476 review round). Suite generation grants 5x
+#   this number per call, so when a loaded endpoint times out the big
+#   generation ask, raise THIS, not the code. Compose: yes (empty
+#   passthrough). Ansible: yes (default('') — set okf_llm_call_budget_ms in
+#   group_vars to pin).
 
 # --- okf-server: TEI embedding + the vectorized head (Story 1.7a / 1-8) ---
 # TEI_EMBED_HOST=https://GPU_HOST:444
@@ -2680,15 +2698,19 @@ GENIE_AI_TEMPO_PROXY_IMAGE_TAG=${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-late
 #   model server: okf-server sends the deployment credential to the judge
 #   only when the judge base IS the deployment endpoint.
 # RAGAS_JUDGE_MODEL=<model id>
-#   The ragas sidecar has NO model discovery: without a name here (or a
-#   pinned VLLM_LLM_MODEL_ID) its judge is "not configured" and the
-#   benchmark leg answers 503. okf-server does NOT
-#   default it: the deployment's model name must never be sent to a judge
-#   base that serves another model — unset, the served model is discovered
-#   on the judge base (the deployment pin applies when the judge base IS
-#   the deployment endpoint). Must meet the model-requirements minimums
+#   Explicit-only in compose (the !640 policy, #1217): the deployment's model
+#   name must never be sent to a judge base that serves another model. Unset,
+#   the sidecar DISCOVERS the served model on the judge base (GET /models,
+#   TTL-cached per base; RAGAS_MODEL_DISCOVERY_TTL seconds, default 60); a
+#   base that cannot be listed is named by the benchmark leg's error. A pin
+#   still wins — set it when the judge base serves a model the listing does
+#   not name first. Must meet the model-requirements minimums
 #   (strict JSON output; window sized for question+answer+contexts; no
 #   reasoning tokens in completions).
+# RAGAS_MODEL_DISCOVERY_TTL=60
+#   Default: 60. How long (seconds) the sidecar reuses a discovered judge
+#   model id before re-listing the judge base (#1217). 0 = re-list on every
+#   run (ride out a repoint instantly; one extra GET per build).
 # RAGAS_JUDGE_API_KEY=<bearer for the judge endpoint>
 #   Default: VLLM_API_KEY for the ragas sidecar. okf-server sends the
 #   deployment credential to the judge only when the judge base IS the

@@ -37,7 +37,7 @@ jest.mock('zlib', () => ({
   gunzip: jest.fn()
 }));
 
-jest.mock('../../services/path-sanitizer', () => ({
+jest.mock('../../src/domain/security/path-sanitizer', () => ({
   isValidDateStr: jest.fn()
 }));
 
@@ -53,10 +53,11 @@ beforeEach(() => {
     count: jest.fn().mockResolvedValue(0),
     hits: jest.fn().mockResolvedValue({})
   };
-  const { isValidDateStr } = require('../../services/path-sanitizer');
+  const { isValidDateStr } = require('../../src/domain/security/path-sanitizer');
   isValidDateStr.mockReturnValue(true);
   jest.isolateModules(() => {
-    logsService = require('../../services/logs-service');
+    logsService = require('../../src/host/admin/logs-service');
+    logsService.setLogReader(require('../../src/adapters/victorialogs/log-reader'));
     LogsService = logsService.LogsService;
     logsService.initialized = false;
     logsService.setVictoriaLogsClient(mockVlClient);
@@ -162,7 +163,7 @@ describe('service filter keeps hyphenated OTel service names intact', () => {
 
 describe('module exports', () => {
   it('exports InvalidFilterError so route-level tests can assert on the type', () => {
-    const { InvalidFilterError, VlUnavailableError } = require('../../services/logs-service');
+    const { InvalidFilterError, VlUnavailableError } = require('../../src/host/admin/logs-service');
     expect(typeof InvalidFilterError).toBe('function');
     expect(typeof VlUnavailableError).toBe('function');
   });
@@ -587,7 +588,7 @@ describe('VictoriaLogs 4xx is a filter error, not an outage', () => {
   });
 
   it('exports VlEndpointError so route-level tests can assert the type', () => {
-    expect(typeof require('../../services/logs-service').VlEndpointError).toBe('function');
+    expect(typeof require('../../src/host/admin/logs-service').VlEndpointError).toBe('function');
   });
 
   it('a 500 on the query path is still VlUnavailableError, not InvalidFilterError', async () => {

@@ -221,10 +221,11 @@ import translateMixin from '../../mixins/translateMixin';
 import repoOkfService from '../../services/repoOkfService';
 
 /**
- * The server's reason, read from the envelope httpService actually rejects
- * with: `{ status, statusText, data, message }` — there is NO `.response` on
- * it (httpService.handleResponseError). The axios shape is accepted as a
- * fallback so a raw axios rejection still reads. (The RetrievalCard rule.)
+ * The server's reason, read from the envelope the http adapter actually
+ * rejects with: `{ status, statusText, data, message }` — there is NO
+ * `.response` on it (handleResponseError in adapters/http/axios-instance).
+ * The axios shape is accepted as a fallback so a raw axios rejection still
+ * reads. (The RetrievalCard rule.)
  */
 function refusalMessage(err) {
   const body = (err && err.data) || (err && err.response && err.response.data) || null;

@@ -126,7 +126,15 @@ beforeEach(() => {
 
   // Re-require to reset singleton
   jest.isolateModules(() => {
-    sessionService = require('../services/session-service');
+    sessionService = require('../src/host/identity/session-service');
+    // The composition root injects the connector in production; the suite
+    // injects the real adapter here, over the mock db.
+    sessionService.setSessionStore(
+      require('../src/adapters/arangodb/session-store').createSessionStore({
+        getDb: () => mockDb,
+        logger: require('../shared-lib').logger
+      })
+    );
   });
 
   // Reset initialized state so init() can be called in tests
@@ -302,7 +310,13 @@ describe('SessionService', () => {
     it('should use env var value when set', async () => {
       process.env.SESSION_EXPIRATION_TIME = '60000'; // 1 minute
       jest.isolateModules(() => {
-        sessionService = require('../services/session-service');
+        sessionService = require('../src/host/identity/session-service');
+        sessionService.setSessionStore(
+          require('../src/adapters/arangodb/session-store').createSessionStore({
+            getDb: () => mockDb,
+            logger: require('../shared-lib').logger
+          })
+        );
       });
       sessionService.initialized = false;
       await sessionService.init();
@@ -313,7 +327,13 @@ describe('SessionService', () => {
     it('should default to 30 minutes when env var is not set', async () => {
       delete process.env.SESSION_EXPIRATION_TIME;
       jest.isolateModules(() => {
-        sessionService = require('../services/session-service');
+        sessionService = require('../src/host/identity/session-service');
+        sessionService.setSessionStore(
+          require('../src/adapters/arangodb/session-store').createSessionStore({
+            getDb: () => mockDb,
+            logger: require('../shared-lib').logger
+          })
+        );
       });
       sessionService.initialized = false;
       await sessionService.init();
@@ -585,32 +605,75 @@ describe('SessionService', () => {
       await sessionService.init();
     });
 
-    it('should log warning when session still active after update (lines 205-206)', async () => {
+    it('warns when the session is still active after the update', async () => {
       mockSessionsCollection.document
         .mockResolvedValueOnce({ _key: 'session-1', active: true })
-        .mockResolvedValueOnce({ _key: 'session-1', active: true }); // Still active after update
-
-      mockSessionsCollection.update.mockResolvedValueOnce({
-        new: { _key: 'session-1', active: false }
-      });
+        .mockResolvedValueOnce({ _key: 'session-1', active: true }); // the re-read still active
+      mockSessionsCollection.update.mockResolvedValueOnce({ new: { _key: 'session-1', active: true } });
+      const warn = require('../shared-lib').logger.warn;
+      warn.mockClear();
 
       await sessionService.endSession('session-1');
 
-      expect(mockSessionsCollection.update).toHaveBeenCalled();
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('still active after update'));
     });
 
-    it('should log success when session is now inactive (lines 207-208)', async () => {
+    it('reports success when the session is now inactive', async () => {
       mockSessionsCollection.document
         .mockResolvedValueOnce({ _key: 'session-1', active: true })
         .mockResolvedValueOnce({ _key: 'session-1', active: false, endTime: new Date().toISOString() });
-
       mockSessionsCollection.update.mockResolvedValueOnce({
         new: { _key: 'session-1', active: false, endTime: new Date().toISOString() }
       });
+      const info = require('../shared-lib').logger.info;
+      info.mockClear();
 
       await sessionService.endSession('session-1');
 
+      expect(info).toHaveBeenCalledWith(expect.stringContaining('Session ended successfully'));
+    });
+
+    it('returns the document untouched when the session is already inactive', async () => {
+      const inactive = { _key: 'session-1', active: false, endTime: '2026-01-01T00:00:00.000Z' };
+      mockSessionsCollection.document.mockResolvedValueOnce(inactive);
+      const info = require('../shared-lib').logger.info;
+      info.mockClear();
+
+      await expect(sessionService.endSession('session-1')).resolves.toEqual(inactive);
+
+      expect(mockSessionsCollection.update).not.toHaveBeenCalled();
+      expect(info).toHaveBeenCalledWith(expect.stringContaining('already inactive'));
+      expect(info).not.toHaveBeenCalledWith(expect.stringContaining('Session ended successfully'));
+    });
+
+    it('logs a read failure and still ends the session', async () => {
+      mockSessionsCollection.document.mockRejectedValueOnce(new Error('read boom'));
+      mockSessionsCollection.update.mockResolvedValueOnce({ new: { _key: 'session-1', active: false } });
+      const error = require('../shared-lib').logger.error;
+      error.mockClear();
+
+      await sessionService.endSession('session-1');
+
+      expect(error).toHaveBeenCalledWith(
+        expect.stringContaining('Error reading session before update'),
+        expect.anything()
+      );
       expect(mockSessionsCollection.update).toHaveBeenCalled();
+    });
+
+    it('logs a failed post-update verification without failing the end', async () => {
+      mockSessionsCollection.document
+        .mockResolvedValueOnce({ _key: 'session-1', active: true }) // the pre-read
+        .mockRejectedValueOnce(new Error('verify boom')); // the re-read
+      mockSessionsCollection.update.mockResolvedValueOnce({ new: { _key: 'session-1', active: false } });
+      const error = require('../shared-lib').logger.error;
+      error.mockClear();
+
+      await expect(sessionService.endSession('session-1')).resolves.toEqual({ _key: 'session-1', active: false });
+
+      // getSession logs the failed re-read; endSession does not log it twice.
+      expect(error).toHaveBeenCalledTimes(1);
+      expect(error).toHaveBeenCalledWith(expect.stringContaining('Error reading session'), expect.anything());
     });
 
     it('should throw error when session update fails (lines 217-218)', async () => {
@@ -807,6 +870,18 @@ describe('SessionService', () => {
       const result = await sessionService.getSessionStats('2024-01-01', '2024-12-31');
 
       expect(result).toEqual(emptyStats);
+    });
+  });
+});
+
+describe('the session-store port shape', () => {
+  it('refuses a connector that misses a port member at injection', async () => {
+    await jest.isolateModulesAsync(async () => {
+      const service = require('../src/host/identity/session-service');
+
+      expect(() => service.setSessionStore({ findActiveSession: jest.fn() })).toThrow(
+        /session-store does not implement the port \(findUserSessions\)/
+      );
     });
   });
 });

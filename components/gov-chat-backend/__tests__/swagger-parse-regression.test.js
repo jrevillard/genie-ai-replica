@@ -17,7 +17,7 @@ const path = require('path');
 
 const swaggerJsdoc = require('swagger-jsdoc');
 
-const REPO_ROUTES_DIR = path.resolve(__dirname, '../routes');
+const REPO_ROUTES_DIR = path.resolve(__dirname, '../src/host/http/routers');
 
 function captureSwaggerWarnings(build) {
   const warnings = [];

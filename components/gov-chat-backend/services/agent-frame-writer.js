@@ -451,19 +451,18 @@ async function proxyAgentRun({
   const status = response.status;
   // The refusal paths share ONE drain sequence: read the upstream body,
   // clear the stream deadline, then refuse to write when the client left
-  // during the drain (CLIENT_GONE — the close handler has already run and
-  // persisted the honest cancelled outcome). The sentinel, not null: a body
-  // that did not parse IS a null `parsed` and must still answer the client
-  // with the documented fallback.
-  const CLIENT_GONE = Symbol('client-gone');
+  // during the drain (the close handler has already run and persisted the
+  // honest cancelled outcome). `left` is a flag, not the body: a body that
+  // did not parse IS a null `parsed` and must still answer the client with
+  // the documented fallback.
   const readRefusalBody = async (refusalStatus) => {
-    const { parsed } = await readUpstreamBody(response.data, refusalStatus);
+    const { text, parsed } = await readUpstreamBody(response.data, refusalStatus);
     clearStreamDeadline();
-    return clientGone() ? CLIENT_GONE : parsed;
+    return { left: clientGone(), text, parsed };
   };
   if (status === 429) {
-    const parsed = await readRefusalBody(status);
-    if (parsed === CLIENT_GONE) {
+    const { left, parsed } = await readRefusalBody(status);
+    if (left) {
       return;
     }
     // The lane hint passes through (the caller retries on it); a body that
@@ -482,8 +481,8 @@ async function proxyAgentRun({
     // The caller's scope does not cover what the request asked for — an
     // authorization terminal, never an availability one (the agent derived
     // the scope and refused the run).
-    const parsed = await readRefusalBody(status);
-    if (parsed === CLIENT_GONE) {
+    const { left, parsed } = await readRefusalBody(status);
+    if (left) {
       return;
     }
     logger.warn('AgentFrameWriter.scope_refused', { queryId });
@@ -491,8 +490,8 @@ async function proxyAgentRun({
     return res.status(403).json(passthroughBody(parsed) || { error: 'scope_refused' });
   }
   if (status === 503) {
-    const parsed = await readRefusalBody(status);
-    if (parsed === CLIENT_GONE) {
+    const { left, parsed } = await readRefusalBody(status);
+    if (left) {
       return;
     }
     // The typed 503s keep their own log events, the catch-all covers the
@@ -510,8 +509,8 @@ async function proxyAgentRun({
     // A malformed run request is a request problem, not an outage — the
     // upstream's validation answer passes through (the fallback names it as
     // the BFF's own invalid request).
-    const parsed = await readRefusalBody(status);
-    if (parsed === CLIENT_GONE) {
+    const { left, parsed } = await readRefusalBody(status);
+    if (left) {
       return;
     }
     logger.warn('AgentFrameWriter.run_request_invalid', { queryId, body: parsed });
@@ -529,8 +528,8 @@ async function proxyAgentRun({
     // routing fault, and the catch-all below classifies it honestly
     // instead of borrowing the gate's client-facing meaning (the same
     // split agent-json-result.js makes).
-    const parsed = await readRefusalBody(status);
-    if (parsed === CLIENT_GONE) {
+    const { left, parsed } = await readRefusalBody(status);
+    if (left) {
       return;
     }
     logger.warn('AgentFrameWriter.pause_gate_refused', { queryId, status, body: parsed });
@@ -538,16 +537,21 @@ async function proxyAgentRun({
     return res.status(status).json(passthroughBody(parsed) || { error: 'resume_refused' });
   }
   if (status !== 200 || !response.data) {
-    const parsed = await readRefusalBody(status);
-    if (parsed === CLIENT_GONE) {
+    const { left, text, parsed } = await readRefusalBody(status);
+    if (left) {
       return;
     }
     // The upstream body's message is NOT relayed on this catch-all: at an
     // unrecognized status its authorship is unverified (it can be a
     // downstream proxy's transport diagnostic naming an internal host and
     // port). The status is the client-visible fact; the body stays in the
-    // log for the operator.
-    logger.error('AgentFrameWriter.upstream_status_error', { queryId, status, body: parsed });
+    // log for the operator — a non-JSON body (an HTML error page) included,
+    // bounded because the full body can run to the reader's 64 KiB cap.
+    logger.error('AgentFrameWriter.upstream_status_error', {
+      queryId,
+      status,
+      body: parsed ?? text.slice(0, 2000)
+    });
     streamFinished = true;
     return res.status(502).json({ error: 'AGENT_SERVICE_UNAVAILABLE', message: `agent service answered ${status}` });
   }

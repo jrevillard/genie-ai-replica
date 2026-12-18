@@ -4548,10 +4548,11 @@ describe('the jest worker-memory cap contract (#1419)', () => {
   const TEST_RUNNER_LOOKING =
     /\bjest\b|(^|\s)(npm|yarn|pnpm)(( +--?[\w-]+)(=[^\s]+)?( +[^-\s][^\s]*)?)* +(test|run test)\b/;
   // A command that merely READS a jest-produced report is not an
-  // invocation: it runs node, not jest. The predicate is pinned to the
-  // report reader of test:backend-arango — a new jest-touching node -e
-  // command matches TEST_RUNNER_LOOKING but not this predicate, so it
-  // fails the accounting below. The node -e token may carry a prefix
+  // invocation: it runs node, not jest. The predicate serves the
+  // numPassedTests readers of the three integration jobs (arango,
+  // keycloak, redis) — a new jest-touching node -e command matches
+  // TEST_RUNNER_LOOKING but not this predicate, so it fails the
+  // accounting below. The node -e token may carry a prefix
   // (`timeout 300 node -e ...`), so the match is position-independent.
   const isJestReportReader = (cmd) => /(^|\s)node -e\b/.test(cmd) && cmd.includes('reports/jest-integration');
   // Every command of the given shell blocks — no JEST_INVOCATION filter.
@@ -4562,7 +4563,7 @@ describe('the jest worker-memory cap contract (#1419)', () => {
     // The guard must SEE the class it protects: today's population is the
     // four materialized template lines, the three integration npx jest
     // lines (arango, keycloak, redis), config:validate's two lines, and
-    // the pinned readers (~10 commands).
+    // the pinned readers (12 commands).
     // The floor guards catastrophic extraction breakage, not per-line
     // drift — individual lines are pinned by the owner-set and exempt-jobs
     // inventories above.

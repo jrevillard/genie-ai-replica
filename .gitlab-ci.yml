@@ -5286,6 +5286,77 @@ test:backend-arango:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
       when: on_success
 
+test:docrepo-dataprep:
+  extends: .test_node
+  variables:
+    # The suite's gate: presence runs it, absence self-skips. The value IS
+    # the address the strict stub binds — port 0 = an ephemeral loopback
+    # port, so co-scheduled runs never collide on a fixed one.
+    DATAPREP_TEST_URL: "http://127.0.0.1:0"
+    # jest-junit's env options override the jest.config.js ones: the report
+    # of THIS job must not overwrite the doc-repo suite's report name.
+    JEST_JUNIT_OUTPUT_NAME: "jest-integration-dataprep.xml"
+  before_script:
+    # Only the doc-repo's node_modules: the suite stands in for the
+    # component's own storage services and loads the shared wire contracts
+    # through the mock barrel and the deep-mapped real files (see
+    # jest.config.js's moduleNameMapper) — no shared/lib install is
+    # exercised here; that coupling lives in the Docker runtime image (see
+    # components/CLAUDE.md).
+    - cd "$CI_PROJECT_DIR/components/document-repository" && npm ci
+  script:
+    # before_script and script share one shell; this pins the cwd of the
+    # script section explicitly instead of depending on that.
+    - cd "$CI_PROJECT_DIR/components/document-repository"
+    - mkdir -p reports
+    # One suite, one worker: the strict stub is IN-PROCESS (its per-test
+    # scripted answers — 429-then-200, the 409 idempotency guard, the
+    # alive/dead probe — are the behavior under test). Jest distributes
+    # FILES across workers, so the single file runs in one worker whatever
+    # the cap says; the invocation carries the same cap flags as every
+    # other capped jest invocation (the #1419 contract pins --maxWorkers=2
+    # and --workerIdleMemoryLimit=500MB). --coverage=false: this is a
+    # single-FILE run of a component whose jest.config.js collects coverage
+    # with global thresholds — the unloaded src files would report 0% and
+    # fail the threshold check on a run whose nine tests all passed
+    # (coverage belongs to test:doc-repo, which runs the whole tree).
+    - npx jest src/__tests__/integration/dataprep-client.test.js --maxWorkers=2 --workerIdleMemoryLimit=500MB --coverage=false --json --outputFile=reports/jest-integration-dataprep.json
+    # The suite SKIPS itself when DATAPREP_TEST_URL is unset: a job that
+    # lost the variable would go green having run nothing (the same
+    # anti-skip guard test:backend-arango carries).
+    - node -e "const r = require('./reports/jest-integration-dataprep.json'); if (!r.numPassedTests) { console.error('no dataprep-client test ran (' + r.numPassedTests + ' passed) — the suite was skipped'); process.exit(1); }"
+  artifacts:
+    when: always
+    expire_in: *retention_short
+    reports:
+      junit: components/document-repository/reports/jest-integration-dataprep.xml
+  rules:
+    # MR pipelines: the gate matters when the client code moves
+    # (fileController.js), when its config surface moves (appConfig.js),
+    # when the suite or its stub moves, when the shared wire contracts the
+    # client answers move (the producer pins them), or when the job itself
+    # changes. MRs touching none of these skip it.
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - "components/document-repository/src/controllers/fileController.js"
+        - "components/document-repository/src/config/appConfig.js"
+        - "components/document-repository/src/__tests__/integration/**/*"
+        - "components/document-repository/src/__tests__/mocks/**/*"
+        - "components/document-repository/src/__tests__/__mocks__/**/*"
+        - "components/document-repository/jest.config.js"
+        - "components/document-repository/babel.config.js"
+        - "components/shared/lib/dataprep-task-status.js"
+        - "components/shared/lib/dataprep-ingest-contract.js"
+        - "components/document-repository/package.json"
+        - "components/document-repository/package-lock.json"
+        - ".gitlab-ci.yml"
+      when: on_success
+    # Branch pipelines (main / release/*): run it on every push, like every
+    # sibling test job — the wire contract must stay green on the ref that
+    # ships it, whatever moved.
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
+      when: on_success
+
 test:frontend:
   extends: .test_capped_jest
   before_script:

@@ -11,6 +11,11 @@
 const { assertPort } = require('../../domain/port-check');
 const { isArangoNotFound, isArangoCollectionNotFound } = require('./absence');
 
+// A missing graph definition answers errorNum 1924 (riding HTTP 404) on both
+// the graph handle and the gharial route. isArangoNotFound deliberately covers
+// only the document-level absence, so the graph spelling is classified here.
+const isGraphGone = (err) => isArangoNotFound(err) || !!(err && err.errorNum === 1924);
+
 function createGraphLifecycleStore({ getDb }) {
   const store = {
     async collectionExists(name) {
@@ -24,7 +29,7 @@ function createGraphLifecycleStore({ getDb }) {
         await db.graph(graph).drop({ dropCollections: false });
         return { dropped: true };
       } catch (err) {
-        if (isArangoNotFound(err)) return { dropped: false };
+        if (isGraphGone(err)) return { dropped: false };
         throw err;
       }
     },
@@ -90,7 +95,7 @@ function createGraphLifecycleStore({ getDb }) {
         await db.route('_api/gharial/' + encodeURIComponent(graphName) + '?dropCollections=true').delete();
         return { dropped: true };
       } catch (err) {
-        if (isArangoNotFound(err)) return { dropped: false };
+        if (isGraphGone(err)) return { dropped: false };
         throw err;
       }
     },

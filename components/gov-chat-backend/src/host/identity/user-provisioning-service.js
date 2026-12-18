@@ -799,8 +799,11 @@ const userProvisioningService = {
 
     // Log differentiated events. The reactivation line rides the committed
     // write — it fires only once the result stands (the write succeeded and
-    // the tombstone re-check did not remove it), never at the gates.
-    if (isReactivation || raceReactivation) {
+    // the tombstone re-check did not remove it), never at the gates. A
+    // created flag means the write INSERTed a fresh document — a removed
+    // identity re-provisioned, not a reactivation — so 'User provisioned'
+    // is the honest line there.
+    if ((isReactivation || raceReactivation) && !result.created) {
       logger.info(`[UserProvisioning] User re-activated: ${issSub}`);
     } else if (result.created) {
       logger.info(`[UserProvisioning] User provisioned: ${issSub}`);

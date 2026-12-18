@@ -445,9 +445,9 @@ describe('POST /stream', () => {
 
     expect(response.status).toBe(500);
     expect(response.body.error).toBe('STREAM_ERROR');
-    // The setup throw is no upstream answer: the lane's own sentence
-    // answers, never the raw text (#2906).
-    expect(response.body.message).not.toContain('Init stream failed');
+    // The setup throw is no upstream answer: the lane's exact sentence
+    // answers, never any raw text (#2906).
+    expect(response.body.message).toBe('the upstream stream ended without an answer');
   });
 
   it('maps a typed error through its own statusCode and code', async () => {

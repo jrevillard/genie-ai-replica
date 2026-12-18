@@ -163,6 +163,11 @@ async function proxyAgentRun({
   // instead of an ANSWERED one (the legacy lane's answer_interrupted
   // honesty, which the agentic lanes were missing).
   let terminalSeen = false;
+  // The ANSWER is in hand: the run reached its terminal AND its text
+  // arrived (the JSON sibling's same predicate). A deadline or a teardown
+  // that fires after that ends a completed turn, not a failed one — the
+  // ending handlers route it to the terminal instead of the error contract.
+  const answerInHand = () => terminalSeen && /\S/.test(fullResponseText);
   // The attribution state. `runStart` is what the
   // `run_started` payload carried (persisted AT START, so a run whose final
   // frame never arrives keeps its versions); the writer pair below owns the
@@ -222,6 +227,17 @@ async function proxyAgentRun({
     streamDeadline = setTimeout(() => {
       streamDeadline = null;
       logger.warn('AgentFrameWriter.stream_deadline_exceeded', { queryId, timeoutMs: effectiveTimeoutMs });
+      // A run whose ANSWER is in hand is NOT a timeout: the usage record is
+      // what is missing (the agent service emits it after the terminal). The
+      // abort still ends the stalled stream, but no relay fact applies — the
+      // JSON sibling's same guard, so both entries keep the completed turn's
+      // real outcome.
+      if (answerInHand()) {
+        if (!controller.signal.aborted) {
+          controller.abort();
+        }
+        return;
+      }
       // The BFF-attributed deadline is an honest terminal fact:
       // the run's doc keeps its versions and reads `timed_out`. Latched —
       // the abort's stream teardown below must not overwrite it.
@@ -1008,6 +1024,40 @@ async function proxyAgentRun({
     }
   };
 
+  // A trailing data line that never got its newline is still a frame — flush
+  // the remainder through the parser before the terminal. The chunk handler's
+  // guard applies: only a `data: ` line reaches the parser (a trailing SSE
+  // comment is dropped, never a spurious seam_parse_error).
+  //
+  // The endings that flush it are the ones the sibling JSON consumer flushes
+  // it on: a clean end and a destroyed stream. A transport FAILURE does not
+  // — there the failure owns the terminal on both entries (the sibling
+  // skips the flush once its failure slot is set), so the two entries judge
+  // the same bytes the same way.
+  const flushTrailingFrame = () => {
+    const remainder = buffer.trim();
+    if (remainder.startsWith('data: ')) {
+      handleSeamDataLine(remainder.slice(6));
+    }
+    buffer = '';
+  };
+
+  // The ending verdict the 'error' and 'close' handlers share: the silent
+  // stream answers the shared no-answer wording (the same sentence the JSON
+  // entry answers with, logged under the one suffix both entries grep), and
+  // a stream that DID speak keeps its ending-specific wording — it holds
+  // part of an answer, and the client is told what cut it short. The relay
+  // fact is `interrupted` on both paths (the one-shot latch keeps a
+  // deadline's earlier `timed_out`).
+  const finishStreamEnding = (spokenMessage) => {
+    if (!seamContentSeen) {
+      // The no-answer fact under the event suffix the JSON entry and this
+      // file's own 'end' path use — one suffix to grep on both entries.
+      logger.error('AgentFrameWriter.agent_stream_ended_without_answer', { queryId });
+    }
+    finishWithErrorFrame(seamContentSeen ? spokenMessage : SEAM_NO_ANSWER_MESSAGE, 'AGENT_STREAM_ERROR', 'interrupted');
+  };
+
   // Multi-byte UTF-8 characters can split across chunk boundaries — decode on
   // the stream, never per chunk.
   stream.setEncoding('utf8');
@@ -1026,26 +1076,40 @@ async function proxyAgentRun({
   });
 
   stream.on('error', (error) => {
-    cleanupKeepalive();
+    // The keepalive is NOT cleaned here: the completed-turn terminal below
+    // needs it emitting through the post-stream translation (a zero-byte
+    // wire lets an idle-timeout proxy sever the SSE before done — the
+    // doAgentTerminal comment), and every other path cleans it itself
+    // (finishWithErrorFrame) or already finished (the close handler).
     if (streamFinished) {
       // E.g. the disconnect abort — already handled by the close handler.
       return;
     }
     logger.error('AgentFrameWriter.agent_stream_error', { error: error.message, queryId });
-    finishWithErrorFrame(error.message, 'AGENT_STREAM_ERROR', 'interrupted');
+    // The BFF's own teardown of a run whose answer is in hand (the deadline
+    // abort) ends a completed turn, not a failure of it — the JSON
+    // sibling's answer-in-hand branch: the trailing frame is still flushed
+    // and judged there (the flush skips only a genuine transport failure),
+    // and the terminal reads what arrived. A GENUINE transport death keeps
+    // the error contract, unflushed — the sibling's verdict, and the pinned
+    // spoke half below.
+    if (controller.signal.aborted && answerInHand()) {
+      flushTrailingFrame();
+      doAgentTerminal();
+      return;
+    }
+    // NO flush on every other ending here: a transport failure owns the
+    // terminal, and the sibling JSON consumer does not flush the remainder
+    // on that ending either — both entries judge the same bytes the same
+    // way (the canonical rationale lives at flushTrailingFrame above).
+    finishStreamEnding(error.message);
   });
 
   stream.on('end', () => {
     if (streamFinished) return;
-    // A trailing data line that never got its newline is still a frame —
-    // flush the remainder through the parser before the terminal. The chunk
-    // handler's guard applies: only a `data: ` line reaches the parser (a
-    // trailing SSE comment is dropped, never a spurious seam_parse_error).
-    const remainder = buffer.trim();
-    if (remainder.startsWith('data: ')) {
-      handleSeamDataLine(remainder.slice(6));
-    }
-    buffer = '';
+    // The trailing frame is still a frame — flush it through the parser
+    // before the terminal.
+    flushTrailingFrame();
     // An event-less stream — no PARSEABLE seam content arrived (a stream of
     // nothing but unparseable lines counts: nothing usable was delivered) —
     // means the agent service crashed after the SSE 200 headers, or a proxy
@@ -1072,7 +1136,21 @@ async function proxyAgentRun({
     // the JSON consumer — the error contract ends the response honestly.
     if (streamFinished) return;
     logger.error('AgentFrameWriter.agent_stream_close', { queryId });
-    finishWithErrorFrame('the agent stream terminated', 'AGENT_STREAM_ERROR', 'interrupted');
+    // The trailing frame is still a frame: flush it before the spoke/silent
+    // decision, so this entry and the JSON sibling judge the SAME bytes.
+    flushTrailingFrame();
+    // EXCEPT when the flushed trailing frame COMPLETED the run (a run_finished
+    // — or a usage record, or a run_paused — the socket cut before its
+    // newline): the JSON sibling answers the same bytes as a completed turn —
+    // a destroyed stream after the terminal is the run's own teardown, not a
+    // failure of the turn. A stream with no ANSWER in hand keeps the error
+    // contract: a truncated turn (or a textless terminal) is not a completed
+    // answer, and the interrupted verdict below stays.
+    if (answerInHand()) {
+      doAgentTerminal();
+      return;
+    }
+    finishStreamEnding('the agent stream terminated');
   });
 }
 

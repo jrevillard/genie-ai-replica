@@ -5252,9 +5252,9 @@ test:backend-arango:
     # without their URL variables but share the lifecycle discipline (the
     # checked stale-drop) and the same wait-for-server safety.
     # Capped like every other jest invocation (the worker-memory contract):
-    # four files run in the two workers the cap allows — a worker whose
-    # heap crosses --workerIdleMemoryLimit is recycled, so the file count
-    # does not raise the cap.
+    # the directory's files run in the two workers the cap allows — a worker
+    # whose heap crosses --workerIdleMemoryLimit is recycled, so the file
+    # count does not raise the cap.
     - npx jest __tests__/integration --maxWorkers=2 --workerIdleMemoryLimit=500MB --json --outputFile=reports/jest-integration-arango.json
     # The suites SKIP themselves when ARANGO_TEST_URL is unset: a job that
     # lost the variable would go green having run nothing. LOAD-BEARING

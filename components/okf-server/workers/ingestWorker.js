@@ -716,7 +716,7 @@ const RELEASE_STATES = {
   legacy: {
     outcome:
       'the release was refused (a legacy pre-lease claim held the row at the probe — it re-arms at the stale cutoff)',
-    reason: 'a legacy pre-lease claim holds the row (it re-arms at the stale cutoff)'
+    reason: 'a legacy pre-lease claim holds the row, it re-arms at the stale cutoff'
   },
   unknown: {
     outcome: 'the claim release could not be executed (the write state is unknown)',

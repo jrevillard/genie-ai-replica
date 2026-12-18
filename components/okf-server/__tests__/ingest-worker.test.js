@@ -2914,18 +2914,19 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
       [{ index_status: 'failed', chunk_count: 0 }]
     );
     // The CAS matched nothing — and this release's CAS carries the status
-    // filter, so the miss is UNATTRIBUTABLE: the lease was lost, or the row
-    // was re-ingested meanwhile (our claim still holds it). The wording must
-    // say that, never a replica takeover (#2945).
+    // filter, so the miss is UNATTRIBUTABLE: the lease was lost, the row
+    // was re-ingested (our claim still holds it), or the row is gone (a
+    // bundle retract deletes meta rows). The wording must name the miss and
+    // those causes, never a replica takeover (#2945).
     refuseReleases();
     const res = await worker._processOneJob();
     expect(res.outcome).toBe('failed');
     const warned = logger.warn.mock.calls.map((c) => String(c[0]));
     expect(warned.some((m) => m.includes('the reset did NOT land'))).toBe(true);
     expect(warned.some((m) => m.includes('reset to parsed for ONE retry'))).toBe(false);
-    // The reset path's own wording names the CAS miss and both causes —
-    // a re-ingested row, not only a lost lease.
-    expect(warned.some((m) => m.includes('the reset did NOT land') && m.includes('re-ingested meanwhile'))).toBe(true);
+    // The reset path's own wording names the CAS miss and the causes — a
+    // re-ingested row, not only a lost lease.
+    expect(warned.some((m) => m.includes('the reset did NOT land') && m.includes('the row is gone'))).toBe(true);
     // The release's own refusal line states the miss, not a takeover: every
     // line carrying the honest miss wording carries no 'another replica'.
     expect(warned.some((m) => m.includes('claim release refused — the CAS matched no row'))).toBe(true);

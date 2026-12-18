@@ -591,8 +591,8 @@ async function _stampClaim(db, repoId, conceptId, priorClaimedAt, owner) {
  *   landed (the lease was still ours), 'refused' when the CAS matched no row
  *   (the lease was LOST — another replica owns the row now), 'no_match' when
  *   the CAS carried the index-status filter and matched no row (the cause is
- *   UNATTRIBUTABLE — the lease was lost, or the row was re-ingested
- *   meanwhile and its claim is still ours), 'no_token' when
+ *   UNATTRIBUTABLE — the lease was lost, the row was re-ingested with its
+ *   claim still ours, or the row is gone), 'no_token' when
  *   the release was never attempted at all (no lease token: nothing was
  *   written and nothing was lost)
  */
@@ -623,12 +623,12 @@ async function _releaseClaim(db, repoId, conceptId, owner, patch = {}, opts = {}
   if (!rows.length) {
     if (requiredStatus != null) {
       // The CAS carries the index-status filter, so the miss is
-      // UNATTRIBUTABLE: the lease was lost, or the row was re-ingested
-      // meanwhile (its claim is still OURS — the re-index retry must not
-      // demote it). Name the miss and both causes; never a replica
-      // takeover (#2945).
+      // UNATTRIBUTABLE: the lease was lost, the row was re-ingested (its
+      // claim is still OURS — the re-index retry must not demote it), or
+      // the row is gone (a bundle retract deletes meta rows). Name the
+      // miss and those causes; never a replica takeover (#2945).
       logger.warn(
-        'Ingest worker: claim release refused — the CAS matched no row (the lease was lost, or the row was re-ingested meanwhile)',
+        'Ingest worker: claim release refused — the CAS matched no row (the lease was lost, the row was re-ingested, or the row is gone)',
         {
           repo_id: repoId,
           concept_id: conceptId
@@ -653,7 +653,8 @@ async function _releaseClaim(db, repoId, conceptId, owner, patch = {}, opts = {}
  * A LOST lease is evidence: the CAS matched no row, so another replica owns
  * the row now. A NO-MATCH release also matched no row, but its CAS carries
  * the index-status filter — the miss may be a re-ingested row whose claim is
- * still ours — so it names the miss instead of attributing a cause (#2945).
+ * still ours, or a row a bundle retract deleted — so it names the miss
+ * instead of attributing a cause (#2945).
  * A release with NO TOKEN was never attempted: nothing was
  * written and nothing was lost (#2632). An UNEXECUTABLE release (the query
  * threw) leaves the write state unknown; the dataprep failure that
@@ -665,8 +666,8 @@ const RELEASE_STATES = {
   refused: { outcome: 'the release was refused (the lease was lost)', reason: 'the lease was lost' },
   no_match: {
     outcome:
-      'the release was refused (the CAS matched no row — the lease was lost, or the row was re-ingested meanwhile)',
-    reason: 'the CAS matched no row — the lease was lost, or the row was re-ingested meanwhile'
+      'the release was refused (the CAS matched no row — the lease was lost, the row was re-ingested, or the row is gone)',
+    reason: 'the CAS matched no row — the lease was lost, the row was re-ingested, or the row is gone'
   },
   unknown: {
     outcome: 'the claim release could not be executed (the write state is unknown)',
@@ -1798,9 +1799,9 @@ async function _processOneJob() {
         );
         // The log states what HAPPENED: a no-match release (this release's
         // CAS carries the status filter, so the miss cannot attribute its
-        // cause — the lease was lost, or the row was re-ingested meanwhile)
-        // did NOT reset the concept — and saying it did would hide a
-        // self-heal that never ran behind a concept that still carries no
+        // cause — the lease was lost, the row was re-ingested, or the row
+        // is gone) did NOT reset the concept — and saying it did would hide
+        // a self-heal that never ran behind a concept that still carries no
         // chunks. A release with NO lease token was never attempted:
         // nothing was written and nothing was lost (#2632).
         if (reset === 'landed') {

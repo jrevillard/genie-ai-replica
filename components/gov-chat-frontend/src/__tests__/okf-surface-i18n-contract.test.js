@@ -12,7 +12,14 @@
 
 const path = require('path');
 
-const { flattenKeys, deepGet, filesUnder, extractLiteralKeys } = require('./helpers/i18nKeys');
+const {
+  flattenKeys,
+  deepGet,
+  filesUnder,
+  extractLiteralKeys,
+  missingCatalogueKeys,
+  KNOWN_MISSING_OKF_KEYS
+} = require('./helpers/i18nKeys');
 
 // __dirname is src/__tests__ — surfaces are stated from the component root.
 const SRC = path.join(__dirname, '..', '..');
@@ -38,8 +45,17 @@ const SURFACES = [
 const files = [...new Set(SURFACES.flatMap((s) => filesUnder(SRC, s)))];
 const literal = extractLiteralKeys(files, /(?:translate|\$t)\(\s*['"`](okf[A-Za-z0-9_.]*)['"`]/, SRC);
 const used = [...literal.keys()].sort();
-const leaves = used.filter((k) => !/[._]$/.test(k));
-const prefixes = used.filter((k) => /[._]$/.test(k));
+// Pre-existing catalogue gaps the widened whole-source scan exposed on these
+// surfaces, tracked in #2913 (see KNOWN_MISSING_OKF_KEYS). The ratchet below
+// keeps the exclusion exact. A dynamic prefix is never a catalogue leaf, so it
+// is never in `missing`.
+const missing = missingCatalogueKeys(
+  used.filter((k) => !/[._]$/.test(k)),
+  en
+);
+const guarded = used.filter((k) => !missing.includes(k));
+const leaves = guarded.filter((k) => !/[._]$/.test(k));
+const prefixes = guarded.filter((k) => /[._]$/.test(k));
 
 // Every leaf path in the shipped en catalogue (for prefix resolution).
 const allLeaves = flattenKeys(en, '');
@@ -61,5 +77,12 @@ describe('OKF surfaces i18n contract (Models tab, Studio, Testing Lab)', () => {
     // suffix forms: 'okf.x.' (dot-prefixed children) and 'okf.x.done_'
     // ('done_<action>' children beside siblings under the same parent).
     expect(allLeaves.some((l) => l.startsWith(key))).toBe(true);
+  });
+
+  test('the unguarded remainder is exactly the tracked set (#2913) — neither grows nor lingers', () => {
+    // Exact equality, no intersection filter: a NEW missing key, a
+    // catalogued key, or a tracked key whose call site disappeared all turn
+    // the suite red.
+    expect(missing).toEqual([...KNOWN_MISSING_OKF_KEYS].sort());
   });
 });

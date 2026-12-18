@@ -549,11 +549,10 @@ describe('conversation store — agent pause', () => {
       expect(newer.metadata).toEqual({});
       expect(newer.queryId).toBeUndefined();
       expect(newer.isStreaming).toBe(true);
-      // The newer turn owns the conversation-level streaming state: the
-      // resumed stream's terminal frames never clear it under them, and the
-      // activity line latched by the chunk is not reset either.
+      // The newer turn owns the conversation-level streaming state and the
+      // activity line: the resumed stream neither clears nor latches them.
       expect(entry.isStreaming).toBe(true);
-      expect(store.state.conversation.agentActivity.collapsed).toBe(true);
+      expect(store.state.conversation.agentActivity.collapsed).toBe(false);
     });
 
     // Decide in conversation A, then load B (its own pause card) before the
@@ -618,6 +617,49 @@ describe('conversation store — agent pause', () => {
       const entry = store.state.conversation.conversations[store.state.conversation.openId];
       expect(entry.relatedDocuments).toEqual([]);
       expect(store.state.conversation.agentActivity.collapsed).toBe(false);
+    });
+
+    it('a send inside the decision window is refused by the store (#2923)', async () => {
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      store.dispatch('conversation/decideAgentPause', {
+        queryId: 'q-turn-1',
+        pauseId: 'pause-1',
+        decision: { call_index: 0, approve: true }
+      });
+      expect(store.state.conversation.agentPauseDeciding).toBe(true);
+      const sends = mockSubmitQueryStream.mock.calls.length;
+      await store.dispatch('conversation/sendStream', { text: 'another question' });
+      expect(mockSubmitQueryStream).toHaveBeenCalledTimes(sends);
+    });
+
+    it('a detached target writes nothing into the conversation loaded over it', async () => {
+      // Accepted, then the conversation is replaced: the resumed stream's
+      // frames must stay off the newly loaded transcript and its sidebar.
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      store.dispatch('conversation/decideAgentPause', {
+        queryId: 'q-turn-1',
+        pauseId: 'pause-1',
+        decision: { call_index: 0, approve: true }
+      });
+      const callbacks = mockSubmitDecisionStream.mock.calls.at(-1)[3];
+      callbacks.onAccepted();
+      store.commit('conversation/setMessages', [
+        {
+          sender: 'bot',
+          content: 'B’s answer',
+          timestamp: '2026-11-22T00:01:00.000Z',
+          isStreaming: false
+        }
+      ]);
+      callbacks.onMetadata({
+        confidence_score: 0.1,
+        source_documents: [{ document_id: 'd-1', document_name: 'Doc', url: 'd-1.pdf' }]
+      });
+      const entry = store.state.conversation.conversations[store.state.conversation.openId];
+      expect(entry.messages.at(-1).content).toBe('B’s answer');
+      expect(entry.relatedDocuments).toEqual([]);
     });
 
     it('aborting the decision POST clears the in-flight window (the abort is its only terminal)', async () => {

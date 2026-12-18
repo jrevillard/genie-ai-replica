@@ -98,6 +98,13 @@ function textPayload(payload) {
   return typeof payload === 'string' ? { text: payload } : payload;
 }
 
+// Whether a resolved stream target still belongs to the open conversation:
+// an unbound stream (undefined) always does, a bound one only while its
+// message is in the transcript (a conversation load can replace it).
+function targetInOpenConversation(state, target) {
+  return target === undefined || (target !== null && state.conversations[state.openId].messages.includes(target));
+}
+
 // Closes the streaming turn and surfaces the retry affordance through
 // isError.
 function markEntryInterrupted(entry) {
@@ -595,9 +602,12 @@ function streamHandlers({ commit, state, dispatch }, targetOf = () => undefined)
       const target = targetOf();
       commit('appendChunk', { text: content, target });
       // The collapse latch fires on the FIRST chunk of the turn; once it
-      // is latched the commit is a no-op, so the hot path skips it. A
-      // bound stream whose turn is gone latches nothing on the open turn.
-      if (target !== null && !state.agentActivity.collapsed) commit('collapseAgentActivity');
+      // is latched the commit is a no-op, so the hot path skips it. Only
+      // the stream owning the newest turn latches: a resumed answer
+      // finishing under a newer turn must not hide its activity line.
+      if (ownsNewestTurn(state.conversations[state.openId], target) && !state.agentActivity.collapsed) {
+        commit('collapseAgentActivity');
+      }
     },
     onMetadata: (metadata) => {
       commit('status/setOnline', null, { root: true });
@@ -605,9 +615,9 @@ function streamHandlers({ commit, state, dispatch }, targetOf = () => undefined)
         commit('status/setResponseTime', metadata.responseTime, { root: true });
       }
       const target = targetOf();
-      // A bound stream whose turn is gone writes nothing into the open
-      // conversation either: no source merge, no title resolution.
-      if (target === null) return;
+      // A bound stream whose turn is gone or detached writes nothing into
+      // the open conversation: no source merge, no title resolution.
+      if (!targetInOpenConversation(state, target)) return;
       // One array instance for the answer card and the sidebar: the
       // repository metadata patch later lands in both through the same
       // objects.
@@ -667,7 +677,11 @@ function streamHandlers({ commit, state, dispatch }, targetOf = () => undefined)
     // An agent_pause frame lands the turn's decision surface on the
     // streaming message (the mutation above); the card is the only
     // consumer.
-    onAgentActivity: (frame) => commit('agentActivityFrame', frame),
+    onAgentActivity: (frame) => {
+      // Same ownership rule as the latch: a non-owning stream's activity
+      // frames never drive the open turn's line.
+      if (ownsNewestTurn(state.conversations[state.openId], targetOf())) commit('agentActivityFrame', frame);
+    },
     onAgentPause: (frame) => commit('agentPauseFrame', { frame, target: targetOf() }),
     onAgentVerdict: (verdict) => {
       if (verdict && typeof verdict.translation_mode === 'string') {
@@ -728,6 +742,11 @@ function streamHandlers({ commit, state, dispatch }, targetOf = () => undefined)
 
 const actions = {
   sendStream({ commit, state, dispatch }, queryData) {
+    // A decision POST owns the turn boundary (the component refuses too):
+    // a send inside its window would overwrite activeController, and the
+    // next abort would clear the decision's in-flight flag while its POST
+    // is still alive (#2923).
+    if (state.agentPauseDeciding) return;
     commit('setStreaming', { isStreaming: true, streamingQueryId: null });
     // A fresh turn owns a fresh line: the previous turn's activity state
     // never leaks into it.

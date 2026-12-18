@@ -358,6 +358,10 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
   let capturedPause = null;
   let usageRecord = null;
   let failure = null;
+  // Whether the transport itself failed: on that ending the failure owns the
+  // terminal and the remainder flush is skipped (the frame writer's same
+  // verdict), so a frame the socket cut before its newline does not count.
+  let transportFailed = false;
   // Whether the stream delivered ANY parsed seam content (a seam event or
   // the terminal usage record). The event-less end below reads it: a stream
   // that spoke never took the error contract, whatever it carried (the
@@ -497,6 +501,12 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
 
   stream.on('error', (error) => {
     clearDeadline();
+    // The transport failed: the failure owns the terminal — the remainder
+    // flush is skipped on this ending (the sibling frame writer skips it
+    // too), so the two entries judge the same bytes the same way. Set
+    // BEFORE the answer-in-hand branch below, which returns without
+    // touching the failure slot.
+    transportFailed = true;
     if (failure) {
       // E.g. the run_error abort — the typed 502 already owns the terminal.
       return;
@@ -528,7 +538,7 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     stream.on('close', resolve);
   });
   clearDeadline();
-  if (!failure && buffer.trim()) {
+  if (!failure && !transportFailed && buffer.trim()) {
     // The trailing line that never got its newline is still a frame — flush
     // the remainder through the parser before the terminal (the frame
     // writer's same idiom): a lost usage_record or verdict must not be

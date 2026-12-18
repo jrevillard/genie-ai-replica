@@ -651,6 +651,36 @@ describe('POST /api/queries — the agentic success contract', () => {
     expect(collections.update).not.toHaveBeenCalled();
   });
 
+  it('a trailing run_error cut before its newline does not discard the completed answer on a transport failure', async () => {
+    // The answer is complete (the run reached its terminal) and the socket
+    // then failed, with a run_error frame cut before its trailing newline.
+    // The transport failure owns the terminal: the remainder is not flushed,
+    // so the cut frame does not count — the same verdict the streaming
+    // sibling gives these bytes, and the completed answer stands (the run's
+    // error does not replace it).
+    const mockStream = new Readable({ read() {} });
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
+
+    const responsePromise = postQuery();
+    responsePromise.catch(() => {});
+    for (let i = 0; i < 200 && mockStream.listenerCount('data') === 0; i++) {
+      await new Promise(setImmediate);
+    }
+    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
+    mockStream.push(`data: ${JSON.stringify(envelope('text_message_content', { text: 'hi' }, { seq: 0 }))}\n\n`);
+    mockStream.push(`data: ${JSON.stringify(envelope('run_finished', { outcome: 'answered' }, { seq: 1 }))}\n\n`);
+    await new Promise(setImmediate);
+    // NO trailing newline: the frame sits in the buffer, unparsed.
+    mockStream.push(`data: ${JSON.stringify(envelope('run_error', { message: 'late boom' }, { seq: 2 }))}`);
+    await new Promise(setImmediate);
+    mockStream.emit('error', new Error('socket hang up'));
+
+    const response = await responsePromise;
+
+    expect(response.status).toBe(201);
+    expect(response.body.response).toBe('hi');
+  });
+
   it('a run finishing with zero text events answers 201 with the empty response, doc answered', async () => {
     // Mirrors the streaming contract: lifecycle frames and the terminal
     // usage record without a single text_message_content — an honest empty

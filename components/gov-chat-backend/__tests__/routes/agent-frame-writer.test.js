@@ -1751,6 +1751,90 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     }
   });
 
+  it('a trailing run_error cut before its newline does not answer the run error on a transport failure', async () => {
+    // The answer is complete (the run reached its terminal) and the socket
+    // then failed, with a run_error frame cut before its trailing newline.
+    // The transport failure owns the terminal: the remainder is not flushed,
+    // so the cut frame does not count — the same verdict the JSON entry
+    // gives these bytes, and the completed answer is not replaced by the
+    // run's error.
+    setupAgentQuery();
+    const mockStream = new Readable({ read() {} });
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
+
+    const responsePromise = authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'q' }]
+    });
+    responsePromise.catch(() => {});
+    for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
+      await flush(10);
+    }
+    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
+    mockStream.push(`data: ${JSON.stringify(envelope('text_message_content', { text: 'hi' }, { seq: 0 }))}\n\n`);
+    mockStream.push(`data: ${JSON.stringify(envelope('run_finished', { outcome: 'answered' }, { seq: 1 }))}\n\n`);
+    await flush();
+    // NO trailing newline: the frame sits in the buffer, unparsed.
+    mockStream.push(`data: ${JSON.stringify(envelope('run_error', { message: 'late boom' }, { seq: 2 }))}`);
+    await flush();
+    mockStream.emit('error', new Error('socket hang up'));
+
+    const response = await responsePromise;
+    const frames = parseSSEEvents(response.text);
+    // The cut frame does not count: the transport error is the ending.
+    expect(frames.find((f) => f.code === 'AGENT_RUN_ERROR')).toBeUndefined();
+    expect(frames[frames.length - 1]).toEqual({
+      type: 'error',
+      message: 'socket hang up',
+      code: 'AGENT_STREAM_ERROR'
+    });
+  });
+
+  it('a silent stream the wall-clock deadline aborts answers the no-answer contract', async () => {
+    // The deadline fired on a stream that never spoke: the client gets the
+    // shared no-answer sentence (the same as every other silent ending),
+    // and the RELAY outcome keeps the deadline's own fact — `timed_out`,
+    // not the teardown's `interrupted` (the one-relay-fact latch).
+    process.env.AGENT_UPSTREAM_TIMEOUT_MS = '40000';
+    jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
+    try {
+      setupAgentQuery();
+      const mockStream = new Readable({ read() {} });
+      let capturedSignal = null;
+      axios.post.mockImplementation((_url, _body, options) => {
+        capturedSignal = options.signal;
+        return Promise.resolve({ status: 200, headers: {}, data: mockStream });
+      });
+
+      const responsePromise = authPost('/api/queries/stream', {
+        sessionId: 's1',
+        messages: [{ role: 'user', content: 'q' }]
+      });
+      responsePromise.catch(() => {});
+      for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
+        await new Promise(setImmediate);
+      }
+      expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
+      // NO seam content at all — the stream never spoke.
+      jest.advanceTimersByTime(40000);
+      expect(capturedSignal.aborted).toBe(true);
+      mockStream.emit('error', new Error('aborted'));
+
+      const response = await responsePromise;
+      const frames = parseSSEEvents(response.text);
+      expect(frames).toHaveLength(1);
+      expect(frames[0]).toEqual({
+        type: 'error',
+        message: 'the upstream stream ended without an answer',
+        code: 'AGENT_STREAM_ERROR'
+      });
+      expect(queryService.persistRelayOutcome).toHaveBeenCalledTimes(1);
+      expect(queryService.persistRelayOutcome).toHaveBeenCalledWith('q1', 'timed_out');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   it('ignores an unknown seam kind instead of breaking the stream (additive envelope)', async () => {
     setupAgentQuery();
     // A kind the seam MAY add later (run_compacted — a plausible future

@@ -1051,7 +1051,7 @@ def test_a_failure_without_an_unreadable_body_keeps_its_plain_message():
 # ---------------------------------------------------------------------
 # The close-time failure (#2751): a transport failure raised while the
 # stream generator is being CLOSED is a transport failure too — except
-# when the delivery is already complete (#2889): an answer in hand is
+# when the delivery is already complete (#2829): an answer in hand is
 # not a generation failure, the same call the BFF makes for the same
 # shape.
 # ---------------------------------------------------------------------
@@ -1072,8 +1072,11 @@ def _close_failing(events=None):
 def _incomplete_close_failing():
     """The teardown failure over a stream that never finished: no finish
     reason reached the assembler, so the delivery is incomplete and the
-    close failure is the typed transient (#2751)."""
-    return _close_failing(_sse([_content_chunk("partial")]))
+    close failure is the typed transient (#2751). The [DONE] sentinel
+    ends the LOOP (never the [DONE]-less exhaustion whose transport
+    failure would surface through an ``anext`` read instead of the
+    ``aclose`` teardown this section exercises)."""
+    return _close_failing(_sse([_content_chunk("partial"), "[DONE]"]))
 
 
 def _abort_on_first(text):
@@ -1099,7 +1102,7 @@ def test_a_close_time_transport_failure_is_the_typed_transient():
 
 
 def test_a_close_failure_after_a_completed_delivery_keeps_the_turn(caplog):
-    """#2889 of the stream contract: the stream delivered every chunk with
+    """#2829 of the stream contract: the stream delivered every chunk with
     its finish reason — the answer is complete — and the ``aclose``
     teardown hits a connection reset while releasing the pooled
     connection. Raising there would discard a fully assembled turn whose
@@ -1177,7 +1180,7 @@ def test_a_close_failure_classifies_even_under_the_callers_handled_exception():
     awaits complete() inside its own except block must still get the typed
     transient, not a warning and a silently truncated turn (#2751). The
     delivery here is incomplete (no finish reason) — a COMPLETED delivery
-    keeps its turn instead (#2889)."""
+    keeps its turn instead (#2829)."""
     transport = _incomplete_close_failing()
 
     async def _run():

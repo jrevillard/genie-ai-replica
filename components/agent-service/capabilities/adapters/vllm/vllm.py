@@ -678,16 +678,21 @@ class VllmModelClient:
             in_flight = failure
             raise
         finally:
-            # The teardown's failure is a transport failure, with two
-            # exceptions: an exception already propagating from THIS call
-            # (the sink's abort, the wrapped transport failure above, a
+            # The teardown's failure is a transport failure with THREE
+            # cases. An exception already propagating from THIS call (the
+            # sink's abort, the wrapped transport failure above, a
             # cancellation) is the one that must win, and so is an engine
             # error the stream already delivered (assembler.error — the
-            # check below raises with the ENGINE's message). The close
-            # failure is logged, never raised over either. The catch below
-            # stays Exception, so a BaseException raised BY the close still
-            # propagates as itself. A close that raises while nothing else
-            # did becomes the typed transient the port promises.
+            # check below raises with the ENGINE's message); the close
+            # failure is logged, never raised over either. A COMPLETED
+            # delivery (a finish reason reached the assembler — the turn
+            # below passes the honesty checks) keeps its turn too: the
+            # close failure is the teardown of an answer in hand, not a
+            # generation failure (#2829), and is logged. Only a close that
+            # raises while the delivery is incomplete becomes the typed
+            # transient the port promises. The catch below stays
+            # Exception, so a BaseException raised BY the close still
+            # propagates as itself.
             if unread_events:
                 # One line per stream, and the COUNT only: a body can
                 # carry personal data, and a per-body line would flood the
@@ -700,11 +705,12 @@ class VllmModelClient:
             try:
                 await stream.aclose()
             except Exception as close_failure:  # noqa: BLE001 — every transport failure is transient
-                # ONE logged close failure, two precedence reasons: an
-                # in-flight exception from THIS call, or an engine error
-                # the stream already delivered (the error check below
-                # raises with the ENGINE's message — a teardown symptom
-                # must not raise over the diagnosis it would mask).
+                # Two LOGGED close failures — under an in-flight exception
+                # from THIS call, or after an engine error the stream
+                # already delivered (the error check below raises with the
+                # ENGINE's message — a teardown symptom must not raise
+                # over the diagnosis it would mask) — plus the completed-
+                # delivery case the branch below handles.
                 if in_flight is not None or assembler.error is not None:
                     reason = (
                         f"under an in-flight {type(in_flight).__name__}"

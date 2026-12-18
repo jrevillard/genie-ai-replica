@@ -3,19 +3,22 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:genie_ai_mobile/components/shared/notification_host.dart';
 import 'package:genie_ai_mobile/services/notification_service.dart';
 
+import '../helpers/chatbot_harness.dart';
+import '../helpers/test_app.dart';
+
 // The one consumer surface of NotificationService's events: every producer
 // in the app (chat stream failures, pause-decision reasons, save/export
 // outcomes) is inert unless a mounted host draws the events.
 
 void main() {
-  tearDown(NotificationService.resetForTesting);
+  setUp(resetChatbotTestState);
+  tearDown(() {
+    NotificationService.resetForTesting();
+    resetChatbotTestState();
+  });
 
   Future<void> pumpHost(WidgetTester tester) async {
-    await tester.pumpWidget(
-      MaterialApp(
-        home: NotificationHost(child: Scaffold(body: SizedBox.shrink())),
-      ),
-    );
+    await tester.pumpWidget(testApp(const NotificationHost()));
   }
 
   testWidgets('a success event reaches the screen', (tester) async {

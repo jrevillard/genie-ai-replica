@@ -12,9 +12,7 @@ import 'package:genie_ai_mobile/utils/theme_manager.dart';
 /// unless a host listens. Mounted once at the app shell, this host turns
 /// each event into a transient snack bar, coloured and glyphed by its type.
 class NotificationHost extends StatefulWidget {
-  const NotificationHost({super.key, required this.child});
-
-  final Widget child;
+  const NotificationHost({super.key});
 
   @override
   State<NotificationHost> createState() => _NotificationHostState();
@@ -67,5 +65,5 @@ class _NotificationHostState extends State<NotificationHost> {
   }
 
   @override
-  Widget build(BuildContext context) => widget.child;
+  Widget build(BuildContext context) => const SizedBox.shrink();
 }

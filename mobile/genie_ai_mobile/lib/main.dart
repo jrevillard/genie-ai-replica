@@ -462,7 +462,7 @@ class _MainScreenState extends State<MainScreen> {
           children: [
             // The notification surface: it draws NotificationService's
             // events as snack bars through the app's ScaffoldMessenger.
-            const NotificationHost(child: SizedBox.shrink()),
+            const NotificationHost(),
             // 1. MAIN LAYOUT (Navbar + Content)
             Column(
               children: [

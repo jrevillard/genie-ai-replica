@@ -157,6 +157,34 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     if (abort != null && !abort.isCompleted) abort.complete();
   }
 
+  /// Stops the stream's silence watch.
+  void _cancelStreamIdleWatch() {
+    _streamIdleTimer?.cancel();
+    _streamIdleTimer = null;
+  }
+
+  /// Ends the current turn's transport: the silence watch, the request and
+  /// the stream subscription. Every termination site outside the frame
+  /// listener calls this, so none can forget a step (a leftover timer fires
+  /// into the NEXT turn's closure and can kill its request).
+  void _abandonTurn() {
+    _cancelStreamIdleWatch();
+    _abortTurnRequest();
+    _streamSubscription?.cancel();
+    _streamSubscription = null;
+  }
+
+  /// The terminal UI state of a turn: not streaming, not loading, no
+  /// activity line. Every terminal path (success, failure, failed open)
+  /// releases through here.
+  void _releaseStreamingState() {
+    setState(() {
+      _isStreaming = false;
+      _isLoading = false;
+      _resetAgentActivityLine();
+    });
+  }
+
   bool get _canStream => httpClient != null && streamBaseUrl != null;
   http.Client? get httpClient => widget.httpClient;
   String? get streamBaseUrl => widget.streamBaseUrl;
@@ -365,9 +393,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
 
   @override
   void dispose() {
-    _streamSubscription?.cancel();
-    _streamIdleTimer?.cancel();
-    _abortTurnRequest();
+    _abandonTurn();
     _scrollController.dispose();
     _inputController.dispose();
     _inputFocusNode.dispose();
@@ -1141,11 +1167,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   void _resetChat({bool keepLoading = false}) {
     // The reset is a termination site too: an opening request and its
     // silence watch are abandoned with the transcript.
-    _abortTurnRequest();
-    _streamIdleTimer?.cancel();
-    _streamIdleTimer = null;
-    _streamSubscription?.cancel();
-    _streamSubscription = null;
+    _abandonTurn();
     setState(() {
       _resetAgentActivityLine();
       _currentConversationId = null;
@@ -1364,9 +1386,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   ) async {
     // Abandon any previous turn before starting a new one: its request is
     // aborted (not only unsubscribed) so it cannot stream into nobody.
-    _abortTurnRequest();
-    _streamSubscription?.cancel();
-    _streamSubscription = null;
+    _abandonTurn();
 
     final uri = Uri.parse('$streamBaseUrl/api/queries/stream');
     final facts = _wireScopeFacts;
@@ -1527,13 +1547,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     // terminal on the web (failStream), so it is carried to the finalize
     // instead of being printed and forgotten.
     String? streamErrorMessage;
-    // The turn already ended on a failure: later frames and the stream's
-    // own terminal events are ignored (the subscription is NOT cancelled
-    // mid-delivery; the stream closes on its own, aborted when possible).
-    bool turnSettled = false;
-    // The turn completed normally and was finalized: later frames, the
-    // stream's end and the abort's injected error are all ignored.
-    bool turnCompleted = false;
+    // The turn already ended (failed, timed out or completed): later
+    // frames, the stream's own terminal events and the abort's injected
+    // error are all ignored. The subscription is NOT cancelled
+    // mid-delivery; the stream closes on its own, aborted when possible.
+    bool turnEnded = false;
     List<dynamic>? sources;
     double? confidence;
     bool? isGrounded;
@@ -1603,10 +1621,9 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     /// fills an empty turn, the streaming state is released and the
     /// request is aborted.
     void failTurn({String? message, String? errorKey}) {
-      if (turnSettled || turnCompleted) return;
-      turnSettled = true;
-      _streamIdleTimer?.cancel();
-      _streamIdleTimer = null;
+      if (turnEnded) return;
+      turnEnded = true;
+      _cancelStreamIdleWatch();
 
       final msg = findStreamingMessage();
       if (msg != null) {
@@ -1619,11 +1636,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         });
       }
 
-      setState(() {
-        _isStreaming = false;
-        _isLoading = false;
-        _resetAgentActivityLine();
-      });
+      _releaseStreamingState();
 
       final String? caption = errorKey != null
           ? tr(errorKey)
@@ -1636,11 +1649,21 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     /// first frame and re-armed on every parsed frame, it ends the turn
     /// when the stream goes silent past the turn budget.
     void armStreamIdleWatch() {
-      if (turnCompleted) return;
-      _streamIdleTimer?.cancel();
+      if (turnEnded) return;
+      _cancelStreamIdleWatch();
       _streamIdleTimer = Timer(
         _turnStreamBudget,
         () => failTurn(errorKey: 'chatbot.streamTimeout'),
+      );
+    }
+
+    /// One policy for a server error frame, live or buffered: its prose
+    /// fills an empty turn, and a frame without prose falls back to the
+    /// generic localized caption.
+    void failFromErrorFrame(String message) {
+      failTurn(
+        message: message.isEmpty ? null : message,
+        errorKey: message.isEmpty ? 'chatbot.processingError' : null,
       );
     }
 
@@ -1648,8 +1671,8 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     /// metadata, releases the streaming state and records the turn as
     /// completed.
     void finalizeTurn() {
-      if (turnSettled || turnCompleted) return;
-      turnCompleted = true;
+      if (turnEnded) return;
+      turnEnded = true;
       // The answer-translation OUTCOME, PRESENCE-KEYED (the
       // vocabulary the restore reads — isTranslationFailed): the
       // key is present only when a translation was actually
@@ -1719,11 +1742,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         });
       }
 
-      setState(() {
-        _isStreaming = false;
-        _isLoading = false;
-        _resetAgentActivityLine();
-      });
+      _releaseStreamingState();
 
       // NOTE: _activeServiceLabels is NOT cleared here. Quick Help is a
       // persistent mode (parity with web: the selection stays in
@@ -1748,7 +1767,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
           .transform(utf8.decoder)
           .listen(
             (chunk) {
-              if (!mounted || turnSettled || turnCompleted) return;
+              if (!mounted || turnEnded) return;
               final events = parser.parseChunk(chunk);
               // Only real frames reset the watch: SSE comments (the
               // backend's keepalives) parse to no event and must not keep
@@ -1758,11 +1777,9 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                 final msg = findStreamingMessage();
                 if (msg == null) {
                   // The placeholder was dropped (a reset or a new turn):
-                  // the silence watch and the request go with it.
-                  _streamIdleTimer?.cancel();
-                  _streamIdleTimer = null;
-                  _abortTurnRequest();
-                  _streamSubscription?.cancel();
+                  // the silence watch, the request and the subscription
+                  // go with it.
+                  _abandonTurn();
                   return;
                 }
                 switch (event) {
@@ -1856,8 +1873,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                     // finalized now, so a connection kept open past the
                     // last frame can neither flip a finished answer to
                     // errored nor leave the streaming state pending.
-                    _streamIdleTimer?.cancel();
-                    _streamIdleTimer = null;
+                    _cancelStreamIdleWatch();
                     // Close the request for real FIRST: the abort's
                     // injected error reaches onError asynchronously, after
                     // the finalize below has marked the turn completed.
@@ -1871,12 +1887,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                     // failStream stops consuming here): finalize as
                     // errored, never as a normal "No response" answer.
                     debugPrint('[SSE] Error event: $message ($code)');
-                    failTurn(
-                      message: message.isEmpty ? null : message,
-                      errorKey: message.isEmpty
-                          ? 'chatbot.processingError'
-                          : null,
-                    );
+                    failFromErrorFrame(message);
                     return;
                 }
               }
@@ -1884,12 +1895,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
             onDone: () {
               // A settled or completed turn already finalized itself; its
               // stream's end must not re-stamp the message.
-              if (!mounted || turnSettled || turnCompleted) return;
-              _streamIdleTimer?.cancel();
-              _streamIdleTimer = null;
+              if (!mounted || turnEnded) return;
+              _cancelStreamIdleWatch();
               // A buffered done makes the frames after it in the same
               // buffer post-terminal: the web stops reading at done.
-              bool flushDoneSeen = false;
+              flushLoop:
               for (final event in parser.flush()) {
                 switch (event) {
                   case SseChunkEvent(:final content):
@@ -1899,7 +1909,6 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                     :final translationFailed,
                     :final queryTranslationStatus,
                   ):
-                    flushDoneSeen = true;
                     streamQueryId = queryId;
                     answerTranslationFailed = translationFailed;
                     // The V05 status rides the done frame (the metadata frame
@@ -1909,6 +1918,8 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                     if (queryTranslationStatus != null) {
                       streamAnswerTranslationStatus = queryTranslationStatus;
                     }
+                    // Terminal: nothing buffered after done is read.
+                    break flushLoop;
                   case SseMetadataEvent(
                     :final sourceDocuments,
                     :final confidenceScore,
@@ -1931,7 +1942,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                     translationMode = 'post-stream';
                   case SseErrorEvent(:final message, :final code):
                     debugPrint('[SSE] Error event (flush): $message ($code)');
-                    if (!flushDoneSeen) streamErrorMessage = message;
+                    streamErrorMessage = message;
                   case SseAgentActivityEvent():
                     // Buffered activity/verdict frames surface at the
                     // turn's end, where the line is already gone: accepted
@@ -1950,23 +1961,14 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
               // A buffered error frame is the turn's outcome too: the
               // stream ended on a failure, not on a completed answer.
               if (streamErrorMessage != null) {
-                failTurn(
-                  message: streamErrorMessage!.isEmpty
-                      ? null
-                      : streamErrorMessage,
-                  errorKey: streamErrorMessage!.isEmpty
-                      ? 'chatbot.processingError'
-                      : null,
-                );
+                failFromErrorFrame(streamErrorMessage!);
                 return;
               }
 
               finalizeTurn();
-              // The turn completed: its request needs no abort.
-              _turnAbort = null;
             },
             onError: (error) {
-              if (!mounted || turnCompleted) return;
+              if (!mounted || turnEnded) return;
               debugPrint('[SSE] Stream error: $error');
               // A transport failure: the turn ended without an answer
               // frame, so it is errored with the generic caption (the web
@@ -1990,9 +1992,6 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   void _failOpenTurn(Object e) {
     if (!mounted) return;
     setState(() {
-      _isStreaming = false;
-      _isLoading = false;
-      _resetAgentActivityLine();
       _messages.add({
         'id': 'stream_${DateTime.now().millisecondsSinceEpoch}',
         'role': 'assistant',
@@ -2002,6 +2001,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         'isError': true,
       });
     });
+    _releaseStreamingState();
     NotificationService.error(_failureMessage(e));
   }
 
@@ -2047,9 +2047,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       _agentPauseDeciding = true;
     });
 
-    _abortTurnRequest();
-    _streamSubscription?.cancel();
-    _streamSubscription = null;
+    _abandonTurn();
 
     final pause = message['agentPause'];
     final queryId = message['queryId'] as String;

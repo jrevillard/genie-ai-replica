@@ -1620,5 +1620,34 @@ describe('UserProvisioningService', () => {
       const { logger } = require('../../shared-lib');
       expect(logger.info).not.toHaveBeenCalledWith(expect.stringContaining('User re-activated'));
     });
+
+    it('does not log a reactivation when the FIRST-read gate passes but the stacked race lands active', async () => {
+      // The first-read sibling of the stale-flag shape: the first read names
+      // a soft-deleted document, the reactivation gate PASSES — and the
+      // write then races a concurrent duplicate INSERT (1210); the second
+      // recovery's re-read names the ACTIVE duplicate and the re-targeted
+      // write reactivates nothing. The audit claim must wait for the write
+      // outcome: no 'User re-activated' line at gate time, and none at the
+      // end of the run either.
+      const deletedTarget = { _key: 'user-1', iss_sub: 'iss/sub-1', email: 'test@test.com', deleted: true };
+      const activeWinner = { _key: 'user-1', iss_sub: 'iss/sub-1', email: 'test@test.com', deleted: false };
+      mockDb.query
+        .mockResolvedValueOnce(createMockCursor([])) // tombstone — miss
+        .mockResolvedValueOnce(createMockCursor([deletedTarget])) // the identity read names the soft-deleted document — gate passes
+        .mockRejectedValueOnce(Object.assign(new Error('unique constraint violated'), { errorNum: 1210, code: 409 })) // the reactivation write is refused
+        .mockResolvedValueOnce(createMockCursor([activeWinner])) // the second recovery's re-read names it ACTIVE
+        .mockResolvedValueOnce(createMockCursor([{ new: activeWinner, old: activeWinner }])) // the UPDATE on the active document lands
+        .mockResolvedValueOnce(createMockCursor([])); // post-write re-check — miss
+      mockCheckUserStatusInKeycloak.mockResolvedValue({ active: true, disabled: false });
+
+      const result = await userProvisioningService.provisionUser(token, AUTH);
+      expect(result.deleted).toBe(false);
+
+      const { logger } = require('../../shared-lib');
+      // Fails on the pre-fix code: the gate-time line claimed the
+      // reactivation before any write landed.
+      expect(logger.info).not.toHaveBeenCalledWith(expect.stringContaining('User re-activated'));
+      expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('User profile updated'));
+    });
   });
 });

@@ -602,13 +602,18 @@ const userProvisioningService = {
     // iss_sub, so the read and the keyed write agree on which document.
     let targetUser = await provisioningStoreFor(db).findByIdentity(issSub);
 
-    const isReactivation = !!targetUser && targetUser.deleted === true;
+    let isReactivation = !!targetUser && targetUser.deleted === true;
     if (isReactivation) {
       const refused = await gateReactivation(authContext, issSub, targetUser, epochAtStart, 'Reactivation');
       if (refused) {
         return refused;
       }
-      logger.info(`[UserProvisioning] User re-activated: ${issSub}`);
+      // No audit line HERE: the claim must wait for the write outcome — a
+      // stacked 1210 race can end this run on an ACTIVE target whose
+      // re-targeted write reactivates nothing, and a gate-time line would
+      // over-claim exactly like the stale-flag bug #2935 fixed. The
+      // end-of-run classification below logs the reactivation when a write
+      // actually landed.
     }
 
     // Whether a recovery arm rediscovered a soft-deleted document and its
@@ -755,17 +760,19 @@ const userProvisioningService = {
         }
         Object.assign(updateDoc, REACTIVATION_FIELDS);
         raceReactivation = true;
-      } else if (raceReactivation && !(targetUser && targetUser.deleted === true)) {
-        // The stacked second race (#2935): an EARLIER arm on this run (the
-        // legacy migration's 1210 recovery) set the flag on a soft-deleted
-        // target, and THIS recovery's re-read names an ACTIVE document or
-        // nothing at all — the re-targeted write reactivates nothing. Clear
-        // the stale flag so the end-of-run audit log claims only
-        // reactivations that happened. The reactivation fields an earlier
-        // arm already merged into updateDoc are idempotent no-ops on a
-        // never-deleted document (and unused on the INSERT fall-through),
-        // so only the audit trail needs the correction.
+      } else if ((raceReactivation || isReactivation) && !(targetUser && targetUser.deleted === true)) {
+        // The stacked second race (#2935 + the first-read sibling): a stale
+        // reactivation prediction — the raceReactivation flag an EARLIER arm
+        // set on a soft-deleted target, or the first-read gate's
+        // isReactivation — and THIS recovery's re-read names an ACTIVE
+        // document or nothing at all, so the re-targeted write reactivates
+        // nothing. Clear the stale flag so the end-of-run audit log claims
+        // only reactivations that happened. The reactivation fields already
+        // merged into updateDoc are idempotent no-ops on a never-deleted
+        // document (and unused on the INSERT fall-through), so only the
+        // audit trail needs the correction.
         raceReactivation = false;
+        isReactivation = false;
       }
       result = await write();
     }
@@ -806,8 +813,12 @@ const userProvisioningService = {
       _cache.set(issSub, { user, expiresAt: Date.now() + CACHE_TTL_MS });
     }
 
-    // Log differentiated events
-    if (raceReactivation) {
+    // Log differentiated events — the reactivation claim fires ONLY here,
+    // after a write landed: either a recovery arm reactivated a rediscovered
+    // document (raceReactivation) or the first read named a soft-deleted
+    // document and the run's writes carried it to active (isReactivation —
+    // cleared above when a stacked race's re-read names a live target).
+    if (raceReactivation || isReactivation) {
       logger.info(`[UserProvisioning] User re-activated: ${issSub}`);
     } else if (!isReactivation && result.created) {
       logger.info(`[UserProvisioning] User provisioned: ${issSub}`);

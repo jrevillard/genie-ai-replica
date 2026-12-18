@@ -542,11 +542,14 @@ async function proxyAgentRun({
     if (parsed === CLIENT_GONE) {
       return;
     }
-    logger.error('AgentFrameWriter.upstream_status_error', { queryId, status });
+    // The upstream body's message is NOT relayed on this catch-all: at an
+    // unrecognized status its authorship is unverified (it can be a
+    // downstream proxy's transport diagnostic naming an internal host and
+    // port). The status is the client-visible fact; the body stays in the
+    // log for the operator.
+    logger.error('AgentFrameWriter.upstream_status_error', { queryId, status, body: parsed });
     streamFinished = true;
-    return res
-      .status(502)
-      .json({ error: 'AGENT_SERVICE_UNAVAILABLE', message: parsed?.message || `agent service answered ${status}` });
+    return res.status(502).json({ error: 'AGENT_SERVICE_UNAVAILABLE', message: `agent service answered ${status}` });
   }
 
   const stream = response.data;

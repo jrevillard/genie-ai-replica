@@ -919,7 +919,12 @@ describe('POST /api/queries/stream — pre-stream refusals (JSON, before any SSE
     expect(response.body).toEqual({ error: 'invalid_run_request' });
   });
 
-  it('an unexpected upstream status answers 502 before any SSE byte', async () => {
+  it('an unexpected upstream status answers 502 before any SSE byte, with the masked status sentence', async () => {
+    // The catch-all covers every unrecognized status, where the upstream
+    // body's authorship is unverified: its message is never relayed (it can
+    // be a downstream transport diagnostic naming an internal host and
+    // port) — the status is the client-visible fact, the body stays in the
+    // log.
     setupAgentQuery();
     axios.post.mockResolvedValue({ status: 500, headers: {}, data: dataStream('{"message":"kaboom"}') });
 
@@ -930,7 +935,12 @@ describe('POST /api/queries/stream — pre-stream refusals (JSON, before any SSE
 
     expect(response.status).toBe(502);
     expect(response.body.error).toBe('AGENT_SERVICE_UNAVAILABLE');
-    expect(response.body.message).toBe('kaboom');
+    expect(response.body.message).toBe('agent service answered 500');
+    const { logger } = require('../mocks/shared-lib');
+    expect(logger.error).toHaveBeenCalledWith(
+      'AgentFrameWriter.upstream_status_error',
+      expect.objectContaining({ status: 500, body: { message: 'kaboom' } })
+    );
   });
 
   it('a connect failure before the stream answers 502 with the masked message, raw text in the log', async () => {
@@ -2956,7 +2966,14 @@ describe('proxyAgentRun — posture failures (401 propagates, others fail closed
 
     expect(res.statusCode).toBe(502);
     expect(res.jsonBody.error).toBe('AGENT_SERVICE_UNAVAILABLE');
-    expect(res.jsonBody.message).toBe('route nope');
+    // The catch-all masks the upstream body's message (unverified
+    // authorship at an unrecognized status); the status is the sentence.
+    expect(res.jsonBody.message).toBe('agent service answered 404');
+    const { logger } = require('../mocks/shared-lib');
+    expect(logger.error).toHaveBeenCalledWith(
+      'AgentFrameWriter.upstream_status_error',
+      expect.objectContaining({ status: 404, body: { error: 'Not Found', message: 'route nope' } })
+    );
   });
 });
 

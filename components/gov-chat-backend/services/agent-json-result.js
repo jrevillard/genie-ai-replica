@@ -345,8 +345,13 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
   if (status !== 200 || !response.data) {
     const { parsed } = await readUpstreamBody(response.data, status);
     clearDeadline();
-    logger.error('AgentJsonResult.upstream_status_error', { queryId, status });
-    throw unavailable(parsed?.message || `agent service answered ${status}`, 502);
+    // The upstream body's message is NOT relayed on this catch-all: at an
+    // unrecognized status its authorship is unverified (it can be a
+    // downstream proxy's transport diagnostic naming an internal host and
+    // port). The status is the client-visible fact; the body stays in the
+    // log for the operator.
+    logger.error('AgentJsonResult.upstream_status_error', { queryId, status, body: parsed });
+    throw unavailable(`agent service answered ${status}`, 502);
   }
 
   // ── seam aggregation. The stream is finished from the BFF's perspective
@@ -533,7 +538,11 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     // stays in the log line above — the client gets the same sentence the
     // close-only ending answers (SEAM_SPOKE_CUT_MESSAGE). A stream that
     // never spoke is answered by the event-less gate below instead.
-    failure = unavailable(SEAM_SPOKE_CUT_MESSAGE);
+    // The STATUS tells the client who failed: a genuine transport death is
+    // an upstream failure (502); 504 stays for the BFF-attributed deadline
+    // teardown (the aborted case), so a retry policy or monitor keyed on
+    // 504 never reads this rapid death as a timeout of its own making.
+    failure = unavailable(SEAM_SPOKE_CUT_MESSAGE, controller.signal.aborted ? 504 : 502);
     // The upstream died before the final metadata: the doc
     // keeps its versions and reads `interrupted`. Latched — a deadline
     // fire's `timed_out` is never overwritten by the abort's teardown.
@@ -589,7 +598,10 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     // Idempotent, like the run_error path: the agent must not keep
     // working behind a consumer that gave up on the stream.
     controller.abort();
-    throw unavailable(SEAM_NO_ANSWER_MESSAGE);
+    // Same status rule as the spoke failure above: a transport death is the
+    // upstream's failure (502), everything else (a clean silent end, the
+    // deadline's abort) keeps the silent-run default (504).
+    throw unavailable(SEAM_NO_ANSWER_MESSAGE, transportFailed ? 502 : 504);
   }
   if (failure) {
     throw failure;

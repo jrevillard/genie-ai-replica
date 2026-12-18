@@ -1646,7 +1646,8 @@ class QueryService {
         basicQueryDoc.plan = queryData.plan;
       }
 
-      logger.debug('QueryService.saving_query_document', { basicQueryDoc });
+      // Field names only: the doc carries the user's messages and text.
+      logger.debug('QueryService.saving_query_document', { fields: Object.keys(basicQueryDoc) });
       const query = await this.queryStore.saveQuery(basicQueryDoc);
       const queryId = query._key;
       logger.info('QueryService.query_created', { queryId });
@@ -2224,7 +2225,8 @@ class QueryService {
         description: queryData.description || ''
       };
 
-      logger.debug('QueryService.saving_query_with_criteria', { basicQueryDoc });
+      // Field names only: the doc carries the user's messages and text.
+      logger.debug('QueryService.saving_query_with_criteria', { fields: Object.keys(basicQueryDoc) });
       const query = await this.queryStore.saveQuery(basicQueryDoc);
       logger.info('QueryService.query_saved', {
         queryId: query._key,

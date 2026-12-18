@@ -1322,7 +1322,13 @@ module.exports = (queryService) => {
       const query = await queryService.createQuery(queryData, { authorization: req.headers.authorization }, options);
       res.status(201).json(query);
     } catch (error) {
-      logger.error(`Error creating query: ${error.message}`, { stack: error.stack });
+      // A caller error is an expected outcome, not a fault: the admin
+      // error-rate tile counts ERROR lines.
+      if (isClientError(error)) {
+        logger.warn(`Error creating query: ${error.message}`);
+      } else {
+        logger.error(`Error creating query: ${error.message}`, { stack: error.stack });
+      }
       // Review 2026-10-29 round 3: a bearer failure caught while resolving the
       // OKF fan-out posture (OkfAuthzUnauthorizedError, statusCode 401)
       // propagates — the same error already maps to 401 on the streaming path;

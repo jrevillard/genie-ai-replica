@@ -851,10 +851,17 @@ class ChatHistoryService {
           responseType: 'primary'
         });
 
-        // Link query to the assistant's message
-        await this.linkQueryToConversation(queryId, conversation._key, assistantMessage._key, {
-          responseType: 'primary'
-        });
+        // Link query to the assistant's message. The conversation and both
+        // messages are already stored: a link failure must not answer 500
+        // (a client retry would create a SECOND conversation with duplicate
+        // messages), and the link is idempotent if it is retried.
+        try {
+          await this.linkQueryToConversation(queryId, conversation._key, assistantMessage._key, {
+            responseType: 'primary'
+          });
+        } catch (linkError) {
+          logger.warn(`Failed to link query ${queryId} to conversation ${conversation._key}: ${linkError.message}`);
+        }
 
         logger.info(`Created conversation ${conversation._key} from query ${queryId} with response`);
 

@@ -1238,6 +1238,43 @@ describe('ChatHistoryService', () => {
       expect(result).toBeDefined();
     });
 
+    it('does not fail the stored conversation when the query link rejects', async () => {
+      const mockQueriesColl = createMockCollection();
+      mockQueriesColl.document.mockResolvedValueOnce({
+        _key: 'query-1',
+        userId: 'user-1',
+        text: 'Tax question',
+        timestamp: '2026-01-01T00:00:00.000Z'
+      });
+      mockDb.collection.mockImplementation((name) => {
+        if (name === 'queries') return mockQueriesColl;
+        const map = {
+          conversations: mockConversations,
+          messages: mockMessages,
+          userConversations: mockUserConversations,
+          queryMessages: mockQueryMessages,
+          folders: mockFolders,
+          userFolders: mockUserFolders,
+          folderConversations: mockFolderConversations,
+          conversationCategories: mockConversationCategories
+        };
+        return map[name] || createMockCollection();
+      });
+      mockDb.query.mockResolvedValueOnce(createMockCursor(['user-1'])).mockResolvedValue(createMockCursor([]));
+      const { logger } = require('../../shared-lib');
+      jest.spyOn(chatHistoryService, 'linkQueryToConversation').mockRejectedValue(new Error('edge hiccup'));
+
+      await expect(
+        chatHistoryService.createConversationFromQuery('query-1', 'user-1', {
+          userKey: 'user-1',
+          responseText: 'answer'
+        })
+      ).resolves.toBeDefined();
+      // The conversation and both messages are stored: a 500 here would make
+      // a retry create a second conversation with duplicate messages.
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('edge hiccup'));
+    });
+
     it('should throw NotFoundError when query not found', async () => {
       mockDb.query.mockResolvedValueOnce(createMockCursor([]));
       await expect(chatHistoryService.createConversationFromQuery('missing', 'user-1')).rejects.toThrow(

@@ -75,7 +75,10 @@ async function main() {
 
   const tok = await adminToken();
   // the realm doc-repo validates against
-  let res = await admin(tok, '', { method: 'POST', body: JSON.stringify({ realm: REALM, enabled: true }) });
+  let res = await admin(tok, '', {
+    method: 'POST',
+    body: JSON.stringify({ realm: REALM, enabled: true, accessTokenLifespan: 3600 })
+  });
   if (!res.ok && res.status !== 409) throw new Error(`realm: ${res.status}`);
   // a public direct-grant client
   res = await admin(tok, `/${REALM}/clients`, {

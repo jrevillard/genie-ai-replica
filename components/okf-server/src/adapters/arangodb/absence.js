@@ -110,6 +110,15 @@ function isDuplicateCollection(err) {
 }
 
 /**
+ * A missing graph definition answers errorNum 1924 (riding HTTP 404) on both
+ * the graph handle and the gharial route. isArangoNotFound deliberately covers
+ * only the document-level absence, so the graph spelling is classified here.
+ */
+function isGraphGone(err) {
+  return isArangoNotFound(err) || !!(err && err.errorNum === 1924);
+}
+
+/**
  * Document read that maps absence to null and rethrows everything else -
  * the fetch-then-classify copy the arangodb stores share, in one place.
  * A store whose read projects or classifies differently keeps its own (the
@@ -157,6 +166,7 @@ module.exports = {
   isArangoNotFound,
   isArangoConflict,
   isArangoCollectionNotFound,
+  isGraphGone,
   isArangoUniqueViolation,
   isDuplicateCollection,
   fetchDocOrNull,

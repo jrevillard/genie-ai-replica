@@ -4693,18 +4693,29 @@ describe('the backing-service images are version-aligned across compose, chart a
     return [...found].sort();
   };
 
+  // Every occurrence is pinned, per file: a pin rewritten to `latest` (or
+  // deleted) is red, not merely absent from an equality set.
+  const pinsOf = (pattern) => {
+    const rows = [];
+    for (const rel of ['docker-compose.yaml', 'charts/genieai-umbrella/values.yaml', '.gitlab-ci.yml', ...templateFiles]) {
+      for (const m of read(rel).matchAll(pattern)) rows.push([rel, m[1]]);
+    }
+    return rows;
+  };
+
   test('keycloak', () => {
-    // compose + chart pin it, and the CI service container must match
-    expect(versionsOf(/keycloak\/keycloak:(\d[\w.-]*)/g)).toEqual(['26.8.2']);
+    const pins = pinsOf(/keycloak\/keycloak:([\w.-]+)/g);
+    expect(pins.length).toBeGreaterThanOrEqual(3); // compose, chart value and/or template, CI
+    for (const [rel, version] of pins) expect(`${rel}=${version}`).toMatch(/=26\.8\.2$/);
   });
 
   test('arangodb', () => {
-    // the root compose, the arango component compose and both CI gates
-    for (const rel of ['components/arangodb/compose.yaml']) {
-      expect(read(rel)).toMatch(/arangodb:3\.12\.14/);
-    }
     // a version triple only - `arangodb:8529` is a port, not an image
-    expect(versionsOf(/arangodb:(\d+\.\d+\.\d+)/g)).toEqual(['3.12.14']);
+    const pins = pinsOf(/arangodb:(\d+\.\d+\.\d+)/g);
+    expect(pins.length).toBeGreaterThanOrEqual(4); // root compose, component compose, chart template(s), CI
+    for (const [rel, version] of pins) expect(`${rel}=${version}`).toMatch(/=3\.12\.14$/);
+    // the component compose is a pinned file too (its image line, not a comment)
+    expect(read('components/arangodb/compose.yaml')).toMatch(/^\s*image:\s*library\/arangodb:3\.12\.14/m);
   });
 });
 

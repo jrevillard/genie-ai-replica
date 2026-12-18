@@ -11,7 +11,7 @@
 
 const { aql } = require('arangojs');
 const { assertPort } = require('../../domain/port-check');
-const { isArangoNotFound, isArangoCollectionNotFound, fetchDocOrNull } = require('./absence');
+const { isArangoNotFound, isArangoCollectionNotFound, isGraphGone, fetchDocOrNull } = require('./absence');
 
 function createGraphRetractStore({ getDb }) {
   const store = {
@@ -37,7 +37,7 @@ function createGraphRetractStore({ getDb }) {
         // route (riding HTTP 404). isArangoNotFound deliberately covers only
         // the document-level absence, so the graph spelling is classified
         // here - a graph that is already gone is a clean no-op.
-        if (!isArangoNotFound(err) && !(err && err.errorNum === 1924)) throw err;
+        if (!isGraphGone(err)) throw err;
         return false;
       }
     },

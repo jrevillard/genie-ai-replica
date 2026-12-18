@@ -9,12 +9,7 @@
 // import carried now travel here).
 
 const { assertPort } = require('../../domain/port-check');
-const { isArangoNotFound, isArangoCollectionNotFound } = require('./absence');
-
-// A missing graph definition answers errorNum 1924 (riding HTTP 404) on both
-// the graph handle and the gharial route. isArangoNotFound deliberately covers
-// only the document-level absence, so the graph spelling is classified here.
-const isGraphGone = (err) => isArangoNotFound(err) || !!(err && err.errorNum === 1924);
+const { isArangoNotFound, isArangoCollectionNotFound, isGraphGone } = require('./absence');
 
 function createGraphLifecycleStore({ getDb }) {
   const store = {

@@ -263,3 +263,6 @@ HF-Tokens.txt
 
 # local ansible-rendered GPU-node smoke configs (deploy-time artifacts)
 configs/nginx-gpu/
+
+# The CI bootstrap's env (bearer token) - never commit it
+components/okf-server/docrepo.env

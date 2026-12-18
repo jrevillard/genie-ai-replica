@@ -277,8 +277,11 @@ class ChatHistoryService {
             userId: messageData.userId
           });
         } catch (error) {
-          logger.error(`Failed to create queryMessages edge:`, error);
-          throw error;
+          // The message is already persisted: failing the request would answer
+          // 500 for a stored message, and a client retry would store it a
+          // second time. The edge is healed when the query completes
+          // (linkQueryToConversation's idempotent ensureMessageQueryLink).
+          logger.warn(`Failed to create queryMessages edge for query ${messageData.queryId}: ${error.message}`);
         }
       }
 

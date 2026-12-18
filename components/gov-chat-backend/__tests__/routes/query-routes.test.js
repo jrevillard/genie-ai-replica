@@ -7,7 +7,7 @@ process.env.CHATQNA_STREAM_TIMEOUT = '5000';
 
 const { Readable } = require('stream');
 const translationService = require('../../src/host/chat/translation-service');
-const { AppError, NotFoundError } = require('../../src/domain/errors');
+const { AppError, NotFoundError, ValidationError } = require('../../src/domain/errors');
 
 // Mock shared-lib — virtual because it only exists after Docker packaging
 jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: true });
@@ -1450,6 +1450,19 @@ describe('POST /', () => {
 
     expect(response.status).toBe(500);
     expect(response.body.message).toBe('Create failed');
+  });
+
+  it('a caller validation error answers its own 400, not the 500 fault class', async () => {
+    // The request is invalid (a required field is missing): the deployment is
+    // up and answered, so a 500 would mark it down in the web client.
+    queryService.createQuery.mockRejectedValue(
+      new ValidationError('Missing required query data from frontend. Fields: messages')
+    );
+
+    const response = await authPost('/api/queries', { sessionId: 's1' });
+
+    expect(response.status).toBe(400);
+    expect(response.body.message).toContain('Missing required query data');
   });
 
   it('maps a typed error through its own statusCode and code', async () => {
@@ -3113,7 +3126,8 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
     const response = await authDecide('q1', 'pause-123', { decision: DECISION });
 
     expect(response.status).toBe(500);
-    expect(response.body.message).toBe('connection reset by peer');
+    // The raw text stays in the log: the client gets a fixed sentence.
+    expect(response.body.message).toBe('Internal server error');
     expect(response.body.error).toBeUndefined();
     expect(axios.post).not.toHaveBeenCalled();
   });
@@ -3517,7 +3531,7 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
     const response = await authDecide('q1', 'pause-123', { decision: DECISION });
 
     expect(response.status).toBe(500);
-    expect(response.body.message).toBe('db down');
+    expect(response.body.message).toBe('Internal server error');
   });
 
   it('the agent’s pre-stream 422 resume refusal reaches the client verbatim, consuming nothing', async () => {

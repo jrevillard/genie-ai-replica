@@ -989,11 +989,16 @@ module.exports = (queryService) => {
         return;
       }
       if (error.statusCode === 401) {
+        // A typed auth refusal (the bearer is invalid or expired): its own
+        // message is the client's to read.
         res.status(401).json({ error: 'UNAUTHENTICATED', message: error.message });
       } else if (error.statusCode && error.code) {
         res.status(error.statusCode).json({ error: error.code, message: error.message });
       } else {
-        res.status(500).json({ message: error.message });
+        // The raw text is already in the log line above (the operator's
+        // diagnostic): the client gets a fixed sentence, never internal
+        // detail from a throw below the relay.
+        res.status(500).json({ message: 'Internal server error' });
       }
     }
   });
@@ -1347,6 +1352,12 @@ module.exports = (queryService) => {
       // carries `body`, never `code`).
       if (error.statusCode && error.code) {
         return res.status(error.statusCode).json({ error: error.code, message: error.message });
+      }
+      // A CALLER error without a machine code (a ValidationError): it names
+      // what the caller must fix, so it keeps its own status and message.
+      // No query id exists yet: the failure precedes the query's creation.
+      if (respondTypedError(res, error, 'QueryService.create_query_client_error')) {
+        return;
       }
       res.status(500).json({ message: error.message });
     }

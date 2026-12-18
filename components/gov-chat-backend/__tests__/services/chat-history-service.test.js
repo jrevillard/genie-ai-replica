@@ -446,6 +446,25 @@ describe('ChatHistoryService', () => {
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('db hiccup'));
     });
 
+    it('does not fail the message when the query edge write rejects', async () => {
+      mockDb.query.mockResolvedValue(createMockCursor([{ sequence: 0 }]));
+      const { logger } = require('../../shared-lib');
+      jest
+        .spyOn(chatHistoryService.conversationStore, 'appendQueryToConversation')
+        .mockRejectedValue(new Error('edge hiccup'));
+
+      await expect(
+        chatHistoryService.addMessage({
+          conversationId: 'conv-1',
+          content: 'Hello',
+          sender: 'bot',
+          queryId: 'q-1'
+        })
+      ).resolves.toBeDefined();
+      // The message is stored: a 500 here would make a retry duplicate it.
+      expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('edge hiccup'));
+    });
+
     it('should throw when conversationId is missing', async () => {
       await expect(chatHistoryService.addMessage({ content: 'Hello', sender: 'user' })).rejects.toThrow();
     });

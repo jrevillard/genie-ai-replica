@@ -1542,7 +1542,9 @@ class QueryService {
     const startTime = Date.now();
     try {
       logger.info('QueryService.create_query_start');
-      logger.info(`[DEBUG] Received full request payload from frontend: ${JSON.stringify(queryData, null, 2)}`);
+      // The request is NEVER logged: its messages are the user's chat content
+      // and the log store keeps them for the whole retention period. The
+      // validation lines below name fields, never values.
 
       const backendMode = process.env.CONTEXT_OPTION || 'conversation-with-context-labels';
       logger.info(`[DEBUG] Backend is configured in "${backendMode}" mode.`);
@@ -1554,14 +1556,14 @@ class QueryService {
         logger.warn('[DEBUG] Validation FAILED: userId is missing.');
         missingFields.push('userId');
       } else {
-        logger.info(`[DEBUG] Validation PASSED: userId is present (${queryData.userId}).`);
+        logger.info('[DEBUG] Validation PASSED: userId is present.');
       }
 
       if (!queryData.sessionId) {
         logger.warn('[DEBUG] Validation FAILED: sessionId is missing.');
         missingFields.push('sessionId');
       } else {
-        logger.info(`[DEBUG] Validation PASSED: sessionId is present (${queryData.sessionId}).`);
+        logger.info('[DEBUG] Validation PASSED: sessionId is present.');
       }
 
       // --- FIX: START messages VALIDATION ---
@@ -1593,7 +1595,10 @@ class QueryService {
       if (missingFields.length > 0) {
         const errorMsg = `Missing required query data from frontend. Fields: ${missingFields.join(', ')}`;
         logger.error('QueryService.missing_required_data', { missingFields: missingFields.join(', ') });
-        throw new Error(errorMsg);
+        // A TYPED caller error: the request is invalid and the message names
+        // what to fix. The route renders it with its own 400, never the 500
+        // "unexpected server fault" class.
+        throw new ValidationError(errorMsg);
       }
       logger.info('[DEBUG] All validations passed successfully.');
 
@@ -1706,7 +1711,6 @@ class QueryService {
         opeaResponseTime = Date.now() - opeaStartTime + Math.floor(Math.random() * 200); // Simulate network delay
 
         logger.info(`[DEBUG] Mock response generated in ${opeaResponseTime}ms.`);
-        logger.info(`[DEBUG] Mock Response Content: ${opeaResponseContent}`);
         logger.info(`[DEBUG] Mock Metadata: ${JSON.stringify(opeaMetadata, null, 2)}`);
       } else {
         // *** EXISTING OPEA CALL LOGIC (NOW USING WORKER THREAD) ***
@@ -1753,7 +1757,6 @@ class QueryService {
         await this._attachFanoutCarrier(opeaPayload, headers, queryId, queryData);
 
         logger.info('[DEBUG] Sending request to OPEA via Worker Thread...');
-        logger.info(`[DEBUG] OPEA Payload: ${JSON.stringify(opeaPayload, null, 2)}`);
 
         // Inject traceparent from active OTel context so OPEA services join the distributed trace
         const traceHeaders = {};
@@ -1767,7 +1770,6 @@ class QueryService {
         opeaMetadata = workerResult.metadata;
 
         logger.info(`[DEBUG] Worker thread returned result in ${opeaResponseTime}ms.`);
-        logger.info(`[DEBUG] OPEA Response Content: ${opeaResponseContent}`);
         logger.info(`[DEBUG] OPEA Metadata: ${JSON.stringify(opeaMetadata, null, 2)}`);
       }
 

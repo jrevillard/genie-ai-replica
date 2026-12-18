@@ -1509,6 +1509,31 @@ describe('UserProvisioningService', () => {
       expect(updateDoc).toMatchObject({ deleted: false, deletedAt: null, active: true });
     });
 
+    it('logs the reactivation when a recovery-arm gate passes (#2889)', async () => {
+      // The first read saw nothing, so the first-read gate's own
+      // 'User re-activated' line never fired: the end-of-run classification
+      // must log the recovery-arm reactivation or the #1438 audit story
+      // loses the trail of a cleared admin disable.
+      const { logger } = require('../../shared-lib');
+      const deletedWinner = { _key: 'user-1', iss_sub: 'iss/sub-1', email: 'test@test.com', deleted: true };
+      mockDb.query
+        .mockResolvedValueOnce(createMockCursor([])) // tombstone — miss
+        .mockResolvedValueOnce(createMockCursor([])) // iss_sub read — miss
+        .mockResolvedValueOnce(createMockCursor([])) // legacy lookup — miss
+        .mockRejectedValueOnce(Object.assign(new Error('unique constraint violated'), { errorNum: 1210, code: 409 })) // INSERT refused
+        .mockResolvedValueOnce(createMockCursor([deletedWinner])) // the re-read names the deleted winner
+        .mockResolvedValueOnce(
+          createMockCursor([
+            { new: { ...deletedWinner, deleted: false, deletedAt: null, active: true }, old: deletedWinner }
+          ])
+        ) // UPDATE by the winner's _key
+        .mockResolvedValueOnce(createMockCursor([])); // post-write re-check — miss
+      mockCheckUserStatusInKeycloak.mockResolvedValue({ active: true, disabled: false });
+
+      await userProvisioningService.provisionUser(token, AUTH);
+      expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('User re-activated'));
+    });
+
     it('answers the gate refusal when the recovery re-read names a soft-deleted document (#2889)', async () => {
       // Keycloak does not confirm the account enabled: the recovery refuses
       // like the first-read gate — the blocked document is served and no

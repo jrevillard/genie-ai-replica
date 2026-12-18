@@ -611,11 +611,12 @@ const userProvisioningService = {
       logger.info(`[UserProvisioning] User re-activated: ${issSub}`);
     }
 
-    // Whether the migration arm's 1210 recovery rediscovered a soft-deleted
-    // provisioned document and gated it (#2889): the updateDoc below must
-    // then carry the reactivation fields, though the FIRST read named
-    // nothing.
-    let migrationReactivation = false;
+    // Whether a recovery arm rediscovered a soft-deleted document and its
+    // reactivation gate PASSED (#2889): the updateDoc below must then carry
+    // the reactivation fields though the FIRST read named nothing, and the
+    // end-of-run classification must log the reactivation — the first-read
+    // gate's own 'User re-activated' line never fires on these paths.
+    let raceReactivation = false;
 
     // Migrate legacy user: if a user without iss_sub shares the same email,
     // update it with iss_sub so the write below updates it instead of
@@ -638,6 +639,7 @@ const userProvisioningService = {
           if (refused) {
             return refused;
           }
+          raceReactivation = true;
         }
         logger.info(`[UserProvisioning] Migrating legacy user ${legacyUser._key} → iss_sub: ${issSub}`);
         try {
@@ -674,7 +676,7 @@ const userProvisioningService = {
             if (refused) {
               return refused;
             }
-            migrationReactivation = true;
+            raceReactivation = true;
           }
         }
         // Evict this iss_sub's cache line so the write's own cache write
@@ -700,7 +702,7 @@ const userProvisioningService = {
       ...profile,
       sub: decodedToken.sub,
       updatedAt: now,
-      ...(isReactivation || migrationReactivation ? REACTIVATION_FIELDS : {})
+      ...(isReactivation || raceReactivation ? REACTIVATION_FIELDS : {})
     };
 
     // The read and the write race other replicas (the in-flight lock is
@@ -744,6 +746,7 @@ const userProvisioningService = {
           return refused;
         }
         Object.assign(updateDoc, REACTIVATION_FIELDS);
+        raceReactivation = true;
       }
       result = await write();
     }
@@ -785,7 +788,9 @@ const userProvisioningService = {
     }
 
     // Log differentiated events
-    if (!isReactivation && result.created) {
+    if (raceReactivation) {
+      logger.info(`[UserProvisioning] User re-activated: ${issSub}`);
+    } else if (!isReactivation && result.created) {
       logger.info(`[UserProvisioning] User provisioned: ${issSub}`);
     } else if (!isReactivation) {
       logger.info(`[UserProvisioning] User profile updated: ${issSub}`);

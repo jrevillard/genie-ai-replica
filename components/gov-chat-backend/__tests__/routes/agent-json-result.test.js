@@ -199,6 +199,13 @@ const relayPatch = (callIndex = 0) => {
   });
   return arg.bindVars.value1;
 };
+// EVERY relay write this run made. The one-shot latch keeps the FIRST
+// fact, so a second write would be a second row here — the count is the
+// pin (reading one patch cannot see a later overwrite).
+const relayWrites = () =>
+  queryService.db.query.mock.calls
+    .map((call) => call[0])
+    .filter((arg) => arg.query.includes('MERGE(doc.metadata || {}') && !arg.query.includes('agent_run'));
 let analytics;
 
 beforeEach(() => {
@@ -536,7 +543,7 @@ describe('POST /api/queries — the agentic success contract', () => {
     );
   });
 
-  it('a silent stream the wall-clock aborts answers the no-answer contract, and the outcome stays the deadline s', async () => {
+  it("a silent stream the wall-clock aborts answers the no-answer contract, and the outcome stays the deadline's", async () => {
     // The deadline fired on a stream that never spoke: the client gets the
     // shared no-answer sentence (same as every other silent ending), while
     // the RELAY outcome keeps the honest fact — the deadline fired FIRST, so
@@ -573,12 +580,43 @@ describe('POST /api/queries — the agentic success contract', () => {
         message: 'the upstream stream ended without an answer'
       });
       expect(collections.update).not.toHaveBeenCalled();
-      // The deadline fired before the teardown: the latch keeps ITS fact.
-      expect(relayPatch().relay_outcome).toBe('timed_out');
+      // The deadline fired before the teardown: the latch keeps ITS fact —
+      // and keeps it the ONLY relay write (a second write would overwrite
+      // the timeout with the teardown's 'interrupted').
+      expect(relayWrites()).toHaveLength(1);
+      expect(relayWrites()[0].bindVars.value1.relay_outcome).toBe('timed_out');
     } finally {
       jest.useRealTimers();
       delete process.env.AGENT_UPSTREAM_TIMEOUT_MS;
     }
+  });
+
+  it('a last frame that lost its trailing newline still counts as spoken', async () => {
+    // The upstream's last frame arrived without its '\n\n' terminator and the
+    // socket was then destroyed ('close' alone). The trailing frame is still
+    // a frame: the entry flushes it at its settle point BEFORE judging the
+    // stream, so the verdict matches the streaming sibling's. Without the
+    // flush this entry would call a stream that delivered something 'ended
+    // without an answer'.
+    const mockStream = new Readable({ read() {} });
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
+
+    const responsePromise = postQuery();
+    responsePromise.catch(() => {});
+    for (let i = 0; i < 200 && mockStream.listenerCount('data') === 0; i++) {
+      await new Promise(setImmediate);
+    }
+    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
+    // NO trailing newline: the frame sits in the buffer, unparsed.
+    mockStream.push(`data: ${JSON.stringify(envelope('text_message_content', { text: 'partial' }, { seq: 0 }))}`);
+    await new Promise(setImmediate);
+    mockStream.emit('close'); // close ALONE — no 'end', no 'error'
+
+    const response = await responsePromise;
+
+    // It SPOKE: the answer is delivered (truncated — no terminal fact).
+    expect(response.status).toBe(201);
+    expect(response.body.response).toBe('partial');
   });
 
   it('a run finishing with zero text events answers 201 with the empty response, doc answered', async () => {
@@ -991,6 +1029,12 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
 
     expect(response.status).toBe(504);
     expect(response.body.error).toBe('AGENT_SERVICE_UNAVAILABLE');
+    // The SPOKE half of the two-sided contract: a stream that delivered
+    // something keeps the transport text (it holds part of an answer, and
+    // the client is told what cut it short). The silent half is pinned by
+    // the sibling test below — one side unguarded would let a later change
+    // answer a partly-delivered answer with "ended without an answer".
+    expect(response.body.message).toBe('aborted');
     // The ONE honest outcome is the deadline's: the abort's
     // stream teardown reports interrupted, but the deadline fired first and
     // the latch keeps the fact that actually ended the run (the write is

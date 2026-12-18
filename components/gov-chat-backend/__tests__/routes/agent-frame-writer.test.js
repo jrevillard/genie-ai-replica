@@ -1465,6 +1465,12 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     const frames = parseSSEEvents(response.text);
     expect(frames[frames.length - 1].type).toBe('error');
     expect(frames[frames.length - 1].code).toBe('AGENT_STREAM_ERROR');
+    // The SPOKE half of the two-sided contract: a stream that delivered
+    // something keeps the transport text (it holds part of an answer, and
+    // the client is told what cut it short). The silent half is pinned by
+    // the sibling test below — one side unguarded would let a later change
+    // answer a partly-delivered answer with "ended without an answer".
+    expect(frames[frames.length - 1].message).toBe('socket hang up');
     expect(frames.find((f) => f.type === 'done')).toBeUndefined();
     expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
     // The client was told the run failed: the agent leg must not keep
@@ -1543,6 +1549,9 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
       'AgentFrameWriter.agent_stream_error',
       expect.objectContaining({ error: 'socket hang up' })
     );
+    // The no-answer fact is greppable under the SAME event name on both
+    // entries (the JSON entry logs it for every silent ending).
+    expect(logger.error).toHaveBeenCalledWith('AgentFrameWriter.agent_stream_ended_without_answer', expect.anything());
   });
 
   it('a silent stream destroyed with only a close answers the no-answer contract', async () => {
@@ -1578,6 +1587,45 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     expect(frames.find((f) => f.type === 'done')).toBeUndefined();
     expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
     expect(queryService.persistRelayOutcome).toHaveBeenCalledWith('q1', 'interrupted');
+    // The no-answer fact is greppable under the SAME event name on both
+    // entries (the JSON entry logs it for every silent ending).
+    const { logger } = require('../mocks/shared-lib');
+    expect(logger.error).toHaveBeenCalledWith('AgentFrameWriter.agent_stream_ended_without_answer', expect.anything());
+  });
+
+  it('a last frame that lost its trailing newline still counts as spoken on the close path', async () => {
+    // The upstream's last frame arrived without its '\n\n' terminator and the
+    // socket was then destroyed ('close' alone). The trailing frame is still
+    // a frame: the entry flushes it BEFORE judging the stream, so the
+    // verdict matches the JSON sibling's (which flushes at its settle
+    // point). Without the flush this entry would call a stream that
+    // delivered something 'ended without an answer' — the drift the shared
+    // discriminator exists to prevent.
+    setupAgentQuery();
+    const mockStream = new Readable({ read() {} });
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
+
+    const responsePromise = authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'q' }]
+    });
+    responsePromise.catch(() => {});
+    for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
+      await flush(10);
+    }
+    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
+    // NO trailing newline: the frame sits in the buffer, unparsed.
+    mockStream.push(`data: ${JSON.stringify(envelope('text_message_content', { text: 'partial' }, { seq: 0 }))}`);
+    await flush();
+    mockStream.emit('close'); // close ALONE — no 'end', no 'error'
+
+    const response = await responsePromise;
+    const frames = parseSSEEvents(response.text);
+    // It SPOKE: the flushed frame reached the client as its chunk, and the
+    // verdict is the spoke one — the cut is told, not the no-answer
+    // sentence.
+    expect(frames.some((f) => f.type === 'chunk' && f.content === 'partial')).toBe(true);
+    expect(frames[frames.length - 1].message).toBe('the agent stream terminated');
   });
 
   it('a stream that trickles past the wall-clock bound is aborted and ends with the error contract', async () => {

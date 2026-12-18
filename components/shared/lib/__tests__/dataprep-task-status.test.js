@@ -73,12 +73,4 @@ describe('isDataprepTaskAlive', () => {
 
     await expect(isDataprepTaskAlive(http, 'http://dataprep:5000', 'f1')).resolves.toBe(false);
   });
-
-  it('honours a timeout override', async () => {
-    const http = clientReturning({ data: { alive: true } });
-
-    await isDataprepTaskAlive(http, 'http://dataprep:5000', 'f1', { timeoutMs: 250 });
-
-    expect(http.post.mock.calls[0][2]).toEqual({ timeout: 250 });
-  });
 });

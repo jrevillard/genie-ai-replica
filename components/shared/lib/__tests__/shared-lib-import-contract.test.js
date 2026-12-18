@@ -161,10 +161,14 @@ function escapeRegex(text) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+// A stage's COPY of the shared library to the image root. The source token
+// differs by context: the build context spells `shared/lib`, the image path
+// `shared-lib`.
+const sharedLibCopy = (source) => new RegExp(`^\\s*COPY\\s+(?:--\\S+\\s+)?\\S*${source}\\s+\\./shared-lib\\s*$`, 'm');
 // The image carries shared/lib at its ROOT, or it is not a shared-lib image.
-const SHIPPED_SHARED_LIB = /^\s*COPY\s+(?:--\S+\s+)?\S*shared-lib\s+\.\/shared-lib\s*$/m;
+const SHIPPED_SHARED_LIB = sharedLibCopy('shared-lib');
 // A builder-stage copy, whatever the stage does with it later.
-const ANY_STAGE_SHARED_LIB = /^\s*COPY\s+(?:--\S+\s+)?\S*shared\/lib\s+\.\/shared-lib\s*$/m;
+const ANY_STAGE_SHARED_LIB = sharedLibCopy('shared/lib');
 
 /** The component's own COPY lines in one stage: 'COPY <component>/<source>
  * ./<dest>' (or an absolute /app/<dest>). Longest source prefix first, so the
@@ -197,9 +201,7 @@ function componentImageModel() {
       }
       continue;
     }
-    // The component's own sources, with the destination the image gives
-    // them: 'COPY <component>/<source> ./<dest>'. Longest source prefix
-    // first, so the most specific COPY wins ('src/' over '').
+    // The component's own sources, with the destination the image gives them.
     const copies = sourceCopies(shipped, component);
     if (!copies.length) {
       throw new Error(
@@ -234,11 +236,6 @@ describe('deep shared-lib imports resolve under the IMAGE layout', () => {
   it('scans the components whose images carry shared/lib', () => {
     // A silently empty scan would pass every other test in this file.
     expect(imageFiles.length).toBeGreaterThan(50);
-    // The model is derived, so a component that LOSES its Dockerfile COPY
-    // would leave silently. Floor it: these three images carry shared/lib.
-    expect(Object.keys(IMAGE_MODEL)).toEqual(
-      expect.arrayContaining(['gov-chat-backend', 'document-repository', 'okf-server'])
-    );
     expect(
       imageFiles.some((f) =>
         f.file.endsWith(path.join('document-repository', 'src', 'controllers', 'fileController.js'))
@@ -290,6 +287,24 @@ describe('deep shared-lib imports resolve under the IMAGE layout', () => {
     expect(offenders).toEqual([]);
   });
 
+  it('every component that imports shared-lib is in the derived model', () => {
+    // The model is derived from Dockerfile spellings; a valid COPY written
+    // differently (trailing slash, an extra flag) would drop a component
+    // silently. Its own source is the independent witness: a component whose
+    // shipped code imports shared-lib must be in the model.
+    const missing = fs
+      .readdirSync(COMPONENTS, { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name)
+      .filter((component) => !(component in IMAGE_MODEL))
+      .filter((component) =>
+        shippedJsFiles(path.join(COMPONENTS, component)).some(
+          (file) => [...fs.readFileSync(file, 'utf8').matchAll(DEEP_SPECIFIER)].length > 0
+        )
+      );
+    expect(missing).toEqual([]);
+  });
+
   it('the COPY model reads relative and absolute destinations, most specific first', () => {
     // No shipped Dockerfile uses an absolute destination today, so the
     // /app/ branch needs its own fixture or it is untested code.
@@ -322,10 +337,8 @@ describe('deep shared-lib imports resolve under the IMAGE layout', () => {
       // deep import that the model cannot place is a coverage hole (a moved
       // COPY line, a glob the model does not understand) and skipping it is
       // exactly how the gate goes green over zero coverage (#2891 review).
-      expect({
-        file: path.relative(COMPONENTS, file),
-        unplacedSharedLibImports: [...source.matchAll(DEEP_SPECIFIER)].length
-      }).toEqual({ file: path.relative(COMPONENTS, file), unplacedSharedLibImports: 0 });
+      // The it.each title names the file.
+      expect([...source.matchAll(DEEP_SPECIFIER)]).toEqual([]);
       return;
     }
     const imageDir = path.posix.dirname(imageRel);

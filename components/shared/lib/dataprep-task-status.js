@@ -29,19 +29,18 @@ const DEFAULT_PROBE_TIMEOUT_MS = 10000;
  * @param {{post: Function}} httpClient axios-shaped client (post(url, body, config))
  * @param {string} baseUrl dataprep base URL, e.g. http://dataprep-arango-service:5000
  * @param {string|number} fileId the file whose task is probed
- * @param {{timeoutMs?: number, onError?: (err: Error, fileId: string|number) => void}} [options]
- *   timeoutMs bounds the probe (a dataprep that accepts the connection but
- *   never answers must not hang the caller); onError lets each consumer keep
- *   its own log line without the shared module owning a logger.
+ * @param {{onError?: (err: Error, fileId: string|number) => void}} [options]
+ *   onError lets each consumer keep its own log line without the shared
+ *   module owning a logger.
  * @returns {Promise<boolean>} true only when dataprep says the task is alive
  */
 async function isDataprepTaskAlive(httpClient, baseUrl, fileId, options = {}) {
-  const { timeoutMs = DEFAULT_PROBE_TIMEOUT_MS, onError } = options;
+  const { onError } = options;
   try {
     const probe = await httpClient.post(
       `${String(baseUrl).replace(/\/+$/, '')}${TASK_STATUS_PATH}`,
       { fileId },
-      { timeout: timeoutMs }
+      { timeout: DEFAULT_PROBE_TIMEOUT_MS }
     );
     return !!(probe.data && probe.data.alive);
   } catch (err) {

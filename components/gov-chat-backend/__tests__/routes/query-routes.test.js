@@ -3059,11 +3059,11 @@ describe('SSE stream error mid-stream (story 2.4 — the close-guard contract)',
 // it stays in the log and never reaches the client, in the body
 // before the headers and in the SSE error frame after them.
 //
-// The client's sentence depends on what ARRIVED, not on how the
-// stream ended: a silent stream answers the shared no-answer
-// sentence (the one the clean-end path answers), a stream that
-// spoke answers the terminated sentence — it holds part of an
-// answer, and it is told the stream died, never how.
+// The client's sentence depends on what the CLIENT HOLDS, not on how the
+// stream ended: a client that holds no answer gets the shared no-answer
+// sentence (the one the clean-end path answers), a client that holds part
+// of one gets the terminated sentence — it is told the stream died, never
+// how.
 // ============================================================
 describe('SSE stream error: the transport text never reaches the client (#2906)', () => {
   const RAW_TRANSPORT_TEXT = 'socket hang up';
@@ -3084,10 +3084,11 @@ describe('SSE stream error: the transport text never reaches the client (#2906)'
   // supertest starts lazily (on .then) — kick it off, then wait for the
   // relay's stream listeners before driving the stream (an 'error' event
   // with no listener crashes the worker instead of failing the test).
-  function startStream() {
+  function startStream(body = {}) {
     const responsePromise = authPost('/api/queries/stream', {
       sessionId: 's1',
-      messages: [{ role: 'user', content: 'hello' }]
+      messages: [{ role: 'user', content: 'hello' }],
+      ...body
     });
     responsePromise.catch(() => {});
     return responsePromise;
@@ -3109,7 +3110,7 @@ describe('SSE stream error: the transport text never reaches the client (#2906)'
 
   it('a transport error on a SILENT stream answers the shared no-answer sentence', async () => {
     const mockStream = legacyStreamHarness();
-    const responsePromise = startStream(mockStream);
+    const responsePromise = startStream();
     await waitForStreamListeners(mockStream);
 
     // The socket dies before a single chunk arrived: nothing usable was
@@ -3167,6 +3168,94 @@ describe('SSE stream error: the transport text never reaches the client (#2906)'
     });
     expect(response.text).not.toContain('ECONNREFUSED');
     expect(response.text).not.toContain('10.0.0.5');
+  });
+
+  it('an upstream that REFUSED the turn keeps the recorded V02 prose', async () => {
+    // The upstream ANSWERED (chatqna refused the turn with a 422): that is
+    // not a transport failure, and the recorded V02 contract (§5.5) has the
+    // client see the upstream's status prose. Only the transport text is
+    // kept off the client.
+    queryService.initStreamQuery.mockResolvedValue({
+      queryId: 'q1',
+      opeaUrl: 'http://chatqna:8888/v1/chatqna',
+      opeaPayload: { messages: [] }
+    });
+    queryService.parseChatQnASSELine.mockImplementation((data) => JSON.parse(data));
+    queryService.finalizeStreamQuery.mockResolvedValue(undefined);
+    axios.post.mockRejectedValue(
+      Object.assign(new Error('Request failed with status code 422'), {
+        code: 'ERR_BAD_REQUEST',
+        response: { status: 422 }
+      })
+    );
+
+    const response = await authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'hello' }]
+    });
+
+    const frames = framesOf(response);
+    expect(frames[frames.length - 1]).toEqual({
+      type: 'error',
+      message: 'Request failed with status code 422',
+      code: 'STREAM_ERROR'
+    });
+  });
+
+  it('a streamed-translation stream that delivered nothing answers the no-answer sentence', async () => {
+    // The unit relay buffers the English source until a unit boundary
+    // completes, so the upstream can have SPOKEN while the client holds
+    // nothing: the buffered text is dropped when the stream breaks before
+    // the flush. The sentence follows what the client HOLDS.
+    translationService.init.mockResolvedValue(undefined);
+    translationService.translateMarkdown.mockResolvedValue('Bonjour.');
+    const mockStream = legacyStreamHarness();
+    const responsePromise = startStream({ context: { language: 'FR' } });
+    await waitForStreamListeners(mockStream);
+
+    // No unit boundary: the relay keeps the text buffered, so nothing
+    // reaches the client.
+    mockStream.push('data: {"type":"chunk","content":"Bonjour, je"}\n\n');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    mockStream.emit('error', new Error(RAW_TRANSPORT_TEXT));
+
+    const response = await responsePromise;
+    const frames = framesOf(response);
+    // Nothing reached the client: the buffered unit was dropped with the
+    // broken stream, so the client holds no answer at all.
+    expect(frames.find((f) => f.type === 'chunk')).toBeUndefined();
+    expect(frames[frames.length - 1]).toEqual({
+      type: 'error',
+      message: 'the upstream stream ended without an answer',
+      code: 'CHATQNA_STREAM_ERROR'
+    });
+    expect(response.text).not.toContain(RAW_TRANSPORT_TEXT);
+  });
+
+  it('a streamed-translation stream that delivered a unit answers the terminated sentence', async () => {
+    // The same lane with the relay ACTIVE and a unit delivered: the client
+    // holds part of an answer, so it is told the stream terminated.
+    translationService.init.mockResolvedValue(undefined);
+    translationService.translateMarkdown.mockResolvedValue('Bonjour.');
+    const mockStream = legacyStreamHarness();
+    const responsePromise = startStream({ context: { language: 'FR' } });
+    await waitForStreamListeners(mockStream);
+
+    // The unit boundary completes: the relay commits it, the translation
+    // lands, the client holds the answer.
+    mockStream.push('data: {"type":"chunk","content":"Bonjour. "}\n\n');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    mockStream.emit('error', new Error(RAW_TRANSPORT_TEXT));
+
+    const response = await responsePromise;
+    const frames = framesOf(response);
+    expect(frames.find((f) => f.type === 'chunk')).toBeDefined();
+    expect(frames[frames.length - 1]).toEqual({
+      type: 'error',
+      message: 'the upstream stream terminated',
+      code: 'CHATQNA_STREAM_ERROR'
+    });
+    expect(response.text).not.toContain(RAW_TRANSPORT_TEXT);
   });
 });
 

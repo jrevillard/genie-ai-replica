@@ -157,14 +157,15 @@ const interruptedMetadata = (captured) => ({ ...(captured || emptyStreamMetadata
 //
 // The raw transport text (socket hang up, proxy wording, socket paths) is an
 // operator diagnostic: it stays in the log and never reaches the client. The
-// discriminator is what ARRIVED, not how the stream ended — the same shape
-// #2887 gave the agent seam:
-//   - nothing usable arrived → the shared no-answer sentence, the one this
+// discriminator is what the CLIENT HOLDS, not how the stream ended — the same
+// shape #2887 gave the agent seam:
+//   - the client holds no answer → the shared no-answer sentence, the one this
 //     lane's clean-end path already answers;
-//   - part of an answer arrived → the upstream died mid-turn and the client
-//     holds a partial answer: it is told the stream terminated, never how the
-//     socket died, and never that nothing arrived.
-const streamFailureMessage = (contentSeen) => (contentSeen ? 'the upstream stream terminated' : SEAM_NO_ANSWER_MESSAGE);
+//   - the client holds part of an answer → the upstream died mid-answer: it
+//     is told the stream terminated, never how the socket died, and never
+//     that nothing arrived.
+const streamFailureMessage = (clientHasAnswer) =>
+  clientHasAnswer ? 'the upstream stream terminated' : SEAM_NO_ANSWER_MESSAGE;
 
 module.exports = (queryService) => {
   // Apply authentication middleware to all routes
@@ -411,11 +412,6 @@ module.exports = (queryService) => {
     const queryData = { ...req.body, userId };
     let opeaController = null;
     let keepalive = null;
-    // Did the upstream deliver a content frame? Declared OUTSIDE the try so
-    // the catch reads it too: the client's sentence for a broken stream
-    // depends on what arrived (streamFailureMessage), and the catch is the
-    // other half of that contract.
-    let contentSeen = false;
 
     // The language the client asked for, resolved once: the same resolution
     // decides whether the request is refused and translates the answer.
@@ -598,6 +594,15 @@ module.exports = (queryService) => {
       const streamRelay = useStreamingTranslation
         ? createStreamUnitRelay({ res, translator, targetLanguage, queryId })
         : null;
+      // Did any answer text reach the CLIENT? The two paths answer the
+      // question differently: without the relay every chunk is written as it
+      // arrives, so the answer text IS what the client holds; with the relay
+      // the English source is buffered until a unit boundary completes, so
+      // the upstream can have spoken while the client holds nothing (the
+      // buffered text is dropped when the stream breaks before the flush).
+      // The broken stream's sentence turns on this fact, never on what the
+      // upstream said.
+      const clientHasAnswer = () => (streamRelay ? streamRelay.hasDeliveredContent() : fullResponseText !== '');
 
       const doHandleStreamDone = async (skipRoutedGraphs = false) => {
         if (doneState.handled || res.writableEnded) return;
@@ -649,7 +654,6 @@ module.exports = (queryService) => {
           const parsed = queryService.parseChatQnASSELine(dataContent);
 
           if (parsed.type === 'chunk') {
-            contentSeen = true;
             fullResponseText += parsed.content;
             if (streamRelay) {
               // Buffer EN; commit complete units to the translator at
@@ -695,10 +699,14 @@ module.exports = (queryService) => {
         logger.error('QueryService.opea_stream_error', { error: error.message, queryId });
         // The raw transport text stays in the log above (the operator's
         // diagnostic); the client answers the lane's user-facing vocabulary —
-        // the shared no-answer sentence when nothing usable arrived, the
-        // terminated sentence when it holds part of an answer.
-        const message = streamFailureMessage(contentSeen);
+        // the shared no-answer sentence when it holds no answer, the
+        // terminated sentence when it holds part of one.
+        const message = streamFailureMessage(clientHasAnswer());
         if (!res.headersSent) {
+          // The deployed order writes the SSE headers before the upstream
+          // call, so the response is already an SSE stream here; the branch
+          // is the guard for a future reorder, and it answers the same
+          // sentence.
           res.status(502).json({ error: 'CHATQNA_STREAM_ERROR', message });
         } else {
           // Marked handled: the error frame IS the terminal (error frame then
@@ -706,7 +714,7 @@ module.exports = (queryService) => {
           // above must not turn the already-errored stream into a partial
           // save.
           doneState.handled = true;
-          res.write(`data: ${JSON.stringify({ type: 'error', message, code: 'CHATQNA_STREAM_ERROR' })}\n\n`);
+          writeSSEFrame(res, { type: 'error', message, code: 'CHATQNA_STREAM_ERROR' });
           res.end();
         }
       });
@@ -779,18 +787,21 @@ module.exports = (queryService) => {
         } else if (error.code === 'ECONNABORTED' || error.code === 'ERR_CANCELED') {
           res.status(504).json({ error: 'CHATQNA_UNAVAILABLE', message: 'ChatQnA service unavailable or timed out' });
         } else {
-          // The setup failed before anything usable arrived: the raw
-          // transport text (the refused socket, its address) is an operator
-          // diagnostic and stays in the log above — the client gets the
-          // lane's user-facing sentence.
-          res.status(500).json({ error: 'STREAM_ERROR', message: streamFailureMessage(contentSeen) });
+          // The upstream ANSWERED (chatqna refused the turn): the recorded
+          // V02 contract has the client see the upstream's status prose — a
+          // 422 becomes an SSE error frame with it. A transport or setup
+          // failure never reaches the client with its raw text (the refused
+          // socket, its address): the lane's user-facing sentence answers,
+          // and nothing could have reached the client anyway — the only
+          // awaits in this block precede the upstream call.
+          const message = error.response ? error.message : SEAM_NO_ANSWER_MESSAGE;
+          res.status(500).json({ error: 'STREAM_ERROR', message });
         }
       } else {
-        // The same contract on the SSE frame: the error text is the
-        // operator's, the client's is the lane's vocabulary.
-        res.write(
-          `data: ${JSON.stringify({ type: 'error', message: streamFailureMessage(contentSeen), code: 'STREAM_ERROR' })}\n\n`
-        );
+        // The same contract on the SSE frame: the upstream's answer keeps its
+        // recorded prose, a transport failure answers the lane's vocabulary.
+        const message = error.response ? error.message : SEAM_NO_ANSWER_MESSAGE;
+        writeSSEFrame(res, { type: 'error', message, code: 'STREAM_ERROR' });
         res.end();
       }
     }

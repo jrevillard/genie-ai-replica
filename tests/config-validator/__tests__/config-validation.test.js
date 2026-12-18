@@ -4690,7 +4690,12 @@ describe('the backing-service images are version-aligned across compose, chart a
   // deleted) is red, not merely absent from an equality set.
   const pinsOf = (pattern) => {
     const rows = [];
-    for (const rel of ['docker-compose.yaml', 'charts/genieai-umbrella/values.yaml', '.gitlab-ci.yml', ...templateFiles]) {
+    for (const rel of [
+      'docker-compose.yaml',
+      'charts/genieai-umbrella/values.yaml',
+      '.gitlab-ci.yml',
+      ...templateFiles
+    ]) {
       for (const m of read(rel).matchAll(pattern)) rows.push([rel, m[1]]);
     }
     return rows;

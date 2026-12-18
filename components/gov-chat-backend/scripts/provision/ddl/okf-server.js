@@ -99,6 +99,13 @@ const EXTRA_COLLECTIONS = [
 
 const shape = (i) => JSON.stringify({ type: i.type, fields: i.fields || [], unique: !!i.unique, sparse: !!i.sparse });
 
+// The job-doc retention (#2832), transcribed from okf-server's
+// services/job-registry.js — the migrations image cannot require it. The
+// transcription is drift-guarded in okf-server's
+// __tests__/db-collections-schema.test.js, like the collections and
+// indexes above.
+const JOB_DOC_TTL_SECONDS = 7 * 24 * 60 * 60;
+
 async function ensure(db, name, indexes) {
   const col = db.collection(name);
   if (!(await col.exists())) await col.create();
@@ -120,6 +127,22 @@ module.exports = {
   async up(db) {
     for (const name of [...COLLECTIONS, ...EXTRA_COLLECTIONS]) {
       await ensure(db, name, INDEXES[name]);
+    }
+    // #2898: the okf_async_jobs TTL index skips every doc whose
+    // `expires_at` is missing (or non-numeric), so the corpus written
+    // BEFORE the index existed — exactly the accumulated terminal docs and
+    // dead replicas' stale 'running' docs #2832 targets — survives every
+    // sweep forever. Stamp now + retention on each doc the index cannot
+    // read: a doc a live replica still owns is re-stamped by its next
+    // mirror write (every write stamps the field), and a dead one's doc
+    // ages out with the rest.
+    const jobs = db.collection('okf_async_jobs');
+    if (await jobs.exists()) {
+      await db.query(
+        'FOR d IN okf_async_jobs FILTER !IS_NUMBER(d.expires_at) ' +
+          'UPDATE d WITH { expires_at: @expires_at } IN okf_async_jobs',
+        { expires_at: Math.floor(Date.now() / 1000) + JOB_DOC_TTL_SECONDS }
+      );
     }
     // EXTERNAL collections: index-only when the owning service created them.
     // NEVER drop here: document-repository owns this collection and its
@@ -149,5 +172,6 @@ module.exports = {
   COLLECTIONS,
   INDEXES,
   EXTRA_COLLECTIONS,
-  EXTERNAL_INDEXES
+  EXTERNAL_INDEXES,
+  JOB_DOC_TTL_SECONDS
 };

@@ -1030,6 +1030,7 @@ const Map<String, dynamic> idLocale = {
     "processingError": "Kesalahan memproses permintaan Anda.",
     "unsupportedLanguage": 'Bahasa ini tidak tersedia untuk deployment ini.',
     "noResponse": "Tidak ada respons yang diterima.",
+    "streamTimeout": "Asisten tidak merespons — permintaan kehabisan waktu.",
     "attachFile": "Lampirkan Berkas",
     "fileTooLarge": "Berkas terlalu besar. Ukuran maksimum adalah {maxSize}.",
     "saveChat": "Simpan Obrolan",

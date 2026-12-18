@@ -543,39 +543,6 @@ describe('POST /api/queries — the agentic success contract', () => {
     );
   });
 
-  it('a stream that spoke and then died on a transport error answers the stream-terminated wording, not the raw text', async () => {
-    // The SPOKE half of the two-sided contract (the rationale lives at
-    // transportDeathMessage in agent-run-contract.js): a genuine transport
-    // death on a stream that spoke answers the stream-cut sentence, never
-    // the transport diagnostic.
-    const mockStream = new Readable({ read() {} });
-    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
-
-    const responsePromise = postQuery();
-    responsePromise.catch(() => {});
-    for (let i = 0; i < 200 && mockStream.listenerCount('data') === 0; i++) {
-      await new Promise(setImmediate);
-    }
-    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
-    mockStream.push(`data: ${JSON.stringify(envelope('text_message_content', { text: 'partial' }, { seq: 0 }))}\n\n`);
-    await new Promise(setImmediate);
-    mockStream.emit('error', new Error('socket hang up'));
-
-    const response = await responsePromise;
-
-    expect(response.status).toBe(504);
-    expect(response.body).toEqual({
-      error: 'AGENT_SERVICE_UNAVAILABLE',
-      message: 'the agent stream terminated'
-    });
-    // The raw transport text never reaches the client — the log keeps it.
-    const { logger } = require('../mocks/shared-lib');
-    expect(logger.error).toHaveBeenCalledWith(
-      'AgentJsonResult.agent_stream_error',
-      expect.objectContaining({ error: 'socket hang up' })
-    );
-  });
-
   it("a silent stream the wall-clock aborts answers the no-answer contract, and the outcome stays the deadline's", async () => {
     // The deadline fired on a stream that never spoke: the client gets the
     // shared no-answer sentence (same as every other silent ending), while
@@ -682,6 +649,45 @@ describe('POST /api/queries — the agentic success contract', () => {
       message: 'the upstream stream ended without an answer'
     });
     expect(collections.update).not.toHaveBeenCalled();
+  });
+
+  it('a transport error on a stream that spoke answers the shared cut wording, not the raw transport text', async () => {
+    // A stream that delivered seam content and then died on a genuine
+    // transport error answers the SAME sentence every spoke-cut ending
+    // answers (#2905) — 'the agent stream terminated', the close-only
+    // ending's wording, the deadline teardown's wording — whatever event
+    // carried the news. The raw transport text stays in the log for the
+    // operator; it never reaches the client.
+    const mockStream = new Readable({ read() {} });
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
+
+    const responsePromise = postQuery();
+    responsePromise.catch(() => {});
+    for (let i = 0; i < 200 && mockStream.listenerCount('data') === 0; i++) {
+      await new Promise(setImmediate);
+    }
+    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
+    mockStream.push(`data: ${JSON.stringify(envelope('text_message_content', { text: 'partial' }, { seq: 0 }))}\n\n`);
+    await new Promise(setImmediate);
+    mockStream.emit('error', new Error('socket hang up'));
+
+    const response = await responsePromise;
+    expect(response.status).toBe(504);
+    expect(response.body).toEqual({
+      error: 'AGENT_SERVICE_UNAVAILABLE',
+      message: 'the agent stream terminated'
+    });
+    expect(collections.update).not.toHaveBeenCalled();
+    // The relay fact is the BFF's own classification: the upstream died
+    // before the final metadata — interrupted (a deadline fire would have
+    // latched timed_out first; none fired here).
+    expect(relayPatch().relay_outcome).toBe('interrupted');
+    // The raw transport text stays in the log.
+    const { logger } = require('../mocks/shared-lib');
+    expect(logger.error).toHaveBeenCalledWith(
+      'AgentJsonResult.agent_stream_error',
+      expect.objectContaining({ error: 'socket hang up' })
+    );
   });
 
   it('a trailing run_error cut before its newline does not discard the completed answer on a transport failure', async () => {
@@ -1148,11 +1154,14 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
 
     expect(response.status).toBe(504);
     expect(response.body.error).toBe('AGENT_SERVICE_UNAVAILABLE');
-    // The SPOKE half of the two-sided contract (the rationale lives at
-    // transportDeathMessage in agent-run-contract.js): the wording names
-    // the CAUSE — this death is the BFF's own deadline, so the timeout
-    // sentence answers whatever the teardown shape is.
-    expect(response.body.message).toBe('Agent service unavailable or timed out');
+    // The SPOKE half of the two-sided contract: a stream that delivered
+    // something answers the SAME sentence every spoke-cut ending answers —
+    // 'the agent stream terminated', the close-only ending's wording —
+    // whatever event carried the news and whatever caused the cut. The raw
+    // transport text stays in the log. The silent half is pinned by the
+    // sibling test below ("ended without an answer") — one side unguarded
+    // would let a later change answer a partly-delivered answer with it.
+    expect(response.body.message).toBe('the agent stream terminated');
     // The ONE honest outcome is the deadline's: the abort's
     // stream teardown reports interrupted, but the deadline fired first and
     // the latch keeps the fact that actually ended the run (the write is
@@ -1395,7 +1404,10 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
     expect(response.status).toBe(504);
     expect(response.body).toEqual({
       error: 'AGENT_SERVICE_UNAVAILABLE',
-      message: 'Agent service unavailable or timed out'
+      // The SAME sentence the error-event ending answers for the same
+      // destruction (#2905): the wording no longer depends on which event
+      // the socket happened to emit last.
+      message: 'the agent stream terminated'
     });
     // The truncated text never became a complete answer — the doc keeps the
     // deadline's honest outcome only (the server-side patch).

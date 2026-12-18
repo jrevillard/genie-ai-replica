@@ -13,9 +13,9 @@ const {
   captureRunStart,
   seamRunOutcome,
   SEAM_NO_ANSWER_MESSAGE,
+  SEAM_SPOKE_CUT_MESSAGE,
   AGENT_SERVICE_UNAVAILABLE_MESSAGE,
   AGENT_SERVICE_TIMEOUT_MESSAGE,
-  transportDeathMessage,
   createAgentRunAttribution,
   readUpstreamBody,
   passthroughBody,
@@ -1051,19 +1051,22 @@ async function proxyAgentRun({
   // The ending verdict the 'error' and 'close' handlers share: the silent
   // stream answers the shared no-answer wording (the same sentence the JSON
   // entry answers with, logged under the one suffix both entries grep), and
-  // a stream that DID speak is told apart from it — it holds part of an
-  // answer, and the caller names the CAUSE (the deadline's timeout sentence
-  // or the stream-cut sentence, never the transport's own diagnostic: the
-  // raw text is the BFF's upstream diagnostic, kept in the log). The relay
-  // fact is `interrupted` on both paths (the one-shot latch keeps a
-  // deadline's earlier `timed_out`).
-  const finishStreamEnding = (spokenMessage) => {
+  // a stream that DID speak answers the shared cut wording — the SAME
+  // sentence whatever event carried the news and whatever caused the cut
+  // (#2905; the raw transport text stays in the 'error' handler's log
+  // event). The relay fact is `interrupted` on both paths (the one-shot
+  // latch keeps a deadline's earlier `timed_out`).
+  const finishStreamEnding = () => {
     if (!seamContentSeen) {
       // The no-answer fact under the event suffix the JSON entry and this
       // file's own 'end' path use — one suffix to grep on both entries.
       logger.error('AgentFrameWriter.agent_stream_ended_without_answer', { queryId });
     }
-    finishWithErrorFrame(seamContentSeen ? spokenMessage : SEAM_NO_ANSWER_MESSAGE, 'AGENT_STREAM_ERROR', 'interrupted');
+    finishWithErrorFrame(
+      seamContentSeen ? SEAM_SPOKE_CUT_MESSAGE : SEAM_NO_ANSWER_MESSAGE,
+      'AGENT_STREAM_ERROR',
+      'interrupted'
+    );
   };
 
   // Multi-byte UTF-8 characters can split across chunk boundaries — decode on
@@ -1110,10 +1113,7 @@ async function proxyAgentRun({
     // terminal, and the sibling JSON consumer does not flush the remainder
     // on that ending either — both entries judge the same bytes the same
     // way (the canonical rationale lives at flushTrailingFrame above).
-    // The spoke half's wording names the CAUSE (the shared classifier's
-    // choice), never the transport's own diagnostic (masked, the log line
-    // above keeps it).
-    finishStreamEnding(transportDeathMessage(controller.signal));
+    finishStreamEnding();
   });
 
   stream.on('end', () => {
@@ -1161,9 +1161,7 @@ async function proxyAgentRun({
       doAgentTerminal();
       return;
     }
-    // Same cause classification as the 'error' path (the shared
-    // classifier's choice).
-    finishStreamEnding(transportDeathMessage(controller.signal));
+    finishStreamEnding();
   });
 }
 

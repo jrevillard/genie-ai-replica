@@ -172,7 +172,7 @@ describeReal('the dataprep client over real HTTP (#2919)', () => {
   let controller;
   let metadataService;
   let fileService;
-  let savedEnv;
+  let savedEnv = {}; // assigned in beforeAll; {} keeps afterAll harmless if beforeAll dies early
 
   beforeAll(async () => {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'docrepo-dataprep-int-'));

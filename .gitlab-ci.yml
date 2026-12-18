@@ -5322,6 +5322,8 @@ test:docrepo-dataprep:
         - "components/document-repository/src/__tests__/integration/**/*"
         - "components/document-repository/src/__tests__/mocks/**/*"
         - "components/document-repository/src/__tests__/__mocks__/**/*"
+        - "components/document-repository/jest.config.js"
+        - "components/document-repository/babel.config.js"
         - "components/shared/lib/dataprep-task-status.js"
         - "components/shared/lib/dataprep-ingest-contract.js"
         - "components/document-repository/package.json"

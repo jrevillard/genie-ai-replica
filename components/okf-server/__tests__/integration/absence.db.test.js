@@ -48,6 +48,12 @@ describeWithDatabase('the absence helpers against a real ArangoDB', () => {
   test('createCollectionIfAbsent is ensure-first and survives the duplicate', async () => {
     await expect(createCollectionIfAbsent(db, 'ensure_me')).resolves.toBe(true);
     await expect(createCollectionIfAbsent(db, 'ensure_me')).resolves.toBe(false);
+    // the RACE: both calls see the collection absent, one create answers 1207
+    const answers = await Promise.all([
+      createCollectionIfAbsent(db, 'ensure_race'),
+      createCollectionIfAbsent(db, 'ensure_race')
+    ]);
+    expect(answers.sort()).toEqual([false, true]);
   });
 
   test('the classifiers read the SERVER shapes', async () => {

@@ -328,25 +328,13 @@ void main() {
       // hierarchy). The composer would refuse a fresh send here; the
       // re-ask must be refused the same way — BEFORE the pair leaves
       // the transcript, or the bounced send takes the question with it.
-      // (While a newer turn streams the list is pointer-blocked, so the
-      // streaming leg of the guard has no reachable tap — this scenario
-      // is the reachable one.)
       final c1 = StreamController<Uint8List>();
       final mock = _RestoredRetryMockClient(
         tree,
         [c1],
         conversationTags: ['births-card'],
       );
-      final chatKey = GlobalKey<ChatBotComponentState>();
-      usePhoneSurface(tester);
-      mockChatbotConfigAsset(tester, brokenScopeConfig);
-      await pumpChatBot(
-        tester,
-        mock,
-        chatKey: chatKey,
-        httpClient: mock,
-        streamBaseUrl: 'http://mock',
-      );
+      final chatKey = await mount(tester, mock, withConfig: brokenScopeConfig);
       await chatKey.currentState!.loadConversation('conv-1');
       await tester.pumpAndSettle();
 
@@ -365,6 +353,50 @@ void main() {
       );
     },
   );
+
+  testWidgets('a retry tap while a newer turn streams keeps the failed pair', (
+    tester,
+  ) async {
+    // The state guard's streaming leg is reachable: after the newer turn
+    // starts, auto-scroll clips the OLDER errored answer (its Retry with
+    // it) out of the viewport — a user scrolls back up and taps it
+    // mid-stream. The tap must be refused by the same send guards the
+    // composer runs: a bounced send must not take the failed question
+    // with it.
+    final c1 = StreamController<Uint8List>();
+    final c2 = StreamController<Uint8List>();
+    final mock = _RetryStreamMockClient(tree, [c1, c2]);
+    await mount(tester, mock);
+    await sendQuestion(tester, 'first question');
+
+    c1.add(
+      frames([
+        {'type': 'chunk', 'content': 'partial answer'},
+      ]),
+    );
+    c1.addError(Exception('transport died'));
+    await tester.pumpAndSettle();
+
+    await sendQuestion(tester, 'second question');
+    await tester.pump();
+
+    expect(find.text('Retry'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Retry'),
+      100,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pump();
+
+    await tester.tap(find.text('Retry'));
+    await tester.pump();
+    await tester.pump();
+
+    // The failed pair is intact and no re-ask was sent.
+    expect(mock.streamBodies, hasLength(2));
+    expect(find.text('partial answer'), findsOneWidget);
+    expect(find.text('first question'), findsOneWidget);
+  });
 
   testWidgets('a complete answer offers no Retry', (tester) async {
     final c1 = StreamController<Uint8List>();

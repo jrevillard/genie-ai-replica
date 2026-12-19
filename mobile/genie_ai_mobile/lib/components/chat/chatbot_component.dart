@@ -1291,7 +1291,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     final user = _messages[start];
     final String displayText = user['content']?.toString() ?? '';
     final String wireText = user['actualContent']?.toString() ?? displayText;
-    if (wireText.isEmpty) return;
+    // Both refusals the send path would raise on this re-ask run HERE:
+    // an empty wire text would bounce in _sendMessage after the pair is
+    // already gone — no producer creates one today, but the refusal
+    // ordering is the guard's own contract.
+    if (displayText.trim().isEmpty || wireText.isEmpty) return;
     setState(() {
       _messages.removeRange(start, index + 1);
     });

@@ -526,7 +526,9 @@ describe('POST /api/queries — the agentic success contract', () => {
 
     const response = await responsePromise;
 
-    expect(response.status).toBe(504);
+    // A transport death is the upstream's failure: 502, never the 504 a
+    // retry policy reads as a timeout of the caller's own making.
+    expect(response.status).toBe(502);
     expect(response.body).toEqual({
       error: 'AGENT_SERVICE_UNAVAILABLE',
       message: 'the upstream stream ended without an answer'
@@ -642,8 +644,9 @@ describe('POST /api/queries — the agentic success contract', () => {
     const response = await responsePromise;
 
     // The same verdict the streaming entry gives these bytes: the no-answer
-    // sentence, and no transport text.
-    expect(response.status).toBe(504);
+    // sentence, and no transport text. The status is the transport death's
+    // own (502), not the deadline's 504.
+    expect(response.status).toBe(502);
     expect(response.body).toEqual({
       error: 'AGENT_SERVICE_UNAVAILABLE',
       message: 'the upstream stream ended without an answer'
@@ -672,7 +675,9 @@ describe('POST /api/queries — the agentic success contract', () => {
     mockStream.emit('error', new Error('socket hang up'));
 
     const response = await responsePromise;
-    expect(response.status).toBe(504);
+    // A genuine transport death answers 502 (upstream failure); the 504
+    // stays reserved for the BFF-attributed deadline (pinned below).
+    expect(response.status).toBe(502);
     expect(response.body).toEqual({
       error: 'AGENT_SERVICE_UNAVAILABLE',
       message: 'the agent stream terminated'
@@ -940,9 +945,10 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
 
     expect(response.status).toBe(502);
     expect(response.body.error).toBe('AGENT_SERVICE_UNAVAILABLE');
-    // The upstream's own message rides the catch-all (readUpstreamBody's
-    // parsed body) — the status itself never becomes `resume_refused`.
-    expect(response.body.message).toBe('this pause was already decided — single use');
+    // The upstream's own message does NOT ride the catch-all (unverified
+    // authorship at an unrecognized status): the status is the sentence,
+    // and the body stays in the log.
+    expect(response.body.message).toBe('agent service answered 409');
   });
 
   it('an unconfigured surface (503) passes the upstream body through verbatim', async () => {
@@ -1066,15 +1072,40 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
     expect(collections.update).not.toHaveBeenCalled();
   });
 
-  it('any other upstream status answers 502 AGENT_SERVICE_UNAVAILABLE', async () => {
+  it('any other upstream status answers 502 AGENT_SERVICE_UNAVAILABLE with the masked status sentence', async () => {
+    // The masked catch-all (the rule lives on agentServiceAnsweredMessage):
+    // the status is the client-visible fact, the body stays in the log.
     axios.post.mockResolvedValue({ status: 500, headers: {}, data: dataStream('{"message":"kaboom"}') });
 
     const response = await postQuery();
 
     expect(response.status).toBe(502);
     expect(response.body.error).toBe('AGENT_SERVICE_UNAVAILABLE');
-    expect(response.body.message).toBe('kaboom');
+    expect(response.body.message).toBe('agent service answered 500');
     expect(collections.update).not.toHaveBeenCalled();
+    const { logger } = require('../mocks/shared-lib');
+    expect(logger.error).toHaveBeenCalledWith(
+      'AgentJsonResult.upstream_status_error',
+      expect.objectContaining({ status: 500, body: { message: 'kaboom' } })
+    );
+  });
+
+  it('a non-JSON upstream error body stays in the log (bounded), never in the client body', async () => {
+    // Same rule as the streaming entry: an HTML error page is kept for the
+    // operator through the bounded text fallback, and the client only ever
+    // sees the status sentence.
+    const html = `<html>upstream at 10.0.0.5:8000 ${'x'.repeat(2500)}</html>`;
+    axios.post.mockResolvedValue({ status: 500, headers: {}, data: dataStream(html) });
+
+    const response = await postQuery();
+
+    expect(response.status).toBe(502);
+    expect(response.body).toEqual({ error: 'AGENT_SERVICE_UNAVAILABLE', message: 'agent service answered 500' });
+    const { logger } = require('../mocks/shared-lib');
+    expect(logger.error).toHaveBeenCalledWith(
+      'AgentJsonResult.upstream_status_error',
+      expect.objectContaining({ status: 500, body: html.slice(0, 2000) })
+    );
   });
 
   it('a connect failure or timeout answers 504 AGENT_SERVICE_UNAVAILABLE', async () => {
@@ -1367,6 +1398,10 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
       expect(response.status).toBe(status);
       expect(response.body).toEqual({ error });
       expect(collections.update).not.toHaveBeenCalled();
+      // The typed branch still logs the diagnostic: an HTML page at a typed
+      // status rides the log as the bounded text head, never `body: null`.
+      const { logger } = require('../mocks/shared-lib');
+      expect(logger.warn).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ body }));
     }
   });
 

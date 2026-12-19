@@ -15,11 +15,11 @@
 // is the principal's sub STRING (matches every other okf_audit writer).
 
 const { logger } = require('../../../../shared-lib/logger');
-const { writeAudit } = require('../../../../services/audit-service');
+const { writeAudit } = require('../../composition').auditService;
 // Grammar + read verdict come from the SINGLE scope authority. Top-level is
 // safe: scope-authz-service imports nothing from THIS module (the grammar
 // lives there), so there is no cycle.
-const { parseOkfScope, LEVEL_SATISFIES, deriveReadAuthz } = require('../../../../services/scope-authz-service');
+const { parseOkfScope, LEVEL_SATISFIES, deriveReadAuthz } = require('../../composition').scopeAuthz;
 
 function assertLevel(level) {
   if (!LEVEL_SATISFIES[level]) {

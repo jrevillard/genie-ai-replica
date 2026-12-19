@@ -11,7 +11,7 @@
 // PUT: tools-admin only — joi-validated at the boundary, revision-bumped,
 //      optimistic-concurrency-guarded, audited before→after in the service.
 
-const retrievalConfigService = require('../../../../services/retrieval-config-service');
+const retrievalConfigService = require('../../composition').retrievalConfigService;
 const { validateRetrievalConfigPatch } = require('../validators/retrieval-config-validator.js');
 const { logger } = require('../../../../shared-lib/logger');
 const { actorFrom } = require('./actor-from.js');

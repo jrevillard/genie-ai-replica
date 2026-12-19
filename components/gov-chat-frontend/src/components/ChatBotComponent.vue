@@ -3171,31 +3171,43 @@ export default {
       const scope = dropUser ? before._scope : null;
       const start = dropUser ? index - 1 : index;
       const removed = dropUser ? [before, msg] : [msg];
-      const previous = this.captureScope();
+      // Nothing is borrowed when the turn carries no stamp: no snapshot, no
+      // restore commit.
+      const previous = scope ? this.captureScope() : null;
       this.$store.commit('conversation/spliceMessages', [start, removed.length]);
       const afterSplice = this.openMessages.length;
       if (scope) this.installScope(scope);
+      // ONE restore site: a send that refused or threw appended nothing, so
+      // the failed turn goes back (and nothing saved was deleted). Same
+      // contract as the mobile twin's retry.
+      let sent = false;
       try {
         await this.sendMessageFromText(q);
-      } catch (error) {
-        // An unexpected send error must not take the failed turn with it.
-        if (this.openMessages.length === afterSplice) this.restoreTurn(start, removed);
-        throw error;
+        sent = this.openMessages.length !== afterSplice;
       } finally {
-        this.installScope(previous);
+        if (previous) this.installScope(previous);
+        // A throw AFTER the append keeps the new pair: restoring would
+        // duplicate it.
+        if (!sent && this.openMessages.length === afterSplice) this.restoreTurn(start, removed);
       }
-      // A refused send (the borrowed scope no longer nameable, a decision in
-      // flight) appended nothing: the failed turn goes back, and nothing
-      // saved was deleted. Same contract as the mobile twin's retry.
-      if (this.openMessages.length === afterSplice) {
-        this.restoreTurn(start, removed);
-        return;
-      }
+      if (!sent) return;
       this.deleteSavedHalves(removed);
       if (display !== q) {
         // The retry re-runs the hidden-prompt query, but shows what the user
         // saw — the display text rides the same mechanism the composer uses.
         this.$store.commit('conversation/setMessageProperty', [this.openMessages.length - 2, 'content', display]);
+      }
+    },
+
+    // Persist ONE turn and record what the server said about it. The save
+    // paths (new conversation, existing one) share the block: the isSaved
+    // flag settles hasUnsavedChanges, and the server key lets a retry delete
+    // the stale half instead of leaving it to reappear on the next reload.
+    async persistMessage(messageIndex, messageData) {
+      const saved = await this.chatHistoryService.addMessage(messageData);
+      this.$store.commit('conversation/setMessageProperty', [messageIndex, 'isSaved', true]);
+      if (saved && saved._key) {
+        this.$store.commit('conversation/setMessageProperty', [messageIndex, 'serverId', saved._key]);
       }
     },
 
@@ -3369,7 +3381,7 @@ export default {
           isSaved: true,
           // The stored document's key: the saved halves of a failed turn
           // are deleted through it on retry.
-          serverId: msg._key || null,
+          serverId: msg._key,
           sources:
             Array.isArray(msg.metadata?.source_documents) && msg.metadata.source_documents.length
               ? translateSources(msg.metadata.source_documents)
@@ -3725,13 +3737,7 @@ export default {
               queryId: message.queryId || null,
               metadata: this.storableMetadata(message)
             };
-            const saved = await this.chatHistoryService.addMessage(messageData);
-            this.$store.commit('conversation/setMessageProperty', [messageIndex, 'isSaved', true]);
-            // The server copy's key, so a retry can delete the stale half
-            // instead of leaving it to reappear on the next reload.
-            if (saved && saved._key) {
-              this.$store.commit('conversation/setMessageProperty', [messageIndex, 'serverId', saved._key]);
-            }
+            await this.persistMessage(messageIndex, messageData);
           }
         }
 
@@ -3809,13 +3815,7 @@ export default {
               queryId: message.queryId || null,
               metadata: this.storableMetadata(message)
             };
-            const saved = await this.chatHistoryService.addMessage(messageData);
-            this.$store.commit('conversation/setMessageProperty', [messageIndex, 'isSaved', true]);
-            // The server copy's key, so a retry can delete the stale half
-            // instead of leaving it to reappear on the next reload.
-            if (saved && saved._key) {
-              this.$store.commit('conversation/setMessageProperty', [messageIndex, 'serverId', saved._key]);
-            }
+            await this.persistMessage(messageIndex, messageData);
           }
         }
 

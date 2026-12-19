@@ -1269,16 +1269,18 @@ function createConversationStore({ getDb }) {
         db,
         [COLLECTIONS.MESSAGES, COLLECTIONS.QUERY_MESSAGES, COLLECTIONS.CONVERSATION_FILES, COLLECTIONS.CONVERSATIONS],
         async (trx) => {
-          const message = await trx.step(() =>
-            db
-              .collection(COLLECTIONS.MESSAGES)
-              .document(msgKey)
-              .catch((err) => {
-                if (isExpectedAbsence(err)) return null;
-                throw err;
-              })
-          );
-          if (!message || message.conversationId !== convKey) return 0;
+          // The (conversation, message) pair is the guard AND the removal, in
+          // one statement: a message of another conversation removes nothing.
+          const removed = await trx.step(async () => {
+            const cursor = await db.query(aql`
+              FOR msg IN messages
+                FILTER msg._key == ${msgKey} AND msg.conversationId == ${convKey}
+                REMOVE msg IN messages
+                RETURN OLD._key
+            `);
+            return cursor.next();
+          });
+          if (!removed) return 0;
 
           await trx.step(() =>
             db.query(aql`
@@ -1296,16 +1298,25 @@ function createConversationStore({ getDb }) {
                 REMOVE doc IN conversationFiles
             `)
           );
-          await trx.step(() => db.collection(COLLECTIONS.MESSAGES).remove(msgKey));
-          // The stats projection follows the append: it incremented the
-          // count, so the delete decrements it. lastMessage keeps the
-          // deleted snippet until the next append rewrites it (the re-ask
-          // that follows a retry does).
+          // The stats projection follows the append (which incremented the
+          // count and moved lastMessage): both are re-derived from the
+          // remaining messages here, so the delete cannot leave the preview
+          // or the search snippet naming a message that no longer exists.
           await trx.step(() =>
             db.query(aql`
               FOR doc IN conversations
                 FILTER doc._key == ${convKey}
-                UPDATE doc WITH { messageCount: doc.messageCount > 0 ? doc.messageCount - 1 : 0 } IN conversations
+                LET last = (
+                  FOR msg IN messages
+                    FILTER msg.conversationId == ${convKey}
+                    SORT msg.sequence DESC
+                    LIMIT 1
+                    RETURN msg.content
+                )
+                UPDATE doc WITH {
+                  messageCount: doc.messageCount > 0 ? doc.messageCount - 1 : 0,
+                  lastMessage: LENGTH(last) > 0 ? last[0] : doc.lastMessage
+                } IN conversations
             `)
           );
           return 1;

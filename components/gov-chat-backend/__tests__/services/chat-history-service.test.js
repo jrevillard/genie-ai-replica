@@ -702,28 +702,26 @@ describe('ChatHistoryService', () => {
     it('removes the saved message in one committed transaction', async () => {
       mockDb.query
         .mockResolvedValueOnce(createMockCursor([{ _key: 'edge-1' }])) // access edge
-        .mockResolvedValue(createMockCursor([])); // the graph deletion's queries
+        .mockResolvedValueOnce(createMockCursor(['m-1'])) // the pair-guarded removal
+        .mockResolvedValue(createMockCursor([])); // the graph cleanup's queries
       const trx = commitTrx();
-      mockMessages.document.mockResolvedValueOnce({ _key: 'm-1', _id: 'messages/m-1', conversationId: 'conv-1' });
-      mockMessages.remove.mockResolvedValueOnce({ _key: 'm-1' });
 
       const result = await chatHistoryService.deleteMessage('conv-1', 'm-1', 'user-1');
 
-      expect(mockMessages.remove).toHaveBeenCalledWith('m-1');
       expect(trx.commit).toHaveBeenCalled();
       expect(result).toEqual({ conversationId: 'conv-1', messageId: 'm-1', deleted: true });
     });
 
     it('deletes nothing when the message belongs to another conversation', async () => {
+      // The removal's own AQL filter is the guard: a foreign id removes no
+      // row, so it answers an empty cursor and nothing follows.
       mockDb.query
         .mockResolvedValueOnce(createMockCursor([{ _key: 'edge-1' }]))
         .mockResolvedValue(createMockCursor([]));
       const trx = commitTrx();
-      mockMessages.document.mockResolvedValueOnce({ _key: 'm-1', _id: 'messages/m-1', conversationId: 'conv-2' });
 
-      const result = await chatHistoryService.deleteMessage('conv-1', 'm-1', 'user-1');
+      const result = await chatHistoryService.deleteMessage('conv-1', 'foreign', 'user-1');
 
-      expect(mockMessages.remove).not.toHaveBeenCalled();
       expect(trx.commit).toHaveBeenCalled();
       expect(result.deleted).toBe(false);
     });
@@ -733,12 +731,9 @@ describe('ChatHistoryService', () => {
         .mockResolvedValueOnce(createMockCursor([{ _key: 'edge-1' }]))
         .mockResolvedValue(createMockCursor([]));
       commitTrx();
-      const absent = Object.assign(new Error('document not found'), { errorNum: 1202 });
-      mockMessages.document.mockRejectedValueOnce(absent);
 
       const result = await chatHistoryService.deleteMessage('conv-1', 'm-gone', 'user-1');
 
-      expect(mockMessages.remove).not.toHaveBeenCalled();
       expect(result.deleted).toBe(false);
     });
 

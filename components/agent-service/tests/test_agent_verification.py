@@ -238,6 +238,25 @@ def test_the_ledger_counts_every_dispatch():
     assert ledger.dispatch_count == 2
 
 
+def test_a_scratch_dispatch_never_counts_as_an_evidence_dispatch():
+    """A scratch-kind tool settles nothing and cites nothing BY DECLARATION
+    (``kernel_contracts.ToolKind``) — its dispatch claims no corpus
+    evidence, so the insufficiency counter ignores it: a turn answered
+    through a scratch tool (the pii pack's redact) is not the run that
+    dispatched and got nothing citable back, and its draft ships instead
+    of the insufficiency response."""
+
+    def _kind_of(name):
+        return "scratch" if name == "redact_text" else None
+
+    ledger = RetrievalLedger(kind_of=_kind_of, text_fields_of=_text_fields_of)
+    ledger.record("redact_text", {"result": {"outcome": "success", "text": "the redacted text"}})
+    assert ledger.dispatch_count == 0
+    # A non-scratch dispatch still counts beside it.
+    ledger.record("search_knowledge", SEARCH_ERROR)
+    assert ledger.dispatch_count == 1
+
+
 def test_a_dispatch_that_found_nothing_is_still_an_insufficiency():
     """The carve-out covers the ZERO-dispatch turn only: a search that ran
     and found nothing citable is an evidence claim that came back empty —

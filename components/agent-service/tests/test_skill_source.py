@@ -160,3 +160,103 @@ def test_a_resource_read_is_byte_bounded_by_the_budget(tmp_path):
     result = asyncio.run(pairs["read_skill_resource"]({"skill": "triage-checklist", "path": "big.md"}))
     assert len(result["content"].encode("utf-8")) <= 64
     assert result["truncated"] is True
+
+
+def test_a_multibyte_resource_truncates_on_the_byte_boundary(tmp_path):
+    """The bound counts UTF-8 BYTES and never splits a code point: a
+    multi-byte resource cut at an odd byte limit serves byte_truncate's
+    own cut — the first ``limit`` bytes' complete code points, the
+    dangling continuation byte dropped, never served as replacement
+    characters — and the ``truncated`` fact stays honest for a file whose
+    byte size lands exactly on the cap."""
+
+    # 201 UTF-8 bytes; the cap's 64-byte head splits the 32nd 'é'.
+    skill = _skill(tmp_path, resources=(("multi.md", "a" + "é" * 100),))
+    tiny = OperationBudget(timeout_ms=20000, max_results=5, max_result_bytes=63)
+    source = SkillToolSource(skills=(skill,), catalogue_text=CATALOGUE, operation_budget=tiny)
+    pairs = {definition.name: executor for definition, executor in source.tools(CONTEXT, None)}
+    asyncio.run(pairs["activate_skill"]({"name": "triage-checklist"}))
+    result = asyncio.run(pairs["read_skill_resource"]({"skill": "triage-checklist", "path": "multi.md"}))
+    assert result["content"] == "a" + "é" * 31
+    assert result["truncated"] is True
+
+
+def test_a_three_byte_code_point_split_by_the_cap_is_not_refused(tmp_path):
+    """The cap can leave one or two bytes of a 3-byte code point in the
+    head: the file is valid and merely cut, so the decoder's
+    unexpected-end-of-data is tolerated instead of refusing the resource."""
+    # 304 UTF-8 bytes; cap 5 -> head 6 bytes = "abcd" + the first byte of '€'.
+    skill = _skill(tmp_path, resources=(("euro.md", "abcd" + "€" * 100),))
+    tiny = OperationBudget(timeout_ms=20000, max_results=5, max_result_bytes=5)
+    source = SkillToolSource(skills=(skill,), catalogue_text=CATALOGUE, operation_budget=tiny)
+    pairs = {definition.name: executor for definition, executor in source.tools(CONTEXT, None)}
+    asyncio.run(pairs["activate_skill"]({"name": "triage-checklist"}))
+    result = asyncio.run(pairs["read_skill_resource"]({"skill": "triage-checklist", "path": "euro.md"}))
+    assert result["content"] == "abcd"
+    assert result["truncated"] is True
+
+
+def test_an_invalid_utf8_resource_is_refused_not_served_with_bytes_dropped(tmp_path):
+    """A file whose invalid byte sits INSIDE the served window is invalid,
+    not merely cut at the cap: the bounded read refuses it exactly as the
+    unbounded read_text did, never serving the surround with the bad bytes
+    silently dropped."""
+    skill = _skill(tmp_path, resources=(("bad.md", "placeholder"),))
+    (skill.directory / "bad.md").write_bytes(b"ok\xff" + b"x" * 200)
+    # A cap SMALLER than the file: the head is cut, and the invalid byte is
+    # inside the served window (the old "split" assumption would drop it).
+    tiny = OperationBudget(timeout_ms=20000, max_results=5, max_result_bytes=64)
+    source = SkillToolSource(skills=(skill,), catalogue_text=CATALOGUE, operation_budget=tiny)
+    pairs = {definition.name: executor for definition, executor in source.tools(CONTEXT, None)}
+    asyncio.run(pairs["activate_skill"]({"name": "triage-checklist"}))
+    result = asyncio.run(pairs["read_skill_resource"]({"skill": "triage-checklist", "path": "bad.md"}))
+    assert result == {"error": "unreadable resource 'bad.md': UnicodeDecodeError"}
+
+
+def test_a_resource_keeps_read_text_s_universal_newlines(tmp_path):
+    """The binary read serves CRLF/CR verbatim; read_text translated them.
+    The translation is part of the contract the bounded read preserves."""
+    skill = _skill(tmp_path, resources=(("win.md", "a\r\nb\rc\n"),))
+    source = SkillToolSource(skills=(skill,), catalogue_text=CATALOGUE, operation_budget=BUDGET)
+    pairs = {definition.name: executor for definition, executor in source.tools(CONTEXT, None)}
+    asyncio.run(pairs["activate_skill"]({"name": "triage-checklist"}))
+    result = asyncio.run(pairs["read_skill_resource"]({"skill": "triage-checklist", "path": "win.md"}))
+    assert result["content"] == "a\nb\nc\n"
+
+
+def test_a_resource_read_past_the_budget_answers_the_deadline(tmp_path, monkeypatch):
+    """The read rides the operation budget's deadline (its ONE owner,
+    run_within_deadline): a read that outlives it answers an error instead
+    of parking the run."""
+    import time
+
+    import agent.skills as skills_module
+
+    monkeypatch.setattr(skills_module, "_read_head", lambda path, limit: time.sleep(0.3) or b"late")
+    skill = _skill(tmp_path)
+    tiny = OperationBudget(timeout_ms=20, max_results=5, max_result_bytes=1024)
+    source = SkillToolSource(skills=(skill,), catalogue_text=CATALOGUE, operation_budget=tiny)
+    pairs = {definition.name: executor for definition, executor in source.tools(CONTEXT, None)}
+    asyncio.run(pairs["activate_skill"]({"name": "triage-checklist"}))
+    result = asyncio.run(pairs["read_skill_resource"]({"skill": "triage-checklist", "path": "references/scores.md"}))
+    assert "deadline" in result["error"]
+
+
+def test_a_filesystem_timeout_is_unreadable_not_the_deadline(tmp_path, monkeypatch):
+    """A filesystem-level ETIMEDOUT is an unreadable resource, never this
+    operation's deadline: the deadline's own TimeoutError carries no errno,
+    a filesystem one does (OSError maps ETIMEDOUT to TimeoutError)."""
+    import errno
+
+    import agent.skills as skills_module
+
+    def _timed_out(path, limit):
+        raise OSError(errno.ETIMEDOUT, "timed out")
+
+    monkeypatch.setattr(skills_module, "_read_head", _timed_out)
+    skill = _skill(tmp_path)
+    source = SkillToolSource(skills=(skill,), catalogue_text=CATALOGUE, operation_budget=BUDGET)
+    pairs = {definition.name: executor for definition, executor in source.tools(CONTEXT, None)}
+    asyncio.run(pairs["activate_skill"]({"name": "triage-checklist"}))
+    result = asyncio.run(pairs["read_skill_resource"]({"skill": "triage-checklist", "path": "references/scores.md"}))
+    assert result["error"].startswith("unreadable resource")

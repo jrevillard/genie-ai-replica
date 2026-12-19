@@ -31,12 +31,21 @@ with it; a second activation of a skill already in the run's context
 returns the short dedup note, never a second injection.
 """
 
+import asyncio
 from dataclasses import dataclass
 from pathlib import Path
 
 from agent.registry import ToolDefinition, ToolExecutor
 from agent.sources import EGRESS_INTERNAL
-from capabilities.contract import OperationBudget, byte_truncate
+from capabilities.contract import OperationBudget, byte_truncate, run_within_deadline
+
+
+def _read_head(path: Path, limit: int) -> bytes:
+    """The bounded binary read: at most ``limit + 1`` bytes — the extra
+    byte is the truncated fact's witness, never served content."""
+    with path.open("rb") as handle:
+        return handle.read(limit + 1)
+
 
 _SKILL_TAG_OPEN = '<skill name="{name}" directory="{directory}">'
 _SKILL_RESOURCES_OPEN = "<skill_resources>"
@@ -223,12 +232,49 @@ class SkillToolSource:
             # symlink out) is refused before any read, fail-closed.
             if candidate != root and root not in candidate.parents:
                 return {"error": f"path {path!r} escapes the skill {name!r}'s directory; read refused"}
-            try:
-                raw = candidate.read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError) as failed:
-                return {"error": f"unreadable resource {path!r}: {type(failed).__name__}"}
             budget = self._budget_for("read_skill_resource")
-            content = byte_truncate(raw, budget.max_result_bytes)
-            return {"skill": name, "path": path, "content": content, "truncated": content != raw}
+            limit = budget.max_result_bytes
+            try:
+                # Off the event loop, bounded AND under the operation's
+                # deadline: at most limit + 1 bytes (the extra byte is the
+                # truncated fact's witness), read in a worker thread so one
+                # slow or large resource never stalls the loop every
+                # concurrent run shares. run_within_deadline is the
+                # deadline's ONE owner; a breached read leaves the worker
+                # thread finishing in the background, exactly as the
+                # contract's bound note records.
+                head = await run_within_deadline(lambda: asyncio.to_thread(_read_head, candidate, limit), budget)
+            except OSError as failed:
+                # TimeoutError is an OSError: the deadline's own breach
+                # carries no errno, while a filesystem ETIMEDOUT does and is
+                # an unreadable resource, not this operation's deadline.
+                if isinstance(failed, TimeoutError) and failed.errno is None:
+                    return {"error": f"resource {path!r} exceeded the {budget.timeout_ms}ms read deadline"}
+                return {"error": f"unreadable resource {path!r}: {type(failed).__name__}"}
+            try:
+                raw = head.decode("utf-8")
+            except UnicodeDecodeError as failed:
+                # The head may end mid-code-point: the cap is a BYTE count,
+                # not a character one. Only that cut is tolerated — the head
+                # was cut (len > limit) and the decoder ran out of data
+                # inside a valid sequence ("unexpected end of data"), so the
+                # bytes before it decode strictly. Any other failure is
+                # invalid bytes in the head (the witness byte included),
+                # refused exactly as the unbounded read refused it.
+                if len(head) <= limit or failed.reason != "unexpected end of data":
+                    return {"error": f"unreadable resource {path!r}: UnicodeDecodeError"}
+                raw = head[: failed.start].decode("utf-8")
+            # read_text's universal-newline translation is part of the old
+            # contract; the binary read serves CRLF/CR verbatim, so restore it.
+            if "\r" in raw:
+                raw = raw.replace("\r\n", "\n").replace("\r", "\n")
+            return {
+                "skill": name,
+                "path": path,
+                "content": byte_truncate(raw, limit),
+                # The read bound is the honest fact — not a byte compare,
+                # which a boundary cut could keep silent.
+                "truncated": len(head) > limit,
+            }
 
         return execute

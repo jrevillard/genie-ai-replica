@@ -124,10 +124,24 @@ async def run_fanout_step(
         ),
         return_exceptions=True,
     )
-    # Cancellation is never a result: a token.cancel() that lands mid-gather
-    # arrives here as captured CancelledError instances — re-raised BEFORE
-    # the survivor filter, so a cancelled run propagates untouched (no
-    # fabricated all-branches-failed error terminal — the seam's contract).
+    # Both are run outcomes, never skippable branch failures, and both are
+    # re-raised BEFORE the survivor filter (no fabricated all-branches-failed
+    # error terminal, no sibling answer burying them).
+    #
+    # ApprovalRequired comes FIRST: a paused branch re-raised the SAME
+    # trigger (run_agent_step) after loop._paused cancelled the run's shared
+    # token, so a sibling still in flight arrives here as a CancelledError
+    # the pause itself caused. Re-raising that cancellation would end the run
+    # cancelled with no pause minted and no approval prompt shown. A
+    # request-level cancellation (the caller cancelling this task) cancels
+    # the gather itself, the await, so it still propagates untouched. A
+    # token-based abort (lease loss) racing the pause is indistinguishable
+    # from the pause's own cancellation — the token carries no reason — and
+    # the pause is preferred as the recoverable outcome (the abort is
+    # already logged by its watcher).
+    for result in results:
+        if isinstance(result, ApprovalRequired):
+            raise result
     for result in results:
         if isinstance(result, asyncio.CancelledError):
             raise result

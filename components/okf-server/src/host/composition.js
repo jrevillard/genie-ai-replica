@@ -49,9 +49,71 @@ const typeInference = () => require('../../services/type-inference-service');
 const crawlConversionService = () => require('../../services/crawl-conversion-service');
 const headTestService = () => require('../../services/head-test-service');
 const headSuiteService = () => require('../../services/head-suite-service');
-const studioDraftService = () => require('../../services/studio-draft-service');
+// D5a (#2711): validation and studio-draft compose FRESH — their shims
+// dissolved. validation's legs are the staying accessors; studio-draft
+// carries the sweep-throttle process state (_lastSweepAt) from the deleted
+// shim INTACT, and its two proxy-only members (ensureCollection,
+// maybeSweepStaleDrafts) land on the composed object.
+let _validation = null;
+function validationService() {
+  if (!_validation) {
+    const { createValidation } = require('../domain/validation/service');
+    _validation = createValidation({
+      repositoryService: repoService(),
+      ingestService: ingestService(),
+      conceptMeta: conceptMetaService(),
+      getDb: (...args) => require('../../shared-lib/db-connection-service').getConnection(...args),
+      logger,
+      withSpan
+    });
+  }
+  return _validation;
+}
+let _draft = null;
+let _lastSweepAt = 0;
+const DEFAULT_SWEEP_INTERVAL_MS = 3600000; // same value as workers/ingestWorker.js DEFAULT_SWEEP_INTERVAL_MS
+function sweepIntervalMs() {
+  const n = parseInt(process.env.OKF_STUDIO_DRAFT_SWEEP_INTERVAL_MS || String(DEFAULT_SWEEP_INTERVAL_MS), 10);
+  return Number.isFinite(n) && n > 0 ? n : DEFAULT_SWEEP_INTERVAL_MS;
+}
+function maybeSweepStaleDrafts() {
+  const now = Date.now();
+  if (now - _lastSweepAt < sweepIntervalMs()) return false;
+  // Stamped inside sweepStaleDrafts' finally, but a same-tick burst of
+  // writes could still queue two runners before the first lands — claim
+  // the window now.
+  _lastSweepAt = now;
+  const runner = studioDraftService().sweepStaleDrafts();
+  runner.catch(() => {}); // the runner never rejects; belt-and-braces
+  logger.info('okf.studio_draft.sweep_scheduled', { interval_ms: sweepIntervalMs() });
+  return true;
+}
+function studioDraftService() {
+  if (!_draft) {
+    const dbService = require('../../shared-lib/db-connection-service');
+    const { isArangoNotFound } = arangoErrors();
+    const { createStudioDraftStore } = require('../adapters/arangodb/studio-draft-store');
+    const domain = require('../domain/studio-draft/service');
+    const store = createStudioDraftStore({ getDb: () => dbService.getConnection(), logger });
+    _draft = domain.createStudioDraftService({
+      draftStore: store,
+      isArangoNotFound,
+      repositoryGetById: (repo_id, opts) => repoService().getById(repo_id, opts),
+      logger,
+      withSpan,
+      env: process.env,
+      stampSweep: () => {
+        _lastSweepAt = Date.now();
+      },
+      onDraftWritten: () => maybeSweepStaleDrafts()
+    });
+    _draft.ensureCollection = (...args) => store.ensureCollection(...args);
+    _draft.maybeSweepStaleDrafts = maybeSweepStaleDrafts;
+  }
+  return _draft;
+}
 const ragasSuiteService = () => require('../../services/ragas-suite-service');
-const validationService = () => require('../../services/validation-service');
+const arangoErrors = () => require('../../services/arango-errors');
 const topicLinkAuthoring = () => require('../../services/topic-link-authoring-service');
 const llmCuration = () => require('../../services/llm-curation-service');
 const parserService = () => require('../../services/parser-service');
@@ -291,6 +353,12 @@ module.exports = {
   },
   get splitOperation() {
     return splitOperation();
+  },
+  get validationService() {
+    return validationService();
+  },
+  get studioDraftService() {
+    return studioDraftService();
   },
   createRepositoryController
 };

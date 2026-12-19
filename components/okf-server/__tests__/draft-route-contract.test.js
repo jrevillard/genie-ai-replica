@@ -34,7 +34,6 @@ jest.mock('../shared-lib/logger', () => ({
 }));
 jest.mock('../shared-lib/db-connection-service', () => ({ getConnection: jest.fn() }));
 jest.mock('../services/crawl-conversion-service');
-jest.mock('../services/studio-draft-service');
 jest.mock('../services/concept-meta-service');
 jest.mock('../services/llm-curation-service');
 jest.mock('../services/parser-service');
@@ -51,7 +50,10 @@ const path = require('path');
 const request = require('supertest');
 const { createApp } = require('../src/host/main');
 const keycloakAuthService = require('../shared-lib/keycloak-auth-service');
-const draftService = require('../services/studio-draft-service');
+const draftService = require('../src/host/composition').studioDraftService;
+jest.spyOn(draftService, 'getDraft').mockResolvedValue({ repo_id: 'r1', draft: null });
+jest.spyOn(draftService, 'saveDraft').mockResolvedValue({ repo_id: 'r1', draft: {} });
+jest.spyOn(draftService, 'clearDraft').mockResolvedValue({ repo_id: 'r1', deleted: true });
 
 const TOKEN = 'Bearer test-token';
 const FRONTEND_STUDIO_SERVICE = path.join(__dirname, '../../gov-chat-frontend/src/services/studioService.js');

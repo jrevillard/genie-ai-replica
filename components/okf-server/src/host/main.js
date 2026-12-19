@@ -93,8 +93,8 @@ if (require.main === module) {
       // is gone (incl. repos deleted before the cascade shipped). Boot-only
       // would never reap in a quiet studio, so saveDraft also triggers this
       // through the same throttled entry point.
-      require('../../services/studio-draft-service')
-        .sweepStaleDrafts()
+      require('./composition')
+        .studioDraftService.sweepStaleDrafts()
         .catch((err) => logger.error('Studio draft boot sweep failed (non-fatal)', { error: err.message }));
       // Same self-heal for async repo-wide PII concept rescans: the in-memory
       // scan lock dies with the process, so every 'running' placeholder after

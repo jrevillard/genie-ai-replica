@@ -11,7 +11,7 @@
 
 jest.mock('../shared-lib/logger', () => ({ logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() } }));
 
-const llmWindow = require('../services/llm-window');
+const llmWindow = require('../src/host/composition').llmWindow;
 const { logger } = require('../shared-lib/logger');
 
 describe('#1205 — the window discovery tiers', () => {

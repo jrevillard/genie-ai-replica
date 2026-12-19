@@ -23,7 +23,7 @@ function loadService() {
   }));
   const repoService = require('../services/repository-service');
   const logger = require('../shared-lib/logger').logger;
-  const service = require('../services/studio-draft-service');
+  const service = require('../src/host/composition').studioDraftService;
   return { db, service, repoService, logger };
 }
 

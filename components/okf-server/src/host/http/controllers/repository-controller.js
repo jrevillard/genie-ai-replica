@@ -76,7 +76,8 @@ function createRepositoryController({
   topicLinks,
   llmCuration,
   conceptCeiling,
-  originAvailabilityCache // #1827: composed ONCE in the barrel — one doc-repo read per file id per TTL window, process-wide
+  originAvailabilityCache, // #1827: composed ONCE in the barrel — one doc-repo read per file id per TTL window, process-wide
+  requireSuperadminGate // the evaluation-context controller's gate, injected by the barrel (same instance, no controller built here)
 }) {
   const { RepoError } = repoService;
   const { assertWritable, withRepoTransition } = lifecycleService; // #2537 — the direct-mint wrap
@@ -85,7 +86,6 @@ function createRepositoryController({
   // path splits, the editor refuses, the publish gate refuses — so all
   // three read the SAME number from the composed ceiling.
   const { maxConceptDocChars, conceptTooLargeError } = conceptCeiling;
-  const { requireSuperadminGate } = require('../../composition').createEvaluationContextController();
   // The concept-document ceiling (the plan's §4 single authority). The editor
   // save is one of the three paths that enforce it — the import path splits,
   // the editor refuses, the publish gate refuses — so all three read the SAME

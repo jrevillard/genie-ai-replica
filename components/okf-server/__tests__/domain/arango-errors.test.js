@@ -65,6 +65,9 @@ describe('arango-errors domain factory (L13)', () => {
     expect(svc.isArangoUniqueViolation({ errorNum: 1210 })).toBe(true);
     expect(svc.isArangoUniqueViolation({ errorNum: 1185 })).toBe(true);
     expect(svc.isArangoUniqueViolation({ code: 409 })).toBe(true);
+    // the adapter twin (src/adapters/arangodb/absence.js) classifies a bare
+    // statusCode 409 the same way; the two must not diverge
+    expect(svc.isArangoUniqueViolation({ statusCode: 409 })).toBe(true);
     expect(svc.isArangoUniqueViolation({ errorNum: 1202 })).toBe(false);
     expect(svc.isArangoConflict({ errorNum: 1200 })).toBe(true);
     expect(svc.isArangoConflict({ code: 409 })).toBe(true);

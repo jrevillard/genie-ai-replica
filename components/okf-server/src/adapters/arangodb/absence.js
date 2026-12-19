@@ -82,7 +82,7 @@ function isArangoCollectionNotFound(err) {
 
 /**
  * Unique-constraint violation (errorNum 1210/1185 or HTTP 409) — the
- * unique-index race guard. Verbatim twin of services/arango-errors.js
+ * unique-index race guard. Verbatim twin of src/domain/arango-errors.js
  * isArangoUniqueViolation (MR 4i adds it to this tool dir; the twin rule
  * above applies).
  */

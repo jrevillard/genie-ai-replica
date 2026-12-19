@@ -317,7 +317,22 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
     return v;
   }
 
-  return { c1, r1, c2, c3, c4, dynamicRequires, adapterLegacyEdges, adapterPackages, scan };
+  // S1: the services/ -> composition-barrel edges. The barrel assigns
+  // module.exports at its END, so a service that loads it while the barrel
+  // is still evaluating reads an undefined member. C4 covers the other
+  // direction (host -> legacy); this is the reverse one. Equality-pinned by
+  // the test: the ceiling shim's LAZY delegation is the only edge today.
+  function serviceBarrelEdges() {
+    const v = [];
+    for (const file of walk(path.join(root, 'services'))) {
+      for (const { spec } of scan(file).imports) {
+        if (/(?:^|\/)src\/host\/composition$/.test(spec)) v.push(relRoot(file));
+      }
+    }
+    return [...new Set(v)];
+  }
+
+  return { c1, r1, c2, c3, c4, dynamicRequires, adapterLegacyEdges, adapterPackages, serviceBarrelEdges, scan };
 }
 
 const gate = makeGate(ROOT);
@@ -329,7 +344,9 @@ function fixture(files) {
   for (const [p, content] of Object.entries(files)) {
     const full = path.join(dir, p);
     fs.mkdirSync(path.dirname(full), { recursive: true });
-    fs.writeFileSync(full, content);
+    // A function content receives the fixture root: a planted ABSOLUTE
+    // specifier needs the path of a file inside the fixture itself.
+    fs.writeFileSync(full, typeof content === 'function' ? content(dir) : content);
   }
   return dir;
 }
@@ -505,25 +522,51 @@ describe('architecture: import boundaries', () => {
     // The composition root is the ONE place that builds connectors. A host
     // module that requires an adapter directly bypasses it (and, before this
     // rule, nothing over the use-case services said so).
-    const host = path.join(ROOT, 'src', 'host');
-    const adapters = path.join(ROOT, 'src', 'adapters');
-    // D4: composition.js is the per-service composition root — the barrel
-    // composes the dissolved dedup/rename stores itself. main.js stays the
-    // app-boot root. Anything else under src/host is an offender.
-    const compositionRoots = [path.join(host, 'main.js'), path.join(host, 'composition.js')];
-    const offenders = [];
-    for (const file of walk(host)) {
-      if (compositionRoots.includes(file)) continue;
-      // the gate's OWN scan (cached, and it reads require() AND import()):
-      // a private regex here would drift from it
-      for (const { spec, target: resolved } of gate.scan(file).imports) {
-        if (!spec.startsWith('.') || resolved === null) continue;
-        const target = resolved;
-        if (target === adapters || target.startsWith(adapters + path.sep)) {
-          offenders.push(`${path.relative(ROOT, file)} -> ${spec}`);
+    const offendersIn = (g, root) => {
+      const host = path.join(root, 'src', 'host');
+      const adapters = path.join(root, 'src', 'adapters');
+      // D4: composition.js is the per-service composition root — the barrel
+      // composes the dissolved dedup/rename stores itself. main.js stays the
+      // app-boot root. Anything else under src/host is an offender.
+      const compositionRoots = [path.join(host, 'main.js'), path.join(host, 'composition.js')];
+      const offenders = [];
+      for (const file of walk(host)) {
+        if (compositionRoots.includes(file)) continue;
+        // the gate's OWN scan (cached, and it reads require() AND import()):
+        // a private regex here would drift from it. Every spec with an
+        // in-tree target is an edge: a relative one AND an absolute one (a
+        // bare package spec has no target and is never an adapter).
+        for (const { spec, target } of g.scan(file).imports) {
+          if (target === null) continue;
+          if (target === adapters || target.startsWith(adapters + path.sep)) {
+            offenders.push(`${path.relative(root, file)} -> ${spec}`);
+          }
         }
       }
+      return offenders;
+    };
+    expect(offendersIn(gate, ROOT)).toEqual([]);
+    // A gate that matches nothing passes forever: an ABSOLUTE specifier is a
+    // real edge too, and must be reported like a relative one.
+    const dir = fixture({
+      'src/host/h.js': (d) => `require(${JSON.stringify(path.join(d, 'src', 'adapters', 'x.js'))});\n`,
+      'src/adapters/x.js': ''
+    });
+    try {
+      const absolute = path.join(dir, 'src', 'adapters', 'x.js');
+      expect(offendersIn(makeGate(dir), dir)).toEqual([`src/host/h.js -> ${absolute}`]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
     }
-    expect(offenders).toEqual([]);
+  });
+
+  test('S1: only the ceiling shim reaches the composition barrel from services/', () => {
+    expect(gate.serviceBarrelEdges()).toEqual(['services/concept-ceiling.js']);
+    const dir = fixture({ 'services/other.js': "require('../src/host/composition');\n" });
+    try {
+      expect(makeGate(dir).serviceBarrelEdges()).toEqual(['services/other.js']);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

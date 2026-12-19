@@ -40,7 +40,8 @@ libraries in product code: arangojs x7, axios x5, express x6, fs/http/https.
 | C2   | `ports/` imports nothing concrete                                                                                 |
 | C3   | an adapter imports only `ports/`, `domain/` and its own tool directory                                            |
 | C4   | `host/` reaches legacy only through the ratchet (equality-pinned, shrinks only)                                   |
-| H1   | only the composition root (`src/host/main.js`) requires `src/adapters`                                            |
+| H1   | only the composition roots (`src/host/main.js`, `src/host/composition.js`) require `src/adapters`                  |
+| S1   | a legacy service reaches the composition barrel only through the ceiling shim's lazy delegation                     |
 
 ## Non-regression — what the BFF run taught (#2660)
 

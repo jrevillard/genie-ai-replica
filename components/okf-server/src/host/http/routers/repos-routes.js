@@ -14,7 +14,7 @@ const { requireRole } = require('../middleware/require-role');
 const { requireRepoScope } = require('../middleware/require-scope');
 const composition = require('../../composition');
 const accessCtrl = composition.createAccessController();
-const ctrl = composition.createRepositoryController();
+const ctrl = composition.repositoryController;
 
 // List / Read — scope-filtered in the controller (default-deny, G3).
 router.get('/', ctrl.listRepos);

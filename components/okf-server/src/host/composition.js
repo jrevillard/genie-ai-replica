@@ -270,6 +270,21 @@ function splitOperation() {
   return _split;
 }
 
+// ONE controller per process, whatever the number of routers that mount it:
+// okf-routes and repos-routes share the repository controller, and the
+// repository controller's superadmin gate is the evaluation-context
+// controller's own (it used to build a second one just to read the gate).
+let _repositoryController = null;
+let _evalCtxController = null;
+function evaluationContextController() {
+  if (!_evalCtxController) _evalCtxController = createEvaluationContextController();
+  return _evalCtxController;
+}
+function repositoryController() {
+  if (!_repositoryController) _repositoryController = createRepositoryController();
+  return _repositoryController;
+}
+
 function createRepositoryController() {
   return require('./http/controllers/repository-controller').createRepositoryController({
     repoService: repoService(),
@@ -300,7 +315,8 @@ function createRepositoryController() {
     topicLinks: topicLinkAuthoring(),
     llmCuration: llmCuration(),
     conceptCeiling: ceilingService(),
-    originAvailabilityCache
+    originAvailabilityCache,
+    requireSuperadminGate: evaluationContextController().requireSuperadminGate
   });
 }
 
@@ -360,5 +376,11 @@ module.exports = {
   get studioDraftService() {
     return studioDraftService();
   },
-  createRepositoryController
+  createRepositoryController,
+  get repositoryController() {
+    return repositoryController();
+  },
+  get evaluationContextController() {
+    return evaluationContextController();
+  }
 };

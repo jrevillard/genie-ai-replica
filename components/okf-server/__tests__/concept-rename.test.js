@@ -137,7 +137,7 @@ describe('renameConcept (#2231 — the id follows the filename, references follo
   });
 });
 
-describe('the graph wiring (the shim → the repository facet)', () => {
+describe('the graph wiring (the composed rename service → the repository facet)', () => {
   test('the graph follow targets the WORKING graph name (MR4a wiring-watch lesson)', async () => {
     const binds = [];
     const orig = mockDb.query;
@@ -153,8 +153,8 @@ describe('the graph wiring (the shim → the repository facet)', () => {
   });
 });
 
-describe('the shim enumeration surface (HIGH-2, MR4b review)', () => {
-  test('Object.keys of the shim lists the members exactly once', () => {
+describe('the composed rename service enumeration surface (HIGH-2, MR4b review)', () => {
+  test('Object.keys of the composed rename service lists the members exactly once', () => {
     expect(Object.keys(service).sort()).toEqual(['deriveConceptId', 'renameConcept']);
   });
 });

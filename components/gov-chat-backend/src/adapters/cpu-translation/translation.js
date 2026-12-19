@@ -73,6 +73,14 @@ class CpuTranslateBackend {
     // success does not reset it): a worker that keeps dying must not
     // reload the model forever.
     this.respawnAttempts = 0;
+    // The bound was hit (or a re-spawn could not spawn): the backend is
+    // reported as given up. A successful worker init clears it (a
+    // half-spawned worker can still exit and be replaced); a bound give-up
+    // has no worker left, so it is terminal until the process restarts.
+    // Surfaced by getBackendInfo() — the crawl supervisor's `gaveUp`
+    // sibling (#2842): a give-up that only a log line saw is a give-up an
+    // operator cannot observe.
+    this.respawnGaveUp = false;
     // Set by terminate(): a shutdown's exit event must never re-spawn.
     this.shuttingDown = false;
 
@@ -182,6 +190,7 @@ class CpuTranslateBackend {
             `[CPU-BACKEND] Worker died ${this.respawnAttempts + 1} times in a row; giving up on re-spawning. ` +
               'CPU translation stays unavailable until the process restarts.'
           );
+          this.respawnGaveUp = true;
           return;
         }
         this.respawnAttempts += 1;
@@ -203,14 +212,32 @@ class CpuTranslateBackend {
   /**
    * Replace a worker that died after initialization. A re-spawn that throws
    * (the thread limit, a resource error) leaves the backend un-spawned: the
-   * error is logged, and the next request fails fast on `workerReady`.
+   * error is logged, the backend is reported as given up until a worker
+   * initializes again (the half-spawned worker can still exit and be
+   * replaced), and the next request fails fast on `workerReady`.
    */
   respawn() {
     try {
       this.spawnWorker();
     } catch (error) {
+      // The re-spawn failed: report the give-up state as the bound does. A
+      // half-spawned worker can still exit later and be replaced, and its
+      // successful init clears the latch (#2842).
+      this.respawnGaveUp = true;
       logger.error(`[CPU-BACKEND] Re-spawn failed: ${error.message}`);
     }
+  }
+
+  /**
+   * Terminate a worker without letting its rejection escape: terminate() is a
+   * promise in worker_threads, and a stub may return nothing. The death path
+   * still owns the recovery, so a failure is logged and dropped.
+   * @param {import('worker_threads').Worker} [worker] - Defaults to the current worker.
+   */
+  terminateWorkerQuietly(worker = this.worker) {
+    Promise.resolve(worker.terminate()).catch((terminateError) => {
+      logger.warn(`[CPU-BACKEND] Worker terminate failed: ${terminateError.message}`);
+    });
   }
 
   /**
@@ -235,6 +262,11 @@ class CpuTranslateBackend {
       if (success) {
         this.workerReady = true;
         this.workerError = null;
+        // A worker that initialized proves the give-up state stale: a failed
+        // re-spawn may have latched it while the half-spawned worker was
+        // still able to exit and be replaced. A bound give-up has no worker
+        // left, so nothing can clear it there.
+        this.respawnGaveUp = false;
         logger.info('[CPU-BACKEND] Worker initialized and ready');
       } else {
         // ONE message home: the log line and the latch carry the same
@@ -245,9 +277,17 @@ class CpuTranslateBackend {
         const failure = new Error(`[CPU-BACKEND] Worker initialization failed: ${error}`);
         logger.error(failure.message);
         this.workerReady = false;
-        // The worker is alive but will never serve: init() throws this
-        // instead of polling until the 20-minute timeout.
+        // The worker will never serve: init() throws this instead of
+        // polling until the 20-minute timeout.
         this.workerError = failure;
+        // A live-but-unusable worker must not strand the backend (#2851):
+        // terminate it — its exit rides the same death path as any exit
+        // (drain + the bounded re-spawn once the backend has served), so a
+        // re-spawned worker whose init fails is REPLACED, not held with its
+        // thread and model memory until process exit. During boot
+        // (`initialized` false) the death path re-spawns nothing: the
+        // failure is init()'s, which throws fast on the latch above.
+        this.terminateWorkerQuietly();
       }
       return;
     }
@@ -506,6 +546,10 @@ class CpuTranslateBackend {
       batches: this.batches,
       initialized: this.initialized,
       workerReady: this.workerReady,
+      // The bounded re-spawn budget and its give-up — the crawl supervisor's
+      // `gaveUp` surface in /health, this backend's own (#2842).
+      respawnAttempts: this.respawnAttempts,
+      gaveUp: this.respawnGaveUp,
       usingWorkerThreads: true
     };
   }
@@ -525,7 +569,11 @@ class CpuTranslateBackend {
       // Wait for worker to exit gracefully
       await new Promise((resolve) => {
         const timeout = setTimeout(() => {
-          if (this.worker) this.worker.terminate();
+          if (this.worker) {
+            // Same rejection class as the init-failure terminate: a broken
+            // thread must not become an unhandled rejection.
+            this.terminateWorkerQuietly();
+          }
           resolve();
         }, forceTimeout);
 

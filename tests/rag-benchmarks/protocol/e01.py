@@ -57,7 +57,7 @@ from datetime import UTC, datetime
 
 from . import PROTOCOL_VERSION
 from . import pairs as pairs_mod
-from .counter_metrics import is_driver_refusal
+from .counter_metrics import b_abstention_tallies, is_driver_refusal
 from .evalset import as_label_list, base_case_id
 from .manifest import manifest_digest, sha256_json
 from .redaction import (
@@ -539,9 +539,11 @@ def _build_m3(captured_rows: dict, b_rows: dict) -> tuple[dict, dict]:
         available=True,
         values={
             "n_ok_rows": len(b_ok),
-            "n_abstained": sum(1 for row in b_ok if row.get("abstained") is True),
-            "n_with_abstention_reason": sum(1 for row in b_ok if row.get("abstention_reason")),
-            "n_not_abstained": sum(1 for row in b_ok if row.get("abstained") is False),
+            # Same abstention vocabulary and limit-marker carve as the E02
+            # report's same-named dimension — one home
+            # (counter_metrics.b_abstention_tallies), so the two reports'
+            # abstention tallies cannot drift (#2753).
+            **b_abstention_tallies(b_ok),
             # The driver's OWN refusal (the typed flag) counts beside the
             # failures — a refusal to measure is neither an abstention nor a
             # measured failure, and reading it as error prose alone hid it

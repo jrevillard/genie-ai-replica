@@ -48,11 +48,12 @@ from . import pairs as pairs_mod
 from .counter_metrics import (
     COST_COUNTERS,
     FAILURE_STATES,
-    LIMIT_MARKER_B,
     LIMIT_MARKER_C,
     CounterMetricsRefusal,
     abstention_fact,
+    b_abstention_tallies,
     build_counter_metrics_report,
+    is_b_limit_hit,
     is_driver_refusal,
 )
 from .drivers import (
@@ -440,17 +441,6 @@ def _c_m2(c_rows: dict) -> dict:
     return _m2_surface(C_M2_SURFACE, "n_answered_rows", _c_answered_rows(c_rows))
 
 
-def _b_limit_hit(row: dict) -> bool:
-    """The B leg's limit-hit predicate — ONE home, consumed by the M-3
-    surface and the gains census alike: the marker is read on BOTH shapes the
-    vocabulary writes it to, so no surface ever calls a budget-exhausted row
-    an abstention, an answer or a failure while another calls it a limit
-    hit — one name per row, on every surface."""
-    metadata = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
-    usage = metadata.get("usage") if isinstance(metadata.get("usage"), dict) else {}
-    return row.get("abstention_reason") == LIMIT_MARKER_B or usage.get("outcome") == LIMIT_MARKER_C
-
-
 def _c_limit_hit(row: dict) -> bool:
     """The C leg's limit-hit predicate — the census's first terminal state:
     a row that exhausted its budget is a LIMIT HIT on every surface, whichever
@@ -464,27 +454,32 @@ def _b_m3(b_rows: dict, entries: list[dict] | None = None) -> dict:
     # The census scans EVERY row and names its terminal state FIRST — the
     # marker outranks the failure flag — so the surface's classified tallies
     # carry the census's names: a marker row is n_limit_hit wherever it sits,
-    # and no other tally on the surface claims it. One filtered list feeds
-    # every tally (the limit-exclusion rule lives in exactly one place).
-    ok_clean = [row for row in ok if not _b_limit_hit(row)]
+    # and no other tally on the surface claims it. ok_clean feeds the class
+    # rates; the tallies carry the census's names through the shared homes
+    # (b_abstention_tallies's carve, is_b_limit_hit).
+    ok_clean = [row for row in ok if not is_b_limit_hit(row)]
     values = {
         "n_ok_rows": len(ok),
-        # The abstention tallies read the counter-metrics layer's own
-        # abstention fact (the flag True, or an abstention reason with no
-        # flag) — the ONE abstention vocabulary the report speaks: the same
-        # name never carries two memberships in one report (#2654).
-        "n_abstained": sum(1 for row in ok_clean if abstention_fact(row) is True),
-        "n_with_abstention_reason": sum(1 for row in ok_clean if row.get("abstention_reason")),
-        "n_not_abstained": sum(1 for row in ok_clean if abstention_fact(row) is False),
+        # The abstention tallies are the counter-metrics layer's own home
+        # (b_abstention_tallies) — the ONE abstention vocabulary the report
+        # speaks: the same name never carries two memberships in one report
+        # (#2654).
+        **b_abstention_tallies(ok),
         "n_limit_hit": sum(
-            1 for row in b_rows.values() if isinstance(row, dict) and _b_limit_hit(row)
+            1
+            for row in b_rows.values()
+            if is_b_limit_hit(row)
+            # The census names a driver refusal first, never as a limit hit —
+            # the surface's tallies carry the census's names (one name per
+            # row, the exclusions n_failure_rows carries too).
+            and not is_driver_refusal(row)
         ),
         "n_failure_rows": sum(
             1
             for row in b_rows.values()
             if isinstance(row, dict)
             and row.get("status") == "failure"
-            and not _b_limit_hit(row)
+            and not is_b_limit_hit(row)
             and not is_driver_refusal(row)
         ),
         "n_driver_refusal_rows": sum(
@@ -1141,7 +1136,7 @@ def _leg_class_stats(rows: dict, config: str) -> dict:
                 continue
             if row.get("status") == "ok":
                 stats["n_ok_rows"] += 1
-            if _b_limit_hit(row):
+            if is_b_limit_hit(row):
                 stats["n_limit_hit"] += 1
                 continue
             if row.get("status") == "skipped":

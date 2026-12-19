@@ -19,7 +19,7 @@ jest.mock('../shared-lib/logger', () => ({
   logger: { info: jest.fn(), error: jest.fn(), warn: jest.fn(), debug: jest.fn() }
 }));
 
-const { serveGraphNames, sourceRepoHistogram, wrongSourceRate } = require('../services/ragas-suite-service');
+const { serveGraphNames, sourceRepoHistogram, wrongSourceRate } = require('../src/host/composition').ragasSuiteService;
 
 const CARRIER = {
   context: { id: 'ec-1', name: 'analysts', version: 2, hash: 'h1' },

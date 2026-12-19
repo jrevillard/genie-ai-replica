@@ -36,7 +36,7 @@ process.env.OKF_RAGAS_JOB_POLL_MS = '5';
 process.env.OKF_RAGAS_LONG_TIMEOUT_MS = '1';
 process.env.OKF_RAGAS_SUBMIT_RETRY_DELAYS_MS = '1,1,1';
 
-const svc = require('../services/ragas-suite-service');
+const svc = require('../src/host/composition').ragasSuiteService;
 const frontmatterService = require('../services/frontmatter-service');
 const repositoryService = require('../services/repository-service');
 const { __mockDb } = require('../shared-lib/db-connection-service');

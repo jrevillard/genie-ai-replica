@@ -13,18 +13,6 @@ jest.mock('../shared-lib/db-connection-service', () => {
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
 jest.mock('../services/audit-service', () => ({ writeAudit: jest.fn().mockResolvedValue(null) }));
-jest.mock('../services/producer-service', () => ({
-  // D4: only the propagation surface is touched by this controller; mocking
-  // keeps the suite off producer-service's heavy require chain.
-  propagateRestrictedToSources: jest.fn(async (repo_id, restricted) => ({
-    repo_id,
-    restricted,
-    patched: [],
-    failed: [],
-    gone: [],
-    total: 0
-  }))
-}));
 jest.mock('../services/keycloak-access-service', () => ({
   isConfigured: jest.fn(() => true),
   usersWithAttribute: jest.fn(async () => []),
@@ -166,7 +154,15 @@ describe('access-controller.getAccessUsers — the grant picker directory', () =
 });
 
 describe('access-controller.putAccess — the restriction toggle (6-1c)', () => {
-  const producerService = require('../services/producer-service');
+  const producerService = require('../src/host/composition').producerService;
+  jest.spyOn(producerService, 'propagateRestrictedToSources').mockImplementation(async (repo_id, restricted) => ({
+    repo_id,
+    restricted,
+    patched: [],
+    failed: [],
+    gone: [],
+    total: 0
+  }));
   const { writeAudit } = require('../services/audit-service');
 
   test('merges restricted into the existing ACL and audits', async () => {

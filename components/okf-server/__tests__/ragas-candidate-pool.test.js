@@ -48,7 +48,7 @@ process.env.OKF_RAGAS_SUBMIT_RETRY_DELAYS_MS = '1,1,1';
 // truncated the recorded pool to 24 whatever this says.
 process.env.OKF_RAGAS_CANDIDATE_K = '64';
 
-const svc = require('../services/ragas-suite-service');
+const svc = require('../src/host/composition').ragasSuiteService;
 const frontmatterService = require('../services/frontmatter-service');
 const repositoryService = require('../services/repository-service');
 const { __mockDb } = require('../shared-lib/db-connection-service');

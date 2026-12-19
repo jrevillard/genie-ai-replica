@@ -44,7 +44,7 @@ process.env.OKF_RAGAS_LONG_TIMEOUT_MS = '1';
 // 5s jest timeout and cascade a stuck generation lock across the suite.
 process.env.OKF_RAGAS_SUBMIT_RETRY_DELAYS_MS = '1,1,1';
 
-const svc = require('../services/ragas-suite-service');
+const svc = require('../src/host/composition').ragasSuiteService;
 const frontmatterService = require('../services/frontmatter-service');
 const repositoryService = require('../services/repository-service');
 const headTestService = require('../services/head-test-service');

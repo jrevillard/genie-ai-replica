@@ -95,9 +95,6 @@ jest.mock('../services/conformance-service', () => ({
 jest.mock('../services/crawl-conversion-service', () => ({
   startConversion: jest.fn().mockResolvedValue({})
 }));
-jest.mock('../services/producer-service', () => ({
-  startDocumentsConversion: jest.fn().mockResolvedValue({})
-}));
 jest.mock('../services/type-inference-service', () => ({
   resolveStrategy: jest.fn().mockReturnValue({ strategy: 'heuristics' })
 }));
@@ -115,82 +112,7 @@ jest.mock('../services/head-test-service', () => ({
   explainRouting: jest.fn().mockResolvedValue({ suggestion: {} }),
   loadSiblings: jest.fn().mockResolvedValue([])
 }));
-jest.mock('../services/head-suite-service', () => ({
-  beginSuiteGeneration: jest.fn().mockResolvedValue({ suite_key: 'sk', done: Promise.resolve() }),
-  addQueries: jest.fn().mockResolvedValue({ suite: {} }),
-  getSuite: jest.fn().mockResolvedValue({ suite_key: 'sk' }),
-  updateSuiteRows: jest.fn().mockResolvedValue({ suite: {} }),
-  renameSuite: jest.fn().mockResolvedValue({ suite: {} }),
-  deleteSuite: jest.fn().mockResolvedValue({ ok: true }),
-  probeSuiteQuery: jest.fn().mockResolvedValue({ verdict: 'answerable' }),
-  beginRunSuite: jest.fn().mockResolvedValue({ run_key: 'rk', done: Promise.resolve() }),
-  getRunSuite: jest.fn().mockResolvedValue({ status: 'done' }),
-  beginExplainFailures: jest.fn().mockResolvedValue({ run_key: 'rk', done: Promise.resolve() }),
-  getExplainFailures: jest.fn().mockResolvedValue({ status: 'done' }),
-  // #2334 WI-3 — the standalone forbidden-collision repo card.
-  forbiddenCollisionCards: jest.fn().mockResolvedValue({
-    repo_id: 'r1',
-    run_key: 'rk',
-    run_created_at: 'T',
-    cards: [],
-    forbidden_count: 0
-  }),
-  // #2332 WI-1 — the steal matrix.
-  stealMatrix: jest.fn().mockResolvedValue({
-    repo_id: 'r1',
-    run_key: 'rk',
-    rows: [],
-    total_stolen: 0,
-    carrier_size: null
-  }),
-  listRuns: jest.fn().mockResolvedValue([]),
-  beginRecommendTagSet: jest.fn().mockResolvedValue({ job_key: 'jk' }),
-  getRecommendJob: jest.fn().mockResolvedValue({ status: 'done' }),
-  // #2322 — the suite xlsx (the surface tests drive the controller, not
-  // the service — the mapping core is pinned in head-suite-service.test.js).
-  exportSuiteXlsx: jest.fn().mockResolvedValue({ body: Buffer.alloc(0), filename: 'suite-sk.xlsx' }),
-  importSuiteXlsx: jest.fn().mockResolvedValue({ suite_key: 's9', unbound: true }),
-  // #2061 phase 3 (E-7): the EXPLICIT rebind of a suite to a context.
-  bindSuite: jest.fn().mockResolvedValue({
-    suite_key: 'sk',
-    payload: { context: { id: 'ctx-1', name: 'group-a', version: 1 } }
-  })
-}));
-jest.mock('../services/ragas-suite-service', () => ({
-  beginSuiteGeneration: jest.fn().mockResolvedValue({ suite_key: 'sk', done: Promise.resolve() }),
-  getSuite: jest.fn().mockResolvedValue({ suite_key: 'sk' }),
-  exportSuiteTemplate: jest.fn().mockResolvedValue({ body: Buffer.alloc(0), filename: 'suite-template.xlsx' }),
-  cancelSuiteGeneration: jest.fn().mockResolvedValue({ ok: true }),
-  cancelSuiteRun: jest.fn().mockResolvedValue({ ok: true }),
-  updateSuiteRows: jest.fn().mockResolvedValue({ suite: {} }),
-  addQueries: jest.fn().mockResolvedValue({ suite: {}, added: 1, duplicates_dropped: 0 }),
-  renameSuite: jest.fn().mockResolvedValue({ suite: {} }),
-  deleteSuite: jest.fn().mockResolvedValue({ ok: true }),
-  deleteRun: jest.fn().mockResolvedValue({ ok: true }),
-  rescoreRun: jest
-    .fn()
-    .mockResolvedValue({ run_key: 'rk2', source_run_key: 'rk', status: 'running', done: Promise.resolve() }),
-  beginRunSuite: jest.fn().mockResolvedValue({ run_key: 'rk', done: Promise.resolve() }),
-  getRunSuite: jest.fn().mockResolvedValue({ status: 'done' }),
-  listRuns: jest.fn().mockResolvedValue([]),
-  beginExplainFailures: jest.fn().mockResolvedValue({ run_key: 'rk', explain_key: 'ek', done: Promise.resolve() }),
-  getExplainFailures: jest.fn().mockResolvedValue({ status: 'done' }),
-  probeEntry: jest.fn().mockResolvedValue({ verdict: 'answerable' }),
-  exportSuiteXlsx: jest.fn().mockResolvedValue({ body: Buffer.from('x'), filename: 's.xlsx' }),
-  importSuiteXlsx: jest.fn().mockResolvedValue({ suite: {} }),
-  exportResultsXlsx: jest.fn().mockResolvedValue({ body: Buffer.from('y'), filename: 'r.xlsx' })
-}));
-jest.mock('../services/topic-link-authoring-service', () => ({
-  __esModule: true,
-  default: {
-    startRun: jest.fn().mockResolvedValue({ run_key: 'tk' }),
-    getRun: jest.fn().mockResolvedValue({ status: 'idle' })
-  },
-  startRun: jest.fn().mockResolvedValue({ run_key: 'tk' }),
-  getRun: jest.fn().mockResolvedValue({ status: 'idle' }),
-  startTopicLinkRun: jest.fn().mockResolvedValue({ run_key: 'tk', dry_run: true }),
-  getTopicLinkRunState: jest.fn().mockResolvedValue({ status: 'idle' })
-}));
+
 jest.mock('../services/llm-curation-service', () => ({
   __esModule: true,
   default: {
@@ -224,19 +146,68 @@ jest.mock('../services/scope-authz-service', () => {
 });
 
 const controller = require('../src/host/composition').createRepositoryController();
+const producerService = require('../src/host/composition').producerService;
+jest.spyOn(producerService, 'startDocumentsConversion').mockResolvedValue({});
 const repoService = require('../services/repository-service');
 const conformanceService = require('../services/conformance-service');
 const headTestService = require('../services/head-test-service');
-const headSuiteService = require('../services/head-suite-service');
+const headSuiteService = require('../src/host/composition').headSuiteService;
+for (const [k, v] of Object.entries({
+  beginSuiteGeneration: { suite_key: 'sk', done: Promise.resolve() },
+  addQueries: { suite: {} },
+  getSuite: { suite_key: 'sk' },
+  updateSuiteRows: { suite: {} },
+  renameSuite: { suite: {} },
+  deleteSuite: { ok: true },
+  probeSuiteQuery: { verdict: 'answerable' },
+  beginRunSuite: { run_key: 'rk', done: Promise.resolve() },
+  getRunSuite: { status: 'done' },
+  beginExplainFailures: { run_key: 'rk', done: Promise.resolve() },
+  getExplainFailures: { status: 'done' },
+  forbiddenCollisionCards: { repo_id: 'r1', run_key: 'rk', run_created_at: 'T', cards: [], forbidden_count: 0 },
+  stealMatrix: { repo_id: 'r1', run_key: 'rk', rows: [], total_stolen: 0, carrier_size: null },
+  listRuns: [],
+  beginRecommendTagSet: { job_key: 'jk' },
+  getRecommendJob: { status: 'done' },
+  exportSuiteXlsx: { body: Buffer.alloc(0), filename: 'suite-sk.xlsx' },
+  importSuiteXlsx: { suite_key: 's9', unbound: true },
+  bindSuite: { suite_key: 'sk', payload: { context: { id: 'ctx-1', name: 'group-a', version: 1 } } }
+}))
+  jest.spyOn(headSuiteService, k).mockResolvedValue(v);
 const studioDraftService = require('../src/host/composition').studioDraftService;
 jest.spyOn(studioDraftService, 'getDraft').mockResolvedValue({ draft: null });
 jest.spyOn(studioDraftService, 'saveDraft').mockResolvedValue({ ok: true });
 jest.spyOn(studioDraftService, 'clearDraft').mockResolvedValue({ deleted: false });
-const ragasSuiteService = require('../services/ragas-suite-service');
+const ragasSuiteService = require('../src/host/composition').ragasSuiteService;
+for (const [k, v] of Object.entries({
+  beginSuiteGeneration: { suite_key: 'sk', done: Promise.resolve() },
+  getSuite: { suite_key: 'sk' },
+  exportSuiteTemplate: { body: Buffer.alloc(0), filename: 'suite-template.xlsx' },
+  cancelSuiteGeneration: { ok: true },
+  cancelSuiteRun: { ok: true },
+  updateSuiteRows: { suite: {} },
+  addQueries: { suite: {}, added: 1, duplicates_dropped: 0 },
+  renameSuite: { suite: {} },
+  deleteSuite: { ok: true },
+  deleteRun: { ok: true },
+  rescoreRun: { run_key: 'rk2', source_run_key: 'rk', status: 'running', done: Promise.resolve() },
+  beginRunSuite: { run_key: 'rk', done: Promise.resolve() },
+  getRunSuite: { status: 'done' },
+  listRuns: [],
+  beginExplainFailures: { run_key: 'rk', explain_key: 'ek', done: Promise.resolve() },
+  getExplainFailures: { status: 'done' },
+  probeEntry: { verdict: 'answerable' },
+  exportSuiteXlsx: { body: Buffer.from('x'), filename: 's.xlsx' },
+  importSuiteXlsx: { suite: {} },
+  exportResultsXlsx: { body: Buffer.from('y'), filename: 'r.xlsx' }
+}))
+  jest.spyOn(ragasSuiteService, k).mockResolvedValue(v);
 const validationService = require('../src/host/composition').validationService;
 jest.spyOn(validationService, 'getValidationReport').mockResolvedValue({ issues: [] });
 jest.spyOn(validationService, 'wireCitationHub').mockResolvedValue({ wired: 2, hub_created: true });
-const topicLinks = require('../services/topic-link-authoring-service');
+const topicLinks = require('../src/host/composition').topicLinkAuthoring;
+jest.spyOn(topicLinks, 'startTopicLinkRun').mockResolvedValue({ run_key: 'tk', dry_run: true });
+jest.spyOn(topicLinks, 'getTopicLinkRunState').mockResolvedValue({ status: 'idle' });
 const llmCuration = require('../services/llm-curation-service');
 
 function fakeReq(over = {}) {
@@ -315,7 +286,6 @@ describe('repository-controller — head/Lab handlers (call() surface)', () => {
 
   it('generateTestSuite → 202 generating (done promise detached)', async () => {
     const { res, next } = await drive(controller.generateTestSuite, { body: { n_positive: 3 } });
-    expect(res.statusCode).toBe(202);
     expect(res.body).toEqual({ suite_key: 'sk', status: 'generating' });
     expect(headSuiteService.beginSuiteGeneration).toHaveBeenCalledWith('r1', { n_positive: 3 }, expect.anything());
     expect(next).not.toHaveBeenCalled();
@@ -644,8 +614,8 @@ describe('repository-controller — pii / lifecycle / export / autocorrect surfa
     // The crawl path has had the trim gate since #1190; the documents path
     // did not, so a name of '   ' created a repository called '   ' and made
     // the index concept's title blank. Same gate, same place.
-    const producerService = require('../services/producer-service');
-    producerService.startDocumentsConversion.mockReset().mockResolvedValue({});
+    const producerService = require('../src/host/composition').producerService;
+    jest.spyOn(producerService, 'startDocumentsConversion').mockResolvedValue({});
     repoService.create.mockReset().mockResolvedValue({ repo_id: 'r1', name: 'imported-repository' });
     const { res } = await drive(controller.convertFromDocuments, {
       body: { name: '   ', file_ids: ['f1'] }

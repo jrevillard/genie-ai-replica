@@ -46,7 +46,7 @@ process.env.OKF_RAGAS_LONG_TIMEOUT_MS = '1';
 process.env.OKF_RAGAS_SUBMIT_RETRY_DELAYS_MS = '1,1,1';
 
 const path = require('path');
-const svc = require('../services/ragas-suite-service');
+const svc = require('../src/host/composition').ragasSuiteService;
 const { __mockDb } = require('../shared-lib/db-connection-service');
 
 const TEMPLATE_PATH = path.resolve(__dirname, '../../../data/okf/smoke-test/ragas-venue-seed-docs.js');

@@ -893,7 +893,10 @@ describe('Configuration Validation Suite', () => {
 
     test('the code reads every topic-link sizing knob with the documented default', () => {
       const service = fs.readFileSync(
-        path.resolve(__dirname, '../../../components/okf-server/services/topic-link-authoring-service.js'),
+        // D5b: the topic-link wire dissolved onto the composition barrel —
+        // the sizing-knob reads (same parseInt(env.X, 10) || default shape)
+        // live in src/host/composition.js now.
+        path.resolve(__dirname, '../../../components/okf-server/src/host/composition.js'),
         'utf8'
       );
       for (const [name, def] of Object.entries(TOPIC_LINK_KNOBS)) {

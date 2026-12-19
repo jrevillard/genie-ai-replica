@@ -37,7 +37,7 @@ jest.mock('../services/evaluation-context-service', () => ({
   bindingFor: jest.fn()
 }));
 
-const svc = require('../services/head-suite-service');
+const svc = require('../src/host/composition').headSuiteService;
 const frontmatterService = require('../services/frontmatter-service');
 const evaluationContextService = require('../services/evaluation-context-service');
 const repositoryService = require('../services/repository-service');

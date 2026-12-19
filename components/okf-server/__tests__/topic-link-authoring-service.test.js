@@ -38,7 +38,7 @@ const {
   enabled,
   buildBatches,
   resolveHandle
-} = require('../services/topic-link-authoring-service');
+} = require('../src/host/composition').topicLinkAuthoring;
 
 // The env isolation helper — the repo's ONE way to touch the shared vLLM env
 // keys (process.env belongs to every test file a Jest worker runs).
@@ -284,7 +284,7 @@ describe('topic-link-authoring-service — the detached run reaches a DURABLE te
     jest.resetModules();
     for (const k of ['VLLM_ENDPOINT', 'VLLM_MODEL_ID']) process.env[k] = 'http://vllm.test:8000/v1';
     process.env.VLLM_MODEL_ID = 'test-model';
-    svc = require('../services/topic-link-authoring-service');
+    svc = require('../src/host/composition').topicLinkAuthoring;
     db = require('../shared-lib/db-connection-service');
     const http = require('axios');
     const rows = [
@@ -445,7 +445,7 @@ describe('topic-link-authoring-service — fail-soft end to end', () => {
       process.env[k] = 'http://vllm.test:8000/v1';
     }
     process.env.VLLM_MODEL_ID = 'test-model';
-    svc = require('../services/topic-link-authoring-service');
+    svc = require('../src/host/composition').topicLinkAuthoring;
     db = require('../shared-lib/db-connection-service');
     http = require('axios');
     db.getConnection.mockResolvedValue({ query: queryMock(() => loadRows([])) });
@@ -567,7 +567,7 @@ describe('callVllm — model-id resolution (!631 policy)', () => {
   });
 
   it('no pin: the chat body carries the model discovered from the endpoint', async () => {
-    const svc2 = require('../services/topic-link-authoring-service');
+    const svc2 = require('../src/host/composition').topicLinkAuthoring;
     const db2 = require('../shared-lib/db-connection-service');
     const http2 = require('axios');
     db2.getConnection.mockResolvedValue({ query: queryMock(() => loadAll()) });
@@ -582,7 +582,7 @@ describe('callVllm — model-id resolution (!631 policy)', () => {
   });
 
   it('no pin and nothing discoverable: zero links, no call under a fabricated name', async () => {
-    const svc2 = require('../services/topic-link-authoring-service');
+    const svc2 = require('../src/host/composition').topicLinkAuthoring;
     const db2 = require('../shared-lib/db-connection-service');
     const http2 = require('axios');
     db2.getConnection.mockResolvedValue({ query: queryMock(() => loadAll()) });
@@ -594,7 +594,7 @@ describe('callVllm — model-id resolution (!631 policy)', () => {
   });
 
   it('r4: the discovery probe is bounded by the call budget', async () => {
-    const svc2 = require('../services/topic-link-authoring-service');
+    const svc2 = require('../src/host/composition').topicLinkAuthoring;
     const db2 = require('../shared-lib/db-connection-service');
     const http2 = require('axios');
     const conceptRows = [
@@ -659,7 +659,7 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
     jest.resetModules();
     for (const k of ['VLLM_ENDPOINT', 'VLLM_MODEL_ID']) process.env[k] = 'http://vllm.test:8000/v1';
     process.env.VLLM_MODEL_ID = 'test-model';
-    svc = require('../services/topic-link-authoring-service');
+    svc = require('../src/host/composition').topicLinkAuthoring;
     db = require('../shared-lib/db-connection-service');
     http = require('axios');
     conceptMeta = require('../services/concept-meta-service');
@@ -766,7 +766,7 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
       // Batch size 4 over four documents of two sections = two batches.
       process.env.OKF_TOPIC_LINK_BATCH = '4';
       jest.resetModules();
-      svc = require('../services/topic-link-authoring-service');
+      svc = require('../src/host/composition').topicLinkAuthoring;
       db = require('../shared-lib/db-connection-service');
       http = require('axios');
       conceptMeta = require('../services/concept-meta-service');
@@ -820,7 +820,7 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
       // the batch and its concepts would never get their links.
       process.env.OKF_TOPIC_LINK_BATCH = '4';
       jest.resetModules();
-      svc = require('../services/topic-link-authoring-service');
+      svc = require('../src/host/composition').topicLinkAuthoring;
       db = require('../shared-lib/db-connection-service');
       http = require('axios');
       conceptMeta = require('../services/concept-meta-service');
@@ -851,7 +851,7 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
       process.env.OKF_TOPIC_LINK_BATCH = '4';
       process.env.OKF_TOPIC_LINK_LANES = '1';
       jest.resetModules();
-      svc = require('../services/topic-link-authoring-service');
+      svc = require('../src/host/composition').topicLinkAuthoring;
       db = require('../shared-lib/db-connection-service');
       http = require('axios');
       conceptMeta = require('../services/concept-meta-service');
@@ -889,7 +889,7 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
     it('counts the failed batches AND the concepts they carried', async () => {
       process.env.OKF_TOPIC_LINK_BATCH = '4';
       jest.resetModules();
-      svc = require('../services/topic-link-authoring-service');
+      svc = require('../src/host/composition').topicLinkAuthoring;
       db = require('../shared-lib/db-connection-service');
       http = require('axios');
       db.getConnection.mockResolvedValue({
@@ -912,7 +912,7 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
     it('a FAILED batch is not marked done — the restart asks it again', async () => {
       process.env.OKF_TOPIC_LINK_BATCH = '4';
       jest.resetModules();
-      svc = require('../services/topic-link-authoring-service');
+      svc = require('../src/host/composition').topicLinkAuthoring;
       db = require('../shared-lib/db-connection-service');
       http = require('axios');
       db.getConnection.mockResolvedValue({
@@ -1696,7 +1696,7 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
       // made a resumed pass indistinguishable from a full one.
       process.env.OKF_TOPIC_LINK_BATCH = '4';
       jest.resetModules();
-      svc = require('../services/topic-link-authoring-service');
+      svc = require('../src/host/composition').topicLinkAuthoring;
       db = require('../shared-lib/db-connection-service');
       http = require('axios');
       conceptMeta = require('../services/concept-meta-service');
@@ -1745,7 +1745,7 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
       process.env.OKF_TOPIC_LINK_HEARTBEAT_MS = '10000';
       process.env.OKF_TOPIC_LINK_HEARTBEAT_FRESH_MS = '5000';
       jest.resetModules();
-      svc = require('../services/topic-link-authoring-service');
+      svc = require('../src/host/composition').topicLinkAuthoring;
       db = require('../shared-lib/db-connection-service');
       // A lease written 7 s ago: older than the CONFIGURED window (5 s), so a
       // naive reading calls it dead — but younger than two beats, so the

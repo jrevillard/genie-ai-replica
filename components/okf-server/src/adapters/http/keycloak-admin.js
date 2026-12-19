@@ -1,8 +1,8 @@
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
 // ADAPTER — the Keycloak Admin transport over fetch (MR 3d of the
-// hexagonal carry-over, #2711). Carried verbatim from
-// services/keycloak-access-service.js: the bearer injection, the abort
+// hexagonal carry-over, #2711). Carried verbatim from the wiring that the
+// barrel's keycloakAccessService() now composes: the bearer injection, the abort
 // timeout, the ONE refresh-retry on a 401 (the minter's cache invalidated
 // so the replay mints fresh, not the just-rejected token), and the
 // require-time const capture contract (one suite stages env only around

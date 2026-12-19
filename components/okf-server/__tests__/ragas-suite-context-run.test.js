@@ -27,9 +27,11 @@ jest.mock('../services/frontmatter-service', () => ({
 jest.mock('../services/repository-service', () => ({
   getById: jest.fn()
 }));
-jest.mock('../services/head-test-service', () => ({
-  routingTest: jest.fn(),
-  guardSuggestions: jest.fn()
+jest.mock('../src/domain/head-test/service', () => ({
+  createHeadTest: () => ({
+    routingTest: jest.fn(),
+    guardSuggestions: jest.fn()
+  })
 }));
 
 process.env.OKF_RAGAS_JOB_POLL_MS = '5';

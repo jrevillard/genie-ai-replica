@@ -8,7 +8,7 @@
 
 const { createRagasSuite } = require('../../src/domain/ragas/suite');
 const { isArangoNotFound } = require('../../services/arango-errors');
-const { norm } = require('../../services/ragas-attribution-service');
+const { norm } = require('../../src/host/composition').ragasAttributionService;
 
 const COLLECTION = 'okf_head_test_runs';
 

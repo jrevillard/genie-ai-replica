@@ -322,7 +322,7 @@ def b_abstention_tallies(rows: list) -> dict:
     (the flag True, or an abstention reason with no flag), over the rows
     the limit marker has not claimed (the census's precedence: the marker
     outranks the abstention fact)."""
-    clean = [row for row in rows if not is_b_limit_hit(row)]
+    clean = [row for row in rows if isinstance(row, dict) and not is_b_limit_hit(row)]
     return {
         "n_abstained": sum(1 for row in clean if abstention_fact(row) is True),
         "n_with_abstention_reason": sum(1 for row in clean if row.get("abstention_reason")),

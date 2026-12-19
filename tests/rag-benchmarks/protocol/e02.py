@@ -454,8 +454,9 @@ def _b_m3(b_rows: dict, entries: list[dict] | None = None) -> dict:
     # The census scans EVERY row and names its terminal state FIRST — the
     # marker outranks the failure flag — so the surface's classified tallies
     # carry the census's names: a marker row is n_limit_hit wherever it sits,
-    # and no other tally on the surface claims it. One filtered list feeds
-    # every tally (the limit-exclusion rule lives in exactly one place).
+    # and no other tally on the surface claims it. ok_clean feeds the class
+    # rates; the tallies carry the census's names through the shared homes
+    # (b_abstention_tallies's carve, is_b_limit_hit).
     ok_clean = [row for row in ok if not is_b_limit_hit(row)]
     values = {
         "n_ok_rows": len(ok),

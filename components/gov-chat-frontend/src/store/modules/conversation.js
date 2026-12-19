@@ -105,6 +105,16 @@ function targetInOpenConversation(state, target) {
   return target === undefined || state.conversations[state.openId].messages.includes(target);
 }
 
+// ONE definition of the undecidable pause frame — no usable pause id, so
+// no decision endpoint can ever serve it. Blank-after-trim counts: a
+// whitespace id strings through the endpoints as %20 and serves nothing.
+// The intake mutation (no card + interrupted marking) and the stream
+// handler (the terminal's abort) read the same predicate, so the two can
+// never disagree about which frame ended the turn.
+function isUndecidablePauseFrame(frame) {
+  return typeof frame?.pauseId !== 'string' || !frame.pauseId.trim();
+}
+
 // Closes the streaming turn and surfaces the retry affordance through
 // isError.
 function markEntryInterrupted(entry) {
@@ -381,16 +391,30 @@ const mutations = {
     const { frame, target } = payload && payload.frame ? payload : { frame: payload, target: undefined };
     const last = turnMessage(st, target);
     if (!last || last.sender !== 'bot') return;
-    // A card without a pause id can never be decided (the decision POST is
-    // keyed by it) and renders every control permanently disabled with no
-    // message: mount nothing, so the turn keeps its truncated answer instead
-    // of a dead decision surface (#2933; the silent dead end is #2944). The
-    // BFF forwards the frame verbatim, so an older or malformed producer is
-    // the real source of the missing id.
-    const pauseId = typeof frame?.pauseId === 'string' && frame.pauseId ? frame.pauseId : null;
-    if (!pauseId) return;
+    // An id-less frame mounts no card and marks the turn interrupted
+    // (#2944): every decision endpoint is keyed by the pause id, so such
+    // a pause is undecidable from this client no matter what the UI
+    // renders — the card would be a permanently-dead surface (#2933) —
+    // while server-side the run stays paused until its lifetime expires.
+    // The interrupted marker (the abort's own path) replaces the silent
+    // partial answer with the error row and the Retry affordance; the
+    // stream's later `done` frame clears nothing of it.
+    if (isUndecidablePauseFrame(frame)) {
+      delete last.agentPause;
+      const entry = st.conversations[st.openId];
+      // The marker lands on the turn this stream owns, never on a newer
+      // one; only an owning stream moves the conversation-level state.
+      if (ownsNewestTurn(entry, target)) {
+        markEntryInterrupted(entry);
+      } else {
+        last.isStreaming = false;
+        last.isError = true;
+        markTriggeringQuestion(entry.messages, entry.messages.indexOf(last));
+      }
+      return;
+    }
     last.agentPause = {
-      pauseId,
+      pauseId: frame.pauseId,
       kind: frame?.kind || null,
       items: Array.isArray(frame?.items) ? frame.items : [],
       options: Array.isArray(frame?.options) ? frame.options : [],
@@ -685,7 +709,15 @@ function streamHandlers({ commit, state, dispatch }, targetOf) {
       // frames never drive the open turn's line.
       if (ownsNewestTurn(state.conversations[state.openId], targetOf())) commit('agentActivityFrame', frame);
     },
-    onAgentPause: (frame) => commit('agentPauseFrame', { frame, target: targetOf() }),
+    onAgentPause: (frame) => {
+      commit('agentPauseFrame', { frame, target: targetOf() });
+      // An undecidable frame interrupted the turn: kill the stream the way
+      // the abort does, so its terminal (`done` follows the pause on the
+      // wire) can never commit onto a turn the user starts in the gap the
+      // interruption opened (#2944's review — the release of the send guard
+      // before the stream's own terminal).
+      if (isUndecidablePauseFrame(frame)) dispatch('abortStream');
+    },
     onAgentVerdict: (verdict) => {
       if (verdict && typeof verdict.translation_mode === 'string') {
         commit('setLastBotProperty', ['translationMode', verdict.translation_mode, targetOf()]);

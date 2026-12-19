@@ -4470,6 +4470,7 @@ describe('the jest worker-memory cap contract (#1419)', () => {
       'test:backend',
       'test:backend-arango',
       'test:doc-repo',
+      'test:docrepo-dataprep',
       'test:frontend',
       'test:okf-server'
     ]);
@@ -4563,11 +4564,13 @@ describe('the jest worker-memory cap contract (#1419)', () => {
     // drift — individual lines are pinned by the owner-set and exempt-jobs
     // inventories above.
     expect(looking.length).toBeGreaterThanOrEqual(5);
-    // Nothing outside the matcher's vocabulary except the pinned reader.
+    // Nothing outside the matcher's vocabulary except the pinned readers.
     expect(looking.filter((cmd) => !JEST_INVOCATION.test(cmd) && !isJestReportReader(cmd))).toEqual([]);
-    // The pin is not vacuous: exactly the report reader of
-    // test:backend-arango rides the exemption today.
-    expect(looking.filter((cmd) => isJestReportReader(cmd))).toHaveLength(1);
+    // The pin is not vacuous: exactly the report readers ride the
+    // exemption today — test:backend-arango's and test:docrepo-dataprep's,
+    // the two single-file jest jobs carrying the same numPassedTests
+    // anti-skip guard.
+    expect(looking.filter((cmd) => isJestReportReader(cmd))).toHaveLength(2);
   });
 
   test('an exotic runner spelling is looking-but-unmatched (#1676)', () => {

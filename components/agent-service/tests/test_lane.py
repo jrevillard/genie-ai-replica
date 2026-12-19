@@ -289,6 +289,50 @@ async def _claimed_lane(slots: int = 1):
     return db, lane, contexts
 
 
+class CursorCountError(RuntimeError):
+    """The driver's own exception name (python-arango raises it from
+    ``Cursor.__len__`` when the query ran without ``count=True``)."""
+
+
+class _CountlessCursor:
+    """A python-arango Cursor whose ``count`` was never requested.
+
+    The real driver's ``Cursor`` raises ``CursorCountError`` from
+    ``__len__`` in exactly this state, and a bare truthiness test
+    (``rows or []``) calls ``__len__``: the adapter must count by
+    ITERATION, never by asking the cursor its length.
+    """
+
+    def __init__(self, rows):
+        self._rows = rows
+
+    def __iter__(self):
+        return iter(self._rows)
+
+    def __len__(self):
+        raise CursorCountError("cursor count not enabled")
+
+
+def test_the_claim_count_never_reads_the_cursor_length():
+    """A count-less cursor still yields its rows: the admission claim is
+    decided by iterating, not by ``len``/truthiness of the cursor."""
+
+    async def scenario():
+        db = FakeStoreDb(collection_exists=True)
+        original = db.execute
+
+        def execute(query, count=None, batch_size=None, ttl=None, bind_vars=None):
+            result = original(query, count, batch_size, ttl, bind_vars)
+            return _CountlessCursor(result) if isinstance(result, list) else result
+
+        db.execute = execute
+        lane = _lane(slots=1, db=db, replica_id="replica-a")
+        async with lane.acquire() as _lease:
+            pass  # the claim was taken without asking the cursor its length
+
+    asyncio.run(scenario())
+
+
 def _breaking_store(db, *, failures: int | None = 0):
     """A store whose REMOVE (the release write) fails.
 

@@ -3,7 +3,7 @@
 const axios = require('axios');
 const { logger } = require('../shared-lib');
 const { agentRunUrl } = require('./agent-routing');
-const { parseAgentSeamLine, seamSpoke } = require('./agent-seam-parser');
+const { createSeamStreamConsumer } = require('./agent-seam-stream');
 const {
   resolveUpstreamTimeoutMs,
   deriveDeadlineMs,
@@ -379,7 +379,6 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
   // there would be an uncaught exception, not a rejection).
   legEstablished = true;
   const stream = response.data;
-  let buffer = '';
   let runId = null;
   let capturedVerdict = null;
   // The pause state (the frame writer's same capture): the
@@ -392,23 +391,20 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
   // terminal and the remainder flush is skipped (the frame writer's same
   // verdict), so a frame the socket cut before its newline does not count.
   let transportFailed = false;
-  // Whether the stream delivered ANY parsed seam content (a seam event or
-  // the terminal usage record). The event-less end below reads it: a stream
-  // that spoke never took the error contract, whatever it carried (the
-  // frame writer's same flag, #2570/#2732).
-  let seamContentSeen = false;
 
   stream.setEncoding('utf8');
 
-  // One seam data line → aggregation state or the failure slot. Shared by the
-  // chunk handler and the end-of-stream remainder flush (the frame writer's
-  // same idiom: a trailing line that never got its newline is still a frame).
-  const handleSeamDataLine = (dataContent) => {
-    const parsed = parseAgentSeamLine(dataContent);
-    // The shared depth predicate: ANY parsed seam content counts as spoken.
-    seamContentSeen = seamContentSeen || seamSpoke(parsed);
-    if (parsed.type === 'event') {
-      const event = parsed.event;
+  // The shared seam line pump (#2841) — the consumption idiom this entry and
+  // the frame writer ran hand-copied (chunk buffering and splitting, the
+  // `data: ` filter, the remainder flush, the bounded parse-error log, the
+  // spoke fact) is ONE copy now (agent-seam-stream.js). This entry supplies
+  // only its terminal handling: the aggregation switch, and the failure slot
+  // as shouldStop — lines behind a run_error in the SAME chunk are dead
+  // input (the frame writer's onSeamEvent guard is this pump's shouldStop).
+  const seamStream = createSeamStreamConsumer({
+    logPrefix: 'AgentJsonResult',
+    queryId,
+    onEvent: (event) => {
       runId = event.run_id;
       switch (event.kind) {
         case 'run_started': {
@@ -488,23 +484,17 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
           // service must not break an older BFF (the envelope is additive).
           logger.debug('AgentJsonResult.seam_kind_unrecognized', { queryId, kind: event.kind, seq: event.seq });
       }
-    } else if (parsed.type === 'usage_record') {
-      usageRecord = parsed.record;
+    },
+    onUsageRecord: (record) => {
+      usageRecord = record;
       // The terminal record: the run is complete. The deadline is cleared
       // here — the answer is in hand, and a deadline that fires in the end
       // tick would abort a run that already delivered it.
       runCompleted = true;
       clearDeadline();
-    } else {
-      logger.warn('AgentJsonResult.seam_parse_error', {
-        queryId,
-        // Bounded: a misbehaving upstream must not flood the log pipeline
-        // with unbounded raw lines.
-        raw: parsed.raw.slice(0, 200),
-        rawLength: parsed.raw.length
-      });
-    }
-  };
+    },
+    shouldStop: () => Boolean(failure)
+  });
 
   stream.on('data', (chunk) => {
     if (failure) {
@@ -513,20 +503,7 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
       // unanswered).
       return;
     }
-    buffer += chunk;
-    const lines = buffer.split('\n');
-    buffer = lines.pop() || '';
-
-    for (const line of lines) {
-      // The run already failed (run_error): the terminal state is latched,
-      // and lines behind it in the SAME chunk are dead input — the frame
-      // writer's onSeamEvent guard is this loop's break.
-      if (failure) break;
-      const trimmed = line.trim();
-      if (!trimmed || !trimmed.startsWith('data: ')) continue;
-
-      handleSeamDataLine(trimmed.slice(6));
-    }
+    seamStream.push(chunk);
   });
 
   stream.on('error', (error) => {
@@ -580,20 +557,18 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     stream.on('close', resolve);
   });
   clearDeadline();
-  if (!failure && !transportFailed && buffer.trim()) {
+  if (!transportFailed) {
     // The trailing line that never got its newline is still a frame — flush
     // the remainder through the parser before the terminal (the frame
     // writer's same idiom): a lost usage_record or verdict must not be
-    // silent. The chunk handler's guard applies: only a `data: ` line
-    // reaches the parser — a trailing SSE comment is dropped, never a
-    // spurious seam_parse_error.
-    const remainder = buffer.trim();
-    if (remainder.startsWith('data: ')) {
-      handleSeamDataLine(remainder.slice(6));
-    }
-    buffer = '';
+    // silent. The pump's guard applies: only a `data: ` line reaches the
+    // parser — a trailing SSE comment is dropped, never a spurious
+    // seam_parse_error. A genuine transport failure skips the flush: the
+    // failure owns the terminal, and a frame the socket cut before its
+    // newline must not count (the frame writer's same verdict).
+    seamStream.flushRemainder();
   }
-  if (!seamContentSeen) {
+  if (!seamStream.spoke()) {
     // An event-less stream — no PARSEABLE seam content arrived (a stream of
     // nothing but unparseable lines counts: nothing usable was delivered) —
     // means the agent service crashed after the 200 headers, or a proxy

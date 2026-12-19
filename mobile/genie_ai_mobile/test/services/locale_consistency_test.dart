@@ -169,6 +169,28 @@ int countLeaves(dynamic node) {
   return node is String ? 1 : 0;
 }
 
+/// Visits every string leaf with its dotted path; lists carry index
+/// segments, so no string hides inside an array-valued key. The JS twin
+/// (tests/i18n-locale-markers/man-locale-guard.js walkLeaves) walks the same.
+void walkManLeaves(
+  dynamic node,
+  String path,
+  void Function(String path, String value) visit,
+) {
+  if (node is Map) {
+    node.forEach(
+      (key, value) =>
+          walkManLeaves(value, path.isEmpty ? '$key' : '$path.$key', visit),
+    );
+  } else if (node is List) {
+    for (var i = 0; i < node.length; i++) {
+      walkManLeaves(node[i], path.isEmpty ? '$i' : '$path.$i', visit);
+    }
+  } else if (node is String) {
+    visit(path, node);
+  }
+}
+
 Map<String, List<String>> scanManLeaves(
   Map<String, dynamic> man,
   Map<String, dynamic> en,
@@ -178,29 +200,17 @@ Map<String, List<String>> scanManLeaves(
   final marshallese = manVocabularyRegex(markers, 'marshallese');
   final manx = manVocabularyRegex(markers, 'manx');
   final out = {for (final c in _markerClasses) c: <String>[]};
-  void walk(dynamic node, String path) {
-    if (node is Map) {
-      node.forEach(
-        (key, value) => walk(value, path.isEmpty ? '$key' : '$path.$key'),
-      );
-    } else if (node is List) {
-      for (var i = 0; i < node.length; i++) {
-        walk(node[i], path.isEmpty ? '$i' : '$path.$i');
-      }
-    } else if (node is String) {
-      final cls = classifyManLeaf(
-        node,
-        resolveDottedKey(en, path),
-        markers,
-        orthography,
-        marshallese,
-        manx,
-      );
-      if (cls != null) out[cls]!.add(path);
-    }
-  }
-
-  walk(man, '');
+  walkManLeaves(man, '', (path, value) {
+    final cls = classifyManLeaf(
+      value,
+      resolveDottedKey(en, path),
+      markers,
+      orthography,
+      marshallese,
+      manx,
+    );
+    if (cls != null) out[cls]!.add(path);
+  });
   return out;
 }
 
@@ -407,11 +417,22 @@ void main() {
         final en = shippedLocales['en']!;
         // FLOOR: a vacuous scan stays green; the file ships ~860 leaves.
         expect(countLeaves(manLocale), greaterThan(800));
+        // COVERAGE: the list branch must actually run. man.dart carries 100+
+        // strings under list-valued keys, so a walker that stops descending
+        // lists fails here instead of silently skipping them again.
+        var indexedLeaves = 0;
+        walkManLeaves(manLocale, '', (path, _) {
+          if (RegExp(r'(^|\.)\d+(\.|$)').hasMatch(path)) indexedLeaves++;
+        });
+        expect(indexedLeaves, greaterThan(100));
         final seen = scanManLeaves(manLocale, en, markers);
         final debt =
             (markers['debt'] as Map<String, dynamic>)['mobile']
                 as Map<String, dynamic>;
         final diff = <String>[];
+        final budget =
+            (markers['budget'] as Map<String, dynamic>)['mobile']
+                as Map<String, dynamic>;
         for (final cls in _markerClasses) {
           final pin = (debt[cls] as List).cast<String>().toSet();
           final now = seen[cls]!.toSet();
@@ -423,9 +444,18 @@ void main() {
               '$cls: pinned but clean now $key — remove it from the pin',
             );
           }
+          // The generator never rewrites the budget: growth needs a second,
+          // deliberate edit.
+          if (pin.length > (budget[cls] as int)) {
+            diff.add(
+              '$cls: pin grew to ${pin.length} past its ceiling ${budget[cls]} — raise the budget deliberately or repair leaves',
+            );
+          }
         }
         // Protected subtrees may never carry a foreign leaf, pinned or not:
         // they are the surfaces a previous wave already recovered.
+        // okf.validation is web-shaped (man.dart has no okf node), so on
+        // mobile only the chatbot.* entries can ever fire.
         for (final subtree in (markers['protectedSubtrees'] as List?) ?? []) {
           for (final cls in _markerClasses) {
             for (final key in seen[cls]!) {

@@ -48,7 +48,18 @@ markers.debt.mobile = scan(
   loadDartLocale('mobile/genie_ai_mobile/lib/i18n/locales/en.dart', 'enLocale'),
   markers
 );
-fs.writeFileSync(MARKERS_PATH, `${JSON.stringify(markers, null, 2)}\n`);
+// Keep short arrays on one line (prettier does), so a regeneration's diff
+// carries only the debt itself.
+const json = JSON.stringify(markers, null, 2).replace(
+  /("protectedSubtrees": )\[([^\]]*)\]/s,
+  (_, head, body) =>
+    `${head}[${body
+      .split(',')
+      .map((x) => x.trim())
+      .filter(Boolean)
+      .join(', ')}]`
+);
+fs.writeFileSync(MARKERS_PATH, `${json}\n`);
 for (const platform of ['web', 'mobile']) {
   const counts = Object.fromEntries(Object.entries(markers.debt[platform]).map(([k, v]) => [k, v.length]));
   console.log(`${platform}: ${JSON.stringify(counts)}`);

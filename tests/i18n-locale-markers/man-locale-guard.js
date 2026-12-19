@@ -84,15 +84,26 @@ function scan(man, en, markers = loadMarkers()) {
  * The drift between what the locale carries now and what the pin allows.
  * Any entry fails the suite. Protected subtrees may never appear at all,
  * pinned or not: they are the surfaces a previous wave already recovered.
+ *
+ * The pin is also held under a per-class CEILING (`budget`), which
+ * update-debt.js never rewrites: growing the debt therefore takes two
+ * deliberate edits (the regenerated pin AND the budget), both visible in
+ * the pin diff, while a repair needs none.
  */
-function debtDiff(seen, pinned, markers) {
+function debtDiff(seen, pinned, markers, platform = 'web') {
   const diff = [];
+  const budget = (markers.budget && markers.budget[platform]) || {};
   for (const cls of MARKER_CLASSES) {
     const pin = new Set(pinned[cls] || []);
     const now = new Set(seen[cls]);
     for (const key of seen[cls]) if (!pin.has(key)) diff.push(`${cls}: NEW offender ${key}`);
     for (const key of pinned[cls] || []) {
       if (!now.has(key)) diff.push(`${cls}: pinned but clean now ${key} — remove it from the pin`);
+    }
+    if (typeof budget[cls] === 'number' && pin.size > budget[cls]) {
+      diff.push(
+        `${cls}: pin grew to ${pin.size} past its ceiling ${budget[cls]} — raise the budget deliberately or repair leaves`
+      );
     }
   }
   for (const subtree of markers.protectedSubtrees || []) {

@@ -435,8 +435,8 @@ describe('Locale consistency', () => {
   // file is pinned by key in tests/i18n-locale-markers/man-locale-markers.json,
   // shared with the mobile suite so the two cannot disagree on what
   // "foreign" means. A NEW offender fails; a repaired leaf must leave the pin
-  // in the same change (the equality fails until it does), so the debt can
-  // only shrink.
+  // in the same change (the equality fails until it does); and the pin may
+  // never exceed the per-class budget, which the generator does not rewrite.
   const {
     loadMarkers,
     walkLeaves,
@@ -454,5 +454,16 @@ describe('Locale consistency', () => {
     expect(walkLeaves(man).length).toBeGreaterThan(3000);
     const diff = debtDiff(scan(man, en, manMarkers), manMarkers.debt.web, manMarkers);
     expect(diff).toEqual([]);
+  });
+
+  test('the walker descends list-valued keys (parity with the Dart twin)', () => {
+    // man.js has no array-valued key today, so the ratchet above cannot
+    // prove the list branch runs. The Dart twin walks lists with index
+    // paths; a synthetic tree proves this side does the same, and that an
+    // offender inside a list is classified instead of skipped.
+    const sample = { a: ['plain', { b: 'ejjelok jerbal' }] };
+    expect(walkLeaves(sample).map(([p]) => p)).toEqual(['a.0', 'a.1.b']);
+    const seen = scan(sample, { a: ['plain', { b: 'en' }] }, manMarkers);
+    expect(seen.marshallese).toEqual(['a.1.b']);
   });
 });

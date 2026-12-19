@@ -5345,13 +5345,12 @@ test:docrepo-dataprep:
         - "components/document-repository/src/__tests__/__mocks__/**/*"
         - "components/document-repository/jest.config.js"
         - "components/document-repository/babel.config.js"
-        - "components/shared/lib/dataprep-task-status.js"
-        - "components/shared/lib/dataprep-ingest-contract.js"
-        # Loaded transitively at suite start: the shared-lib mock barrel
-        # re-exports from it top-level (alongside dataprep-task-status), so
-        # a change to its export shape must rerun this job even when no
-        # listed path moved.
-        - "components/shared/lib/arango-absence.js"
+        # The whole shared/lib, not an enumeration: the suite loads these
+        # transitively (mock barrel re-exports, jest.config real mappings)
+        # and a per-file list silently skipped a newly required module.
+        # test:doc-repo already runs on components/shared/**/*, so the broad
+        # glob adds no pipeline cost.
+        - "components/shared/lib/**/*"
         - "components/document-repository/package.json"
         - "components/document-repository/package-lock.json"
         - ".gitlab-ci.yml"

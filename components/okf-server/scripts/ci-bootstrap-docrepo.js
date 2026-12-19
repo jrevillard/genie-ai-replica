@@ -8,8 +8,8 @@
 // OKF_IT_KC_ADMIN_PASSWORD (a job-local name: KEYCLOAK_ADMIN_PASSWORD is a
 // real deployment secret at project level and overrides the job's value in
 // the job container while the service keeps the YAML one), DOCREPO_EXPECTED_ISSUER
-// (the issuer doc-repo validates against), OUT_ENV_FILE (default: docrepo.env).
-// Writes OUT_ENV_FILE as shell assignments: DOCREPO_TEST_URL,
+// (the issuer doc-repo validates against).
+// Writes docrepo.env as shell assignments: DOCREPO_TEST_URL,
 // DOCREPO_TEST_TOKEN, DOCREPO_TEST_FILE_ID, KEYCLOAK_TEST_URL,
 // KEYCLOAK_TEST_ADMIN_PASSWORD.
 
@@ -20,7 +20,6 @@ const DOCREPO = process.env.DOCREPO_URL;
 const ADMIN_USER = process.env.OKF_IT_KC_ADMIN_USER || 'admin';
 const ADMIN_PASSWORD = process.env.OKF_IT_KC_ADMIN_PASSWORD || '';
 const ISSUER = process.env.DOCREPO_EXPECTED_ISSUER || `${KC}/realms/genie`;
-const OUT = process.env.OUT_ENV_FILE || 'docrepo.env';
 
 const REALM = 'genie';
 const CLIENT = 'ci-login';
@@ -34,7 +33,9 @@ const form = (o) => new URLSearchParams(o).toString();
 async function waitFor(url, what) {
   for (let i = 0; i < 150; i++) {
     try {
-      if ((await fetch(url)).status < 500) return;
+      // The URL is the job's own service address (KEYCLOAK_URL / DOCREPO_URL
+      // job variables), never request data; the SSRF rule cannot see that.
+      if ((await fetch(url)).status < 500) return; // nosemgrep: nodejs_scan.javascript-ssrf-rule-node_ssrf
     } catch {
       /* not up yet */
     }
@@ -164,7 +165,7 @@ async function main() {
   // JSON.stringify - a $ or a backtick in a password would expand.
   const shq = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`;
   fs.writeFileSync(
-    OUT,
+    'docrepo.env',
     [
       `export KEYCLOAK_TEST_URL=${shq(KC)}`,
       `export KEYCLOAK_TEST_ADMIN_USER=${shq(ADMIN_USER)}`,
@@ -176,7 +177,7 @@ async function main() {
       ''
     ].join('\n')
   );
-  console.log(`bootstrap ok: file_id=${fileId} env=${OUT}`);
+  console.log(`bootstrap ok: file_id=${fileId} env=docrepo.env`);
 }
 
 main().catch((err) => {

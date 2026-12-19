@@ -1207,6 +1207,13 @@ describe('global error middleware: statusCode-carrying faults', () => {
       const development = await authGet('/api/chat/conversations/conv-1');
       expect(development.status).toBe(500);
       expect(development.body).toEqual({ message: 'An unexpected error occurred', error: 'secret details' });
+      // The response masks the text in production, but the log keeps the
+      // message and the stack: that payload is what an incident reads.
+      const { logger } = require('../../shared-lib');
+      expect(logger.error).toHaveBeenCalledWith(
+        expect.stringContaining('Error processing'),
+        expect.objectContaining({ error: 'secret details', stack: expect.any(String) })
+      );
     } finally {
       process.env.NODE_ENV = origEnv;
     }

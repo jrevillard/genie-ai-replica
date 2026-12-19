@@ -1162,6 +1162,7 @@ def test_the_net_still_tries_when_the_handler_re_arm_raised(tmp_path, monkeypatc
     assert rearm_calls == 2  # the handler raised; the net tried anyway
     assert pause_id not in store.consumed  # the net's re-arm landed — the decision stays decidable
 
+
 def test_a_terminal_yielded_to_the_transport_stands_consumed(tmp_path, monkeypatch):
     """The delivered-terminal invariant at the exact yield: a disconnect
     processed while the generator is SUSPENDED AT THE TERMINAL's yield

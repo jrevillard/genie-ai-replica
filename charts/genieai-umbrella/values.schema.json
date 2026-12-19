@@ -718,7 +718,7 @@
             "IfNotPresent",
             "Never"
           ],
-          "description": "Global pull-policy override for the service images; empty = follows the tag (mutable tags pull Always, pinned tags IfNotPresent), and a per-service services.<svc>.image.pullPolicy beats both."
+          "description": "Global pull-policy override for the service images; empty = follows the tag (every tag that is NOT a release version \u2014 MAJOR.MINOR or MAJOR.MINOR.PATCH, optionally v-prefixed and -prerelease/+build-suffixed \u2014 pulls Always, a release version pulls IfNotPresent), and a per-service services.<svc>.image.pullPolicy beats both."
         }
       },
       "additionalProperties": false
@@ -873,6 +873,56 @@
               "type": "object"
             }
           }
+        },
+        "mcpServers": {
+          "type": "object",
+          "default": {},
+          "propertyNames": {
+            "pattern": "^[a-z][a-z0-9_]*$"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "url",
+              "port",
+              "podSelector"
+            ],
+            "properties": {
+              "url": {
+                "type": "string",
+                "minLength": 1,
+                "pattern": "^https?://\\S+$",
+                "description": "The upstream's URL \u2014 the value of the agent's AGENT_MCP_SERVER_<NAME UPPERCASED>_URL row, which the agent dials at startup discovery."
+              },
+              "port": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535,
+                "description": "The port the peer's POD serves: the egress rule is evaluated after DNAT, so a Service port here would admit a port the pod does not listen on."
+              },
+              "podSelector": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "matchLabels"
+                ],
+                "properties": {
+                  "matchLabels": {
+                    "type": "object",
+                    "minProperties": 1,
+                    "additionalProperties": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "description": "The labels of the pod that serves the upstream \u2014 a same-namespace peer, like every other podSelector rule on the agent's policy. An empty selector would admit every pod in the namespace instead of that peer."
+                  }
+                },
+                "description": "The peer half of the declaration: the podSelector the agent-service NetworkPolicy's egress rule names."
+              }
+            }
+          },
+          "description": "The MCP upstreams this deployment declares \u2014 one entry per server, keyed by the server name the tool catalog addresses it by. ONE entry carries BOTH halves of an upstream: the agent's AGENT_MCP_SERVER_<NAME UPPERCASED>_URL env row and the agent-service NetworkPolicy's egress rule to the peer that serves it, so a deployment cannot carry the row without the rule (the agent's policy is default-deny and a hand-set row left the call dropped \u2014 the agent then refused every catalog entry naming that server). An AGENT_MCP_SERVER_*_URL row in agent.server.env that no entry here declares fails the render. Empty by default."
         },
         "webSearch": {
           "type": "object",

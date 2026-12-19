@@ -22,6 +22,28 @@
 #   E2E_NAMESPACE            the namespace the Keycloak admin secret is read
 #                            from when the credentials are auto-read
 #                            (default: genieai).
+#   E2E_MOCK_SCHEDULER_URL   the ORIGIN of the venue's mock-scheduler reset
+#                            door — unauthenticated, never routed at the edge
+#                            (agent-pause-roundtrip.spec.js, item 6). When
+#                            unset on the DEFAULT venue, the runner
+#                            port-forwards the operator-deployed Service
+#                            `mock-scheduler` (namespace E2E_NAMESPACE; its
+#                            port is read from the cluster) on a free
+#                            loopback port and exports that origin. The
+#                            auto-forward needs kubectl: without it the run
+#                            continues, with ONE warning, the variable stays
+#                            unset, and the pause specs red at setup over
+#                            that. A venue with no such Service leaves the
+#                            variable unset too — a venue without the agentic
+#                            tier legitimately skips those specs. Any OTHER
+#                            kubectl failure, and a forward that never
+#                            accepts, ABORT THE WHOLE RUN (exit 2) rather
+#                            than red those specs at setup. An
+#                            operator-provided value is never overridden.
+#   E2E_MOCK_SCHEDULER_READY_TIMEOUT
+#                            seconds one forward attempt has to accept a
+#                            connection (default: 15). A diagnostic and test
+#                            knob — leave it alone in a real run.
 #   ROPC_POSTURE_REALMS      the realms the post-run posture gate sweeps,
 #                            comma-separated (default: genie). The gate
 #                            checks EVERY client of each swept realm, so a
@@ -164,6 +186,185 @@ if [ -n "${E2E_VENUE_IP:-}" ]; then
   echo "venue mapping: $E2E_VENUE_HOST -> $E2E_VENUE_IP"
 fi
 
+# --- the mock scheduler's reset door ----------------------------------------
+# The pause specs reset the venue's mock-scheduler calendar through an
+# UNAUTHENTICATED ops door the runner has to NAME
+# (agent-pause-roundtrip.spec.js, item 6): E2E_MOCK_SCHEDULER_URL, an
+# http(s) ORIGIN, never routed at the edge. An operator-provided value is
+# never overridden.
+#
+# Otherwise, on the DEFAULT venue only — that stack is the one whose
+# Service this run may forward — the runner forwards the operator-deployed
+# Service itself (the chart ships no mock-scheduler), reading the Service's
+# port from the cluster: the contract names the SERVICE port, and the
+# component's default (8090) is not every venue's. kubectl is REQUIRED for
+# the auto-forward — a machine without it gets NO auto-forward and NO abort:
+# the runner warns once, the variable stays unset, and the pause specs red at
+# setup over that.
+#
+# ONLY a NotFound Service means "this venue has no agentic tier": the
+# variable then stays unset, and those specs skip on the venue profile,
+# which is what they legitimately do. EVERY OTHER kubectl failure — a wrong
+# context, an unreachable API server, denied RBAC, a missing kubeconfig —
+# is loud, and so is a forward that never accepts: the run aborts with
+# exit 2 rather than red the pause specs at setup with the real cause
+# printed nowhere.
+#
+# The local port is picked at RUN TIME (a fixed number may already be
+# taken) and the forward is CONFIRMED by a TCP connect, bounded.
+MOCK_SCHEDULER_FORWARD_PID=""
+MOCK_SCHEDULER_PORT=""
+MOCK_SCHEDULER_LOG=""
+MOCK_SCHEDULER_PROBE_ERR=""
+# How long ONE attempt has to accept a connection, and how many attempts a
+# forward that dies at once gets: a port picked free can be taken under us
+# before kubectl binds it, and that lost race must not abort the run.
+MOCK_SCHEDULER_READY_TIMEOUT="${E2E_MOCK_SCHEDULER_READY_TIMEOUT:-15}"
+MOCK_SCHEDULER_ATTEMPTS=3
+# Every process and every scratch file the block creates is owned HERE, so
+# no exit path can leave one behind — not the pre-flight's EXIT trap, and
+# not an abort in the middle of the Service probe.
+stop_mock_scheduler_forward() {
+  if [ -n "$MOCK_SCHEDULER_FORWARD_PID" ]; then
+    kill "$MOCK_SCHEDULER_FORWARD_PID" 2>/dev/null || true
+    # NO `wait` on the pid: a forwarder that ignored the kill would hang this
+    # run's exit forever, and an exit path must never hang. But the kill is
+    # not ASSUMED either — a surviving forwarder leaves a loopback port
+    # bound and a cluster connection open. The reap is polled briefly, and a
+    # survivor is REPORTED: a cleanup that could not remove something names
+    # exactly what it could not remove (tests/e2e/CLAUDE.md).
+    MOCK_SCHEDULER_REAP_TRIES=0
+    while [ "$MOCK_SCHEDULER_REAP_TRIES" -lt 10 ]; do
+      kill -0 "$MOCK_SCHEDULER_FORWARD_PID" 2>/dev/null || break
+      sleep 0.05
+      MOCK_SCHEDULER_REAP_TRIES=$((MOCK_SCHEDULER_REAP_TRIES + 1))
+    done
+    if kill -0 "$MOCK_SCHEDULER_FORWARD_PID" 2>/dev/null; then
+      echo "WARNING: cleanup could not stop the mock-scheduler port-forward (pid $MOCK_SCHEDULER_FORWARD_PID) - 127.0.0.1:$MOCK_SCHEDULER_PORT may stay bound and the cluster connection stays open." >&2
+    fi
+    MOCK_SCHEDULER_FORWARD_PID=""
+  fi
+  if [ -n "$MOCK_SCHEDULER_PROBE_ERR" ]; then
+    rm -f "$MOCK_SCHEDULER_PROBE_ERR"
+    MOCK_SCHEDULER_PROBE_ERR=""
+  fi
+  if [ -n "$MOCK_SCHEDULER_LOG" ]; then
+    rm -f "$MOCK_SCHEDULER_LOG"
+    MOCK_SCHEDULER_LOG=""
+  fi
+}
+# The EXIT trap is the ONLY trap, and it is what kills the forwarder on
+# every exit path — after the last command, and on a fatal TERM or HUP
+# bash does not trap itself. An INT or TERM trap would make the runner
+# UNSTOPPABLE while the suite runs: bash defers a trapped signal until the
+# foreground command returns, so a TERM on timeout would be ignored for the
+# whole run and a SIGKILL escalation would leak the forward. Ctrl-C reaches
+# the foreground child too, so the exit is not held up either. The
+# pre-flight section below extends this trap with its own scratch file.
+trap stop_mock_scheduler_forward EXIT
+
+if [ -z "${E2E_MOCK_SCHEDULER_URL:-}" ] && [ "$BASE_URL" = "$DEFAULT_VENUE" ]; then
+  if ! command -v kubectl >/dev/null 2>&1; then
+    # No kubectl, no auto-forward — and deliberately NOT an abort: a machine
+    # without kubectl can still run this suite against the default venue,
+    # and the operator may name the reset door with E2E_MOCK_SCHEDULER_URL.
+    # It is not silent either: the pause specs red at setup over the unset
+    # variable, so the cause is named here, once, on stderr.
+    echo "WARNING: kubectl is not installed - no auto-forward of svc/mock-scheduler in namespace $NAMESPACE. E2E_MOCK_SCHEDULER_URL stays unset, and the agent-pause specs will red at setup for that reason (set it yourself to name the reset door)." >&2
+  else
+    # The Service's port is READ, never assumed. The probe's stderr is
+    # captured: ONLY NotFound is a legitimate "no such Service" — any other
+    # kubectl failure is printed and aborts the run, or it reads as a venue
+    # without the agentic tier and the pause specs red at setup with the
+    # real cause printed nowhere (the credential auto-read's convention).
+    MOCK_SCHEDULER_PROBE_ERR="$(mktemp)"
+    MOCK_SCHEDULER_STATUS=0
+    MOCK_SCHEDULER_SERVICE_PORT="$(kubectl -n "$NAMESPACE" get svc mock-scheduler \
+      -o jsonpath='{.spec.ports[0].port}' 2>"$MOCK_SCHEDULER_PROBE_ERR")" || MOCK_SCHEDULER_STATUS=$?
+    if [ "$MOCK_SCHEDULER_STATUS" -ne 0 ] && grep -q 'NotFound' "$MOCK_SCHEDULER_PROBE_ERR"; then
+      stop_mock_scheduler_forward
+      echo "mock scheduler: no svc/mock-scheduler in namespace $NAMESPACE - E2E_MOCK_SCHEDULER_URL stays unset"
+    elif [ "$MOCK_SCHEDULER_STATUS" -ne 0 ]; then
+      echo "ERROR: the kubectl read of svc/mock-scheduler in namespace $NAMESPACE failed (exit $MOCK_SCHEDULER_STATUS):" >&2
+      sed 's/^/       /' "$MOCK_SCHEDULER_PROBE_ERR" >&2
+      stop_mock_scheduler_forward
+      exit 2
+    else
+      stop_mock_scheduler_forward
+      case "$MOCK_SCHEDULER_SERVICE_PORT" in
+        '' | *[!0-9]*)
+          echo "ERROR: svc/mock-scheduler in namespace $NAMESPACE exposes no port to forward -" >&2
+          echo "       kubectl answered '$MOCK_SCHEDULER_SERVICE_PORT' for .spec.ports[0].port." >&2
+          exit 2
+          ;;
+      esac
+      case "$MOCK_SCHEDULER_READY_TIMEOUT" in
+        '' | *[!0-9]*)
+          echo "ERROR: E2E_MOCK_SCHEDULER_READY_TIMEOUT must be a whole number of seconds, got '$MOCK_SCHEDULER_READY_TIMEOUT'." >&2
+          exit 2
+          ;;
+      esac
+      MOCK_SCHEDULER_ATTEMPT=1
+      while :; do
+        # A free loopback port, chosen by the OS (node is a hard requirement
+        # of this script — it normalizes the venue address above).
+        MOCK_SCHEDULER_PORT="$(node -e '
+const net = require("net");
+const server = net.createServer();
+server.listen(0, "127.0.0.1", () => {
+  const { port } = server.address();
+  server.close(() => process.stdout.write(String(port)));
+});
+')"
+        MOCK_SCHEDULER_LOG="$(mktemp)"
+        # kubectl's stderr goes to a SCRATCH FILE, never to the caller's
+        # stderr: an inherited pipe would stay open until the forwarder dies.
+        # The file is printed when the forward fails and removed on exit.
+        kubectl -n "$NAMESPACE" port-forward svc/mock-scheduler \
+          "$MOCK_SCHEDULER_PORT:$MOCK_SCHEDULER_SERVICE_PORT" >/dev/null 2>"$MOCK_SCHEDULER_LOG" &
+        MOCK_SCHEDULER_FORWARD_PID=$!
+        MOCK_SCHEDULER_DEADLINE=$((SECONDS + MOCK_SCHEDULER_READY_TIMEOUT))
+        MOCK_SCHEDULER_STATE="ready"
+        until (exec 3<>"/dev/tcp/127.0.0.1/$MOCK_SCHEDULER_PORT") 2>/dev/null; do
+          if ! kill -0 "$MOCK_SCHEDULER_FORWARD_PID" 2>/dev/null; then
+            MOCK_SCHEDULER_STATE="died"
+            break
+          fi
+          if [ "$SECONDS" -ge "$MOCK_SCHEDULER_DEADLINE" ]; then
+            MOCK_SCHEDULER_STATE="timeout"
+            break
+          fi
+          sleep 0.2
+        done
+        [ "$MOCK_SCHEDULER_STATE" = "ready" ] && break
+        # A forward that DIED at once is a lost port race, or a refused
+        # forward: the pick is retried, bounded. A TIMEOUT is not a lost race
+        # — the forward is slow, and retrying it would only move the wait.
+        if [ "$MOCK_SCHEDULER_STATE" = "died" ] && [ "$MOCK_SCHEDULER_ATTEMPT" -lt "$MOCK_SCHEDULER_ATTEMPTS" ]; then
+          echo "mock scheduler: forward attempt $MOCK_SCHEDULER_ATTEMPT died at once on port $MOCK_SCHEDULER_PORT - retrying. kubectl said:" >&2
+          sed 's/^/       /' "$MOCK_SCHEDULER_LOG" >&2
+          stop_mock_scheduler_forward
+          MOCK_SCHEDULER_ATTEMPT=$((MOCK_SCHEDULER_ATTEMPT + 1))
+          continue
+        fi
+        if [ "$MOCK_SCHEDULER_STATE" = "died" ]; then
+          echo "ERROR: the port-forward of svc/mock-scheduler in namespace $NAMESPACE (port $MOCK_SCHEDULER_SERVICE_PORT) exited before" >&2
+          echo "       127.0.0.1:$MOCK_SCHEDULER_PORT accepted a connection. kubectl said:" >&2
+        else
+          echo "ERROR: the port-forward of svc/mock-scheduler in namespace $NAMESPACE (port $MOCK_SCHEDULER_SERVICE_PORT) never accepted a" >&2
+          echo "       connection on 127.0.0.1:$MOCK_SCHEDULER_PORT within ${MOCK_SCHEDULER_READY_TIMEOUT}s - the reset door is unreachable. kubectl said:" >&2
+        fi
+        sed 's/^/       /' "$MOCK_SCHEDULER_LOG" >&2
+        stop_mock_scheduler_forward
+        exit 2
+      done
+      export E2E_MOCK_SCHEDULER_URL="http://127.0.0.1:$MOCK_SCHEDULER_PORT"
+      echo "mock scheduler: svc/mock-scheduler (namespace $NAMESPACE, port $MOCK_SCHEDULER_SERVICE_PORT) forwarded on 127.0.0.1:$MOCK_SCHEDULER_PORT"
+    fi
+  fi
+fi
+# --- end of the mock scheduler's reset door ---------------------------------
+
 # --- the runner's pre-flight -------------------------------------------------
 # Can this machine drive a browser against the venue at all? A broken runner
 # and a broken product look the same in a report, and only one of them is a
@@ -180,7 +381,7 @@ E2E_VENUE_BUILD_FILE="$(mktemp)"
 # The preflight may exit nonzero (an unreachable venue, a BROKEN marker) and
 # set -e aborts here — the scratch file must not ghost in /tmp (scoped review
 # of #1851).
-trap 'rm -f "$E2E_VENUE_BUILD_FILE"' EXIT
+trap 'rm -f "$E2E_VENUE_BUILD_FILE"; stop_mock_scheduler_forward' EXIT
 E2E_VENUE_BUILD_FILE="$E2E_VENUE_BUILD_FILE" node tests/e2e/run/preflight.js
 E2E_VENUE_BUILD_GIT_SHA="$(cat "$E2E_VENUE_BUILD_FILE" 2>/dev/null || true)"
 rm -f "$E2E_VENUE_BUILD_FILE"

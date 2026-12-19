@@ -183,6 +183,7 @@ jest.mock('@lucide/vue', () => ({
 // Component import (after mocks)
 // ---------------------------------------------------------------------------
 const ChatBotComponent = require('../../components/ChatBotComponent.vue').default;
+const { SIDEBAR_DEFAULTS } = require('../../composables/sidebarLayout.js');
 const statusModule = require('../../store/modules/status.js').default;
 const conversationModule = require('../../store/modules/conversation.js').default;
 const okfModule = require('../../store/modules/okf.js').default;
@@ -281,7 +282,7 @@ function chatbotStubs() {
 
 function createChatBotWrapper(
   storeOverrides = {},
-  { rehydrate = false, renderStubDefaultSlot = false, t = null } = {}
+  { rehydrate = false, renderStubDefaultSlot = false, t = null, extraStubs = {} } = {}
 ) {
   const store = createChatBotStore(storeOverrides);
   if (rehydrate) rehydrateConversation(store.state.conversation);
@@ -300,7 +301,9 @@ function createChatBotWrapper(
         // the component's locale watchers run.
         $i18n: reactive({ locale: 'en' })
       },
-      stubs: chatbotStubs()
+      // [extraStubs] replaces one of the shared stubs — the place for a
+      // probe that reads what the component handed a child.
+      stubs: { ...chatbotStubs(), ...extraStubs }
     }
   });
 }
@@ -7679,5 +7682,101 @@ describe('ChatBotComponent handleResize — the right drawer close is the crossi
 
     expect(wrapper.vm.rightSidebarCollapsed).toBe(true);
     wrapper.unmount();
+  });
+});
+
+// The right panel's persisted state belongs to the FIRST render. It was
+// restored in `mounted` instead: the panel painted at its expanded
+// default, a sibling's mounted hook forced a style recalculation, and the
+// restore flipped the class in a queued render — so on every reload the
+// panel's own width transition ran default → stored (320 → 24 px for a
+// user who had collapsed it, 320 → the stored width for one who had
+// resized it). The state is read in `data()` now. A first paint uses the
+// props the panel's child is CREATED with, so that is what is read here;
+// `wrapper.vm` after the mount cannot tell the two apart. A paint that is
+// right and then undone is the same flash, so the probe also reports any
+// later render that changed the props.
+describe('ChatBotComponent — the right panel is created with its persisted state', () => {
+  let originalInnerWidth;
+
+  // The props the right panel's child was created with, and how many
+  // renders after that changed them — over one mount. The promises are
+  // flushed first: a state assigned in `mounted` queues a render there.
+  async function firstRenderedProps() {
+    const createdWith = [];
+    let changesAfterCreation = 0;
+    const RightSideBarProbe = {
+      props: ['collapsed', 'width'],
+      template: '<div />',
+      created() {
+        createdWith.push({ collapsed: this.collapsed, width: this.width });
+      },
+      updated() {
+        if (this.collapsed !== createdWith[0].collapsed || this.width !== createdWith[0].width) {
+          changesAfterCreation += 1;
+        }
+      }
+    };
+    const wrapper = createChatBotWrapper({}, { extraStubs: { RightSideBarComponent: RightSideBarProbe } });
+    await flushPromises();
+    wrapper.unmount();
+    expect(createdWith).toHaveLength(1);
+    return { atCreation: createdWith[0], changesAfterCreation };
+  }
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    localStorage.clear();
+    originalInnerWidth = window.innerWidth;
+  });
+
+  afterEach(() => {
+    window.innerWidth = originalInnerWidth;
+    localStorage.clear();
+  });
+
+  it('a panel the user collapsed is collapsed on the first render', async () => {
+    window.innerWidth = 1600;
+    localStorage.setItem('sidebarOpenRight', 'false');
+
+    const { atCreation } = await firstRenderedProps();
+
+    expect(atCreation).toMatchObject({ collapsed: true });
+  });
+
+  it('the width the user chose is the width of the first render', async () => {
+    window.innerWidth = 1600;
+    localStorage.setItem('sidebarOpenRight', 'true');
+    localStorage.setItem('sidebarWidthRight', '400');
+
+    const { atCreation } = await firstRenderedProps();
+
+    expect(atCreation).toEqual({ collapsed: false, width: 400 });
+  });
+
+  it('below the in-flow breakpoint the first render is the closed drawer, whatever is stored', async () => {
+    window.innerWidth = 900;
+    localStorage.setItem('sidebarOpenRight', 'true');
+
+    const { atCreation } = await firstRenderedProps();
+
+    expect(atCreation).toMatchObject({ collapsed: true });
+  });
+
+  it('with nothing stored the first render is the expanded panel at its default width', async () => {
+    window.innerWidth = 1600;
+
+    const { atCreation } = await firstRenderedProps();
+
+    expect(atCreation).toEqual({ collapsed: false, width: SIDEBAR_DEFAULTS.right });
+  });
+
+  it('no render after the first one changes the panel, so no transition runs on it', async () => {
+    window.innerWidth = 1600;
+    localStorage.setItem('sidebarOpenRight', 'false');
+
+    const { changesAfterCreation } = await firstRenderedProps();
+
+    expect(changesAfterCreation).toBe(0);
   });
 });

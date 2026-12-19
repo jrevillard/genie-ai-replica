@@ -344,7 +344,7 @@ function createConversationStore({ getDb }) {
             FILTER childEdge._from == ${userIdWithPrefix}
             LET childFolder = DOCUMENT(childEdge._to)
             FILTER childFolder != null
-            FILTER ${folderVisibilityFilter(includeArchived, 'childFolder')}
+            ${folderVisibilityFilter(includeArchived, 'childFolder')}
             COLLECT parentFolderId = childFolder.parentFolderId WITH COUNT INTO count
             RETURN { parentFolderId, count }
         )

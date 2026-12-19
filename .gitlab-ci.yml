@@ -4642,6 +4642,9 @@ test:okf-server-integration:
       # by resolve:docrepo-image), so a cache hit is the same content.
       pull_policy: if-not-present
   variables:
+    # Stream the service containers' logs into the job trace (doc-repo's
+    # verifier is the only place that names WHY it answers 503).
+    CI_DEBUG_SERVICES: "true"
     # DOCREPO_IMAGE_DIGEST comes from resolve:docrepo-image's dotenv artifact:
     # the branch candidate's digest when one was built, the current main's
     # otherwise (operator ruling: always the CURRENT main, never a pin).

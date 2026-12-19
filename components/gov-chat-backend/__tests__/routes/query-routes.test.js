@@ -8,6 +8,7 @@ process.env.CHATQNA_STREAM_TIMEOUT = '5000';
 const { Readable } = require('stream');
 const translationService = require('../../src/host/chat/translation-service');
 const { AppError, NotFoundError, ValidationError } = require('../../src/domain/errors');
+const { openSeamStream, waitForSeamListeners } = require('../helpers/agent-seam-stream');
 
 // Mock shared-lib — virtual because it only exists after Docker packaging
 jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: true });
@@ -234,15 +235,14 @@ function framesOf(response) {
     .map((line) => JSON.parse(line.slice(6)));
 }
 
-// Wait for the relay's stream listeners before driving the stream: an
-// 'error' event with no listener crashes the worker instead of failing
-// the test. ONE wait for the file — the bound is the same everywhere.
-async function waitForStreamListeners(mockStream) {
-  for (let i = 0; i < 100 && mockStream.listenerCount('data') === 0; i++) {
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
-}
+// STREAMING_TRANSLATION_ENABLED is a process-global the tests set inline.
+// ONE file-level afterEach scrubs it even on failure: an assertion failure
+// before a test's own cleanup must not leak the flag into every later test
+// in the file (#2939 fixed exactly that leak for one describe; this makes
+// it file-wide).
+afterEach(() => {
+  delete process.env.STREAMING_TRANSLATION_ENABLED;
+});
 
 // Kick the stream request off and hand back the response promise. supertest
 // starts lazily (on .then) — the catch keeps the kick-off itself from
@@ -426,9 +426,6 @@ describe('PATCH /:queryId/responsetime', () => {
 // AC1.3: POST /stream (SSE)
 // ============================================================
 describe('POST /stream', () => {
-  afterEach(() => {
-    delete process.env.STREAMING_TRANSLATION_ENABLED;
-  });
   it('should return 501 when OPEA_STREAMING is false', async () => {
     process.env.OPEA_STREAMING = 'false';
 
@@ -657,7 +654,6 @@ describe('POST /stream', () => {
     expect(body).toContain('[ES]Hello world. ');
     // The streaming path must NOT emit a post-stream 'translation' event.
     expect(body).not.toMatch(/"type":"translation"/);
-    delete process.env.STREAMING_TRANSLATION_ENABLED;
   });
 
   it('resolves the language once per request and translates every unit through it (#1104)', async () => {
@@ -696,7 +692,6 @@ describe('POST /stream', () => {
     expect(translationService.createMarkdownTranslator).toHaveBeenCalledWith('en', 'es');
     const translator = translationService.createMarkdownTranslator.mock.results[0].value;
     expect(translator.translate).toHaveBeenCalledTimes(2);
-    delete process.env.STREAMING_TRANSLATION_ENABLED;
   });
 
   it('keeps a translation payload inside one SSE frame — no forged event can escape it (#1096)', async () => {
@@ -744,7 +739,6 @@ describe('POST /stream', () => {
     // ...and never became a frame of its own: had the newline not been escaped,
     // the inner object would have been split out and parsed as its own event.
     expect(chunkContents).not.toContain('forged');
-    delete process.env.STREAMING_TRANSLATION_ENABLED;
   });
 
   it('should fall back to the EN unit and report the failure on done', async () => {
@@ -786,7 +780,6 @@ describe('POST /stream', () => {
     // Not an `error` frame — that would truncate the answer and raise a
     // system-down notification for a translation-only failure.
     expect(body).not.toMatch(/"type":"error"/);
-    delete process.env.STREAMING_TRANSLATION_ENABLED;
   });
 
   it('keeps the EN unit and reports the failure on done when the translation comes back empty', async () => {
@@ -824,7 +817,6 @@ describe('POST /stream', () => {
     // The answer the client reads is the English one, not an empty unit.
     expect(body).toContain('Hello world');
     expect(body).toMatch(/"type":"done","queryId":"q1","translationFailed":true/);
-    delete process.env.STREAMING_TRANSLATION_ENABLED;
   });
 
   it('should flush a trailing partial unit at stream end (#829)', async () => {
@@ -864,7 +856,6 @@ describe('POST /stream', () => {
     // The committed unit's content excludes the trailing separator (the space
     // is re-appended by the route, not passed to the translator).
     expect(translationService.translateMarkdown.mock.calls[0][0]).toBe('Sentence one.');
-    delete process.env.STREAMING_TRANSLATION_ENABLED;
   });
 
   it('should degrade to direct EN forwarding after a streaming translation unit failure (#829)', async () => {
@@ -905,7 +896,6 @@ describe('POST /stream', () => {
     expect(body).toContain('Raw English');
     // No post-stream translation event (streaming path skipPostStreamTranslation=true)
     expect(body).not.toMatch(/"type":"translation"/);
-    delete process.env.STREAMING_TRANSLATION_ENABLED;
   });
 
   it('keeps the buffered tail in order when the streaming translation fails', async () => {
@@ -967,7 +957,6 @@ describe('POST /stream', () => {
     expect(body).toContain('Raw English');
     // And it is not emitted after the chunk that follows it.
     expect(body.indexOf('Buffered tail')).toBeLessThan(body.indexOf('Raw English'));
-    delete process.env.STREAMING_TRANSLATION_ENABLED;
   });
 
   it('does not send a queued unit to the translator after the streaming translation failed', async () => {
@@ -1022,7 +1011,6 @@ describe('POST /stream', () => {
     expect(body).toContain('Beta');
     // And it did not go through the translator a second time.
     expect(translationService.translateMarkdown).toHaveBeenCalledTimes(1);
-    delete process.env.STREAMING_TRANSLATION_ENABLED;
   });
 
   it('keeps the answer complete and in order when the translation fails before the last unit', async () => {
@@ -1087,7 +1075,6 @@ describe('POST /stream', () => {
     expect(body).toContain('Tail');
     // The remainder must not overtake the unit it follows.
     expect(body.indexOf('Second sentence')).toBeLessThan(body.indexOf('Tail'));
-    delete process.env.STREAMING_TRANSLATION_ENABLED;
   });
 
   it('reports a failure on done when the post-stream translation fails', async () => {
@@ -1206,7 +1193,6 @@ describe('POST /stream', () => {
     expect(body).toContain('[ES]Second para.');
     // The translator only ever receives the content (no separator leaked in).
     expect(translationService.translateMarkdown).toHaveBeenCalledWith('First para.', 'en', 'es');
-    delete process.env.STREAMING_TRANSLATION_ENABLED;
   });
 
   it('should forward Authorization header to ChatQnA', async () => {
@@ -2681,11 +2667,6 @@ describe('POST /:queryId/link/:messageId', () => {
 // The ON side of the wiring lives in agent-frame-writer.test.js.
 // ============================================================
 describe('agent branch wiring (story 2.4) — AGENT_ENABLED off', () => {
-  // The relay-mode tests flip the streaming-translation flag; scrub it even
-  // on failure so a red test cannot flip its siblings' mode.
-  afterEach(() => {
-    delete process.env.STREAMING_TRANSLATION_ENABLED;
-  });
   // A local stream setup: the SSE helpers above are scoped to their describe.
   function setupLegacyStream() {
     queryService.initStreamQuery.mockResolvedValue({
@@ -2745,12 +2726,9 @@ describe('agent branch wiring (story 2.4) — AGENT_ENABLED off', () => {
       (error) => ({ error })
     );
 
-    // Wait until the server handler attached its upstream listeners, then
-    // stream a partial answer the client has received.
-    for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
+    // The shared seam wait confirms the server handler attached its upstream
+    // listeners; then the test streams a partial answer the client has received.
+    await waitForSeamListeners(mockStream);
     mockStream.push('data: {"type":"chunk","content":"legacy answer"}\n\n');
     await new Promise((resolve) => setTimeout(resolve, 30));
 
@@ -2794,10 +2772,7 @@ describe('agent branch wiring (story 2.4) — AGENT_ENABLED off', () => {
       (error) => ({ error })
     );
 
-    for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
+    await waitForSeamListeners(mockStream);
     mockStream.push('data: {"type":"chunk","content":"legacy answer"}\n\n');
     mockStream.push(
       'data: {"type":"metadata","source_documents":[{"document_id":"doc-1","document_name":"Doc One"}],"is_grounded":true,"abstained":false}\n\n'
@@ -3036,10 +3011,9 @@ describe('SSE stream error mid-stream (story 2.4 — the close-guard contract)',
     axios.post.mockResolvedValue({ data: mockStream });
 
     const responsePromise = startStream();
-    // Wait for the relay's stream listeners before driving the stream (an
-    // 'error' event with no listener crashes the worker instead of failing
-    // the test).
-    await waitForStreamListeners(mockStream);
+    // The shared seam wait confirms the relay's stream listeners before the
+    // test drives the stream.
+    await waitForSeamListeners(mockStream);
 
     mockStream.push('data: {"type":"chunk","content":"partial"}\n\n');
     await new Promise((resolve) => setTimeout(resolve, 20));
@@ -3075,7 +3049,7 @@ describe('SSE stream error mid-stream (story 2.4 — the close-guard contract)',
     axios.post.mockResolvedValue({ data: mockStream });
 
     const responsePromise = startStream();
-    await waitForStreamListeners(mockStream);
+    await waitForSeamListeners(mockStream);
 
     // The upstream closes cleanly — no chunk, no done frame.
     mockStream.emit('end');
@@ -3108,14 +3082,6 @@ describe('SSE stream error mid-stream (story 2.4 — the close-guard contract)',
 describe('SSE stream error: the transport text never reaches the client (#2906)', () => {
   const RAW_TRANSPORT_TEXT = 'socket hang up';
 
-  // The flag is process-global: the tests below set it inline, and an
-  // assertion failure before a test's own cleanup would leak it into every
-  // later test in the file (#2939). The describe-scoped afterEach is the
-  // cleanup the 'POST /stream' describe already uses for the same flag.
-  afterEach(() => {
-    delete process.env.STREAMING_TRANSLATION_ENABLED;
-  });
-
   // The mock the legacy lane's stream runs on: the query service answers
   // the setup, the SSE line is parsed, the finalization is a no-op. The
   // upstream call itself is the caller's business (resolved for the
@@ -3140,7 +3106,7 @@ describe('SSE stream error: the transport text never reaches the client (#2906)'
   it('a transport error on a SILENT stream answers the shared no-answer sentence', async () => {
     const mockStream = legacyStreamHarness();
     const responsePromise = startStream();
-    await waitForStreamListeners(mockStream);
+    await waitForSeamListeners(mockStream);
 
     // The socket dies before a single chunk arrived: nothing usable was
     // delivered, so the client gets the shared no-answer sentence — the
@@ -3258,7 +3224,7 @@ describe('SSE stream error: the transport text never reaches the client (#2906)'
     translationService.translateMarkdown.mockResolvedValue('Bonjour.');
     const mockStream = legacyStreamHarness();
     const responsePromise = startStream({ context: { language: 'FR' } });
-    await waitForStreamListeners(mockStream);
+    await waitForSeamListeners(mockStream);
 
     // No unit boundary: the relay keeps the text buffered, so nothing
     // reaches the client.
@@ -3287,7 +3253,7 @@ describe('SSE stream error: the transport text never reaches the client (#2906)'
     translationService.translateMarkdown.mockResolvedValue('Bonjour.');
     const mockStream = legacyStreamHarness();
     const responsePromise = startStream({ context: { language: 'FR' } });
-    await waitForStreamListeners(mockStream);
+    await waitForSeamListeners(mockStream);
 
     // The unit boundary completes: the relay commits it, the translation
     // lands, the client holds the answer.
@@ -3323,7 +3289,7 @@ describe('SSE stream error: the transport text never reaches the client (#2906)'
     });
     const mockStream = legacyStreamHarness();
     const responsePromise = startStream({ context: { language: 'FR' } });
-    await waitForStreamListeners(mockStream);
+    await waitForSeamListeners(mockStream);
 
     // A unit boundary completes: the relay commits it, the translate call
     // starts and carries the leg's live signal.
@@ -3533,14 +3499,9 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
       authHeaders: { authorization: `Bearer ${validToken}` },
       queryData: { userId: 'user-123', sessionId: 's1', messages: [] }
     });
-    const stream = new Readable({ read() {} });
-    axios.post.mockResolvedValue({ status: 200, headers: {}, data: stream });
-
-    const responsePromise = authDecide('q1', 'pause-123', { decision: DECISION });
-    responsePromise.catch(() => {});
-    for (let i = 0; i < 500 && stream.listenerCount('data') === 0; i++) {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
+    const { stream, responsePromise } = await openSeamStream({
+      kick: () => authDecide('q1', 'pause-123', { decision: DECISION })
+    });
     stream.push(`data: ${JSON.stringify(envelope('text_message_content', { text: 'partial' }, { seq: 0 }))}\n\n`);
     await new Promise((resolve) => setTimeout(resolve, 20));
     stream.push(`data: ${JSON.stringify(envelope('run_error', { code: 'error', message: 'died' }, { seq: 1 }))}\n\n`);
@@ -3870,15 +3831,9 @@ describe('POST /:queryId/agent-pause/:pauseId/decision', () => {
       authHeaders: { authorization: `Bearer ${validToken}` },
       queryData: { userId: 'user-123', sessionId: 's1', messages: [] }
     });
-    const mockStream = new Readable({ read() {} });
-    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
-
-    const responsePromise = authDecide('q1', 'pause-123', { decision: DECISION });
-    responsePromise.catch(() => {});
-    for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
+    const { stream: mockStream, responsePromise } = await openSeamStream({
+      kick: () => authDecide('q1', 'pause-123', { decision: DECISION })
+    });
     mockStream.push(`data: ${JSON.stringify(envelope('text_message_content', { text: 'partial' }, { seq: 0 }))}\n\n`);
     await new Promise((resolve) => setTimeout(resolve, 20));
     mockStream.push(

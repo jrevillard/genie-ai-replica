@@ -2,16 +2,7 @@ const { EventEmitter } = require('events');
 
 jest.mock('http', () => ({ request: jest.fn() }));
 jest.mock('https', () => ({ request: jest.fn() }));
-jest.mock(
-  '../../../shared-lib',
-  () => ({
-    // The real helpers, not copies: a test that asserts the timeout parser
-    // rejects a negative budget is worthless against a reimplementation of it.
-    ...jest.requireActual('../../../../shared/lib/validation-utils'),
-    logger: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }
-  }),
-  { virtual: true }
-);
+jest.mock('../../../shared-lib', () => require('../../mocks/shared-lib'), { virtual: true });
 
 const http = require('http');
 const https = require('https');
@@ -167,6 +158,40 @@ describe('GpuTranslateBackend translation', () => {
       await expect(
         backend.callVllmService({ model: 'm', messages: [{ role: 'user', content: 'hi' }] })
       ).rejects.toThrow(/socket hang up/);
+    });
+
+    it('removes the caller-abort listener when the response errors mid-body (remove-on-settle)', async () => {
+      // The response-error settlement runs through the same settle wrapper
+      // as every other path: the caller's AbortSignal must not stay wired
+      // to a settled request (the leak the joinAbortSignal extraction
+      // fixed — the listener otherwise survives until the signal itself
+      // aborts, keeping the settled request reachable).
+      const controller = new AbortController();
+      const { getEventListeners } = require('events');
+      const res = new EventEmitter();
+      res.statusCode = 200;
+      res.setEncoding = () => {};
+      http.request.mockImplementation((opts, cb) => {
+        const req = new EventEmitter();
+        req.write = () => {};
+        req.end = () => {};
+        process.nextTick(() => {
+          cb(res);
+          res.emit('error', new Error('socket hang up'));
+        });
+        return req;
+      });
+
+      await expect(
+        backend.callVllmService(
+          { model: 'm', messages: [{ role: 'user', content: 'hi' }] },
+          {
+            signal: controller.signal
+          }
+        )
+      ).rejects.toThrow(/socket hang up/);
+
+      expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0);
     });
 
     it('keeps a multi-byte character split across two chunks', async () => {

@@ -17,6 +17,7 @@ delete process.env.AGENT_SERVICE_URL;
 delete process.env.STREAMING_TRANSLATION_ENABLED;
 
 const { Readable } = require('stream');
+const { openSeamStream, immediateTick } = require('../helpers/agent-seam-stream');
 const translationService = require('../../src/host/chat/translation-service');
 const { createWholeAnswerTranslator } = require('../../services/translation/agentic-translation-leg');
 
@@ -179,6 +180,10 @@ afterEach(() => {
   // The timeout tests set the knob inline; one cleanup owns the removal so a
   // test that forgets the tail delete cannot leak it into its neighbors.
   delete process.env.AGENT_UPSTREAM_TIMEOUT_MS;
+  // The translation-mode tests set STREAMING_TRANSLATION_ENABLED inline. In
+  // file the beforeEach default already re-arms it; this keeps the flag out
+  // of the jest worker the next suite reuses (the #2939/#2972 leak class).
+  delete process.env.STREAMING_TRANSLATION_ENABLED;
 });
 
 beforeEach(() => {
@@ -302,22 +307,14 @@ function parseSSEEvents(text) {
 
 const flush = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// Opens a hand-pushed seam stream the way the suite repeats it: a Readable
-// parked behind the axios mock, the client request left in flight (its
-// rejection swallowed — the test reads the response at its own pace), and
-// the frame writer's 'data' listener confirmed attached through the bounded
-// wait. The test then pushes its own frames onto `stream` and awaits
-// `responsePromise` for the finished response.
+// Opens a hand-pushed seam stream through the shared helper
+// (__tests__/helpers/agent-seam-stream.js): the ritual itself (the Readable
+// parked behind the axios mock, the in-flight kick, the bounded wait for the
+// frame writer's 'data' listener) lives there now. The kick is this suite's
+// authPost wrapper. The test then pushes its own frames onto `stream` and
+// awaits `responsePromise` for the finished response.
 async function openAgentStream(body) {
-  const stream = new Readable({ read() {} });
-  axios.post.mockResolvedValue({ status: 200, headers: {}, data: stream });
-  const responsePromise = authPost('/api/queries/stream', body);
-  responsePromise.catch(() => {});
-  for (let i = 0; i < 500 && stream.listenerCount('data') === 0; i++) {
-    await flush(10);
-  }
-  expect(stream.listenerCount('data')).toBeGreaterThan(0);
-  return { stream, responsePromise };
+  return openSeamStream({ kick: () => authPost('/api/queries/stream', body) });
 }
 
 // ── the I/O matrix ──────────────────────────────────────────────────────────
@@ -1252,19 +1249,15 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     // catch's own write the doc stays an in-flight run with no outcome and
     // the analytics never count it.
     setupAgentQuery();
-    const mockStream = new Readable({ read() {} });
-    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
-
     const res = fakeRes();
-    const runPromise = directRun(res, {
-      handleStreamDone: jest.fn(async () => {
-        throw new Error('relay flush exploded');
-      })
+    const { stream: mockStream, responsePromise: runPromise } = await openSeamStream({
+      kick: () =>
+        directRun(res, {
+          handleStreamDone: jest.fn(async () => {
+            throw new Error('relay flush exploded');
+          })
+        })
     });
-    for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
-      await flush(10);
-    }
-    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
     mockStream.push(`data: ${JSON.stringify(envelope('run_started', { question: 'q' }, { seq: 0 }))}\n\n`);
     mockStream.push(`data: ${JSON.stringify(envelope('text_message_content', { text: 'partial' }, { seq: 1 }))}\n\n`);
     mockStream.push(null);
@@ -1336,19 +1329,15 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     // outcome of its own to patch, so the catch writes no relay outcome
     // (the finalize owns the pause block) and must still end the response.
     setupAgentQuery();
-    const mockStream = new Readable({ read() {} });
-    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
-
     const res = fakeRes();
-    const runPromise = directRun(res, {
-      handleStreamDone: jest.fn(async () => {
-        throw new Error('done write exploded');
-      })
+    const { stream: mockStream, responsePromise: runPromise } = await openSeamStream({
+      kick: () =>
+        directRun(res, {
+          handleStreamDone: jest.fn(async () => {
+            throw new Error('done write exploded');
+          })
+        })
     });
-    for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
-      await flush(10);
-    }
-    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
     mockStream.push(`data: ${JSON.stringify(envelope('run_started', { question: 'q' }, { seq: 0 }))}\n\n`);
     mockStream.push(
       `data: ${JSON.stringify(
@@ -1561,27 +1550,22 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
 
   it('a transport error mid-stream answers AGENT_STREAM_ERROR with the error contract', async () => {
     setupAgentQuery();
-    const mockStream = new Readable({ read() {} });
     let capturedSignal = null;
-    axios.post.mockImplementation((_url, _body, options) => {
-      capturedSignal = options.signal;
-      return Promise.resolve({ status: 200, headers: {}, data: mockStream });
+    // supertest requests start lazily (on .then) — openSeamStream kicks the
+    // request and waits for the frame writer to attach its stream listeners
+    // (bounded) before the test drives the stream. Emitting 'error' before
+    // the attach would crash the worker (Node's no-listener 'error'
+    // contract), not test anything.
+    const { stream: mockStream, responsePromise } = await openSeamStream({
+      kick: () =>
+        authPost('/api/queries/stream', {
+          sessionId: 's1',
+          messages: [{ role: 'user', content: 'q' }]
+        }),
+      captureSignal: (signal) => {
+        capturedSignal = signal;
+      }
     });
-
-    const responsePromise = authPost('/api/queries/stream', {
-      sessionId: 's1',
-      messages: [{ role: 'user', content: 'q' }]
-    });
-    // supertest requests start lazily (on .then) — kick it off explicitly,
-    // then wait for the frame writer to attach its stream listeners (bounded)
-    // before driving the stream. Emitting 'error' before the attach would
-    // crash the worker (Node's no-listener 'error' contract), not test
-    // anything.
-    responsePromise.catch(() => {});
-    for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
-      await flush(10);
-    }
-    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
     mockStream.push(`data: ${JSON.stringify(envelope('text_message_content', { text: 'partial' }, { seq: 0 }))}\n\n`);
     await flush();
     mockStream.emit('error', new Error('socket hang up'));
@@ -1814,22 +1798,18 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
     try {
       setupAgentQuery();
-      const mockStream = new Readable({ read() {} });
       let capturedSignal = null;
-      axios.post.mockImplementation((_url, _body, options) => {
-        capturedSignal = options.signal;
-        return Promise.resolve({ status: 200, headers: {}, data: mockStream });
+      const { stream: mockStream, responsePromise } = await openSeamStream({
+        kick: () =>
+          authPost('/api/queries/stream', {
+            sessionId: 's1',
+            messages: [{ role: 'user', content: 'q' }]
+          }),
+        tick: immediateTick,
+        captureSignal: (signal) => {
+          capturedSignal = signal;
+        }
       });
-
-      const responsePromise = authPost('/api/queries/stream', {
-        sessionId: 's1',
-        messages: [{ role: 'user', content: 'q' }]
-      });
-      responsePromise.catch(() => {});
-      for (let i = 0; i < 200 && mockStream.listenerCount('data') === 0; i++) {
-        await new Promise(setImmediate);
-      }
-      expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
 
       // The stream trickles: chunks keep arriving, the leg never ends.
       mockStream.push(`data: ${JSON.stringify(envelope('text_message_content', { text: 'slow' }, { seq: 0 }))}\n\n`);
@@ -1933,22 +1913,18 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
     try {
       setupAgentQuery();
-      const mockStream = new Readable({ read() {} });
       let capturedSignal = null;
-      axios.post.mockImplementation((_url, _body, options) => {
-        capturedSignal = options.signal;
-        return Promise.resolve({ status: 200, headers: {}, data: mockStream });
+      const { stream: mockStream, responsePromise } = await openSeamStream({
+        kick: () =>
+          authPost('/api/queries/stream', {
+            sessionId: 's1',
+            messages: [{ role: 'user', content: 'q' }]
+          }),
+        tick: immediateTick,
+        captureSignal: (signal) => {
+          capturedSignal = signal;
+        }
       });
-
-      const responsePromise = authPost('/api/queries/stream', {
-        sessionId: 's1',
-        messages: [{ role: 'user', content: 'q' }]
-      });
-      responsePromise.catch(() => {});
-      for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
-        await new Promise(setImmediate);
-      }
-      expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
       // NO seam content at all — the stream never spoke.
       jest.advanceTimersByTime(40000);
       expect(capturedSignal.aborted).toBe(true);
@@ -1979,22 +1955,18 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
     try {
       setupAgentQuery();
-      const mockStream = new Readable({ read() {} });
       let capturedSignal = null;
-      axios.post.mockImplementation((_url, _body, options) => {
-        capturedSignal = options.signal;
-        return Promise.resolve({ status: 200, headers: {}, data: mockStream });
+      const { stream: mockStream, responsePromise } = await openSeamStream({
+        kick: () =>
+          authPost('/api/queries/stream', {
+            sessionId: 's1',
+            messages: [{ role: 'user', content: 'q' }]
+          }),
+        tick: immediateTick,
+        captureSignal: (signal) => {
+          capturedSignal = signal;
+        }
       });
-
-      const responsePromise = authPost('/api/queries/stream', {
-        sessionId: 's1',
-        messages: [{ role: 'user', content: 'q' }]
-      });
-      responsePromise.catch(() => {});
-      for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
-        await new Promise(setImmediate);
-      }
-      expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
       mockStream.push(`data: ${JSON.stringify(envelope('text_message_content', { text: 'hi' }, { seq: 0 }))}\n\n`);
       mockStream.push(`data: ${JSON.stringify(envelope('run_finished', { outcome: 'answered' }, { seq: 1 }))}\n\n`);
       // setTimeout-based flushes never fire under the fake timers — settle
@@ -2026,22 +1998,18 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
     try {
       setupAgentQuery();
-      const mockStream = new Readable({ read() {} });
       let capturedSignal = null;
-      axios.post.mockImplementation((_url, _body, options) => {
-        capturedSignal = options.signal;
-        return Promise.resolve({ status: 200, headers: {}, data: mockStream });
+      const { stream: mockStream, responsePromise } = await openSeamStream({
+        kick: () =>
+          authPost('/api/queries/stream', {
+            sessionId: 's1',
+            messages: [{ role: 'user', content: 'q' }]
+          }),
+        tick: immediateTick,
+        captureSignal: (signal) => {
+          capturedSignal = signal;
+        }
       });
-
-      const responsePromise = authPost('/api/queries/stream', {
-        sessionId: 's1',
-        messages: [{ role: 'user', content: 'q' }]
-      });
-      responsePromise.catch(() => {});
-      for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
-        await new Promise(setImmediate);
-      }
-      expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
       mockStream.push(`data: ${JSON.stringify(envelope('text_message_content', { text: 'hi' }, { seq: 0 }))}\n\n`);
       mockStream.push(`data: ${JSON.stringify(envelope('run_finished', { outcome: 'answered' }, { seq: 1 }))}\n\n`);
       // setTimeout-based flushes never fire under the fake timers — settle
@@ -3133,14 +3101,11 @@ describe('proxyAgentRun — story 2.11, the run-start handshake and the honest o
     process.env.AGENT_UPSTREAM_TIMEOUT_MS = '40000';
     jest.useFakeTimers({ doNotFake: ['setImmediate', 'nextTick'] });
     try {
-      const mockStream = new Readable({ read() {} });
-      axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
-
       const res = fakeRes();
-      const runPromise = directRun(res);
-      for (let i = 0; i < 200 && mockStream.listenerCount('data') === 0; i++) {
-        await new Promise(setImmediate);
-      }
+      const { stream: mockStream, responsePromise: runPromise } = await openSeamStream({
+        kick: () => directRun(res),
+        tick: immediateTick
+      });
       mockStream.push(`data: ${JSON.stringify(envelope('run_started', { question: 'q' }, { seq: 0 }))}\n\n`);
       mockStream.push(`data: ${JSON.stringify(envelope('text_message_content', { text: 'slow' }, { seq: 1 }))}\n\n`);
       await new Promise(setImmediate);

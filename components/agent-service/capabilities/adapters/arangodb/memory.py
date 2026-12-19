@@ -146,6 +146,11 @@ class ArangoMemoryStore:
         # page-2 fetch holds the leg, fail-soft, until the driver's own
         # timeouts. Do not "fix" this by looping under the deadline: the
         # deadline is the execute call's, not the materialization's.)
+        # A driver that answers no cursor at all is an EMPTY answer, never a
+        # TypeError (the old `rows or []` tolerated None, but its truthiness
+        # read the cursor's __len__).
+        if rows is None:
+            rows = ()
         # Iteration, never list(): its length hint reads the cursor's __len__.
         materialized = await asyncio.to_thread(lambda: [row for row in rows])
         items: list[MemoryItem] = []

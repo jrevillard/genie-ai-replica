@@ -445,16 +445,19 @@ describe('POST /api/queries/stream — the agentic happy path (frame order)', ()
       messages: [{ role: 'user', content: 'What is the tax rate?' }]
     });
 
-    // #2874: the posture resolution carries the persisted userId (the
-    // caller's iss_sub, the identity the queries doc carries) like the
-    // carrier path does — a null binding can never match a persisted query
-    // document, and the sticky leg would always report an empty set.
+    // #2874/#2974: the posture resolution receives the caller's validated
+    // queryData whole (the carrier's shape), carrying the persisted userId
+    // (the caller's iss_sub, the identity the queries doc carries) with the
+    // sessionId — a null binding can never match a persisted query document,
+    // and the sticky leg would always report an empty set.
     expect(queryService.resolveFanoutPosture).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
         queryId: 'q1',
-        sessionId: 's1',
-        userId: 'http://localhost:8080/realms/genie#user-123'
+        queryData: expect.objectContaining({
+          sessionId: 's1',
+          userId: 'http://localhost:8080/realms/genie#user-123'
+        })
       })
     );
   });

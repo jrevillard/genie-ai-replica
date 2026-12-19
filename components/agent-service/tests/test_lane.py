@@ -164,6 +164,44 @@ def test_a_store_outage_does_not_lose_the_lease():
     asyncio.run(scenario())
 
 
+def test_a_cursorless_renewal_does_not_lose_the_lease():
+    """A driver that answers None instead of a cursor is an outage, not a
+    zero match: the heartbeat retries and the lease holds (a zero would abort
+    the run as a definitively lost lease)."""
+
+    async def scenario():
+        db = FakeStoreDb(collection_exists=True)
+        lane = _lane(slots=1, db=db, heartbeat_ms=10, lease_fresh_ms=60_000)
+        async with lane.acquire() as lease:
+            original_execute = db.execute
+            loop = asyncio.get_running_loop()
+            retried_twice = asyncio.Event()
+            renewals = 0
+
+            def cursorless(query, count=None, batch_size=None, ttl=None, bind_vars=None):
+                nonlocal renewals
+                if "UPDATE" in query:
+                    renewals += 1
+                    if renewals >= 2:
+                        # Set from the worker thread on the loop, never directly.
+                        loop.call_soon_threadsafe(retried_twice.set)
+                    return None
+                return original_execute(query, count, batch_size, ttl, bind_vars)
+
+            db.execute = cursorless
+            # TWO renewals answered no cursor: the heartbeat RETRIED, it did
+            # not stop after the first failure.
+            await asyncio.wait_for(retried_twice.wait(), timeout=5)
+            db.execute = original_execute
+            try:
+                await asyncio.wait_for(lease.wait_lost(), timeout=0.05)
+                raise AssertionError("a cursorless renewal must not resolve wait_lost")
+            except TimeoutError:
+                pass
+
+    asyncio.run(scenario())
+
+
 def test_missing_collection_demand_names_the_tier():
     db = FakeStoreDb(collection_exists=False)
     lane = _lane(slots=1, db=db)
@@ -329,6 +367,30 @@ def test_the_claim_count_never_reads_the_cursor_length():
         lane = _lane(slots=1, db=db, replica_id="replica-a")
         async with lane.acquire() as _lease:
             pass  # the claim was taken without asking the cursor its length
+
+    asyncio.run(scenario())
+
+
+def test_a_cursorless_answer_at_the_claim_is_the_store_outage():
+    """A driver that answers None instead of a cursor (a future driver, a
+    double) is the store's outage: the admission answers LaneConfigError,
+    never an empty match (the heartbeat reads zero as a lost lease) and
+    never a bare TypeError outside the classifier."""
+
+    async def scenario():
+        db = FakeStoreDb(collection_exists=True)
+        original = db.execute
+
+        def execute(query, count=None, batch_size=None, ttl=None, bind_vars=None):
+            if "UPDATE" in query:
+                return None
+            return original(query, count, batch_size, ttl, bind_vars)
+
+        db.execute = execute
+        lane = _lane(slots=1, db=db, replica_id="replica-a")
+        with pytest.raises(LaneConfigError):
+            async with lane.acquire():
+                pass
 
     asyncio.run(scenario())
 

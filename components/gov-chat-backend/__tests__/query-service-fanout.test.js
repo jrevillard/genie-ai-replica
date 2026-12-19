@@ -709,6 +709,53 @@ describe('QueryService carrier hardening (#2081 F3/F5/F6)', () => {
     });
   });
 
+  it('STICKY_NO_USER: a sessionId without a userId skips the sticky lookup entirely (#2973)', async () => {
+    // The lookup binds the userId, and `q.userId == null` matches no
+    // persisted query document: a session-only binding would pay the
+    // indexed read for a set that is silently empty.
+    process.env.ARANGO_GRAPH_NAME = 'GRAPH';
+    const mockDb = stickyDb([['OKF_agro_v1']]);
+    retrievalConfigClient.getRetrievalConfig.mockResolvedValue(
+      okfConfig({ config: { mode: 'hybrid' }, engaged: true, serving_graph_count: 2 })
+    );
+    retrievalConfigClient.getAuthorizedGraphs.mockResolvedValue({ graph_names: ['OKF_agro_v1'] });
+
+    const posture = await queryService.resolveFanoutPosture(BEARER, {
+      queryId: 'query-1',
+      queryData: { sessionId: 'session-1', userId: null }
+    });
+
+    expect(posture.stickyGraphs).toEqual([]);
+    expect(mockDb.query).not.toHaveBeenCalled();
+    // The skip is named: an operator can tell it from an empty result.
+    expect(logger.debug).toHaveBeenCalledWith(
+      'QueryService.sticky_skipped_incomplete_binding',
+      expect.objectContaining({ queryId: 'query-1' })
+    );
+  });
+
+  it('STICKY_USER_BOUND: the same session WITH a userId does run the lookup (#2973)', async () => {
+    // The mirror of STICKY_NO_USER: without it, a gate that always skipped
+    // would keep the suite green.
+    process.env.ARANGO_GRAPH_NAME = 'GRAPH';
+    const mockDb = stickyDb([['OKF_agro_v1']]);
+    retrievalConfigClient.getRetrievalConfig.mockResolvedValue(
+      okfConfig({ config: { mode: 'hybrid' }, engaged: true, serving_graph_count: 2 })
+    );
+    retrievalConfigClient.getAuthorizedGraphs.mockResolvedValue({ graph_names: ['OKF_agro_v1'] });
+
+    const posture = await queryService.resolveFanoutPosture(BEARER, {
+      queryId: 'query-1',
+      queryData: { sessionId: 'session-1', userId: 'user-1' }
+    });
+
+    expect(posture.stickyGraphs).toEqual(['OKF_agro_v1']);
+    expect(mockDb.query).toHaveBeenCalledWith(expect.stringContaining('q.userId == @userId'), {
+      sessionId: 'session-1',
+      userId: 'user-1'
+    });
+  });
+
   // F5a — the carrier-length cap (BFF side). Crawl-scale deployments can be
   // authorized for thousands of graphs; the payload handed to chatqna (and
   // echoed by the retriever's debug response) grows unbounded. The cap is

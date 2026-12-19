@@ -360,7 +360,15 @@ async function proxyAgentRun({
   try {
     const posture = await queryService.resolveFanoutPosture(authHeaders, {
       queryId,
-      sessionId: queryData.sessionId ?? null
+      sessionId: queryData.sessionId ?? null,
+      // The caller's identity rides the resolution like the carrier path's
+      // does (#2874): the sticky lookup binds the sessionId WITH the userId,
+      // and a null binding can never match a persisted query document.
+      // The binding is preparatory: the agent CallerContext does not consume
+      // posture.stickyGraphs yet (attaching sticky to the agent scope is a
+      // decision owned agent-side, like the routed-graph skip below) — the
+      // threading keeps the resolution honest without changing the cost.
+      userId: queryData.userId ?? null
     });
     callerContext = queryService.buildAgentCallerContext(queryData, posture);
   } catch (error) {

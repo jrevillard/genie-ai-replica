@@ -32,25 +32,27 @@ async function waitForSeamListeners(mockStream, tick) {
 }
 
 // `kick` fires the in-flight request (authPost / postQuery / authDecide /
-// directRun — whatever the suite's request wrapper is); its return value
-// comes back as `request` (a supertest Request the test may abort) and
-// `responsePromise` (the same thenable, its rejection swallowed so the
-// kick-off itself never rejects the worker). `stream`: a caller-supplied
-// harness stream; default: a fresh empty Readable. `mockPost(stream)`:
-// overrides the default resolved-200 mock — the signal-capturing and
-// non-200 variants wire their own axios.post behavior there.
-async function openSeamStream({ kick, tick, stream, mockPost } = {}) {
-  const mockStream = stream || new Readable({ read() {} });
+// directRun — whatever the suite's request wrapper is); the returned
+// thenable comes back as `responsePromise`, its rejection swallowed so the
+// kick-off itself never rejects the worker. `captureSignal(signal)`: the
+// deadline-abort tests' hook — the default mock records every request's
+// AbortSignal through it, so the test asserts `capturedSignal.aborted` on
+// its own local. `mockPost(stream)`: escape hatch replacing the default
+// mock entirely (the non-200 variants wire their own axios.post behavior).
+async function openSeamStream({ kick, tick, captureSignal, mockPost } = {}) {
+  const mockStream = new Readable({ read() {} });
   if (mockPost) {
     mockPost(mockStream);
   } else {
-    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
+    axios.post.mockImplementation((_url, _body, options = {}) => {
+      if (captureSignal) captureSignal(options.signal);
+      return Promise.resolve({ status: 200, headers: {}, data: mockStream });
+    });
   }
-  const request = kick();
-  const responsePromise = request;
+  const responsePromise = kick();
   responsePromise.catch(() => {});
   await waitForSeamListeners(mockStream, tick);
-  return { stream: mockStream, request, responsePromise };
+  return { stream: mockStream, responsePromise };
 }
 
 module.exports = { openSeamStream, waitForSeamListeners, immediateTick };

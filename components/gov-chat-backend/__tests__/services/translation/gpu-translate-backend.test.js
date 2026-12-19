@@ -2,19 +2,7 @@ const { EventEmitter } = require('events');
 
 jest.mock('http', () => ({ request: jest.fn() }));
 jest.mock('https', () => ({ request: jest.fn() }));
-jest.mock(
-  '../../../shared-lib',
-  () => ({
-    // The real helpers, not copies: a test that asserts the timeout parser
-    // rejects a negative budget is worthless against a reimplementation of it.
-    ...jest.requireActual('../../../../shared/lib/validation-utils'),
-    // The real abort join (pure): the adapter wires it against a live
-    // AbortController in the abort tests below.
-    ...jest.requireActual('../../../../shared/lib/abort-join'),
-    logger: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }
-  }),
-  { virtual: true }
-);
+jest.mock('../../../shared-lib', () => require('../../mocks/shared-lib'), { virtual: true });
 
 const http = require('http');
 const https = require('https');

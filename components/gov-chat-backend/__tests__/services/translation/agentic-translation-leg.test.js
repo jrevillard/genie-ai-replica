@@ -45,19 +45,7 @@ const mockMiniMarkdown = (() => {
 
 jest.mock('http', () => ({ request: jest.fn() }));
 jest.mock('https', () => ({ request: jest.fn() }));
-jest.mock(
-  '../../../shared-lib',
-  () => ({
-    // The real helpers, not copies: the knob reader's fail-closed semantics
-    // must be tested against the deployed parser.
-    ...jest.requireActual('../../../../shared/lib/validation-utils'),
-    // The real abort join (pure): the leg's raceInit wires it against a
-    // live AbortController in the abort tests below.
-    ...jest.requireActual('../../../../shared/lib/abort-join'),
-    logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }
-  }),
-  { virtual: true }
-);
+jest.mock('../../../shared-lib', () => require('../../mocks/shared-lib'), { virtual: true });
 jest.mock('unified', () => ({ unified: mockMiniMarkdown.unified }), { virtual: true });
 jest.mock('remark-parse', () => ({ default: {} }), { virtual: true });
 jest.mock('remark-stringify', () => ({ default: {} }), { virtual: true });

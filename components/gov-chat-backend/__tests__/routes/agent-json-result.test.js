@@ -556,11 +556,9 @@ describe('POST /api/queries — the agentic success contract', () => {
       const { stream: mockStream, responsePromise } = await openSeamStream({
         kick: postQuery,
         tick: immediateTick,
-        mockPost: (stream) =>
-          axios.post.mockImplementation((_url, _body, opts) => {
-            capturedSignal = opts.signal;
-            return Promise.resolve({ status: 200, headers: {}, data: stream });
-          })
+        captureSignal: (signal) => {
+          capturedSignal = signal;
+        }
       });
       // NO seam content at all — the stream never spoke.
       jest.advanceTimersByTime(40000);
@@ -1137,11 +1135,9 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
       const { stream: mockStream, responsePromise } = await openSeamStream({
         kick: postQuery,
         tick: immediateTick,
-        mockPost: (stream) =>
-          axios.post.mockImplementation((_url, _body, opts) => {
-            capturedSignal = opts.signal;
-            return Promise.resolve({ status: 200, headers: {}, data: stream });
-          })
+        captureSignal: (signal) => {
+          capturedSignal = signal;
+        }
       });
 
       mockStream.push(`data: ${JSON.stringify(envelope('text_message_content', { text: 'slow' }, { seq: 0 }))}\n\n`);
@@ -1190,11 +1186,9 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
       const { stream: mockStream, responsePromise } = await openSeamStream({
         kick: postQuery,
         tick: immediateTick,
-        mockPost: (stream) =>
-          axios.post.mockImplementation((_url, _body, opts) => {
-            capturedSignal = opts.signal;
-            return Promise.resolve({ status: 200, headers: {}, data: stream });
-          })
+        captureSignal: (signal) => {
+          capturedSignal = signal;
+        }
       });
       mockStream.push(
         `data: ${JSON.stringify(envelope('text_message_content', { text: 'Hello world.' }, { seq: 0 }))}\n\n`
@@ -1231,11 +1225,9 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
       const { stream: mockStream, responsePromise } = await openSeamStream({
         kick: postQuery,
         tick: immediateTick,
-        mockPost: (stream) =>
-          axios.post.mockImplementation((_url, _body, opts) => {
-            capturedSignal = opts.signal;
-            return Promise.resolve({ status: 200, headers: {}, data: stream });
-          })
+        captureSignal: (signal) => {
+          capturedSignal = signal;
+        }
       });
       // The run finishes; the usage record never arrives.
       mockStream.push(`data: ${JSON.stringify(envelope('run_finished', { outcome: 'answered' }, { seq: 0 }))}\n\n`);
@@ -1269,11 +1261,9 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
       const { stream: mockStream, responsePromise } = await openSeamStream({
         kick: postQuery,
         tick: immediateTick,
-        mockPost: (stream) =>
-          axios.post.mockImplementation((_url, _body, opts) => {
-            capturedSignal = opts.signal;
-            return Promise.resolve({ status: 200, headers: {}, data: stream });
-          })
+        captureSignal: (signal) => {
+          capturedSignal = signal;
+        }
       });
       mockStream.push(
         `data: ${JSON.stringify(envelope('text_message_content', { text: 'Hello world.' }, { seq: 0 }))}\n\n`
@@ -1319,11 +1309,9 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
       const { stream: mockStream, responsePromise } = await openSeamStream({
         kick: postQuery,
         tick: immediateTick,
-        mockPost: (stream) =>
-          axios.post.mockImplementation((_url, _body, opts) => {
-            capturedSignal = opts.signal;
-            return Promise.resolve({ status: 200, headers: {}, data: stream });
-          })
+        captureSignal: (signal) => {
+          capturedSignal = signal;
+        }
       });
       mockStream.push(
         `data: ${JSON.stringify(envelope('text_message_content', { text: 'Hello world.' }, { seq: 0 }))}\n\n`

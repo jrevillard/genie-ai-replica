@@ -1531,11 +1531,9 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
           sessionId: 's1',
           messages: [{ role: 'user', content: 'q' }]
         }),
-      mockPost: (stream) =>
-        axios.post.mockImplementation((_url, _body, options) => {
-          capturedSignal = options.signal;
-          return Promise.resolve({ status: 200, headers: {}, data: stream });
-        })
+      captureSignal: (signal) => {
+        capturedSignal = signal;
+      }
     });
     mockStream.push(`data: ${JSON.stringify(envelope('text_message_content', { text: 'partial' }, { seq: 0 }))}\n\n`);
     await flush();
@@ -1777,11 +1775,9 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
             messages: [{ role: 'user', content: 'q' }]
           }),
         tick: immediateTick,
-        mockPost: (stream) =>
-          axios.post.mockImplementation((_url, _body, options) => {
-            capturedSignal = options.signal;
-            return Promise.resolve({ status: 200, headers: {}, data: stream });
-          })
+        captureSignal: (signal) => {
+          capturedSignal = signal;
+        }
       });
 
       // The stream trickles: chunks keep arriving, the leg never ends.
@@ -1894,11 +1890,9 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
             messages: [{ role: 'user', content: 'q' }]
           }),
         tick: immediateTick,
-        mockPost: (stream) =>
-          axios.post.mockImplementation((_url, _body, options) => {
-            capturedSignal = options.signal;
-            return Promise.resolve({ status: 200, headers: {}, data: stream });
-          })
+        captureSignal: (signal) => {
+          capturedSignal = signal;
+        }
       });
       // NO seam content at all — the stream never spoke.
       jest.advanceTimersByTime(40000);
@@ -1938,11 +1932,9 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
             messages: [{ role: 'user', content: 'q' }]
           }),
         tick: immediateTick,
-        mockPost: (stream) =>
-          axios.post.mockImplementation((_url, _body, options) => {
-            capturedSignal = options.signal;
-            return Promise.resolve({ status: 200, headers: {}, data: stream });
-          })
+        captureSignal: (signal) => {
+          capturedSignal = signal;
+        }
       });
       mockStream.push(`data: ${JSON.stringify(envelope('text_message_content', { text: 'hi' }, { seq: 0 }))}\n\n`);
       mockStream.push(`data: ${JSON.stringify(envelope('run_finished', { outcome: 'answered' }, { seq: 1 }))}\n\n`);
@@ -1983,11 +1975,9 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
             messages: [{ role: 'user', content: 'q' }]
           }),
         tick: immediateTick,
-        mockPost: (stream) =>
-          axios.post.mockImplementation((_url, _body, options) => {
-            capturedSignal = options.signal;
-            return Promise.resolve({ status: 200, headers: {}, data: stream });
-          })
+        captureSignal: (signal) => {
+          capturedSignal = signal;
+        }
       });
       mockStream.push(`data: ${JSON.stringify(envelope('text_message_content', { text: 'hi' }, { seq: 0 }))}\n\n`);
       mockStream.push(`data: ${JSON.stringify(envelope('run_finished', { outcome: 'answered' }, { seq: 1 }))}\n\n`);

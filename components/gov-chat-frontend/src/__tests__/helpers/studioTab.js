@@ -128,4 +128,4 @@ function mountTab(store, options = {}) {
   return mount(OkfStudioTab, { global });
 }
 
-module.exports = { buildStore, mountTab, mockLoad, mockCreateRepo, mockImportZip };
+module.exports = { buildStore, mountTab, mockImportZip };

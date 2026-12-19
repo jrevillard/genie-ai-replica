@@ -78,29 +78,19 @@ async function userToken() {
   return json.access_token;
 }
 
-async function probe(label, url) {
-  try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
-    console.error(`probe ${label} (${url}): HTTP ${res.status}`);
-  } catch (e) {
-    console.error(`probe ${label} (${url}): ${e.cause?.code || e.message}`);
-  }
-}
-
 async function main() {
   await waitFor(`${KC}/realms/master`, 'Keycloak');
   await waitFor(`${DOCREPO}/health`, 'doc-repo');
 
-  // Diagnostic (temporary): issuer and master key ids (a stable kid across
-  // runs would mean the master realm persists), plus the management port.
-  const wk = await fetch(`${KC}/realms/master/.well-known/openid-configuration`).then((r) => r.json());
-  const jwks = await fetch(wk.jwks_uri).then((r) => r.json());
-  console.error(`probe issuer: ${wk.issuer} kid: ${jwks.keys.map((k) => k.kid).join(',')}`);
-  const management = new URL(KC);
-  for (const port of ['9000', '9001']) {
-    management.port = port;
-    management.pathname = '/metrics';
-    await probe(`keycloak metrics :${port}`, management.toString());
+  // Diagnostic (temporary): the Keycloak-looking variables this container
+  // sees - names, lengths and whether the password matches the expected one
+  // (never the values: a project-level variable could hold a secret).
+  for (const key of Object.keys(process.env)
+    .filter((k) => /^(KC_|KEYCLOAK)/i.test(k))
+    .sort()) {
+    const value = process.env[key];
+    const match = key === 'KC_BOOTSTRAP_ADMIN_PASSWORD' ? ` matches=${value === ADMIN_PASSWORD}` : '';
+    console.error(`env ${key}: len=${value.length}${match}`);
   }
 
   const tok = await adminToken();

@@ -809,6 +809,79 @@ describe('TranslationService', () => {
     });
   });
 
+  describe('the markdown path caller abort (#2940)', () => {
+    // The streaming relay hands the leg's abort signal to its translator
+    // (#2940). The markdown pipeline already honors the DEADLINE's own signal
+    // (#2878); the caller's signal joins it — either stops every batch.
+    const svcWithCapturingMarkdown = (timeoutMs) => {
+      const svc = svcWithBound(timeoutMs);
+      svc.backendType = 'stub';
+      // The markdown pipeline is injected: the service loads unified and
+      // remark through a dynamic import, which Jest cannot intercept (see
+      // the TODO at the top).
+      svc.unified = () => ({
+        use: () => ({
+          parse: () => ({ type: 'root' }),
+          stringify: () => 'TRANSLATED'
+        })
+      });
+      svc.remarkParse = {};
+      svc.remarkStringify = {};
+      svc.visit = (tree, type, callback) => callback({ value: 'hello' });
+      return svc;
+    };
+
+    it('joins the caller abort into the signal the backend receives', async () => {
+      const svc = svcWithCapturingMarkdown('5000');
+      let capturedSignal = null;
+      svc.backend.translate.mockImplementation((_texts, _src, _tgt, options) => {
+        capturedSignal = options && options.signal;
+        return new Promise(() => {}); // the work hangs; the abort is what must stop it
+      });
+      jest.useFakeTimers();
+      const controller = new AbortController();
+      const translator = svc.createMarkdownTranslator('en', 'fr');
+      const settled = translator.translate('hello', { signal: controller.signal }).catch((error) => error);
+      // Let the pipeline reach its first batch call.
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(capturedSignal).toBeTruthy();
+      expect(capturedSignal.aborted).toBe(false);
+      controller.abort();
+      expect(capturedSignal.aborted).toBe(true);
+      // Keep the rejection attached: the hanging work never settles, and the
+      // deadline rejection must never surface as an unhandled rejection.
+      void settled;
+    });
+
+    it('a waiter abort does not stop the shared translation', async () => {
+      // The in-flight waiter does not own the work (the same rule its
+      // deadline already follows): its abort must not stop a translation
+      // another live caller still waits for — only the creator's abort (the
+      // deadline, the leg signal) stops the shared work.
+      const svc = svcWithCapturingMarkdown('5000');
+      let capturedSignal = null;
+      svc.backend.translate.mockImplementation((_texts, _src, _tgt, options) => {
+        capturedSignal = options && options.signal;
+        return new Promise(() => {});
+      });
+      jest.useFakeTimers();
+      const creator = svc.translateMarkdown('hello', 'en', 'fr').catch((error) => error);
+      const waiterController = new AbortController();
+      const waiter = svc.createMarkdownTranslator('en', 'fr');
+      const settled = waiter.translate('hello', { signal: waiterController.signal }).catch((error) => error);
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(capturedSignal).toBeTruthy();
+      waiterController.abort();
+      expect(capturedSignal.aborted).toBe(false);
+      void creator;
+      void settled;
+    });
+  });
+
   describe('auto mode backend commitment', () => {
     // `auto` settles once at startup — after the bounded readiness window —
     // and commits to whichever backend answered. A request that fails

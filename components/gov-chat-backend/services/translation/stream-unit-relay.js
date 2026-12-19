@@ -30,9 +30,14 @@ const { writeSSEFrame } = require('../sse-frame');
  * @param {string} params.targetLanguage - The normalized requested language
  *   (log-facing only; the value is caller-controlled and never logged raw).
  * @param {string} params.queryId - Log correlation.
+ * @param {AbortSignal} [params.signal] - The leg's abort signal. When the
+ *   stream breaks (an upstream error, a client disconnect) the owner aborts
+ *   it: units scheduled after the break skip the model call entirely, and the
+ *   in-flight unit's call is aborted through the translator (#2940) — a
+ *   translation must never spend a model call on a dead response.
  * @returns {Object} `{ onChunk, flush, hasDeliveredContent }`.
  */
-function createStreamUnitRelay({ res, translator, targetLanguage, queryId }) {
+function createStreamUnitRelay({ res, translator, targetLanguage, queryId, signal }) {
   let pendingEn = '';
   let translationChain = Promise.resolve();
   // A language that was accepted but has no translator behind it — the
@@ -67,6 +72,7 @@ function createStreamUnitRelay({ res, translator, targetLanguage, queryId }) {
   const scheduleUnitTranslation = (content, separator) => {
     translationChain = translationChain.then(async () => {
       if (res.writableEnded) return;
+      if (signal?.aborted) return;
       if (failed) {
         // The translation failed for an earlier unit: the answer stays in
         // English for the remainder, so the unit goes out as it is. The
@@ -77,7 +83,7 @@ function createStreamUnitRelay({ res, translator, targetLanguage, queryId }) {
         return;
       }
       try {
-        const translated = await translator.translate(content);
+        const translated = await translator.translate(content, { signal });
         // An empty translation is a failed translation: the answer stays
         // in English, and the client is told so on `done`. Handing back the
         // English unit as if it were the translation would present an

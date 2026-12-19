@@ -468,14 +468,14 @@ class TranslationService {
    *
    * @param {string} sourceLang - The source language as it arrived from the caller.
    * @param {string} targetLang - The target language as it arrived from the caller.
-   * @returns {{translate: (markdownContent: string) => Promise<string>, backendType: string|null}} A
+   * @returns {{translate: (markdownContent: string, options?: {signal?: AbortSignal}) => Promise<string>, backendType: string|null}} A
    *   translator bound to the resolved pair, carrying the selected backend's type.
    * @throws {UnsupportedLanguageError} When either language is unknown.
    */
   createMarkdownTranslator(sourceLang, targetLang) {
     const pair = this.resolveLanguagePair(sourceLang, targetLang);
     return {
-      translate: (markdownContent) => this._translateMarkdownWithPair(markdownContent, pair),
+      translate: (markdownContent, options) => this._translateMarkdownWithPair(markdownContent, pair, options),
       backendType: this.backendType
     };
   }
@@ -685,9 +685,18 @@ class TranslationService {
    * @param {string} markdownContent - The markdown content as a string.
    * @param {{sourceLang: string, targetLang: string, sourceLangCode: string, targetLangCode: string}} pair
    *   The resolved language pair.
+   * @param {Object} [options] - Additive per-call options; null and
+   *   undefined are both "no options".
+   * @param {AbortSignal} [options.signal] - The caller's abort (#2940: the
+   *   streaming relay hands the leg's signal over). It is joined into the
+   *   deadline's on the CREATOR path only: the caller's abort stops the work
+   *   the same way the deadline does. A waiter does not own the shared work —
+   *   the same rule its deadline already follows — so its signal is not
+   *   threaded into it, and a waiter's abort cannot stop a translation
+   *   another live caller still waits for.
    * @returns {Promise<string>} The translated markdown content as a string.
    */
-  async _translateMarkdownWithPair(markdownContent, pair) {
+  async _translateMarkdownWithPair(markdownContent, pair, options) {
     const { sourceLang: resolvedSourceLang, targetLang: resolvedTargetLang, sourceLangCode, targetLangCode } = pair;
 
     // --- REDIS CACHE LOGIC (GET) ---
@@ -749,6 +758,23 @@ class TranslationService {
     // creator owns the shared work, so the creator owns its bound — one
     // abort stops every batch.
     const controller = new AbortController();
+
+    // The caller's own abort (#2940) joins the deadline's: either stops
+    // every batch. An already-aborted signal aborts the work before it
+    // starts; a live one aborts it the moment the caller's leg dies. The
+    // listener is removed when the work settles — a settled translation
+    // must not keep the caller's signal wired to a dead controller.
+    const { signal } = options || {};
+    let removeCallerAbortListener = null;
+    if (signal) {
+      if (signal.aborted) {
+        controller.abort();
+      } else {
+        const onCallerAbort = () => controller.abort();
+        signal.addEventListener('abort', onCallerAbort, { once: true });
+        removeCallerAbortListener = () => signal.removeEventListener('abort', onCallerAbort);
+      }
+    }
 
     // Create the translation promise
     const translationPromise = (async () => {
@@ -874,6 +900,10 @@ class TranslationService {
           duration: Date.now() - startTime
         });
         throw error; // Re-throw to reject the promise
+      } finally {
+        if (removeCallerAbortListener) {
+          removeCallerAbortListener();
+        }
       }
     })();
 

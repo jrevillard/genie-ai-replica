@@ -135,7 +135,7 @@ module.exports = (weatherService) => {
         });
       }
       logger.error(`Error fetching weather: ${error.message}`, { stack: error.stack });
-      res.status(500).json({ message: error.message });
+      res.status(500).json({ message: 'Internal server error' });
     }
   });
 

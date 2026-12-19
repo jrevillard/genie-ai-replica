@@ -549,12 +549,13 @@ describe('GET /api/analytics/satisfaction/heatmap (AC8)', () => {
 // AC19: Route catch block error format (500 path)
 // ============================================================
 describe('Route catch block error format (AC19)', () => {
-  it('should return 500 with { message } when service throws', async () => {
+  it('should return 500 with a fixed sentence when service throws', async () => {
     analyticsService.getDashboardAnalytics.mockRejectedValue(new Error('Database connection failed'));
 
     const response = await authGet('/api/analytics/dashboard');
 
     expect(response.status).toBe(500);
-    expect(response.body).toEqual({ message: 'Database connection failed' });
+    // The raw message stays in the catch's log line, never in the body.
+    expect(response.body).toEqual({ message: 'Internal server error' });
   });
 });

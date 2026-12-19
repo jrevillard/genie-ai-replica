@@ -197,7 +197,8 @@ describe('GET /api/me', () => {
     const response = await authGet('/api/me');
 
     expect(response.status).toBe(500);
-    expect(response.body.message).toBe('DB error');
+    // The raw message stays in the catch's log line, never in the body.
+    expect(response.body.message).toBe('Internal server error');
   });
 });
 

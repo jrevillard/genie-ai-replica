@@ -58,7 +58,7 @@ module.exports = (userService) => {
       res.json(user);
     } catch (error) {
       logger.error(`Error getting user profile: ${error.message}`, { stack: error.stack });
-      res.status(500).json({ message: error.message });
+      res.status(500).json({ message: 'Internal server error' });
     }
   });
 
@@ -103,7 +103,7 @@ module.exports = (userService) => {
       });
     } catch (error) {
       logger.error(`Error getting user context: ${error.message}`, { stack: error.stack });
-      res.status(500).json({ message: error.message });
+      res.status(500).json({ message: 'Internal server error' });
     }
   });
 

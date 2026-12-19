@@ -126,7 +126,7 @@ module.exports = (analyticsService) => {
         res.json(analytics);
       } catch (error) {
         logger.error(`Error getting dashboard analytics: ${error.message}`, { stack: error.stack });
-        res.status(500).json({ message: error.message });
+        res.status(500).json({ message: 'Internal server error' });
       }
     });
 
@@ -312,7 +312,7 @@ module.exports = (analyticsService) => {
         res.status(201).json(result);
       } catch (error) {
         logger.error(`Error recording event: ${error.message}`, { stack: error.stack });
-        res.status(500).json({ message: error.message });
+        res.status(500).json({ message: 'Internal server error' });
       }
     });
 
@@ -370,7 +370,7 @@ module.exports = (analyticsService) => {
         res.json(records);
       } catch (error) {
         logger.error(`Error retrieving analytics records: ${error.message}`, { stack: error.stack });
-        res.status(500).json({ message: error.message });
+        res.status(500).json({ message: 'Internal server error' });
       }
     });
 
@@ -428,7 +428,7 @@ module.exports = (analyticsService) => {
         res.json(events);
       } catch (error) {
         logger.error(`Error retrieving events records: ${error.message}`, { stack: error.stack });
-        res.status(500).json({ message: error.message });
+        res.status(500).json({ message: 'Internal server error' });
       }
     });
 

@@ -17,6 +17,7 @@ import pytest
 
 _CONTRACTS_DIR = Path(__file__).resolve().parent
 _POPPED = {}
+_BEFORE = set()
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -40,18 +41,26 @@ def unstub_mocked_suite_for_this_suite():
     process (``pytest contracts/<one file> tests/<one file>``) and check that
     a stub popped by the contracts is a MagicMock again in the mocked test.
     """
-    global _POPPED
+    global _POPPED, _BEFORE
+    _BEFORE = set(sys.modules)
     _POPPED = _harness.unstub_mocked_modules()
     yield
 
 
 def pytest_runtest_teardown(item, nextitem):
     """Restore the stubs as soon as the contracts subtree is done."""
+    global _POPPED
     if not _POPPED:
         return
     if nextitem is None or not nextitem.path.resolve().is_relative_to(_CONTRACTS_DIR):
+        # Real modules imported during the contracts run would otherwise
+        # satisfy a later mocked suite's imports with real code. Drop what
+        # this run added under the un-stubbed roots, then put the stubs back.
+        roots = {name.split(".")[0] for name in _POPPED}
+        for name in [n for n in sys.modules if n.split(".")[0] in roots and n not in _BEFORE]:
+            del sys.modules[name]
         sys.modules.update(_POPPED)
-        _POPPED.clear()
+        _POPPED = {}
 
 
 @pytest.fixture(scope="session")

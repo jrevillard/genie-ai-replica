@@ -377,7 +377,10 @@ def test_the_conftest_unstub_clears_every_importable_mocked_stub(monkeypatch, re
     assert "colorsys" in popped
     assert "no_such_package_2966" not in popped
     assert "no_such_package_2966.sub" not in popped
-    import colorsys  # noqa: F401
+    import colorsys
+
+    # A MagicMock would satisfy this import too: assert the REAL module.
+    assert not isinstance(colorsys, MagicMock)
 
 
 def test_the_conftest_unstub_clears_the_mocked_suites_arango_stubs(monkeypatch, request):

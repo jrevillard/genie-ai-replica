@@ -74,30 +74,34 @@ def unstub_mocked_modules():
     import importlib.util
     from unittest.mock import MagicMock
 
-    # One pass over sys.modules, grouped by top-level package: find_spec
-    # consults sys.modules first, so a child cannot be judged while its
-    # parent stub is in place.
-    by_root = {}
-    for name, mod in list(sys.modules.items()):
-        if isinstance(mod, MagicMock):
-            by_root.setdefault(name.split(".")[0], []).append(name)
+    # A MagicMock stub proves its whole top-level root is not the real
+    # package, so every module cached under that root is a mocked-suite
+    # artifact: the stubs themselves, and non-mock modules the mocked
+    # conftest registered under a root path. Pop them ALL before probing:
+    # find_spec imports the real parent chain, which must never bind a stub
+    # from another root that is still installed.
+    stubbed = {name for name, mod in list(sys.modules.items()) if isinstance(mod, MagicMock)}
+    roots = {name.split(".")[0] for name in stubbed}
+    saved = {name: sys.modules.pop(name) for name in list(sys.modules) if name.split(".")[0] in roots}
 
     popped = {}
-    for root in sorted(by_root):
-        names = by_root[root]
-        saved = {name: sys.modules.pop(name) for name in names}
-        # Deepest first: find_spec imports the parent chain for real, so an
-        # absent parent is discovered before a shallow sibling could be
-        # declared available off a restored stub.
-        for name in sorted(names, key=lambda n: n.count("."), reverse=True):
-            try:
-                available = importlib.util.find_spec(name) is not None
-            except Exception:  # noqa: BLE001 - a broken optional package must degrade to its stub, not abort the suite
-                available = False
-            if available:
-                popped[name] = saved[name]
-            else:
-                sys.modules[name] = saved[name]
+    # Deepest first: an absent parent is discovered before a shallow sibling
+    # could be declared available off a restored stub.
+    for name in sorted(saved, key=lambda n: n.count("."), reverse=True):
+        try:
+            available = importlib.util.find_spec(name) is not None
+        except ModuleNotFoundError as exc:
+            # A genuinely absent package keeps its stub so the suite skips
+            # (dev venv). A missing DEPENDENCY of a present package is a
+            # broken package, not an absent one: let it surface.
+            missing = exc.name or ""
+            if name != missing and not name.startswith(missing + "."):
+                raise
+            available = False
+        if available:
+            popped[name] = saved[name]
+        else:
+            sys.modules[name] = saved[name]
     return popped
 
 

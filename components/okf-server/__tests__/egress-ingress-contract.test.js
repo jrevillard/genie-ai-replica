@@ -111,7 +111,7 @@ describe('egress contract: every authedAxios call targets a configured internal 
     delete process.env.DATAPREP_URL;
     delete process.env.DOCUMENT_REPOSITORY_URL;
     jest.resetModules();
-    const { _assertAllowedUrl } = require('../services/service-token');
+    const { _assertAllowedUrl } = require('../src/host/composition').serviceToken;
     const config = require('../src/host/config');
     const bases = new Set([config.documentRepository.url, config.dataprep.url]);
     for (const base of bases) {

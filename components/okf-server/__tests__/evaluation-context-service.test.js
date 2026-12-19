@@ -28,7 +28,9 @@ jest.mock('../shared-lib/db-connection-service', () => {
   const mockDb = require('./mocks/arango-mock').createMockDb();
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
-jest.mock('../services/audit-service', () => ({ writeAudit: jest.fn().mockResolvedValue(null) }));
+jest.mock('../src/domain/audit/service', () => ({
+  createAuditService: () => ({ writeAudit: jest.fn().mockResolvedValue(null) })
+}));
 
 // The Keycloak side is the only external dependency of a resolution: the
 // realm roles each referenced group carries. The mock answers per group id.
@@ -68,10 +70,10 @@ jest.mock('../src/domain/keycloak-access/service', () => ({
 }));
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
-const retrievalConfigService = require('../services/retrieval-config-service');
+const retrievalConfigService = require('../src/host/composition').retrievalConfigService;
 const { resolveGraphSet } = require('../services/authz-resolver-service');
 const keycloakAccess = require('../src/host/composition').keycloakAccess;
-const { writeAudit } = require('../services/audit-service');
+const { writeAudit } = require('../src/host/composition').auditService;
 const evalCtx = require('../src/host/composition').evaluationContextService;
 
 /** A serving row, in the shape retrieval-config-service.servingRepos reads.

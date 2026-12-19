@@ -19,8 +19,10 @@ jest.mock('../shared-lib/db-connection-service', () => {
   const mockDb = require('./mocks/arango-mock').createMockDb();
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
-jest.mock('../services/audit-service', () => ({
-  writeAudit: jest.fn().mockResolvedValue(null)
+jest.mock('../src/domain/audit/service', () => ({
+  createAuditService: () => ({
+    writeAudit: jest.fn().mockResolvedValue(null)
+  })
 }));
 jest.mock('../services/concept-meta-service', () => ({
   countByIndexStatus: jest.fn().mockResolvedValue(0),
@@ -65,22 +67,28 @@ jest.mock('../services/version-service', () => ({
   currentFingerprint: jest.fn().mockResolvedValue('live-fp'),
   fingerprintOfCurrentVersion: jest.fn().mockResolvedValue(null)
 }));
-jest.mock('../services/bundle-export-service', () => ({
-  exportBundle: jest.fn().mockResolvedValue({
-    file_id: 'file-bundle-1',
-    file_name: 'demo-v1.zip',
-    bundle_version: 1,
-    stored_at: '2026-08-28T10:00:00Z',
-    concept_count: 2
-  })
-}));
+jest.mock('../src/domain/bundle-export/service', () => {
+  const real = jest.requireActual('../src/domain/bundle-export/service');
+  return {
+    ExportError: real.ExportError,
+    createBundleExport: () => ({
+      exportBundle: jest.fn().mockResolvedValue({
+        file_id: 'file-bundle-1',
+        file_name: 'demo-v1.zip',
+        bundle_version: 1,
+        stored_at: '2026-08-28T10:00:00Z',
+        concept_count: 2
+      })
+    })
+  };
+});
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
 const lifecycleService = require('../services/lifecycle-service');
 const { mintVersion, currentFingerprint, fingerprintOfCurrentVersion } = require('../services/version-service');
-const { exportBundle } = require('../services/bundle-export-service');
+const { exportBundle } = require('../src/host/composition').bundleExportService;
 const repoService = require('../services/repository-service');
-const { writeAudit } = require('../services/audit-service');
+const { writeAudit } = require('../src/host/composition').auditService;
 
 const REPO = 'aaaa1111-bbbb-4ccc-8ddd-eeeeeeee0001';
 
@@ -197,7 +205,7 @@ describe('reingestFailed (David 2026-10-14)', () => {
     cms().requeueFailedForReingest.mockResolvedValue({ requeued: 2, conceptIds: ['c1', 'c2'] });
     cms().countByIndexStatus.mockResolvedValue(2);
     await lifecycleService.reingestFailed(REPO, {}, { sub: 'steward-1', name: 'Steward One' });
-    expect(require('../services/audit-service').writeAudit).toHaveBeenCalledWith(
+    expect(require('../src/host/composition').auditService.writeAudit).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'repo.reingest', repo_id: REPO, actor: 'steward-1' })
     );
   });
@@ -1024,7 +1032,7 @@ describe('ingest / retract — the serving flag', () => {
     await lifecycleService.transition(REPO, 'ingest', actor);
     await lifecycleService.transition(REPO, 'retract', actor);
     // audit-service is a jest mock in this file — assert the PAYLOADS it received.
-    const { writeAudit } = require('../services/audit-service');
+    const { writeAudit } = require('../src/host/composition').auditService;
     const calls = writeAudit.mock.calls.map((c) => c[0]);
     const ingestRow = calls.find((r) => r.action === 'repo.ingest');
     const retractRow = calls.find((r) => r.action === 'repo.retract');
@@ -1135,7 +1143,7 @@ test('retract refuses loudly when the graph teardown fails (no state flip)', asy
     ingested_version: 1,
     ingested_graph_name: 'OKF_demo-repo_v1'
   });
-  const graphRetract = require('../services/graph-retract-service');
+  const graphRetract = require('../src/host/composition').graphRetractService;
   const spy = jest.spyOn(graphRetract, 'dropRepoGraphsForRepo').mockRejectedValueOnce(new Error('db boom'));
   await expect(lifecycleService.transition(REPO, 'retract', {})).rejects.toMatchObject({
     code: 'GRAPH_TEARDOWN_FAILED'

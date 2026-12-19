@@ -40,11 +40,15 @@ jest.mock('../services/graph-lifecycle-service', () => ({
   promoteGraph: jest.fn(async (repo) => 'OKF_' + (repo.repo_id || 'test') + '_v1'),
   graphExists: jest.fn(async () => true)
 }));
-jest.mock('../services/audit-service', () => ({
-  writeAudit: jest.fn().mockResolvedValue(null)
+jest.mock('../src/domain/audit/service', () => ({
+  createAuditService: () => ({
+    writeAudit: jest.fn().mockResolvedValue(null)
+  })
 }));
-jest.mock('../services/service-token', () => ({
-  authedAxios: { get: jest.fn(), post: jest.fn(async () => ({ status: 200 })) }
+jest.mock('../src/domain/service-token/client', () => ({
+  createServiceTokenClient: () => ({
+    authedAxios: { get: jest.fn(), post: jest.fn(async () => ({ status: 200 })) }
+  })
 }));
 jest.mock('../src/host/config', () => ({
   documentRepository: { url: 'http://document-repository:3001' },
@@ -58,7 +62,7 @@ jest.mock('../services/edge-service', () => ({
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
 const worker = require('../src/host/workers/ingestWorker');
 const conceptMeta = require('../services/concept-meta-service');
-const { authedAxios } = require('../services/service-token');
+const { authedAxios } = require('../src/host/composition').serviceToken;
 const edgeService = require('../services/edge-service');
 
 const REPO = '99999999-9999-4999-8999-999999999999';

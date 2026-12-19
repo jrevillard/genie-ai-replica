@@ -4558,8 +4558,10 @@ describe('the jest worker-memory cap contract (#1419)', () => {
   test('every test-runner-looking CI command is matched or pinned (#1676)', () => {
     const looking = commandsOf(ciBlocks()).filter((cmd) => TEST_RUNNER_LOOKING.test(cmd));
     // The guard must SEE the class it protects: today's population is the
-    // four materialized template lines, the arango npx jest line,
-    // config:validate's two lines, and the pinned reader (~8 commands).
+    // four materialized template lines, the two hand-rolled single-file
+    // npx jest lines (test:backend-arango and test:docrepo-dataprep),
+    // config:validate's two lines, and the two pinned report readers
+    // (10 commands).
     // The floor guards catastrophic extraction breakage, not per-line
     // drift — individual lines are pinned by the owner-set and exempt-jobs
     // inventories above.

@@ -78,9 +78,24 @@ async function userToken() {
   return json.access_token;
 }
 
+async function probe(label, url) {
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
+    console.error(`probe ${label} (${url}): HTTP ${res.status}`);
+  } catch (e) {
+    console.error(`probe ${label} (${url}): ${e.cause?.code || e.message}`);
+  }
+}
+
 async function main() {
   await waitFor(`${KC}/realms/master`, 'Keycloak');
   await waitFor(`${DOCREPO}/health`, 'doc-repo');
+  // Non-fatal: what the Keycloak service container actually received. The
+  // metrics endpoint exists only with KC_METRICS_ENABLED set on it.
+  const management = new URL(KC);
+  management.port = '9000';
+  management.pathname = '/metrics';
+  await probe('keycloak metrics', management.toString());
 
   const tok = await adminToken();
   // the realm doc-repo validates against

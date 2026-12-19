@@ -4637,19 +4637,16 @@ test:okf-server-integration:
         ARANGO_NO_AUTH: "1"
     - name: quay.io/keycloak/keycloak:26.8.2
       alias: keycloak
-      # Bootstrap creds through the command (general options, documented as
-      # CLI equivalents of KC_BOOTSTRAP_ADMIN_*): the container's own startup
-      # args are the channel that provably reaches it.
-      command:
-        - start-dev
-        - --http-port=8080
-        - --bootstrap-admin-username=admin
-        - --bootstrap-admin-password=ci-keycloak-placeholder
-        # Open the ports only once initialization finished. With the health
-        # endpoints enabled Keycloak serves the master realm WHILE bootstrapping
-        # (docs: server-async-bootstrap), so a token request can answer
-        # invalid_grant for minutes on a cold container.
-        - --server-async-bootstrap=false
+      command: ["start-dev", "--http-port=8080"]
+      # The bootstrap creds and the bootstrap mode go through ENV, the channel
+      # proven to reach service containers (an unauthenticated arango call
+      # answered 200 with ARANGO_NO_AUTH set there). Async bootstrap opens the
+      # ports WHILE initializing (Keycloak docs), which makes the admin grant
+      # answer invalid_grant for minutes on a cold container.
+      variables:
+        KC_BOOTSTRAP_ADMIN_USERNAME: admin
+        KC_BOOTSTRAP_ADMIN_PASSWORD: ci-keycloak-placeholder
+        KC_SERVER_ASYNC_BOOTSTRAP: "false"
     - name: $DOCREPO_IMAGE_DIGEST
       alias: doc-repo
       # The runner allows only if-not-present; the name is a digest (resolved

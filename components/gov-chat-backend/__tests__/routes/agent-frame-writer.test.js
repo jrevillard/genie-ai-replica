@@ -439,6 +439,29 @@ describe('POST /api/queries/stream — the agentic happy path (frame order)', ()
     );
   });
 
+  it('resolves the fanout posture with the query doc identity (the sticky lookup binds a real userId)', async () => {
+    setupAgentQuery();
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: answeredRunStream() });
+
+    await authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'What is the tax rate?' }]
+    });
+
+    // #2874: the posture resolution carries the persisted userId (the
+    // caller's iss_sub, the identity the queries doc carries) like the
+    // carrier path does — a null binding can never match a persisted query
+    // document, and the sticky leg would always report an empty set.
+    expect(queryService.resolveFanoutPosture).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        queryId: 'q1',
+        sessionId: 's1',
+        userId: 'http://localhost:8080/realms/genie#user-123'
+      })
+    );
+  });
+
   it('POSTs the derived deadline and the assembled CallerContext to /v1/runs', async () => {
     setupAgentQuery();
     axios.post.mockResolvedValue({ status: 200, headers: {}, data: answeredRunStream() });

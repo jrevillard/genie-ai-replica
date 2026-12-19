@@ -360,7 +360,11 @@ async function proxyAgentRun({
   try {
     const posture = await queryService.resolveFanoutPosture(authHeaders, {
       queryId,
-      sessionId: queryData.sessionId ?? null
+      sessionId: queryData.sessionId ?? null,
+      // The caller's identity rides the resolution like the carrier path's
+      // does (#2874): the sticky lookup binds the sessionId WITH the userId,
+      // and a null binding can never match a persisted query document.
+      userId: queryData.userId ?? null
     });
     callerContext = queryService.buildAgentCallerContext(queryData, posture);
   } catch (error) {

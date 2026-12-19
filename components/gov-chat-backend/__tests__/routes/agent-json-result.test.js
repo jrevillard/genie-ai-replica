@@ -365,6 +365,25 @@ describe('POST /api/queries — the agentic success contract', () => {
     expect(analytics.recordQuery).toHaveBeenCalledTimes(1);
   });
 
+  it('resolves the fanout posture with the query doc identity (the sticky lookup binds a real userId)', async () => {
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: answeredRunStream() });
+
+    await postQuery();
+
+    // #2874: the posture resolution carries the persisted userId (the
+    // caller's iss_sub, the identity the queries doc carries) like the
+    // carrier path does — a null binding can never match a persisted query
+    // document, and the sticky leg would always report an empty set.
+    expect(queryService.resolveFanoutPosture).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        queryId: 'q1',
+        sessionId: 's1',
+        userId: 'http://localhost:8080/realms/genie#user-123'
+      })
+    );
+  });
+
   it('mints the doc BEFORE the run (queryId continuity)', async () => {
     axios.post.mockResolvedValue({ status: 200, headers: {}, data: answeredRunStream() });
 

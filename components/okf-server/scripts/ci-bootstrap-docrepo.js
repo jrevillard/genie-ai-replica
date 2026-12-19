@@ -84,23 +84,6 @@ async function main() {
   await waitFor(`${KC}/realms/master`, 'Keycloak');
   await waitFor(`${DOCREPO}/health`, 'doc-repo');
 
-  // Diagnostic (temporary): the discovery document doc-repo consumes,
-  // fetched from the same network - which leg answers, and with what.
-  const discoveryUrl = `${KC}/realms/${REALM}/.well-known/openid-configuration`;
-  const discoveryRes = await fetch(discoveryUrl, { signal: AbortSignal.timeout(30000) }).catch((e) => e);
-  if (discoveryRes instanceof Response) {
-    const doc = await discoveryRes.json().catch(() => ({}));
-    console.error(`probe discovery: HTTP ${discoveryRes.status} issuer=${doc.issuer} jwks=${doc.jwks_uri}`);
-    if (doc.jwks_uri) {
-      const jwksRes = await fetch(doc.jwks_uri)
-        .then((r) => r.status)
-        .catch((e) => e.cause?.code || e.message);
-      console.error(`probe jwks: ${jwksRes}`);
-    }
-  } else {
-    console.error(`probe discovery: ${discoveryRes.cause?.code || discoveryRes.message}`);
-  }
-
   const tok = await adminToken();
   // the realm doc-repo validates against
   let res = await admin(tok, '', {
@@ -152,6 +135,17 @@ async function main() {
     })
   });
   if (!res.ok && res.status !== 409) throw new Error(`plain user: ${res.status}`);
+
+  // Diagnostic (temporary): the discovery document doc-repo consumes, fetched
+  // from the same network AFTER the realm exists - which leg answers.
+  const discoveryUrl = `${KC}/realms/${REALM}/.well-known/openid-configuration`;
+  const discoveryRes = await fetch(discoveryUrl, { signal: AbortSignal.timeout(30000) }).catch((e) => e);
+  if (discoveryRes instanceof Response) {
+    const doc = await discoveryRes.json().catch(() => ({}));
+    console.error(`probe discovery: HTTP ${discoveryRes.status} issuer=${doc.issuer} jwks=${doc.jwks_uri}`);
+  } else {
+    console.error(`probe discovery: ${discoveryRes.cause?.code || discoveryRes.message}`);
+  }
 
   const token = await userToken();
   // The doc-repo language gate only accepts English: the fixture is a

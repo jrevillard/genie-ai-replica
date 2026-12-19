@@ -4633,26 +4633,14 @@ test:okf-server-integration:
     # if-not-present cache can never serve a different content than resolved.
     - name: library/arangodb:3.12.14
       alias: arangodb
-      variables:
-        ARANGO_NO_AUTH: "1"
     - name: quay.io/keycloak/keycloak:26.8.2
       alias: keycloak
-      # probe: the management port moved to 9001 only if `command` is delivered
-      command: ["start-dev", "--http-port=8080", "--http-management-port=9001"]
+      command: ["start-dev", "--http-port=8080"]
     - name: $DOCREPO_IMAGE_DIGEST
       alias: doc-repo
       # The runner allows only if-not-present; the name is a digest (resolved
       # by resolve:docrepo-image), so a cache hit is the same content.
       pull_policy: if-not-present
-      variables:
-        ARANGO_URL: "http://arangodb:8529"
-        ARANGO_DB: "_system"
-        ARANGO_USER: "root"
-        ARANGO_PASSWORD: "ci-placeholder"
-        KEYCLOAK_URL: "http://keycloak:8080"
-        KEYCLOAK_REALM: "genie"
-        KEYCLOAK_EXPECTED_ISSUER: "http://keycloak:8080/realms/genie"
-        PORT: "3001"
   variables:
     # DOCREPO_IMAGE_DIGEST comes from resolve:docrepo-image's dotenv artifact:
     # the branch candidate's digest when one was built, the current main's
@@ -4669,6 +4657,16 @@ test:okf-server-integration:
     # doc-repo's OIDC verifier defaults to a 5s discovery budget: a cold
     # Keycloak on a shared runner can exceed it (503 AUTH_SERVICE_UNAVAILABLE)
     KEYCLOAK_DISCOVERY_TIMEOUT_MS: "30000"
+    # Everything the SERVICE containers need lives here, at job level: that
+    # is the channel proven to reach them (KC_HOSTNAME moved an issuer). The
+    # services:variables channel is not relied on.
+    ARANGO_NO_AUTH: "1"
+    ARANGO_URL: "http://arangodb:8529"
+    ARANGO_DB: "_system"
+    ARANGO_USER: "root"
+    ARANGO_PASSWORD: "ci-placeholder"
+    KEYCLOAK_REALM: "genie"
+    KEYCLOAK_EXPECTED_ISSUER: "http://keycloak:8080/realms/genie"
     KEYCLOAK_URL: "http://keycloak:8080"
     # Job-local names, NOT KEYCLOAK_ADMIN_*: the project defines those for the
     # real deployment and its values override the job's in the job container

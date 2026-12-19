@@ -49,6 +49,141 @@ function vueFiles(dir, out = []) {
   return out;
 }
 
+// One walk and one read per component: several scans below share them.
+const COMPONENT_ROOT = path.resolve(SRC, 'components');
+const COMPONENT_FILES = vueFiles(COMPONENT_ROOT);
+const SOURCES = new Map();
+function sourceOf(file) {
+  if (!SOURCES.has(file)) SOURCES.set(file, fs.readFileSync(file, 'utf8'));
+  return SOURCES.get(file);
+}
+
+/** The <style> blocks of one component source. */
+function styleBlocks(src) {
+  return Array.from(src.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g), (m) => m[1]);
+}
+
+// --- DS conformance (#2977) ------------------------------------------------
+//
+// Rules 1 and 2 of this component's CLAUDE.md (DS primitives, DS tokens) had
+// no mechanical gate: the guard above only covers token drift. (Rules 3,
+// `!important`, and 4, legacy CSS removal, have no mechanical check — they are
+// review judgements.) Two bypass classes recur in history (one-surface DS
+// passes ed990d5a9, c40c1644a, bc1989f8a, fd68e3ee9, 30ecbf9f0):
+//
+//   1. a native <button> outside components/ds/ instead of DsButton;
+//   2. a bare px literal in gap/padding/margin inside a <style> block,
+//      bypassing the --space-* scale (4/8/16/24/32/48).
+//
+// Scope: src/components/ (the tree the token guard walks; rule 1 skips
+// components/ds/, the primitives themselves) and, for rule 2, the spacing
+// properties only (gap/padding/margin) — colour, radius, shadow and
+// typography literals are not gated.
+//
+// The baseline below is the existing debt (a ratchet): a violation already
+// listed may not grow, a new one fails, and a stale entry fails too. Shrink
+// it by migrating a surface; regenerate it deliberately with
+// DS_BASELINE_UPDATE=1 when a change legitimately moves a count.
+const DS_DIR = path.join('components', 'ds');
+const CONFORMANCE_BASELINE = path.resolve(__dirname, 'designTokens.baseline.json');
+const SPACING_DECL =
+  /(?<![\w-])(gap|grid-gap|grid-(?:row|column)-gap|row-gap|column-gap|padding|padding-[a-z-]+|margin|margin-[a-z-]+)\s*:\s*([^;{}]+)(?=;|})/gi;
+
+/** The value with every var(...) reference removed (balanced parentheses). */
+function withoutVar(value) {
+  let out = '';
+  for (let i = 0; i < value.length;) {
+    // CSS function names are ASCII case-insensitive: VAR() is var(). Slice
+    // before lowercasing: toLowerCase can change the string's length, so a
+    // lowered copy would misalign the indices.
+    if (value.slice(i, i + 4).toLowerCase() === 'var(') {
+      let depth = 0;
+      let j = i + 3;
+      for (; j < value.length; j += 1) {
+        if (value[j] === '(') depth += 1;
+        else if (value[j] === ')' && (depth -= 1) === 0) {
+          j += 1;
+          break;
+        }
+      }
+      i = j;
+    } else {
+      out += value[i];
+      i += 1;
+    }
+  }
+  return out;
+}
+
+/** One source with every <script> block removed, block by block. */
+function stripScripts(src) {
+  const CLOSE = '</script>';
+  let out = '';
+  let i = 0;
+  while (i < src.length) {
+    const open = src.indexOf('<script', i);
+    if (open === -1) {
+      out += src.slice(i);
+      break;
+    }
+    out += src.slice(i, open);
+    // A one-line block closes on its opener's own line; anything else closes
+    // at the first line-anchored </script>, so a `</script>` inside a JS
+    // string does not end the block early. No anchored close: keep the text
+    // (a false positive beats a swallowed template).
+    const lineEnd = src.indexOf('\n', open);
+    const sameLine = src.indexOf(CLOSE, open);
+    let close = -1;
+    if (sameLine !== -1 && (lineEnd === -1 || sameLine < lineEnd)) {
+      close = sameLine + CLOSE.length;
+    } else {
+      const anchored = /^[ \t]*<\/script>/m.exec(src.slice(open));
+      if (anchored) close = open + anchored.index + anchored[0].length;
+    }
+    if (close === -1) {
+      out += src.slice(open);
+      break;
+    }
+    i = close;
+  }
+  return out;
+}
+
+/** Violation keys (with duplicates) for one component source. */
+function scanComponent(rel, src) {
+  const found = [];
+  // Comments and script strings are not markup (nor styles): a template
+  // comment, a raw-HTML print view or a CSS snippet built in script must not
+  // count as a bypass.
+  const noScript = stripScripts(src);
+  if (!rel.startsWith(DS_DIR + path.sep)) {
+    const template = noScript.replace(/<!--[\s\S]*?-->/g, '');
+    found.push(...Array.from(template.matchAll(/<button\b/g), () => `${rel} :: native-button`));
+  }
+  for (const block of styleBlocks(noScript)) {
+    const css = block.replace(/\/\*[\s\S]*?\*\//g, '');
+    for (const m of css.matchAll(SPACING_DECL)) {
+      const value = m[2].trim();
+      // A token reference is conformant even when it carries a px fallback;
+      // any px literal left OUTSIDE a var() is the bypass.
+      if (!/\d+px/i.test(withoutVar(value))) continue;
+      found.push(`${rel} :: spacing-px :: ${m[1]}: ${value}`);
+    }
+  }
+  return found;
+}
+
+/** Violation key -> occurrence count across the component tree. */
+function conformanceCounts() {
+  const counts = new Map();
+  for (const file of COMPONENT_FILES) {
+    for (const key of scanComponent(path.relative(SRC, file), sourceOf(file))) {
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+  }
+  return counts;
+}
+
 describe('design tokens', () => {
   const tokens = definedTokens();
 
@@ -76,19 +211,18 @@ describe('design tokens', () => {
     // instances of this class, filed separately as they each need a per-token
     // decision about the intended value, and none of them render invisibly the
     // way the frontmatter panel did.
-    const tree = path.resolve(SRC, 'components');
-    const files = vueFiles(path.join(tree, 'okf'));
+    const files = COMPONENT_FILES.filter((f) => f.startsWith(path.join(COMPONENT_ROOT, 'okf') + path.sep));
     expect(files.length).toBeGreaterThan(5);
 
     const scoped = new Set();
-    for (const file of vueFiles(tree)) {
-      const src = fs.readFileSync(file, 'utf8');
+    for (const file of COMPONENT_FILES) {
+      const src = sourceOf(file);
       for (const m of src.matchAll(/(--[a-zA-Z0-9-]+)\s*:/g)) scoped.add(m[1]);
     }
 
     const offenders = [];
     for (const file of files) {
-      const src = fs.readFileSync(file, 'utf8');
+      const src = sourceOf(file);
       for (const m of src.matchAll(/var\(\s*(--[a-zA-Z0-9-]+)/g)) {
         if (!tokens.has(m[1]) && !scoped.has(m[1])) {
           offenders.push(`${path.relative(SRC, file)} -> ${m[1]}`);
@@ -99,11 +233,10 @@ describe('design tokens', () => {
   });
 
   test('the specific !1069 phantoms are gone', () => {
-    const files = vueFiles(path.resolve(SRC, 'components'));
     const phantom = /^--(color-(surface|text|border|danger|success|focus))/;
     const found = [];
-    for (const file of files) {
-      const src = fs.readFileSync(file, 'utf8');
+    for (const file of COMPONENT_FILES) {
+      const src = sourceOf(file);
       for (const m of src.matchAll(/(--[a-zA-Z0-9-]+)/g)) {
         if (phantom.test(m[1])) found.push(`${path.relative(SRC, file)} -> ${m[1]}`);
       }
@@ -128,13 +261,93 @@ describe('design tokens', () => {
     ];
     const offenders = [];
     for (const file of files) {
-      const src = fs.readFileSync(file, 'utf8');
-      for (const block of src.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)) {
-        for (const m of block[1].matchAll(/var\(\s*--[a-zA-Z0-9-]+\s*,\s*#[0-9a-fA-F]{3,8}\s*\)/g)) {
+      const src = sourceOf(file);
+      for (const block of styleBlocks(src)) {
+        for (const m of block.matchAll(/var\(\s*--[a-zA-Z0-9-]+\s*,\s*#[0-9a-fA-F]{3,8}\s*\)/g)) {
           offenders.push(`${path.basename(file)} -> ${m[0]}`);
         }
       }
     }
     expect(offenders).toEqual([]);
+  });
+
+  test('the DS-conformance scan detects both bypass classes', () => {
+    // Self-check: the ratchet below passes on an empty scan too, so the
+    // regexes are proven on synthetic sources, not on today's tree.
+    const cases = [
+      // A native button is the bypass; DS primitives are where buttons belong.
+      ['<button class="x">', ['components/Widget.vue :: native-button']],
+      ['<style>.x { gap: 6px; }</style>', ['components/Widget.vue :: spacing-px :: gap: 6px']],
+      // A token with a px fallback is conformant; a non-spacing px is not a hit.
+      ['<style>.x { gap: var(--space-xs, 4px); }</style>', []],
+      ['<style>.x { width: 6px; }</style>', []],
+      // Not the bypass: a comment or a script-built HTML string.
+      ['<!-- <button> -->', []],
+      ['<script>const s = "<button>";</script>', []],
+      // A `</script>` inside a string does not end the block.
+      [
+        '<script>\nconst s = "</script><button>";\n</script>\n<button class="real">',
+        ['components/Widget.vue :: native-button']
+      ],
+      // A one-line block does not swallow the template up to a later block.
+      [
+        '<script>const a = 1;</script>\n<button class="real">\n<script>\nx\n</script>\n',
+        ['components/Widget.vue :: native-button']
+      ],
+      // Still the bypass: a logical longhand, no trailing semicolon, an
+      // uppercase unit, a grid longhand, and a px literal beside a token.
+      [
+        '<style>.x { padding-block-start: 6px }</style>',
+        ['components/Widget.vue :: spacing-px :: padding-block-start: 6px']
+      ],
+      ['<style>.x { gap: 4PX; }</style>', ['components/Widget.vue :: spacing-px :: gap: 4PX']],
+      ['<style>.x { grid-column-gap: 6px; }</style>', ['components/Widget.vue :: spacing-px :: grid-column-gap: 6px']],
+      [
+        '<style>.x { margin: var(--space-md) 6px; }</style>',
+        ['components/Widget.vue :: spacing-px :: margin: var(--space-md) 6px']
+      ],
+      // A commented-out declaration and a case-insensitive VAR() are not bypasses.
+      ['<style>/* gap: 6px; */</style>', []],
+      ['<style>.x { gap: VAR(--space-xs, 4px); }</style>', []],
+      // toLowerCase() can change a string's length (İ): a lowered copy indexed
+      // with the original offsets would swallow the px after the var() and miss
+      // this bypass entirely.
+      [
+        '<style>.x { gap: İ var(--space-xs) 4px; }</style>',
+        ['components/Widget.vue :: spacing-px :: gap: İ var(--space-xs) 4px']
+      ]
+    ];
+    for (const [src, expected] of cases) {
+      expect(scanComponent('components/Widget.vue', src)).toEqual(expected);
+    }
+    expect(scanComponent('components/ds/Button.vue', '<button>')).toEqual([]);
+  });
+
+  test('DS conformance: no new native <button> outside ds/ and no new bare px spacing', () => {
+    // Rule 1 (DS primitives) and rule 2 (DS tokens) of the component
+    // CLAUDE.md, ratcheted against the baseline. A count that grows is a
+    // new bypass: use DsButton / a --space-* token, or regenerate the
+    // baseline only when the increase is deliberate.
+    const counts = conformanceCounts();
+    if (process.env.DS_BASELINE_UPDATE === '1') {
+      const sorted = Object.fromEntries([...counts].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+      fs.writeFileSync(CONFORMANCE_BASELINE, JSON.stringify(sorted, null, 2) + '\n');
+    }
+    const baseline = JSON.parse(fs.readFileSync(CONFORMANCE_BASELINE, 'utf8'));
+    const grown = [];
+    for (const [key, count] of counts) {
+      const known = baseline[key] || 0;
+      if (count > known) grown.push(`${key} (${count}, baseline ${known})`);
+    }
+    expect(grown).toEqual([]);
+    // Exact match, not a ceiling: a stale entry would silently re-authorize
+    // the same violation if it were reintroduced. An improvement therefore
+    // regenerates the baseline in the same change.
+    const stale = Object.keys(baseline)
+      .filter((key) => (counts.get(key) || 0) !== baseline[key])
+      .map((key) => `${key} (${counts.get(key) || 0}, baseline ${baseline[key]})`);
+    // Regenerate with DS_BASELINE_UPDATE=1 in the same change that pays the
+    // debt down.
+    expect(stale).toEqual([]);
   });
 });

@@ -51,31 +51,65 @@ WIRE_GENIE_PARAMS = {
 WIRE_KWARGS = {"genie_params": WIRE_GENIE_PARAMS}
 
 
-# The mocked suite's arango stub set (``tests/conftest.py``) — the names the
-# un-stub guard covers (#2730).
-ARANGO_STUB_NAMES = ("arango", "arango.database", "arango.exceptions")
+def unstub_mocked_modules():
+    """Drop the mocked suite's MagicMock stubs whose real package is importable.
 
+    ``tests/conftest.py`` plants the whole stub set at collection: the
+    ``comps`` tree, ``langchain_*``, ``openai``, ``arango``, ``aiohttp``, ...
+    When both suites run in ONE pytest process, a stub poisons this suite:
+    ``from arango.request import Request`` fails with ``'arango' is not a
+    package`` (#2730), and ``in_image_comps_importable()`` reads the mock's
+    missing ``__file__`` as False, so every in-image test skips and a dual
+    run can finish exit-0 while testing nothing real (#2966).
 
-def unstub_mocked_arango():
-    """Drop the mocked suite's ``arango`` stubs so the REAL package imports (#2730).
-
-    ``tests/conftest.py`` stubs ``arango`` (plus ``arango.database`` and
-    ``arango.exceptions``) as MagicMocks so the mocked retriever imports
-    without python-arango installed. When both suites run in ONE pytest
-    process, a stub poisons this suite: ``from arango.request import
-    Request`` fails with ``'arango' is not a package``.
     ``contracts/conftest.py`` calls this from a session-autouse fixture,
-    after all collection-time stubs are in place. Returns the names it
-    popped, in ``ARANGO_STUB_NAMES`` order. Only a MagicMock-stubbed name
-    is popped: a real module (either order, in-image) is left alone.
+    after all collection-time stubs are in place. Only a root carrying a
+    MagicMock stub is touched (a root with no stub is left alone), and every
+    name under it is popped before the probes; only names whose real package
+    is unavailable are put back. That keeps the dev venv, where
+    ``comps``/``arango``/``aiohttp`` genuinely do not exist, on its stubs and
+    its skip semantics instead of dying on an ImportError the mocked suite
+    used to mask.
+
+    Returns ``{name: module}`` of what it left popped, for the caller to restore.
     """
+    import importlib.util
     from unittest.mock import MagicMock
 
-    popped = []
-    for name in ARANGO_STUB_NAMES:
-        if isinstance(sys.modules.get(name), MagicMock):
-            del sys.modules[name]
-            popped.append(name)
+    # A MagicMock stub proves its whole top-level root is not what the mocked
+    # suite wants the process to see, so every module cached under that root
+    # is popped before the probes: the stubs themselves, and non-mock modules
+    # the mocked conftest registered under a root path. find_spec imports the
+    # real parent chain, which must never bind a stub from another root that
+    # is still installed. Only names judged unavailable are restored below.
+    stubbed = {name for name, mod in list(sys.modules.items()) if isinstance(mod, MagicMock)}
+    roots = {name.split(".")[0] for name in stubbed}
+    saved = {name: sys.modules.pop(name) for name in list(sys.modules) if name.split(".")[0] in roots}
+
+    popped = {}
+    # Deepest first: an absent parent is discovered before a shallow sibling
+    # could be declared available off a restored stub.
+    try:
+        for name in sorted(saved, key=lambda n: n.count("."), reverse=True):
+            try:
+                available = importlib.util.find_spec(name) is not None
+            except ModuleNotFoundError as exc:
+                # A genuinely absent package keeps its stub so the suite skips
+                # (dev venv). A missing DEPENDENCY of a present package is a
+                # broken package, not an absent one: let it surface.
+                missing = exc.name or ""
+                if name != missing and not name.startswith(missing + "."):
+                    raise
+                available = False
+            if available:
+                popped[name] = saved[name]
+            else:
+                sys.modules[name] = saved[name]
+    except BaseException:
+        # A probe aborted the run: put every popped module back rather than
+        # leave the process half-unstubbed.
+        sys.modules.update(saved)
+        raise
     return popped
 
 
@@ -92,7 +126,12 @@ def in_image_comps_importable() -> bool:
         import comps  # noqa: F401
     except Exception:
         return False
-    pkg_file = getattr(sys.modules.get("comps"), "__file__", "") or ""
+    pkg_file = getattr(sys.modules.get("comps"), "__file__", "")
+    # A MagicMock's __file__ is a mock: truthy, and `.endswith()` on it returns
+    # another truthy mock. Only a real string path can prove the real package.
+    if not isinstance(pkg_file, str):
+        return False
+    pkg_file = pkg_file or ""
     # The real vendored comps lives in the image; the mocked one has no real
     # file path pointing into the image tree. Accept the known image mounts AND
     # any path whose final package is `comps` (a future vendor move must not

@@ -105,7 +105,7 @@ void main() {
   /// scenarios' shared preamble; each test keeps only its frames and its
   /// assertions. The controller is created by the test (the mock takes it
   /// in its constructor), never here.
-  Future<GlobalKey<ChatBotComponentState>> _startLiveTurn(
+  Future<GlobalKey<ChatBotComponentState>> startLiveTurn(
     WidgetTester tester,
     http.BaseClient mock,
   ) async {
@@ -131,7 +131,7 @@ void main() {
     'a live turn that ends interrupted renders the interrupted state',
     (tester) async {
       final controller = StreamController<Uint8List>();
-      await _startLiveTurn(tester, _StreamMockClient(tree, controller));
+      await startLiveTurn(tester, _StreamMockClient(tree, controller));
 
       // The truncated turn's frames: answer text, the metadata frame that
       // honestly carries the marker, then the done frame that settles the
@@ -162,7 +162,7 @@ void main() {
     tester,
   ) async {
     final controller = StreamController<Uint8List>();
-    await _startLiveTurn(tester, _StreamMockClient(tree, controller));
+    await startLiveTurn(tester, _StreamMockClient(tree, controller));
 
     controller.add(
       frames([
@@ -196,7 +196,7 @@ void main() {
     // the partial answer and the question restores alone.
     final controller = StreamController<Uint8List>();
     final mock = _SaveCaptureMockClient(tree, controller);
-    final chatKey = await _startLiveTurn(tester, mock);
+    final chatKey = await startLiveTurn(tester, mock);
 
     controller.add(
       frames([

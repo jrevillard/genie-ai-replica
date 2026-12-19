@@ -12,13 +12,15 @@
 jest.mock('../shared-lib/logger', () => ({
   logger: { info: jest.fn(), error: jest.fn(), warn: jest.fn(), debug: jest.fn() }
 }));
-jest.mock('../services/keycloak-access-service', () => ({
-  isConfigured: jest.fn(() => true),
-  usersWithAttribute: jest.fn(async () => []),
-  roleMembers: jest.fn(async () => ({ users: [], groups: [], roleExists: true }))
+jest.mock('../src/domain/keycloak-access/service', () => ({
+  createKeycloakAccess: () => ({
+    isConfigured: jest.fn(() => true),
+    usersWithAttribute: jest.fn(async () => []),
+    roleMembers: jest.fn(async () => ({ users: [], groups: [], roleExists: true }))
+  })
 }));
 
-const kc = require('../services/keycloak-access-service');
+const kc = require('../src/host/composition').keycloakAccess;
 const { createAccessHolders } = require('../src/domain/access/holders');
 const { logger } = require('../shared-lib/logger');
 const holdersService = createAccessHolders({

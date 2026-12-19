@@ -65,7 +65,7 @@ describe('#2343 — garbage env degrades to the default (never NaN fail-open)', 
   function freshSvc(env) {
     jest.resetModules();
     Object.assign(process.env, env);
-    return require('../services/head-test-service');
+    return require('../src/host/composition').headTestService;
   }
   function freshGuardWiring() {
     const repositoryService = require('../services/repository-service');

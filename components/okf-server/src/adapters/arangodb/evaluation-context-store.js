@@ -4,8 +4,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //
 // The ArangoDB evaluation-context-store adapter (MR 4k of the hexagonal
-// carry-over, #2711) — the queries moved VERBATIM from
-// services/evaluation-context-service.js; the through-shim suites
+// carry-over, #2711) — the queries moved VERBATIM from the wiring that the
+// barrel's evaluationContextService() now composes; the through-shim suites
 // sequence mockDb.query responses by call order, so the op ORDER is part
 // of the contract. CLASSIFICATION RULE: absence is a RETURNED null (the
 // strict document read, classified by the canonical isArangoNotFound —

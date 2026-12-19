@@ -8,9 +8,9 @@
 // contract, and the boundary verdict's honest-empty semantics.
 
 const { createHeadSuite } = require('../../src/domain/head-suite/service');
-const headFailureClasses = require('../../services/head-failure-classes');
-const { routeKnobs, routeParity, intEnv } = require('../../services/route-knobs');
-const { norm } = require('../../services/ragas-attribution-service');
+const headFailureClasses = require('../../src/domain/head/failure-classes');
+const { routeKnobs, routeParity, intEnv } = require('../../src/host/composition').routeKnobs;
+const { norm } = require('../../src/host/composition').ragasAttributionService;
 
 const COLLECTION = 'okf_head_test_runs';
 

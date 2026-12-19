@@ -106,11 +106,13 @@ jest.mock('../services/bundle-export-service', () => ({
   buildBundleZip: jest.fn().mockResolvedValue({ buffer: Buffer.from('zip-bytes') }),
   bundleFileName: jest.fn().mockReturnValue('repo-v3.zip')
 }));
-jest.mock('../services/head-test-service', () => ({
-  rebuildHead: jest.fn().mockResolvedValue({ score: 1 }),
-  routingTest: jest.fn().mockResolvedValue({ verdict: {} }),
-  explainRouting: jest.fn().mockResolvedValue({ suggestion: {} }),
-  loadSiblings: jest.fn().mockResolvedValue([])
+jest.mock('../src/domain/head-test/service', () => ({
+  createHeadTest: () => ({
+    rebuildHead: jest.fn().mockResolvedValue({ score: 1 }),
+    routingTest: jest.fn().mockResolvedValue({ verdict: {} }),
+    explainRouting: jest.fn().mockResolvedValue({ suggestion: {} }),
+    loadSiblings: jest.fn().mockResolvedValue([])
+  })
 }));
 
 jest.mock('../services/llm-curation-service', () => ({
@@ -150,7 +152,7 @@ const producerService = require('../src/host/composition').producerService;
 jest.spyOn(producerService, 'startDocumentsConversion').mockResolvedValue({});
 const repoService = require('../services/repository-service');
 const conformanceService = require('../services/conformance-service');
-const headTestService = require('../services/head-test-service');
+const headTestService = require('../src/host/composition').headTestService;
 const headSuiteService = require('../src/host/composition').headSuiteService;
 for (const [k, v] of Object.entries({
   beginSuiteGeneration: { suite_key: 'sk', done: Promise.resolve() },
@@ -513,7 +515,7 @@ describe('repository-controller — next(err) forwarding', () => {
     // Queue the rejection on every plausible binding (raw module AND
     // .default) — whichever object the controller's require resolved to
     // receives it exactly once.
-    const mod = require('../services/head-test-service');
+    const mod = require('../src/host/composition').headTestService;
     if (mod.rebuildHead && mod.rebuildHead.mockRejectedValueOnce) mod.rebuildHead.mockRejectedValueOnce(err);
     if (mod.default && mod.default.rebuildHead !== mod.rebuildHead) mod.default.rebuildHead.mockRejectedValueOnce(err);
     const { res, next } = await drive(controller.rebuildRepoHead);

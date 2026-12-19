@@ -154,7 +154,7 @@ function createHeadSuite({
   // Story 1-8d — the advisor predicts the production gate LOCALLY (embed +
   // cosine), so it can simulate tag-set changes before recommending them.
   // #2061 phase 1b: the thresholds come from the ONE shared loader
-  // (services/route-knobs.js) — the GATE_* copies of the retriever's env
+  // (the barrel's routeKnobs composition) — the GATE_* copies of the retriever's env
   // values are gone, so the advisor can no longer drift away from the run it
   // is advising on. Read per call, like the run leg.
   // Story 1-8e — ANTI-TREADMILL DAMPING (David 2026-10-09: the live cycle
@@ -4885,7 +4885,7 @@ Propose UP TO 4 claim-row tags (topic/entity/keyword VALUES that name this repos
     return withSpan('okf.headsuite.recommend', async (span) => {
       span.setAttribute('okf.repo_id', repoId);
       // #2061 phase 1b: the gate thresholds are resolved PER CALL through the
-      // ONE shared loader (services/route-knobs.js) — the module-load copies are
+      // ONE shared loader (the barrel's routeKnobs composition) — the module-load copies are
       // gone. The advisor therefore simulates the thresholds a run would use
       // RIGHT NOW, even after a retune that needed no restart.
       const knobs = routeKnobs();

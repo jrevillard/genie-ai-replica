@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:genie_ai_mobile/components/chat/chatbot_component.dart';
 import 'package:http/http.dart' as http;
+import 'package:openapi/api.dart';
 
 import '../helpers/chatbot_harness.dart';
 
@@ -18,6 +19,10 @@ import '../helpers/chatbot_harness.dart';
 // Mark-only posture: the web arm (!1565) reuses a retry card mobile never
 // built, so the marker shows the interrupted state without a retry
 // affordance; the caption deliberately carries no "try again".
+const interruptedCaption =
+    'This response was interrupted and may be incomplete.';
+const partialAnswer = 'The partial answer the stream delivered.';
+
 void main() {
   final tree = quickHelpTreeFixture();
 
@@ -34,10 +39,6 @@ void main() {
 
   setUp(resetChatbotTestState);
   tearDown(resetChatbotTestState);
-
-  const interruptedCaption =
-      'This response was interrupted and may be incomplete.';
-  const partialAnswer = 'The partial answer the stream delivered.';
 
   testWidgets('a restored truncated answer renders the interrupted state', (
     tester,
@@ -224,6 +225,36 @@ void main() {
     final metadata = assistantPosts.single['metadata'] as Map<String, dynamic>;
     expect(metadata['answer_interrupted'], isTrue);
   });
+
+  testWidgets(
+    'a non-streaming interrupted answer renders the interrupted state',
+    (tester) async {
+      // The non-streaming response keeps the backend's metadata map
+      // verbatim — the third arm the marker reaches, beside the streamed
+      // finalize and the restored record. The shared stamp must fire here
+      // too: the fallback's answer carries the same honesty the stream's
+      // does.
+      final mock = _NonStreamingMockClient(tree);
+      final chatKey = GlobalKey<ChatBotComponentState>();
+      usePhoneSurface(tester);
+      mockChatbotConfigAsset(tester, config);
+      await pumpChatBot(
+        tester,
+        mock,
+        chatKey: chatKey,
+        queriesApi: QueriesApi(ApiClient()..client = mock),
+      );
+      await tester.tap(find.text('Births Card'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'permit question');
+      await tester.tap(find.byIcon(Icons.send));
+      await tester.pumpAndSettle();
+
+      expect(find.text(partialAnswer), findsOneWidget);
+      expect(find.text(interruptedCaption), findsOneWidget);
+      expect(find.byIcon(Icons.error_outline), findsOneWidget);
+    },
+  );
 }
 
 /// Answers the turn-stream route with an open stream the test drives —
@@ -267,6 +298,30 @@ class _SaveCaptureMockClient extends _StreamMockClient {
     if (request.method == 'POST' &&
         request.url.path.contains('/api/chat/conversations')) {
       return httpResponseJson(<String, dynamic>{'_key': 'conv-new'}, 201);
+    }
+    return super.send(request);
+  }
+}
+
+/// The non-streaming queries mock: the POST /api/queries route answers a
+/// complete JSON response whose metadata carries the truncated-stream
+/// marker — the fallback lane's shape.
+class _NonStreamingMockClient extends QuickHelpTreeMockClient {
+  _NonStreamingMockClient(super.tree);
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.url.path.endsWith('/api/queries')) {
+      return httpResponseJson(<String, dynamic>{
+        'queryId': 'q-ns-1',
+        'response': partialAnswer,
+        'metadata': <String, dynamic>{
+          'sources': <dynamic>[],
+          'confidence_score': 0.5,
+          'is_grounded': true,
+          'answer_interrupted': true,
+        },
+      }, 201);
     }
     return super.send(request);
   }

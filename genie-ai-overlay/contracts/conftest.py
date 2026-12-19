@@ -56,6 +56,8 @@ def pytest_runtest_teardown(item, nextitem):
         # Real modules imported during the contracts run would otherwise
         # satisfy a later mocked suite's imports with real code. Drop what
         # this run added under the un-stubbed roots, then put the stubs back.
+        # (A root where nothing ended importable is not swept: the mocked
+        # conftest re-plants its stubs at collection anyway.)
         roots = {name.split(".")[0] for name in _POPPED}
         for name in [n for n in sys.modules if n.split(".")[0] in roots and n not in _BEFORE]:
             del sys.modules[name]

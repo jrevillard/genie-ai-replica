@@ -63,23 +63,25 @@ def unstub_mocked_modules():
     run can finish exit-0 while testing nothing real (#2966).
 
     ``contracts/conftest.py`` calls this from a session-autouse fixture,
-    after all collection-time stubs are in place. The rule is MagicMock-only
-    (a real module, either order, is left alone) AND importable-only: in the
-    dev venv, where ``comps``/``arango``/``aiohttp`` genuinely do not exist,
-    the stub stays so the suite keeps its skip semantics instead of dying on
-    an ImportError the mocked suite used to mask.
+    after all collection-time stubs are in place. Only a root carrying a
+    MagicMock stub is touched (a root with no stub is left alone), and every
+    name under it is popped before the probes; only names whose real package
+    is unavailable are put back. That keeps the dev venv, where
+    ``comps``/``arango``/``aiohttp`` genuinely do not exist, on its stubs and
+    its skip semantics instead of dying on an ImportError the mocked suite
+    used to mask.
 
-    Returns ``{name: module}`` of what it popped, for the caller to restore.
+    Returns ``{name: module}`` of what it left popped, for the caller to restore.
     """
     import importlib.util
     from unittest.mock import MagicMock
 
-    # A MagicMock stub proves its whole top-level root is not the real
-    # package, so every module cached under that root is a mocked-suite
-    # artifact: the stubs themselves, and non-mock modules the mocked
-    # conftest registered under a root path. Pop them ALL before probing:
-    # find_spec imports the real parent chain, which must never bind a stub
-    # from another root that is still installed.
+    # A MagicMock stub proves its whole top-level root is not what the mocked
+    # suite wants the process to see, so every module cached under that root
+    # is popped before the probes: the stubs themselves, and non-mock modules
+    # the mocked conftest registered under a root path. find_spec imports the
+    # real parent chain, which must never bind a stub from another root that
+    # is still installed. Only names judged unavailable are restored below.
     stubbed = {name for name, mod in list(sys.modules.items()) if isinstance(mod, MagicMock)}
     roots = {name.split(".")[0] for name in stubbed}
     saved = {name: sys.modules.pop(name) for name in list(sys.modules) if name.split(".")[0] in roots}

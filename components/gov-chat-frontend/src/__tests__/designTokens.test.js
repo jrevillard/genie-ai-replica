@@ -66,10 +66,10 @@ function styleBlocks(src) {
 // --- DS conformance (#2977) ------------------------------------------------
 //
 // Rules 1 and 2 of this component's CLAUDE.md (DS primitives, DS tokens) had
-// no mechanical gate: the guard above only covers token drift. (Rule 4, legacy
-// CSS removal, has no mechanical check — it is a review judgement.) Two bypass
-// classes recur in history (one-surface DS passes ed990d5a9, c40c1644a,
-// bc1989f8a, fd68e3ee9, 30ecbf9f0):
+// no mechanical gate: the guard above only covers token drift. (Rules 3,
+// `!important`, and 4, legacy CSS removal, have no mechanical check — they are
+// review judgements.) Two bypass classes recur in history (one-surface DS
+// passes ed990d5a9, c40c1644a, bc1989f8a, fd68e3ee9, 30ecbf9f0):
 //
 //   1. a native <button> outside components/ds/ instead of DsButton;
 //   2. a bare px literal in gap/padding/margin inside a <style> block,
@@ -294,7 +294,11 @@ describe('design tokens', () => {
     // Exact match, not a ceiling: a stale entry would silently re-authorize
     // the same violation if it were reintroduced. An improvement therefore
     // regenerates the baseline in the same change.
-    const stale = Object.keys(baseline).filter((key) => (counts.get(key) || 0) !== baseline[key]);
+    const stale = Object.keys(baseline)
+      .filter((key) => (counts.get(key) || 0) !== baseline[key])
+      .map((key) => `${key} (${counts.get(key) || 0}, baseline ${baseline[key]})`);
+    // Regenerate with DS_BASELINE_UPDATE=1 in the same change that pays the
+    // debt down.
     expect(stale).toEqual([]);
   });
 });

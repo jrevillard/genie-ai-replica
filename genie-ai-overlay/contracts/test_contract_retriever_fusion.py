@@ -382,6 +382,34 @@ def test_the_conftest_unstub_clears_every_importable_mocked_stub(monkeypatch, re
     # A MagicMock would satisfy this import too: assert the REAL module.
     assert not isinstance(colorsys, MagicMock)
 
+    # A NON-mock module cached under a stubbed root is a mocked-collection
+    # artifact as well: it is popped with its root, not served to this suite.
+    real_decoder = sys.modules["json.decoder"]
+    monkeypatch.setitem(sys.modules, "json", MagicMock())
+    monkeypatch.setitem(sys.modules, "json.decoder", real_decoder)
+    popped = _harness.unstub_mocked_modules()
+    request.addfinalizer(lambda: sys.modules.update(popped))
+    assert "json.decoder" in popped
+
+
+def test_the_conftest_unstub_surfaces_a_broken_package(monkeypatch, tmp_path):
+    """A package that exists but cannot import must fail loudly, not skip the
+    in-image suite green (#2966's false-green shape)."""
+    from unittest.mock import MagicMock
+
+    (tmp_path / "broken_pkg_2966").mkdir()
+    (tmp_path / "broken_pkg_2966" / "__init__.py").write_text("import definitely_missing_dep_xyz\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    saved = dict(sys.modules)
+    try:
+        monkeypatch.setitem(sys.modules, "broken_pkg_2966", MagicMock())
+        monkeypatch.setitem(sys.modules, "broken_pkg_2966.child", MagicMock())
+        with pytest.raises(ModuleNotFoundError):
+            _harness.unstub_mocked_modules()
+    finally:
+        sys.modules.clear()
+        sys.modules.update(saved)
+
 
 def test_the_conftest_unstub_clears_the_mocked_suites_arango_stubs(monkeypatch, request):
     """#2730 — the dual run used to die at ``from arango.request import Request``:

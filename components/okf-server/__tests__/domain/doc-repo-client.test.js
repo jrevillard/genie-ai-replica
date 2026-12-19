@@ -1,6 +1,6 @@
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
-// Seam tests for the doc-repo client factory (src/domain/doc-repo/client.js).
+// Seam tests for the doc-repo client factory (src/adapters/doc-repo/client.js).
 // The module had NO dedicated suite before the hexagon move — its three
 // contracts lived only in the consumers' incidental paths. These pin them
 // directly: the envelope unwrap (all four fleet shapes, #1686), the
@@ -8,7 +8,7 @@
 // transient), and the ONCE coercion (the importer/stamper mimetype-fallback
 // union).
 
-const { createDocRepoClient } = require('../../src/domain/doc-repo/client');
+const { createDocRepoClient } = require('../../src/adapters/doc-repo/client');
 
 const CONFIG = { documentRepository: { url: 'http://docrepo' } };
 

@@ -50,4 +50,15 @@
  * LIMIT 1, verbatim) — null when no live repository holds the content. */
 // fetchDuplicateContentRow(repoId, hashes)
 
-module.exports = {};
+// #2903 — the port-member convention: ONE home (this file) for the member list
+// assertPort checks; the domain and the adapter both import it.
+const PORT_MEMBERS = [
+  'patchConversionReturningOld',
+  'patchConversion',
+  'fetchRepoDoc',
+  'repoDocExists',
+  'upsertSourceDocuments',
+  'fetchDuplicateContentRow'
+];
+
+module.exports = { PORT_MEMBERS };

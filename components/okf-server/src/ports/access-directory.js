@@ -13,3 +13,9 @@
 // - roleMembers(scope) → { users, groups, roleExists } — a role that does
 //   not exist is the ANSWER ({ roleExists: false }, empty members), not an
 //   error (the #2192 negative cache inside the directory).
+
+// #2903 — the port-member convention: ONE home (this file) for the member list
+// assertPort checks; the domain and the adapter both import it.
+const PORT_MEMBERS = ['usersWithAttribute', 'roleMembers'];
+
+module.exports = { PORT_MEMBERS };

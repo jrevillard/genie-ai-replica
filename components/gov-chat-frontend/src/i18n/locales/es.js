@@ -3249,7 +3249,7 @@ export default {
         notReady: 'La validación se integrará en una historia posterior.'
       },
       piiTitle: 'Datos personales — revise cada concepto marcado',
-      loading: 'Checking the repository…',
+      loading: 'Comprobando el repositorio…',
       loadFailed: 'No se pudo cargar el informe de validación.',
       loadPartial:
         'El informe de validación no cubrió todas las filas del repositorio: algunas filas nunca se comprobaron.',
@@ -3324,7 +3324,7 @@ export default {
       wireCreated: 'Creada la página de fuentes y enlazadas {n} página(s).',
       mergedPages: '{n} pages',
       preview: {
-        loading: 'Loading page contents…',
+        loading: 'Cargando el contenido de la página…',
         truncated: 'Primeros {n} caracteres — abra el editor para la página completa.'
       },
       tip: {

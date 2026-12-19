@@ -1965,6 +1965,51 @@ def test_a_lost_consume_race_after_cancellation_is_never_unconsumed(tmp_path):
     assert pause_id in store.consumed  # the winner's consumption stands; no re-arm touched it
 
 
+def test_rearm_pause_survives_a_cancellation_storm(tmp_path):
+    """The cancelled-run handler and the stream teardown net call
+    ``rearm_pause`` while an unwind is in flight, and both catch only
+    ``Exception`` — a cancellation DELIVERED during the unconsume wait
+    must not escape ``rearm_pause`` the way a bare shield would, leaving
+    the re-arm unobserved with the write possibly dropped at loop close.
+    MUTATION GATE: routing the unconsume back through a bare
+    ``asyncio.shield`` reds THIS pin — the first delivered cancellation
+    raises out of ``rearm_pause`` while the unconsume is still in flight,
+    and the pause strands consumed until the TTL erasure."""
+    unconsume_started = asyncio.Event()
+    release_unconsume = asyncio.Event()
+
+    class HangingUnconsumeStore(FakePauseStore):
+        async def unconsume(self, pause_id, nonce):
+            unconsume_started.set()
+            await release_unconsume.wait()
+            return await super().unconsume(pause_id, nonce)
+
+    model = ScriptedLoopModel((ModelTurn(content="never reached"),))
+    store = HangingUnconsumeStore()
+    orchestrator, _ = _resume_orchestrator(model, tmp_path, pause_store=store)
+    pause_id = stored_pause(store)
+    request = _resume(pause_id, [{"call_index": 0, "approve": True}])
+
+    async def scenario():
+        # The gate consumed the record and handed back the VALIDATED
+        # segment: the unwind's re-arm rides exactly what a real resumed
+        # run carries.
+        resumed = await orchestrator.resume_segment(request)
+        assert pause_id in store.consumed
+        rearm = asyncio.ensure_future(orchestrator.rearm_pause(resumed))
+        await unconsume_started.wait()
+        rearm.cancel()  # the unwind's first cancellation delivery
+        await asyncio.sleep(0.05)  # the re-arm parks on the shielded wait
+        rearm.cancel()  # the storm's second delivery
+        await asyncio.sleep(0.05)
+        release_unconsume.set()
+        return await rearm
+
+    assert asyncio.run(scenario()) is True
+
+    assert pause_id not in store.consumed  # re-armed through the storm: the pause is decidable again
+
+
 def test_a_gate_bypassing_run_call_is_the_loud_miswire(tmp_path):
     """A caller that passes a resume body WITHOUT the gate's segment (the
     second run surface, a future test) is a mis-wire: the run REFUSES

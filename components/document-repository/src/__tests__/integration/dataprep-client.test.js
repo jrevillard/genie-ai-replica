@@ -87,8 +87,8 @@ class DataprepStub {
   }
 
   /** program({'POST /v1/dataprep/ingest_file': (body) => ({status, body})}) */
-  program(routes) {
-    this.programmed = routes || {};
+  program(routes = {}) {
+    this.programmed = routes;
   }
 
   _answer(res, status, body) {
@@ -125,7 +125,7 @@ class DataprepStub {
     if (!handler) {
       return this._answer(res, 500, { detail: `dataprep-stub: no answer programmed for ${route}` });
     }
-    const { status, body: responseBody } = await handler(body, this.calls.length - 1);
+    const { status, body: responseBody } = await handler(body);
     return this._answer(res, status, responseBody);
   }
 
@@ -154,6 +154,12 @@ class DataprepStub {
   }
 
   close() {
+    // THE canonical statement of the afterAll-stays-harmless invariant
+    // (#2951): beforeAll can die before listen() ever runs (the temp-dir
+    // setup above it throws first), and afterAll must still tear down and
+    // restore the env. The invariant's other two legs: the afterAll's
+    // tmpDir guard, and the DataprepStub lifecycle test below.
+    if (!this.server) return;
     return new Promise((resolve) => this.server.close(resolve));
   }
 
@@ -161,6 +167,14 @@ class DataprepStub {
     return this.calls.filter((call) => call.path === pathname);
   }
 }
+
+// Pins the close() leg of the afterAll-stays-harmless invariant (#2951 —
+// canonical statement on the close() guard). Ungated: no wire involved.
+describe('DataprepStub lifecycle', () => {
+  test('close() before listen() resolves instead of throwing', async () => {
+    await new DataprepStub().close();
+  });
+});
 
 // --- the suite -------------------------------------------------------------
 
@@ -208,7 +222,9 @@ describeReal('the dataprep client over real HTTP (#2919)', () => {
 
   afterAll(async () => {
     await stub.close();
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    // Same invariant as close() (#2951): tmpDir is undefined when beforeAll
+    // died before mkdtempSync returned.
+    if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
     for (const [key, value] of Object.entries(savedEnv)) {
       if (value === undefined) delete process.env[key];
       else process.env[key] = value;

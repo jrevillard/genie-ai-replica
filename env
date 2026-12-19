@@ -812,7 +812,10 @@ HUGGING_FACE_HUB_TOKEN=
 
 # Frontend SSE idle budget in milliseconds: a stream silent past it is
 # aborted and reported as timed out. Must stay above the backend's LLM
-# timeout (MODEL_LLM_TIMEOUT_SECONDS, default 180 s) plus retrieval.
+# timeout (MODEL_LLM_TIMEOUT_SECONDS, default 180 s) plus retrieval — and,
+# on agentic deployments, above the agent's per-tool budget
+# (AGENT_TOOL_TIMEOUT_MS): a running tool emits no data frame, only SSE
+# keepalive comments the watch deliberately ignores.
 # Default: unset (300000 in the app)
 # VUE_APP_STREAM_IDLE_TIMEOUT_MS=
 

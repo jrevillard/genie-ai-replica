@@ -599,6 +599,40 @@ def test_e02_the_census_names_the_terminal_state_the_counter_metrics_layer_names
     assert unanswerable["n_ok_rows"] == 1
 
 
+def test_e02_m3_b_names_a_marker_bearing_driver_refusal_row_once():
+    """A driver-refusal row that carries the limit marker is named by the
+    census FIRST as the refusal (the refusal outranks every other terminal
+    fact) — the M-3 surface must name it there too, never in ``n_limit_hit``
+    as well: one name per row, the contract the surface's own comment states
+    (#2752)."""
+    b_rows = _b_rows()
+    b_rows["c3"] = dict(
+        b_rows["c3"],
+        driver_refusal="corpus_bearer_missing",
+        abstention_reason="result_budget_exhausted",
+    )
+    report = _report(b_rows=b_rows)
+    values = report["dimensions"]["M-3"]["B"]["values"]
+    assert values["n_driver_refusal_rows"] == 1
+    assert values["n_limit_hit"] == 0
+    assert values["n_failure_rows"] == 0
+    # The census agrees: the refusal is named there first, never as a limit.
+    assert report["gains"]["per_class"]["failure"]["B"]["n_limit_hit"] == 0
+
+
+def test_e02_b_limit_hit_reads_only_the_abstention_reason_marker():
+    """The B leg's limit predicate is the census's own rule: the marker on
+    the abstention reason. A metadata usage outcome is a C-row field no B
+    producer writes — a B row carrying one is an answered row on every
+    surface, never a limit hit (#2755)."""
+    b_rows = _b_rows()
+    b_rows["c1"]["metadata"]["usage"]["outcome"] = "budget_exhausted"
+    report = _report(b_rows=b_rows)
+    values = report["dimensions"]["M-3"]["B"]["values"]
+    assert values["n_limit_hit"] == 0
+    assert report["gains"]["per_class"]["multi_hop"]["B"]["n_limit_hit"] == 0
+
+
 def test_e02_the_c_leg_publishes_no_abstention_count_it_never_measured():
     """The agentic leg records no abstention flag (its abstention is a JUDGED
     dimension, and the leg's own surface publishes no abstention count for
@@ -1218,23 +1252,6 @@ def test_e02_resolved_env_recorded_on_one_side_only_is_not_compared():
     assert resolved["differing_keys"] == []
 
 
-def test_e02_reads_the_resource_record_limit_marker_on_the_b_leg():
-    """The B census reads the limit marker on BOTH shapes the counter-metrics
-    vocabulary reads — a row carrying only a budget-exhausted usage outcome is
-    a limit hit in the census and a limit hit in CM-3: one row, one name."""
-    b_rows = _b_rows()
-    b_rows["c1"] = dict(
-        b_rows["c1"],
-        abstained=False,
-        abstention_reason=None,
-        metadata={"usage": {"model_calls": 1, "outcome": "budget_exhausted"}},
-    )
-    report = _report(b_rows=b_rows)
-    multi_hop = report["gains"]["per_class"]["multi_hop"]
-    assert multi_hop["B"]["n_limit_hit"] == 1
-    assert multi_hop["B"]["n_answered_rows"] == 0
-
-
 # ---------------------------------------------------------------------------
 # The round-5 corrections — M-3 speaks the census's names; malformed shapes
 # are typed refusals
@@ -1309,19 +1326,6 @@ def test_e02_records_absent_for_a_null_signed_dimension_entry():
     record = report["dimensions"]["M-1"]["B"]["threshold"]
     assert record["status"] == "absent"
     assert "no agreed value" in record["reason"]
-
-
-def test_e02_m3_b_reads_the_usage_record_marker_too():
-    """The M-3.B predicate is the census's VERBATIM — both marker shapes are
-    limit hits on this surface as well (the usage-marker arm is pinned here:
-    deleting the arm must fail this test)."""
-    b_rows = _b_rows()
-    b_rows["c1"] = dict(
-        b_rows["c1"],
-        metadata={"usage": {"model_calls": 1, "outcome": "budget_exhausted"}},
-    )
-    report = _report(b_rows=b_rows)
-    assert report["dimensions"]["M-3"]["B"]["values"]["n_limit_hit"] == 1
 
 
 def test_e02_m3_b_names_a_marked_failure_row_a_limit_hit():

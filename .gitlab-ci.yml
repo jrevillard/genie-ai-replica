@@ -4637,7 +4637,8 @@ test:okf-server-integration:
         ARANGO_NO_AUTH: "1"
     - name: quay.io/keycloak/keycloak:26.8.2
       alias: keycloak
-      command: ["start-dev", "--http-port=8080"]
+      # probe: the management port moved to 9001 only if `command` is delivered
+      command: ["start-dev", "--http-port=8080", "--http-management-port=9001"]
     - name: $DOCREPO_IMAGE_DIGEST
       alias: doc-repo
       # The runner allows only if-not-present; the name is a digest (resolved

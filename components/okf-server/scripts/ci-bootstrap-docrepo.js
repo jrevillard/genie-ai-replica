@@ -58,24 +58,6 @@ async function adminToken() {
     if (i === 0) console.error(`admin token not ready yet: ${last} (retrying)`);
     await new Promise((r) => setTimeout(r, 2000));
   }
-  // Diagnostic (temporary): what does the container actually accept?
-  const tokenUrl = `${KC}/realms/master/protocol/openid-connect/token`;
-  for (const [u, p] of [
-    ['admin', 'admin'],
-    ['temp-admin', ADMIN_PASSWORD],
-    ['temp-admin', 'admin']
-  ]) {
-    const r = await fetch(tokenUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: form({ client_id: 'admin-cli', username: u, password: p, grant_type: 'password' })
-    });
-    console.error(`spray ${u}: ${r.status}`);
-  }
-  const wk = await fetch(`${KC}/realms/master/.well-known/openid-configuration`)
-    .then((r) => r.json())
-    .catch(() => null);
-  console.error(`probe issuer: ${wk?.issuer}`);
   throw new Error(`admin token: ${last} (after 60 attempts)`);
 }
 
@@ -96,9 +78,30 @@ async function userToken() {
   return json.access_token;
 }
 
+async function probe(label, url) {
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(5000) });
+    console.error(`probe ${label} (${url}): HTTP ${res.status}`);
+  } catch (e) {
+    console.error(`probe ${label} (${url}): ${e.cause?.code || e.message}`);
+  }
+}
+
 async function main() {
   await waitFor(`${KC}/realms/master`, 'Keycloak');
   await waitFor(`${DOCREPO}/health`, 'doc-repo');
+
+  // Diagnostic (temporary): issuer and master key ids (a stable kid across
+  // runs would mean the master realm persists), plus the management port.
+  const wk = await fetch(`${KC}/realms/master/.well-known/openid-configuration`).then((r) => r.json());
+  const jwks = await fetch(wk.jwks_uri).then((r) => r.json());
+  console.error(`probe issuer: ${wk.issuer} kid: ${jwks.keys.map((k) => k.kid).join(',')}`);
+  const management = new URL(KC);
+  for (const port of ['9000', '9001']) {
+    management.port = port;
+    management.pathname = '/metrics';
+    await probe(`keycloak metrics :${port}`, management.toString());
+  }
 
   const tok = await adminToken();
   // the realm doc-repo validates against

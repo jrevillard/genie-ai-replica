@@ -641,6 +641,13 @@ describe('POST /api/queries/stream — pre-stream refusals (JSON, before any SSE
     expect(response.headers['retry-after']).toBe('7');
     expect(response.body).toEqual({ error: 'admission_refused', message: 'lane busy' });
     expect(response.text).not.toContain('text/event-stream');
+    // The logged body rides the same bounded home the other refusal branches
+    // use — a non-JSON body here logs its bounded text, not nothing.
+    const { logger } = require('../mocks/shared-lib');
+    expect(logger.warn).toHaveBeenCalledWith(
+      'AgentFrameWriter.admission_refused',
+      expect.objectContaining({ body: expect.objectContaining({ error: 'admission_refused' }) })
+    );
     expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
   });
 
@@ -695,6 +702,12 @@ describe('POST /api/queries/stream — pre-stream refusals (JSON, before any SSE
       error: 'scope_refused',
       message: 'the request and the caller\u2019s scope do not overlap'
     });
+    // Same bounded-home body as the JSON entry's refusal branches log.
+    const { logger } = require('../mocks/shared-lib');
+    expect(logger.warn).toHaveBeenCalledWith(
+      'AgentFrameWriter.scope_refused',
+      expect.objectContaining({ body: expect.objectContaining({ error: 'scope_refused' }) })
+    );
     expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
   });
 

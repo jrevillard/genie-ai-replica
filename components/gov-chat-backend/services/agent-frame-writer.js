@@ -467,7 +467,7 @@ async function proxyAgentRun({
     return { left: clientGone(), text, parsed };
   };
   if (status === 429) {
-    const { left, parsed } = await readRefusalBody(status);
+    const { left, text, parsed } = await readRefusalBody(status);
     if (left) {
       return;
     }
@@ -477,7 +477,10 @@ async function proxyAgentRun({
     if (response.headers?.['retry-after'] !== undefined) {
       res.set('Retry-After', String(response.headers['retry-after']));
     }
-    logger.warn('AgentFrameWriter.admission_refused', { queryId });
+    logger.warn('AgentFrameWriter.admission_refused', {
+      queryId,
+      body: loggableUpstreamBody(parsed, text)
+    });
     // The refusal IS the terminal (see the catch branch above): the flag
     // keeps the response's own 'close' from reading as a client disconnect.
     streamFinished = true;
@@ -487,11 +490,14 @@ async function proxyAgentRun({
     // The caller's scope does not cover what the request asked for — an
     // authorization terminal, never an availability one (the agent derived
     // the scope and refused the run).
-    const { left, parsed } = await readRefusalBody(status);
+    const { left, text, parsed } = await readRefusalBody(status);
     if (left) {
       return;
     }
-    logger.warn('AgentFrameWriter.scope_refused', { queryId });
+    logger.warn('AgentFrameWriter.scope_refused', {
+      queryId,
+      body: loggableUpstreamBody(parsed, text)
+    });
     streamFinished = true;
     return res.status(403).json(passthroughBody(parsed) || { error: 'scope_refused' });
   }

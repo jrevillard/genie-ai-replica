@@ -265,6 +265,97 @@ void main() {
       },
     );
 
+    test('the man locale carries no foreign-language orthography', () {
+      // The man locale is MANDINKA — the I18nService picker, the backend
+      // translation registry and the web twin all name Mandinka, and the
+      // engine serves the locale through the Dyula pivot (Marshallese is
+      // absent from the registry, so a Marshallese locale could not
+      // translate chat answers at all). Earlier waves left man.dart leaves
+      // in Twi (the auth block's open vowels), Marshallese (the okfBrowser
+      // fallback line) and Manx ('Cha nel…'). The markers below are
+      // unambiguous: Mandinka Latin orthography uses plain vowels, so an
+      // open e-o (ɛ/ɔ), a Marshallese macron vowel or combining diacritic,
+      // or a known Manx vocabulary word means a foreign-language leaf came
+      // back. The Manx words are class samples of the vocabulary the old
+      // leaves carried, not an exhaustive Manx classifier.
+      final markers = RegExp('[āōūŗļņḷṇṃɛɔ\\u0300-\\u036F]');
+      final manxWords = RegExp(
+        '\\b(Cha nel|ry-akin|dooarsh|Ersooylt|Tagh|Jeeagh|fockley|chionyallagh|lhieggan)\\b',
+        caseSensitive: false,
+      );
+      final bad = <String>[];
+      void walk(dynamic node, String path) {
+        if (node is Map) {
+          node.forEach((key, value) {
+            walk(value, path.isEmpty ? '$key' : '$path.$key');
+          });
+        } else if (node is String) {
+          if (markers.hasMatch(node) || manxWords.hasMatch(node)) {
+            final shown = node.length > 50 ? node.substring(0, 50) : node;
+            bad.add('$path: $shown');
+          }
+        }
+      }
+
+      walk(manLocale, '');
+      expect(bad, isEmpty, reason: 'foreign-language leaves found in man.dart');
+    });
+
+    test(
+      'the man locale okfBrowser block and recovered singles are translated (no raw English)',
+      () {
+        // The okfBrowser block on man.dart shipped a mix of Manx and RAW
+        // ENGLISH leaves ('Download', 'Close', 'Files'…), and a handful of
+        // single leaves elsewhere did the same. Mandinka never legitimately
+        // reproduces an English sentence verbatim, so every block leaf and
+        // each named single is pinned against the en value.
+        final bad = <String>[];
+        final en = shippedLocales['en']!;
+        final man = manLocale['okfBrowser'] as Map<String, dynamic>;
+        // The shared tail of both pins below: a missing man leaf, or one
+        // still carrying the raw English copy, is named. (In Dart, null
+        // fails `is! String` — one predicate covers a vanished key.)
+        void pinLeaf(String label, dynamic enValue, dynamic value) {
+          if (value is! String) {
+            bad.add('$label: missing in man');
+          } else if (value == enValue) {
+            bad.add('$label: is the raw English string: $value');
+          }
+        }
+
+        final enBlock = en['okfBrowser'] as Map<String, dynamic>;
+        enBlock.forEach((key, enValue) {
+          if (enValue is! String) return;
+          // One-word technical labels legitimately stay the loanword in
+          // Mandinka ('Download', 'Close', 'index') — only sentences are
+          // pinned against the raw English copy.
+          if (!enValue.trim().contains(' ')) return;
+          pinLeaf('okfBrowser.$key', enValue, man[key]);
+        });
+        final pinnedSingles = <String>[
+          'welcomeMessage',
+          'sidebar.okfConceptTruncated',
+          'sidebar.okfSourceUnavailable',
+          'chatbot.sourceUnavailable',
+          'sidebar.documentOpenError',
+          'chatbot.streamTimeout',
+        ];
+        for (final dotted in pinnedSingles) {
+          final enValue = resolveDottedKey(en, dotted);
+          // A key that vanished from en (or a typo'd path here) would make
+          // the comparison below pass vacuously — the pin names it instead.
+          if (enValue is! String) {
+            bad.add(
+              '$dotted: not found in en as a string — the pin is vacuous',
+            );
+            continue;
+          }
+          pinLeaf(dotted, enValue, resolveDottedKey(manLocale, dotted));
+        }
+        expect(bad, isEmpty, reason: 'raw English leaves found in man.dart');
+      },
+    );
+
     test(
       'the named frames consume the {operation} placeholder in every locale',
       () {

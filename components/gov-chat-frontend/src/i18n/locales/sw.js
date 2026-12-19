@@ -3223,7 +3223,7 @@ export default {
         notReady: 'Uhalalishaji utaunganishwa katika kisa cha baadaye.'
       },
       piiTitle: 'Data za binafsi — kagua kila dhana iliyowekewa alama',
-      loading: 'Checking the repository…',
+      loading: 'Inakagua hifadhi…',
       loadFailed: 'Haikuweza kupakia ripoti ya uthibitishaji.',
       loadPartial:
         'Ripoti ya uthibitishaji haikufikilia kila mstari wa kumbukumbu — baadhi ya mistari hawakughaguliwa kamwe.',
@@ -3298,7 +3298,7 @@ export default {
       wireCreated: 'Ukurasa wa Vyanzo umeundwa na kurasa {n} zimeunganishwa.',
       mergedPages: '{n} pages',
       preview: {
-        loading: 'Loading page contents…',
+        loading: 'Inapakia maudhui ya ukurasa…',
         truncated: 'Herufi {n} za mwanzo — fungua mhariri uone ukurasa mzima.'
       },
       tip: {

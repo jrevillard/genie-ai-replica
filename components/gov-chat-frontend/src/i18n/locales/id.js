@@ -3227,7 +3227,7 @@ export default {
         notReady: 'Validasi dihubungkan dalam story berikutnya.'
       },
       piiTitle: 'Data pribadi — tinjau setiap konsep yang ditandai',
-      loading: 'Checking the repository…',
+      loading: 'Memeriksa repositori…',
       loadFailed: 'Tidak dapat memuat laporan validasi.',
       loadPartial: 'Laporan validasi tidak mencakup setiap baris repositori — sebagian baris tidak pernah diperiksa.',
       loadGrade: 'Menutupi {covered} dari {eligible} baris.',
@@ -3301,7 +3301,7 @@ export default {
       wireCreated: 'Halaman Sumber dibuat dan {n} halaman ditautkan.',
       mergedPages: '{n} pages',
       preview: {
-        loading: 'Loading page contents…',
+        loading: 'Memuat konten halaman…',
         truncated: '{n} karakter pertama — buka editor untuk halaman utuh.'
       },
       tip: {

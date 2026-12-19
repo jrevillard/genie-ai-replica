@@ -442,7 +442,6 @@ describe('ConceptBrowserDialog — a locale switch mid-session (#2594)', () => {
     });
   });
 
-<<<<<<< HEAD
   it('keeps the citation bundle pin on the re-open (#2326 x #2594)', async () => {
     const i18n = reactive({ locale: 'fr' });
     const w = mountDialog(
@@ -461,8 +460,6 @@ describe('ConceptBrowserDialog — a locale switch mid-session (#2594)', () => {
     });
   });
 
-=======
->>>>>>> origin/main
   it('does nothing when the dialog is closed', async () => {
     const i18n = reactive({ locale: 'fr' });
     const w = mountDialog(BROWSER({ visible: false }), i18n, { visible: false });

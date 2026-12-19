@@ -145,22 +145,6 @@ export function browserCardTitle(meta) {
 }
 
 /**
- * #2594 — the BROWSER CARD's title: frontmatter title, else the stored
- * meta title. ONE spelling of the rungs the browser's selectedTitle
- * computed renders and translateBrowserConcept translates — the drift
- * failure mode (the hook translates a field the dialog no longer renders,
- * a quiet no-op) dies here. Whitespace-only rungs fall through, so the
- * caller's own final fallback (the humanized id) applies.
- */
-export function browserCardTitle(meta) {
-  if (!meta || typeof meta !== 'object') return '';
-  const fm = meta.frontmatter;
-  if (fm && typeof fm.title === 'string' && fm.title.trim()) return fm.title;
-  if (typeof meta.title === 'string' && meta.title.trim()) return meta.title;
-  return '';
-}
-
-/**
  * Open a concept as rendered markdown in a new tab (the viewbrowser
  * equivalent for OKF concepts).
  * @param {String} repoId

@@ -190,14 +190,11 @@ function initialBrowserState() {
     // semantic); browserGo moves the index. Seeded with startConceptId on
     // open; cleared by every openBrowser reset.
     history: [],
-<<<<<<< HEAD
     // #2326: the pin each entry was visited with, index-parallel to
     // `history` — the CITATION's version for the seeded entry, null for a
     // free tree tap. The history hop replays the entry's pin: without it
     // the hop re-reads unpinned and the drift verdict vanishes on Back.
     historyBundleVersions: [],
-=======
->>>>>>> origin/main
     historyIndex: -1,
     // #2594 — sticky within a browser session: SOME content could not be
     // translated, so the dialog can say "showing the original" instead of
@@ -3070,18 +3067,9 @@ const actions = {
         return { ok: false, code: 'UNAVAILABLE' };
       }
       const rows = Array.isArray(page.concepts) ? page.concepts : [];
-<<<<<<< HEAD
       // The helper swallows its own throws into the flag (the swallow IS
       // the flag) — no call-site guard.
       const titleFailed = await translateBrowserRows(rows);
-=======
-      let titleFailed = false;
-      try {
-        titleFailed = await translateBrowserRows(rows);
-      } catch {
-        titleFailed = true;
-      }
->>>>>>> origin/main
       if (stale()) return { ok: true, stale: true };
       commit('appendBrowserConcepts', { repoId, rows });
       const total = typeof page.total === 'number' ? page.total : rows.length;
@@ -3121,18 +3109,9 @@ const actions = {
         return { ok: false, code: 'UNAVAILABLE' };
       }
       const rows = Array.isArray(page.concepts) ? page.concepts : [];
-<<<<<<< HEAD
       // The helper swallows its own throws into the flag (the swallow IS
       // the flag) — no call-site guard.
       const titleFailed = await translateBrowserRows(rows);
-=======
-      let titleFailed = false;
-      try {
-        titleFailed = await translateBrowserRows(rows);
-      } catch {
-        titleFailed = true;
-      }
->>>>>>> origin/main
       if (stale()) return { ok: true, stale: true };
       commit('appendBrowserConcepts', { repoId, rows });
       const total = typeof page.total === 'number' ? page.total : state.browser.concepts.length;
@@ -3167,16 +3146,12 @@ const actions = {
     commit('setBrowserSelected', { conceptId, concept: null });
     commit('setBrowserSelectedLoading', true);
     try {
-<<<<<<< HEAD
       const meta = bundleVersion
         ? await documentOpener.fetchOkfConcept(repoId, conceptId, { bundleVersion })
         : await documentOpener.fetchOkfConcept(repoId, conceptId);
       // The stale guards, both rungs: a repo switch or a NEWER hop dispatched
       // while this one was in flight supersedes it (the slower earlier fetch
       // must not overwrite the newer selection).
-=======
-      const meta = await documentOpener.fetchOkfConcept(repoId, conceptId);
->>>>>>> origin/main
       if (staleHop()) return { ok: false, code: 'STALE' };
       // #2594 — translate the card in place (title + body, in parallel)
       // before it lands; a failure keeps the English original. The helper

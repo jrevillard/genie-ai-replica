@@ -23,6 +23,7 @@ const { expect } = require('@playwright/test');
 // the same function answers at runtime, a unit spec swaps it (#1900).
 const chatbot = require('./chatbot');
 const { assertAdoptedLocale } = require('./locale');
+const { waitForFontsLoaded } = require('./layout');
 
 // The welcome composer's own resting viewport. The height is a
 // parameter rather than a constant because it is a real difference
@@ -215,13 +216,26 @@ async function openWelcomeScreen(browser, { viewport, theme, locale, setupPage, 
     // set) and leaves the page ready to sample.
     await page.waitForSelector('[data-testid="quick-help-banner"]', { timeout: 15000 });
     if (reload) {
-      await page.reload({ waitUntil: 'networkidle', timeout: 30000 });
+      // The document's own load event, never `networkidle`. Nothing the
+      // welcome screen is measured for reads the requests a chat page
+      // keeps open, and on a non-English locale the right sidebar's FAQ
+      // translation can stay pending for most of this budget — measured
+      // for `man` and `st` on the venue: 4.1–4.5 s from mount to the
+      // POST, then up to 25.3 s for the answer, plus the 0.5 s quiet
+      // window `networkidle` adds, leaving a 30 s timeout no margin.
+      // The measurements wait for what they read instead: the banner's
+      // entrance below, then its fonts.
+      await page.reload({ waitUntil: 'load', timeout: 30000 });
     }
     // ONE gate owns the banner after the reload: the entrance gate polls
     // for the banner to EXIST as well as for its entrance animation to be
     // over, so a second selector wait here would spend the same
     // observable twice — and fail on it twice (#1899).
     await waitForBannerEntrance(page);
+    // The banner has been laid out, so its text has asked for its fonts:
+    // the title and subtitle widths the specs read are measured in the
+    // resolved face, not in a fallback that will swap.
+    await waitForFontsLoaded(page);
     if (locale) {
       // The seed is only ADOPTED when the app boots on it, and the
       // adoption is PROVEN here, not assumed: the app resolves the
@@ -288,8 +302,10 @@ async function closeLoudly(ctx, failure) {
  *             sees them, instead of a stub installed after the app
  *             has already fetched the real thing
  *   reload    false skips the splash-clearing reload — for a spec
- *             that HOLDS a network answer, a `waitUntil: 'networkidle'`
- *             reload would never settle. A seeded locale and a skipped
+ *             that HOLDS a network answer, so the session stays on the
+ *             boot whose held request it controls (the reload waits for
+ *             the document's load event, which a held request does not
+ *             defer). A seeded locale and a skipped
  *             reload contradict each other — the seed lands after the
  *             login and only the next boot reads it — so the pair is
  *             refused at the door rather than left to measure the
@@ -302,9 +318,10 @@ async function closeLoudly(ctx, failure) {
  * set carries it, English otherwise — and a session that adopted it
  * measures that page and passes vacuously.
  *
- * The banner's entrance animation is over before the screen is
- * returned (see waitForBannerEntrance) — box and geometry reads see
- * the resolved page. Pixel reads additionally see the compositor's
+ * The banner's entrance animation is over and its fonts have resolved
+ * before the screen is returned (see waitForBannerEntrance and
+ * waitForFontsLoaded) — box, text and geometry reads see the resolved
+ * page. Pixel reads additionally see the compositor's
  * settled frame: capturePixels gates on it (waitForCompositingSettled)
  * on its first capture of a page.
  *

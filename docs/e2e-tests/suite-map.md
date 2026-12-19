@@ -136,7 +136,7 @@ without a venue surface.
 | `helpers/base-url.spec.js` | the ONE venue-edge module (normalization) | none |
 | `helpers/chatbot.spec.js` | the chat login/stream helper | none |
 | `helpers/keycloak-admin.spec.js` | the Keycloak admin API helper | none |
-| `helpers/layout.spec.js` | the layout settle gate: a panel counts as settled only when it is at rest and its width holds | none |
+| `helpers/layout.spec.js` | the layout settle gates: a panel is settled only at rest, and the fonts gate refuses a pending font load | none |
 | `helpers/route.spec.js` | the route-mock wrapper | none |
 | `helpers/stream-route.spec.js` | the single-sourced SSE envelope: the legacy five-type dialect and the agentic extension (story 2.9) pinned frame by frame | none |
 | `helpers/venue-launch-args.spec.js` | the browser launch-args/venue-mapping helper | none |

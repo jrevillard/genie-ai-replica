@@ -3142,12 +3142,12 @@ describe('beginRunSuite — async run lifecycle (1-8g-v/w)', () => {
     });
     const { run_key, done } = await svc.beginExplainFailures('me', suite._key, {});
     markStaleLease(run_key);
-    const sweepPrev = programSweepReads({ explain: [{ ...__mockDb._stores.okf_head_test_runs[run_key] }] });
+    programSweepReads({ explain: [{ ...__mockDb._stores.okf_head_test_runs[run_key] }] });
     try {
       await svc.sweepInterruptedRuns();
       expect(__mockDb._stores.okf_head_test_runs[run_key].status).toBe('running');
     } finally {
-      restoreQueryMock(sweepPrev);
+      restoreQueryMock(prev);
       releaseExplain();
       // The parked work may fail once released: that is not this pin's subject.
       await done.catch(() => {});

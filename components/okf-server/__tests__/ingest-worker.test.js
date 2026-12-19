@@ -3046,13 +3046,102 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
       ],
       [{ index_status: 'failed', chunk_count: 0 }]
     );
-    // The CAS matched nothing: another replica owns the row now.
+    // The CAS matched nothing — and this release's CAS carries the status
+    // filter, so the miss is UNATTRIBUTABLE: the lease was lost, the row
+    // was re-ingested (our claim still holds it), or the row is gone (a
+    // bundle retract deletes meta rows). The wording must name the miss and
+    // those causes, never a replica takeover (#2945).
     refuseReleases();
     const res = await worker._processOneJob();
     expect(res.outcome).toBe('failed');
     const warned = logger.warn.mock.calls.map((c) => String(c[0]));
-    expect(warned.some((m) => m.includes('the reset did NOT land'))).toBe(true);
     expect(warned.some((m) => m.includes('reset to parsed for ONE retry'))).toBe(false);
+    // The reset path's own wording names the CAS miss and the causes — a
+    // re-ingested row, not only a lost lease.
+    expect(warned.some((m) => m.includes('the reset did NOT land') && m.includes('the row is gone'))).toBe(true);
+    // The release's own refusal line states the miss, not a takeover: every
+    // line carrying the honest miss wording carries no 'another replica'.
+    expect(warned.some((m) => m.includes('claim release refused — the CAS matched no row'))).toBe(true);
+    expect(
+      warned.filter((m) => m.includes('the CAS matched no row')).every((m) => !m.includes('another replica'))
+    ).toBe(true);
+  });
+
+  test('a LEGACY claim answers before the status filter on the reset release', async () => {
+    // The probe is EVIDENCE and runs before the filter branch (#2945): a
+    // legacy pre-lease claim that defeats the filtered CAS is a LEGACY
+    // answer — attributable — not the unattributable no_match. Were the
+    // branches reordered, this row would be answered no_match and the
+    // legacy wording would never reach the reset path.
+    programQueries(
+      [
+        {
+          repo_id: REPO,
+          concept_id: 'reindexed-legacy',
+          graph_name: `OKF_${REPO}`,
+          frontmatter: {},
+          body: '# r',
+          last_good_index_at: '2026-09-01T00:00:00.000Z'
+        }
+      ],
+      [{ index_status: 'failed', chunk_count: 0 }]
+    );
+    const programmed = mockDb.query.getMockImplementation();
+    mockDb.query.mockImplementation(async (q) => {
+      const text = queryText(q);
+      if (text.includes('nonce ==') && text.includes('UPDATE m WITH MERGE')) {
+        return { all: async () => [] }; // the filtered release CAS misses
+      }
+      if (text.includes('nonce ==')) {
+        return { all: async () => [{ legacy: true }] }; // the probe: a pre-lease claim holds the row
+      }
+      return programmed(q);
+    });
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('failed');
+    const warned = logLines().map((l) => l.message);
+    expect(warned.some((m) => m.includes('the reset did NOT land') && m.includes('legacy pre-lease claim'))).toBe(true);
+    expect(warned.some((m) => m.includes('the CAS matched no row'))).toBe(false);
+  });
+
+  test('a FAILED legacy-claim probe on the filtered reset names the unattributable answer', async () => {
+    // The filter branch's conservative answer is no_match, never a lost
+    // lease (#2945) — so the probe-failure hedge on THIS path must name
+    // that answer. The shared probe's nonce-only wording ("answered as a
+    // lost lease") beside a no-match line would contradict itself in the
+    // operator's log, two lines apart.
+    programQueries(
+      [
+        {
+          repo_id: REPO,
+          concept_id: 'reindexed-probe-blip',
+          graph_name: `OKF_${REPO}`,
+          frontmatter: {},
+          body: '# r',
+          last_good_index_at: '2026-09-01T00:00:00.000Z'
+        }
+      ],
+      [{ index_status: 'failed', chunk_count: 0 }]
+    );
+    const programmed = mockDb.query.getMockImplementation();
+    mockDb.query.mockImplementation(async (q) => {
+      const text = queryText(q);
+      if (text.includes('nonce ==') && text.includes('UPDATE m WITH MERGE')) {
+        return { all: async () => [] }; // the filtered release CAS misses
+      }
+      if (text.includes('nonce ==')) {
+        throw new Error('arangodb blip'); // the legacy-claim probe cannot run
+      }
+      return programmed(q);
+    });
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('failed');
+    const warned = logLines().map((l) => l.message);
+    expect(
+      warned.some((m) => m.includes('the legacy-claim probe failed — the miss is answered as unattributable'))
+    ).toBe(true);
+    expect(warned.some((m) => m.includes('the CAS matched no row'))).toBe(true);
+    expect(warned.some((m) => m.includes('the refusal is answered as a lost lease'))).toBe(false);
   });
 
   test('the 429 un-count is conditional on the lease token too', async () => {

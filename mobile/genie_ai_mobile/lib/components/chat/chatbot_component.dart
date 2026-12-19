@@ -1253,7 +1253,8 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// answer — is replaced, not stacked under a second attempt, so no
   /// half of it leaks into the re-ask's context. The saved halves of a
   /// persisted pair are deleted from the server after the re-ask is out,
-  /// so a reload cannot show the old pair beside its replacement.
+  /// so a reload cannot show the old pair beside its replacement unless
+  /// the cleanup delete itself fails.
   ///
   /// The question is read off the turn's OWN user message, not a stamp
   /// on the answer: `actualContent` is the wire text a quick-help card
@@ -3087,8 +3088,15 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         }
         // The server no longer holds this half: the unsaved-changes count
         // follows, or the re-ask's replacement reads as already saved and
-        // a navigation away discards it without the confirm dialog.
-        if (_lastSavedMessageCount > 0) _lastSavedMessageCount--;
+        // a navigation away discards it without the confirm dialog. Only
+        // for the conversation the halves belong to: a delete that lands
+        // after a conversation switch must not decrement the NEW one's
+        // count.
+        if (_currentConversationId?.replaceFirst('conversations/', '') ==
+                conversationId &&
+            _lastSavedMessageCount > 0) {
+          _lastSavedMessageCount--;
+        }
       } catch (e) {
         // Best effort, like the web twin: the pair is gone locally and the
         // re-ask is out; a failed cleanup only leaves the server copy to

@@ -555,6 +555,46 @@ void main() {
     expect(mock.deletedPaths[1], endsWith('/messages/a-1'));
   });
 
+  testWidgets('a retry leaves the replacement counted as unsaved', (
+    tester,
+  ) async {
+    final c1 = StreamController<Uint8List>();
+    final c2 = StreamController<Uint8List>();
+    final mock = _RestoredDeletingMockClient(
+      tree,
+      controllers: [c1, c2],
+      conversationMessages: const [
+        {'_key': 'u-1', 'sender': 'user', 'content': 'permit question'},
+        {
+          '_key': 'a-1',
+          'sender': 'assistant',
+          'content': 'partial answer',
+          'metadata': {'answer_interrupted': true},
+        },
+      ],
+    );
+    final chatKey = await mount(tester, mock);
+    await chatKey.currentState!.loadConversation('conv-1');
+    await tester.pumpAndSettle();
+
+    await tapRetry(tester);
+    c2.add(
+      frames([
+        {'type': 'chunk', 'content': 'the new answer'},
+        {'type': 'done', 'queryId': 'q-2'},
+      ]),
+    );
+    // Not awaited: the done future waits for a listener to drain.
+    c2.close();
+    await tester.pumpAndSettle();
+
+    // The removed halves left the server: the replacement is not saved,
+    // so switching conversations must ask first.
+    chatKey.currentState!.loadConversation('conv-2');
+    await tester.pumpAndSettle();
+    expect(find.text('Load Conversation?'), findsOneWidget);
+  });
+
   testWidgets('a retry of an unsaved turn deletes nothing', (tester) async {
     final c1 = StreamController<Uint8List>();
     final c2 = StreamController<Uint8List>();

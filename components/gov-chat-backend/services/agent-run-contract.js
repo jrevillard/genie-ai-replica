@@ -565,7 +565,8 @@ const cutLogText = (text) => {
  * The cut never splits a surrogate pair. ONE home — every upstream-refusal
  * branch that logs a body on either entry logs it here (log sites spread
  * the fragment), so the shape test and the bound cannot drift between them.
- * @param {Object|null} parsed - The parsed upstream body (null when not JSON).
+ * @param {Object|string|number|null} parsed - The parsed upstream body (a JSON
+ *   scalar parse rides `body_text` like an unparsable body; null when not JSON).
  * @param {string} text - The raw upstream body text.
  * @returns {{body: Object}|{body_text: string}}
  */

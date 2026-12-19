@@ -934,6 +934,14 @@ describe('POST /api/queries/stream — pre-stream refusals (JSON, before any SSE
 
     expect(response.status).toBe(422);
     expect(response.body).toEqual({ error: 'invalid_run_request', message: 'deadline_ms must be positive' });
+    // The logged body rides the same bounded home as every other refusal
+    // branch — the spread wiring is what this pins (a site reverted to
+    // `body:` would nest the fragment and every body query would miss it).
+    const { logger } = require('../mocks/shared-lib');
+    expect(logger.warn).toHaveBeenCalledWith(
+      'AgentFrameWriter.run_request_invalid',
+      expect.objectContaining({ body: expect.objectContaining({ error: 'invalid_run_request' }) })
+    );
     expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
   });
 
@@ -2877,6 +2885,18 @@ describe('proxyAgentRun — client disconnect mid-run (res.on close)', () => {
 
       expect(res.jsonBody).toEqual(body);
       expect(res.statusCode).toBe(status);
+      // The logged body rides the same bounded home as every other refusal
+      // branch — the spread wiring is what this pins (a site reverted to
+      // `body:` would nest the fragment and every body query would miss it).
+      const { logger } = require('../mocks/shared-lib');
+      expect(logger.warn).toHaveBeenCalledWith(
+        'AgentFrameWriter.pause_gate_refused',
+        expect.objectContaining({
+          queryId: expect.any(String),
+          status,
+          body: expect.objectContaining({ error: body.error })
+        })
+      );
     }
   });
 });

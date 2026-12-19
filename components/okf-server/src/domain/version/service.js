@@ -35,7 +35,6 @@
 const { assertPort } = require('../port-check');
 const { PORT_MEMBERS } = require('../../ports/version-store');
 
-
 const TRIGGERS = ['manual', 'publish', 'crawl'];
 
 class VersionError extends Error {

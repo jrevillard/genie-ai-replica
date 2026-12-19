@@ -36,7 +36,10 @@ describe('adapters/arangodb audit-store', () => {
 
   test('listByAction binds the action + limit and returns the cursor rows', async () => {
     const db = createMockDb();
-    const rows = [{ ts: 't2', action: 'repo.publish' }, { ts: 't1', action: 'repo.publish' }];
+    const rows = [
+      { ts: 't2', action: 'repo.publish' },
+      { ts: 't1', action: 'repo.publish' }
+    ];
     const { issued } = captureQueries(db, [rows]);
     const store = createAuditStore({ getDb: async () => db });
     await expect(store.listByAction({ action: 'repo.publish', limit: 10 })).resolves.toBe(rows);

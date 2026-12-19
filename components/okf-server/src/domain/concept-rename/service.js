@@ -50,7 +50,6 @@ function deriveConceptId(slugify, newName) {
   return slug || null;
 }
 
-
 function createConceptRename(deps) {
   const { store, repoFacet, audit, logger, withSpan, slugify, workingGraphName } = deps;
   assertPort(store, 'concept-rename-store', PORT_MEMBERS);

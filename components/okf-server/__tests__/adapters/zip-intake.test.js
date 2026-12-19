@@ -19,7 +19,7 @@ function zipOf(files) {
 describe('adapters/zip zip-intake', () => {
   test('projects every entry with a LAZY getData that decodes UTF-8', () => {
     const { parseZipEntries } = createZipIntake();
-    const entries = parseZipEntries(zipOf({ 'a/concept.md': '# alpha', 'b.txt': 'beta', 'dir/' : '' }));
+    const entries = parseZipEntries(zipOf({ 'a/concept.md': '# alpha', 'b.txt': 'beta', 'dir/': '' }));
     expect(entries.map((e) => e.entryName).sort()).toEqual(['a/concept.md', 'b.txt', 'dir/']);
     const byName = Object.fromEntries(entries.map((e) => [e.entryName, e]));
     expect(byName['dir/'].isDirectory).toBe(true);
@@ -47,10 +47,7 @@ describe('adapters/zip zip-intake', () => {
     jest.doMock('adm-zip', () => {
       return class {
         constructor() {
-          const err = [
-            { message: 'Duplicate entry name "dup.md"' },
-            { message: 'Duplicate entry name "dup.md"' }
-          ];
+          const err = [{ message: 'Duplicate entry name "dup.md"' }, { message: 'Duplicate entry name "dup.md"' }];
           throw err;
         }
         getEntries() {

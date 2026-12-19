@@ -20,12 +20,12 @@ describe('repository model: the pure seams', () => {
     expect(() => decodeCursor('not-base64url!!')).toThrow(RepoError);
     // The degenerate-cursor refusal (#2900): an empty ts or id is INVALID, not
     // "no filter" — a cursor carrying '' would replay page 1 forever.
-    expect(() =>
-      decodeCursor(Buffer.from(JSON.stringify({ ts: '', id: 'x' })).toString('base64url'))
-    ).toThrow(RepoError);
-    expect(() =>
-      decodeCursor(Buffer.from(JSON.stringify({ ts: 'x', id: '' })).toString('base64url'))
-    ).toThrow(RepoError);
+    expect(() => decodeCursor(Buffer.from(JSON.stringify({ ts: '', id: 'x' })).toString('base64url'))).toThrow(
+      RepoError
+    );
+    expect(() => decodeCursor(Buffer.from(JSON.stringify({ ts: 'x', id: '' })).toString('base64url'))).toThrow(
+      RepoError
+    );
     try {
       decodeCursor(Buffer.from(JSON.stringify({ ts: 3, id: 'x' })).toString('base64url'));
       throw new Error('should have thrown');

@@ -16,7 +16,6 @@ const { PORT_MEMBERS } = require('../../ports/graph-retract-store');
 
 const GRAPH_SUFFIXES = ['_SOURCE', '_ENTITY', '_HAS_SOURCE', '_LINKS_TO'];
 
-
 /**
  * D-C (#981, David's Stage-1 ruling): drop the repo's per-repo GRAPHS ONLY —
  * the graph definitions + their member collections (+ any orphaned tables).

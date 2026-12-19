@@ -27,7 +27,6 @@
 const { assertPort } = require('../port-check');
 const { PORT_MEMBERS } = require('../../ports/graph-lifecycle-store');
 
-
 const GRAPH_SUFFIXES = ['_SOURCE', '_ENTITY', '_HAS_SOURCE', '_LINKS_TO'];
 
 class GraphLifecycleError extends Error {

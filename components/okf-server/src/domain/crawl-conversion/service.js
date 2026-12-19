@@ -28,7 +28,6 @@ const { assertPort } = require('../port-check');
 const { PORT_MEMBERS } = require('../../ports/crawl-conversion-store');
 const { PORT_MEMBERS: STREAM_PORT_MEMBERS } = require('../../ports/crawl-source-stream');
 
-
 // The cross-replica lease vocabulary (#2482): the shared primitives name every
 // rule once, so the shim's writer and the sweep's reader cannot drift.
 

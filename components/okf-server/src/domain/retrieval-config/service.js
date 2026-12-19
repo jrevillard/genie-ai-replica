@@ -56,7 +56,6 @@ const AUDIT_REPO = '_system';
 // reads back — Story 10.7).
 const CONFIG_AUDIT_ACTION = 'system.retrieval_config.update';
 
-
 /**
  * Env boot defaults → raw wire-shape (then sanitized like every other source).
  * The env object arrives injected (C3).

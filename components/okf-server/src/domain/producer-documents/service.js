@@ -17,7 +17,6 @@
 const { assertPort } = require('../port-check');
 const { PORT_MEMBERS } = require('../../ports/producer-documents-store');
 
-
 const MIN_SEGMENT_CHARS = 200; // smaller sections merge into the previous one
 
 /** T6-lite (David, 2026-09-29: "I expected to see multiple markdown concept

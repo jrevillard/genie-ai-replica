@@ -59,12 +59,8 @@ describe('adapters/http keycloak-admin', () => {
 
   test('a 401 invalidates the minter and retries ONCE with a fresh token', async () => {
     const { fetchImpl, minter, deps } = makeDeps();
-    minter.getToken
-      .mockResolvedValueOnce('stale')
-      .mockResolvedValueOnce('fresh');
-    fetchImpl
-      .mockResolvedValueOnce(responseOf(401, 'expired'))
-      .mockResolvedValueOnce(responseOf(200, '{"fine":1}'));
+    minter.getToken.mockResolvedValueOnce('stale').mockResolvedValueOnce('fresh');
+    fetchImpl.mockResolvedValueOnce(responseOf(401, 'expired')).mockResolvedValueOnce(responseOf(200, '{"fine":1}'));
     const port = createKeycloakAdmin(deps);
     const out = await port.call('get', '/groups');
     expect(minter.invalidate).toHaveBeenCalledTimes(1);

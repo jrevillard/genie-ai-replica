@@ -21,11 +21,7 @@
  * @returns {string[]} placeholder names, without the sigil
  */
 function valuePlaceholders(queryText) {
-  return [
-    ...new Set(
-      [...String(queryText || '').matchAll(/(?<!@)@([A-Za-z_][A-Za-z0-9_]*)/g)].map((m) => m[1])
-    )
-  ];
+  return [...new Set([...String(queryText || '').matchAll(/(?<!@)@([A-Za-z_][A-Za-z0-9_]*)/g)].map((m) => m[1]))];
 }
 
 /**
@@ -37,9 +33,7 @@ function valuePlaceholders(queryText) {
  */
 function unboundValuePlaceholders(queryText, bindVars) {
   const vars = bindVars || {};
-  return valuePlaceholders(queryText).filter(
-    (name) => !Object.prototype.hasOwnProperty.call(vars, name)
-  );
+  return valuePlaceholders(queryText).filter((name) => !Object.prototype.hasOwnProperty.call(vars, name));
 }
 
 /**

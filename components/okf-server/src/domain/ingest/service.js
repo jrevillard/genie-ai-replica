@@ -17,7 +17,6 @@
 const { assertPort } = require('../port-check');
 const { PORT_MEMBERS } = require('../../ports/ingest-store');
 
-
 /** Caller-supplied labels with an ACL prefix are NEVER trusted — the
  * orchestrator is the sole injector (a caller must not re-scope concepts). */
 const ACL_LABEL_RE = /^t:|^r:|^d:/i;

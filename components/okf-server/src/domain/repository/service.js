@@ -60,7 +60,7 @@ function createRepositoryService(deps) {
   // strips it through the shared vocabulary, injected by the host.
   const stripLease = deps.stripLease ? (doc) => deps.stripLease(doc, deps.conversionLeaseField) : null;
   const assertPort = require('../port-check').assertPort;
-const { PORT_MEMBERS } = require('../../ports/repository-store');
+  const { PORT_MEMBERS } = require('../../ports/repository-store');
   assertPort(store, 'repository-store', PORT_MEMBERS);
 
   // MELT — OKF business operations counter (no-op when observability is off).

@@ -547,25 +547,35 @@ const cutLogText = (text) => {
 };
 
 /**
- * The payload for an upstream-body log line: the parsed body when it is a
- * structured value (the client-facing passthrough's own shape test — an
- * array or a scalar is garbage, not an answer), else the raw text's
- * bounded prefix (a body that parsed to a falsy scalar says less than the
- * text it came from). A structured body larger than the bound logs its
- * stringified prefix. The cut never splits a surrogate pair. ONE home —
- * every upstream-refusal branch that logs a body on either entry logs it
- * here, so the shape test and the bound cannot drift between them.
+ * The payload fragment for an upstream-body log line — EXACTLY ONE key on
+ * every line, so a field's type never depends on the upstream body's size
+ * or parsability (#2967, #2969):
+ *
+ * - `body` — the parsed body when it is a structured value (the
+ *   client-facing passthrough's own shape test — an array or a scalar is
+ *   garbage, not an answer) AND its stringified form fits the bound. This
+ *   key is ALWAYS an object.
+ * - `body_text` — a bounded prefix string in every other case: the raw
+ *   text when the body did not parse to an object (a body that parsed to a
+ *   falsy scalar says less than the text it came from), or the stringified
+ *   prefix when a structured body overshoots the bound. This key is ALWAYS
+ *   a cut, surrogate-safe string — its presence is the line's own mark that
+ *   the diagnostic is a text prefix, not a whole answer.
+ *
+ * The cut never splits a surrogate pair. ONE home — every upstream-refusal
+ * branch that logs a body on either entry logs it here (log sites spread
+ * the fragment), so the shape test and the bound cannot drift between them.
  * @param {Object|null} parsed - The parsed upstream body (null when not JSON).
  * @param {string} text - The raw upstream body text.
- * @returns {Object|string}
+ * @returns {{body: Object}|{body_text: string}}
  */
 const loggableUpstreamBody = (parsed, text) => {
   const structured = passthroughBody(parsed);
   if (structured) {
     const full = JSON.stringify(structured);
-    return full.length <= UPSTREAM_LOG_TEXT_CHARS ? structured : cutLogText(full);
+    return full.length <= UPSTREAM_LOG_TEXT_CHARS ? { body: structured } : { body_text: cutLogText(full) };
   }
-  return cutLogText(text);
+  return { body_text: cutLogText(text) };
 };
 
 // The typed 503 refusal bodies the agent service answers, each keeping a log
@@ -575,7 +585,7 @@ const loggableUpstreamBody = (parsed, text) => {
 // budget knob). Any other body — the budget knob's own refusal, and one that
 // did not parse — keeps the consumers' catch-all run-surface name; the true
 // error (the parsed body, or the non-object body's text bounded) rides in the
-// logged `body`.
+// logged `body` / `body_text` (the loggableUpstreamBody JSDoc owns the split).
 const TYPED_503_EVENT_SUFFIXES = ['scope_unavailable', 'identity_provider_unavailable', 'lane_configuration_error'];
 
 /**

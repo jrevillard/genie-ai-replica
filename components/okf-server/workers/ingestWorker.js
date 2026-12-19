@@ -678,7 +678,15 @@ async function _releaseClaim(db, repoId, conceptId, owner, patch = {}, opts = {}
     // the row, and it re-arms at the stale cutoff (#2932). The row is NOT
     // released: the pre-lease claimer may still be draining it, and only
     // the stale cutoff knows the claimer is gone.
-    const legacy = await _probeLegacyClaim(db, repoId, conceptId, 'the refusal is answered as a lost lease');
+    // The fallback wording names the answer the CALLER falls back to: the
+    // filtered release (#2945) answers no_match — never a lost lease — so
+    // its hedge says so, and the nonce-only release keeps its own.
+    const legacy = await _probeLegacyClaim(
+      db,
+      repoId,
+      conceptId,
+      requiredStatus != null ? 'the miss is answered as unattributable' : 'the refusal is answered as a lost lease'
+    );
     if (legacy) {
       logger.warn(
         'Ingest worker: claim release refused — a legacy pre-lease claim (no lease token) holds the row; it re-arms at the stale cutoff',

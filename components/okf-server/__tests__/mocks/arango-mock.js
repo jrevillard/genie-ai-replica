@@ -139,6 +139,9 @@ function createMockDb() {
         }
         delete s[key];
         return { _key: key };
+      }),
+      truncate: jest.fn(async () => {
+        stores[currentName] = {};
       })
     };
     handles[name] = handle;

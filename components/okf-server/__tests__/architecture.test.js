@@ -42,38 +42,30 @@ const KNOWN_HOST_LEGACY_IMPORTS = [
   'src/host/composition.js -> services/scope-authz-service',
   'src/host/composition.js -> services/vllm-model-cache',
   'src/host/composition.js -> services/evaluation-context-service',
+  'src/host/composition.js -> services/repository-service',
+  'src/host/composition.js -> services/concept-meta-service',
+  'src/host/composition.js -> services/pii-service',
+  'src/host/composition.js -> services/ingest-service',
+  'src/host/composition.js -> services/lifecycle-service',
+  'src/host/composition.js -> services/bundle-export-service',
+  'src/host/composition.js -> services/conformance-service',
+  'src/host/composition.js -> services/doc-repo-client',
+  'src/host/composition.js -> services/type-inference-service',
+  'src/host/composition.js -> services/crawl-conversion-service',
+  'src/host/composition.js -> services/head-test-service',
+  'src/host/composition.js -> services/head-suite-service',
+  'src/host/composition.js -> services/studio-draft-service',
+  'src/host/composition.js -> services/ragas-suite-service',
+  'src/host/composition.js -> services/validation-service',
+  'src/host/composition.js -> services/topic-link-authoring-service',
+  'src/host/composition.js -> services/llm-curation-service',
+  'src/host/composition.js -> services/parser-service',
+  'src/host/composition.js -> services/version-service',
+  'src/host/composition.js -> services/graph-lifecycle-service',
   'src/host/http/controllers/internal-controller.js -> services/concept-meta-service',
   'src/host/http/controllers/internal-controller.js -> services/edge-service',
   'src/host/http/controllers/internal-controller.js -> services/service-token',
   'src/host/http/controllers/model-config-controller.js -> services/model-config-service',
-  'src/host/http/controllers/repository-controller.js -> services/access-control-service',
-  'src/host/http/controllers/repository-controller.js -> services/audit-service',
-  'src/host/http/controllers/repository-controller.js -> services/bundle-export-service',
-  'src/host/http/controllers/repository-controller.js -> services/concept-ceiling',
-  'src/host/http/controllers/repository-controller.js -> services/concept-dedup-service',
-  'src/host/http/controllers/repository-controller.js -> services/concept-meta-service',
-  'src/host/http/controllers/repository-controller.js -> services/concept-rename-service',
-  'src/host/http/controllers/repository-controller.js -> services/concept-split-operation',
-  'src/host/http/controllers/repository-controller.js -> services/conformance-service',
-  'src/host/http/controllers/repository-controller.js -> services/crawl-conversion-service',
-  'src/host/http/controllers/repository-controller.js -> services/doc-repo-client',
-  'src/host/http/controllers/repository-controller.js -> services/evaluation-context-service',
-  'src/host/http/controllers/repository-controller.js -> services/head-suite-service',
-  'src/host/http/controllers/repository-controller.js -> services/head-test-service',
-  'src/host/http/controllers/repository-controller.js -> services/ingest-service',
-  'src/host/http/controllers/repository-controller.js -> services/lifecycle-service',
-  'src/host/http/controllers/repository-controller.js -> services/llm-curation-service',
-  'src/host/http/controllers/repository-controller.js -> services/parser-service',
-  'src/host/http/controllers/repository-controller.js -> services/pii-service',
-  'src/host/http/controllers/repository-controller.js -> services/producer-service',
-  'src/host/http/controllers/repository-controller.js -> services/ragas-suite-service',
-  'src/host/http/controllers/repository-controller.js -> services/repository-service',
-  'src/host/http/controllers/repository-controller.js -> services/scope-authz-service',
-  'src/host/http/controllers/repository-controller.js -> services/studio-draft-service',
-  'src/host/http/controllers/repository-controller.js -> services/topic-link-authoring-service',
-  'src/host/http/controllers/repository-controller.js -> services/type-inference-service',
-  'src/host/http/controllers/repository-controller.js -> services/validation-service',
-  'src/host/http/controllers/repository-controller.js -> services/version-service',
   'src/host/http/controllers/retrieval-config-controller.js -> services/retrieval-config-service',
   'src/host/http/middleware/require-scope.js -> services/audit-service',
   'src/host/http/middleware/require-scope.js -> services/scope-authz-service',
@@ -446,16 +438,19 @@ describe('architecture: import boundaries', () => {
     }
   });
 
-  test('H1: only the composition root (main.js) requires src/adapters', () => {
+  test('H1: only the composition roots (main.js + the D1 barrel) require src/adapters', () => {
     // The composition root is the ONE place that builds connectors. A host
     // module that requires an adapter directly bypasses it (and, before this
     // rule, nothing over the use-case services said so).
     const host = path.join(ROOT, 'src', 'host');
     const adapters = path.join(ROOT, 'src', 'adapters');
-    const compositionRoot = path.join(host, 'main.js');
+    // D4: composition.js is the per-service composition root — the barrel
+    // composes the dissolved dedup/rename stores itself. main.js stays the
+    // app-boot root. Anything else under src/host is an offender.
+    const compositionRoots = [path.join(host, 'main.js'), path.join(host, 'composition.js')];
     const offenders = [];
     for (const file of walk(host)) {
-      if (file === compositionRoot) continue;
+      if (compositionRoots.includes(file)) continue;
       const code = stripComments(fs.readFileSync(file, 'utf8'));
       const re = /require\(\s*['"]([^'"]+)['"]\s*\)/g;
       let m;

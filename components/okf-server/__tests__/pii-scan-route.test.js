@@ -18,7 +18,7 @@ jest.mock('../shared-lib/logger', () => ({
   logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }
 }));
 
-const ctrl = require('../src/host/http/controllers/repository-controller');
+const ctrl = require('../src/host/composition').createRepositoryController();
 const repoService = require('../services/repository-service');
 const piiService = require('../services/pii-service');
 

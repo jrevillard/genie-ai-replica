@@ -28,11 +28,9 @@ jest.mock('../services/pii-service');
 // #1577 story 1 — the per-concept split operation is auto-mocked: the route
 // test is an HTTP-layer concern (scope chain + pass-through shape); the
 // operation itself is unit-tested in concept-split-operation.test.js.
-jest.mock('../services/concept-split-operation');
 // #2232 — the dedup analysis/prune service is auto-mocked: the route tests
 // are HTTP-layer concerns (scope chain + pass-through shape); the grouping
 // itself is unit-tested in concept-dedup.test.js.
-jest.mock('../services/concept-dedup-service');
 // ingest-service is mocked further down (line 296) — that factory is the
 // authoritative one and already includes `resplitRepo` for Story #978.
 
@@ -40,7 +38,8 @@ const request = require('supertest');
 const { createApp } = require('../src/host/main');
 const keycloakAuthService = require('../shared-lib/keycloak-auth-service');
 const repoService = require('../services/repository-service');
-const dedupService = require('../services/concept-dedup-service');
+const dedupService = require('../src/host/composition').dedupService;
+for (const m of ['startAnalysis', 'getAnalysisJob', 'pruneDuplicates']) jest.spyOn(dedupService, m);
 
 const TOKEN = 'Bearer test-token';
 
@@ -428,7 +427,8 @@ jest.mock('../services/version-service', () => ({
   TRIGGERS: ['manual', 'publish', 'crawl']
 }));
 const ingestService = require('../services/ingest-service');
-const splitOperation = require('../services/concept-split-operation');
+const splitOperation = require('../src/host/composition').splitOperation;
+for (const m of ['splitConcept', 'previewConceptSplit']) jest.spyOn(splitOperation, m);
 const auditService = require('../services/audit-service');
 const versionService = require('../services/version-service');
 const crawlConversionService = require('../services/crawl-conversion-service');

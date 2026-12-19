@@ -18,6 +18,7 @@
 // consumed through the shim objects here, NEVER re-composed.
 
 const { logger } = require('../../shared-lib/logger');
+const { withSpan } = require('../../shared-lib/tracing');
 const { createAccessHolders } = require('../domain/access/holders');
 const { parsePositiveInt } = require('../../shared-lib/validation-utils');
 const { createBudgetMirror } = require('../domain/concept-ceiling/budget-mirror');
@@ -33,6 +34,29 @@ const aclGate = () => require('../../services/access-control-service');
 const auditService = () => require('../../services/audit-service');
 const producerService = () => require('../../services/producer-service');
 const evalCtxService = () => require('../../services/evaluation-context-service');
+// D4 (#2711): the repository surface's shims — same lazy-accessor doctrine.
+// Each is a lazy Proxy itself; requiring it at factory-call time is the
+// same first-touch moment the legacy wiring had.
+const repoService = () => require('../../services/repository-service');
+const conceptMetaService = () => require('../../services/concept-meta-service');
+const piiService = () => require('../../services/pii-service');
+const ingestService = () => require('../../services/ingest-service');
+const lifecycleService = () => require('../../services/lifecycle-service');
+const bundleExportService = () => require('../../services/bundle-export-service');
+const conformanceService = () => require('../../services/conformance-service');
+const docRepoClient = () => require('../../services/doc-repo-client');
+const typeInference = () => require('../../services/type-inference-service');
+const crawlConversionService = () => require('../../services/crawl-conversion-service');
+const headTestService = () => require('../../services/head-test-service');
+const headSuiteService = () => require('../../services/head-suite-service');
+const studioDraftService = () => require('../../services/studio-draft-service');
+const ragasSuiteService = () => require('../../services/ragas-suite-service');
+const validationService = () => require('../../services/validation-service');
+const topicLinkAuthoring = () => require('../../services/topic-link-authoring-service');
+const llmCuration = () => require('../../services/llm-curation-service');
+const parserService = () => require('../../services/parser-service');
+const versionService = () => require('../../services/version-service');
+const graphLifecycleService = () => require('../../services/graph-lifecycle-service');
 
 let _holders = null;
 function buildHolders() {
@@ -116,6 +140,108 @@ function ceilingService() {
   return _ceiling;
 }
 
+// D4: the three shims whose LAST production consumer was the repository
+// controller DISSOLVE — the barrel composes them fresh from their domain
+// factories with byte-parity legs (lazy memoized, one instance per
+// process; their tests re-point to these getters).
+let _dedup = null;
+let _rename = null;
+let _split = null;
+// #1827: the origin-availability cache is ONE Map per process (the review
+// catch: enclosed in the factory it minted one per router, splitting the
+// TTL window). Composed here, injected once.
+const originAvailabilityCache = new Map();
+function dedupService() {
+  if (!_dedup) {
+    const nodeCrypto = require('node:crypto');
+    const dbService = require('../../shared-lib/db-connection-service');
+    const { createJobRegistry } = require('../domain/import/job-registry');
+    const { createConceptDedup } = require('../domain/concept-dedup/service');
+    const { createConceptDedupStore } = require('../adapters/arangodb/concept-dedup-store');
+    _dedup = createConceptDedup({
+      store: createConceptDedupStore({ getDb: () => dbService.getConnection('default') }),
+      jobs: createJobRegistry({ prefix: 'dd', mintSuffix: () => require('node:crypto').randomUUID().slice(0, 6) }),
+      nearDupFinder: validationService().findNearDuplicateGroupsDetailed,
+      deleteConcept: (...args) => ingestService().deleteConcept(...args),
+      audit: auditService(),
+      logger,
+      withSpan,
+      sha256Hex: (s) => nodeCrypto.createHash('sha256').update(s).digest('hex')
+    });
+  }
+  return _dedup;
+}
+function renameService() {
+  if (!_rename) {
+    const dbService = require('../../shared-lib/db-connection-service');
+    const { slugify } = require('../domain/repository/slug');
+    const { workingGraphName } = graphLifecycleService();
+    const { createConceptRename } = require('../domain/concept-rename/service');
+    const { createConceptRenameStore } = require('../adapters/arangodb/concept-rename-store');
+    _rename = createConceptRename({
+      store: createConceptRenameStore({ getDb: () => dbService.getConnection('default') }),
+      repoFacet: repoService(),
+      audit: auditService(),
+      workingGraphName,
+      logger,
+      withSpan,
+      slugify
+    });
+  }
+  return _rename;
+}
+function splitOperation() {
+  if (!_split) {
+    const { createConceptSplitOperation } = require('../domain/concept-split/operation');
+    _split = createConceptSplitOperation({
+      logger,
+      env: process.env,
+      nowIso: () => new Date().toISOString(),
+      metaService: conceptMetaService(),
+      piiService: piiService(),
+      extractConceptLinks: (...args) => parserService().extractConceptLinks(...args),
+      effectiveCeiling: (...args) => ceilingService().effectiveCeiling(...args),
+      conceptTooLargeError: (...args) => ceilingService().conceptTooLargeError(...args),
+      workingGraphName: (...args) => graphLifecycleService().workingGraphName(...args)
+    });
+  }
+  return _split;
+}
+
+function createRepositoryController() {
+  return require('./http/controllers/repository-controller').createRepositoryController({
+    repoService: repoService(),
+    accessControlService: aclGate(),
+    conceptMetaService: conceptMetaService(),
+    piiService: piiService(),
+    ingestService: ingestService(),
+    dedupService: dedupService(),
+    splitOperation: splitOperation(),
+    versionService: versionService(),
+    auditService: auditService(),
+    conceptRenameService: renameService(),
+    parserService: parserService(),
+    scopeAuthzService: scopeAuthz(),
+    lifecycleService: lifecycleService(),
+    bundleExportService: bundleExportService(),
+    conformanceService: conformanceService(),
+    docRepoClient: docRepoClient(),
+    typeInference: typeInference(),
+    crawlConversionService: crawlConversionService(),
+    producerService: producerService(),
+    headTestService: headTestService(),
+    evaluationContextService: evalCtxService(),
+    headSuiteService: headSuiteService(),
+    studioDraftService: studioDraftService(),
+    ragasSuiteService: ragasSuiteService(),
+    validationService: validationService(),
+    topicLinks: topicLinkAuthoring(),
+    llmCuration: llmCuration(),
+    conceptCeiling: ceilingService(),
+    originAvailabilityCache
+  });
+}
+
 function createCeilingController() {
   return require('./http/controllers/ceiling-controller').createCeilingController({
     ceiling: ceilingService(),
@@ -156,5 +282,15 @@ module.exports = {
     return ceilingService();
   },
   createCeilingController,
-  createEvaluationContextController
+  createEvaluationContextController,
+  get dedupService() {
+    return dedupService();
+  },
+  get renameService() {
+    return renameService();
+  },
+  get splitOperation() {
+    return splitOperation();
+  },
+  createRepositoryController
 };

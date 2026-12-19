@@ -4,9 +4,11 @@
 // (the admin transport suite's users AND the token doc-repo accepts), uploads
 // one small file to doc-repo, and writes the env the suites read.
 //
-// Inputs (env): KEYCLOAK_URL, DOCREPO_URL, KEYCLOAK_ADMIN_USER,
-// KEYCLOAK_ADMIN_PASSWORD, DOCREPO_EXPECTED_ISSUER (the issuer doc-repo
-// validates against), OUT_ENV_FILE (default: docrepo.env).
+// Inputs (env): KEYCLOAK_URL, DOCREPO_URL, OKF_IT_KC_ADMIN_USER,
+// OKF_IT_KC_ADMIN_PASSWORD (a job-local name: KEYCLOAK_ADMIN_PASSWORD is a
+// real deployment secret at project level and overrides the job's value in
+// the job container while the service keeps the YAML one), DOCREPO_EXPECTED_ISSUER
+// (the issuer doc-repo validates against), OUT_ENV_FILE (default: docrepo.env).
 // Writes OUT_ENV_FILE as shell assignments: DOCREPO_TEST_URL,
 // DOCREPO_TEST_TOKEN, DOCREPO_TEST_FILE_ID, KEYCLOAK_TEST_URL,
 // KEYCLOAK_TEST_ADMIN_PASSWORD.
@@ -15,8 +17,8 @@ const fs = require('node:fs');
 
 const KC = process.env.KEYCLOAK_URL;
 const DOCREPO = process.env.DOCREPO_URL;
-const ADMIN_USER = process.env.KEYCLOAK_ADMIN_USER || 'admin';
-const ADMIN_PASSWORD = process.env.KEYCLOAK_ADMIN_PASSWORD || '';
+const ADMIN_USER = process.env.OKF_IT_KC_ADMIN_USER || 'admin';
+const ADMIN_PASSWORD = process.env.OKF_IT_KC_ADMIN_PASSWORD || '';
 const ISSUER = process.env.DOCREPO_EXPECTED_ISSUER || `${KC}/realms/genie`;
 const OUT = process.env.OUT_ENV_FILE || 'docrepo.env';
 

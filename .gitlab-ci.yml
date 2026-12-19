@@ -4667,8 +4667,12 @@ test:okf-server-integration:
     KC_BOOTSTRAP_ADMIN_PASSWORD: ci-keycloak-placeholder
     KC_SERVER_ASYNC_BOOTSTRAP: "false"
     KEYCLOAK_URL: "http://keycloak:8080"
-    KEYCLOAK_ADMIN_USER: "admin"
-    KEYCLOAK_ADMIN_PASSWORD: "ci-keycloak-placeholder"
+    # Job-local names, NOT KEYCLOAK_ADMIN_*: the project defines those for the
+    # real deployment and its values override the job's in the job container
+    # (service containers keep the YAML ones - the asymmetry that broke the
+    # admin grant while the Keycloak admin was correct all along).
+    OKF_IT_KC_ADMIN_USER: "admin"
+    OKF_IT_KC_ADMIN_PASSWORD: "ci-keycloak-placeholder"
     DOCREPO_URL: "http://doc-repo:3001"
     DOCREPO_EXPECTED_ISSUER: "http://keycloak:8080/realms/genie"
   before_script:

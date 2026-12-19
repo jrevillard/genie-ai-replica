@@ -14,6 +14,10 @@ const { createAuthenticatedState } = require('../fixtures/store-state');
 const enChatbot = require('../../i18n/locales/en.js').default.chatbot;
 const { realI18nMock } = require('../helpers/realI18n');
 const { installFrameStub, runFrames, restoreFrameStub } = require('../helpers/rafFrameStub');
+// The REAL primitive definition — the stub the file mounts under is created
+// FOR this definition, so findAllComponents(DsButton) locates the stub
+// instances and their props without un-stubbing anything.
+const DsButton = require('../../components/ds/Button.vue').default;
 
 // ---------------------------------------------------------------------------
 // Service mocks (closure-based refs for per-test control)
@@ -7329,6 +7333,38 @@ describe('W9 browse affordance (answer cards)', () => {
         { call_index: 0, approve: true }
       ]);
       wrapper.unmount();
+    });
+
+    it('the decision actions render the design-system button, not a native bypass (#2825)', async () => {
+      // Production mutation flipped red: hand-styled native <button>s
+      // outside the design system drift from every theme change — the
+      // pause actions must render DsButton, carrying the variant that
+      // says which decision is the affirmative one. The stub the file
+      // mounts under renders no DsButton classes, so the guard asserts
+      // the PROPS the primitive was given (the stub's own vocabulary).
+      const wrapper = await mountWithPause(APPROVAL_PAUSE);
+      const card = wrapper.findAll('[data-testid="answer-card"]').at(-1);
+      const pauseCard = card.find('[data-testid="agent-pause-card"]');
+      const actions = pauseCard.findAllComponents(DsButton);
+      expect(actions.length).toBe(2);
+      const variantByHandle = {};
+      actions.forEach((button) => {
+        variantByHandle[button.attributes('data-testid')] = button.props('variant');
+      });
+      expect(variantByHandle['agent-pause-approve']).toBe('primary');
+      expect(variantByHandle['agent-pause-decline']).toBe('secondary');
+      wrapper.unmount();
+
+      // An input pause renders one DsButton per option, secondary —
+      // never the affirmative variant.
+      const inputWrapper = await mountWithPause(INPUT_PAUSE);
+      const inputCard = inputWrapper.findAll('[data-testid="answer-card"]').at(-1);
+      const inputActions = inputCard.find('[data-testid="agent-pause-card"]').findAllComponents(DsButton);
+      expect(inputActions.length).toBe(INPUT_PAUSE.options.length);
+      inputActions.forEach((button) => {
+        expect(button.props('variant')).toBe('secondary');
+      });
+      inputWrapper.unmount();
     });
 
     it('decline posts approve false (its own mount — the first decision unmounts the card)', async () => {

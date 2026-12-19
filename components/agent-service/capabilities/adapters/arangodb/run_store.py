@@ -266,7 +266,7 @@ class ArangoRunStore:
         try:
             record = await asyncio.to_thread(self._db.collection(_RUNS).get, run_id)
             rows = await asyncio.to_thread(self._db.aql.execute, _ROWS_AQL, bind_vars={"run_id": run_id})
-            rows = list(rows or [])
+            rows = [row for row in rows]
         except Exception as failure:  # noqa: BLE001 - classified to the outage
             raise RunStoreUnavailable(f"the audit read failed: {type(failure).__name__}: {failure}") from failure
         if record is None:
@@ -310,5 +310,5 @@ class ArangoRunStore:
             rows = await asyncio.to_thread(self._db.aql.execute, query, bind_vars=bind_vars)
         except Exception as failure:  # noqa: BLE001 - classified to the outage
             raise RunStoreUnavailable(f"the store {verb} failed: {type(failure).__name__}: {failure}") from failure
-        if not list(rows or []):
+        if not any(True for _ in rows):
             raise RunStoreUnavailable(f"the store {verb} matched nothing (the run record is absent)")

@@ -197,7 +197,7 @@ class ArangoAdmissionLane:
             query=_CLAIM_RENEW_AQL.format(collection=_COLLECTION),
             bind_vars={"key": key, "owner": owner, "now": now, "expires": now + self._fresh_s},
         )
-        return len(list(rows or []))
+        return sum(1 for _ in rows)
 
     async def _insert_claim(self, key: str, owner: str, settled: threading.Event | None = None) -> bool:
         """The never-claimed slot's INSERT; False = the slot is held (the

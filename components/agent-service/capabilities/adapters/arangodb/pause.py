@@ -240,4 +240,4 @@ class ArangoPauseStore:
             )
         except Exception as failure:  # noqa: BLE001 - classified to the outage
             raise PauseUnavailable(f"the pause store {verb} failed: {type(failure).__name__}: {failure}") from failure
-        return len(list(rows or [])) > 0
+        return any(True for _ in rows)

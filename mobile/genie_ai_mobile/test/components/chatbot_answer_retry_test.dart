@@ -558,8 +558,14 @@ void main() {
 
     // One at a time, question first.
     expect(mock.deletedPaths, hasLength(2));
-    expect(mock.deletedPaths[0], endsWith('/messages/u-1'));
-    expect(mock.deletedPaths[1], endsWith('/messages/a-1'));
+    expect(
+      mock.deletedPaths[0],
+      endsWith('/conversations/conv-1/messages/u-1'),
+    );
+    expect(
+      mock.deletedPaths[1],
+      endsWith('/conversations/conv-1/messages/a-1'),
+    );
   });
 
   testWidgets('a retry leaves the replacement counted as unsaved', (
@@ -629,6 +635,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(mock.deletedPaths, hasLength(2));
-    expect(mock.deletedPaths[1], endsWith('/messages/a-1'));
+    expect(
+      mock.deletedPaths[1],
+      endsWith('/conversations/conv-1/messages/a-1'),
+    );
   });
 }

@@ -145,6 +145,11 @@ def assert_helper_agreement():
     (a Go string literal cannot carry `\\.`), and so does this script —
     the two strings compare equal instead of "equivalently".
     """
+    if not HELPER.is_file():
+        return [
+            "the imagePullPolicy helper file is missing at %s — the pull-policy "
+            "rule has no single home" % HELPER.relative_to(REPO_ROOT)
+        ]
     text = HELPER.read_text(encoding="utf-8")
     block = re.search(
         r'define "genieai-umbrella\.imagePullPolicy"(.*?)\{\{-? *end -?\}\}',
@@ -172,7 +177,7 @@ def assert_helper_agreement():
 
 
 def images(rendered):
-    """The (repository, tag, pullPolicy) of every container in a render."""
+    """The (repository, tag, pullPolicy) of every container (init ones too) in a render."""
     found = []
     for document in yaml.safe_load_all(rendered):
         if not document:
@@ -181,7 +186,8 @@ def images(rendered):
         pod_spec = (
             spec.get("template", {}).get("spec", {}) if "template" in spec else spec
         )
-        for container in pod_spec.get("containers", []) or []:
+        containers = (pod_spec.get("containers") or []) + (pod_spec.get("initContainers") or [])
+        for container in containers:
             image = container.get("image")
             if not image:
                 continue

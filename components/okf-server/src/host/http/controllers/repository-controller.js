@@ -198,7 +198,7 @@ const call =
 const adminOpts = (req) => ({ authz: authzForService(req), actor: actorFrom(req) });
 const readOpts = (req) => ({ authz: authzForService(req) });
 // #2335 WI-4a — the bulk ledger's gate reuses the ONE superadmin authority.
-const { requireSuperadminGate } = require('./evaluation-context-controller.js');
+const { requireSuperadminGate } = require('../../composition').createEvaluationContextController();
 
 async function createRepo(req, res, next) {
   try {

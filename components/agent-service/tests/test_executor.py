@@ -170,7 +170,9 @@ def test_a_repository_id_never_answers_for_the_legacy_graph():
         asyncio.run(executor(narrow).read_source(narrow, legacy_target(), BUDGET))
 
 
-def test_the_legacy_read_without_repository_rows_sends_no_ceiling():
+def test_the_legacy_read_without_repository_rows_sends_the_empty_ceiling():
+    """Zero repository rows is the EMPTY fence, never no fence: [] drops
+    attributed chunks while unattributable rows still pass (#2978)."""
     seen = {}
 
     class Chunks:
@@ -180,7 +182,7 @@ def test_the_legacy_read_without_repository_rows_sends_no_ceiling():
 
     bare = ctx(graphs=("GRAPH",), repos=())
     asyncio.run(executor(bare, chunks=Chunks()).read_source(bare, legacy_target(), BUDGET))
-    assert seen["allowed_repos"] is None
+    assert seen["allowed_repos"] == []
 
 
 def test_legacy_read_unknown_file_is_an_insufficiency():

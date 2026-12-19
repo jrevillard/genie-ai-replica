@@ -207,10 +207,11 @@ class AuthorizedExecutor:
                         file_id,
                         budget.max_results,
                         # The ceiling the agent derived - the caller's
-                        # repository ids, or None when it holds none (an empty
-                        # list would narrow the legacy corpus away). The
+                        # repository ids, the EMPTY set included: [] fences
+                        # attributed chunks while unattributable rows still
+                        # pass (None would name no fence at all, #2978). The
                         # service may narrow this set, never widen it.
-                        allowed_repos=sorted(self._authorized_repos) or None,
+                        allowed_repos=sorted(self._authorized_repos),
                     )
                 )
             return metadata_task.result(), chunks_task.result()

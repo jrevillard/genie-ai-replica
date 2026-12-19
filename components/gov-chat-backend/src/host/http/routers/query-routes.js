@@ -263,10 +263,10 @@ module.exports = (queryService) => {
   }
 
   /**
-   * The 500 fallback the four hardened query routes' catch blocks answer
-   * once their typed arms are exhausted: one fixed sentence — the raw text
-   * is already in the catch's own log line (the operator's diagnostic) and
-   * never reaches the client.
+   * The 500 fallback the query routes' catch blocks answer once their typed
+   * arms are exhausted: one fixed sentence — the raw text is already in the
+   * catch's own log line (the operator's diagnostic) and never reaches the
+   * client.
    *
    * @param {Object} res - The response.
    * @returns {void}
@@ -330,7 +330,7 @@ module.exports = (queryService) => {
    *       500:
    *         description: Server error.
    */
-  router.patch('/:queryId/responsetime', async (req, res, next) => {
+  router.patch('/:queryId/responsetime', async (req, res) => {
     try {
       const userId = callerIdOr401(req, res);
       if (userId === null) {
@@ -356,7 +356,7 @@ module.exports = (queryService) => {
       logger.error(`Error updating response time for query ${req.params.queryId}: ${error.message}`, {
         stack: error.stack
       });
-      next(error);
+      respondInternalError(res);
     }
   });
 
@@ -1622,7 +1622,7 @@ module.exports = (queryService) => {
    *       500:
    *         description: Server error
    */
-  router.post('/:queryId/feedback', async (req, res, next) => {
+  router.post('/:queryId/feedback', async (req, res) => {
     try {
       const userId = callerIdOr401(req, res);
       if (userId === null) {
@@ -1639,7 +1639,7 @@ module.exports = (queryService) => {
         return;
       }
       logger.error(`Error adding feedback to query ${req.params.queryId}: ${error.message}`, { stack: error.stack });
-      next(error);
+      respondInternalError(res);
     }
   });
 
@@ -1694,7 +1694,7 @@ module.exports = (queryService) => {
    *       500:
    *         description: Server error.
    */
-  router.patch('/:queryId/answered', async (req, res, next) => {
+  router.patch('/:queryId/answered', async (req, res) => {
     try {
       const userId = callerIdOr401(req, res);
       if (userId === null) {
@@ -1723,7 +1723,7 @@ module.exports = (queryService) => {
         return;
       }
       logger.error(`Error marking query ${req.params.queryId} as answered: ${error.message}`, { stack: error.stack });
-      next(error);
+      respondInternalError(res);
     }
   });
 
@@ -1890,7 +1890,7 @@ module.exports = (queryService) => {
    *       500:
    *         description: Server error
    */
-  router.get('/:queryId/conversations', async (req, res, next) => {
+  router.get('/:queryId/conversations', async (req, res) => {
     try {
       logger.info(`Getting conversations for query ${req.params.queryId}`);
       const userId = req.user?.iss_sub;
@@ -1909,7 +1909,7 @@ module.exports = (queryService) => {
       logger.error(`Error getting conversations for query ${req.params.queryId}: ${error.message}`, {
         stack: error.stack
       });
-      next(error);
+      respondInternalError(res);
     }
   });
 
@@ -1961,7 +1961,7 @@ module.exports = (queryService) => {
    *       500:
    *         description: Server error
    */
-  router.post('/:queryId/conversation', async (req, res, next) => {
+  router.post('/:queryId/conversation', async (req, res) => {
     try {
       const userId = req.user?.iss_sub;
       if (!userId) {
@@ -1987,7 +1987,7 @@ module.exports = (queryService) => {
       logger.error(`Error creating conversation from query ${req.params.queryId}: ${error.message}`, {
         stack: error.stack
       });
-      next(error);
+      respondInternalError(res);
     }
   });
 
@@ -2039,7 +2039,7 @@ module.exports = (queryService) => {
    *       500:
    *         description: Server error
    */
-  router.post('/:queryId/link/:messageId', async (req, res, next) => {
+  router.post('/:queryId/link/:messageId', async (req, res) => {
     try {
       const userId = req.user?.iss_sub;
       if (!userId) {
@@ -2065,7 +2065,7 @@ module.exports = (queryService) => {
       logger.error(`Error linking query ${req.params.queryId} to message ${req.params.messageId}: ${error.message}`, {
         stack: error.stack
       });
-      next(error);
+      respondInternalError(res);
     }
   });
 

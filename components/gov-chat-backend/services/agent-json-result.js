@@ -14,7 +14,7 @@ const {
   SEAM_SPOKE_CUT_MESSAGE,
   AGENT_SERVICE_UNAVAILABLE_MESSAGE,
   AGENT_SERVICE_TIMEOUT_MESSAGE,
-  agentServiceAnsweredMessage,
+  agentServiceCatchAllMessage,
   upstreamFailureStatus,
   createAgentRunAttribution,
   readUpstreamBody,
@@ -362,15 +362,15 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
   if (status !== 200 || !response.data) {
     const { text, parsed } = await readUpstreamBody(response.data, status);
     clearDeadline();
-    // The masked catch-all: the masking rule lives on agentServiceAnsweredMessage
-    // (agent-run-contract.js) — the status is the client-visible fact, the
-    // body stays in this log line.
+    // The masked catch-all: the client-sentence rule lives on
+    // agentServiceCatchAllMessage (agent-run-contract.js) — the body stays
+    // in this log line.
     logger.error('AgentJsonResult.upstream_status_error', {
       queryId,
       status,
       ...loggableUpstreamBody(parsed, text)
     });
-    throw unavailable(agentServiceAnsweredMessage(status), 502);
+    throw unavailable(agentServiceCatchAllMessage(status), 502);
   }
 
   // ── seam aggregation. The stream is finished from the BFF's perspective

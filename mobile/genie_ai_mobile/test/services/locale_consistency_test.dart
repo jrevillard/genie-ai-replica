@@ -280,7 +280,7 @@ void main() {
       // leaves carried, not an exhaustive Manx classifier.
       final markers = RegExp('[āōūŗļņḷṇṃɛɔ\\u0300-\\u036F]');
       final manxWords = RegExp(
-        '(Cha nel|ry-akin|dooarsh|Ersooylt|Tagh|Jeeagh|fockley|chionyallagh|lhieggan)',
+        '\\b(Cha nel|ry-akin|dooarsh|Ersooylt|Tagh|Jeeagh|fockley|chionyallagh|lhieggan)\\b',
         caseSensitive: false,
       );
       final bad = <String>[];
@@ -325,24 +325,33 @@ void main() {
             bad.add('okfBrowser.$key: is the raw English string: $value');
           }
         });
-        final pinnedSingles = <String, String>{
-          'welcomeMessage': 'welcomeMessage',
-          'chatbot.okfConceptTruncated': 'okfConceptTruncated',
-          'chatbot.okfSourceUnavailable': 'okfSourceUnavailable',
-          'chatbot.sourceUnavailable': 'sourceUnavailable',
-          'chatbot.documentOpenError': 'documentOpenError',
-          'chatbot.streamTimeout': 'streamTimeout',
-        };
-        pinnedSingles.forEach((dotted, key) {
+        final pinnedSingles = <String>[
+          'welcomeMessage',
+          'sidebar.okfConceptTruncated',
+          'sidebar.okfSourceUnavailable',
+          'chatbot.sourceUnavailable',
+          'sidebar.documentOpenError',
+          'chatbot.streamTimeout',
+        ];
+        for (final dotted in pinnedSingles) {
           final enValue = resolveDottedKey(en, dotted);
-          if (enValue is! String) return;
+          // A key that vanished from en (or a typo'd path here) would make
+          // the comparison below pass vacuously — the pin names it instead.
+          if (enValue == null) {
+            bad.add('$dotted: not found in en — the pin is vacuous');
+            continue;
+          }
+          if (enValue is! String) {
+            bad.add('$dotted: en value is not a string');
+            continue;
+          }
           final value = resolveDottedKey(manLocale, dotted);
           if (value is! String) {
             bad.add('$dotted: missing in man');
           } else if (value == enValue) {
             bad.add('$dotted: is the raw English string: $value');
           }
-        });
+        }
         expect(bad, isEmpty, reason: 'raw English leaves found in man.dart');
       },
     );

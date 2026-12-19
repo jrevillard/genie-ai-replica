@@ -405,6 +405,12 @@ describe('Locale consistency', () => {
     const en = getLocaleData('en');
     const pinnedKeys = ['okf.validation.loading', 'okf.validation.preview.loading'];
     const offenders = [];
+    // A key that vanished from en would make the comparison below pass
+    // vacuously (undefined === undefined) — the pin names it instead of
+    // staying green over nothing.
+    for (const key of pinnedKeys) {
+      if (typeof get(en, key) !== 'string') offenders.push(`en:${key} is not a string — the pin is vacuous`);
+    }
     for (const locale of localeFiles) {
       if (locale === 'en') continue;
       const data = getLocaleData(locale);
@@ -424,28 +430,44 @@ describe('Locale consistency', () => {
   // the file's original commit is Mandinka throughout. Earlier waves wrote
   // parts of the file in Marshallese (a wrong-identity repair), Twi, Soninke
   // and Manx; re-translating that bulk is a separate campaign. The pins here
-  // hold the ground this change recovered: the validation panel's leaves
-  // must carry Mandinka-compatible orthography — no Marshallese macron
-  // vowels or combining diacritics, no Twi open vowels — and none of the
-  // ASCII-only Marshallese vocabulary the panel historically carried
-  // (macron-free words the character classes above cannot see).
+  // hold the ground this change recovered: the validation panel and the
+  // agent activity/pause captions (the subtrees the wrong-language waves
+  // wrote) must carry Mandinka-compatible orthography — no Marshallese
+  // macron vowels or combining diacritics, no Twi open vowels — and none
+  // of a class sample of the ASCII-only Marshallese vocabulary those
+  // leaves historically carried (macron-free words the character classes
+  // cannot see). The vocabulary list is class samples, not an exhaustive
+  // Marshallese classifier.
   const FOREIGN_ORTHOGRAPHY = /[\u0101\u014D\u016B\u0157\u013C\u0146\u1E37\u1E47\u1E43\u025B\u0254]|\p{M}/u;
-  const MARSHALLESE_PANEL_VOCABULARY = /\b(bwebwenato|jerbal|jikin|aolep|riiti|kobban)\b/i;
+  const MARSHALLESE_PANEL_VOCABULARY = /\b(bwebwenato|jerbal|jikin|aolep|riiti|kobban|etale|peij)\b/i;
+  const PINNED_IDENTITY_SUBTREES = [
+    ['okf.validation', 'okf.validation'],
+    ['chatbot.agentActivity', 'chatbot.agentActivity'],
+    ['chatbot.agentPause', 'chatbot.agentPause']
+  ];
 
-  test("the man locale's validation panel carries no foreign-language orthography", () => {
+  test("the man locale's validation panel and agent captions carry no foreign-language orthography", () => {
     const offenders = [];
-    (function flat(node, prefix) {
-      for (const k of Object.keys(node || {})) {
-        const p = prefix ? `${prefix}.${k}` : k;
-        if (typeof node[k] === 'string') {
-          if (FOREIGN_ORTHOGRAPHY.test(node[k])) {
-            offenders.push(`okf.validation.${p}: foreign orthography: ${node[k].slice(0, 50)}`);
-          } else if (MARSHALLESE_PANEL_VOCABULARY.test(node[k])) {
-            offenders.push(`okf.validation.${p}: Marshallese vocabulary: ${node[k].slice(0, 50)}`);
-          }
-        } else if (node[k] && typeof node[k] === 'object') flat(node[k], p);
+    const man = getLocaleData('man');
+    for (const [path, label] of PINNED_IDENTITY_SUBTREES) {
+      const root = path.split('.').reduce((a, k) => (a && a[k] != null ? a[k] : undefined), man);
+      if (!root || typeof root !== 'object') {
+        offenders.push(`${label}: subtree missing — the pin is vacuous`);
+        continue;
       }
-    })(getLocaleData('man').okf.validation, '');
+      (function flat(node, prefix) {
+        for (const k of Object.keys(node || {})) {
+          const p = prefix ? `${prefix}.${k}` : k;
+          if (typeof node[k] === 'string') {
+            if (FOREIGN_ORTHOGRAPHY.test(node[k])) {
+              offenders.push(`${label}.${p}: foreign orthography: ${node[k].slice(0, 50)}`);
+            } else if (MARSHALLESE_PANEL_VOCABULARY.test(node[k])) {
+              offenders.push(`${label}.${p}: Marshallese vocabulary: ${node[k].slice(0, 50)}`);
+            }
+          } else if (node[k] && typeof node[k] === 'object') flat(node[k], p);
+        }
+      })(root, '');
+    }
     expect(offenders).toEqual([]);
   });
 });

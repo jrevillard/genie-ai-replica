@@ -842,7 +842,12 @@ function releaseLossReason(release) {
  * keeps the cycle's own outcome there). A state absent from the map falls
  * to each site's default ('release_unknown' in deferralBucket — an
  * unmapped state claims no cause; the cycle's own outcome in
- * _releaseAndCount).
+ * _releaseAndCount). The one KNOWN unmapped loss-class state is NO-MATCH:
+ * only the re-index reset's release carries the index-status filter, no
+ * deferral site does, and the reset counts the miss under its cycle's own
+ * outcome — a deliberate site divergence (the miss is the failure's own
+ * shape there), not an oversight; give no_match a row if a second site
+ * ever reaches it.
  */
 const RELEASE_LOSS_BUCKETS = {
   refused: 'release_refused',

@@ -5128,6 +5128,14 @@ describe('the root Playwright config has a lint home (#1716)', () => {
       path.join(probe, 'playwright.config.js'),
       'const probeGlobal = [window.location, document.title, getComputedStyle(document.body)];\n'
     );
+    // The bin script is spelled out (not the .bin shim — #2552), so its
+    // absence is checkable DIRECTLY: Node answers "Cannot find module"
+    // (exit 1) for a missing script, not ENOENT — the remedy branch below
+    // would be unreachable if the probe relied on the spawn error.
+    const eslintBin = path.join(ROOT, 'tests/e2e/node_modules/eslint/bin/eslint.js');
+    if (!fs.existsSync(eslintBin)) {
+      throw new Error('tests/e2e deps missing on this checkout — fix: cd tests/e2e && npm ci');
+    }
     let failure;
     try {
       // #2552 — the probe runs eslint through THIS Node (`process.execPath`
@@ -5139,7 +5147,7 @@ describe('the root Playwright config has a lint home (#1716)', () => {
       execFileSync(
         process.execPath,
         [
-          path.join(ROOT, 'tests/e2e/node_modules/eslint/bin/eslint.js'),
+          eslintBin,
           '--max-warnings',
           '0',
           '--config',
@@ -5155,11 +5163,13 @@ describe('the root Playwright config has a lint home (#1716)', () => {
       failure = e;
     }
     expect(failure).toBeDefined();
-    // An ENOENT (tests/e2e deps not installed on a dev checkout) surfaces
-    // as status null with a code — name the remedy instead of rendering
+    // The missing-deps case is caught by the existsSync pre-check above
+    // (Node answers "Cannot find module" for a missing script, not ENOENT —
+    // #2552). An ENOENT here means the spawn itself failed (no Node at
+    // process.execPath): name the closest remedy instead of rendering
     // "expected null to be 1". CI installs the deps (config:validate's
-    // before_script), so only dev checkouts can take this branch. The
-    // TESTING.md install order carries the same step for local runs.
+    // before_script), so only dev checkouts can land here. The TESTING.md
+    // install order carries the same step for local runs.
     if (failure.code === 'ENOENT') {
       throw new Error('tests/e2e deps missing on this checkout — fix: cd tests/e2e && npm ci');
     }

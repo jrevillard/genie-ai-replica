@@ -3297,7 +3297,7 @@ export default {
       descFallback: 'Personal data detected toure (GDPR Art. 4(1) — relating to an identifiable person).',
       scanError: 'Ban etale',
       voidLegacy:
-        '“Accept all” kunnufiya sisanta kuto la — a bolo bula ka fɔ a makɔnɔ nothing, afindings lu flagata saaying je. Re-accept ka a durungo ke.',
+        '“Accept all” kunnufiya sisanta kuto la — a bolo bula ka fɔ a makɔnɔ foy to, a findings lu flagata saaying je. Re-accept ka a durungo ke.',
       voidEdited:
         'Kunnufiya sisanta “Accept all” koto bula ka chango — a acceptingo matchi saaying. Re-accept ka a durungo ke.',
       type: {

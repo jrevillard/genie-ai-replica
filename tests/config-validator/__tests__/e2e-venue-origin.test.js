@@ -167,7 +167,9 @@ describe('the e2e suite names the venue it was given, and names it once', () => 
       },
       (tree) => {
         const allowance = {
-          file: path.relative(ROOT, path.join(tree, 'allowed.spec.js')),
+          // #2552 — POSIX spelling: offenders() matches this against its
+          // own toPosix'd relative, so a native entry would miss on Windows.
+          file: toPosix(path.relative(ROOT, path.join(tree, 'allowed.spec.js'))),
           origin: 'https://127.0.0.1:8443'
         };
         const strays = offenders(jsFiles(tree), [allowance]).map((f) => path.basename(f));
@@ -191,7 +193,7 @@ describe('the e2e suite names the venue it was given, and names it once', () => 
     // The config is watched too: it is the suite's other owner of the
     // edge, and the gate counts the readers of the tree AND of the
     // config.
-    expect(baseUrlReaders(WATCHED)).toEqual([path.relative(ROOT, DEFINING_MODULE)]);
+    expect(baseUrlReaders(WATCHED)).toEqual([toPosix(path.relative(ROOT, DEFINING_MODULE))]);
   });
 
   test('every reader of the environment is reported, not only the first', () => {
@@ -282,7 +284,7 @@ describe('the e2e suite names the venue it was given, and names it once', () => 
         'lookalike-dash-label.spec.js': "await page.goto('https://localhost.-evil.x/');\n"
       },
       (tree) => {
-        const rel = (name) => path.relative(ROOT, path.join(tree, name));
+        const rel = (name) => toPosix(path.relative(ROOT, path.join(tree, name)));
         const strays = offenders(jsFiles(tree), [
           { file: rel('mock-idp.spec.js'), origin: 'http://127.0.0.1:9000' },
           { file: rel('mock-server.spec.js'), origin: 'http://localhost:8123' }

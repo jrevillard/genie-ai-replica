@@ -391,7 +391,9 @@ class ArangoAdmissionLane:
             try:
                 matched = await self._claim_renew(key, owner)
             except Exception:  # noqa: BLE001 - transient outage: retry, don't abort
-                logger.warning("the admission lane renewal failed; retrying (the lease holds until the freshness window)")
+                logger.warning(
+                    "the admission lane renewal failed; retrying (the lease holds until the freshness window)"
+                )
                 continue
             if matched == 0:
                 logger.error(

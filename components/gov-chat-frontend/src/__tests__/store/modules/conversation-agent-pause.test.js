@@ -347,6 +347,29 @@ describe('conversation store — agent pause', () => {
       expect(store.state.conversation.agentPauseDeciding).toBe(false);
     });
 
+    it('abortStream during the deciding window clears the flag — the aborted POST settles silently', async () => {
+      // Production bug flipped red: abortStream aborts whatever
+      // activeController holds — including the decision POST inside the
+      // deciding window (the user switched chat, started a new one or
+      // saved settings). The service's catch swallows the AbortError
+      // before any callback, so neither onAccepted nor onError runs, and
+      // a flag cleared only by those two callbacks sticks true: the
+      // composer's send guard refuses every later send and the card's
+      // controls stay disabled until a full page reload.
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      store.dispatch('conversation/decideAgentPause', {
+        queryId: 'q-turn-1',
+        pauseId: 'pause-1',
+        decision: { call_index: 0, approve: true }
+      });
+      expect(store.state.conversation.agentPauseDeciding).toBe(true);
+
+      store.dispatch('conversation/abortStream');
+
+      expect(store.state.conversation.agentPauseDeciding).toBe(false);
+    });
+
     it('a duplicate decision (409 already decided) terminates silently — the winner owns the stream', async () => {
       // Production bug flipped red: the double-tap loser's shared onError
       // ran failStream on the WINNER's in-flight resumed stream —

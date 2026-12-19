@@ -160,3 +160,21 @@ def test_a_resource_read_is_byte_bounded_by_the_budget(tmp_path):
     result = asyncio.run(pairs["read_skill_resource"]({"skill": "triage-checklist", "path": "big.md"}))
     assert len(result["content"].encode("utf-8")) <= 64
     assert result["truncated"] is True
+
+
+def test_a_multibyte_resource_truncates_on_the_byte_boundary(tmp_path):
+    """The bound counts UTF-8 BYTES and never splits a code point: a
+    multi-byte resource cut at an odd byte limit serves byte_truncate's
+    own cut — the first ``limit`` bytes' complete code points, the
+    dangling continuation byte dropped, never served as replacement
+    characters — and the ``truncated`` fact stays honest for a file whose
+    byte size lands exactly on the cap."""
+
+    skill = _skill(tmp_path, resources=(("multi.md", "é" * 100),))  # 200 UTF-8 bytes
+    tiny = OperationBudget(timeout_ms=20000, max_results=5, max_result_bytes=63)
+    source = SkillToolSource(skills=(skill,), catalogue_text=CATALOGUE, operation_budget=tiny)
+    pairs = {definition.name: executor for definition, executor in source.tools(CONTEXT, None)}
+    asyncio.run(pairs["activate_skill"]({"name": "triage-checklist"}))
+    result = asyncio.run(pairs["read_skill_resource"]({"skill": "triage-checklist", "path": "multi.md"}))
+    assert result["content"] == "é" * 31
+    assert result["truncated"] is True

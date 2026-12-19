@@ -895,13 +895,16 @@ class QueryService {
 
     // Per-call authz — only when the server engaged the fan-out (the carrier
     // is empty regardless when engaged is false).
-    // The sticky lookup (below) needs only engaged+sessionId and
+    // The sticky lookup (below) needs engaged+sessionId+userId and
     // is INDEPENDENT of the authz call, so both start together: one fewer
     // sequential ArangoDB round-trip per engaged chat query (review
-    // 2026-10-29).
+    // 2026-10-29). The userId is part of the gate because the lookup BINDS
+    // it: a session-only binding can never match a persisted query document
+    // (`q.userId == null`), so it would pay the indexed read for a set that
+    // is silently empty (#2973, the #2874 shape).
     let stickyGraphs = [];
     const stickyPromise =
-      engaged && sessionId
+      engaged && sessionId && userId
         ? this._loadStickyGraphs(sessionId, userId, queryId).catch((stickyErr) => {
             // Sticky is an optimization — a lookup problem must never break the query.
             logger.warn('QueryService.sticky_load_failed', { queryId, correlationId, error: stickyErr?.message });

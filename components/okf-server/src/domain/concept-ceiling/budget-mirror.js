@@ -3,11 +3,55 @@
 //
 // contextual-budget-mirror — the MIRROR of dataprep's Contextual Retrieval
 // budget arithmetic, in Node, for the OKF concept-document ceiling (#1205,
-// closes #1588) — the DOMAIN factory (leaf wave L7, #2711). The full
-// design commentary — why a mirror at all, the batch/output/scaffold
-// terms, why the smallest chunk size — lives in
-// services/contextual-budget-mirror.js (the shim header, verbatim from
-// the pre-move module).
+// closes #1588) — the DOMAIN factory (leaf wave L7, #2711; commentary
+// re-homed here when its interim shim dissolved in wave D2).
+//
+// WHY A MIRROR AT ALL. dataprep derives the per-document context budget from
+// the serving model's window at runtime
+// (genie-ai-overlay/dataprep/genieai_dataprep_arangodb.py: _serving_model_window
+// + _resolve_doc_budget). okf-server enforces a ceiling on one concept
+// document so that "over the ceiling" and "the document context will be
+// truncated" are the SAME condition — the equivalence the shared number
+// exists for (services/concept-ceiling.js header; plan §4). A static literal
+// cannot stay in step with a runtime derivation, and no validator can
+// compare a literal against a runtime answer: the ceiling had to become a
+// derivation, and a derivation has to live in two languages.
+//
+// WHAT IS MIRRORED AND WHY (dataprep's names):
+//   CHARS_PER_TOKEN            dataprep: CHARS_PER_TOKEN = 4
+//   CONTEXTUAL_MAX_TOKENS      dataprep: DATAPREP_CONTEXTUAL_MAX_TOKENS (512)
+//   LABEL_LLM_BATCH_SIZE       dataprep: DATAPREP_LLM_LABEL_BATCH_SIZE (4)
+//   chunk size                 dataprep: DATAPREP_CHUNK_SIZE + the per-extension
+//                              map in genieai_dataprep_microservice.py
+//                              (get_chunk_size_for_file)
+//   prompt length              dataprep: CONTEXTUAL_RETRIEVAL_PROMPT (default
+//                              _CONTEXTUAL_RETRIEVAL_PROMPT_DEFAULT, 1014
+//                              chars after dataprep's .strip())
+//   header / marker            dataprep: DOC_CONTEXT_HEADER,
+//                              DOC_CONTEXT_TRUNCATION_MARKER
+//
+// THE BATCH TERM — WHY THE SMALLEST CONFIGURED CHUNK SIZE (the argument
+// behind smallestChunkSize() below). dataprep reserves the serialized user
+// turn of the LARGEST chunks of the document it is processing, so its
+// budget SHRINKS as the chunk size grows. The ceiling must be a number that
+// is safe for EVERY document, i.e. it must be at most the largest budget
+// any document can have — and the largest budget belongs to the SMALLEST
+// configured chunk size. Deriving from the smallest chunk size therefore
+// makes "over the ceiling ⇒ truncated" hold for every document type, while
+// deriving from the largest would let a document pass a gate whose own
+// (smaller) budget would have truncated it.
+//
+// THE OUTPUT TERM SCALES WITH THE BATCH. dataprep reserves
+// DATAPREP_CONTEXTUAL_MAX_TOKENS per chunk of the batch (max_tokens is
+// multiplied by the batch size), so the reservation is
+// CONTEXTUAL_MAX_TOKENS × LABEL_LLM_BATCH_SIZE — not a flat cap.
+//
+// THE SCAFFOLD TERM IS REPRESENTATIVE. dataprep measures the scaffolding
+// (the filename line, the labels line, the header, the truncation marker)
+// per document, because a filename and a label list are unbounded. The
+// ceiling has no document, so it reserves a representative allowance. The
+// representative is generous by construction: it assumes a filename and a
+// two-label line, which is what the measured deployment carried.
 //
 // THE MIRROR IS PINNED, NOT TRUSTED: every DEFAULT constant below is
 // compared against dataprep's python source by
@@ -107,7 +151,7 @@ function createBudgetMirror({ parsePositiveInt, env }) {
 
   /** The SMALLEST chunk size the deployment configures — the one whose budget
    * is the largest, and therefore the one a document-agnostic ceiling must be
-   * derived from (see the shim header). Unknown extensions fall back to
+   * derived from (see THE BATCH TERM in the header). Unknown extensions fall back to
    * dataprep's global default, so that default is part of the set. */
   function smallestChunkSize() {
     const globalDefault = intEnv('DATAPREP_CHUNK_SIZE', CHUNK_SIZE_DEFAULT);
@@ -163,7 +207,7 @@ function createBudgetMirror({ parsePositiveInt, env }) {
   }
 
   /** The scaffold tokens reserved from the window (filename + labels + header
-   * + truncation marker) — the representative allowance (see the shim header). */
+   * + truncation marker) — the representative allowance (see THE SCAFFOLD TERM in the header). */
   function scaffoldTokens() {
     const chars =
       REPRESENTATIVE_SCAFFOLD_PREFIX.length + 1 + DOC_CONTEXT_HEADER.length + DOC_CONTEXT_TRUNCATION_MARKER.length;

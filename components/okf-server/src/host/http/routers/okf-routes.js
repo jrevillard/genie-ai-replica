@@ -7,6 +7,8 @@ const { requireScope, requireRepoScope } = require('../middleware/require-scope'
 const { requireRole } = require('../middleware/require-role');
 const retrievalConfigController = require('../controllers/retrieval-config-controller');
 const authzResolverController = require('../controllers/authz-resolver-controller');
+const composition = require('../../composition');
+const ceilingCtrl = composition.createCeilingController();
 const { withSpan } = require('../../../../shared-lib/tracing');
 
 // Auth on all OKF API routes (per-route via router.use, NOT global):
@@ -475,7 +477,7 @@ router.get('/retrieval-config/audit', requireRole('tools-admin'), retrievalConfi
 // the number alone no longer says which lever moves it. Tools-admin only
 // (platform-level, like the governance reads above). The smoke harness
 // reads this to assert against the LIVE effective ceiling.
-router.get('/admin/ceiling', requireRole('tools-admin'), require('../controllers/ceiling-controller').getCeiling);
+router.get('/admin/ceiling', requireRole('tools-admin'), ceilingCtrl.getCeiling);
 
 // Frontmatter (Story 1.6, 2026-10-07): read-by-default for the BFF/retriever
 // hot path; the write paths (PATCH / GET suggest) require write scope, which

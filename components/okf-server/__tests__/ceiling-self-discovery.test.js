@@ -21,7 +21,7 @@ const {
   CEILING_SOURCES
 } = require('../services/concept-ceiling');
 const llmWindow = require('../services/llm-window');
-const mirror = require('../services/contextual-budget-mirror');
+const mirror = require('../src/host/composition').budgetMirror;
 
 /** The deployment shape: a 65 536-token window with a batch of 16 chunks
  * of 500 chars (the local build's DATAPREP_LLM_LABEL_BATCH_SIZE). The

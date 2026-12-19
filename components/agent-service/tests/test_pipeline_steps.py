@@ -422,15 +422,19 @@ def test_a_paused_branch_propagates_approvalrequired_never_a_survivor():
     """The pause is a run outcome, never a skippable branch failure: a
     branch whose dispatch raised ApprovalRequired re-raises the SAME
     trigger out of the fan-out. The survivor filter must never bury it
-    behind a sibling's answer — the paused branch already cancelled the
-    run's token in ``loop._paused``, so a surviving result would run the
-    rest of the pipeline on a cancelled token and the operator would
-    never see the approval prompt."""
+    behind a sibling's answer, and the pause's OWN cancellation of the
+    shared token (``loop._paused``) must not bury it either: the sibling
+    still in flight arrives as a CancelledError the pause caused, and the
+    pause is the specific, recoverable outcome the operator must see."""
 
     class PausingBranchModel(ScriptedModel):
         async def complete(self, messages, tools, *, max_output_tokens=None, response_format=None, on_delta=None):
             if "p-pause" in json.dumps(messages):
                 raise ApprovalRequired(name="deploy", arguments={})
+            if "p-ok" in json.dumps(messages):
+                # The sibling the pause's token cancellation reaches
+                # mid-flight: its captured CancelledError must lose.
+                raise asyncio.CancelledError()
             return ModelTurn(content="sibling answer")
 
     async def _scenario():

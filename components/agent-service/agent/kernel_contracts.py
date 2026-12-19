@@ -100,8 +100,10 @@ the tool settles nothing — the classifier fails closed. The catalog's
 entry model imports this, so a deployment's declaration and the
 registry's reading cannot drift.
 
-Honest scope note (2026-12-14): the kind still has ONE reader — the
-settled-fact classifier. The CITATION extraction reads the DECLARED text
+Honest scope note (2026-12-14, readers updated 2026-12-19): the kind has TWO readers
+— the settled-fact classifier, and the retrieval ledger's insufficiency
+dispatch tally, which does not count a scratch dispatch as an evidence
+claim. The CITATION extraction reads the DECLARED text
 fields (``ToolDefinition.text_fields``) since ADR agentic-018 step 1b: a
 discovered tool whose catalog entry declares where its scannable text
 lives contributes citations and is scanned, and one that declares none

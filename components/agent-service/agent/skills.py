@@ -37,7 +37,7 @@ from pathlib import Path
 
 from agent.registry import ToolDefinition, ToolExecutor
 from agent.sources import EGRESS_INTERNAL
-from capabilities.contract import OperationBudget, byte_truncate
+from capabilities.contract import OperationBudget, byte_truncate, run_within_deadline
 
 
 def _read_head(path: Path, limit: int) -> bytes:
@@ -235,30 +235,39 @@ class SkillToolSource:
             budget = self._budget_for("read_skill_resource")
             limit = budget.max_result_bytes
             try:
-                # Off the event loop and bounded: at most limit + 1 bytes —
-                # one slow or large resource read never stalls the loop the
-                # way an unbounded read_text did (every other blocking reach
-                # in the component runs in ``asyncio.to_thread``).
-                head = await asyncio.to_thread(_read_head, candidate, limit)
+                # Off the event loop, bounded AND under the operation's
+                # deadline: at most limit + 1 bytes (the extra byte is the
+                # truncated fact's witness), read in a worker thread so one
+                # slow or large resource never stalls the loop every
+                # concurrent run shares. run_within_deadline is the
+                # deadline's ONE owner; a breached read leaves the worker
+                # thread finishing in the background, exactly as the
+                # contract's bound note records.
+                head = await run_within_deadline(lambda: asyncio.to_thread(_read_head, candidate, limit), budget)
+            except TimeoutError:
+                return {"error": f"resource {path!r} exceeded the {budget.timeout_ms}ms read deadline"}
             except OSError as failed:
                 return {"error": f"unreadable resource {path!r}: {type(failed).__name__}"}
             try:
                 raw = head.decode("utf-8")
             except UnicodeDecodeError:
-                if len(head) <= limit:
-                    # The WHOLE file failed to decode: an invalid resource,
-                    # refused exactly as the unbounded read refused it.
+                # Only the cap's own split is tolerated: the first `limit`
+                # bytes must decode strictly, otherwise the file is invalid
+                # (not merely cut mid-code-point) and is refused exactly as
+                # the unbounded read refused it.
+                try:
+                    raw = head[:limit].decode("utf-8")
+                except UnicodeDecodeError:
                     return {"error": f"unreadable resource {path!r}: UnicodeDecodeError"}
-                # A bounded head can split a trailing code point: cut at the
-                # limit through byte_truncate's own discipline (decode
-                # "ignore" drops the dangling continuation bytes).
-                raw = head[:limit].decode("utf-8", "ignore")
+            # read_text's universal-newline translation is part of the old
+            # contract; the binary read serves CRLF/CR verbatim, so restore it.
+            raw = raw.replace("\r\n", "\n").replace("\r", "\n")
             return {
                 "skill": name,
                 "path": path,
                 "content": byte_truncate(raw, limit),
                 # The read bound is the honest fact — not a byte compare,
-                # which the boundary-dropped decode would keep silent.
+                # which a boundary cut could keep silent.
                 "truncated": len(head) > limit,
             }
 

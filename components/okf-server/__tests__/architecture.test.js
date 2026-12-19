@@ -257,6 +257,10 @@ describe('architecture: import boundaries', () => {
     // whole legacy tree, so src/ carries no .js until the first slice — the
     // C-rules engage the moment it does.)
     expect(walk(ROOT).length).toBeGreaterThan(0);
+    // src/ carries modules now — the BFF's final-state half of the
+    // assertion is restored (#2902): an emptied src/ (a bad move or a
+    // filter regression) is a red gate, not a silent pass.
+    expect(walk(path.join(ROOT, 'src')).length).toBeGreaterThan(0);
   });
 
   test('every zone directory exists', () => {

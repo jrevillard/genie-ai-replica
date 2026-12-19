@@ -85,6 +85,50 @@ class _RestoredRetryMockClient extends ChatbotMockClient {
   }
 }
 
+/// Captures the saved-half deletes a retry chains: the restored mock's
+/// conversation plus the DELETE route, answering [failFirstDelete]
+/// requests with a 500 (a half whose delete fails must not stop the
+/// other).
+class _RestoredDeletingMockClient extends _RestoredRetryMockClient {
+  _RestoredDeletingMockClient(
+    super.tree, {
+    required super.controllers,
+    super.conversationMessages,
+    this.failFirstDelete = 0,
+  });
+
+  final int failFirstDelete;
+  final List<String> deletedPaths = [];
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.method == 'DELETE' && request.url.path.contains('/messages/')) {
+      deletedPaths.add(request.url.path);
+      if (deletedPaths.length <= failFirstDelete) {
+        return httpResponseJson(<String, dynamic>{'message': 'boom'}, 500);
+      }
+      return httpResponseJson(<String, dynamic>{'deleted': true}, 200);
+    }
+    return super.send(request);
+  }
+}
+
+/// The live-turn twin: the retry-stream mock plus the DELETE capture.
+class _RetryDeletingMockClient extends _RetryStreamMockClient {
+  _RetryDeletingMockClient(super.tree, super.controllers);
+
+  final List<String> deletedPaths = [];
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.method == 'DELETE' && request.url.path.contains('/messages/')) {
+      deletedPaths.add(request.url.path);
+      return httpResponseJson(<String, dynamic>{'deleted': true}, 200);
+    }
+    return super.send(request);
+  }
+}
+
 /// The interrupted pair the restore scenarios load — the question and
 /// the partial answer carrying the #2857 marker.
 const List<Map<String, dynamic>> _restoredInterruptedPair = [
@@ -434,5 +478,113 @@ void main() {
 
     expect(find.text('A complete answer.'), findsOneWidget);
     expect(find.text('Retry'), findsNothing);
+  });
+
+  testWidgets(
+    "a retry re-asks with the failed turn's scope, not the composer's",
+    (tester) async {
+      final c1 = StreamController<Uint8List>();
+      final c2 = StreamController<Uint8List>();
+      final mock = _RetryStreamMockClient(tree, [c1, c2]);
+      await mount(tester, mock);
+      // The send's preamble taps the Births Card: the question goes out
+      // scoped, and the context bar shows the scope.
+      await sendQuestion(tester, 'births question');
+      c1.addError(Exception('transport died'));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.close), findsOneWidget);
+
+      // The user clears the scope before retrying: the re-ask must still
+      // answer over the scope the failed question was asked with.
+      await tester.tap(find.byIcon(Icons.close));
+      await tester.pumpAndSettle();
+      expect(find.byIcon(Icons.close), findsNothing);
+
+      await tapRetry(tester);
+
+      final second = jsonDecode(mock.streamBodies[1]) as Map<String, dynamic>;
+      final context = second['context'] as Map<String, dynamic>;
+      expect(context['serviceLabels'], ['Births']);
+      // The composer's own (cleared) scope is back once the re-ask is out.
+      expect(find.byIcon(Icons.close), findsNothing);
+    },
+  );
+
+  testWidgets('a retry deletes the saved halves of the failed pair, in order', (
+    tester,
+  ) async {
+    final c1 = StreamController<Uint8List>();
+    final c2 = StreamController<Uint8List>();
+    final mock = _RestoredDeletingMockClient(
+      tree,
+      controllers: [c1, c2],
+      conversationMessages: const [
+        {'_key': 'u-1', 'sender': 'user', 'content': 'permit question'},
+        {
+          '_key': 'a-1',
+          'sender': 'assistant',
+          'content': 'partial answer',
+          'metadata': {'answer_interrupted': true},
+        },
+      ],
+    );
+    final chatKey = await mount(tester, mock);
+    await chatKey.currentState!.loadConversation('conv-1');
+    await tester.pumpAndSettle();
+
+    await tapRetry(tester);
+    await tester.pumpAndSettle();
+
+    // One at a time, question first: two concurrent deletes on the same
+    // conversation abort each other's transaction.
+    expect(mock.deletedPaths, hasLength(2));
+    expect(mock.deletedPaths[0], endsWith('/messages/u-1'));
+    expect(mock.deletedPaths[1], endsWith('/messages/a-1'));
+  });
+
+  testWidgets('a retry of an unsaved turn deletes nothing', (tester) async {
+    final c1 = StreamController<Uint8List>();
+    final c2 = StreamController<Uint8List>();
+    final mock = _RetryDeletingMockClient(tree, [c1, c2]);
+    await mount(tester, mock);
+    await sendQuestion(tester, 'permit question');
+    c1.addError(Exception('transport died'));
+    await tester.pumpAndSettle();
+
+    await tapRetry(tester);
+    await tester.pumpAndSettle();
+
+    // The pair was never saved: there is no server copy to delete.
+    expect(mock.deletedPaths, isEmpty);
+  });
+
+  testWidgets('a failed half-delete does not stop the other half', (
+    tester,
+  ) async {
+    final c1 = StreamController<Uint8List>();
+    final c2 = StreamController<Uint8List>();
+    final mock = _RestoredDeletingMockClient(
+      tree,
+      controllers: [c1, c2],
+      failFirstDelete: 1,
+      conversationMessages: const [
+        {'_key': 'u-1', 'sender': 'user', 'content': 'permit question'},
+        {
+          '_key': 'a-1',
+          'sender': 'assistant',
+          'content': 'partial answer',
+          'metadata': {'answer_interrupted': true},
+        },
+      ],
+    );
+    final chatKey = await mount(tester, mock);
+    await chatKey.currentState!.loadConversation('conv-1');
+    await tester.pumpAndSettle();
+
+    await tapRetry(tester);
+    await tester.pumpAndSettle();
+
+    expect(mock.deletedPaths, hasLength(2));
+    expect(mock.deletedPaths[1], endsWith('/messages/a-1'));
   });
 }

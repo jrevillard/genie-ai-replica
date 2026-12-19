@@ -166,6 +166,22 @@ describe('TranslationService', () => {
     translationService.backend = new CpuTranslateBackend();
     return translationService;
   };
+  // The markdown pipeline is injected: the service loads unified and remark
+  // through a dynamic import, which Jest cannot intercept (see the TODO at
+  // the top). ONE injection the markdown-path suites share, so a service
+  // shape change updates one stub instead of leaving a stale copy behind.
+  const withInjectedMarkdownPipeline = (svc) => {
+    svc.unified = () => ({
+      use: () => ({
+        parse: () => ({ type: 'root' }),
+        stringify: () => 'TRANSLATED'
+      })
+    });
+    svc.remarkParse = {};
+    svc.remarkStringify = {};
+    svc.visit = (tree, type, callback) => callback({ value: 'hello' });
+    return svc;
+  };
   describe('constructor', () => {
     it('should create instance with correct defaults', () => {
       expect(translationService.backend).toBeNull();
@@ -778,19 +794,7 @@ describe('TranslationService', () => {
       const svc = svcWithBound(timeoutMs);
       svc.backendType = 'stub';
       svc.backend.translate.mockImplementation(() => new Promise(() => {}));
-      // The markdown pipeline is injected: the service loads unified and
-      // remark through a dynamic import, which Jest cannot intercept (see
-      // the TODO at the top).
-      svc.unified = () => ({
-        use: () => ({
-          parse: () => ({ type: 'root' }),
-          stringify: () => 'TRANSLATED'
-        })
-      });
-      svc.remarkParse = {};
-      svc.remarkStringify = {};
-      svc.visit = (tree, type, callback) => callback({ value: 'hello' });
-      return svc;
+      return withInjectedMarkdownPipeline(svc);
     };
 
     it('bounds a waiter on an in-flight translation at the deadline too', async () => {
@@ -806,6 +810,65 @@ describe('TranslationService', () => {
       const waiterError = await Promise.race([waiter, Promise.resolve('PENDING')]);
       expect(waiterError).not.toBe('PENDING');
       expect(waiterError.message).toMatch(/Translation timeout after 50ms/);
+    });
+  });
+
+  describe('the markdown path caller abort (#2940)', () => {
+    // The streaming relay hands the leg's abort signal to its translator
+    // (#2940). The markdown pipeline already honors the DEADLINE's own signal
+    // (#2878); the caller's signal joins it — either stops every batch.
+    const svcWithCapturingMarkdown = (timeoutMs) => {
+      const svc = svcWithBound(timeoutMs);
+      svc.backendType = 'stub';
+      // The hanging capture both tests share: the signal the batch call
+      // received, and a work promise that never settles on its own — the
+      // caller's abort is what must stop it.
+      const signalRef = { current: null };
+      svc.backend.translate.mockImplementation((_texts, _src, _tgt, options) => {
+        signalRef.current = options && options.signal;
+        return new Promise(() => {});
+      });
+      return { svc: withInjectedMarkdownPipeline(svc), signalRef };
+    };
+
+    it('joins the caller abort into the signal the backend receives', async () => {
+      const { svc, signalRef } = svcWithCapturingMarkdown('5000');
+      jest.useFakeTimers();
+      const controller = new AbortController();
+      const translator = svc.createMarkdownTranslator('en', 'fr');
+      const settled = translator.translate('hello', { signal: controller.signal }).catch((error) => error);
+      // Let the pipeline reach its first batch call.
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(signalRef.current).toBeTruthy();
+      expect(signalRef.current.aborted).toBe(false);
+      controller.abort();
+      expect(signalRef.current.aborted).toBe(true);
+      // Keep the rejection attached: the hanging work never settles, and the
+      // deadline rejection must never surface as an unhandled rejection.
+      void settled;
+    });
+
+    it('a waiter abort does not stop the shared translation', async () => {
+      // The in-flight waiter does not own the work (the same rule its
+      // deadline already follows): its abort must not stop a translation
+      // another live caller still waits for — only the creator's abort (the
+      // deadline, the leg signal) stops the shared work.
+      const { svc, signalRef } = svcWithCapturingMarkdown('5000');
+      jest.useFakeTimers();
+      const creator = svc.translateMarkdown('hello', 'en', 'fr').catch((error) => error);
+      const waiterController = new AbortController();
+      const waiter = svc.createMarkdownTranslator('en', 'fr');
+      const settled = waiter.translate('hello', { signal: waiterController.signal }).catch((error) => error);
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(signalRef.current).toBeTruthy();
+      waiterController.abort();
+      expect(signalRef.current.aborted).toBe(false);
+      void creator;
+      void settled;
     });
   });
 
@@ -900,18 +963,7 @@ describe('TranslationService', () => {
       translationService.initialized = true;
       translationService.backend = backend;
       translationService.backendType = 'stub';
-      // The markdown pipeline is injected: the service loads unified and
-      // remark through a dynamic import, which Jest cannot intercept.
-      translationService.unified = () => ({
-        use: () => ({
-          parse: () => ({ type: 'root' }),
-          stringify: () => 'TRANSLATED'
-        })
-      });
-      translationService.remarkParse = {};
-      translationService.remarkStringify = {};
-      translationService.visit = (tree, type, callback) => callback({ value: 'hello' });
-      return translationService;
+      return withInjectedMarkdownPipeline(translationService);
     };
 
     // A backend whose map sends two languages to the same model code — the

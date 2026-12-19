@@ -17,7 +17,8 @@ const { AgentJsonTurnError } = require('../../../../services/agent-json-result')
 const {
   emptyStreamMetadata,
   clientFacingMetadata,
-  SEAM_NO_ANSWER_MESSAGE
+  SEAM_NO_ANSWER_MESSAGE,
+  LEGACY_SPOKE_CUT_MESSAGE
 } = require('../../../../services/agent-run-contract');
 const {
   normalizeRequestedLanguage,
@@ -165,7 +166,13 @@ const interruptedMetadata = (captured) => ({ ...(captured || emptyStreamMetadata
 //     is told the stream terminated, never how the socket died, and never
 //     that nothing arrived.
 const streamFailureMessage = (clientHoldsAnswer) =>
-  clientHoldsAnswer ? 'the upstream stream terminated' : SEAM_NO_ANSWER_MESSAGE;
+  clientHoldsAnswer ? LEGACY_SPOKE_CUT_MESSAGE : SEAM_NO_ANSWER_MESSAGE;
+
+// Did any answer text reach the CLIENT? The stream-error handler and the
+// setup-error catch (#2938) ask the same question over the same bindings —
+// one home for the discrimination (the fact itself is explained where the
+// relay is built, below).
+const clientHoldsAnswer = (relay, sourceText) => (relay ? relay.hasDeliveredContent() : sourceText !== '');
 
 // Did the UPSTREAM answer (an HTTP response), as opposed to failing on the
 // wire or before the call? Only an answer keeps its own prose on the wire
@@ -444,6 +451,15 @@ module.exports = (queryService) => {
       return res.status(400).json(refusal);
     }
 
+    // Stream state the setup-error catch reads — declared BEFORE the try so
+    // a failure that escapes the block answers the delivered-content
+    // discrimination over the same bindings the stream-error handler uses
+    // (#2938). The agentic branch returns before either is assigned: the
+    // frame writer owns its own frame state, so the catch there sees the
+    // initial values — a client holding nothing.
+    let fullResponseText = '';
+    let streamRelay = null;
+
     try {
       // The agentic entry resolves the fan-out posture ONCE, in
       // the frame writer (the CallerContext assembly): initStreamQuery skips
@@ -485,7 +501,6 @@ module.exports = (queryService) => {
       // leaves during the connect / time-to-first-byte window must find the
       // listener already armed, with no temporal-dead-zone bindings behind it.
       const doneState = { handled: false };
-      let fullResponseText = '';
       // Metadata emitted by chatqna in-stream (reranker-grounded source docs + is_grounded),
       // forwarded to the client instead of running a separate backend-side retrieval.
       let capturedMetadata = null;
@@ -614,8 +629,8 @@ module.exports = (queryService) => {
       // The language was resolved above, before the stream opened: the
       // translator behind it works in the language the caller asked for.
       const useStreamingTranslation = streamingTranslationEnabled() && wantsTranslation(targetLanguage);
-      const streamRelay = useStreamingTranslation
-        ? createStreamUnitRelay({ res, translator, targetLanguage, queryId })
+      streamRelay = useStreamingTranslation
+        ? createStreamUnitRelay({ res, translator, targetLanguage, queryId, signal: opeaController.signal })
         : null;
 
       const doHandleStreamDone = async (skipRoutedGraphs = false) => {
@@ -710,6 +725,13 @@ module.exports = (queryService) => {
 
       stream.on('error', (error) => {
         cleanupKeepalive();
+        // The leg is dead: the abort fires the relay's signal so the
+        // in-flight streaming translation stops spending model calls on the
+        // dead response (#2940). The upstream request is already failed —
+        // the abort is its terminal state, not a new failure.
+        if (opeaController && !opeaController.signal.aborted) {
+          opeaController.abort();
+        }
         logger.error('QueryService.opea_stream_error', { error: error.message, queryId });
         // The raw transport text stays in the log above (the operator's
         // diagnostic); the client answers the lane's user-facing vocabulary —
@@ -723,8 +745,7 @@ module.exports = (queryService) => {
         // buffered text is dropped when the stream breaks before the flush).
         // The broken stream's sentence turns on this fact, never on what the
         // upstream said.
-        const clientHoldsAnswer = streamRelay ? streamRelay.hasDeliveredContent() : fullResponseText !== '';
-        const message = streamFailureMessage(clientHoldsAnswer);
+        const message = streamFailureMessage(clientHoldsAnswer(streamRelay, fullResponseText));
         if (!res.headersSent) {
           // The deployed order writes the SSE headers before the upstream
           // call, so the response is already an SSE stream here; the branch
@@ -799,10 +820,18 @@ module.exports = (queryService) => {
       // V02 contract has the client see the upstream's status prose — a
       // 422 becomes an SSE error frame with it. Every other failure
       // (transport, setup, the database) never reaches the client with
-      // its raw text: the lane's user-facing sentence answers, and
-      // nothing could have reached the client anyway — the only awaits
-      // in this block precede the upstream call.
-      const message = upstreamAnswered(error) ? error.message : SEAM_NO_ANSWER_MESSAGE;
+      // its raw text: the lane's user-facing sentence answers. The
+      // sentence turns on what the CLIENT HOLDS — the same discrimination
+      // the stream-error handler applies (#2938). The discrimination here
+      // is honest only for the legacy bindings: the awaited agentic run
+      // (proxyAgentRun) streams SSE frames inside this try but owns its
+      // own frame state, so an escape from it answers the no-answer
+      // sentence — the frame writer already answers its own delivered /
+      // nothing wording on its paths, and its rethrow reaching this catch
+      // is the net, not the wording's owner.
+      const message = upstreamAnswered(error)
+        ? error.message
+        : streamFailureMessage(clientHoldsAnswer(streamRelay, fullResponseText));
 
       if (!res.headersSent) {
         if (error.statusCode === 401) {

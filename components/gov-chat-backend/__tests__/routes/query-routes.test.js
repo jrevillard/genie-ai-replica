@@ -3108,6 +3108,14 @@ describe('SSE stream error mid-stream (story 2.4 — the close-guard contract)',
 describe('SSE stream error: the transport text never reaches the client (#2906)', () => {
   const RAW_TRANSPORT_TEXT = 'socket hang up';
 
+  // The flag is process-global: the tests below set it inline, and an
+  // assertion failure before a test's own cleanup would leak it into every
+  // later test in the file (#2939). The describe-scoped afterEach is the
+  // cleanup the 'POST /stream' describe already uses for the same flag.
+  afterEach(() => {
+    delete process.env.STREAMING_TRANSLATION_ENABLED;
+  });
+
   // The mock the legacy lane's stream runs on: the query service answers
   // the setup, the SSE line is parsed, the finalization is a no-op. The
   // upstream call itself is the caller's business (resolved for the
@@ -3269,7 +3277,6 @@ describe('SSE stream error: the transport text never reaches the client (#2906)'
       code: 'CHATQNA_STREAM_ERROR'
     });
     expect(response.text).not.toContain(RAW_TRANSPORT_TEXT);
-    delete process.env.STREAMING_TRANSLATION_ENABLED;
   });
 
   it('a streamed-translation stream that delivered a unit answers the terminated sentence', async () => {
@@ -3297,7 +3304,51 @@ describe('SSE stream error: the transport text never reaches the client (#2906)'
       code: 'CHATQNA_STREAM_ERROR'
     });
     expect(response.text).not.toContain(RAW_TRANSPORT_TEXT);
-    delete process.env.STREAMING_TRANSLATION_ENABLED;
+  });
+
+  it('a broken stream aborts the in-flight streaming translation', async () => {
+    // The relay's translator is the request-resolved one: when the stream
+    // breaks, the leg's abort signal must reach the in-flight model call —
+    // otherwise every broken stream spends one translation on a response
+    // nobody reads anymore (#2940).
+    process.env.STREAMING_TRANSLATION_ENABLED = '1';
+    translationService.init.mockResolvedValue(undefined);
+    let capturedSignal = null;
+    translationService.createMarkdownTranslator.mockReturnValue({
+      translate: jest.fn((_content, options) => {
+        capturedSignal = options && options.signal;
+        return new Promise(() => {}); // the model call is in flight
+      }),
+      backendType: 'gpu'
+    });
+    const mockStream = legacyStreamHarness();
+    const responsePromise = startStream({ context: { language: 'FR' } });
+    await waitForStreamListeners(mockStream);
+
+    // A unit boundary completes: the relay commits it, the translate call
+    // starts and carries the leg's live signal.
+    mockStream.push('data: {"type":"chunk","content":"Bonjour. "}\n\n');
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(capturedSignal).toBeTruthy();
+    expect(capturedSignal.aborted).toBe(false);
+
+    // The stream breaks: the leg aborts, and the in-flight call's signal
+    // fires with it.
+    mockStream.emit('error', new Error(RAW_TRANSPORT_TEXT));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(capturedSignal.aborted).toBe(true);
+
+    const response = await responsePromise;
+    const frames = framesOf(response);
+    // The in-flight unit never wrote (its translate call never answered), so
+    // the client holds nothing — the no-answer sentence, the same one the
+    // delivered-nothing test pins.
+    expect(frames[frames.length - 1]).toEqual({
+      type: 'error',
+      message: 'the upstream stream ended without an answer',
+      code: 'CHATQNA_STREAM_ERROR'
+    });
+    expect(response.text).not.toContain(RAW_TRANSPORT_TEXT);
   });
 });
 

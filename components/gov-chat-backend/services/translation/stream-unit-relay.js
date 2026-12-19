@@ -30,9 +30,16 @@ const { writeSSEFrame } = require('../sse-frame');
  * @param {string} params.targetLanguage - The normalized requested language
  *   (log-facing only; the value is caller-controlled and never logged raw).
  * @param {string} params.queryId - Log correlation.
+ * @param {AbortSignal} [params.signal] - The leg's abort signal. When the
+ *   stream breaks (an upstream error, a client disconnect) or the leg
+ *   aborts (the deadline terminal), the owner aborts it: the in-flight
+ *   unit's call is aborted through the translator (#2940) — a translation
+ *   must never spend a model call on a dead response — and units scheduled
+ *   after the abort skip the model call and go out in English while the
+ *   response still accepts frames, so the answer keeps its tail.
  * @returns {Object} `{ onChunk, flush, hasDeliveredContent }`.
  */
-function createStreamUnitRelay({ res, translator, targetLanguage, queryId }) {
+function createStreamUnitRelay({ res, translator, targetLanguage, queryId, signal }) {
   let pendingEn = '';
   let translationChain = Promise.resolve();
   // A language that was accepted but has no translator behind it — the
@@ -67,17 +74,24 @@ function createStreamUnitRelay({ res, translator, targetLanguage, queryId }) {
   const scheduleUnitTranslation = (content, separator) => {
     translationChain = translationChain.then(async () => {
       if (res.writableEnded) return;
-      if (failed) {
-        // The translation failed for an earlier unit: the answer stays in
-        // English for the remainder, so the unit goes out as it is. The
-        // translator is not asked again — from here on the answer is the
-        // English stream, and a unit that came back translated would
-        // disagree with the ones around it.
+      if (signal?.aborted || failed) {
+        // The unit goes out in English rather than being dropped or
+        // translated. Two reasons share the same answer:
+        //   - the leg aborted after the unit was scheduled (a deadline
+        //     terminal that flushes with the response still open, a stream
+        //     that broke between commits): the answer keeps its tail, and
+        //     the translator is not asked (#2940); the failure latch is
+        //     untouched — an abort is not a translation failure;
+        //   - the translation failed for an earlier unit: the answer stays
+        //     in English for the remainder — the translator is not asked
+        //     again, and a unit that came back translated would disagree
+        //     with the ones around it.
+        // writeChunk no-ops once the response has ended.
         writeChunk(`${content}${separator}`);
         return;
       }
       try {
-        const translated = await translator.translate(content);
+        const translated = await translator.translate(content, { signal });
         // An empty translation is a failed translation: the answer stays
         // in English, and the client is told so on `done`. Handing back the
         // English unit as if it were the translation would present an
@@ -107,14 +121,31 @@ function createStreamUnitRelay({ res, translator, targetLanguage, queryId }) {
         );
         writeChunk(body);
       } catch (error) {
-        // The language is caller-controlled: the log carries a bounded,
-        // printable form of it, never the raw value.
-        logger.warn(
-          `QueryService.stream_translation_unit_failed: ${error.message} (lang=${languageForLog(targetLanguage)}, unitLen=${content.length}, unitPreview=${content.slice(0, 80)})`,
-          { queryId }
-        );
+        // An abort that rejects the IN-FLIGHT call is not a translation
+        // failure either (#2940): the leg's own abort — the deadline
+        // terminal, a broken stream, a client disconnect — ends the model
+        // call by design, so the failure latch is untouched, exactly like a
+        // unit scheduled after the abort (the guard above). Latching here
+        // would report a turn whose delivered units were all translated as
+        // translationFailed and suppress the streaming verdict. The relay's
+        // own signal is the discriminator: the backends reject an abort
+        // with a plain Error, so the rejection's shape names nothing.
+        if (signal?.aborted) {
+          logger.debug(
+            `QueryService.stream_translation_unit_aborted: (lang=${languageForLog(targetLanguage)}, unitLen=${content.length})`,
+            { queryId }
+          );
+        } else {
+          // The language is caller-controlled: the log carries a bounded,
+          // printable form of it, never the raw value.
+          logger.warn(
+            `QueryService.stream_translation_unit_failed: ${error.message} (lang=${languageForLog(targetLanguage)}, unitLen=${content.length}, unitPreview=${content.slice(0, 80)})`,
+            { queryId }
+          );
+          failed = true;
+        }
+        // Either way the unit goes out in English rather than being dropped.
         writeChunk(`${content}${separator}`);
-        failed = true;
       }
     });
   };

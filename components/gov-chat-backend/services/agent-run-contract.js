@@ -437,6 +437,16 @@ const SEAM_NO_ANSWER_MESSAGE = 'the upstream stream ended without an answer';
 // legacy chatqna lane does not consume it.
 const SEAM_SPOKE_CUT_MESSAGE = 'the agent stream terminated';
 
+// The legacy spoke-cut stream's pinned message (#2941): ONE home for the
+// client wording of a legacy chatqna stream that DELIVERED part of an answer
+// and was cut before its terminal. Its consumer is the legacy lane's
+// streamFailureMessage in query-routes.js — the same one-home discipline the
+// no-answer sentence above applies to it (that sentence already travels
+// through this module). The wording is deliberately NOT
+// SEAM_SPOKE_CUT_MESSAGE: the agent lanes' cut sentence names the agent
+// stream, the legacy lane's names the upstream.
+const LEGACY_SPOKE_CUT_MESSAGE = 'the upstream stream terminated';
+
 // The client-facing wordings for the PRE-STREAM transport failures (#2907):
 // the raw transport text is the BFF's own upstream diagnostic (it can name
 // the agent service's internal host and port), so it never reaches a client
@@ -670,6 +680,7 @@ module.exports = {
   seamRunOutcome,
   SEAM_NO_ANSWER_MESSAGE,
   SEAM_SPOKE_CUT_MESSAGE,
+  LEGACY_SPOKE_CUT_MESSAGE,
   AGENT_SERVICE_UNAVAILABLE_MESSAGE,
   AGENT_SERVICE_TIMEOUT_MESSAGE,
   agentServiceAnsweredMessage,

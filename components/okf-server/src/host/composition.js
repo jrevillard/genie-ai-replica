@@ -783,7 +783,6 @@ module.exports = {
   },
   createCeilingController,
   createEvaluationContextController,
-  createRepositoryController,
   get dedupService() {
     return dedupService();
   },

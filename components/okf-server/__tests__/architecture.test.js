@@ -253,9 +253,7 @@ describe('architecture: import boundaries', () => {
   test('the gate actually inspects files', () => {
     // A gate that matches nothing passes forever. The legacy tree always
     // carries files, so an empty scan means the walker broke. (The BFF's
-    // final-state form also asserted walk(src) > 0; okf-server starts as the
-    // whole legacy tree, so src/ carries no .js until the first slice — the
-    // C-rules engage the moment it does.)
+    // final-state form also asserted walk(src) > 0.)
     expect(walk(ROOT).length).toBeGreaterThan(0);
     // src/ carries modules now — the BFF's final-state half of the
     // assertion is restored (#2902): an emptied src/ (a bad move or a

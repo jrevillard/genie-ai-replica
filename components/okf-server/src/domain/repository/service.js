@@ -51,8 +51,9 @@ const {
  * @param {() => string} deps.uuidv4
  * @param {() => string} deps.mintId - the ledger row _key mint (node:crypto in the wiring)
  * @param {() => Date} [deps.clock] - defaults to the real clock
- * @param {string} [deps.deleteGraceHours] - the OKF_DELETE_GRACE_HOURS knob
- *   as the wiring reads it (the domain parses; the env read lives in the shim)
+ * @param {() => string} [deps.deleteGraceHours] - the OKF_DELETE_GRACE_HOURS
+ *   knob, read LAZILY by the wiring (the domain parses; the env read lives in
+ *   the shim and re-evaluates per delete)
  */
 function createRepositoryService(deps) {
   const { store } = deps;
@@ -840,9 +841,11 @@ function createRepositoryService(deps) {
         // A non-numeric value DEGRADES to the default (the legacy Luxon
         // NaN → invalid-DateTime → null spelling): a garbage knob must not
         // abort the delete before the cascade runs (!1491 review round).
-        // The knob arrives INJECTED (#2901): the wiring reads
-        // OKF_DELETE_GRACE_HOURS; the domain only parses it.
-        const graceHoursParsed = parseInt(deps.deleteGraceHours || '168', 10);
+        // The knob arrives INJECTED as a GETTER (#2901): the wiring reads
+        // OKF_DELETE_GRACE_HOURS lazily (a value staged after the shim
+        // builds still applies — the service-token env convention); the
+        // domain only parses it.
+        const graceHoursParsed = parseInt(deps.deleteGraceHours ? deps.deleteGraceHours() : '168', 10);
         const graceHours = Number.isFinite(graceHoursParsed) && graceHoursParsed >= 0 ? graceHoursParsed : 168;
         const now = deps.clock ? deps.clock() : new Date();
         const ts = isoUtc(now);

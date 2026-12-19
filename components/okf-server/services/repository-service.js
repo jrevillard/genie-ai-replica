@@ -51,8 +51,10 @@ function build() {
     uuidv4,
     mintId: () => nodeCrypto.randomUUID(),
     // The delete grace window is the env's knob, parsed by the domain
-    // (#2901: the env read lives at the wiring, not in domain/).
-    deleteGraceHours: process.env.OKF_DELETE_GRACE_HOURS,
+    // (#2901: the env read lives at the wiring, not in domain/). The GETTER
+    // keeps the read lazy: a value staged after this build still applies
+    // (the service-token env convention).
+    deleteGraceHours: () => process.env.OKF_DELETE_GRACE_HOURS,
     // The read-path self-heal (#2554) is the conversion service's own rule;
     // the require stays LAZY (the conversion service imports the ingestion
     // service, which imports this one - a load-time cycle).

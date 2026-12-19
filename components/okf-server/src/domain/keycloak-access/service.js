@@ -425,7 +425,8 @@ function createKeycloakAccess({ admin, logger, consts, clockNow = Date.now }) {
     setUserScopes,
     _clearTokenCache() {
       // the minter lives in the adapter — clear it through the port
-      if (admin.invalidateTokenCache) admin.invalidateTokenCache();
+      // (#2903: the port assert guarantees invalidateTokenCache at construction)
+      admin.invalidateTokenCache();
     },
     /** Test hook: drop the negative role cache (the TTL governs in production). */
     _resetRoleCache() {

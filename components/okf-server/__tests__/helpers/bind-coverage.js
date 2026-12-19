@@ -40,9 +40,10 @@ function unboundValuePlaceholders(queryText, bindVars) {
  * Install a capturing query implementation on a mock db: every query the
  * adapter issues is recorded as { text, bindVars } and answered from the
  * OPTIONAL replies queue (a rows array per call, popped FIFO; a call past
- * the queue's end answers no rows). A suite never stacks a second
- * mockImplementation on top of the capture — the capture stays the ONE
- * owner of db.query for the test.
+ * the queue's end answers no rows). The capture stays the ONE owner of
+ * db.query for the test; the ONE sanctioned exception is replacing it with
+ * a wrapper that ALSO records raw call shapes (the two-argument vs object
+ * form the dedup suite pins) — never a plain `mockImplementationOnce`.
  * @param {object} mockDb - a createMockDb() instance
  * @param {Array<Array<object>>} [replies] - per-call row batches, FIFO
  * @returns {{issued: Array<{text: string, bindVars: object}>}}

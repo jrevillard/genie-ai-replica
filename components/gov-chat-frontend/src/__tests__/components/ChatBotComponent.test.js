@@ -5307,10 +5307,10 @@ describe('ChatBotComponent', () => {
       });
       await wrapper.vm.$nextTick();
 
-      const badge = wrapper.find('[data-testid="answer-source-card-0"] .file-type-badge');
+      const badge = wrapper.find('[data-testid="answer-source-card-okf-0"] .file-type-badge');
       expect(badge.exists()).toBe(true);
       expect(badge.text()).toBe('OKF');
-      expect(wrapper.find('[data-testid="answer-source-card-0"] .answer-source-card__title').text()).toBe(
+      expect(wrapper.find('[data-testid="answer-source-card-okf-0"] .answer-source-card__title').text()).toBe(
         'hadith nawawi 36'
       );
     });
@@ -5340,10 +5340,12 @@ describe('ChatBotComponent', () => {
       });
       await wrapper.vm.$nextTick();
 
-      const badge = wrapper.find('[data-testid="answer-source-card-0"] .file-type-badge');
+      const badge = wrapper.find('[data-testid="answer-source-card-web-0"] .file-type-badge');
       expect(badge.exists()).toBe(true);
       expect(badge.text()).toBe('WEB');
-      expect(wrapper.find('[data-testid="answer-source-card-0"] .answer-source-card__title').text()).toBe('The policy');
+      expect(wrapper.find('[data-testid="answer-source-card-web-0"] .answer-source-card__title').text()).toBe(
+        'The policy'
+      );
     });
 
     it('filters duplicate source documents', async () => {
@@ -6453,7 +6455,7 @@ describe('CAP-4 origin rows rendering', () => {
     await wrapper.vm.$nextTick();
     // the card list renders all three; the origin rows render exactly one,
     // under the concept card that RESOLVED its origins
-    expect(wrapper.findAll('[data-testid="answer-source-card-0"]').length).toBe(1);
+    expect(wrapper.findAll('[data-testid="answer-source-card-okf-0"]').length).toBe(1);
     const origins = wrapper.findAll('.answer-source-origin');
     expect(origins.length).toBe(1);
     expect(origins[0].attributes('data-testid')).toBe('answer-source-origin-0-0');

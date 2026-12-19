@@ -111,9 +111,17 @@ def test_ceiling_keeps_repo_less_row():
 
 
 def test_ceiling_none_is_identity():
+    # None names NO fence: the deployment credential's serving set governs.
     chunks = [_chunk("a", repo_id="r1"), _chunk("b")]
     assert apply_ceiling(chunks, None) == chunks
-    assert apply_ceiling(chunks, []) == chunks
+
+
+def test_ceiling_empty_set_fences_to_nothing():
+    # [] authorizes no repository: everything narrows away. The fence may
+    # narrow, never widen — serving all on an empty fence was the #2837
+    # conflation.
+    chunks = [_chunk("a", repo_id="r1"), _chunk("b")]
+    assert apply_ceiling(chunks, []) == []
 
 
 def test_label_filter_semantics():

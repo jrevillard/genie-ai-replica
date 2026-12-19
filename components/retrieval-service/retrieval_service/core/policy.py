@@ -124,8 +124,17 @@ def apply_ceiling(chunks: list[RetrievedChunk], allowed_repos: list[str] | None)
     A chunk with no resolved repository has nothing to narrow against and
     passes (the legacy free-form corpus is not a repository; the deployment
     credential's own serving-set scope governs it).
+
+    ``None`` and ``[]`` are distinct requests: ``None`` names NO fence (the
+    deployment credential's own serving set governs), while ``[]`` fences to
+    NOTHING — the caller was authorized for no repository, so everything
+    narrows away. The two were conflated here (#2837) and an empty fence
+    served everything.
     """
-    if not allowed_repos:
+    if allowed_repos is None:
         return chunks
+    if not allowed_repos:
+        # An empty set authorizes nothing: the fence narrows to zero.
+        return []
     allowed = set(allowed_repos)
     return [c for c in chunks if c.repo_id is None or c.repo_id in allowed]

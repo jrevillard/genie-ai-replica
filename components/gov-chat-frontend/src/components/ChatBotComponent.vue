@@ -289,7 +289,7 @@
                     <button
                       type="button"
                       class="answer-source-card"
-                      :data-testid="`answer-source-card-${di}`"
+                      :data-testid="`answer-source-card-${sourceKind(d)}-${di}`"
                       @click="openSourceDocument(d)"
                     >
                       <span class="file-type-badge" :data-tone="fileBadge(d).tone">{{ fileBadge(d).label }}</span>
@@ -1497,6 +1497,15 @@ export default {
     // predicate for fetch guard, badge AND card branches keeps them from
     // drifting apart).
     isOkfConceptSource,
+
+    // The source KIND in the card's test id (answer-source-card-<kind>-<i>):
+    // a suite addresses a card by its type, never by the rendered badge
+    // copy — the badge label is design text, not a declared handle (#2826).
+    sourceKind(d) {
+      if (isOkfConceptSource(d)) return 'okf';
+      if (isWebSource(d)) return 'web';
+      return 'file';
+    },
 
     // The badge of a source card, from the file's own extension — the
     // repository type label when the fetch landed, the name otherwise.

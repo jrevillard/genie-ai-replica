@@ -197,6 +197,7 @@ class ArangoAdmissionLane:
             query=_CLAIM_RENEW_AQL.format(collection=_COLLECTION),
             bind_vars={"key": key, "owner": owner, "now": now, "expires": now + self._fresh_s},
         )
+        # Iteration, never len: a count-less Cursor raises from __len__.
         return sum(1 for _ in rows)
 
     async def _insert_claim(self, key: str, owner: str, settled: threading.Event | None = None) -> bool:

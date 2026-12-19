@@ -289,6 +289,11 @@ async def _claimed_lane(slots: int = 1):
     return db, lane, contexts
 
 
+class CursorCountError(RuntimeError):
+    """The driver's own exception name (python-arango raises it from
+    ``Cursor.__len__`` when the query ran without ``count=True``)."""
+
+
 class _CountlessCursor:
     """A python-arango Cursor whose ``count`` was never requested.
 
@@ -305,7 +310,7 @@ class _CountlessCursor:
         return iter(self._rows)
 
     def __len__(self):
-        raise RuntimeError("cursor count not enabled")
+        raise CursorCountError("cursor count not enabled")
 
 
 def test_the_claim_count_never_reads_the_cursor_length():
@@ -317,7 +322,8 @@ def test_the_claim_count_never_reads_the_cursor_length():
         original = db.execute
 
         def execute(query, count=None, batch_size=None, ttl=None, bind_vars=None):
-            return _CountlessCursor(list(original(query, count, batch_size, ttl, bind_vars)))
+            result = original(query, count, batch_size, ttl, bind_vars)
+            return _CountlessCursor(result) if isinstance(result, list) else result
 
         db.execute = execute
         lane = _lane(slots=1, db=db, replica_id="replica-a")

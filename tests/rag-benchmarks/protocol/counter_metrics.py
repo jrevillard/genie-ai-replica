@@ -437,6 +437,20 @@ def terminal_state(row) -> TerminalState:
     return TerminalState("unknown", None, True, None, False)
 
 
+def terminal_tallies(states: list[TerminalState]) -> dict:
+    """The B leg's terminal tallies from the ONE precedence home
+    (:func:`terminal_state`), read by BOTH reports' M-3 B surface so the two
+    same-named dimensions cannot drift (#2957): each tally is a filter on
+    the state's own fields, never a hand-rolled conjunction over the raw
+    row."""
+    return {
+        "n_limit_hit": sum(1 for state in states if state.hit_kind == "limit"),
+        "n_failure_rows": sum(1 for state in states if state.hit_kind == "failure"),
+        "n_driver_refusal_rows": sum(1 for state in states if state.hit_kind == "refusal"),
+        "n_skipped_rows": sum(1 for state in states if not state.is_execution),
+    }
+
+
 # ---------------------------------------------------------------------------
 # The three counter-metrics
 # ---------------------------------------------------------------------------

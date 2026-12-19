@@ -620,22 +620,6 @@ def test_e02_m3_b_names_a_marker_bearing_driver_refusal_row_once():
     assert report["gains"]["per_class"]["failure"]["B"]["n_limit_hit"] == 0
 
 
-def test_e02_m3_b_and_census_name_a_marker_bearing_failure_row_as_a_limit_hit():
-    """#2957: the terminal-name precedence has one home
-    (counter_metrics.terminal_state). A config-B failure row carrying the
-    limit marker is a LIMIT HIT there, so the E02 M-3 surface and the census
-    must both name it that way, and never as a failure."""
-    b_rows = _b_rows()
-    b_rows["c3"] = dict(b_rows["c3"], abstention_reason="result_budget_exhausted")
-    report = _report(b_rows=b_rows)
-    values = report["dimensions"]["M-3"]["B"]["values"]
-    assert values["n_limit_hit"] == 1
-    assert values["n_failure_rows"] == 0
-    # The census reads the same name for the same row.
-    assert report["gains"]["per_class"]["failure"]["B"]["n_limit_hit"] == 1
-    assert report["gains"]["per_class"]["failure"]["B"]["n_failure_rows"] == 0
-
-
 def test_e02_b_limit_hit_reads_only_the_abstention_reason_marker():
     """The B leg's limit predicate is the census's own rule: the marker on
     the abstention reason. A metadata usage outcome is a C-row field no B
@@ -1357,6 +1341,9 @@ def test_e02_m3_b_names_a_marked_failure_row_a_limit_hit():
     # the census agrees: one name for the row
     assert sum(stats["B"]["n_limit_hit"] for stats in report["gains"]["per_class"].values()) == 1
     assert sum(stats["B"]["n_failure_rows"] for stats in report["gains"]["per_class"].values()) == 0
+    # ...and the row lands in its own class's block, not merely somewhere
+    assert report["gains"]["per_class"]["failure"]["B"]["n_limit_hit"] == 1
+    assert report["gains"]["per_class"]["failure"]["B"]["n_failure_rows"] == 0
 
 
 def test_e02_names_a_driver_refusal_apart_from_a_failure_on_both_surfaces():

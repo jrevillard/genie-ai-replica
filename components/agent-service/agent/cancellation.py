@@ -24,8 +24,10 @@ task is joined there and its OWN death absorbed, so a caller that ends on a
 cancellation path ends only when its in-flight work has truly stopped) and
 the repeated-cancellation absorption in :func:`await_through_cancellations`
 (a repeated caller cancellation re-awaits the task instead of aborting the
-wait; the caller's own cancellation still propagates once the outcome is
-in hand). A bare ``asyncio.shield`` anywhere else is unsanctioned — it
+wait; once the outcome is in hand the helper returns normally — propagating
+the caller's own cancellation is the CALL SITE's move, the explicit bare
+``raise`` in its ``except`` block). A bare ``asyncio.shield`` anywhere
+else is unsanctioned — it
 survives ONE cancellation only, and the second one aborts the wait mid-
 write. The terminal event is withheld on the cancelled path too — there is
 no honest terminal state to emit for a run whose outcome is "stopped".
@@ -102,7 +104,13 @@ async def await_through_cancellations(task: "asyncio.Task[bool]") -> tuple[bool 
     This is the sanctioned shape for a shielded store write whose outcome
     must be observed even when the caller is being torn down: a bare
     ``asyncio.shield`` absorbs the FIRST cancellation only, and the second
-    one abandons the wait before the write's outcome is in hand."""
+    one abandons the wait before the write's outcome is in hand. The wait
+    still ends when the TASK's own bound ends — the store client's
+    per-call request timeout (``ARANGO_REQUEST_TIMEOUT_S`` on the client
+    the host builds, ``assembly.py``, at the gate's consume) — so a
+    caller parked here lives until the write resolves or errors, never
+    past it; handing this a task with no bound lets a wedged write park
+    the caller forever."""
     while True:
         try:
             value = await asyncio.shield(task)

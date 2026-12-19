@@ -998,17 +998,31 @@ class RequestOrchestrator:
     async def rearm_pause(self, resumed: ResumedSegment) -> bool:
         """The pause re-arm under a validated segment (ADR-017 D3): flip
         the consumed record back to decidable, keyed by the segment's own
-        mint nonce. SHIELDED: callers invoke it while an unwind is in
+        mint nonce. STORM-PROOF: callers invoke it while an unwind is in
         flight (the cancelled run's handler and the stream generator's
         teardown net — the two run-side no-terminal exits; the gate's own
         interrupted-consume guard re-arms inline in
-        :func:`_resume_segment`). A pause whose run never delivered an
-        outcome can always be decided again. ``False`` means nothing
-        matched (not consumed, foreign nonce, unknown id): the callers
-        treat it as a no-op, never as an error."""
+        :func:`_resume_segment`), and both catch only ``Exception`` — so
+        the wait goes through
+        :func:`agent.cancellation.await_through_cancellations`: a
+        cancellation delivered while the unconsume is in flight re-awaits
+        the SAME task instead of escaping into an ``except Exception``
+        that cannot catch it, and the re-arm lands whatever the unwind
+        throws at it. The wait is bounded by the store's own per-call
+        request timeout. A pause whose run never delivered an outcome can
+        always be decided again. ``False`` means nothing matched (not
+        consumed, foreign nonce, unknown id — or the write itself was
+        cancelled, so nothing was written): the callers treat it as a
+        no-op, never as an error. A store failure propagates — the
+        callers log it and leave the record consumed, where the TTL
+        erasure bounds the damage."""
         if self._pause_store is None:
             return False
-        return await asyncio.shield(self._pause_store.unconsume(resumed.body.pause_id, resumed.nonce))
+        unconsume_task = asyncio.ensure_future(self._pause_store.unconsume(resumed.body.pause_id, resumed.nonce))
+        outcome, failure = await await_through_cancellations(unconsume_task)
+        if failure is not None:
+            raise failure
+        return bool(outcome)
 
     def take_usage_record(self, run_id: str) -> RunUsageRecord | None:
         """Take the usage record of a run that ended without a terminal

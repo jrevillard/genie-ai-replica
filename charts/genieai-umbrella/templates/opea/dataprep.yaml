@@ -160,6 +160,7 @@ still boot), the rest are the tier's own defaults. */ -}}
     (dict "name" "OKF_LLM_ROUND2_DELAY_S" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.okfLlmRound2DelayS "default" "45")))
     (dict "name" "OKF_LLM_STORM_COOLDOWN_S" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.okfLlmStormCooldownS "default" "20")))
     (dict "name" "OKF_LLM_STORM_COOLDOWN_MAX_S" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.okfLlmStormCooldownMaxS "default" "120")))
+    (dict "name" "OKF_LLM_BLACKHOLE_LADDERS" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.okfLlmBlackholeLadders "default" "2")))
     (dict "name" "KEYCLOAK_INTERNAL_URL" "value" (index $dataKeycloak "internalUrl" | default "" | toString))
 -}}
 {{- $gpuSecretEnv := include "genieai-umbrella.gpuApiKeyEnv" (dict "keys" (list "HF_TOKEN" "VLLM_API_KEY" "HUGGINGFACEHUB_API_TOKEN")) | fromJsonArray -}}

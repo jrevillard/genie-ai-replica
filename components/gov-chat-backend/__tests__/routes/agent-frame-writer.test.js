@@ -302,6 +302,24 @@ function parseSSEEvents(text) {
 
 const flush = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// Opens a hand-pushed seam stream the way the suite repeats it: a Readable
+// parked behind the axios mock, the client request left in flight (its
+// rejection swallowed — the test reads the response at its own pace), and
+// the frame writer's 'data' listener confirmed attached through the bounded
+// wait. The test then pushes its own frames onto `stream` and awaits
+// `responsePromise` for the finished response.
+async function openAgentStream(body) {
+  const stream = new Readable({ read() {} });
+  axios.post.mockResolvedValue({ status: 200, headers: {}, data: stream });
+  const responsePromise = authPost('/api/queries/stream', body);
+  responsePromise.catch(() => {});
+  for (let i = 0; i < 500 && stream.listenerCount('data') === 0; i++) {
+    await flush(10);
+  }
+  expect(stream.listenerCount('data')).toBeGreaterThan(0);
+  return { stream, responsePromise };
+}
+
 // ── the I/O matrix ──────────────────────────────────────────────────────────
 
 describe('POST /api/queries/stream — the agentic happy path (frame order)', () => {
@@ -1026,18 +1044,10 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     // persist an ANSWERED turn with an empty answer — the done frame only
     // ever rides a stream that actually carried an answer.
     setupAgentQuery();
-    const mockStream = new Readable({ read() {} });
-    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
-
-    const responsePromise = authPost('/api/queries/stream', {
+    const { stream: mockStream, responsePromise } = await openAgentStream({
       sessionId: 's1',
       messages: [{ role: 'user', content: 'q' }]
     });
-    responsePromise.catch(() => {});
-    for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
-      await flush(10);
-    }
-    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
     mockStream.push(null); // 'end' with zero seam events
 
     const response = await responsePromise;
@@ -1061,18 +1071,10 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     // truncated. The 'end' handler must not finalize it as `answered` (the
     // legacy lane marks the same case answer_interrupted).
     setupAgentQuery();
-    const mockStream = new Readable({ read() {} });
-    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
-
-    const responsePromise = authPost('/api/queries/stream', {
+    const { stream: mockStream, responsePromise } = await openAgentStream({
       sessionId: 's1',
       messages: [{ role: 'user', content: 'q' }]
     });
-    responsePromise.catch(() => {});
-    for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
-      await flush(10);
-    }
-    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
     mockStream.push(`data: ${JSON.stringify(envelope('run_started', { question: 'q' }, { seq: 0 }))}\n\n`);
     mockStream.push(
       `data: ${JSON.stringify(envelope('text_message_content', { text: 'partial an' }, { seq: 1 }))}\n\n`
@@ -1099,18 +1101,10 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     // completed — persisting it as `answered` would present a truncated
     // answer as complete.
     setupAgentQuery();
-    const mockStream = new Readable({ read() {} });
-    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
-
-    const responsePromise = authPost('/api/queries/stream', {
+    const { stream: mockStream, responsePromise } = await openAgentStream({
       sessionId: 's1',
       messages: [{ role: 'user', content: 'q' }]
     });
-    responsePromise.catch(() => {});
-    for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
-      await flush(10);
-    }
-    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
     mockStream.push(`data: ${JSON.stringify(envelope('run_started', { question: 'q' }, { seq: 0 }))}\n\n`);
     mockStream.push(`data: ${JSON.stringify(envelope('text_message_started', {}, { seq: 1 }))}\n\n`);
     mockStream.push(`data: ${JSON.stringify(envelope('text_message_content', { text: 'partial' }, { seq: 2 }))}\n\n`);
@@ -1134,18 +1128,10 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     // request and run_paused is therefore a paused turn: the outcome and the
     // honesty marker must never contradict each other on one block.
     setupAgentQuery();
-    const mockStream = new Readable({ read() {} });
-    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
-
-    const responsePromise = authPost('/api/queries/stream', {
+    const { stream: mockStream, responsePromise } = await openAgentStream({
       sessionId: 's1',
       messages: [{ role: 'user', content: 'q' }]
     });
-    responsePromise.catch(() => {});
-    for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
-      await flush(10);
-    }
-    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
     mockStream.push(`data: ${JSON.stringify(envelope('run_started', { question: 'q' }, { seq: 0 }))}\n\n`);
     mockStream.push(
       `data: ${JSON.stringify(
@@ -1226,18 +1212,10 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     // cut certifies nothing: abstained must read null, never a decision
     // beside outcome paused (the disconnect path's precedent).
     setupAgentQuery();
-    const mockStream = new Readable({ read() {} });
-    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
-
-    const responsePromise = authPost('/api/queries/stream', {
+    const { stream: mockStream, responsePromise } = await openAgentStream({
       sessionId: 's1',
       messages: [{ role: 'user', content: 'q' }]
     });
-    responsePromise.catch(() => {});
-    for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
-      await flush(10);
-    }
-    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
     mockStream.push(`data: ${JSON.stringify(envelope('run_started', { question: 'q' }, { seq: 0 }))}\n\n`);
     mockStream.push(`data: ${JSON.stringify(envelope('verdict', INSUFFICIENCY_VERDICT, { seq: 1 }))}\n\n`);
     mockStream.push(
@@ -1536,18 +1514,10 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     // 'close' terminal is what ends the SSE response honestly — without it
     // the response hangs on keepalives and the admission slot stays held.
     setupAgentQuery();
-    const mockStream = new Readable({ read() {} });
-    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
-
-    const responsePromise = authPost('/api/queries/stream', {
+    const { stream: mockStream, responsePromise } = await openAgentStream({
       sessionId: 's1',
       messages: [{ role: 'user', content: 'q' }]
     });
-    responsePromise.catch(() => {});
-    for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
-      await flush(10);
-    }
-    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
     mockStream.push(`data: ${JSON.stringify(envelope('text_message_content', { text: 'partial' }, { seq: 0 }))}\n\n`);
     await flush();
     mockStream.emit('close'); // close ALONE — no 'end', no 'error'
@@ -1569,18 +1539,10 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     // answers the same bytes as a completed turn. A close with NO terminal
     // fact keeps the truncated error contract (the sibling test above).
     setupAgentQuery();
-    const mockStream = new Readable({ read() {} });
-    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
-
-    const responsePromise = authPost('/api/queries/stream', {
+    const { stream: mockStream, responsePromise } = await openAgentStream({
       sessionId: 's1',
       messages: [{ role: 'user', content: 'q' }]
     });
-    responsePromise.catch(() => {});
-    for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
-      await flush(10);
-    }
-    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
     mockStream.push(`data: ${JSON.stringify(envelope('text_message_content', { text: 'hi' }, { seq: 0 }))}\n\n`);
     await flush();
     // NO trailing newline: the run_finished frame sits in the buffer.
@@ -1602,18 +1564,10 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     // ('socket hang up' is our upstream's failure mode, not the caller's
     // business). The raw text stays in the log for the operator.
     setupAgentQuery();
-    const mockStream = new Readable({ read() {} });
-    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
-
-    const responsePromise = authPost('/api/queries/stream', {
+    const { stream: mockStream, responsePromise } = await openAgentStream({
       sessionId: 's1',
       messages: [{ role: 'user', content: 'q' }]
     });
-    responsePromise.catch(() => {});
-    for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
-      await flush(10);
-    }
-    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
     // NO seam content at all — the stream never spoke.
     mockStream.emit('error', new Error('socket hang up'));
 
@@ -1649,18 +1603,10 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     // terminated'): it holds part of an answer, and the client is told the
     // stream was cut.
     setupAgentQuery();
-    const mockStream = new Readable({ read() {} });
-    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
-
-    const responsePromise = authPost('/api/queries/stream', {
+    const { stream: mockStream, responsePromise } = await openAgentStream({
       sessionId: 's1',
       messages: [{ role: 'user', content: 'q' }]
     });
-    responsePromise.catch(() => {});
-    for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
-      await flush(10);
-    }
-    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
     mockStream.emit('close'); // close ALONE — no 'end', no 'error', no content
 
     const response = await responsePromise;
@@ -1689,18 +1635,10 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     // delivered something 'ended without an answer' — the drift the shared
     // discriminator exists to prevent.
     setupAgentQuery();
-    const mockStream = new Readable({ read() {} });
-    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
-
-    const responsePromise = authPost('/api/queries/stream', {
+    const { stream: mockStream, responsePromise } = await openAgentStream({
       sessionId: 's1',
       messages: [{ role: 'user', content: 'q' }]
     });
-    responsePromise.catch(() => {});
-    for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
-      await flush(10);
-    }
-    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
     // NO trailing newline: the frame sits in the buffer, unparsed.
     mockStream.push(`data: ${JSON.stringify(envelope('text_message_content', { text: 'partial' }, { seq: 0 }))}`);
     await flush();
@@ -1723,18 +1661,10 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     // the other would call it spoke, and the same bytes would get two
     // different answers.
     setupAgentQuery();
-    const mockStream = new Readable({ read() {} });
-    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
-
-    const responsePromise = authPost('/api/queries/stream', {
+    const { stream: mockStream, responsePromise } = await openAgentStream({
       sessionId: 's1',
       messages: [{ role: 'user', content: 'q' }]
     });
-    responsePromise.catch(() => {});
-    for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
-      await flush(10);
-    }
-    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
     // NO trailing newline: the frame sits in the buffer, unparsed.
     mockStream.push(`data: ${JSON.stringify(envelope('text_message_content', { text: 'partial' }, { seq: 0 }))}`);
     await flush();
@@ -1759,18 +1689,10 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     // to a run_error (the agent authored it, and the agent owns the
     // outcome: the BFF writes no relay fact).
     setupAgentQuery();
-    const mockStream = new Readable({ read() {} });
-    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
-
-    const responsePromise = authPost('/api/queries/stream', {
+    const { stream: mockStream, responsePromise } = await openAgentStream({
       sessionId: 's1',
       messages: [{ role: 'user', content: 'q' }]
     });
-    responsePromise.catch(() => {});
-    for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
-      await flush(10);
-    }
-    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
     mockStream.push(`data: ${JSON.stringify(envelope('run_error', { message: 'the run blew up' }, { seq: 0 }))}`);
     await flush();
     mockStream.emit('close'); // close ALONE — no 'end', no 'error'
@@ -1881,18 +1803,10 @@ describe('POST /api/queries/stream — the error and verdict contracts', () => {
     // gives these bytes, and the completed answer is not replaced by the
     // run's error.
     setupAgentQuery();
-    const mockStream = new Readable({ read() {} });
-    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
-
-    const responsePromise = authPost('/api/queries/stream', {
+    const { stream: mockStream, responsePromise } = await openAgentStream({
       sessionId: 's1',
       messages: [{ role: 'user', content: 'q' }]
     });
-    responsePromise.catch(() => {});
-    for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
-      await flush(10);
-    }
-    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
     mockStream.push(`data: ${JSON.stringify(envelope('text_message_content', { text: 'hi' }, { seq: 0 }))}\n\n`);
     mockStream.push(`data: ${JSON.stringify(envelope('run_finished', { outcome: 'answered' }, { seq: 1 }))}\n\n`);
     await flush();
@@ -2429,20 +2343,12 @@ describe('POST /api/queries/stream — translation on the agentic path (the shar
         }))
       )
     );
-    const mockStream = new Readable({ read() {} });
-    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
-
     try {
-      const responsePromise = authPost('/api/queries/stream', {
+      const { stream: mockStream, responsePromise } = await openAgentStream({
         sessionId: 's1',
         messages: [{ role: 'user', content: 'q' }],
         context: { language: 'DE' }
       });
-      responsePromise.catch(() => {});
-      for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
-        await flush(10);
-      }
-      expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
       mockStream.push(
         `data: ${JSON.stringify(envelope('text_message_content', { text: 'Hello world.' }, { seq: 0 }))}\n\n`
       );
@@ -3267,17 +3173,10 @@ describe('POST /api/queries/stream — the terminal facts (the W-P2 wave)', () =
   it("the latched relay fact never enters the block; the block carries the agent's outcome (ADR-017 D5)", async () => {
     global.__agentUpstreamTimeoutMs = 50;
     setupAgentQuery();
-    const mockStream = new Readable({ read() {} });
-    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
-
-    const responsePromise = authPost('/api/queries/stream', {
+    const { stream: mockStream, responsePromise } = await openAgentStream({
       sessionId: 's1',
       messages: [{ role: 'user', content: 'hello' }]
     });
-    responsePromise.catch(() => {});
-    for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
-      await flush(10);
-    }
     mockStream.push(`data: ${JSON.stringify(envelope('text_message_content', { text: 'Hello.' }, { seq: 0 }))}\n\n`);
     // The deadline fires: the run is latched as the RELAY fact timed_out
     // (the BFF's own classification of the wall-clock bound).
@@ -3765,19 +3664,11 @@ describe('POST /api/queries/stream — the pause projection (plan-3 Task 1)', ()
     // translating it spends on text that is not the answer and would claim
     // translation_status 'ok' on an interrupted turn.
     setupAgentQuery();
-    const mockStream = new Readable({ read() {} });
-    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
-
-    const responsePromise = authPost('/api/queries/stream', {
+    const { stream: mockStream, responsePromise } = await openAgentStream({
       sessionId: 's1',
       messages: [{ role: 'user', content: 'q' }],
       context: { language: 'DE' }
     });
-    responsePromise.catch(() => {});
-    for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
-      await flush(10);
-    }
-    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
     mockStream.push(`data: ${JSON.stringify(envelope('run_started', { question: 'q' }, { seq: 0 }))}\n\n`);
     mockStream.push(
       `data: ${JSON.stringify(envelope('text_message_content', { text: 'Teilantwort' }, { seq: 1 }))}\n\n`
@@ -3851,19 +3742,11 @@ describe('POST /api/queries/stream — the pause projection (plan-3 Task 1)', ()
     setupAgentQuery();
     translationService.init.mockResolvedValue(undefined);
     translationService.translateMarkdown.mockImplementation((content) => Promise.resolve(`fr:${content}`));
-    const mockStream = new Readable({ read() {} });
-    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
-
-    const responsePromise = authPost('/api/queries/stream', {
+    const { stream: mockStream, responsePromise } = await openAgentStream({
       sessionId: 's1',
       messages: [{ role: 'user', content: 'Book a slot' }],
       context: { language: 'FR' }
     });
-    responsePromise.catch(() => {});
-    for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
-      await flush(10);
-    }
-    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
     mockStream.push(`data: ${JSON.stringify(envelope('run_started', { question: 'q' }, { seq: 0 }))}\n\n`);
     mockStream.push(
       `data: ${JSON.stringify(envelope('text_message_content', { text: 'Partial answer' }, { seq: 1 }))}\n\n`
@@ -3901,19 +3784,11 @@ describe('POST /api/queries/stream — the pause projection (plan-3 Task 1)', ()
     setupAgentQuery();
     translationService.init.mockResolvedValue(undefined);
     translationService.translateMarkdown.mockRejectedValue(new Error('translator down'));
-    const mockStream = new Readable({ read() {} });
-    axios.post.mockResolvedValue({ status: 200, headers: {}, data: mockStream });
-
-    const responsePromise = authPost('/api/queries/stream', {
+    const { stream: mockStream, responsePromise } = await openAgentStream({
       sessionId: 's1',
       messages: [{ role: 'user', content: 'Book a slot' }],
       context: { language: 'FR' }
     });
-    responsePromise.catch(() => {});
-    for (let i = 0; i < 500 && mockStream.listenerCount('data') === 0; i++) {
-      await flush(10);
-    }
-    expect(mockStream.listenerCount('data')).toBeGreaterThan(0);
     mockStream.push(`data: ${JSON.stringify(envelope('run_started', { question: 'q' }, { seq: 0 }))}\n\n`);
     mockStream.push(
       `data: ${JSON.stringify(envelope('text_message_content', { text: 'Partial answer' }, { seq: 1 }))}\n\n`

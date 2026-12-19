@@ -45,7 +45,7 @@ jest.mock('../services/head-test-service', () => ({
 }));
 
 const nodeCrypto = require('node:crypto');
-const svc = require('../services/head-suite-service');
+const svc = require('../src/host/composition').headSuiteService;
 const modelCache = require('../services/vllm-model-cache');
 const frontmatterService = require('../services/frontmatter-service');
 const repositoryService = require('../services/repository-service');

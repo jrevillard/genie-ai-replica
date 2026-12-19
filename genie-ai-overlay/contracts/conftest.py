@@ -30,15 +30,18 @@ def unstub_mocked_arango_for_this_suite():
     what it popped, so a mocked suite running later in the same process
     finds its stubs again.
     """
-    from unittest.mock import MagicMock
-
-    saved = {
-        name: sys.modules[name] for name in _harness.ARANGO_STUB_NAMES if isinstance(sys.modules.get(name), MagicMock)
-    }
-    _harness.unstub_mocked_arango()
+    before = {name: sys.modules.get(name) for name in _harness.ARANGO_STUB_NAMES}
+    popped = _harness.unstub_mocked_arango()
     yield
-    for name, mod in saved.items():
-        sys.modules[name] = mod
+    # Restore exactly what the helper popped — the stub-detection criterion
+    # lives in the helper alone, so the restore set can never drift from the
+    # pop set.
+    for name in popped:
+        mod = before[name]
+        if mod is None:
+            sys.modules.pop(name, None)
+        else:
+            sys.modules[name] = mod
 
 
 @pytest.fixture(scope="session")

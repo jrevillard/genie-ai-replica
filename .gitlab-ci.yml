@@ -4692,6 +4692,12 @@ test:okf-server-integration:
   script:
     - cd "$CI_PROJECT_DIR/components/okf-server"
     - mkdir -p reports
+    # The schema, from the SAME runner the compose stack and the chart apply
+    # (the genie-ai-db-migrations image runs this file). doc-repo never
+    # creates its collections: against a bare Arango its upload keeps the
+    # file but loses the metadata, and every read of that file answers 500.
+    # The runner needs arangojs and dotenv, which okf-server's npm ci installed.
+    - NODE_PATH="$CI_PROJECT_DIR/components/okf-server/node_modules" node "$CI_PROJECT_DIR/components/gov-chat-backend/scripts/migrations/run-migrations.js"
     # Bootstraps ONE Keycloak (both suites' users) and uploads one doc-repo
     # file; writes docrepo.env with the *_TEST_* variables.
     - node scripts/ci-bootstrap-docrepo.js

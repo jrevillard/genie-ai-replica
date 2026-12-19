@@ -14,6 +14,9 @@ jest.mock(
   '../../../shared-lib',
   () => ({
     ...jest.requireActual('../../../../shared/lib/validation-utils'),
+    // The real abort join (pure): the leg's raceInit wires it against a
+    // live AbortController in the abort tests below.
+    ...jest.requireActual('../../../../shared/lib/abort-join'),
     logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }
   }),
   { virtual: true }

@@ -1,4 +1,4 @@
-const { logger, parsePositiveInt } = require('../../../shared-lib');
+const { logger, parsePositiveInt, joinAbortSignal } = require('../../../shared-lib');
 const http = require('http');
 const https = require('https');
 const { languageForLog } = require('../../domain/translation/language-log');
@@ -580,9 +580,9 @@ class GpuTranslateBackend {
       // Abort wiring. An abort destroys the in-flight request;
       // the listener never outlives the settlement. Without a signal nothing
       // here changes for the legacy callers.
-      let onAbort = null;
+      let disposeAbort = () => {};
       const settle = (fn) => (value) => {
-        if (onAbort && signal) signal.removeEventListener('abort', onAbort);
+        disposeAbort();
         fn(value);
       };
       const resolveSettled = settle(resolve);
@@ -654,11 +654,8 @@ class GpuTranslateBackend {
         rejectSettled(new Error('vLLM service request timeout'));
       });
 
-      if (signal) {
-        // Abort wiring only: an already-aborted caller was refused above.
-        onAbort = () => req.destroy(new Error('vLLM service request aborted'));
-        signal.addEventListener('abort', onAbort, { once: true });
-      }
+      // Abort wiring only: an already-aborted caller was refused above.
+      disposeAbort = joinAbortSignal(signal, () => req.destroy(new Error('vLLM service request aborted')));
 
       req.write(postData);
       req.end();

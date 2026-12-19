@@ -52,7 +52,7 @@
 // The leg does not use the Redis translation cache: every call is
 // budget-accounted, so every answer is served by not caching.
 
-const { logger, parsePositiveInt } = require('../../shared-lib');
+const { logger, parsePositiveInt, joinAbortSignal } = require('../../shared-lib');
 const { planTranslation, SKIP_STATUSES, usageAvailable } = require('../agent-residual-budget');
 const GpuTranslateBackend = require('../../src/adapters/vllm/translation');
 const { normalizeInlineSpacing } = require('../../src/domain/translation/markdown-normalize');
@@ -260,18 +260,12 @@ const INIT_ABORTED = 'translation init aborted by the caller';
  */
 async function raceInit(backend, { budgetMs, signal }) {
   let timer = null;
-  let onAbort = null;
+  let disposeAbort = () => {};
   const budgetLoss = new Promise((_, reject) => {
     timer = setTimeout(() => reject(new Error(INIT_BUDGET_SPENT)), budgetMs);
   });
   const abortLoss = new Promise((_, reject) => {
-    if (!signal) return;
-    if (signal.aborted) {
-      reject(new Error(INIT_ABORTED));
-      return;
-    }
-    onAbort = () => reject(new Error(INIT_ABORTED));
-    signal.addEventListener('abort', onAbort, { once: true });
+    disposeAbort = joinAbortSignal(signal, () => reject(new Error(INIT_ABORTED)));
   });
   try {
     // The no-op catch is belt-and-braces for the dangling-loss case:
@@ -285,7 +279,7 @@ async function raceInit(backend, { budgetMs, signal }) {
     return await Promise.race([settled, budgetLoss, abortLoss]);
   } finally {
     clearTimeout(timer);
-    if (onAbort) signal.removeEventListener('abort', onAbort);
+    disposeAbort();
   }
 }
 

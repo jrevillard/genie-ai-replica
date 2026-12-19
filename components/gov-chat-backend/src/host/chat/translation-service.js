@@ -1,5 +1,5 @@
 const { assertPort } = require('../../domain/port-check');
-const { logger, parsePositiveInt } = require('../../../shared-lib');
+const { logger, parsePositiveInt, joinAbortSignal } = require('../../../shared-lib');
 // The knob's parse is a leaf of shared-lib, imported deep: it stays real
 // under the suites that mock the barrel.
 const { parseTranslationTimeoutMs } = require('../../../shared-lib/translation-timeout-knob');
@@ -776,16 +776,7 @@ class TranslationService {
     // listener is removed when the work settles — a settled translation
     // must not keep the caller's signal wired to a dead controller.
     const { signal } = options || {};
-    let removeCallerAbortListener = null;
-    if (signal) {
-      if (signal.aborted) {
-        controller.abort();
-      } else {
-        const onCallerAbort = () => controller.abort();
-        signal.addEventListener('abort', onCallerAbort, { once: true });
-        removeCallerAbortListener = () => signal.removeEventListener('abort', onCallerAbort);
-      }
-    }
+    const removeCallerAbortListener = joinAbortSignal(signal, () => controller.abort());
 
     // Create the translation promise
     const translationPromise = (async () => {
@@ -912,9 +903,7 @@ class TranslationService {
         });
         throw error; // Re-throw to reject the promise
       } finally {
-        if (removeCallerAbortListener) {
-          removeCallerAbortListener();
-        }
+        removeCallerAbortListener();
       }
     })();
 

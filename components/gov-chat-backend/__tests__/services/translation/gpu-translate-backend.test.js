@@ -8,6 +8,9 @@ jest.mock(
     // The real helpers, not copies: a test that asserts the timeout parser
     // rejects a negative budget is worthless against a reimplementation of it.
     ...jest.requireActual('../../../../shared/lib/validation-utils'),
+    // The real abort join (pure): the adapter wires it against a live
+    // AbortController in the abort tests below.
+    ...jest.requireActual('../../../../shared/lib/abort-join'),
     logger: { info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }
   }),
   { virtual: true }

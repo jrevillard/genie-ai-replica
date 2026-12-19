@@ -15,6 +15,7 @@ const tracingBaggage = require('./tracing-baggage'); // Propagator factory + bag
 const { formatSize, readCollectionUsage } = require('./format-utils'); // human-readable byte formatting + arangojs figures() decode
 const { createClientCredentialsMinter } = require('./client-credentials'); // ONE client_credentials minter (#1168) — cache/single-flight/failover core
 const okfScope = require('./okf-scope'); // the ONE okf:{tenant}:{repo}:{read|admin} grammar (okf-server + BFF)
+const { joinAbortSignal } = require('./abort-join'); // caller-abort join with the remove-on-settle discipline
 
 module.exports = {
   logger: loggerModule.logger, // Export the Winston logger instance
@@ -38,4 +39,5 @@ module.exports = {
   // parseOkfScope / OKF_SCOPE_LEVELS / SIGNATURE_VERIFIED_DETAIL stay deep
   // imports of their leaf modules — no component consumes them via the barrel.
   parseOkfScopes: okfScope.parseOkfScopes,
+  joinAbortSignal,
 };

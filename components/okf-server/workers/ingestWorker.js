@@ -1496,7 +1496,7 @@ async function _processOneJob() {
     if (await dataprepTaskAlive(job.concept_id)) {
       const extendMs = jobWindowMs(job);
       // The log and the counter state what HAPPENED: a refused release (the
-      // lease was lost — another replica owns the row) did not extend the
+      // CAS matched no row — the cause is not attributable) did not extend the
       // park, and recording it as a defer would hide the loss. A release
       // with NO lease token was never attempted (nothing written, nothing
       // lost, and the park did not extend either): its own bucket, so
@@ -1551,8 +1551,8 @@ async function _processOneJob() {
       const alive = await dataprepTaskAlive(fileId);
       if (alive) {
         // The counter states what HAPPENED, like the log: a refused release
-        // (the lease was lost) did not defer this row — another replica owns
-        // it — and counting it as a defer would hide the loss. A release
+        // (the CAS matched no row) did not defer this row — the cause is not
+        // attributable — and counting it as a defer would hide the loss. A release
         // with NO lease token was never attempted (nothing written, nothing
         // lost, and the row was not deferred): its own bucket (#2632).
         const { release, landed: parked } = await _releaseDeferralAndCount(
@@ -1856,8 +1856,8 @@ async function _processOneJob() {
           // dies anyway, the park expires after one window and the drain
           // resumes — the reaper's attempt ceiling still bounds total churn.
           // The log and the counter state what HAPPENED: a refused release
-          // (the lease was lost — another replica owns the row) did not park
-          // the row. A release with NO lease token was never attempted
+          // (the CAS matched no row — the cause is not attributable) did not
+          // park the row. A release with NO lease token was never attempted
           // (nothing written, nothing lost, and the row was not parked
           // either): its own bucket (#2632).
           const { release, landed: parked } = await _releaseDeferralAndCount(

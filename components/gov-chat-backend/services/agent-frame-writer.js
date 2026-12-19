@@ -140,7 +140,7 @@ async function proxyAgentRun({
   const useStreamingTranslation =
     streamingTranslationEnabled() && wantsTranslation(targetLanguage) && gpuBackedTranslator;
   const streamRelay = useStreamingTranslation
-    ? createStreamUnitRelay({ res, translator, targetLanguage, queryId })
+    ? createStreamUnitRelay({ res, translator, targetLanguage, queryId, signal: controller.signal })
     : null;
 
   // ── stream state ──

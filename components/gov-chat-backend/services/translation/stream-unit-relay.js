@@ -121,6 +121,24 @@ function createStreamUnitRelay({ res, translator, targetLanguage, queryId, signa
         );
         writeChunk(body);
       } catch (error) {
+        // An abort that rejects the IN-FLIGHT call is not a translation
+        // failure either (#2940): the leg's own abort — the deadline
+        // terminal, a broken stream, a client disconnect — ends the model
+        // call by design, so the unit goes out in English and the failure
+        // latch is untouched, exactly like a unit scheduled after the abort
+        // (the guard above). Latching here would report a turn whose
+        // delivered units were all translated as translationFailed and
+        // suppress the streaming verdict. The relay's own signal is the
+        // discriminator: the backends reject an abort with a plain Error,
+        // so the rejection's shape names nothing.
+        if (signal?.aborted) {
+          logger.debug(
+            `QueryService.stream_translation_unit_aborted: (lang=${languageForLog(targetLanguage)}, unitLen=${content.length})`,
+            { queryId }
+          );
+          writeChunk(`${content}${separator}`);
+          return;
+        }
         // The language is caller-controlled: the log carries a bounded,
         // printable form of it, never the raw value.
         logger.warn(

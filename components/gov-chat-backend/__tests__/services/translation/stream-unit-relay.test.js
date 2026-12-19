@@ -114,4 +114,43 @@ describe('stream-unit-relay abort signal (#2940)', () => {
     expect(translate).toHaveBeenCalledTimes(1);
     expect(res.frames.some((frame) => frame.includes('Sentence two'))).toBe(true);
   });
+
+  it('an abort that rejects the in-flight unit does not latch the relay failed', async () => {
+    // The deadline (or a client disconnect) aborts the leg while unit 1's
+    // translation is still in flight: the backend rejects the aborted call,
+    // and the relay must treat that rejection as the abort it is — the unit
+    // goes out in English and the latch stays untouched. Latching would
+    // carry translationFailed=true on a turn whose delivered units were all
+    // translated, and suppress the streaming verdict.
+    const { logger } = require('../../../shared-lib');
+    const controller = new AbortController();
+    let rejectFirst;
+    const translate = jest.fn(
+      () =>
+        new Promise((resolve, reject) => {
+          rejectFirst = reject;
+        })
+    );
+    const res = liveRes();
+    const relay = createStreamUnitRelay({
+      res,
+      translator: { translate },
+      targetLanguage: 'FR',
+      queryId: 'q1',
+      signal: controller.signal
+    });
+
+    relay.onChunk('Bonjour. '); // unit 1 scheduled, in flight
+    await Promise.resolve(); // let the chain's first callback start the translate call
+    controller.abort(); // the leg dies while the call is in flight
+    rejectFirst(new Error('vLLM service request aborted'));
+    const latch = await relay.flush();
+
+    expect(latch).toBe(false);
+    expect(res.frames.some((frame) => frame.includes('Bonjour.'))).toBe(true);
+    expect(logger.warn).not.toHaveBeenCalledWith(
+      expect.stringContaining('stream_translation_unit_failed'),
+      expect.anything()
+    );
+  });
 });

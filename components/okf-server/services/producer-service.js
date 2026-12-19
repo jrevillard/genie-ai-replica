@@ -162,7 +162,7 @@ function build() {
   const getDb = () => dbService.getConnection('default');
   const { createProducerSource } = require('../src/adapters/doc-repo/producer-source');
   const { createDocumentExtractors } = require('../src/adapters/documents/extractors');
-  const { createDocRepoClient } = require('../src/domain/doc-repo/client');
+  const { createDocRepoClient } = require('../src/adapters/doc-repo/client');
   const { convertXlsx, slugify } = require('./converters/xlsxSheetConverter');
   const { convertCsv } = require('./converters/csvSheetConverter');
   _svc = createProducerDocumentsService({

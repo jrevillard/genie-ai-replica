@@ -1028,6 +1028,7 @@ const Map<String, dynamic> idLocale = {
     "fileReceived": "Berkas berhasil diterima.",
     "fileUploadError": "Kesalahan mengunggah berkas.",
     "processingError": "Kesalahan memproses permintaan Anda.",
+    "answerInterrupted": "Respons ini terputus dan mungkin tidak lengkap.",
     "unsupportedLanguage": 'Bahasa ini tidak tersedia untuk deployment ini.',
     "noResponse": "Tidak ada respons yang diterima.",
     "streamTimeout": "Asisten tidak merespons — permintaan kehabisan waktu.",

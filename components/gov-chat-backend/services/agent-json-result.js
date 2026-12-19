@@ -14,9 +14,12 @@ const {
   SEAM_SPOKE_CUT_MESSAGE,
   AGENT_SERVICE_UNAVAILABLE_MESSAGE,
   AGENT_SERVICE_TIMEOUT_MESSAGE,
+  agentServiceAnsweredMessage,
+  upstreamFailureStatus,
   createAgentRunAttribution,
   readUpstreamBody,
   passthroughBody,
+  loggableUpstreamBody,
   runRefusal503LogEvent,
   agentHttpAgent,
   agentHttpsAgent
@@ -65,9 +68,10 @@ class AgentJsonTurnError extends Error {
   }
 }
 
-// The agent-unavailable error code has several sites in this file, at two
-// statuses (504 for a timeout or a silent run, 502 for an upstream failure):
-// the reusable unit is the code, the status and the message are the caller's.
+// The agent-unavailable error code has several sites in this file; the
+// reusable unit is the code — the status and the message are the caller's
+// (the WHO-failed status rule lives on agent-run-contract.js, beside the
+// other client-visible vocabularies).
 const unavailable = (message, statusCode = 504) =>
   new AgentJsonTurnError(statusCode, { error: 'AGENT_SERVICE_UNAVAILABLE', message });
 
@@ -332,14 +336,15 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
   // Retry-After header (the caller retries on it).
   const refusal = RUN_REFUSALS[status];
   if (refusal) {
-    const { parsed } = await readUpstreamBody(response.data, status);
+    const { text, parsed } = await readUpstreamBody(response.data, status);
     clearDeadline();
     // The typed 503s keep their own log events, the catch-all covers the
     // rest — the shared home's split (agent-run-contract.js), the same
-    // body-conditional classification the streaming path makes. When the
-    // body parsed, the true error rides in the logged `body`.
+    // body-conditional classification the streaming path makes; the logged
+    // `body` carries the parsed error or the bounded text (the JSDoc home
+    // owns the parsed-vs-text rule).
     const event = status === 503 ? runRefusal503LogEvent('AgentJsonResult', refusal.event, parsed) : refusal.event;
-    logger.warn(event, { queryId, body: parsed });
+    logger.warn(event, { queryId, body: loggableUpstreamBody(parsed, text) });
     const headersOut = {};
     if (status === 429 && response.headers?.['retry-after'] !== undefined) {
       headersOut['Retry-After'] = String(response.headers['retry-after']);
@@ -347,10 +352,17 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     throw new AgentJsonTurnError(status, passthroughBody(parsed) || { error: refusal.fallback }, headersOut);
   }
   if (status !== 200 || !response.data) {
-    const { parsed } = await readUpstreamBody(response.data, status);
+    const { text, parsed } = await readUpstreamBody(response.data, status);
     clearDeadline();
-    logger.error('AgentJsonResult.upstream_status_error', { queryId, status });
-    throw unavailable(parsed?.message || `agent service answered ${status}`, 502);
+    // The masked catch-all: the masking rule lives on agentServiceAnsweredMessage
+    // (agent-run-contract.js) — the status is the client-visible fact, the
+    // body stays in this log line.
+    logger.error('AgentJsonResult.upstream_status_error', {
+      queryId,
+      status,
+      body: loggableUpstreamBody(parsed, text)
+    });
+    throw unavailable(agentServiceAnsweredMessage(status), 502);
   }
 
   // ── seam aggregation. The stream is finished from the BFF's perspective
@@ -537,7 +549,11 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     // stays in the log line above — the client gets the same sentence the
     // close-only ending answers (SEAM_SPOKE_CUT_MESSAGE). A stream that
     // never spoke is answered by the event-less gate below instead.
-    failure = unavailable(SEAM_SPOKE_CUT_MESSAGE);
+    // The status tells the client who failed (upstreamFailureStatus).
+    // This branch sees only an 'error' event; a close-only destroy sets no
+    // failure here and is classified by the gates below (the event-less
+    // gate when nothing spoke).
+    failure = unavailable(SEAM_SPOKE_CUT_MESSAGE, upstreamFailureStatus(transportFailed));
     // The upstream died before the final metadata: the doc
     // keeps its versions and reads `interrupted`. Latched — a deadline
     // fire's `timed_out` is never overwritten by the abort's teardown.
@@ -593,7 +609,8 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     // Idempotent, like the run_error path: the agent must not keep
     // working behind a consumer that gave up on the stream.
     controller.abort();
-    throw unavailable(SEAM_NO_ANSWER_MESSAGE);
+    // Same status rule as the spoke failure above (upstreamFailureStatus).
+    throw unavailable(SEAM_NO_ANSWER_MESSAGE, upstreamFailureStatus(transportFailed));
   }
   if (failure) {
     throw failure;
@@ -609,8 +626,13 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     // gate above took the silent ones): the client already holds part of an
     // answer, so the wording is the one cut sentence (SEAM_SPOKE_CUT_MESSAGE)
     // — the same the 'error' handler answers for the same destruction
-    // (#2905), never a per-branch vocabulary.
-    throw unavailable(SEAM_SPOKE_CUT_MESSAGE);
+    // (#2905), never a per-branch vocabulary. The status rides the shared
+    // rule (upstreamFailureStatus): the 'error' handler is transportFailed's
+    // only writer and it latches `failure` beside it (its answer-in-hand
+    // return leaves this gate unreachable instead), so a reached gate has
+    // transportFailed false and the rule reads the BFF-attributed 504 —
+    // were that invariant ever broken, the rule would answer the honest 502.
+    throw unavailable(SEAM_SPOKE_CUT_MESSAGE, upstreamFailureStatus(transportFailed));
   }
   // A stream that settled with text but no terminal fact is TRUNCATED (the
   // abort gate above only covers an aborted leg): persisted as a complete

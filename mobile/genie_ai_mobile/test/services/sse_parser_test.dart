@@ -184,6 +184,32 @@ void main() {
       expect(meta.extra, isEmpty);
     });
 
+    test('parses answer_interrupted in metadata event', () {
+      final events = parser.parseChunk(
+        'data: {"type":"metadata","source_documents":[],"confidence_score":0.9,'
+        '"answer_interrupted":true}\n\n',
+      );
+      final meta = events[0] as SseMetadataEvent;
+      expect(meta.answerInterrupted, isTrue);
+    });
+
+    test('leaves answer_interrupted null when absent', () {
+      final events = parser.parseChunk(
+        'data: {"type":"metadata","source_documents":[],"confidence_score":0.9}\n\n',
+      );
+      final meta = events[0] as SseMetadataEvent;
+      expect(meta.answerInterrupted, isNull);
+    });
+
+    test('keeps answer_interrupted out of extra', () {
+      final events = parser.parseChunk(
+        'data: {"type":"metadata","source_documents":[],"confidence_score":0.9,'
+        '"answer_interrupted":true}\n\n',
+      );
+      final meta = events[0] as SseMetadataEvent;
+      expect(meta.extra, isEmpty);
+    });
+
     test('parses agent_activity started frame', () {
       final events = parser.parseChunk(
         'data: {"type":"agent_activity","version":1,"status":"started","operation":"search_knowledge","callId":"c1"}\n\n',

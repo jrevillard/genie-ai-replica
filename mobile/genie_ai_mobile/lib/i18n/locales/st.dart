@@ -1035,6 +1035,8 @@ const Map<String, dynamic> stLocale = {
     "fileReceived": "Faele e amohetsoe ka katleho.",
     "fileUploadError": "Phoso ho kenya faele.",
     "processingError": "Phoso ho sebetsana le kopo ea hao.",
+    "answerInterrupted":
+        "Karabo ena ea sittsitsoe 'me e ka ba ea sa felletseng.",
     "unsupportedLanguage":
         'This language is not available for this deployment.',
     "noResponse": "No response received.",

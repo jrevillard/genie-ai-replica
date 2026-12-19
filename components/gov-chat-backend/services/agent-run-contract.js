@@ -448,6 +448,33 @@ const AGENT_SERVICE_UNAVAILABLE_MESSAGE = 'Agent service unavailable';
 const AGENT_SERVICE_TIMEOUT_MESSAGE = 'Agent service unavailable or timed out';
 
 /**
+ * The catch-all refusal's client sentence (#2917), ONE home beside the other
+ * pinned wordings: the upstream body's message is NOT relayed at an
+ * unrecognized status (its authorship is unverified — it can be a downstream
+ * proxy's transport diagnostic naming an internal host and port), so the
+ * STATUS is the client-visible fact and the body stays in the log
+ * (loggableUpstreamBody bounds it). Both entries answer this; a reword
+ * cannot drift the pair.
+ * @param {number|string} status - The unrecognized upstream status.
+ * @returns {string}
+ */
+const agentServiceAnsweredMessage = (status) => `agent service answered ${status}`;
+
+/**
+ * WHO failed, for the client status (#2918): a genuine transport error is the
+ * upstream's failure (502) — so a retry policy or a monitor keyed on 504
+ * never reads a rapid upstream death as a timeout of its own making; 504 is
+ * the BFF-attributed deadline (and the unclassified silent ending). ONE home
+ * beside the other client-visible failure vocabularies: the JSON-entry sites
+ * where either side could have failed (the spoke cut, the event-less gate,
+ * the abort gate that answers the same cut wording) all read the rule here,
+ * so the 502/504 split cannot drift the way the pre-#2918 code did.
+ * @param {boolean} transportFailed - Whether the stream died on a transport error.
+ * @returns {number} 502 when the upstream failed, 504 when the BFF did.
+ */
+const upstreamFailureStatus = (transportFailed) => (transportFailed ? 502 : 504);
+
+/**
  * The per-run attribution writer pair both consumers share — ONE home for
  * the fire-and-forget discipline (an attribution write failure must never
  * break the answer path) and the one-honest-outcome latch (first fact
@@ -495,13 +522,50 @@ function createAgentRunAttribution({ queryService, queryId, logPrefix, gate }) {
  */
 const passthroughBody = (parsed) => (parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null);
 
+// The bound of a logged upstream body. The raw text is the one that can run
+// to readUpstreamBody's 64 KiB cap (an HTML error page), and the head is
+// what names the fault; a parsed body rides the same bound once stringified,
+// so an unverified upstream cannot push its whole 64 KiB into the log.
+const UPSTREAM_LOG_TEXT_CHARS = 2000;
+
+// The surrogate-safe cut: a cut between a surrogate pair leaves a lone high
+// surrogate, which serializes as mojibake in the log sink — drop it, one
+// code unit short.
+const cutLogText = (text) => {
+  const cut = text.slice(0, UPSTREAM_LOG_TEXT_CHARS);
+  return /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut;
+};
+
+/**
+ * The payload for an upstream-body log line: the parsed body when it is a
+ * structured value (the client-facing passthrough's own shape test — an
+ * array or a scalar is garbage, not an answer), else the raw text's
+ * bounded prefix (a body that parsed to a falsy scalar says less than the
+ * text it came from). A structured body larger than the bound logs its
+ * stringified prefix. The cut never splits a surrogate pair. ONE home —
+ * every upstream-refusal branch that logs a body on either entry logs it
+ * here, so the shape test and the bound cannot drift between them.
+ * @param {Object|null} parsed - The parsed upstream body (null when not JSON).
+ * @param {string} text - The raw upstream body text.
+ * @returns {Object|string}
+ */
+const loggableUpstreamBody = (parsed, text) => {
+  const structured = passthroughBody(parsed);
+  if (structured) {
+    const full = JSON.stringify(structured);
+    return full.length <= UPSTREAM_LOG_TEXT_CHARS ? structured : cutLogText(full);
+  }
+  return cutLogText(text);
+};
+
 // The typed 503 refusal bodies the agent service answers, each keeping a log
 // event of its own — the ONE home for the split, so the two consumers cannot
 // classify the same upstream refusal under different event names (the
 // misattribution this closes: an identity-provider outage read as a missing
 // budget knob). Any other body — the budget knob's own refusal, and one that
-// did not parse — keeps the consumers' catch-all run-surface name; when the
-// body parsed, the true error rides in the logged `body`.
+// did not parse — keeps the consumers' catch-all run-surface name; the true
+// error (the parsed body, or the non-object body's text bounded) rides in the
+// logged `body`.
 const TYPED_503_EVENT_SUFFIXES = ['scope_unavailable', 'identity_provider_unavailable', 'lane_configuration_error'];
 
 /**
@@ -608,8 +672,11 @@ module.exports = {
   SEAM_SPOKE_CUT_MESSAGE,
   AGENT_SERVICE_UNAVAILABLE_MESSAGE,
   AGENT_SERVICE_TIMEOUT_MESSAGE,
+  agentServiceAnsweredMessage,
+  upstreamFailureStatus,
   createAgentRunAttribution,
   passthroughBody,
+  loggableUpstreamBody,
   readUpstreamBody,
   runRefusal503LogEvent,
   // The shared keepAlive pair — BOTH run-body call sites dial with these.

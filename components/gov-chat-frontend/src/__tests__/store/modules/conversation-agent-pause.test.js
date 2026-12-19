@@ -111,6 +111,22 @@ describe('conversation store — agent pause', () => {
       expect(pause.lifetimeS).toBe(3600);
     });
 
+    it('a frame without a usable pause id mounts no card (#2933)', async () => {
+      // Every button of such a card is disabled forever with no message:
+      // the decision POST is keyed by the pause id, so the card can never
+      // be decided. Skip the mount and leave the turn to its interrupted
+      // path.
+      const store = createStoreWithConversation();
+      await startStream(store);
+      for (const pauseId of [undefined, null, 42, '']) {
+        store.commit('conversation/agentPauseFrame', { ...PAUSE_FRAME, pauseId });
+        expect(lastMessage(store).agentPause).toBeUndefined();
+      }
+      // A well-formed frame still mounts.
+      store.commit('conversation/agentPauseFrame', PAUSE_FRAME);
+      expect(lastMessage(store).agentPause.pauseId).toBe('pause-1');
+    });
+
     it('a frame arriving with no bot message in flight writes nothing', () => {
       // Production mutation flipped red: dropping the last-is-bot guard
       // would write the pause onto a user message (or crash on an empty
@@ -257,7 +273,13 @@ describe('conversation store — agent pause', () => {
       expect(entry.isStreaming).toBe(false);
     });
 
-    it('a network error leaves the card and the partial content intact', async () => {
+    // Both error shapes the non-refused branch takes: a status-less transport
+    // error and a 5xx. The 5xx pins the refusal boundary's upper bound
+    // (isRefusedRequest is 4xx-only) on this path.
+    it.each([
+      ['a transport error', () => new TypeError('Failed to fetch')],
+      ['a 5xx', () => Object.assign(new Error('bad gateway'), { status: 502 })]
+    ])('%s leaves the card and the partial content intact', async (_label, makeError) => {
       const store = createStoreWithConversation();
       await startPausedTurn(store);
       lastMessage(store).content = 'Let me check the calendar…';
@@ -268,11 +290,43 @@ describe('conversation store — agent pause', () => {
         decision: { call_index: 0, approve: true }
       });
       const callbacks = mockSubmitDecisionStream.mock.calls.at(-1)[3];
-      callbacks.onError(new TypeError('Failed to fetch'));
+      callbacks.onError(makeError());
 
       const msg = lastMessage(store);
       expect(msg.agentPause).toBeDefined();
       expect(msg.content).toBe('Let me check the calendar…');
+      // The card IS the retry: the failure never arms the question-level
+      // Retry over it, and the window closes so the card stays decidable.
+      expect(msg.isError).toBeFalsy();
+      expect(store.state.conversation.agentPauseDeciding).toBe(false);
+      // The transport wording still reaches the user through the offline
+      // status line (a refusal would keep the deployment online).
+      expect(store.state.status.online).toBe(false);
+    });
+
+    it('a second decision dispatch while one POST is in flight is refused by the store (#2923)', async () => {
+      // The component's disabled binding is the UI contract; the store is
+      // the API defense. A second POST would overwrite activeController
+      // and orphan the first stream.
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      store.dispatch('conversation/decideAgentPause', {
+        queryId: 'q-turn-1',
+        pauseId: 'pause-1',
+        decision: { call_index: 0, approve: true }
+      });
+      expect(store.state.conversation.agentPauseDeciding).toBe(true);
+
+      store.dispatch('conversation/decideAgentPause', {
+        queryId: 'q-turn-1',
+        pauseId: 'pause-1',
+        decision: { call_index: 0, approve: false }
+      });
+      expect(mockSubmitDecisionStream).toHaveBeenCalledTimes(1);
+
+      // The first POST's terminal clears the window.
+      mockSubmitDecisionStream.mock.calls.at(-1)[3].onError(Object.assign(new Error('HTTP 409'), { status: 409 }));
+      expect(store.state.conversation.agentPauseDeciding).toBe(false);
     });
 
     it('an incomplete dispatch is refused before any state moves', async () => {
@@ -552,7 +606,8 @@ describe('conversation store — agent pause', () => {
         pauseId: 'pause-1',
         decision: { call_index: 0, approve: true }
       });
-      mockSubmitDecisionStream.mock.calls.at(-1)[3].onAccepted();
+      const callbacks = mockSubmitDecisionStream.mock.calls.at(-1)[3];
+      callbacks.onAccepted();
 
       const entry = store.state.conversation.conversations[store.state.conversation.openId];
       const msgs = entry.messages;
@@ -564,6 +619,27 @@ describe('conversation store — agent pause', () => {
       expect(pauseMsg.isStreaming).toBe(true);
       // The newer placeholder untouched.
       expect(newer.content).toBe('a newer turn in flight');
+
+      // The stream agrees with the reset: every resumed frame lands on the
+      // pause-carrying message, never on the newer turn (#2922).
+      callbacks.onChunk('the resumed answer');
+      // A non-owning stream's activity frames never drive the open line.
+      callbacks.onAgentActivity({ operation: 'tool', status: 'running' });
+      expect(store.state.conversation.agentActivity.operation).toBeNull();
+      callbacks.onMetadata({ confidence_score: 0.9, source_documents: [] });
+      callbacks.onDone({ queryId: 'q-resumed' });
+      expect(pauseMsg.content).toBe('the resumed answer');
+      expect(pauseMsg.metadata.confidence_score).toBe(0.9);
+      expect(pauseMsg.queryId).toBe('q-resumed');
+      expect(pauseMsg.isStreaming).toBe(false);
+      expect(newer.content).toBe('a newer turn in flight');
+      expect(newer.metadata).toEqual({});
+      expect(newer.queryId).toBeUndefined();
+      expect(newer.isStreaming).toBe(true);
+      // The newer turn owns the conversation-level streaming state and the
+      // activity line: the resumed stream neither clears nor latches them.
+      expect(entry.isStreaming).toBe(true);
+      expect(store.state.conversation.agentActivity.collapsed).toBe(false);
     });
 
     // Decide in conversation A, then load B (its own pause card) before the
@@ -603,6 +679,97 @@ describe('conversation store — agent pause', () => {
       const msg = lastMessage(store);
       expect(msg.agentPause.pauseId).toBe('pause-2');
       expect(msg.agentPause.refusal).toBeUndefined();
+    });
+
+    it('a bound stream whose turn is gone writes nothing into the open turn', async () => {
+      // The acceptance found no card for the dispatched pause (A was
+      // replaced by B): the resumed frames must be dropped, not fall back
+      // to B's newest bubble.
+      const { store, callbacks } = await decideThenSwapInB();
+      callbacks.onAccepted();
+      callbacks.onChunk('x');
+      callbacks.onMetadata({
+        confidence_score: 0.1,
+        source_documents: [{ document_id: 'd-1', document_name: 'Doc', url: 'd-1.pdf' }]
+      });
+      callbacks.onDone({ queryId: 'q-x' });
+
+      const msg = lastMessage(store);
+      expect(msg.content).toBe('B’s answer');
+      expect(msg.metadata).toBeUndefined();
+      expect(msg.queryId).toBeUndefined();
+      expect(msg.isStreaming).toBe(false);
+      // The dead stream's sources never join the open conversation, and
+      // its chunk never latches the activity line (the acceptance reset it).
+      const entry = store.state.conversation.conversations[store.state.conversation.openId];
+      expect(entry.relatedDocuments).toEqual([]);
+      expect(store.state.conversation.agentActivity.collapsed).toBe(false);
+    });
+
+    it('a send inside the decision window is refused by the store (#2923)', async () => {
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      store.dispatch('conversation/decideAgentPause', {
+        queryId: 'q-turn-1',
+        pauseId: 'pause-1',
+        decision: { call_index: 0, approve: true }
+      });
+      expect(store.state.conversation.agentPauseDeciding).toBe(true);
+      const sends = mockSubmitQueryStream.mock.calls.length;
+      await store.dispatch('conversation/sendStream', { text: 'another question' });
+      expect(mockSubmitQueryStream).toHaveBeenCalledTimes(sends);
+    });
+
+    it('a detached target writes nothing into the conversation loaded over it', async () => {
+      // Accepted, then the conversation is replaced: the resumed stream's
+      // frames must stay off the newly loaded transcript and its sidebar.
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      store.dispatch('conversation/decideAgentPause', {
+        queryId: 'q-turn-1',
+        pauseId: 'pause-1',
+        decision: { call_index: 0, approve: true }
+      });
+      const callbacks = mockSubmitDecisionStream.mock.calls.at(-1)[3];
+      callbacks.onAccepted();
+      store.commit('conversation/setMessages', [
+        {
+          sender: 'bot',
+          content: 'B’s answer',
+          timestamp: '2026-11-22T00:01:00.000Z',
+          isStreaming: false
+        }
+      ]);
+      callbacks.onMetadata({
+        confidence_score: 0.1,
+        source_documents: [{ document_id: 'd-1', document_name: 'Doc', url: 'd-1.pdf' }]
+      });
+      const entry = store.state.conversation.conversations[store.state.conversation.openId];
+      expect(entry.messages.at(-1).content).toBe('B’s answer');
+      expect(entry.relatedDocuments).toEqual([]);
+    });
+
+    it('aborting the decision POST clears the in-flight window (the abort is its only terminal)', async () => {
+      // The service swallows the AbortError: neither the acceptance nor the
+      // refusal callback runs, so abortStream must clear the flag itself or
+      // every later decision and send is refused forever (#2923).
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      store.dispatch('conversation/decideAgentPause', {
+        queryId: 'q-turn-1',
+        pauseId: 'pause-1',
+        decision: { call_index: 0, approve: true }
+      });
+      expect(store.state.conversation.agentPauseDeciding).toBe(true);
+      const controller = mockSubmitDecisionStream.mock.results.at(-1).value;
+
+      store.dispatch('conversation/abortStream');
+      expect(controller.abort).toHaveBeenCalled();
+      expect(store.state.conversation.agentPauseDeciding).toBe(false);
+      // The cleared window admits the next send: the guard never wedges.
+      const sends = mockSubmitQueryStream.mock.calls.length;
+      await store.dispatch('conversation/sendStream', { text: 'next' });
+      expect(mockSubmitQueryStream).toHaveBeenCalledTimes(sends + 1);
     });
 
     it('an acceptance resets only the card it was dispatched for', async () => {

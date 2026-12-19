@@ -1052,7 +1052,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
           // corrupted record (a scalar where the map belongs) must degrade
           // the FIELDS, not fail the whole conversation load.
           final Map<String, dynamic>? metadata = _metadataOf(m['metadata']);
-          return {
+          final entry = {
             'id': m['_id'] ?? m['id'],
             'role': m['sender'] == 'user' ? 'user' : 'assistant',
             'content': m['content'],
@@ -1074,6 +1074,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
             'sources':
                 metadata?['sources'] ?? metadata?['source_documents'] ?? [],
           };
+          // The persisted marker rides the metadata map verbatim: the
+          // shared stamp derives the interrupted state from it — the same
+          // read the live finalize folds into the map it builds (#2857).
+          _stampInterruptedAnswer(entry);
+          return entry;
         }).toList();
       }
 
@@ -1220,6 +1225,30 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// belongs) degrades the fields, not the load.
   Map<String, dynamic>? _metadataOf(dynamic raw) =>
       raw is Map<String, dynamic> ? raw : null;
+
+  /// The interrupted-answer stamp (#2857): a truncated agent answer
+  /// persists as a COMPLETE turn whose metadata carries the backend's
+  /// `answer_interrupted` honesty marker (agent-frame-writer.js) — the
+  /// streamed finalize folds the metadata frame's marker into the same
+  /// map, and the non-streaming response and the persisted record carry
+  /// it verbatim. Every surface that receives the message derives the
+  /// interrupted state through this ONE read, so the arms cannot drift:
+  /// the partial answer renders the existing errored state instead of
+  /// reading as final. Mark-only posture (the web's !1565 reuses a retry
+  /// card mobile never built): the caption names the interruption, no
+  /// retry affordance rides it. Idempotent — an already-stamped message
+  /// re-stamps to the same state.
+  void _stampInterruptedAnswer(Map<String, dynamic> msg) {
+    if (!_isInterruptedAnswer(msg)) return;
+    msg['isError'] = true;
+    msg['errorKey'] = 'chatbot.answerInterrupted';
+  }
+
+  /// Whether the message carries the backend's truncated-stream marker
+  /// (#2857) — the ONE read of the marker, shared by the interrupted
+  /// derivation above and the save loop's exemption for it.
+  bool _isInterruptedAnswer(Map<String, dynamic> msg) =>
+      _metadataOf(msg['metadata'])?['answer_interrupted'] == true;
 
   /// The message's citation rows as the typed list, or null — the same
   /// one-home rule for the sources reads (review round 1 + simplify): a
@@ -1518,6 +1547,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     }
   }
 
+  /// A pause id a card can be decided by: the decision POST is keyed by it
+  /// and its controls are enabled only when it carries non-blank text.
+  static bool _usablePauseId(Object? id) =>
+      id is String && id.trim().isNotEmpty;
+
   /// The turn-pause state a message carries (`agentPause`): the frame's
   /// fields verbatim — the envelope keys camelCase, the items the core's
   /// snake_case rows. ONE builder for both arms that receive the frame
@@ -1532,7 +1566,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// serves nothing.
   Map<String, dynamic>? _pauseStateOf(SseAgentPauseEvent e) {
     final pauseId = e.pauseId;
-    if (pauseId == null || pauseId.trim().isEmpty) return null;
+    if (!_usablePauseId(pauseId)) return null;
     return {
       'pauseId': pauseId,
       'kind': e.kind,
@@ -1572,6 +1606,13 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     // the agentic path (absent on a legacy stream): the dedicated
     // no-evidence caption keys on `required` beside groundingStatus.
     Map<String, dynamic>? insufficient;
+    // The backend's honesty marker for a truncated agent stream (#2857):
+    // the metadata frame carries it on a turn that settles COMPLETE with
+    // partial answer text. finalizeTurn folds it into the message's own
+    // metadata map, where the shared interruption derivation stamps the
+    // errored state — the same read the restore arm makes on the
+    // persisted record, so the two arms cannot drift.
+    bool? metadataInterrupted;
     // The answer-translation delivery mode, the translation-scope
     // caption's live signal (web parity): the verdict frame annotates
     // 'streaming-units' when the relay delivered translated units; a
@@ -1740,7 +1781,13 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
             // scope caption reads it — a restored answer scopes its
             // verdict exactly like a live one.
             'translation_mode': ?translationMode,
+            // The truncated-stream honesty marker, folded when the
+            // metadata frame carried it (#2857): the shared stamp below
+            // derives the interrupted state from THIS entry — the same
+            // read the restore arm makes on the persisted record.
+            'answer_interrupted': ?metadataInterrupted,
           }..removeWhere((key, value) => value == null);
+          _stampInterruptedAnswer(msg);
           // The turn's pause, beside the message's fields — the
           // card renders from it and the decision POST reads it.
           // It rides NO save vocabulary: the pause is live-SSE
@@ -1850,6 +1897,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                     :final queryTranslationStatus,
                     groundingStatus: final status,
                     :final insufficientEvidence,
+                    :final answerInterrupted,
                   ):
                     sources = sourceDocuments;
                     confidence = confidenceScore;
@@ -1857,6 +1905,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                     groundingStatus = status;
                     insufficient = insufficientEvidence;
                     streamQueryTranslationStatus = queryTranslationStatus;
+                    metadataInterrupted = answerInterrupted;
                   case SseTranslationEvent(:final content):
                     // A translation frame carries ANSWER text: it marks
                     // the answer phase just like a chunk, so the line can
@@ -1945,6 +1994,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                     :final queryTranslationStatus,
                     groundingStatus: final status,
                     :final insufficientEvidence,
+                    :final answerInterrupted,
                   ):
                     sources = sourceDocuments;
                     confidence = confidenceScore;
@@ -1952,6 +2002,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                     groundingStatus = status;
                     insufficient = insufficientEvidence;
                     streamQueryTranslationStatus = queryTranslationStatus;
+                    metadataInterrupted = answerInterrupted;
                   case SseTranslationEvent(:final content):
                     accumulatedContent = content;
                     // The same delivery marker the live path stamps: the
@@ -2052,8 +2103,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     return !_agentPauseDeciding &&
         !_isStreaming &&
         !_isLoading &&
-        pauseId is String &&
-        pauseId.isNotEmpty &&
+        _usablePauseId(pauseId) &&
         queryId is String &&
         queryId.isNotEmpty;
   }
@@ -2278,6 +2328,10 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         'translationFailed': translationFailed,
         'isSaved': false,
       };
+      // The non-streaming response keeps the backend's metadata map
+      // verbatim, marker included: the shared stamp derives the
+      // interrupted state from it like the other two arms (#2857).
+      _stampInterruptedAnswer(assistantMessage);
 
       final List<dynamic> newDocs = responseSources;
 
@@ -2794,8 +2848,14 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         final msg = _messages[i];
         if (msg['isSaved'] == true) continue;
         // A failed turn is not history (the web's isStorableTurn refuses an
-        // errored message): saving it would reload as a normal answer.
-        if (msg['isError'] == true) continue;
+        // errored message): saving it used to reload as a normal answer.
+        // The interrupted turn is the exception (#2857): its metadata
+        // carries the backend's honesty marker, the restore derives the
+        // interrupted state from it, and on a mobile-created conversation
+        // this loop is the answer's ONLY persistence path — the query that
+        // carried it named no conversation yet. Skipping it lost the
+        // partial answer for good.
+        if (msg['isError'] == true && !_isInterruptedAnswer(msg)) continue;
         // Nor is an answer the server never acknowledged (no done frame):
         // the same web predicate requires a bot message's queryId.
         if (msg['role'] != 'user' && msg['queryId'] == null) continue;

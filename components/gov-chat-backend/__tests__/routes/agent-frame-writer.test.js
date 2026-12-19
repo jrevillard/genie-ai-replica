@@ -659,6 +659,13 @@ describe('POST /api/queries/stream — pre-stream refusals (JSON, before any SSE
     expect(response.headers['retry-after']).toBe('7');
     expect(response.body).toEqual({ error: 'admission_refused', message: 'lane busy' });
     expect(response.text).not.toContain('text/event-stream');
+    // The logged body rides the same bounded home the other refusal branches
+    // use — a non-JSON body here logs its bounded text, not nothing.
+    const { logger } = require('../mocks/shared-lib');
+    expect(logger.warn).toHaveBeenCalledWith(
+      'AgentFrameWriter.admission_refused',
+      expect.objectContaining({ body: expect.objectContaining({ error: 'admission_refused' }) })
+    );
     expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
   });
 
@@ -713,6 +720,12 @@ describe('POST /api/queries/stream — pre-stream refusals (JSON, before any SSE
       error: 'scope_refused',
       message: 'the request and the caller\u2019s scope do not overlap'
     });
+    // Same bounded-home body as the JSON entry's refusal branches log.
+    const { logger } = require('../mocks/shared-lib');
+    expect(logger.warn).toHaveBeenCalledWith(
+      'AgentFrameWriter.scope_refused',
+      expect.objectContaining({ body: expect.objectContaining({ error: 'scope_refused' }) })
+    );
     expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
   });
 
@@ -937,7 +950,9 @@ describe('POST /api/queries/stream — pre-stream refusals (JSON, before any SSE
     expect(response.body).toEqual({ error: 'invalid_run_request' });
   });
 
-  it('an unexpected upstream status answers 502 before any SSE byte', async () => {
+  it('an unexpected upstream status answers 502 before any SSE byte, with the masked status sentence', async () => {
+    // The masked catch-all (the rule lives on agentServiceAnsweredMessage):
+    // the status is the client-visible fact, the body stays in the log.
     setupAgentQuery();
     axios.post.mockResolvedValue({ status: 500, headers: {}, data: dataStream('{"message":"kaboom"}') });
 
@@ -948,7 +963,57 @@ describe('POST /api/queries/stream — pre-stream refusals (JSON, before any SSE
 
     expect(response.status).toBe(502);
     expect(response.body.error).toBe('AGENT_SERVICE_UNAVAILABLE');
-    expect(response.body.message).toBe('kaboom');
+    expect(response.body.message).toBe('agent service answered 500');
+    const { logger } = require('../mocks/shared-lib');
+    expect(logger.error).toHaveBeenCalledWith(
+      'AgentFrameWriter.upstream_status_error',
+      expect.objectContaining({ status: 500, body: { message: 'kaboom' } })
+    );
+  });
+
+  it('a non-JSON upstream error body stays in the log (bounded), never in the client body', async () => {
+    // The masking keeps the diagnostic in the log: an HTML error page from a
+    // downstream proxy is not lost just because it is not JSON. The text
+    // fallback is bounded to 2000 chars; the client only ever sees the
+    // status sentence.
+    setupAgentQuery();
+    const html = `<html>upstream at 10.0.0.5:8000 ${'x'.repeat(2500)}</html>`;
+    axios.post.mockResolvedValue({ status: 500, headers: {}, data: dataStream(html) });
+
+    const response = await authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'hello' }]
+    });
+
+    expect(response.status).toBe(502);
+    expect(response.body).toEqual({ error: 'AGENT_SERVICE_UNAVAILABLE', message: 'agent service answered 500' });
+    const { logger } = require('../mocks/shared-lib');
+    expect(logger.error).toHaveBeenCalledWith(
+      'AgentFrameWriter.upstream_status_error',
+      expect.objectContaining({ status: 500, body: html.slice(0, 2000) })
+    );
+  });
+
+  it('a non-JSON body at a typed status rides the log as text, never null', async () => {
+    // The typed branches log through the same bounded home as the catch-all:
+    // an HTML proxy page at a typed status keeps its diagnostic in the log
+    // (`body: null` would erase the only trace of the fault).
+    setupAgentQuery();
+    const html = '<html>service unavailable at 10.0.0.5:8000</html>';
+    axios.post.mockResolvedValue({ status: 503, headers: {}, data: dataStream(html) });
+
+    const response = await authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'hello' }]
+    });
+
+    expect(response.status).toBe(503);
+    expect(response.body).toEqual({ error: 'budget_configuration_missing' });
+    const { logger } = require('../mocks/shared-lib');
+    expect(logger.warn).toHaveBeenCalledWith(
+      'AgentFrameWriter.run_surface_unconfigured',
+      expect.objectContaining({ body: html })
+    );
   });
 
   it('a connect failure before the stream answers 502 with the masked message, raw text in the log', async () => {
@@ -2887,7 +2952,14 @@ describe('proxyAgentRun — posture failures (401 propagates, others fail closed
 
     expect(res.statusCode).toBe(502);
     expect(res.jsonBody.error).toBe('AGENT_SERVICE_UNAVAILABLE');
-    expect(res.jsonBody.message).toBe('route nope');
+    // The catch-all masks the upstream body's message (unverified
+    // authorship at an unrecognized status); the status is the sentence.
+    expect(res.jsonBody.message).toBe('agent service answered 404');
+    const { logger } = require('../mocks/shared-lib');
+    expect(logger.error).toHaveBeenCalledWith(
+      'AgentFrameWriter.upstream_status_error',
+      expect.objectContaining({ status: 404, body: { error: 'Not Found', message: 'route nope' } })
+    );
   });
 });
 

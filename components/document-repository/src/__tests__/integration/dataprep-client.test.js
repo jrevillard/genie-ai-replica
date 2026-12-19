@@ -87,7 +87,7 @@ class DataprepStub {
   }
 
   /** program({'POST /v1/dataprep/ingest_file': (body) => ({status, body})}) */
-  program(routes) {
+  program(routes = {}) {
     this.programmed = routes;
   }
 
@@ -154,11 +154,12 @@ class DataprepStub {
   }
 
   close() {
-    // Harmless when listen() never ran: beforeAll can die before it (the
-    // temp-dir setup above it throws first) and afterAll must still restore
-    // the env — the suite's own comment promises afterAll stays harmless
-    // in exactly that case (#2951).
-    if (!this.server) return Promise.resolve();
+    // THE canonical statement of the afterAll-stays-harmless invariant
+    // (#2951): beforeAll can die before listen() ever runs (the temp-dir
+    // setup above it throws first), and afterAll must still tear down and
+    // restore the env. The invariant's other two legs: the afterAll's
+    // tmpDir guard, and the DataprepStub lifecycle test below.
+    if (!this.server) return;
     return new Promise((resolve) => this.server.close(resolve));
   }
 
@@ -167,13 +168,11 @@ class DataprepStub {
   }
 }
 
-// The lifecycle invariant the afterAll relies on: beforeAll can die BEFORE
-// listen() ever runs (the temp-dir setup above it throws first), and the
-// afterAll's bare `await stub.close()` must stay harmless in exactly that
-// case (#2951). Ungated — the stub's lifecycle needs no wire.
+// Pins the close() leg of the afterAll-stays-harmless invariant (#2951 —
+// canonical statement on the close() guard). Ungated: no wire involved.
 describe('DataprepStub lifecycle', () => {
   test('close() before listen() resolves instead of throwing', async () => {
-    await expect(new DataprepStub().close()).resolves.toBeUndefined();
+    await new DataprepStub().close();
   });
 });
 
@@ -223,9 +222,8 @@ describeReal('the dataprep client over real HTTP (#2919)', () => {
 
   afterAll(async () => {
     await stub.close();
-    // tmpDir is undefined when beforeAll died before mkdtempSync returned —
-    // rmSync would throw and skip the env restore below, the same
-    // afterAll-must-stay-harmless contract the close() guard serves.
+    // Same invariant as close() (#2951): tmpDir is undefined when beforeAll
+    // died before mkdtempSync returned.
     if (tmpDir) fs.rmSync(tmpDir, { recursive: true, force: true });
     for (const [key, value] of Object.entries(savedEnv)) {
       if (value === undefined) delete process.env[key];

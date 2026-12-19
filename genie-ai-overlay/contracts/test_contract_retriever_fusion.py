@@ -351,43 +351,49 @@ def test_viewget_error_carries_the_response_status_path():
     assert getattr(getattr(err, "response", None), "status_code", None) == 404
 
 
-# --- contract: the mocked suite's arango stubs must not poison this one (#2730) ---
+# --- contract: the mocked suite's stubs must not poison this one (#2730, #2966) ---
 
 
-def test_the_conftest_unstub_clears_the_mocked_suites_arango_stubs():
-    """#2730 — the mocked and contract suites in ONE pytest process used to
-    die at this file's ``from arango.request import Request``: the mocked
-    suite's conftest stubs ``arango`` (plus ``arango.database`` and
-    ``arango.exceptions``) as MagicMocks, and a MagicMock is not a package,
-    so the real submodule import fails with ``'arango' is not a package``.
-    The contract conftest un-stubs before any contract test imports the real
-    package; this pins the guard against the mocked suite's exact stub set
-    and the exact import that died. Skips where python-arango is absent (the
-    dev env) — the guard has nothing real to restore there.
+def test_the_conftest_unstub_clears_every_importable_mocked_stub():
+    """#2730/#2966 — the mocked and contract suites in ONE pytest process used
+    to die at this file's ``from arango.request import Request`` (a MagicMock
+    is not a package), and the ``comps`` stub made every in-image test skip
+    while testing the mock. The contract conftest un-stubs before any
+    contract test imports the real package; this pins the rule: a stub whose
+    real package is importable is popped, a stub whose package is genuinely
+    absent (the dev env) stays so the suite keeps its skip semantics.
     """
     import sys
     from unittest.mock import MagicMock
 
-    pytest.importorskip("arango")
-
     import _harness
 
-    stub_names = ("arango", "arango.database", "arango.exceptions")
-    saved = {name: sys.modules.get(name) for name in stub_names}
+    saved = dict(sys.modules)
     try:
-        # The mocked-suite state: all three names stubbed.
-        for name in stub_names:
-            sys.modules[name] = MagicMock()
-        popped = _harness.unstub_mocked_arango()
-        assert popped == ["arango", "arango.database", "arango.exceptions"]
-        # The import that died in the collision — beside the two names the
-        # ViewGetError contract above needs.
-        import arango.database  # noqa: F401
-        import arango.exceptions  # noqa: F401
-        import arango.request  # noqa: F401
+        # A real stdlib package under a MagicMock stub, and a name nothing
+        # can satisfy, in the mocked suite's exact shape.
+        sys.modules["colorsys"] = MagicMock()
+        sys.modules["no_such_package_2966"] = MagicMock()
+        sys.modules["no_such_package_2966.sub"] = MagicMock()
+
+        popped = _harness.unstub_mocked_modules()
+
+        assert "colorsys" in popped
+        assert "no_such_package_2966" not in popped
+        assert "no_such_package_2966.sub" not in popped
+        import colorsys  # noqa: F401
+
+        # The #2730 collision itself, where python-arango exists.
+        try:
+            import arango  # noqa: F401
+        except ImportError:
+            pass
+        else:
+            for name in ("arango", "arango.database", "arango.exceptions"):
+                sys.modules[name] = MagicMock()
+            popped = _harness.unstub_mocked_modules()
+            assert {"arango", "arango.database", "arango.exceptions"} <= set(popped)
+            import arango.request  # noqa: F401
     finally:
-        for name, mod in saved.items():
-            if mod is None:
-                sys.modules.pop(name, None)
-            else:
-                sys.modules[name] = mod
+        sys.modules.clear()
+        sys.modules.update(saved)

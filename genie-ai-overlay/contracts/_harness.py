@@ -51,31 +51,47 @@ WIRE_GENIE_PARAMS = {
 WIRE_KWARGS = {"genie_params": WIRE_GENIE_PARAMS}
 
 
-# The mocked suite's arango stub set (``tests/conftest.py``) — the names the
-# un-stub guard covers (#2730).
-ARANGO_STUB_NAMES = ("arango", "arango.database", "arango.exceptions")
+def unstub_mocked_modules():
+    """Drop the mocked suite's MagicMock stubs whose real package is importable.
 
+    ``tests/conftest.py`` plants the whole stub set at collection: the
+    ``comps`` tree, ``langchain_*``, ``openai``, ``arango``, ``aiohttp``, ...
+    When both suites run in ONE pytest process, a stub poisons this suite:
+    ``from arango.request import Request`` fails with ``'arango' is not a
+    package`` (#2730), and ``in_image_comps_importable()`` reads the mock's
+    missing ``__file__`` as False, so every in-image test skips and a dual
+    run can finish exit-0 while testing nothing real (#2966).
 
-def unstub_mocked_arango():
-    """Drop the mocked suite's ``arango`` stubs so the REAL package imports (#2730).
-
-    ``tests/conftest.py`` stubs ``arango`` (plus ``arango.database`` and
-    ``arango.exceptions``) as MagicMocks so the mocked retriever imports
-    without python-arango installed. When both suites run in ONE pytest
-    process, a stub poisons this suite: ``from arango.request import
-    Request`` fails with ``'arango' is not a package``.
     ``contracts/conftest.py`` calls this from a session-autouse fixture,
-    after all collection-time stubs are in place. Returns the names it
-    popped, in ``ARANGO_STUB_NAMES`` order. Only a MagicMock-stubbed name
-    is popped: a real module (either order, in-image) is left alone.
+    after all collection-time stubs are in place. The rule is MagicMock-only
+    (a real module, either order, is left alone) AND importable-only: in the
+    dev venv, where ``comps``/``arango``/``aiohttp`` genuinely do not exist,
+    the stub stays so the suite keeps its skip semantics instead of dying on
+    an ImportError the mocked suite used to mask.
+
+    Returns ``{name: module}`` of what it popped, for the caller to restore.
     """
+    import importlib.util
     from unittest.mock import MagicMock
 
-    popped = []
-    for name in ARANGO_STUB_NAMES:
-        if isinstance(sys.modules.get(name), MagicMock):
-            del sys.modules[name]
-            popped.append(name)
+    stubs = {name: mod for name, mod in list(sys.modules.items()) if isinstance(mod, MagicMock)}
+    popped = {}
+    # Judge one top-level package at a time: find_spec consults sys.modules
+    # first, so a child cannot be judged while its parent stub is in place.
+    for root in sorted({name.split(".")[0] for name in stubs}):
+        names = [name for name in stubs if name.split(".")[0] == root]
+        for name in names:
+            popped[name] = sys.modules.pop(name)
+        # Deepest first: find_spec imports the parent chain for real, so an
+        # absent parent is discovered before a shallow sibling could be
+        # declared available off a restored stub.
+        for name in sorted(names, key=lambda n: n.count("."), reverse=True):
+            try:
+                available = importlib.util.find_spec(name) is not None
+            except (ImportError, ValueError, AttributeError):
+                available = False
+            if not available:
+                sys.modules[name] = popped.pop(name)
     return popped
 
 

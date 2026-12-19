@@ -49,6 +49,55 @@ function vueFiles(dir, out = []) {
   return out;
 }
 
+// --- DS conformance (#2977) ------------------------------------------------
+//
+// Rules 1/2/4 of this component's CLAUDE.md (DS primitives, DS tokens, legacy
+// CSS removal) had no mechanical gate: the guard above only covers token
+// drift. Two bypass classes recur in history (one-surface DS passes
+// ed990d5a9, c40c1644a, bc1989f8a, fd68e3ee9, 30ecbf9f0):
+//
+//   1. a native <button> outside components/ds/ instead of DsButton;
+//   2. a bare px literal in gap/padding/margin inside a <style> block,
+//      bypassing the --space-* scale (4/8/16/24/32/48).
+//
+// The baseline below is the existing debt (a ratchet): a violation already
+// listed may not grow, a new one fails. Shrink it by migrating a surface;
+// regenerate it deliberately with DS_BASELINE_UPDATE=1 when a change
+// legitimately moves a count.
+const DS_DIR = path.join('components', 'ds');
+const CONFORMANCE_BASELINE = path.resolve(__dirname, 'designTokens.baseline.json');
+const SPACING_DECL = /(?<![\w-])(gap|row-gap|column-gap|padding|padding-[a-z]+|margin|margin-[a-z]+)\s*:\s*([^;{}]+);/g;
+
+/** Violation keys (with duplicates) for one component source. */
+function scanComponent(rel, src) {
+  const found = [];
+  if (!rel.startsWith(DS_DIR + path.sep)) {
+    found.push(...Array.from(src.matchAll(/<button\b/g), () => `${rel} :: native-button`));
+  }
+  for (const block of src.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)) {
+    for (const m of block[1].matchAll(SPACING_DECL)) {
+      const value = m[2].trim();
+      // A token reference is conformant even when it carries a px fallback;
+      // a value with no var() and a px literal is the bypass.
+      if (value.includes('var(') || !/\d+px/.test(value)) continue;
+      found.push(`${rel} :: spacing-px :: ${m[1]}: ${value}`);
+    }
+  }
+  return found;
+}
+
+/** Violation key -> occurrence count across the component tree. */
+function conformanceCounts() {
+  const counts = new Map();
+  const root = path.resolve(SRC, 'components');
+  for (const file of vueFiles(root)) {
+    for (const key of scanComponent(path.relative(SRC, file), fs.readFileSync(file, 'utf8'))) {
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+  }
+  return counts;
+}
+
 describe('design tokens', () => {
   const tokens = definedTokens();
 
@@ -136,5 +185,40 @@ describe('design tokens', () => {
       }
     }
     expect(offenders).toEqual([]);
+  });
+
+  test('the DS-conformance scan detects both bypass classes', () => {
+    // Self-check: the ratchet below passes on an empty scan too, so the
+    // regexes are proven on synthetic sources, not on today's tree.
+    expect(scanComponent('components/Widget.vue', '<button class="x">')).toEqual([
+      'components/Widget.vue :: native-button'
+    ]);
+    // DS primitives are where buttons belong.
+    expect(scanComponent('components/ds/Button.vue', '<button>')).toEqual([]);
+    expect(scanComponent('components/Widget.vue', '<style>.x { gap: 6px; }</style>')).toEqual([
+      'components/Widget.vue :: spacing-px :: gap: 6px'
+    ]);
+    // A token with a px fallback is conformant; a non-spacing px is not a hit.
+    expect(scanComponent('components/Widget.vue', '<style>.x { gap: var(--space-xs, 4px); }</style>')).toEqual([]);
+    expect(scanComponent('components/Widget.vue', '<style>.x { width: 6px; }</style>')).toEqual([]);
+  });
+
+  test('DS conformance: no new native <button> outside ds/ and no new bare px spacing', () => {
+    // Rule 1 (DS primitives) and rule 2 (DS tokens) of the component
+    // CLAUDE.md, ratcheted against the baseline. A count that grows is a
+    // new bypass: use DsButton / a --space-* token, or regenerate the
+    // baseline only when the increase is deliberate.
+    const counts = conformanceCounts();
+    if (process.env.DS_BASELINE_UPDATE === '1') {
+      const sorted = Object.fromEntries([...counts].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+      fs.writeFileSync(CONFORMANCE_BASELINE, JSON.stringify(sorted, null, 2) + '\n');
+    }
+    const baseline = JSON.parse(fs.readFileSync(CONFORMANCE_BASELINE, 'utf8'));
+    const grown = [];
+    for (const [key, count] of counts) {
+      const known = baseline[key] || 0;
+      if (count > known) grown.push(`${key} (${count}, baseline ${known})`);
+    }
+    expect(grown).toEqual([]);
   });
 });

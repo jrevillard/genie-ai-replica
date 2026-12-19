@@ -140,11 +140,20 @@ than passing over the knob behind it.
 |---|---|---|
 | `charts/genieai-umbrella/Chart.yaml` | `version` | the new chart release (`0.2.N` → `0.2.N+1`) |
 | `charts/genieai-umbrella/Chart.yaml` | `appVersion` | mirrors `version` **deliberately** — it tracks the chart layout, not the product release (the two are on independent axes; deployed image tags come from values, never from `appVersion`) |
-| `genie-ai-deploy/overlays/<cluster>/<env>/helmrelease.yaml` | `spec.chart.spec.version` | the same number, in EVERY overlay that installs the chart |
+| `genie-ai-deploy/overlays/<cluster>/<env>/helmrelease.yaml` | `spec.chart.spec.version` | the chart version at the tip of THAT overlay's own sourceRef branch (see below), in EVERY overlay that installs the chart |
 
 **The overlay bump is a separate repository and a separate commit.**
-Bump every overlay, not just the one you are testing on: an overlay left
-at the old number names a chart the cluster is not running.
+Every overlay gets the bump, but not the same number: the label names the
+chart of the branch that overlay's GitRepository tracks.
+
+| Overlay | GitRepository source | Label follows |
+|---|---|---|
+| `overlays/jrevillard-forge` | `genie-ai-prd` → `feat/agentic-foundations/prd` | that branch's `Chart.yaml` |
+| `overlays/jrevillard-laptop` | `genie-ai` → `main` | `main`'s `Chart.yaml` |
+
+The two numbers legitimately differ while the branches differ. Never
+"correct" one overlay to another overlay's number: it names a chart that
+overlay's cluster is not running.
 
 ### Why the overlay's version is a LABEL, not the reconcile key
 
@@ -152,10 +161,10 @@ helm-controller reconciles on the SOURCE's artifact, not on
 `spec.chart.spec.version`: the HelmRelease CRD says the field is
 "ignored for charts from v1.GitRepository and v1beta2.Bucket sources"
 (helm-controller v1.1.0). For the chart's GitRepository the artifact is
-the **branch tip** — the overlays track `branch: main`, deliberately not a
-commit pin. So a chart push reaches the cluster
+the **branch tip** — each overlay tracks its own sourceRef branch,
+deliberately not a commit pin. So a chart push reaches the cluster
 whether or not the version was bumped; what the bump buys is that the
-overlay and the chart agree on what is deployed.
+overlay and the chart of ITS branch agree on what is deployed.
 
 Two consequences to keep in mind:
 
@@ -175,10 +184,10 @@ git add charts/genieai-umbrella/Chart.yaml
 git commit -m "chore(charts): <what changed> (0.2.N+1)"
 git push
 
-# 2. In the DEPLOY repo: bump spec.chart.spec.version in every overlay
-#    that installs this chart, commit, push.
+# 2. In the DEPLOY repo: set each overlay's spec.chart.spec.version to the
+#    chart version of ITS OWN sourceRef branch tip, commit, push.
 git add overlays/*/dev/helmrelease.yaml
-git commit -m "chore(deploy): the overlay installs chart 0.2.N+1"
+git commit -m "chore(deploy): the overlay labels track their chart branch tips"
 git push
 
 # 3. Reconcile and watch (the overlay's source interval is 10m; force it).
@@ -196,9 +205,14 @@ helm -n genieai list                      # the release revision
 kubectl -n genieai get pods               # every pod Ready
 ```
 
-The three must agree: the chart's `Chart.yaml`, the overlay's
-`spec.chart.spec.version`, and the release the cluster reports. A
-mismatch is the signal that one of the two bumps was missed.
+The gate is release-vs-source-tip agreement: the chart the release reports
+must be the `Chart.yaml` at the tip of the overlay's own sourceRef branch.
+The overlay's `spec.chart.spec.version` is informational bookkeeping, not
+the gate (it is ignored for GitRepository sources, see above) — a label
+that differs from the release is expected while another overlay tracks a
+different branch, and is worth a look only when it differs from ITS OWN
+branch's `Chart.yaml`. A missed chart bump shows up as the release and the
+source tip disagreeing.
 
 ### Rollback
 

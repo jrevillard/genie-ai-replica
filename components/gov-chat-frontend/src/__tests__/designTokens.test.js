@@ -85,11 +85,12 @@ const SPACING_DECL =
 
 /** The value with every var(...) reference removed (balanced parentheses). */
 function withoutVar(value) {
-  const lower = value.toLowerCase();
   let out = '';
   for (let i = 0; i < value.length;) {
-    // CSS function names are ASCII case-insensitive: VAR() is var().
-    if (lower.startsWith('var(', i)) {
+    // CSS function names are ASCII case-insensitive: VAR() is var(). Slice
+    // before lowercasing: toLowerCase can change the string's length, so a
+    // lowered copy would misalign the indices.
+    if (value.slice(i, i + 4).toLowerCase() === 'var(') {
       let depth = 0;
       let j = i + 3;
       for (; j < value.length; j += 1) {
@@ -257,7 +258,9 @@ describe('design tokens', () => {
       ],
       // A commented-out declaration and a case-insensitive VAR() are not bypasses.
       ['<style>/* gap: 6px; */</style>', []],
-      ['<style>.x { gap: VAR(--space-xs, 4px); }</style>', []]
+      ['<style>.x { gap: VAR(--space-xs, 4px); }</style>', []],
+      // toLowerCase() can change a string's length (İ); indices must still align.
+      ['<style>.x { gap: İ var(--space-xs, 4px); }</style>', []]
     ];
     for (const [src, expected] of cases) {
       expect(scanComponent('components/Widget.vue', src)).toEqual(expected);

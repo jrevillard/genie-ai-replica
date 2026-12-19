@@ -362,8 +362,6 @@ def test_the_conftest_unstub_clears_every_importable_mocked_stub(monkeypatch, re
     """
     from unittest.mock import MagicMock
 
-    import _harness
-
     # A real stdlib package under a MagicMock stub, and a name nothing can
     # satisfy, in the mocked suite's exact shape.
     monkeypatch.setitem(sys.modules, "colorsys", MagicMock())
@@ -371,6 +369,8 @@ def test_the_conftest_unstub_clears_every_importable_mocked_stub(monkeypatch, re
     monkeypatch.setitem(sys.modules, "no_such_package_2966.sub", MagicMock())
 
     popped = _harness.unstub_mocked_modules()
+    # LIFO finalizers: this runs before monkeypatch's undo (registered earlier),
+    # so the stubs the helper popped are back for the rest of the session.
     request.addfinalizer(lambda: sys.modules.update(popped))
 
     assert "colorsys" in popped
@@ -385,13 +385,12 @@ def test_the_conftest_unstub_clears_the_mocked_suites_arango_stubs(monkeypatch, 
     """
     from unittest.mock import MagicMock
 
-    import _harness
-
     pytest.importorskip("arango")
     for name in ("arango", "arango.database", "arango.exceptions"):
         monkeypatch.setitem(sys.modules, name, MagicMock())
 
     popped = _harness.unstub_mocked_modules()
+    # LIFO finalizers: restore before monkeypatch's undo (see the test above).
     request.addfinalizer(lambda: sys.modules.update(popped))
 
     assert {"arango", "arango.database", "arango.exceptions"} <= set(popped)

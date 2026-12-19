@@ -437,12 +437,7 @@ describe('Locale consistency', () => {
   // "foreign" means. A NEW offender fails; a repaired leaf must leave the pin
   // in the same change (the equality fails until it does); and the pin may
   // never exceed the per-class budget, which the generator does not rewrite.
-  const {
-    loadMarkers,
-    walkLeaves,
-    scan,
-    debtDiff
-  } = require('../../../../tests/i18n-locale-markers/man-locale-guard.js');
+  const { loadMarkers, walkLeaves, scan, debtDiff } = require('./helpers/man-locale-guard.js');
   const manMarkers = loadMarkers();
 
   test('the man locale carries no foreign-language leaf beyond the pinned debt', () => {

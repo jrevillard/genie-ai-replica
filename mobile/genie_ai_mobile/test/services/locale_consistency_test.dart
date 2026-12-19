@@ -165,7 +165,7 @@ String? classifyManLeaf(
 
 /// Visits every string leaf with its dotted path; lists carry index
 /// segments, so no string hides inside an array-valued key. The JS twin
-/// (tests/i18n-locale-markers/man-locale-guard.js walkLeaves) walks the same.
+/// (components/gov-chat-frontend/src/__tests__/helpers/man-locale-guard.js walkLeaves) walks the same.
 void walkManLeaves(
   dynamic node,
   String path,

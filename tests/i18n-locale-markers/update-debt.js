@@ -16,7 +16,11 @@
 
 const fs = require('fs');
 const path = require('path');
-const { MARKERS_PATH, loadMarkers, scan } = require('./man-locale-guard');
+const {
+  MARKERS_PATH,
+  loadMarkers,
+  scan
+} = require('../../components/gov-chat-frontend/src/__tests__/helpers/man-locale-guard');
 
 const ROOT = path.join(__dirname, '..', '..');
 

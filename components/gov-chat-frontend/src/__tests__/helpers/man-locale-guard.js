@@ -16,7 +16,17 @@
 const fs = require('fs');
 const path = require('path');
 
-const MARKERS_PATH = path.join(__dirname, 'man-locale-markers.json');
+const MARKERS_PATH = path.join(
+  __dirname,
+  '..',
+  '..',
+  '..',
+  '..',
+  '..',
+  'tests',
+  'i18n-locale-markers',
+  'man-locale-markers.json'
+);
 const MARKER_CLASSES = ['orthography', 'marshallese', 'manx', 'rawEnglish'];
 
 function loadMarkers() {

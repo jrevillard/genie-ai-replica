@@ -305,10 +305,10 @@ def test_driver_failure_is_the_store_outage():
         asyncio.run(_store(db).record_tool_call(_audit_entry()))
 
 
-def test_a_cursorless_answer_at_finish_is_the_typed_absence_never_a_type_error():
+def test_a_cursorless_answer_at_finish_is_the_store_outage():
     """A driver that answers None instead of a cursor (a future driver, a
-    double) is an EMPTY answer: finish_run reports the typed outage, not a
-    bare TypeError escaping the classifier."""
+    double) is classified as the store outage: finish_run answers
+    RunStoreUnavailable, never a bare TypeError escaping the classifier."""
     db = FakeDb()
     store = _store(db)
     asyncio.run(store.start_run(_run_record()))

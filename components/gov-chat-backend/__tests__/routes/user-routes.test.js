@@ -480,6 +480,7 @@ describe('PUT /api/me', () => {
 
     expect(response.status).toBe(404);
     expect(response.body.success).toBe(false);
+    expect(response.body.message).toContain('not found');
   });
 
   it('should return 403 when forbidden', async () => {
@@ -491,6 +492,7 @@ describe('PUT /api/me', () => {
 
     expect(response.status).toBe(403);
     expect(response.body.success).toBe(false);
+    expect(response.body.message).toBe('Forbidden');
   });
 });
 

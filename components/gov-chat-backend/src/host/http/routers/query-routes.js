@@ -7,7 +7,6 @@ const { trace } = require('@opentelemetry/api');
 const { keycloakAuthMiddleware } = require('../middleware/keycloak-auth-middleware');
 const { logger, spanAttrs, tracingBaggage } = require('../../../../shared-lib');
 const translationService = require('../../chat/translation-service');
-<<<<<<< HEAD
 const { createStreamUnitRelay } = require('../../../../services/translation/stream-unit-relay');
 const { languageForLog } = require('../../../domain/translation/language-log');
 const { isUnsupportedLanguage, unsupportedLanguageBody } = require('../../../domain/translation/unsupported-language');
@@ -26,16 +25,9 @@ const {
   wantsTranslation,
   streamingTranslationEnabled
 } = require('../../../domain/translation/language-request');
-const { writeSSEFrame } = require('../../../../services/sse-frame');
+const { writeSSEFrame } = require('../../../domain/sse-frame');
 const { parsePositiveInt } = require('../../../../shared-lib');
 const { NotFoundError, isClientError } = require('../../../domain/errors');
-=======
-const { extractCommittableUnit } = require('../../../domain/translation/stream-boundary');
-const { languageForLog } = require('../../../domain/translation/language-log');
-const { isUnsupportedLanguage, unsupportedLanguageBody } = require('../../../domain/translation/unsupported-language');
-const { normalizeRequestedLanguage } = require('../../../domain/translation/language-request');
-const { parsePositiveInt } = require('../../../../shared-lib');
->>>>>>> origin/main
 
 /**
  * @description The language the caller asked for, normalized.
@@ -54,27 +46,6 @@ function requestedTargetLanguage(queryData) {
 }
 
 /**
-<<<<<<< HEAD
-=======
- * Whether an answer has to be translated into the requested language.
- *
- * English is the language the answer is written in: there is no translation
- * to make, and nothing to refuse. "auto" is not a language either — it asks
- * the service to detect the language the conversation is written in, which
- * the chatqna service does on its own. Every decision that depends on "is a
- * translation wanted here" — the refusal check, the streaming translation,
- * the post-stream translation — reads this one rule, so the three cannot
- * disagree about the same request.
- *
- * @param {string} targetLanguage - The normalized language the caller asked for.
- * @returns {boolean} True when the answer has to be translated.
- */
-function wantsTranslation(targetLanguage) {
-  return Boolean(targetLanguage) && targetLanguage !== 'en' && targetLanguage !== 'auto';
-}
-
-/**
->>>>>>> origin/main
  * Resolves the language a request asked for — once.
  *
  * The language travels in the request body, so it is caller-controlled. The
@@ -144,18 +115,11 @@ function languageRefusalOrNull(error, targetLanguage) {
  * Refuses a request for a language the deployment cannot answer in — without
  * preparing a translator.
  *
-<<<<<<< HEAD
  * This is the language check of the non-streaming entry, both branches: the
  * legacy branch's answer is translated by the chatqna service server-side,
  * and the agentic branch's whole-answer translation runs through the agentic
  * translation leg inside the turn — neither consumes a request-resolved
  * translator, so preparing one here would build one the path never uses.
-=======
- * This is the check of the paths that do not translate in this service: the
- * answer of a non-streamed request is translated by the chatqna service, so
- * the backend only has to answer "may this request proceed". Preparing a
- * translator here would build one the path never uses.
->>>>>>> origin/main
  *
  * @param {string} targetLanguage - The normalized language the caller asked for.
  * @returns {Promise<object|null>} The body to refuse with, or null when the
@@ -179,7 +143,6 @@ async function refuseUnsupportedLanguage(targetLanguage) {
 // Metadata persisted when chatqna never sent a metadata event (stream error,
 // or the answer ended before the envelope). One factory, so the two call sites
 // cannot drift into storing different key sets for the same kind of query.
-<<<<<<< HEAD
 // The factory's ONE home is the shared agent-run contract module
 // (services/agent-run-contract.js) — the non-streaming JSON consumer
 // assembles the same base shape, so the definition moved there and this file
@@ -220,42 +183,12 @@ const clientHoldsAnswer = (relay, sourceText) => (relay ? relay.hasDeliveredCont
 // `response` too (arangojs's ArangoError carries the response body), and
 // their text is an internal diagnostic like any other.
 const upstreamAnswered = (error) => Boolean(error?.isAxiosError && error?.response);
-=======
-//
-// "Not recorded" is encoded per field, following the parser convention in
-// src/host/chat/query-service.js (parseChatQnASSELine):
-// - Presence-keyed fields (self_confidence, query_translation_status) stay
-//   ABSENT. The Inspector renders the self-confidence block on
-//   hasOwnProperty, so an explicit null here would claim "feature was on,
-//   no sentinel" on a turn chatqna never answered; absence reads as
-//   "never reported" — the same meaning absence carries on the streamed
-//   path. "chatqna never answered" itself is what `abstained: null` below
-//   marks: no streamed path ever sets it to null.
-// - Value-keyed fields carry the explicit null (or the value default) the
-//   parser normalizes them to: `abstained` is null here, not false — false
-//   would mean "chatqna answered and chose not to abstain" (a clean
-//   low-confidence miss), this is "we never got an answer", and a post-hoc
-//   AQL counting abstentions has to be able to tell them.
-const emptyStreamMetadata = () => ({
-  source_documents: [],
-  confidence_score: 0,
-  is_grounded: false,
-  retrieval_confidence_score: null,
-  abstained: null,
-  abstention_reason: null,
-  // No metadata event means the turn never reported a scope — null (the
-  // Inspector's "not recorded" dash), not an empty list, which would claim
-  // the query ran unfiltered.
-  filter_labels: null
-});
->>>>>>> origin/main
 
 module.exports = (queryService) => {
   // Apply authentication middleware to all routes
   router.use(keycloakAuthMiddleware.authenticate);
 
   /**
-<<<<<<< HEAD
    * The caller id, or null after answering 401. One shape for every write
    * route's preamble (the body stays identical to the GET route's).
    *
@@ -343,8 +276,6 @@ module.exports = (queryService) => {
   }
 
   /**
-=======
->>>>>>> origin/main
    * @swagger
    * "/api/queries/{queryId}/responsetime":
    *   patch:
@@ -399,17 +330,12 @@ module.exports = (queryService) => {
    *       500:
    *         description: Server error.
    */
-<<<<<<< HEAD
   router.patch('/:queryId/responsetime', async (req, res) => {
     try {
       const userId = callerIdOr401(req, res);
       if (userId === null) {
         return;
       }
-=======
-  router.patch('/:queryId/responsetime', async (req, res, next) => {
-    try {
->>>>>>> origin/main
       const { queryId } = req.params;
       const { responseTime } = req.body;
 
@@ -417,7 +343,6 @@ module.exports = (queryService) => {
         return res.status(400).json({ message: 'Response time is required' });
       }
 
-<<<<<<< HEAD
       // The ownership gate before the write: a foreign query is refused with
       // the shared 404, never mutated.
       await ownedQueryOr404(queryId, userId);
@@ -432,16 +357,6 @@ module.exports = (queryService) => {
         stack: error.stack
       });
       respondInternalError(res);
-=======
-      const updatedQuery = await queryService.updateQueryResponseTime(queryId, responseTime);
-
-      res.json(updatedQuery);
-    } catch (error) {
-      logger.error(`Error updating response time for query ${req.params.queryId}: ${error.message}`, {
-        stack: error.stack
-      });
-      next(error);
->>>>>>> origin/main
     }
   });
 
@@ -536,7 +451,6 @@ module.exports = (queryService) => {
       return res.status(400).json(refusal);
     }
 
-<<<<<<< HEAD
     // Stream state the setup-error catch reads — declared BEFORE the try so
     // a failure that escapes the block answers the delivered-content
     // discrimination over the same bindings the stream-error handler uses
@@ -634,11 +548,6 @@ module.exports = (queryService) => {
               .catch((err) => logger.error('QueryService.partial_save_failed', { queryId, error: err.message }));
           }
         }
-=======
-    try {
-      const { queryId, opeaUrl, opeaPayload, authHeaders } = await queryService.initStreamQuery(queryData, {
-        authorization: req.headers.authorization
->>>>>>> origin/main
       });
 
       // SSE response headers
@@ -650,10 +559,6 @@ module.exports = (queryService) => {
       });
 
       const streamTimeout = parseInt(process.env.CHATQNA_STREAM_TIMEOUT, 10) || 3600000;
-<<<<<<< HEAD
-=======
-      opeaController = new AbortController();
->>>>>>> origin/main
 
       // Stamp the correlation id on the span covering THIS handler — the server
       // span for the incoming request — so a trace whose chatqna side never got
@@ -706,16 +611,7 @@ module.exports = (queryService) => {
       // splits multi-byte characters into U+FFFD in the forwarded answer
       // (#2781).
       stream.setEncoding('utf8');
-<<<<<<< HEAD
       let buffer = '';
-=======
-      let fullResponseText = '';
-      let buffer = '';
-      const doneState = { handled: false };
-      // Metadata emitted by chatqna in-stream (reranker-grounded source docs + is_grounded),
-      // forwarded to the client instead of running a separate backend-side retrieval.
-      let capturedMetadata = null;
->>>>>>> origin/main
 
       function cleanupKeepalive() {
         if (keepalive !== null) {
@@ -724,7 +620,6 @@ module.exports = (queryService) => {
         }
       }
 
-<<<<<<< HEAD
       // Streaming translation: when enabled and the UI language is not
       // English, buffer the EN answer and stream-translate complete units (sentence/
       // paragraph boundaries) so the user sees the target language WHILE streaming,
@@ -751,151 +646,20 @@ module.exports = (queryService) => {
             // terminal and returns the failure latch AFTER the flush — the
             // value `alreadyFailedTranslation` rides on `done` with.
             const alreadyFailedTranslation = await streamRelay.flush();
-=======
-      // Streaming translation (issue #829): when enabled and the UI language is not
-      // English, buffer the EN answer and stream-translate complete units (sentence/
-      // paragraph boundaries) so the user sees the target language WHILE streaming,
-      // instead of an English stream that flips at the end.
-      const streamingTranslationEnabled = ['1', 'true'].includes(
-        (process.env.STREAMING_TRANSLATION_ENABLED || '').toLowerCase()
-      );
-      // The language was resolved above, before the stream opened: the
-      // translator behind it works in the language the caller asked for.
-      const useStreamingTranslation = streamingTranslationEnabled && wantsTranslation(targetLanguage);
-
-      let pendingEn = '';
-      let translationChain = Promise.resolve();
-      // A language that was accepted but has no translator behind it — the
-      // translation service was not ready when the request arrived — cannot be
-      // translated at all: the answer stays in English for its whole length,
-      // and the failure is reported on `done` like any other one.
-      let streamingTranslationFailed = useStreamingTranslation && !translator;
-      let loggedStreamTranslateActive = false;
-
-      // Translate one COMPLETE unit (see src/domain/translation/stream-boundary.js)
-      // using the AST-based markdown translator the request resolved. The
-      // translator parses the unit as markdown, translates ONLY the text leaf
-      // nodes, and reassembles the AST — so structure WITHIN the unit (bold,
-      // lists, inner paragraphs) is preserved by the skeleton, never left to the
-      // model. `separator` is the exact trailing whitespace that followed the
-      // unit in the source; we pass it through verbatim, so structure BETWEEN
-      // units (the "\n\n" paragraph breaks, line breaks) survives too. This is
-      // what keeps formatting intact during streaming translation (issue #829).
-      const scheduleUnitTranslation = (content, separator) => {
-        translationChain = translationChain.then(async () => {
-          if (res.writableEnded) return;
-          if (streamingTranslationFailed) {
-            // The translation failed for an earlier unit: the answer stays in
-            // English for the remainder, so the unit goes out as it is. The
-            // translator is not asked again — from here on the answer is the
-            // English stream, and a unit that came back translated would
-            // disagree with the ones around it.
-            if (!res.writableEnded) {
-              res.write(`data: ${JSON.stringify({ type: 'chunk', content: `${content}${separator}` })}\n\n`);
-            }
-            return;
-          }
-          try {
-            const translated = await translator.translate(content);
-            // An empty translation is a failed translation: the answer stays
-            // in English, and the client is told so on `done`. Handing back the
-            // English unit as if it were the translation would present an
-            // untranslated answer as a translated one — the failure the flag
-            // exists for. From here on the answer is the English stream: the
-            // units that were translated keep their translation, and the ones
-            // that follow stay in English.
-            const empty = !translated || !translated.trim();
-            if (empty) {
-              logger.warn(
-                `QueryService.stream_translation_empty: (lang=${languageForLog(targetLanguage)}, unitLen=${content.length})`,
-                { queryId }
-              );
-              streamingTranslationFailed = true;
-            }
-            const body = empty ? `${content}${separator}` : `${translated.trim()}${separator}`;
-            // Debug instrumentation for the streaming-translation path: the unit
-            // content the real chatqna stream produced, its separator, and the
-            // translator's output (head/tail). Emitted at debug level only —
-            // silent in production (LOG_LEVEL=info), toggle debug to investigate
-            // formatting/structure issues without a redeploy.
-            logger.debug(
-              `[STREAM-TRANSLATE] IN=${JSON.stringify(content)} sep=${JSON.stringify(separator)} OUT_head=${JSON.stringify(
-                (translated || '').slice(0, 60)
-              )} OUT_tail=${JSON.stringify((translated || '').slice(-60))}`,
-              { queryId }
-            );
-            if (!res.writableEnded) {
-              // An SSE frame, never an HTML document: JSON.stringify escapes
-              // quotes and newlines, so a value cannot terminate the `data:`
-              // frame or inject a second event. The client renders message
-              // content through DOMPurify (ChatBotComponent.vue).
-              // nosemgrep: nodejs_scan.javascript-xss-rule-express_xss
-              res.write(`data: ${JSON.stringify({ type: 'chunk', content: body })}\n\n`);
-            }
-          } catch (error) {
-            // The language is caller-controlled: the log carries a bounded,
-            // printable form of it, never the raw value.
-            logger.warn(
-              `QueryService.stream_translation_unit_failed: ${error.message} (lang=${languageForLog(targetLanguage)}, unitLen=${content.length}, unitPreview=${content.slice(0, 80)})`,
-              { queryId }
-            );
-            if (!res.writableEnded) {
-              res.write(`data: ${JSON.stringify({ type: 'chunk', content: `${content}${separator}` })}\n\n`);
-            }
-            streamingTranslationFailed = true;
-          }
-        });
-      };
-
-      const doHandleStreamDone = async () => {
-        if (doneState.handled || res.writableEnded) return;
-        doneState.handled = true;
-        try {
-          if (useStreamingTranslation) {
-            if (streamingTranslationFailed) {
-              // Degraded: the units already queued are emitted first, in the
-              // order they were committed, then the remaining English directly
-              // (bypass translation). The chain is awaited before the flush: a
-              // queued unit that has not run yet would otherwise write its
-              // content after the remainder — and after the response ended, which
-              // drops it.
-              await translationChain;
-              if (pendingEn && !res.writableEnded) {
-                res.write(`data: ${JSON.stringify({ type: 'chunk', content: pendingEn })}\n\n`);
-                pendingEn = '';
-              }
-            } else {
-              if (pendingEn.trim()) {
-                scheduleUnitTranslation(pendingEn, '');
-                pendingEn = '';
-              }
-              // Each scheduled unit swallows its own errors (see scheduleUnitTranslation),
-              // so the chain never rejects; awaiting it just orders completion before 'done'.
-              await translationChain;
-            }
->>>>>>> origin/main
             await handleStreamDone(queryId, fullResponseText, streamStartTime, res, capturedMetadata, {
               targetLanguage,
               translator,
               skipPostStreamTranslation: true,
-<<<<<<< HEAD
               alreadyFailedTranslation,
               ...skipOpt
-=======
-              alreadyFailedTranslation: streamingTranslationFailed
->>>>>>> origin/main
             });
           } else {
             // The post-stream translation runs here, and the client may be
             // gone by the time it answers.
             await handleStreamDone(queryId, fullResponseText, streamStartTime, res, capturedMetadata, {
               targetLanguage,
-<<<<<<< HEAD
               translator,
               ...skipOpt
-=======
-              translator
->>>>>>> origin/main
             });
           }
         } catch (error) {
@@ -920,7 +684,6 @@ module.exports = (queryService) => {
 
           if (parsed.type === 'chunk') {
             fullResponseText += parsed.content;
-<<<<<<< HEAD
             if (streamRelay) {
               // Buffer EN; commit complete units to the translator at
               // boundaries (the relay owns the buffer, the ordered chain and
@@ -928,38 +691,6 @@ module.exports = (queryService) => {
               streamRelay.onChunk(parsed.content);
             } else {
               writeSSEFrame(res, { type: 'chunk', content: parsed.content });
-=======
-            if (useStreamingTranslation && !streamingTranslationFailed) {
-              // Buffer EN; commit complete units to the translator at boundaries.
-              // A language the models do not cover does NOT change this: the
-              // units keep being committed and written in order (the chain
-              // writes them in English), so the buffered tail stays in place
-              // and cannot overtake the units that precede it.
-              if (!loggedStreamTranslateActive) {
-                loggedStreamTranslateActive = true;
-                // Debug: confirms the streaming-translation path is active for
-                // this request (absent => flag/path not triggering).
-                logger.debug(`[STREAM-TRANSLATE] active lang=${languageForLog(targetLanguage)}`, { queryId });
-              }
-              pendingEn += parsed.content;
-              let extracted = extractCommittableUnit(pendingEn);
-              while (extracted) {
-                pendingEn = extracted.remainder;
-                scheduleUnitTranslation(extracted.content, extracted.separator);
-                extracted = extractCommittableUnit(pendingEn);
-              }
-            } else {
-              // The answer is English for the remainder (the translation
-              // failed). The English that is already buffered is OLDER than
-              // this chunk: it goes out first, because flushed at the end of
-              // the stream it would land after the chunks that follow it, and
-              // the answer would read out of order.
-              if (pendingEn) {
-                res.write(`data: ${JSON.stringify({ type: 'chunk', content: pendingEn })}\n\n`);
-                pendingEn = '';
-              }
-              res.write(`data: ${JSON.stringify({ type: 'chunk', content: parsed.content })}\n\n`);
->>>>>>> origin/main
             }
           } else if (parsed.type === 'metadata') {
             // Forward the parser's object whole (minus the event discriminator).
@@ -976,7 +707,6 @@ module.exports = (queryService) => {
           } else if (parsed.type === 'done') {
             doHandleStreamDone();
           } else if (parsed.type === 'error') {
-<<<<<<< HEAD
             // V05 §9 item 3, DISPOSITION (accept-with-owner, 2026-12-01):
             // an upstream error LINE is swallowed on purpose — the client
             // sees no error frame, and when a done follows, the query
@@ -988,8 +718,6 @@ module.exports = (queryService) => {
             // Forwarding the line as an error frame is a separate decision
             // (operator): it would change the legacy chat path's wire
             // behaviour mid-campaign.
-=======
->>>>>>> origin/main
             logger.warn('QueryService.sse_parse_error', { raw: parsed.raw });
           }
         }
@@ -997,7 +725,6 @@ module.exports = (queryService) => {
 
       stream.on('error', (error) => {
         cleanupKeepalive();
-<<<<<<< HEAD
         // The leg is dead: the abort fires the relay's signal so the
         // in-flight streaming translation stops spending model calls on the
         // dead response (#2940). The upstream request is already failed —
@@ -1032,21 +759,11 @@ module.exports = (queryService) => {
           // save.
           doneState.handled = true;
           writeSSEFrame(res, { type: 'error', message, code: 'CHATQNA_STREAM_ERROR' });
-=======
-        logger.error('QueryService.opea_stream_error', { error: error.message, queryId });
-        if (!res.headersSent) {
-          res.status(502).json({ error: 'CHATQNA_STREAM_ERROR', message: error.message });
-        } else {
-          res.write(
-            `data: ${JSON.stringify({ type: 'error', message: error.message, code: 'CHATQNA_STREAM_ERROR' })}\n\n`
-          );
->>>>>>> origin/main
           res.end();
         }
       });
 
       stream.on('end', () => {
-<<<<<<< HEAD
         if (fullResponseText && res.writableEnded === false) {
           // The stream ended without a `done` frame (a truncated upstream —
           // generator abort, proxy trim): this finalize is a partial save and
@@ -1080,38 +797,6 @@ module.exports = (queryService) => {
             code: 'CHATQNA_STREAM_ERROR'
           });
           res.end();
-=======
-        // An upstream answer can end without a single content frame (error or
-        // metadata frames only). The client still needs the metadata + done
-        // frames and the response end — leaving the stream open would hold the
-        // request slot and write keepalive comments forever.
-        if (res.writableEnded === false) {
-          doHandleStreamDone();
-        }
-      });
-
-      // NOTE: this listener does not fire. express.json() consumes the request body
-      // before the route handler runs, so `req` has already emitted 'close' by
-      // the time the first `await` resolves and this is registered. The
-      // disconnect signal is `res.on('close')`. Tracked separately — nothing in
-      // here runs today, so do not read the metadata handling below as the
-      // client-disconnect path.
-      req.on('close', () => {
-        cleanupKeepalive();
-        if (opeaController && !opeaController.signal.aborted) {
-          opeaController.abort();
-          logger.info('QueryService.stream_client_disconnected', { queryId });
-          if (fullResponseText) {
-            queryService
-              .finalizeStreamQuery(
-                queryId,
-                fullResponseText,
-                Date.now() - streamStartTime,
-                capturedMetadata || emptyStreamMetadata()
-              )
-              .catch((err) => logger.error('QueryService.partial_save_failed', { queryId, error: err.message }));
-          }
->>>>>>> origin/main
         }
       });
 
@@ -1125,7 +810,6 @@ module.exports = (queryService) => {
     } catch (error) {
       if (keepalive !== null) clearInterval(keepalive);
       logger.error('QueryService.stream_setup_error', { error: error.message });
-<<<<<<< HEAD
       if (res.writableEnded || res.destroyed) {
         // The client is already gone (e.g. it disconnected during the chatqna
         // connect window and the close listener aborted the leg): the answer
@@ -1175,27 +859,11 @@ module.exports = (queryService) => {
         // The same contract on the SSE frame: the upstream's answer keeps its
         // recorded prose, every other failure answers the lane's vocabulary.
         writeSSEFrame(res, { type: 'error', message, code: 'STREAM_ERROR' });
-=======
-      if (!res.headersSent) {
-        if (error.statusCode === 401) {
-          // Story 1.1: an expired/invalid bearer caught during fan-out
-          // resolution propagates as 401 — never silently degraded to the
-          // legacy path (the request itself is invalid).
-          res.status(401).json({ error: 'UNAUTHENTICATED', message: error.message });
-        } else if (error.code === 'ECONNABORTED' || error.code === 'ERR_CANCELED') {
-          res.status(504).json({ error: 'CHATQNA_UNAVAILABLE', message: 'ChatQnA service unavailable or timed out' });
-        } else {
-          res.status(500).json({ error: 'STREAM_ERROR', message: error.message });
-        }
-      } else {
-        res.write(`data: ${JSON.stringify({ type: 'error', message: error.message, code: 'STREAM_ERROR' })}\n\n`);
->>>>>>> origin/main
         res.end();
       }
     }
   });
 
-<<<<<<< HEAD
   /**
    * @swagger
    * "/api/queries/{queryId}/agent-pause/{pauseId}/decision":
@@ -1430,15 +1098,12 @@ module.exports = (queryService) => {
     }
   });
 
-=======
->>>>>>> origin/main
   async function handleStreamDone(
     queryId,
     fullResponseText,
     startTime,
     res,
     capturedMetadata,
-<<<<<<< HEAD
     {
       targetLanguage = '',
       translator = null,
@@ -1460,9 +1125,6 @@ module.exports = (queryService) => {
       // lane's vocabulary. The legacy lane keeps its deployed shape.
       agenticLane = false
     } = {}
-=======
-    { targetLanguage = '', translator = null, skipPostStreamTranslation = false, alreadyFailedTranslation = false } = {}
->>>>>>> origin/main
   ) {
     if (res.writableEnded || res.destroyed) return;
 
@@ -1476,7 +1138,6 @@ module.exports = (queryService) => {
     // (reranker verdict + is_grounded), not from a backend-side retrieval.
     const metadata = capturedMetadata || emptyStreamMetadata();
 
-<<<<<<< HEAD
     // A translation was asked for and the answer was not already delivered in
     // the target language: the whole answer is translated here. On the
     // agentic non-relay terminal the AGENTIC LEG executes it (the caller
@@ -1570,22 +1231,6 @@ module.exports = (queryService) => {
           // expects the stream to end.
           logger.warn('QueryService.stream_translation_failed', { queryId, error: reason });
         } else {
-=======
-    res.write(`data: ${JSON.stringify({ type: 'metadata', ...metadata, responseTime })}\n\n`);
-
-    // A translation was asked for and the answer was not already delivered in
-    // the target language: the whole answer is translated here. The translator
-    // is the one the request resolved — the languages cannot change between
-    // the start of a request and the end of its answer.
-    const translationExpected = wantsTranslation(targetLanguage);
-    if (!skipPostStreamTranslation && translationExpected && fullResponseText) {
-      try {
-        if (!translator) {
-          throw new Error('no translator was prepared for the requested language');
-        }
-        const translated = await translator.translate(fullResponseText);
-        if (!translated || !translated.trim()) {
->>>>>>> origin/main
           // The model returned nothing. The answer the client already has is
           // the English one; writing an empty translation frame would replace
           // it with nothing. The failure travels on `done` instead.
@@ -1593,7 +1238,6 @@ module.exports = (queryService) => {
             `QueryService.stream_translation_empty: (lang=${languageForLog(targetLanguage)}, answerLen=${fullResponseText.length})`,
             { queryId }
           );
-<<<<<<< HEAD
         }
         translationFailed = true;
       } else if (result.text && !res.writableEnded && !res.destroyed) {
@@ -1601,27 +1245,10 @@ module.exports = (queryService) => {
         // written to a response that is over is an error nobody reads. (A
         // skip delivers no translation frame — the English answer stays.)
         res.write(`data: ${JSON.stringify({ type: 'translation', content: result.text })}\n\n`);
-=======
-          translationFailed = true;
-        } else if (!res.writableEnded && !res.destroyed) {
-          // The client may have gone while the translation ran: a frame
-          // written to a response that is over is an error nobody reads.
-          res.write(`data: ${JSON.stringify({ type: 'translation', content: translated })}\n\n`);
-        }
-      } catch (error) {
-        // Not an `error` frame. The client treats that as terminal and stops
-        // reading, and reports the whole system as down — neither is true when
-        // only the translator failed and the answer is complete in English.
-        // The outcome travels on `done` instead, where the client already
-        // expects the stream to end.
-        logger.warn('QueryService.stream_translation_failed', { queryId, error: error.message });
-        translationFailed = true;
->>>>>>> origin/main
       }
     }
 
     try {
-<<<<<<< HEAD
       // The options object rides only when the skip is set — the legacy
       // terminal's call keeps its exact legacy arity (the flag-off surface
       // stays byte-parity, mocks included).
@@ -1632,9 +1259,6 @@ module.exports = (queryService) => {
         metadata,
         ...(skipRoutedGraphs ? [{ skipRoutedGraphs }] : [])
       );
-=======
-      await queryService.finalizeStreamQuery(queryId, fullResponseText, responseTime, metadata);
->>>>>>> origin/main
     } catch (error) {
       logger.error('QueryService.stream_finalize_failed', { queryId, error: error.message });
     }
@@ -1647,7 +1271,6 @@ module.exports = (queryService) => {
       return;
     }
 
-<<<<<<< HEAD
     // The V05 status rides the DONE frame when the leg produced one: the
     // metadata frame was written before the translation settled (the sources
     // must not wait for it), so the done frame is the client's live carrier.
@@ -1660,9 +1283,6 @@ module.exports = (queryService) => {
       doneFrame.queryTranslationStatus = metadata.answer_translation_status;
     }
     res.write(`data: ${JSON.stringify(doneFrame)}\n\n`);
-=======
-    res.write(`data: ${JSON.stringify({ type: 'done', queryId, translationFailed })}\n\n`);
->>>>>>> origin/main
     res.end();
     logger.info('QueryService.stream_complete', { queryId, responseTime });
   }
@@ -1776,7 +1396,6 @@ module.exports = (queryService) => {
         return res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
       }
       const queryData = { ...req.body, userId };
-<<<<<<< HEAD
       const targetLanguage = requestedTargetLanguage(queryData);
       // The guarded agentic branch decides the language
       // resolution. BOTH entries only check the language here (an
@@ -1805,21 +1424,6 @@ module.exports = (queryService) => {
       } else {
         logger.error(`Error creating query: ${error.message}`, { stack: error.stack });
       }
-=======
-      // The language the client asked for, checked before the query is
-      // created: a language the deployment cannot serve is refused, not
-      // answered in another language. The answer of this path is translated
-      // by the chatqna service, so the backend only checks the language.
-      const refusal = await refuseUnsupportedLanguage(requestedTargetLanguage(queryData));
-      if (refusal) {
-        return res.status(400).json(refusal);
-      }
-      logger.info(`Creating query for user ${userId}`);
-      const query = await queryService.createQuery(queryData, { authorization: req.headers.authorization });
-      res.status(201).json(query);
-    } catch (error) {
-      logger.error(`Error creating query: ${error.message}`, { stack: error.stack });
->>>>>>> origin/main
       // Review 2026-10-29 round 3: a bearer failure caught while resolving the
       // OKF fan-out posture (OkfAuthzUnauthorizedError, statusCode 401)
       // propagates — the same error already maps to 401 on the streaming path;
@@ -1828,7 +1432,6 @@ module.exports = (queryService) => {
       if (error.statusCode === 401) {
         return res.status(401).json({ error: 'UNAUTHENTICATED', message: error.message });
       }
-<<<<<<< HEAD
       // The agentic JSON errors are typed (AgentJsonTurnError):
       // the passthrough statuses (429/503/422), the 504 upstream-timeout
       // answer and the 502s carry their exact JSON error contract in `body`
@@ -1858,9 +1461,6 @@ module.exports = (queryService) => {
         return;
       }
       respondInternalError(res);
-=======
-      res.status(500).json({ message: error.message });
->>>>>>> origin/main
     }
   });
 
@@ -1910,11 +1510,8 @@ module.exports = (queryService) => {
    *                   type: string
    *                 response:
    *                   type: string
-<<<<<<< HEAD
    *       401:
    *         description: Unauthorized
-=======
->>>>>>> origin/main
    *       404:
    *         description: Query not found
    *       500:
@@ -1922,7 +1519,6 @@ module.exports = (queryService) => {
    */
   router.get('/:queryId', async (req, res) => {
     try {
-<<<<<<< HEAD
       const userId = req.user?.iss_sub;
       if (!userId) {
         return res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
@@ -1946,16 +1542,6 @@ module.exports = (queryService) => {
         return res.status(error.statusCode).json({ message: error.message });
       }
       respondInternalError(res);
-=======
-      logger.info(`Fetching query with ID: ${req.params.queryId}`);
-      const query = await queryService.getQuery(req.params.queryId);
-      res.json(query);
-    } catch (error) {
-      logger.error(`Error getting query ${req.params.queryId}: ${error.message}`, { stack: error.stack });
-      // The store answers a typed 404: keep it (the swagger documents it).
-      if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
-      res.status(500).json({ message: error.message });
->>>>>>> origin/main
     }
   });
 
@@ -2036,7 +1622,6 @@ module.exports = (queryService) => {
    *       500:
    *         description: Server error
    */
-<<<<<<< HEAD
   router.post('/:queryId/feedback', async (req, res) => {
     try {
       const userId = callerIdOr401(req, res);
@@ -2055,16 +1640,6 @@ module.exports = (queryService) => {
       }
       logger.error(`Error adding feedback to query ${req.params.queryId}: ${error.message}`, { stack: error.stack });
       respondInternalError(res);
-=======
-  router.post('/:queryId/feedback', async (req, res, next) => {
-    try {
-      logger.info(`Adding feedback to query ${req.params.queryId}`);
-      const query = await queryService.addFeedback(req.params.queryId, req.body);
-      res.json(query);
-    } catch (error) {
-      logger.error(`Error adding feedback to query ${req.params.queryId}: ${error.message}`, { stack: error.stack });
-      next(error);
->>>>>>> origin/main
     }
   });
 
@@ -2119,17 +1694,12 @@ module.exports = (queryService) => {
    *       500:
    *         description: Server error.
    */
-<<<<<<< HEAD
   router.patch('/:queryId/answered', async (req, res) => {
     try {
       const userId = callerIdOr401(req, res);
       if (userId === null) {
         return;
       }
-=======
-  router.patch('/:queryId/answered', async (req, res, next) => {
-    try {
->>>>>>> origin/main
       const { queryId } = req.params;
       const { responseTime } = req.body;
 
@@ -2137,12 +1707,9 @@ module.exports = (queryService) => {
         return res.status(400).json({ message: 'Response time is required' });
       }
 
-<<<<<<< HEAD
       // The ownership gate before the write: a foreign query is refused with
       // the shared 404, never mutated.
       await ownedQueryOr404(queryId, userId);
-=======
->>>>>>> origin/main
       const updatedQuery = await queryService.markQueryAsAnswered(queryId, responseTime);
 
       // The documented shape of this endpoint (swagger): exactly these three.
@@ -2152,16 +1719,11 @@ module.exports = (queryService) => {
         responseTime: updatedQuery.responseTime
       });
     } catch (error) {
-<<<<<<< HEAD
       if (respondTypedError(res, error, 'QueryService.answered_typed_error', req.params.queryId)) {
         return;
       }
       logger.error(`Error marking query ${req.params.queryId} as answered: ${error.message}`, { stack: error.stack });
       respondInternalError(res);
-=======
-      logger.error(`Error marking query ${req.params.queryId} as answered: ${error.message}`, { stack: error.stack });
-      next(error);
->>>>>>> origin/main
     }
   });
 
@@ -2287,19 +1849,12 @@ module.exports = (queryService) => {
       const parsedOffset = parsePositiveInt(offset, 0, { min: 0 });
       logger.info(`Searching queries for user ${userId}, limit: ${parsedLimit}, offset: ${parsedOffset}`);
       const results = await queryService.searchQueries(criteria, parsedLimit, parsedOffset);
-<<<<<<< HEAD
       // The strip on every listed row: the pause block's server-side pair
       // never leaves the server, ownership or not (ADR-015 D3).
       res.json({ ...results, queries: (results.queries || []).map(clientFacingQuery) });
     } catch (error) {
       logger.error(`Error searching queries: ${error.message}`, { stack: error.stack });
       respondInternalError(res);
-=======
-      res.json(results);
-    } catch (error) {
-      logger.error(`Error searching queries: ${error.message}`, { stack: error.stack });
-      res.status(500).json({ message: error.message });
->>>>>>> origin/main
     }
   });
 
@@ -2328,7 +1883,6 @@ module.exports = (queryService) => {
    *               type: array
    *               items:
    *                 type: object
-<<<<<<< HEAD
    *       401:
    *         description: Unauthorized - missing identity
    *       404:
@@ -2337,49 +1891,25 @@ module.exports = (queryService) => {
    *         description: Server error
    */
   router.get('/:queryId/conversations', async (req, res) => {
-=======
-   *       404:
-   *         description: Query not found
-   *       500:
-   *         description: Server error
-   */
-  router.get('/:queryId/conversations', async (req, res, next) => {
->>>>>>> origin/main
     try {
       logger.info(`Getting conversations for query ${req.params.queryId}`);
       const userId = req.user?.iss_sub;
       if (!userId) {
-<<<<<<< HEAD
         return res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
-=======
-        return res.status(400).json({
-          success: false,
-          message: 'User ID is required'
-        });
->>>>>>> origin/main
       }
       const conversations = await queryService.getConversationsForQuery(req.params.queryId, userId);
       res.json(conversations);
     } catch (error) {
-<<<<<<< HEAD
       // The service answers a foreign query and a missing one with the SAME
       // typed 404 (existence is never revealed) and a transport fault with
       // its own error class.
       if (respondTypedError(res, error, 'QueryService.query_conversations_typed_error', req.params.queryId)) {
         return;
-=======
-      if (error.message === 'Access denied') {
-        return res.status(403).json({ success: false, message: 'Access denied' });
->>>>>>> origin/main
       }
       logger.error(`Error getting conversations for query ${req.params.queryId}: ${error.message}`, {
         stack: error.stack
       });
-<<<<<<< HEAD
       respondInternalError(res);
-=======
-      next(error);
->>>>>>> origin/main
     }
   });
 
@@ -2431,24 +1961,18 @@ module.exports = (queryService) => {
    *       500:
    *         description: Server error
    */
-<<<<<<< HEAD
   router.post('/:queryId/conversation', async (req, res) => {
     try {
       const userId = req.user?.iss_sub;
       if (!userId) {
         return res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
       }
-=======
-  router.post('/:queryId/conversation', async (req, res, next) => {
-    try {
->>>>>>> origin/main
       const { queryId } = req.params;
       // The ownership edge needs the user document key; the body does not carry it.
       const options = { ...req.body, userKey: req.user?._key };
 
       logger.info(`Creating conversation from query ${queryId} with options: ${JSON.stringify(options)}`);
 
-<<<<<<< HEAD
       // The ownership gate lives in the service chain: the caller's id
       // travels down and the FIRST gate is the ownership-filtered read in
       // QueryService.createConversationFromQuery (#2423), where a foreign
@@ -2464,15 +1988,6 @@ module.exports = (queryService) => {
         stack: error.stack
       });
       respondInternalError(res);
-=======
-      const result = await queryService.createConversationFromQuery(queryId, options);
-      res.status(201).json(result);
-    } catch (error) {
-      logger.error(`Error creating conversation from query ${req.params.queryId}: ${error.message}`, {
-        stack: error.stack
-      });
-      next(error);
->>>>>>> origin/main
     }
   });
 
@@ -2524,23 +2039,17 @@ module.exports = (queryService) => {
    *       500:
    *         description: Server error
    */
-<<<<<<< HEAD
   router.post('/:queryId/link/:messageId', async (req, res) => {
     try {
       const userId = req.user?.iss_sub;
       if (!userId) {
         return res.status(401).json({ error: 'UNAUTHENTICATED', message: 'User not authenticated' });
       }
-=======
-  router.post('/:queryId/link/:messageId', async (req, res, next) => {
-    try {
->>>>>>> origin/main
       const { queryId, messageId } = req.params;
       const options = req.body;
 
       logger.info(`Linking query ${queryId} to message ${messageId} with options: ${JSON.stringify(options)}`);
 
-<<<<<<< HEAD
       // The ownership gate before the link write: a foreign query and a
       // missing one share ONE 404 (the #2401/#2416 idiom), behind the same
       // work — the gate is the router's shared one, so the link route does
@@ -2557,15 +2066,6 @@ module.exports = (queryService) => {
         stack: error.stack
       });
       respondInternalError(res);
-=======
-      const result = await queryService.linkQueryToMessage(queryId, messageId, options);
-      res.json(result);
-    } catch (error) {
-      logger.error(`Error linking query ${req.params.queryId} to message ${req.params.messageId}: ${error.message}`, {
-        stack: error.stack
-      });
-      next(error);
->>>>>>> origin/main
     }
   });
 

@@ -116,8 +116,6 @@ function createSessionStore({ getDb, logger = null }) {
           RETURN edge._id
       `);
       return (await cursor.all()).length;
-<<<<<<< HEAD
-=======
     },
 
     async sessionStatistics(startDate, endDate) {
@@ -169,7 +167,6 @@ function createSessionStore({ getDb, logger = null }) {
         }
       `);
       return cursor.next();
->>>>>>> origin/main
     }
   };
 }

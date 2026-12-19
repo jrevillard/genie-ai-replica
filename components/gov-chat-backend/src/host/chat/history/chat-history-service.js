@@ -31,7 +31,6 @@ const CHAT_HISTORY_METHODS = [
  * @property {(queryId: string, userId: string) => Promise<Array|{forbidden: true}|null>} findMessagesForQuery
  *   (array on success, { forbidden: true } when the query belongs to another user, null when it does not exist)
  */
-<<<<<<< HEAD
 // The two ownership-gate cores the conversation/folder twins share: the
 // access assert (warn + the shared 404 that never distinguishes a foreign
 // id from a missing one) and the ownership-filtered read (a truthy row when
@@ -55,8 +54,6 @@ async function ownedRowOrNull(hasAccess, kind, id, userKey) {
   }
 }
 
-=======
->>>>>>> origin/main
 class ChatHistoryService {
   constructor() {
     if (ChatHistoryService.instance) {
@@ -218,7 +215,6 @@ class ChatHistoryService {
           if (!doc || typeof doc !== 'object') continue;
           const rawId = doc.document_id || doc.id;
           if (!rawId) continue;
-<<<<<<< HEAD
           // An okf-concept source row carries its stable ids onto the
           // snapshot (the exact snake_case names the frontend's
           // translateSources reads), so a restored conversation's sidebar
@@ -234,8 +230,6 @@ class ChatHistoryService {
                   bundle_version: doc.bundle_version ?? null
                 }
               : {};
-=======
->>>>>>> origin/main
           documents.push({
             fileId: rawId,
             // SNAPSHOT: display info stored at link time so the UI never
@@ -245,12 +239,8 @@ class ChatHistoryService {
             url: doc.url || null,
             labels: doc.serviceLabels || doc.labels || [],
             categoryLabel: doc.categoryLabel || '',
-<<<<<<< HEAD
             confidenceScore: doc.score || 0,
             ...okfIdentity
-=======
-            confidenceScore: doc.score || 0
->>>>>>> origin/main
           });
         }
 
@@ -287,16 +277,11 @@ class ChatHistoryService {
             userId: messageData.userId
           });
         } catch (error) {
-<<<<<<< HEAD
           // The message is already persisted: failing the request would answer
           // 500 for a stored message, and a client retry would store it a
           // second time. The edge is healed when the query completes
           // (linkQueryToConversation's idempotent ensureMessageQueryLink).
           logger.warn(`Failed to create queryMessages edge for query ${messageData.queryId}: ${error.message}`);
-=======
-          logger.error(`Failed to create queryMessages edge:`, error);
-          throw error;
->>>>>>> origin/main
         }
       }
 
@@ -327,14 +312,7 @@ class ChatHistoryService {
    * @param {String} userKey - Caller's ArangoDB user key
    */
   async assertConversationAccess(conversationId, userKey) {
-<<<<<<< HEAD
     await assertOwnedAccess(this.conversationStore.hasConversationAccess, 'conversation', conversationId, userKey);
-=======
-    if (!(await this.conversationStore.hasConversationAccess(conversationId, userKey))) {
-      logger.warn(`User key ${userKey} has no access to conversation ${conversationId}`);
-      throw new NotFoundError(`Conversation ${conversationId} not found`);
-    }
->>>>>>> origin/main
   }
 
   /**
@@ -343,7 +321,6 @@ class ChatHistoryService {
    * @param {String} userKey - Caller's ArangoDB user key
    */
   async assertFolderAccess(folderId, userKey) {
-<<<<<<< HEAD
     await assertOwnedAccess(this.conversationStore.hasFolderAccess, 'folder', folderId, userKey);
   }
 
@@ -373,12 +350,6 @@ class ChatHistoryService {
    */
   async getOwnedFolder(folderId, userKey) {
     return ownedRowOrNull(this.conversationStore.hasFolderAccess, 'folder', folderId, userKey);
-=======
-    if (!(await this.conversationStore.hasFolderAccess(folderId, userKey))) {
-      logger.warn(`User key ${userKey} has no access to folder ${folderId}`);
-      throw new NotFoundError(`Folder ${folderId} not found`);
-    }
->>>>>>> origin/main
   }
 
   /**
@@ -641,7 +612,6 @@ class ChatHistoryService {
    * @param {String} messageId - Message ID
    * @returns {Promise<Object|null>} Query information or null if not found
    */
-<<<<<<< HEAD
   async findOriginatingQuery(messageId, userId) {
     try {
       logger.info(`Finding originating query for message ${messageId} for user ${userId}`);
@@ -669,13 +639,6 @@ class ChatHistoryService {
 
       // Bounded to the one row the caller consumes (LIMIT 1 in the store).
       const result = await this.conversationStore.findOriginatingQuery(messageId, userId);
-=======
-  async findOriginatingQuery(messageId) {
-    try {
-      logger.info(`Finding originating query for message ${messageId}`);
-
-      const result = await this.conversationStore.findOriginatingQuery(messageId);
->>>>>>> origin/main
 
       if (result) {
         logger.info(`Found originating query ${result.query._key} for message ${messageId}`);
@@ -686,16 +649,12 @@ class ChatHistoryService {
       return result;
     } catch (error) {
       logger.error(`Error finding originating query for message ${messageId}:`, error);
-<<<<<<< HEAD
       // Only a read FAILURE reaches this catch: the genuine misses (no
       // candidate, foreign owner) returned null above. Swallowing a failure
       // into the same null would answer an ArangoDB outage as the shared
       // 404 and the client's retry would never fire - the error propagates
       // to the route's error path, which answers 5xx.
       throw error;
-=======
-      return null;
->>>>>>> origin/main
     }
   }
 
@@ -836,7 +795,6 @@ class ChatHistoryService {
     try {
       logger.info(`Creating conversation from query ${queryId} for user ${userId}`);
 
-<<<<<<< HEAD
       // The owner is checked BEFORE the document is read (#2468): a foreign
       // id and a missing one answer the same 404, and neither fetches the
       // document it may not see.
@@ -845,9 +803,6 @@ class ChatHistoryService {
         logger.warn(`Query ${queryId} not found for user ${userId}`);
         throw new NotFoundError('Query not found');
       }
-=======
-      // Get the query
->>>>>>> origin/main
       // findQuery rejects with the domain 404 when the query is absent.
       const query = await this.conversationStore.findQuery(queryId);
 
@@ -896,7 +851,6 @@ class ChatHistoryService {
           responseType: 'primary'
         });
 
-<<<<<<< HEAD
         // Link query to the assistant's message. The conversation and both
         // messages are already stored: a link failure must not answer 500
         // (a client retry would create a SECOND conversation with duplicate
@@ -908,12 +862,6 @@ class ChatHistoryService {
         } catch (linkError) {
           logger.warn(`Failed to link query ${queryId} to conversation ${conversation._key}: ${linkError.message}`);
         }
-=======
-        // Link query to the assistant's message
-        await this.linkQueryToConversation(queryId, conversation._key, assistantMessage._key, {
-          responseType: 'primary'
-        });
->>>>>>> origin/main
 
         logger.info(`Created conversation ${conversation._key} from query ${queryId} with response`);
 

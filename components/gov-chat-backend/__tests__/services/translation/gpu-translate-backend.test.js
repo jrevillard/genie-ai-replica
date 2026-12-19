@@ -7,7 +7,6 @@ jest.mock('../../../shared-lib', () => require('../../mocks/shared-lib'), { virt
 const http = require('http');
 const https = require('https');
 const GpuTranslateBackend = require('../../../src/adapters/vllm/translation');
-<<<<<<< HEAD
 const { createRequestDouble } = require('../../helpers/translation-http-stub');
 
 // The shared http.request double for this file's standard request/response
@@ -51,8 +50,6 @@ const serveRequest = ({ client = http, statusCode = 200, body = null, timeout = 
 
 // The standard completed chat answer most usage tests serve.
 const serveHola = () => serveRequest({ body: { choices: [{ finish_reason: 'stop', message: { content: 'Hola' } }] } });
-=======
->>>>>>> origin/main
 
 describe('GpuTranslateBackend translation', () => {
   let backend;

@@ -57,10 +57,7 @@ jest.mock('worker_threads', () => {
 });
 
 const CpuTranslateBackend = require('../../src/adapters/cpu-translation/translation');
-<<<<<<< HEAD
 const { TRANSLATION_TIMEOUT_MS } = CpuTranslateBackend._internals;
-=======
->>>>>>> origin/main
 
 describe('CpuTranslateBackend', () => {
   let backend;

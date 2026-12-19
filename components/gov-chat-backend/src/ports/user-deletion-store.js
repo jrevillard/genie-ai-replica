@@ -12,12 +12,9 @@
 //   Whether the document at userKey is soft-deleted in place. An erasure nulls
 //   iss_sub, so an erased identity answers false here: re-provisioning it would
 //   re-materialize the erasure.
-<<<<<<< HEAD
-=======
 // @property {(issSub: string) => Promise<Object|null>} findSoftDeletedUser
 //   The soft-deleted user document of issSub, or null. What the reactivation
 //   gate needs before it may clear the deleted flag.
->>>>>>> origin/main
 // @property {(userKey: string) => Promise<void>} removeUser
 //   Removes one user document by key. A removal that loses a race to another
 //   provision rejects with the driver's error; the caller decides what that

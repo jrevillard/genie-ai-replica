@@ -26,7 +26,7 @@ const {
   agentHttpsAgent,
   _internals: contractInternals
 } = require('./agent-run-contract');
-const { writeSSEFrame } = require('./sse-frame');
+const { writeSSEFrame } = require('../src/domain/sse-frame');
 // Cross-mode abstention parity: the completed terminal derives the same V05
 // vocabulary the JSON consumer derives. Safe direction — agent-json-result
 // requires the contract module, never this file.

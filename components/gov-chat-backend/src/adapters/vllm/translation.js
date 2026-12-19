@@ -1,8 +1,4 @@
-<<<<<<< HEAD
 const { logger, parsePositiveInt, joinAbortSignal } = require('../../../shared-lib');
-=======
-const { logger, parsePositiveInt } = require('../../../shared-lib');
->>>>>>> origin/main
 const http = require('http');
 const https = require('https');
 const { languageForLog } = require('../../domain/translation/language-log');
@@ -604,17 +600,11 @@ class GpuTranslateBackend {
 
         // An error on the response (reset mid-body, or the timeout
         // destroying the request after headers) is unhandled otherwise and
-<<<<<<< HEAD
         // takes the process down (#2782). It settles through the settle
         // wrapper: this is a settlement path like any other — the abort
         // listener must not outlive it.
         res.on('error', (error) => {
           rejectSettled(new Error(`vLLM service response failed: ${error.message}`));
-=======
-        // takes the process down (#2782).
-        res.on('error', (error) => {
-          reject(new Error(`vLLM service response failed: ${error.message}`));
->>>>>>> origin/main
         });
 
         res.on('end', () => {

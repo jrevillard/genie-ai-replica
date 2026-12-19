@@ -2,7 +2,6 @@ const fs = require('fs').promises;
 const path = require('path');
 const { logger, dbService, formatSize } = require('../../../shared-lib');
 const { assertPort } = require('../../domain/port-check');
-<<<<<<< HEAD
 
 // The connector shape list, ONE home: the constructor (deps optional) and
 // setConnectors (the injection point, all required) walk the same pairs.
@@ -10,8 +9,6 @@ const CONNECTOR_ASSERTS = [
   ['collectionUsage', 'collectionUsage', ['summarizeCollectionUsage']],
   ['maintenance', 'maintenance', ['probeConnection', 'streamCollectionDocuments']]
 ];
-=======
->>>>>>> origin/main
 
 class DatabaseOperationsService {
   constructor({ collectionUsage = null, maintenance = null } = {}) {
@@ -27,14 +24,9 @@ class DatabaseOperationsService {
     // the injection point (the hexagon's rule).
     this.collectionUsage = collectionUsage;
     this.maintenance = maintenance;
-<<<<<<< HEAD
     for (const [key, port, methods] of CONNECTOR_ASSERTS) {
       if (this[key]) assertPort(this[key], port, methods);
     }
-=======
-    if (this.collectionUsage) assertPort(this.collectionUsage, 'collectionUsage', ['summarizeCollectionUsage']);
-    if (this.maintenance) assertPort(this.maintenance, 'maintenance', ['probeConnection', 'streamCollectionDocuments']);
->>>>>>> origin/main
     logger.info('DatabaseOperationsService constructor called');
   }
 
@@ -45,15 +37,10 @@ class DatabaseOperationsService {
    * @param {Object} deps.maintenance - database-maintenance adapter
    */
   setConnectors({ collectionUsage, maintenance }) {
-<<<<<<< HEAD
     const deps = { collectionUsage, maintenance };
     for (const [key, port, methods] of CONNECTOR_ASSERTS) {
       assertPort(deps[key], port, methods);
     }
-=======
-    assertPort(collectionUsage, 'collectionUsage', ['summarizeCollectionUsage']);
-    assertPort(maintenance, 'maintenance', ['probeConnection', 'streamCollectionDocuments']);
->>>>>>> origin/main
     this.collectionUsage = collectionUsage;
     this.maintenance = maintenance;
   }

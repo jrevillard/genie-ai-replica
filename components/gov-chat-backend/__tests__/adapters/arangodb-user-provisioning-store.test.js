@@ -58,7 +58,6 @@ describe('adapters/arangodb user-provisioning-store', () => {
 
   it('maps a fresh INSERT to created: true', async () => {
     const stored = { _key: 'u1', iss_sub: 'iss#sub' };
-<<<<<<< HEAD
     const { db, query } = fakeDb({ new: stored });
 
     await expect(
@@ -72,24 +71,10 @@ describe('adapters/arangodb user-provisioning-store', () => {
     expect(template.query).not.toContain('UPDATE ');
     // The document is bound whole, so the identity rides inside it.
     expect(Object.values(template.bindVars)).toContainEqual({ iss_sub: 'iss#sub' });
-=======
-    const { db, query } = fakeDb({ new: stored, old: null });
-
-    await expect(
-      createUserProvisioningStore({ getDb: () => db }).saveProvisionedUser('iss#sub', { iss_sub: 'iss#sub' }, {})
-    ).resolves.toEqual({ user: stored, created: true });
-
-    const [template] = query.mock.calls[0];
-    expect(template.query).toContain('UPSERT { iss_sub: ');
-    expect(template.query).toContain('INSERT ');
-    expect(template.query).toContain('UPDATE ');
-    expect(Object.values(template.bindVars)).toContain('iss#sub');
->>>>>>> origin/main
   });
 
   it('maps an UPDATE of an existing document to created: false', async () => {
     const stored = { _key: 'u1', iss_sub: 'iss#sub' };
-<<<<<<< HEAD
     const { db, query } = fakeDb({ new: stored, old: { _key: 'u1' } });
 
     await expect(
@@ -99,23 +84,12 @@ describe('adapters/arangodb user-provisioning-store', () => {
     const [template] = query.mock.calls[0];
     expect(template.query).toContain('UPDATE { _key: ');
     expect(Object.values(template.bindVars)).toContain('u1');
-=======
-    const { db } = fakeDb({ new: stored, old: { _key: 'u1' } });
-
-    await expect(
-      createUserProvisioningStore({ getDb: () => db }).saveProvisionedUser('iss#sub', {}, { updatedAt: 'T' })
-    ).resolves.toEqual({ user: stored, created: false });
->>>>>>> origin/main
   });
 
   it('answers null when the write returns no document', async () => {
     const { db } = fakeDb(undefined);
     await expect(
-<<<<<<< HEAD
       createUserProvisioningStore({ getDb: () => db }).saveProvisionedUser({ _key: 'u1' }, {}, {})
-=======
-      createUserProvisioningStore({ getDb: () => db }).saveProvisionedUser('iss#sub', {}, {})
->>>>>>> origin/main
     ).resolves.toBeNull();
   });
 });

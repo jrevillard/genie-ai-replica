@@ -12,12 +12,9 @@
 //   it decides what to project). Rejects when the query does not exist.
 // @property {(queryId: string) => Promise<Object>} findQuery
 //   The query document AS STORED. Rejects when it does not exist.
-<<<<<<< HEAD
 // @property {(queryId: string, userId: string) => Promise<Object|null>} findOwnedQuery
 //   The CALLER's own query document, ownership filtered in the store; null when it
 //   does not exist or belongs to somebody else (the two share one answer - no oracle).
-=======
->>>>>>> origin/main
 // @property {(queryId: string) => Promise<Object>} removeQuery
 //   Deletes the query document and resolves to the removal result.
 // @property {(criteria: Object, page: {limit: number, offset: number}) => Promise<{queries: Array<Object>, totalCount: number}>} searchQueries

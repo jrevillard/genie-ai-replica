@@ -6,7 +6,6 @@ const { assertPort } = require('../../domain/port-check');
 const { JIT_PROTECTED_FIELDS, RESET_PRESERVED_FIELDS, GOV_PROFILE_SECTIONS } = require('../../domain/user/jit-fields');
 
 const FILE_STORE_METHODS = ['read', 'write', 'removeUserFiles'];
-<<<<<<< HEAD
 
 // The connector shape list, ONE home: the constructor (deps optional) and
 // setConnectors (the injection point, all required) walk the same pairs.
@@ -14,8 +13,6 @@ const CONNECTOR_ASSERTS = [
   ['fileStore', 'fileStore', FILE_STORE_METHODS],
   ['profileStore', 'profileStore', ['resetProfileKeeping']]
 ];
-=======
->>>>>>> origin/main
 
 class UserProfileService {
   constructor({ fileStore = null, profileStore = null } = {}) {
@@ -33,14 +30,9 @@ class UserProfileService {
       fs.mkdirSync(this.uploadDir, { recursive: true });
       logger.info('UserProfileService.created_upload_dir', { path: this.uploadDir });
     }
-<<<<<<< HEAD
     for (const [key, port, methods] of CONNECTOR_ASSERTS) {
       if (this[key]) assertPort(this[key], port, methods);
     }
-=======
-    if (this.fileStore) assertPort(this.fileStore, 'fileStore', FILE_STORE_METHODS);
-    if (this.profileStore) assertPort(this.profileStore, 'profileStore', ['resetProfileKeeping']);
->>>>>>> origin/main
     logger.info('UserProfileService.initialized');
   }
 
@@ -52,15 +44,10 @@ class UserProfileService {
    * @param {Object} deps.profileStore - the arangodb user-profile-store adapter
    */
   setConnectors({ fileStore, profileStore }) {
-<<<<<<< HEAD
     const deps = { fileStore, profileStore };
     for (const [key, port, methods] of CONNECTOR_ASSERTS) {
       assertPort(deps[key], port, methods);
     }
-=======
-    assertPort(fileStore, 'fileStore', FILE_STORE_METHODS);
-    assertPort(profileStore, 'profileStore', ['resetProfileKeeping']);
->>>>>>> origin/main
     this.fileStore = fileStore;
     this.profileStore = profileStore;
   }

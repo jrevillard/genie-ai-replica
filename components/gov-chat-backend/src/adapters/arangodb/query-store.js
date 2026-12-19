@@ -126,7 +126,6 @@ function createQueryStore({ getDb }) {
       return findQueryDocument(getDb(), queryId);
     },
 
-<<<<<<< HEAD
     async findOwnedQuery(queryId, userId) {
       // Ownership filtered IN THE QUERY (#2423): a fetch-then-compare makes a
       // foreign key distinguishable from a missing one by response time. The
@@ -146,8 +145,6 @@ function createQueryStore({ getDb }) {
       }
     },
 
-=======
->>>>>>> origin/main
     async removeQuery(queryId) {
       // The write path grades a missing document like the read: domain 404.
       const key = writableKey(queryId);

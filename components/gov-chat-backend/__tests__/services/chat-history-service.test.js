@@ -86,10 +86,7 @@ let mockFolders;
 let mockUserFolders;
 let mockFolderConversations;
 let mockConversationCategories;
-<<<<<<< HEAD
 let mockConversationFiles;
-=======
->>>>>>> origin/main
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -108,10 +105,7 @@ beforeEach(() => {
   mockUserFolders = createMockCollection();
   mockFolderConversations = createMockCollection();
   mockConversationCategories = createMockCollection();
-<<<<<<< HEAD
   mockConversationFiles = createMockCollection();
-=======
->>>>>>> origin/main
 
   mockDb = {
     collection: jest.fn().mockImplementation((name) => {
@@ -123,12 +117,8 @@ beforeEach(() => {
         folders: mockFolders,
         userFolders: mockUserFolders,
         folderConversations: mockFolderConversations,
-<<<<<<< HEAD
         conversationCategories: mockConversationCategories,
         conversationFiles: mockConversationFiles
-=======
-        conversationCategories: mockConversationCategories
->>>>>>> origin/main
       };
       return map[name] || createMockCollection();
     }),
@@ -254,8 +244,8 @@ describe('ChatHistoryService', () => {
       mockDb.query.mockResolvedValue(createMockCursor([]));
       mockConversations.document.mockRejectedValue(new Error('document not found'));
       await expect(chatHistoryService.getConversation('missing', 'caller-1')).rejects.toThrow('document not found');
-<<<<<<< HEAD
     });
+
 
     // The files read projects the okf stable ids the snapshot
     // rows carry: without this projection the ids would be written and never
@@ -301,8 +291,6 @@ describe('ChatHistoryService', () => {
       expect(msg.metadata.agent_run).toEqual({ run_id: 'run-9' });
       expect(msg.metadata.abstained).toBe(false);
       expect(msg.metadata.source_documents).toEqual([]);
-=======
->>>>>>> origin/main
     });
   });
 
@@ -459,8 +447,8 @@ describe('ChatHistoryService', () => {
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('db hiccup'));
     });
 
-<<<<<<< HEAD
     it('does not fail the message when the query edge write rejects', async () => {
+
       mockDb.query.mockResolvedValue(createMockCursor([{ sequence: 0 }]));
       const { logger } = require('../../shared-lib');
       jest
@@ -479,9 +467,8 @@ describe('ChatHistoryService', () => {
       expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('edge hiccup'));
     });
 
-=======
->>>>>>> origin/main
     it('should throw when conversationId is missing', async () => {
+
       await expect(chatHistoryService.addMessage({ content: 'Hello', sender: 'user' })).rejects.toThrow();
     });
 
@@ -1243,13 +1230,9 @@ describe('ChatHistoryService', () => {
         };
         return map[name] || createMockCollection();
       });
-<<<<<<< HEAD
       // owner lookup, then the category-name resolution the conversation
       // creation performs when the query names a category.
       mockDb.query.mockResolvedValueOnce(createMockCursor(['user-1'])).mockResolvedValue(createMockCursor([]));
-=======
-      mockDb.query.mockResolvedValue(createMockCursor([]));
->>>>>>> origin/main
       const findQuery = jest.spyOn(chatHistoryService.conversationStore, 'findQuery');
       const result = await chatHistoryService.createConversationFromQuery('query-1', 'user-1', { userKey: 'user-1' });
       // The read goes through the port, never the db directly.

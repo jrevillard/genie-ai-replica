@@ -10,12 +10,8 @@ const SESSION_STORE_METHODS = [
   'findSession',
   'endSession',
   'removeUserSessionLinks',
-<<<<<<< HEAD
-  'removeSessionQueryLinks'
-=======
   'removeSessionQueryLinks',
   'sessionStatistics'
->>>>>>> origin/main
 ];
 
 class SessionService {
@@ -288,8 +284,6 @@ class SessionService {
     }
     return removed;
   }
-<<<<<<< HEAD
-=======
 
   async getSessionStats(startDate, endDate) {
     try {
@@ -303,7 +297,6 @@ class SessionService {
       throw error;
     }
   }
->>>>>>> origin/main
 }
 
 // Singleton instance

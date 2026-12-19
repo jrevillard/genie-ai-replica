@@ -137,8 +137,6 @@ describe('adapters/arangodb session-store', () => {
     expect(query.query).toContain('REMOVE edge IN sessionQueries');
     expect(Object.values(query.bindVars)).toContain('sessions/s1');
   });
-<<<<<<< HEAD
-=======
 
   it('answers the statistics document over the period', async () => {
     const { db, cursor } = fakeDb();
@@ -167,5 +165,4 @@ describe('adapters/arangodb session-store', () => {
     expect(query.query).toContain('uniqueUsers: LENGTH(');
     expect(query.query).not.toMatch(/COLLECT userId = session\.userId WITH COUNT INTO count/);
   });
->>>>>>> origin/main
 });

@@ -44,8 +44,6 @@ describe('adapters/arangodb user-deletion-store', () => {
     await expect(createUserDeletionStore({ getDb: () => db }).isSoftDeleted('u1')).resolves.toBe(false);
   });
 
-<<<<<<< HEAD
-=======
   it('finds the soft-deleted document of an identity', async () => {
     const doc = { _key: 'u1', iss_sub: 'iss#sub', deleted: true };
     const { db, query } = fakeDb(doc);
@@ -67,7 +65,6 @@ describe('adapters/arangodb user-deletion-store', () => {
     await expect(createUserDeletionStore({ getDb: () => db }).findSoftDeletedUser('iss#sub')).resolves.toBeNull();
   });
 
->>>>>>> origin/main
   it('removes the document by key', async () => {
     const { db, query } = fakeDb(undefined);
 

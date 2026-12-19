@@ -30,7 +30,6 @@ function markerOf(queryText) {
   return best;
 }
 
-<<<<<<< HEAD
 // The clause keywords that open an AQL statement or a scope. The same one
 // twice in a row is never valid: that is the shape of a visibility fragment
 // which carries its own keyword once a call site adds the keyword again.
@@ -71,8 +70,6 @@ function doubledClauses(queryText) {
 // each one recorded, whichever way the test shaped or replaced its mock.
 const fakeDbs = [];
 
-=======
->>>>>>> origin/main
 const conversations = { document: jest.fn() };
 
 function fakeTransaction(overrides = {}) {
@@ -96,13 +93,9 @@ function fakeDb() {
     cursors.push(cursor);
     return Promise.resolve(cursor);
   });
-<<<<<<< HEAD
   const db = { query, cursors, collection: jest.fn(() => conversations) };
   fakeDbs.push(db);
   return db;
-=======
-  return { query, cursors, collection: jest.fn(() => conversations) };
->>>>>>> origin/main
 }
 
 describe('adapters/arangodb conversation-store', () => {
@@ -110,8 +103,8 @@ describe('adapters/arangodb conversation-store', () => {
     conversations.document.mockReset();
   });
 
-<<<<<<< HEAD
   afterEach(() => {
+
     // One structural check over every query the adapter emitted during the
     // test. The fake db answers whatever the test staged and never parses the
     // text, so a doubled clause keyword passes every other assertion here and
@@ -126,8 +119,6 @@ describe('adapters/arangodb conversation-store', () => {
     expect(broken).toEqual([]);
   });
 
-=======
->>>>>>> origin/main
   it('normalizes the id to its key before reading the conversation document', async () => {
     const db = fakeDb();
     conversations.document.mockResolvedValue({ _key: 'abc', title: 't' });
@@ -467,7 +458,6 @@ describe('adapters/arangodb conversation-store', () => {
     expect(template.query).toMatch(/COLLECT\s+parentFolderId = childFolder\.parentFolderId WITH COUNT INTO/);
   });
 
-<<<<<<< HEAD
   it.each([
     ['a parent folder', { includeArchived: true, parentFolderId: 'p1' }],
     ['no parent folder', {}]
@@ -497,8 +487,6 @@ describe('adapters/arangodb conversation-store', () => {
     expect(childCount.match(/\bFILTER\b/g)).toHaveLength(3);
   });
 
-=======
->>>>>>> origin/main
   it('counts the user folders without projecting them', async () => {
     const db = fakeDb();
     db.query.mockResolvedValueOnce({ all: jest.fn().mockResolvedValue([7]) });
@@ -782,19 +770,12 @@ describe('adapters/arangodb conversation-store', () => {
 
   it('appends a message as the next sequence of its conversation', async () => {
     const db = fakeDb();
-<<<<<<< HEAD
     db.beginTransaction = jest.fn().mockResolvedValue(fakeTransaction());
-=======
->>>>>>> origin/main
     // The driver answers metadata plus `new` when asked (returnNew).
     const messages = {
       save: jest.fn((doc) => Promise.resolve({ _key: 'm2', _id: 'messages/m2', new: { _key: 'm2', ...doc } }))
     };
     db.collection = jest.fn(() => messages);
-<<<<<<< HEAD
-=======
-    db.beginTransaction = jest.fn().mockResolvedValue(fakeTransaction());
->>>>>>> origin/main
     db.query.mockResolvedValueOnce({ next: jest.fn().mockResolvedValue({ sequence: 4 }) });
 
     const saved = await createConversationStore({ getDb: () => db }).appendMessage({
@@ -928,17 +909,12 @@ describe('adapters/arangodb conversation-store', () => {
       db.query.mockResolvedValue({ next: jest.fn().mockResolvedValue(1) });
       await expect(store.hasFolderAccess('f1', 'u1')).resolves.toBe(true);
       await expect(store.hasConversationAccess('c1', 'u1')).resolves.toBe(true);
-<<<<<<< HEAD
       await expect(store.hasConversationOwnership('c1', 'u1')).resolves.toBe(true);
       expect(Object.values(db.query.mock.calls[0][0].bindVars)).toEqual(['folders/f1', 'users/u1']);
       expect(Object.values(db.query.mock.calls[1][0].bindVars)).toEqual(['conversations/c1', 'users/u1']);
       // Owner-only (#2441): the ownership read filters the edge's role.
       expect(db.query.mock.calls[2][0].query).toContain("edge.role == 'owner'");
       expect(Object.values(db.query.mock.calls[2][0].bindVars)).toEqual(['conversations/c1', 'users/u1']);
-=======
-      expect(Object.values(db.query.mock.calls[0][0].bindVars)).toEqual(['folders/f1', 'users/u1']);
-      expect(Object.values(db.query.mock.calls[1][0].bindVars)).toEqual(['conversations/c1', 'users/u1']);
->>>>>>> origin/main
 
       db.query.mockResolvedValue({ next: jest.fn().mockResolvedValue(null) });
       await expect(store.hasFolderAccess('f1', 'u1')).resolves.toBe(false);

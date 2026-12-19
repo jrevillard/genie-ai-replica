@@ -36,8 +36,6 @@ function createUserDeletionStore({ getDb }) {
       return !!(await cursor.next());
     },
 
-<<<<<<< HEAD
-=======
     // Duplicates may share an iss_sub (the provisioning race handling
     // acknowledges that state), so the match is pinned to one document: without
     // an order, the reactivation gate could inspect one while the UPSERT
@@ -53,7 +51,6 @@ function createUserDeletionStore({ getDb }) {
       return (await cursor.next()) ?? null;
     },
 
->>>>>>> origin/main
     async removeUser(userKey) {
       await getDb().query(aql`REMOVE { _key: ${userKey} } IN users`);
     },

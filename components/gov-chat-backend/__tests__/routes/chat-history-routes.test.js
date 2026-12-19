@@ -135,13 +135,10 @@ beforeAll(() => {
 
 beforeEach(() => {
   jest.clearAllMocks();
-<<<<<<< HEAD
   // The ownership gate (#2466) is OPEN by default: these are wiring
   // tests, and each gate test below overrides it for its own scenario.
   chatHistoryService.getOwnedConversation.mockResolvedValue({ _key: 'conv-1' });
   chatHistoryService.getOwnedFolder.mockResolvedValue({ _key: 'f-1' });
-=======
->>>>>>> origin/main
   tokenVerifier.verify.mockResolvedValue({
     sub: 'user-123',
     iss: 'http://localhost:8080/realms/genie',

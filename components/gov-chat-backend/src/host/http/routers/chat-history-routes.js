@@ -1,15 +1,10 @@
 const express = require('express');
 const router = express.Router();
 const { keycloakAuthMiddleware } = require('../middleware/keycloak-auth-middleware');
-<<<<<<< HEAD
 const { clientFacingMetadata } = require('../../../../services/agent-run-contract');
 const { logger } = require('../../../../shared-lib');
 const { parsePositiveInt } = require('../../../../shared-lib');
 const { AppError } = require('../../../domain/errors');
-=======
-const { logger } = require('../../../../shared-lib');
-const { parsePositiveInt } = require('../../../../shared-lib');
->>>>>>> origin/main
 
 module.exports = (chatHistoryService) => {
   // The caller id, or null after answering the router's ONE 401.

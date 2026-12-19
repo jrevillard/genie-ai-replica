@@ -9,17 +9,13 @@ const { aql } = require('arangojs');
  */
 function createUserProvisioningStore({ getDb }) {
   return {
-<<<<<<< HEAD
     // The pick must name the same document on every run: several legacy
     // documents (no iss_sub) may share one email, so without an order the
     // migration adopts whichever one the store returns first (#2603).
-=======
->>>>>>> origin/main
     async findLegacyUserByEmail(email) {
       const cursor = await getDb().query(aql`
         FOR u IN users
           FILTER u.email == ${email} AND u.iss_sub == null
-<<<<<<< HEAD
           SORT u._key
           LIMIT 1
           RETURN u
@@ -37,25 +33,17 @@ function createUserProvisioningStore({ getDb }) {
           FILTER u.iss_sub == ${issSub}
           SORT u._key
           LIMIT 1
-=======
->>>>>>> origin/main
           RETURN u
       `);
       return (await cursor.next()) ?? null;
     },
 
     // The record now belongs to the identity: the write stamps it and clears
-<<<<<<< HEAD
     // any soft-delete (the caller gated the reactivation). Returns the MIGRATED
     // document: the caller's earlier read is stale (who carries the iss_sub
     // changed), and the provisioning write must address the migrated _key.
     async adoptLegacyUser(userKey, identity) {
       const cursor = await getDb().query(aql`
-=======
-    // any soft-delete (the caller gated the reactivation).
-    async adoptLegacyUser(userKey, identity) {
-      await getDb().query(aql`
->>>>>>> origin/main
         FOR u IN users
           FILTER u._key == ${userKey}
           UPDATE u WITH {
@@ -70,7 +58,6 @@ function createUserProvisioningStore({ getDb }) {
             deletedAt: null,
             updatedAt: ${identity.at}
           } IN users
-<<<<<<< HEAD
           RETURN NEW
       `);
       return (await cursor.next()) ?? null;
@@ -94,18 +81,6 @@ function createUserProvisioningStore({ getDb }) {
               RETURN { new: NEW }
             `
       );
-=======
-      `);
-    },
-
-    async saveProvisionedUser(issSub, insertDoc, updateDoc) {
-      const cursor = await getDb().query(aql`
-        UPSERT { iss_sub: ${issSub} }
-        INSERT ${insertDoc}
-        UPDATE ${updateDoc} IN users
-        RETURN { new: NEW, old: OLD }
-      `);
->>>>>>> origin/main
       const row = await cursor.next();
       if (!row) return null;
       return { user: row.new, created: !row.old };

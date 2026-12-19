@@ -111,7 +111,6 @@ describe('QueryService query-edges port', () => {
   it('links a query through the conversation the message belongs to', async () => {
     const service = freshService();
     service.conversationStore = {
-<<<<<<< HEAD
       findMessageConversation: jest.fn().mockResolvedValue({ conversationId: 'conv-1' }),
       hasConversationOwnership: jest.fn().mockResolvedValue(true)
     };
@@ -127,13 +126,5 @@ describe('QueryService query-edges port', () => {
     expect(service.chatHistoryService.linkQueryToConversation).toHaveBeenCalledWith('q1', 'conv-1', 'msg-1', {
       confidenceScore: 0
     });
-=======
-      findMessageConversation: jest.fn().mockResolvedValue({ conversationId: 'conv-1' })
-    };
-    service.chatHistoryService = { linkQueryToConversation: jest.fn().mockResolvedValue({ _key: 'link-1' }) };
-
-    await expect(service.linkQueryToMessage('q1', 'msg-1')).resolves.toEqual({ _key: 'link-1' });
-    expect(service.chatHistoryService.linkQueryToConversation).toHaveBeenCalledWith('q1', 'conv-1', 'msg-1', {});
->>>>>>> origin/main
   });
 });

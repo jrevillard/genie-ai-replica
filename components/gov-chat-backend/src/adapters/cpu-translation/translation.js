@@ -5,18 +5,14 @@
 // document may come back translated. Best-effort only (David, 2026-12-12);
 // the GPU path is the production backend and carries the instruction.
 const { logger } = require('../../../shared-lib');
-<<<<<<< HEAD
 // The knob's parse is a leaf of shared-lib, imported deep: it stays real
 // under the suites that mock the barrel.
 const { parseTranslationTimeoutMs } = require('../../../shared-lib/translation-timeout-knob');
-=======
->>>>>>> origin/main
 const { Worker } = require('worker_threads');
 const path = require('path');
 const { languageForLog } = require('../../domain/translation/language-log');
 const { ownLanguageCode, hasOwnLanguage, supportedLanguages } = require('../../domain/translation/language-map-lookup');
 
-<<<<<<< HEAD
 // How long one translation may stay pending before it is refused (default
 // 1 hour for large documents; TRANSLATION_TIMEOUT_MS shortens it for a
 // deployment whose callers carry a tighter HTTP deadline — #2666). Only
@@ -48,8 +44,6 @@ if (rawTimeoutMs !== undefined && rawTimeoutMs !== '') {
 // model forever (#2739).
 const MAX_RESPAWN_ATTEMPTS = 3;
 
-=======
->>>>>>> origin/main
 /**
  * CPU Translation Backend
  *
@@ -75,7 +69,6 @@ class CpuTranslateBackend {
     this.initialized = false;
     this.workerError = null;
     this.languageMap = null;
-<<<<<<< HEAD
     // Consecutive re-spawns since the last COMPLETED translation (an init
     // success does not reset it): a worker that keeps dying must not
     // reload the model forever.
@@ -90,8 +83,6 @@ class CpuTranslateBackend {
     this.respawnGaveUp = false;
     // Set by terminate(): a shutdown's exit event must never re-spawn.
     this.shuttingDown = false;
-=======
->>>>>>> origin/main
 
     logger.info(`[CPU-BACKEND] Initializing with model: ${this.modelId}`);
     logger.info(`[CPU-BACKEND] Threads: ${this.threads}, Batches: ${this.batches}`);
@@ -118,7 +109,6 @@ class CpuTranslateBackend {
         }
       });
 
-<<<<<<< HEAD
       // The handlers below read the worker this spawn created, not
       // `this.worker` at fire time: a stale handler from a replaced worker
       // must never touch the live one's state, drain or re-spawn on
@@ -133,53 +123,39 @@ class CpuTranslateBackend {
         if (this.worker !== spawned) {
           return;
         }
-=======
-      // Handle worker messages
-      this.worker.on('message', (message) => {
->>>>>>> origin/main
         this.handleWorkerMessage(message);
       });
 
       // Handle worker errors
       this.worker.on('error', (error) => {
         logger.error(`[CPU-BACKEND] Worker error: ${error.message}`);
-<<<<<<< HEAD
         // A stale handler from a replaced worker must not touch the live
         // one's state (the capture's contract, above).
         if (this.worker !== spawned) {
           return;
         }
-=======
->>>>>>> origin/main
         this.workerReady = false;
         if (!this.workerError) {
           this.workerError = error;
         }
-<<<<<<< HEAD
         // A thread-level error is a death the worker never reported: drain
         // its in-flight translations with the real cause (#2739).
         this.drainQueue(error);
-=======
->>>>>>> origin/main
       });
 
       // Handle worker exit
       this.worker.on('exit', (code) => {
-<<<<<<< HEAD
         // One stale rule for every handler: an exit from a worker that no
         // longer holds the slot (replaced, or already settled by
         // terminate(), which drains its own queue) has nothing to do.
         if (this.worker !== spawned) {
           return;
         }
-=======
->>>>>>> origin/main
         if (code !== 0) {
           logger.error(`[CPU-BACKEND] Worker stopped with exit code ${code}`);
         }
         this.workerReady = false;
         this.worker = null;
-<<<<<<< HEAD
         // A shutdown exit is terminate()'s own waiter resolving: this
         // handler was registered at spawn, so it runs FIRST — while the
         // worker still holds its slot — and draining here would reject the
@@ -220,8 +196,6 @@ class CpuTranslateBackend {
         this.respawnAttempts += 1;
         logger.warn(`[CPU-BACKEND] Worker died after initialization; re-spawning (attempt ${this.respawnAttempts})`);
         this.respawn();
-=======
->>>>>>> origin/main
       });
 
       logger.info('[CPU-BACKEND] Worker thread spawned');
@@ -236,7 +210,6 @@ class CpuTranslateBackend {
   }
 
   /**
-<<<<<<< HEAD
    * Replace a worker that died after initialization. A re-spawn that throws
    * (the thread limit, a resource error) leaves the backend un-spawned: the
    * error is logged, the backend is reported as given up until a worker
@@ -280,8 +253,6 @@ class CpuTranslateBackend {
   }
 
   /**
-=======
->>>>>>> origin/main
    * Handle messages from worker thread
    */
   handleWorkerMessage(message) {
@@ -290,7 +261,6 @@ class CpuTranslateBackend {
     if (type === 'init') {
       if (success) {
         this.workerReady = true;
-<<<<<<< HEAD
         this.workerError = null;
         // A worker that initialized proves the give-up state stale: a failed
         // re-spawn may have latched it while the half-spawned worker was
@@ -318,12 +288,6 @@ class CpuTranslateBackend {
         // (`initialized` false) the death path re-spawns nothing: the
         // failure is init()'s, which throws fast on the latch above.
         this.terminateWorkerQuietly();
-=======
-        logger.info('[CPU-BACKEND] Worker initialized and ready');
-      } else {
-        logger.error(`[CPU-BACKEND] Worker initialization failed: ${error}`);
-        this.workerReady = false;
->>>>>>> origin/main
       }
       return;
     }
@@ -337,15 +301,12 @@ class CpuTranslateBackend {
         this.messageQueue.delete(responseMessageId);
 
         if (success) {
-<<<<<<< HEAD
           // A translation the worker actually completed proves it serves:
           // the crash-loop counter restarts here and nowhere else. An
           // init success does NOT reset it — a worker that dies during
           // inference re-loads the model, reports a clean init and dies
           // again, and that loop must still hit the bound (#2739).
           this.respawnAttempts = 0;
-=======
->>>>>>> origin/main
           resolve(data.translations);
         } else {
           reject(new Error(error || 'Translation failed'));
@@ -367,14 +328,7 @@ class CpuTranslateBackend {
       this.workerError = new Error(error || 'Worker thread reported a fatal error');
       this.workerReady = false;
 
-<<<<<<< HEAD
       this.drainQueue(this.workerError);
-=======
-      for (const [pendingId, pending] of this.messageQueue) {
-        pending.reject(this.workerError);
-        this.messageQueue.delete(pendingId);
-      }
->>>>>>> origin/main
       return;
     }
 
@@ -509,7 +463,6 @@ class CpuTranslateBackend {
     try {
       const startTime = Date.now();
 
-<<<<<<< HEAD
       // Generate unique message ID — CAPTURED: the timeout below fires an
       // hour later, by which time `this.messageId` names a LATER request
       // (#2610).
@@ -529,13 +482,6 @@ class CpuTranslateBackend {
         this.messageQueue.delete(messageId);
         pending?.reject(new Error(`[CPU-BACKEND] Translation timed out after ${TRANSLATION_TIMEOUT_MS}ms`));
       }, TRANSLATION_TIMEOUT_MS);
-=======
-      // Generate unique message ID. Captured in a local: the timeout callback
-      // must address THIS request's entry even after a later translation has
-      // advanced `this.messageId`.
-      this.messageId++;
-      const messageId = this.messageId;
->>>>>>> origin/main
 
       // Create a promise for this translation request
       const translationPromise = new Promise((resolve, reject) => {
@@ -543,7 +489,6 @@ class CpuTranslateBackend {
         this.messageQueue.set(messageId, { resolve, reject });
 
         // Send translation request to worker (include messageId for response matching)
-<<<<<<< HEAD
         try {
           this.worker.postMessage({
             type: 'translate',
@@ -568,30 +513,6 @@ class CpuTranslateBackend {
         }
       });
 
-=======
-        this.worker.postMessage({
-          type: 'translate',
-          data: {
-            messageId,
-            texts,
-            sourceCode,
-            targetCode
-          }
-        });
-      });
-
-      // Set timeout for this translation (1 hour for large documents). A
-      // request that never answers must fail, not stay pending forever: the
-      // entry is rejected (and removed) so the caller's await returns.
-      const timeout = setTimeout(() => {
-        const pending = this.messageQueue.get(messageId);
-        if (pending) {
-          this.messageQueue.delete(messageId);
-          pending.reject(new Error(`[CPU-BACKEND] Translation timeout after 3600000ms`));
-        }
-      }, 3600000);
-
->>>>>>> origin/main
       // Wait for worker to complete translation (main thread is free!)
       const translatedTexts = await translationPromise.finally(() => clearTimeout(timeout));
 
@@ -625,19 +546,15 @@ class CpuTranslateBackend {
       batches: this.batches,
       initialized: this.initialized,
       workerReady: this.workerReady,
-<<<<<<< HEAD
       // The bounded re-spawn budget and its give-up — the crawl supervisor's
       // `gaveUp` surface in /health, this backend's own (#2842).
       respawnAttempts: this.respawnAttempts,
       gaveUp: this.respawnGaveUp,
-=======
->>>>>>> origin/main
       usingWorkerThreads: true
     };
   }
 
   /**
-<<<<<<< HEAD
    * Terminate worker thread (cleanup). SINGLE-USE: once terminated, this
    * instance never re-spawns (the shutdown latch is permanent) - build a
    * new backend to translate again.
@@ -646,27 +563,17 @@ class CpuTranslateBackend {
     if (this.worker) {
       // The shutdown's exit event must never re-spawn a worker (#2739).
       this.shuttingDown = true;
-=======
-   * Terminate worker thread (cleanup)
-   */
-  async terminate(forceTimeout = 5000) {
-    if (this.worker) {
->>>>>>> origin/main
       logger.info('[CPU-BACKEND] Terminating worker thread...');
       this.worker.postMessage({ type: 'terminate' });
 
       // Wait for worker to exit gracefully
       await new Promise((resolve) => {
         const timeout = setTimeout(() => {
-<<<<<<< HEAD
           if (this.worker) {
             // Same rejection class as the init-failure terminate: a broken
             // thread must not become an unhandled rejection.
             this.terminateWorkerQuietly();
           }
-=======
-          if (this.worker) this.worker.terminate();
->>>>>>> origin/main
           resolve();
         }, forceTimeout);
 
@@ -678,23 +585,17 @@ class CpuTranslateBackend {
 
       this.worker = null;
       this.workerReady = false;
-<<<<<<< HEAD
       // Nothing can serve the queue once the worker is gone: settle it here,
       // with the shutdown as the cause. The spawn-time exit handler defers
       // to this drain while a shutdown is in flight (it fires first — this
       // waiter was registered later), so the rejections carry the shutdown,
       // not a plain exit.
       this.drainQueue(new Error('[CPU-BACKEND] The translation worker was terminated during shutdown'));
-=======
->>>>>>> origin/main
       logger.info('[CPU-BACKEND] Worker terminated');
     }
   }
 }
 
 module.exports = CpuTranslateBackend;
-<<<<<<< HEAD
 // Exposed for the tests that pin them — production code reads nothing here.
 module.exports._internals = { TRANSLATION_TIMEOUT_MS };
-=======
->>>>>>> origin/main

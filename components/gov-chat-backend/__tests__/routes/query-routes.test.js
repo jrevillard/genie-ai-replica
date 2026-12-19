@@ -7,11 +7,8 @@ process.env.CHATQNA_STREAM_TIMEOUT = '5000';
 
 const { Readable } = require('stream');
 const translationService = require('../../src/host/chat/translation-service');
-<<<<<<< HEAD
 const { AppError, NotFoundError, ValidationError } = require('../../src/domain/errors');
 const { openSeamStream, waitForSeamListeners } = require('../helpers/agent-seam-stream');
-=======
->>>>>>> origin/main
 
 // Mock shared-lib — virtual because it only exists after Docker packaging
 jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: true });
@@ -544,7 +541,6 @@ describe('POST /stream', () => {
   });
 
   it('finishes the SSE response when the upstream ends with no content frames', async () => {
-<<<<<<< HEAD
     // An upstream that ends with no content frames must still END the
     // response (gating the end handler on non-empty text held the request
     // slot open with keepalive comments forever). MERGE RECONCILIATION: the
@@ -553,12 +549,6 @@ describe('POST /stream', () => {
     // answer); this test's original metadata+done expectation came from the
     // same no-hang fix and is superseded by that deliberate, separately
     // tested contract. Shared intent asserted here: the response completes.
-=======
-    // An answer that carries no chunk frames (error or metadata frames only,
-    // then end) must still get its metadata + done frames and a response end.
-    // Gating the end handler on non-empty text held the request slot open with
-    // keepalive comments forever.
->>>>>>> origin/main
     queryService.initStreamQuery.mockResolvedValue({
       queryId: 'q1',
       opeaUrl: 'http://chatqna:8888/v1/chatqna',
@@ -578,14 +568,9 @@ describe('POST /stream', () => {
     mockStream.push(null);
 
     const response = await responsePromise;
-<<<<<<< HEAD
     expect(response.text).toContain('"type":"error"');
     expect(response.text).toContain('CHATQNA_STREAM_ERROR');
     expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
-=======
-    expect(response.text).toContain('"type":"metadata"');
-    expect(response.text).toContain('"type":"done"');
->>>>>>> origin/main
   });
 
   it('posts to the upstream the service resolved, never to one from the request body', async () => {

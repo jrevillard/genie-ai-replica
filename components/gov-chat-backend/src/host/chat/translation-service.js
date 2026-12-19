@@ -1,12 +1,8 @@
 const { assertPort } = require('../../domain/port-check');
-<<<<<<< HEAD
 const { logger, parsePositiveInt, joinAbortSignal } = require('../../../shared-lib');
 // The knob's parse is a leaf of shared-lib, imported deep: it stays real
 // under the suites that mock the barrel.
 const { parseTranslationTimeoutMs } = require('../../../shared-lib/translation-timeout-knob');
-=======
-const { logger, parsePositiveInt } = require('../../../shared-lib');
->>>>>>> origin/main
 const nodeCrypto = require('crypto'); // For generating cache key
 
 const { normalizeInlineSpacing } = require('../../domain/translation/markdown-normalize');
@@ -226,20 +222,17 @@ class TranslationService {
         // (`_resolve_docling_device`). A backend that dies later is a failure
         // to report, not a reason to switch models for the rest of the
         // process's life.
-<<<<<<< HEAD
         //
         // The probe is retried inside the bounded readiness window (constants
         // above); the CPU fallback once it elapses is final.
         //
-=======
->>>>>>> origin/main
         // Each backend is assigned only after its init resolves. An instance
         // whose worker never started is not a backend, and `selectBackend`
         // short-circuits on `this.backend` — caching one that failed to
         // initialise would hand it to every later request for the life of the
         // process, with the service reporting itself ready.
-<<<<<<< HEAD
         const readinessDeadline = Date.now() + AUTO_GPU_READINESS_WINDOW_MS;
+
         // One instance for the whole window, checked once before the first
         // attempt: the probe retries init() on the same backend (a failed
         // init is retried, not a fresh model load), and a wiring defect (a
@@ -277,25 +270,6 @@ class TranslationService {
             await new Promise((resolve) => setTimeout(resolve, Math.min(backoffMs, remainingMs)));
             backoffMs = Math.min(backoffMs * 2, AUTO_GPU_RETRY_BACKOFF_MAX_MS);
           }
-=======
-        try {
-          logger.info('[TRANSLATION-SERVICE] Auto mode: Probing GPU backend');
-          this.backend = await startBackend(new (adapterDeps().GpuTranslateBackend)());
-          this.backendType = 'gpu';
-          logger.info('[TRANSLATION-SERVICE] Auto mode: GPU backend selected');
-          return this.backend;
-        } catch (gpuError) {
-          // Only "the GPU did not answer" selects the CPU. A TypeError is a
-          // wiring/programming defect (a backend that does not implement the
-          // port, a bad call shape): falling back would hide a real bug behind
-          // a working-looking CPU translation.
-          if (gpuError instanceof TypeError) throw gpuError;
-          logger.warn(`[TRANSLATION-SERVICE] Auto mode: GPU unavailable (${gpuError.message}), selecting CPU`);
-          this.backend = await startBackend(new (adapterDeps().CpuTranslateBackend)());
-          this.backendType = 'cpu';
-          logger.info('[TRANSLATION-SERVICE] Auto mode: CPU backend selected');
-          return this.backend;
->>>>>>> origin/main
         }
 
         this.backend = await startBackend(new (adapterDeps().CpuTranslateBackend)());
@@ -1005,9 +979,6 @@ class TranslationService {
 module.exports = new TranslationService();
 module.exports.BACKEND_PORT_MEMBERS = BACKEND_PORT_MEMBERS;
 module.exports.CACHE_PORT_MEMBERS = CACHE_PORT_MEMBERS;
-<<<<<<< HEAD
 // Exposed for the tests that pin them — production code reads nothing here
 // (same convention as the CPU backend's `_internals`).
 module.exports._internals = { TRANSLATION_TIMEOUT_MS };
-=======
->>>>>>> origin/main

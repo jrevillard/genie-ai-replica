@@ -6,7 +6,6 @@ const { assertPort } = require('../../domain/port-check');
 
 const USER_DIRECTORY_METHODS = ['countUsers', 'countNewUsersInLastMonth', 'listRecentlyUpdatedUsers', 'searchUsers'];
 
-<<<<<<< HEAD
 // The connector shape list, ONE home: the constructor (deps optional) and
 // setConnectors (the injection point, all required) walk the same pairs, so
 // the two paths cannot drift.
@@ -18,8 +17,6 @@ const CONNECTOR_ASSERTS = [
   ['logReader', 'log-reader', ['getClient']]
 ];
 
-=======
->>>>>>> origin/main
 // #1151: ONE fleet list for every VL service.name filter — verified against
 // docker-compose.yaml’s service BLOCK names (what the fluentd label forwards
 // when no OTel SDK sets service.name, ENABLE_OBSERVABILITY=0) plus the
@@ -48,19 +45,9 @@ class AdminDashboardService {
     this.userDirectory = userDirectory;
     this.analyticsStore = analyticsStore;
     this.logReader = logReader;
-<<<<<<< HEAD
     for (const [key, port, methods] of CONNECTOR_ASSERTS) {
       if (this[key]) assertPort(this[key], port, methods);
     }
-=======
-    if (this.collectionUsage) assertPort(this.collectionUsage, 'collection-usage', ['summarizeCollectionUsage']);
-    if (this.activeUsers)
-      assertPort(this.activeUsers, 'active-users', ['countUniqueActiveUsers', 'countActiveUsersInLastDay']);
-    if (this.userDirectory) assertPort(this.userDirectory, 'user-directory', USER_DIRECTORY_METHODS);
-    if (this.analyticsStore)
-      assertPort(this.analyticsStore, 'analytics-store', ['findMonthlyRecord', 'saveRecord', 'averageResponseTime']);
-    if (this.logReader) assertPort(this.logReader, 'log-reader', ['getClient']);
->>>>>>> origin/main
     this.resourceUsageMonitor = new ResourceUsageMonitor();
     this.logsService = null;
     this.securityScanService = null;
@@ -71,18 +58,10 @@ class AdminDashboardService {
    * @param {Object} deps
    */
   setConnectors({ collectionUsage, activeUsers, userDirectory, analyticsStore, logReader }) {
-<<<<<<< HEAD
     const deps = { collectionUsage, activeUsers, userDirectory, analyticsStore, logReader };
     for (const [key, port, methods] of CONNECTOR_ASSERTS) {
       assertPort(deps[key], port, methods);
     }
-=======
-    assertPort(collectionUsage, 'collection-usage', ['summarizeCollectionUsage']);
-    assertPort(activeUsers, 'active-users', ['countUniqueActiveUsers', 'countActiveUsersInLastDay']);
-    assertPort(userDirectory, 'user-directory', USER_DIRECTORY_METHODS);
-    assertPort(analyticsStore, 'analytics-store', ['findMonthlyRecord', 'saveRecord', 'averageResponseTime']);
-    assertPort(logReader, 'log-reader', ['getClient']);
->>>>>>> origin/main
     this.collectionUsage = collectionUsage;
     this.activeUsers = activeUsers;
     this.userDirectory = userDirectory;
@@ -492,7 +471,6 @@ class AdminDashboardService {
     logger.info('Getting user statistics');
 
     try {
-<<<<<<< HEAD
       // The five reads share no data dependency: one round-trip each, in
       // parallel, instead of five serialized ones (the same idiom the
       // collection-usage and analytics adapters use).
@@ -514,33 +492,6 @@ class AdminDashboardService {
       logger.debug(
         `User stats: total=${userCount} activeToday=${activeUsers} mau=${monthlyActiveUsers} new=${newUsers}`
       );
-=======
-      logger.debug('Fetching total user count');
-      const userCount = await this.userDirectory.countUsers();
-      logger.debug(`Total users: ${userCount}`);
-
-      // #146 - "currently active" means a session STARTED today; the count
-      // never grows on abandoned sessions (the active-users port owns the AQL).
-      logger.debug('Fetching currently active users (sessions started in the last day)');
-      const activeUsers = await this.activeUsers.countActiveUsersInLastDay();
-      logger.debug(`Currently active users: ${activeUsers}`);
-
-      // #146 - the Users-Tab tile is labelled MAU: give it the SAME 30-day
-      // distinct-user contract the system-health MAU tile uses, instead of
-      // letting a daily number wear a monthly label.
-      logger.debug('Fetching unique monthly active users (last 30 days)');
-      const monthlyActiveUsers = await this.activeUsers.countUniqueActiveUsers(
-        new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString()
-      );
-      logger.debug(`Unique Monthly Active Users (MAUs): ${monthlyActiveUsers}`);
-
-      logger.debug('Fetching new users in the last month');
-      const newUsers = await this.userDirectory.countNewUsersInLastMonth();
-      logger.debug(`New users: ${newUsers}`);
-
-      logger.debug('Fetching sample user list (top 10)');
-      const users = await this.userDirectory.listRecentlyUpdatedUsers(10);
->>>>>>> origin/main
 
       const response = {
         totalUsers: userCount,

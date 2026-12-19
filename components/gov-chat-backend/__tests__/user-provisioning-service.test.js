@@ -642,14 +642,8 @@ describe('userProvisioningService', () => {
 
       await userProvisioningService.provisionUser(decoded);
 
-<<<<<<< HEAD
       const writeCall = mockQuery.mock.calls[2][0]; // no email → no legacy lookup
       expect(writeCall.values[0].roles).toEqual([]); // INSERT doc
-=======
-      const upsertCall = mockQuery.mock.calls[2][0]; // no email → no legacy lookup
-      expect(upsertCall.values[1].roles).toEqual([]); // newDoc
-      expect(upsertCall.values[2].roles).toEqual([]); // updateDoc
->>>>>>> origin/main
     });
 
     it('should throw when UPSERT returns result without new', async () => {
@@ -883,14 +877,9 @@ describe('userProvisioningService', () => {
         createUserProvisioningStore: () => ({ findLegacyUserByEmail: jest.fn() })
       });
 
-<<<<<<< HEAD
       // The check names the FIRST missing member of the port, in the list's order.
       await expect(userProvisioningService.initialize()).rejects.toThrow(
         /user-provisioning-store does not implement the port \(findByIdentity\)/
-=======
-      await expect(userProvisioningService.initialize()).rejects.toThrow(
-        /user-provisioning-store does not implement the port \(adoptLegacyUser\)/
->>>>>>> origin/main
       );
     });
 

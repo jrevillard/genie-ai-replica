@@ -3,10 +3,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Unit tests for the tool-catalog declaration-discipline gate (#2854).
 
-The gate reads the loader's kind vocabulary from the definition itself
-(agent/kernel_contracts.py: ToolKind) instead of keeping a hand copy: a
-copy that can drift lets the gate stay green while a kind removed from
-ToolKind makes the loader refuse the catalog WHOLE (every run 503s) —
+The gate reads the loader's kind vocabulary and egress classes from the
+definition itself (agent/kernel_contracts.py: ToolKind and the EGRESS_*
+constants) instead of keeping a hand copy: a copy that can drift lets
+the gate stay green while a kind or egress class removed from the
+definition makes the loader refuse the catalog WHOLE (every run 503s) —
 exactly the defect the gate exists to catch (#2731). The tests drive the
 script as the pipeline does — a subprocess over a fixture tree — and
 assert its exit code and its own words.

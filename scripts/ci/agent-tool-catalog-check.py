@@ -53,10 +53,12 @@ def read_egress_vocabulary(source: str) -> tuple:
 
     kernel_contracts.py is the vocabulary's ONE home (the loader
     components/agent-service/agent/sources.py imports these constants), so
-    the gate reads them the same way it reads ToolKind. None when no
-    constant can be read — same loud refusal.
+    the gate reads them the same way it reads ToolKind. The assignment is
+    matched before its value, so annotated forms (``EGRESS_X: str = "x"``)
+    read the same as bare ones. None when no constant can be read — same
+    loud refusal.
     """
-    egress_match = re.findall(r'EGRESS_\w+\s*=\s*["\']([^"\']+)["\']', source)
+    egress_match = re.findall(r'EGRESS_\w+[^=\n]*=\s*["\']([^"\']+)["\']', source)
     if not egress_match:
         return None
     return tuple(egress_match)

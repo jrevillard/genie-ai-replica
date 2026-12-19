@@ -17,7 +17,7 @@ function zipOf(files) {
 }
 
 describe('adapters/zip zip-intake', () => {
-  test('projects every entry with a LAZY getData that decodes UTF-8', () => {
+  test('projects every entry with a UTF-8 decoding getData (the text reads at getData time)', () => {
     const { parseZipEntries } = createZipIntake();
     const entries = parseZipEntries(zipOf({ 'a/concept.md': '# alpha', 'b.txt': 'beta', 'dir/': '' }));
     expect(entries.map((e) => e.entryName).sort()).toEqual(['a/concept.md', 'b.txt', 'dir/']);
@@ -28,6 +28,9 @@ describe('adapters/zip zip-intake', () => {
     expect(byName['a/concept.md'].getData()).toBe('# alpha');
     expect(byName['b.txt'].getData()).toBe('beta');
     expect(byName['dir/'].getData()).toBe('');
+    // (the LAZINESS itself — nothing decoded before getData — is not
+    // observable through adm-zip without instrumenting its internals; the
+    // adapter documents it and the size cap's mid-loop refusal depends on it)
   });
 
   test('a garbage payload rethrows the parser rejection unmapped (no dupNames stamp)', () => {

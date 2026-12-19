@@ -56,3 +56,31 @@ describe("the arango mock — the collection existence model (the server's)", ()
     await expect(db.collection('okf_other').rename('okf_to')).rejects.toThrow('duplicate name');
   });
 });
+
+describe('the arango mock — the VALUE-bind refusal (#2899)', () => {
+  let db;
+  beforeEach(() => {
+    db = createMockDb();
+  });
+
+  test('a query declaring @name with no binds entry is REFUSED, the way the engine refuses it', async () => {
+    await expect(db.query('FOR m IN c FILTER m.k == @new RETURN m', {})).rejects.toThrow(
+      "no value specified for declared bind parameter 'new'"
+    );
+    // covered binds pass (the refusal is not a blanket reject of @)
+    await expect(db.query('FOR m IN c FILTER m.k == @new RETURN m', { new: 'x' })).resolves.toMatchObject({
+      all: expect.any(Function)
+    });
+  });
+
+  test('a @word inside a STRING LITERAL is not a placeholder (the strip rule)', async () => {
+    // an email-shaped literal must not read as a bind declaration
+    await expect(db.query("FOR u IN c FILTER u.email == 'a@b.co' RETURN u", {})).resolves.toMatchObject({
+      all: expect.any(Function)
+    });
+    // the collection-bind rule keeps its sigil in the key, still enforced
+    await expect(db.query('FOR x IN @@col RETURN x', { col: 'wrong' })).rejects.toThrow(
+      "no value specified for declared bind parameter '@col'"
+    );
+  });
+});

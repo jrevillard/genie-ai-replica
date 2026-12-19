@@ -56,10 +56,10 @@
 // Leaf wave L10 (#2711): the pairing ladder moved to the DOMAIN factory
 // createEvaluationPairing({ logger }) — the #2901 purity doctrine (the
 // module reads nothing of the world itself; the shared-lib logger is
-// injected). MIN_POOL_COVERAGE stays module-level (a static). The shim at
-// services/evaluation-pairing-service.js composes ONE instance per
-// process with the real logger. The ladder below is the legacy logic
-// verbatim, indented into the closure.
+// injected). MIN_POOL_COVERAGE stays module-level (a static). The barrel's
+// evaluationPairingService() composes ONE instance per process with the
+// real logger. The ladder below is the legacy logic verbatim, indented
+// into the closure.
 
 /**
  * The POOL-EVAPORATION FLOOR (David, 2026-11-23): below this share of the

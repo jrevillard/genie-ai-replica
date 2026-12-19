@@ -9,7 +9,7 @@ jest.mock('../shared-lib/logger', () => ({
   logger: { info: jest.fn(), error: jest.fn(), warn: jest.fn(), debug: jest.fn() }
 }));
 
-const svc = require('../services/keycloak-access-service');
+const svc = require('../src/host/composition').keycloakAccess;
 
 const realEnv = { ...process.env };
 

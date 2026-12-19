@@ -26,37 +26,39 @@ jest.mock('../shared-lib/db-connection-service', () => {
 });
 jest.mock('../services/audit-service', () => ({ writeAudit: jest.fn().mockResolvedValue(null) }));
 
-jest.mock('../services/keycloak-access-service', () => ({
-  isConfigured: jest.fn(() => true),
-  searchGroups: jest.fn(async () => [
-    { id: 'g-a', name: 'group-a' },
-    { id: 'g-b', name: 'group-b' },
-    { id: 'g-c', name: 'group-c' }
-  ]),
-  findGroupByName: jest.fn(async (name) => {
-    const known = { 'group-a': 'g-a', 'group-b': 'g-b', 'group-c': 'g-c', 'group-ghost': 'g-ghost' };
-    return known[name] ? { id: known[name], name } : null;
-  }),
-  groupRealmRoles: jest.fn(async (groupId) => {
-    const roles = {
-      'g-a': [{ name: 'okf:t:r-a:read' }],
-      'g-b': [{ name: 'okf:t:r-b:read' }],
-      'g-c': [{ name: 'okf:t:r-c:read' }],
-      // The ghost group EXISTS in the realm directory but its roles read
-      // fails — the unreadable-membership shape.
-      'g-ghost': null
-    };
-    if (groupId === 'g-ghost') throw new Error('realm read failed');
-    return roles[groupId] || [];
-  }),
-  groupMembers: jest.fn(async () => ({ members: [], truncated: false }))
+jest.mock('../src/domain/keycloak-access/service', () => ({
+  createKeycloakAccess: () => ({
+    isConfigured: jest.fn(() => true),
+    searchGroups: jest.fn(async () => [
+      { id: 'g-a', name: 'group-a' },
+      { id: 'g-b', name: 'group-b' },
+      { id: 'g-c', name: 'group-c' }
+    ]),
+    findGroupByName: jest.fn(async (name) => {
+      const known = { 'group-a': 'g-a', 'group-b': 'g-b', 'group-c': 'g-c', 'group-ghost': 'g-ghost' };
+      return known[name] ? { id: known[name], name } : null;
+    }),
+    groupRealmRoles: jest.fn(async (groupId) => {
+      const roles = {
+        'g-a': [{ name: 'okf:t:r-a:read' }],
+        'g-b': [{ name: 'okf:t:r-b:read' }],
+        'g-c': [{ name: 'okf:t:r-c:read' }],
+        // The ghost group EXISTS in the realm directory but its roles read
+        // fails — the unreadable-membership shape.
+        'g-ghost': null
+      };
+      if (groupId === 'g-ghost') throw new Error('realm read failed');
+      return roles[groupId] || [];
+    }),
+    groupMembers: jest.fn(async () => ({ members: [], truncated: false }))
+  })
 }));
 
 const { __mockDb } = require('../shared-lib/db-connection-service');
 const retrievalConfigService = require('../services/retrieval-config-service');
 const { writeAudit } = require('../services/audit-service');
-const keycloakAccess = require('../services/keycloak-access-service');
-const evalCtx = require('../services/evaluation-context-service');
+const keycloakAccess = require('../src/host/composition').keycloakAccess;
+const evalCtx = require('../src/host/composition').evaluationContextService;
 
 function servingRow(repo_id) {
   return {

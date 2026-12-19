@@ -28,34 +28,36 @@ jest.mock('../services/frontmatter-service', () => ({
 jest.mock('../services/repository-service', () => ({
   getById: jest.fn()
 }));
-jest.mock('../services/head-test-service', () => ({
-  routingTest: jest.fn(),
-  guardSuggestions: jest.fn(),
-  // #2337 WI-6 /simplify — the rival-positives loader's canonical home is
-  // the sibling; the pair leg delegates, so the mock carries it (default:
-  // no runs -> the veto degrades exactly as the loader's [] contract).
-  latestRunPositives: jest.fn(async () => []),
-  // #2333 WI-2 — the removal guardrail, mocked like its sibling
-  guardRemovals: jest.fn(),
-  // #78665: runSuite prefetches the static per-row context through this
-  // export — the run tests below assert on routingTest behavior, not the
-  // sibling scan, so the default is an empty universe.
-  loadSiblings: jest.fn(async () => []),
-  // 1-8g-b: the advisor's simulation embeds through the GATE's prefixed
-  // contract now — the mock returns one vector per query by default.
-  embedQueryBatch: jest.fn(async (queries) => ({
-    vectors: queries.map(() => [0.1, 0.2, 0.3]),
-    prefixed: true,
-    model: 'test-model'
-  })),
-  // ROUND 23 (review 81251): the per-query Probe embeds through embedQuery
-  // — the single-query helper probeQueryLight itself uses (one contract,
-  // one vector space).
-  embedQuery: jest.fn(async () => ({
-    vector: [0.1, 0.2, 0.3],
-    prefixed: true,
-    model: 'test-model'
-  }))
+jest.mock('../src/domain/head-test/service', () => ({
+  createHeadTest: () => ({
+    routingTest: jest.fn(),
+    guardSuggestions: jest.fn(),
+    // #2337 WI-6 /simplify — the rival-positives loader's canonical home is
+    // the sibling; the pair leg delegates, so the mock carries it (default:
+    // no runs -> the veto degrades exactly as the loader's [] contract).
+    latestRunPositives: jest.fn(async () => []),
+    // #2333 WI-2 — the removal guardrail, mocked like its sibling
+    guardRemovals: jest.fn(),
+    // #78665: runSuite prefetches the static per-row context through this
+    // export — the run tests below assert on routingTest behavior, not the
+    // sibling scan, so the default is an empty universe.
+    loadSiblings: jest.fn(async () => []),
+    // 1-8g-b: the advisor's simulation embeds through the GATE's prefixed
+    // contract now — the mock returns one vector per query by default.
+    embedQueryBatch: jest.fn(async (queries) => ({
+      vectors: queries.map(() => [0.1, 0.2, 0.3]),
+      prefixed: true,
+      model: 'test-model'
+    })),
+    // ROUND 23 (review 81251): the per-query Probe embeds through embedQuery
+    // — the single-query helper probeQueryLight itself uses (one contract,
+    // one vector space).
+    embedQuery: jest.fn(async () => ({
+      vector: [0.1, 0.2, 0.3],
+      prefixed: true,
+      model: 'test-model'
+    }))
+  })
 }));
 
 // The same module OBJECT the service draws from — the spy has to land on
@@ -64,7 +66,7 @@ const nodeCrypto = require('node:crypto');
 const svc = require('../src/host/composition').headSuiteService;
 const frontmatterService = require('../services/frontmatter-service');
 const repositoryService = require('../services/repository-service');
-const headTestService = require('../services/head-test-service');
+const headTestService = require('../src/host/composition').headTestService;
 const { actorFrom } = require('../src/host/http/controllers/actor-from');
 const { __mockDb } = require('../shared-lib/db-connection-service');
 

@@ -16,28 +16,30 @@ jest.mock('../shared-lib/db-connection-service', () => {
 jest.mock('../shared-lib/tracing', () => ({
   withSpan: jest.fn(async (name, fn) => fn({ setAttribute: jest.fn() }))
 }));
-jest.mock('../services/keycloak-access-service', () => ({
-  isConfigured: jest.fn(() => true),
-  findUserByUsername: jest.fn(),
-  searchUsers: jest.fn(async () => []),
-  searchGroups: jest.fn(async () => []),
-  countUsers: jest.fn(async () => 0),
-  usersMatching: jest.fn(async () => []),
-  usersWithAttribute: jest.fn(async () => []),
-  ensureRole: jest.fn(async (scope) => ({ id: 'role-' + scope, name: scope })),
-  ensureGroup: jest.fn(async (name) => ({ id: 'grp-' + name, name })),
-  findGroupByName: jest.fn(async (name) => ({ id: 'grp-' + name, name })),
-  setGroupRole: jest.fn(),
-  roleMembers: jest.fn(async () => ({ users: [], groups: [] })),
-  userScopes: jest.fn((u) => (u && u.attributes && u.attributes.okf_scopes) || []),
-  setUserScopes: jest.fn(),
-  _clearTokenCache: jest.fn()
+jest.mock('../src/domain/keycloak-access/service', () => ({
+  createKeycloakAccess: () => ({
+    isConfigured: jest.fn(() => true),
+    findUserByUsername: jest.fn(),
+    searchUsers: jest.fn(async () => []),
+    searchGroups: jest.fn(async () => []),
+    countUsers: jest.fn(async () => 0),
+    usersMatching: jest.fn(async () => []),
+    usersWithAttribute: jest.fn(async () => []),
+    ensureRole: jest.fn(async (scope) => ({ id: 'role-' + scope, name: scope })),
+    ensureGroup: jest.fn(async (name) => ({ id: 'grp-' + name, name })),
+    findGroupByName: jest.fn(async (name) => ({ id: 'grp-' + name, name })),
+    setGroupRole: jest.fn(),
+    roleMembers: jest.fn(async () => ({ users: [], groups: [] })),
+    userScopes: jest.fn((u) => (u && u.attributes && u.attributes.okf_scopes) || []),
+    setUserScopes: jest.fn(),
+    _clearTokenCache: jest.fn()
+  })
 }));
 
 const request = require('supertest');
 const { createApp } = require('../src/host/main');
 const keycloakAuthService = require('../shared-lib/keycloak-auth-service');
-const keycloakAccess = require('../services/keycloak-access-service');
+const keycloakAccess = require('../src/host/composition').keycloakAccess;
 const holdersService = require('../src/host/composition').holdersService;
 const { writeAudit } = require('../services/audit-service');
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;

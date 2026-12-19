@@ -30,7 +30,7 @@ jest.mock('../services/repository-service', () => ({ getById: jest.fn() }));
 
 const { __mockDb } = require('../shared-lib/db-connection-service');
 const repositoryService = require('../services/repository-service');
-const headTestService = require('../services/head-test-service');
+const headTestService = require('../src/host/composition').headTestService;
 
 const CARRIER = {
   context: { id: 'ec-1', name: 'analysts', version: 3, hash: 'abc123' },

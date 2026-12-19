@@ -27,7 +27,7 @@ jest.mock('../services/frontmatter-service', () => ({
   teiEmbed: jest.fn(async () => [[0.1, 0.2, 0.3]])
 }));
 
-const svc = require('../services/ragas-attribution-service');
+const svc = require('../src/host/composition').ragasAttributionService;
 
 // A chunk whose text is long enough that an 8-word needle fits inside it,
 // and which shares the document boilerplate with the other chunks — the

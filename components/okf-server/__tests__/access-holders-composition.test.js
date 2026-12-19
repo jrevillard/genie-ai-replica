@@ -19,11 +19,17 @@ jest.mock('../services/keycloak-access-service', () => ({
 }));
 
 const kc = require('../services/keycloak-access-service');
-const holders = require('../services/access-holders-service');
+const { createAccessHolders } = require('../src/domain/access/holders');
+const { logger } = require('../shared-lib/logger');
+const holdersService = createAccessHolders({
+  directory: { usersWithAttribute: kc.usersWithAttribute, roleMembers: kc.roleMembers },
+  logger
+});
+const holders = holdersService;
 
 const REPO = { repo_id: 'r-1', name: 'R' };
 
-describe('access-holders-service (#2192)', () => {
+describe('access-holders composed fresh from the barrel doctrine (#2192)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     holders._resetHoldersCache();

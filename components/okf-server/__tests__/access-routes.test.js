@@ -38,7 +38,7 @@ const request = require('supertest');
 const { createApp } = require('../src/host/main');
 const keycloakAuthService = require('../shared-lib/keycloak-auth-service');
 const keycloakAccess = require('../services/keycloak-access-service');
-const holdersService = require('../services/access-holders-service');
+const holdersService = require('../src/host/composition').holdersService;
 const { writeAudit } = require('../services/audit-service');
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
 

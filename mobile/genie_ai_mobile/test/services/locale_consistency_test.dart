@@ -57,7 +57,7 @@ dynamic resolveDottedKey(Map<String, dynamic> map, String dottedKey) {
     if (current is Map && current.containsKey(segment)) {
       current = current[segment];
     } else if (current is List && int.tryParse(segment) != null) {
-      final index = int.parse(segment);
+      final index = int.tryParse(segment)!;
       if (index < 0 || index >= current.length) return null;
       current = current[index];
     } else {
@@ -163,12 +163,6 @@ String? classifyManLeaf(
   return null;
 }
 
-int countLeaves(dynamic node) {
-  if (node is Map) return node.values.fold(0, (sum, v) => sum + countLeaves(v));
-  if (node is List) return node.fold(0, (sum, v) => sum + countLeaves(v));
-  return node is String ? 1 : 0;
-}
-
 /// Visits every string leaf with its dotted path; lists carry index
 /// segments, so no string hides inside an array-valued key. The JS twin
 /// (tests/i18n-locale-markers/man-locale-guard.js walkLeaves) walks the same.
@@ -226,9 +220,11 @@ List<String> manDebtDiff(
   String platform,
 ) {
   final diff = <String>[];
-  final budget =
-      (markers['budget'] as Map<String, dynamic>)[platform]
-          as Map<String, dynamic>;
+  final platformBudget =
+      (markers['budget'] as Map<String, dynamic>?)?[platform];
+  final budget = platformBudget is Map<String, dynamic>
+      ? platformBudget
+      : <String, dynamic>{};
   for (final cls in _markerClasses) {
     final pin = ((pinned[cls] as List?) ?? []).cast<String>().toSet();
     final now = (seen[cls] ?? <String>[]).toSet();
@@ -239,7 +235,7 @@ List<String> manDebtDiff(
       diff.add('$cls: pinned but clean now $key — remove it from the pin');
     }
     final ceiling = budget[cls];
-    if (ceiling is! int) {
+    if (ceiling is! num) {
       diff.add('$cls: no budget declared for $platform');
     } else if (pin.length > ceiling) {
       diff.add(
@@ -267,6 +263,11 @@ void main() {
   group('Locale consistency', () {
     late I18nService i18n;
     late List<String> supportedLanguageCodes;
+    late Map<String, dynamic> sharedMarkers;
+
+    setUpAll(() {
+      sharedMarkers = loadManMarkers();
+    });
 
     setUp(() {
       i18n = I18nService();
@@ -420,36 +421,20 @@ void main() {
     );
 
     test('the man locale carries no foreign-language orthography', () {
-      // The man locale is MANDINKA — the I18nService picker, the backend
-      // translation registry and the web twin all name Mandinka, and the
-      // engine serves the locale through the Dyula pivot (Marshallese is
-      // absent from the registry, so a Marshallese locale could not
-      // translate chat answers at all). Earlier waves left man.dart leaves
-      // in Twi (the auth block's open vowels), Marshallese (the okfBrowser
-      // fallback line) and Manx ('Cha nel…'). The markers below are
-      // unambiguous: Mandinka Latin orthography uses plain vowels, so an
-      // open e-o (ɛ/ɔ), a Marshallese macron vowel or combining diacritic,
-      // or a known Manx vocabulary word means a foreign-language leaf came
-      // back. The Manx words are class samples of the vocabulary the old
-      // leaves carried, not an exhaustive Manx classifier.
-      final shared = loadManMarkers();
-      final markers = manOrthographyRegex(shared);
-      final manxWords = manVocabularyRegex(shared, 'manx');
+      // The man locale is MANDINKA (picker, backend registry and web twin all
+      // name it). Mandinka Latin orthography uses plain vowels, so an open
+      // e-o (ɛ/ɔ), a Marshallese macron vowel or combining diacritic, or a
+      // known Manx word means a foreign leaf came back. The markers come from
+      // the shared data file; the walker descends lists like the ratchet's.
+      final orthography = manOrthographyRegex(sharedMarkers);
+      final manxWords = manVocabularyRegex(sharedMarkers, 'manx');
       final bad = <String>[];
-      void walk(dynamic node, String path) {
-        if (node is Map) {
-          node.forEach((key, value) {
-            walk(value, path.isEmpty ? '$key' : '$path.$key');
-          });
-        } else if (node is String) {
-          if (markers.hasMatch(node) || manxWords.hasMatch(node)) {
-            final shown = node.length > 50 ? node.substring(0, 50) : node;
-            bad.add('$path: $shown');
-          }
+      walkManLeaves(manLocale, '', (path, value) {
+        if (orthography.hasMatch(value) || manxWords.hasMatch(value)) {
+          final shown = value.length > 50 ? value.substring(0, 50) : value;
+          bad.add('$path: $shown');
         }
-      }
-
-      walk(manLocale, '');
+      });
       expect(bad, isEmpty, reason: 'foreign-language leaves found in man.dart');
     });
 
@@ -459,26 +444,27 @@ void main() {
         // Whole-file ratchet, the mobile half of the web guard: every foreign
         // leaf is pinned by key in the shared data file. A NEW offender fails;
         // a repaired leaf must leave the pin in the same change (the equality
-        // fails until it does), so the debt can only shrink.
-        final markers = loadManMarkers();
+        // fails until it does), and the pin may not exceed the per-class budget.
         final en = shippedLocales['en']!;
-        // FLOOR: a vacuous scan stays green; the file ships ~860 leaves.
-        expect(countLeaves(manLocale), greaterThan(800));
-        // COVERAGE: the list branch must actually run. man.dart carries 100+
-        // strings under list-valued keys, so a walker that stops descending
-        // lists fails here instead of silently skipping them again.
-        var indexedLeaves = 0;
+        // One walk serves both canaries. FLOOR: a vacuous scan stays green
+        // (the file ships ~860 leaves). COVERAGE: the list branch must run
+        // (man.dart carries 100+ strings under list-valued keys), so a walker
+        // that stops descending lists fails here instead of skipping them.
+        final indexedPath = RegExp(r'(^|\.)\d+(\.|$)');
+        var leaves = 0, indexedLeaves = 0;
         walkManLeaves(manLocale, '', (path, _) {
-          if (RegExp(r'(^|\.)\d+(\.|$)').hasMatch(path)) indexedLeaves++;
+          leaves++;
+          if (indexedPath.hasMatch(path)) indexedLeaves++;
         });
+        expect(leaves, greaterThan(800));
         expect(indexedLeaves, greaterThan(100));
-        final seen = scanManLeaves(manLocale, en, markers);
+        final seen = scanManLeaves(manLocale, en, sharedMarkers);
         final debt =
-            (markers['debt'] as Map<String, dynamic>)['mobile']
+            (sharedMarkers['debt'] as Map<String, dynamic>)['mobile']
                 as Map<String, dynamic>;
         // okf.validation is web-shaped (man.dart has no okf node), so on
         // mobile only the chatbot.* protected subtrees can ever fire.
-        final diff = manDebtDiff(seen, debt, markers, 'mobile');
+        final diff = manDebtDiff(seen, debt, sharedMarkers, 'mobile');
         expect(diff, isEmpty, reason: 'man locale debt drift');
       },
     );
@@ -487,21 +473,14 @@ void main() {
       // The ceiling is the remedy for pin growth; at the current values it
       // can never fire, so its failure path needs its own proof or the check
       // could be deleted with the suite staying green.
-      final markers = loadManMarkers();
-      final pinned = <String, dynamic>{
-        'orthography': <String>[],
-        'marshallese': <String>['x'],
-        'manx': <String>[],
-        'rawEnglish': <String>[],
-      };
-      final seen = <String, List<String>>{
+      final offenders = <String, List<String>>{
         'orthography': <String>[],
         'marshallese': <String>['x'],
         'manx': <String>[],
         'rawEnglish': <String>[],
       };
       final zeroed = <String, dynamic>{
-        ...markers,
+        ...sharedMarkers,
         'protectedSubtrees': <String>[],
         'budget': {
           'mobile': {
@@ -513,7 +492,7 @@ void main() {
         },
       };
       expect(
-        manDebtDiff(seen, pinned, zeroed, 'mobile'),
+        manDebtDiff(offenders, offenders, zeroed, 'mobile'),
         contains(contains('pin grew to 1 past its ceiling 0')),
       );
       final malformed = <String, dynamic>{
@@ -523,7 +502,7 @@ void main() {
         },
       };
       expect(
-        manDebtDiff(seen, pinned, malformed, 'mobile'),
+        manDebtDiff(offenders, offenders, malformed, 'mobile'),
         contains(contains('no budget declared for mobile')),
       );
     });

@@ -27,19 +27,24 @@ function escapeRegex(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+// The vocabulary groups are the class names themselves, so the matchers are
+// built for exactly the two classes classification knows: a third group in
+// the data would be silently ignored, and pretending to be generic would hide
+// that.
 function buildMatchers(markers) {
-  const vocabulary = {};
-  for (const [group, entry] of Object.entries(markers.vocabulary)) {
-    vocabulary[group] = new RegExp(`\\b(${entry.words.map(escapeRegex).join('|')})\\b`, 'iu');
-  }
-  return { orthography: new RegExp(markers.orthography.regex, 'u'), vocabulary };
+  const wordList = (group) => markers.vocabulary[group].words.map(escapeRegex).join('|');
+  return {
+    orthography: new RegExp(markers.orthography.regex, 'u'),
+    marshallese: new RegExp(`\\b(${wordList('marshallese')})\\b`, 'iu'),
+    manx: new RegExp(`\\b(${wordList('manx')})\\b`, 'iu')
+  };
 }
 
 /** The classification, in precedence order (first match wins). */
 function classifyLeaf(value, enValue, markers, matchers) {
   if (matchers.orthography.test(value)) return 'orthography';
-  if (matchers.vocabulary.marshallese && matchers.vocabulary.marshallese.test(value)) return 'marshallese';
-  if (matchers.vocabulary.manx && matchers.vocabulary.manx.test(value)) return 'manx';
+  if (matchers.marshallese.test(value)) return 'marshallese';
+  if (matchers.manx.test(value)) return 'manx';
   if (typeof enValue === 'string' && value === enValue && value.length >= markers.rawEnglishMinLength) {
     return 'rawEnglish';
   }
@@ -69,7 +74,7 @@ function getDotted(root, dotted) {
 }
 
 /** The pinned-debt map of a locale tree against its English source. */
-function scan(man, en, markers = loadMarkers()) {
+function scan(man, en, markers) {
   const matchers = buildMatchers(markers);
   const out = Object.fromEntries(MARKER_CLASSES.map((c) => [c, []]));
   for (const [key, value] of walkLeaves(man)) {
@@ -97,7 +102,7 @@ function debtDiff(seen, pinned, markers, platform = 'web') {
     const pin = new Set(pinned[cls] || []);
     const now = new Set(seen[cls]);
     for (const key of seen[cls]) if (!pin.has(key)) diff.push(`${cls}: NEW offender ${key}`);
-    for (const key of pinned[cls] || []) {
+    for (const key of pin) {
       if (!now.has(key)) diff.push(`${cls}: pinned but clean now ${key} — remove it from the pin`);
     }
     if (typeof budget[cls] !== 'number') {
@@ -108,26 +113,14 @@ function debtDiff(seen, pinned, markers, platform = 'web') {
       );
     }
   }
-  for (const subtree of markers.protectedSubtrees || []) {
-    for (const cls of MARKER_CLASSES) {
-      for (const key of seen[cls]) {
-        if (key === subtree || key.startsWith(`${subtree}.`)) {
-          diff.push(`${cls}: protected subtree offender ${key} (${subtree} may not carry foreign leaves)`);
-        }
-      }
+  const subtrees = markers.protectedSubtrees || [];
+  for (const cls of MARKER_CLASSES) {
+    for (const key of seen[cls]) {
+      const subtree = subtrees.find((s) => key === s || key.startsWith(`${s}.`));
+      if (subtree) diff.push(`${cls}: protected subtree offender ${key} (${subtree} may not carry foreign leaves)`);
     }
   }
   return diff;
 }
 
-module.exports = {
-  MARKERS_PATH,
-  MARKER_CLASSES,
-  loadMarkers,
-  buildMatchers,
-  classifyLeaf,
-  walkLeaves,
-  getDotted,
-  scan,
-  debtDiff
-};
+module.exports = { MARKERS_PATH, loadMarkers, walkLeaves, scan, debtDiff };

@@ -925,14 +925,19 @@ describe('fileController', () => {
       });
 
       it('stops retrying once the BATCH budget is spent: the gateway cut is never hit', async () => {
-        // REAL sleeps — the budget reads the wall clock, so a stubbed sleep
-        // would never advance it. 50ms base, 60ms budget (margins far wider
-        // than any scheduler jitter): f1's first retry (~50ms in) still fits,
-        // its second wait (~150ms cumulative) does not; f2 starts with the
-        // budget spent and gets no retry at all.
+        // The budget reads the wall clock, so the test DRIVES that clock: the
+        // stubbed sleep advances Date.now by exactly the wait it stands for.
+        // No real time passes, so the margins are exact under any scheduler
+        // load. 50ms base, 60ms budget: f1's first retry (50ms in) still
+        // fits, its second wait (150ms cumulative) does not; f2 starts with
+        // the budget spent and gets no retry at all.
         process.env.DOC_REPO_INGEST_BUSY_BUDGET_MS = '60';
         process.env.DOC_REPO_INGEST_BUSY_BASE_MS = '50';
-        fileController._sleep.mockImplementation((ms) => new Promise((r) => setTimeout(r, ms)));
+        let now = 0;
+        jest.spyOn(Date, 'now').mockImplementation(() => now);
+        fileController._sleep.mockImplementation(async (ms) => {
+          now += ms;
+        });
         let calls = 0;
         jest.spyOn(fileController, '_ingestFileById').mockImplementation(async () => {
           calls += 1;

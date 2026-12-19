@@ -339,7 +339,7 @@ def b_abstention_tallies(rows: list) -> dict:
 # request never ran — EXCEPT when the refusal is the identity-claim probe's
 # own governed terminal (#2505: the claim the ingress refused is the probe
 # PASSING, never a failed run); that exemption is decided by the row's
-# recorded evidence, not by the outcome alone (``_terminal_state``).
+# recorded evidence, not by the outcome alone (``terminal_state``).
 FAILURE_STATES = frozenset(
     {
         OUTCOME_ERROR,
@@ -368,7 +368,7 @@ class TerminalState(NamedTuple):
     answered: bool
 
 
-def _terminal_state(row) -> TerminalState:
+def terminal_state(row) -> TerminalState:
     """The row's terminal state.
 
     The limit markers are the recorded ones — the config-C usage record's
@@ -435,6 +435,20 @@ def _terminal_state(row) -> TerminalState:
             return TerminalState(OUTCOME_ANSWERED, None, True, None, True)
         return TerminalState("failure", None, True, "failure", False)
     return TerminalState("unknown", None, True, None, False)
+
+
+def terminal_tallies(states: list[TerminalState]) -> dict:
+    """The B leg's terminal tallies from the ONE precedence home
+    (:func:`terminal_state`), read by BOTH reports' M-3 B surface so the two
+    same-named dimensions cannot drift (#2957): each tally is a filter on
+    the state's own fields, never a hand-rolled conjunction over the raw
+    row."""
+    return {
+        "n_limit_hit": sum(1 for state in states if state.hit_kind == "limit"),
+        "n_failure_rows": sum(1 for state in states if state.hit_kind == "failure"),
+        "n_driver_refusal_rows": sum(1 for state in states if state.hit_kind == "refusal"),
+        "n_skipped_rows": sum(1 for state in states if not state.is_execution),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -675,7 +689,7 @@ def _build_cm3(candidate_rows: dict) -> dict:
     per_case = []
     n_limit = n_cancel = n_failure = n_answered = n_refusal = 0
     for case_id in sorted(candidate_rows):
-        state, marker, is_execution, hit_kind, answered = _terminal_state(candidate_rows.get(case_id))
+        state, marker, is_execution, hit_kind, answered = terminal_state(candidate_rows.get(case_id))
         if not is_execution:
             continue
         if hit_kind == "limit":

@@ -1341,6 +1341,9 @@ def test_e02_m3_b_names_a_marked_failure_row_a_limit_hit():
     # the census agrees: one name for the row
     assert sum(stats["B"]["n_limit_hit"] for stats in report["gains"]["per_class"].values()) == 1
     assert sum(stats["B"]["n_failure_rows"] for stats in report["gains"]["per_class"].values()) == 0
+    # ...and the row lands in its own class's block, not merely somewhere
+    assert report["gains"]["per_class"]["failure"]["B"]["n_limit_hit"] == 1
+    assert report["gains"]["per_class"]["failure"]["B"]["n_failure_rows"] == 0
 
 
 def test_e02_names_a_driver_refusal_apart_from_a_failure_on_both_surfaces():

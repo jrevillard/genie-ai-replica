@@ -2,10 +2,12 @@
 genieai-umbrella.imageTagBase — the tag WITHOUT the variant suffix.
 
 The variant suffix ("-slim") rides on the VERSION tag, and the pull policy
-decides Always-vs-IfNotPresent on MUTABILITY: "main" and "latest" move
-with the branch's builds, a release tag (vX.Y.Z) does not. The suffix must
-not change that verdict — "main-slim" is as mutable as "main", and
-"v2.1.0-slim" as immutable as "v2.1.0" — so the policy judges the BASE
+decides Always-vs-IfNotPresent on MUTABILITY: every tag that is not a
+release version (`MAJOR.MINOR` or `MAJOR.MINOR.PATCH`, optionally
+`v`-prefixed and `-prerelease` / `+build`-suffixed) moves with its
+branch's builds, a release version does not. The
+suffix must not change that verdict — "main-slim" is as mutable as "main",
+and "v2.1.0-slim" as immutable as "v2.1.0" — so the policy judges the BASE
 tag.
 
 */}}

@@ -309,8 +309,12 @@ class ArangoRunStore:
     async def _aql(self, query: str, bind_vars: dict, verb: str) -> None:
         try:
             rows = await asyncio.to_thread(self._db.aql.execute, query, bind_vars=bind_vars)
+            # Iteration, never len: a count-less Cursor raises from __len__.
+            # Inside the classifier on purpose: a page fetch can fail too,
+            # and a driver answering no cursor at all (None) must not escape
+            # as a bare TypeError.
+            matched = any(True for _ in rows)
         except Exception as failure:  # noqa: BLE001 - classified to the outage
             raise RunStoreUnavailable(f"the store {verb} failed: {type(failure).__name__}: {failure}") from failure
-        # Iteration, never len: a count-less Cursor raises from __len__.
-        if not any(True for _ in rows):
+        if not matched:
             raise RunStoreUnavailable(f"the store {verb} matched nothing (the run record is absent)")

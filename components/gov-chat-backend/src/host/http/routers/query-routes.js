@@ -28,6 +28,7 @@ const {
 const { writeSSEFrame } = require('../../../../services/sse-frame');
 const { parsePositiveInt } = require('../../../../shared-lib');
 const { NotFoundError, isClientError } = require('../../../domain/errors');
+const { respondInternalError } = require('../internal-error');
 
 /**
  * @description The language the caller asked for, normalized.
@@ -260,19 +261,6 @@ module.exports = (queryService) => {
     logger.warn(`${tag} ${error.statusCode}`, { queryId });
     res.status(error.statusCode).json({ message: error.message });
     return true;
-  }
-
-  /**
-   * The 500 fallback the query routes' catch blocks answer once their typed
-   * arms are exhausted: one fixed sentence — the raw text is already in the
-   * catch's own log line (the operator's diagnostic) and never reaches the
-   * client.
-   *
-   * @param {Object} res - The response.
-   * @returns {void}
-   */
-  function respondInternalError(res) {
-    res.status(500).json({ message: 'Internal server error' });
   }
 
   /**

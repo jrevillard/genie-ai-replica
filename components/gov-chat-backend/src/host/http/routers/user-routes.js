@@ -4,6 +4,7 @@ const multer = require('multer');
 const { keycloakAuthMiddleware } = require('../middleware/keycloak-auth-middleware');
 const { AppError } = require('../../../domain/errors');
 const { logger } = require('../../../../shared-lib');
+const { respondInternalError } = require('../internal-error');
 const { isBuiltinRole } = require('../../../domain/user/keycloak-roles');
 const keycloakProxyService = require('../../identity/keycloak-proxy-service');
 const { JIT_FORWARD_FIELDS } = require('../../../domain/user/jit-fields');
@@ -58,7 +59,7 @@ module.exports = (userService) => {
       res.json(user);
     } catch (error) {
       logger.error(`Error getting user profile: ${error.message}`, { stack: error.stack });
-      res.status(500).json({ message: error.message });
+      respondInternalError(res);
     }
   });
 
@@ -103,7 +104,7 @@ module.exports = (userService) => {
       });
     } catch (error) {
       logger.error(`Error getting user context: ${error.message}`, { stack: error.stack });
-      res.status(500).json({ message: error.message });
+      respondInternalError(res);
     }
   });
 
@@ -329,7 +330,10 @@ module.exports = (userService) => {
     } catch (error) {
       const status = error.status === 404 ? 404 : error.status === 403 ? 403 : 500;
       logger.error(`[PUT /me] Error updating user ${userId}: ${error.message}`, { stack: error.stack });
-      res.status(status).json({ success: false, message: error.message || 'Failed to update user' });
+      // The typed 4xx branches keep their own outcome text; a 500 answers a
+      // fixed sentence (the raw message is in the log line above).
+      const message = status === 500 ? 'Internal server error' : error.message || 'Failed to update user';
+      res.status(status).json({ success: false, message });
     }
   });
 

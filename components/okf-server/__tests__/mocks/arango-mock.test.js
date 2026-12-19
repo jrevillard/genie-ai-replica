@@ -83,4 +83,23 @@ describe('the arango mock — the VALUE-bind refusal (#2899)', () => {
       "no value specified for declared bind parameter '@col'"
     );
   });
+
+  test('double-quoted literals strip too (the f=1 reviewer branch)', async () => {
+    await expect(db.query('FILTER x == "a@b.c" && y == @keep RETURN y', {})).rejects.toThrow(
+      "no value specified for declared bind parameter 'keep'"
+    );
+    await expect(db.query('FILTER x == "a@b.c" && y == @keep RETURN y', { keep: 'k' })).resolves.toMatchObject({
+      all: expect.any(Function)
+    });
+  });
+
+  test('a @word inside an AQL // COMMENT is not a placeholder', async () => {
+    await expect(db.query('FILTER y == @keep // a note about a@b.c', { keep: 'k' })).resolves.toMatchObject({
+      all: expect.any(Function)
+    });
+    // the comment must not COVER for an unbound value either (strip, not skip)
+    await expect(db.query('FILTER y == @missing // a note about a@b.c', { keep: 'k' })).rejects.toThrow(
+      "no value specified for declared bind parameter 'missing'"
+    );
+  });
 });

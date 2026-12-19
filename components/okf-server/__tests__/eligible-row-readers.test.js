@@ -19,12 +19,12 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
-// The predicate's DECLARATION site: a leaf constant in lib/ so the pager can
-// import it without reaching the services layer. concept-meta-service is the
-// predicate's public owner (it re-exports the same string), so it counts as a
-// carrier too — but never as a second literal.
-const DECLARATION = path.join('lib', 'eligible-row.js');
-const OWNER = path.join('services', 'concept-meta-service.js');
+// The predicate's DECLARATION site: a leaf constant in the domain, the one
+// layer every reader (host pager, domain readers, adapter) can import. The
+// host-side path (src/host/http/lib/eligible-row.js) re-exports the same
+// string, so it counts as a carrier too — but never as a second literal.
+const DECLARATION = path.join('src', 'domain', 'eligible-row.js');
+const OWNER = path.join('src', 'host', 'http', 'lib', 'eligible-row.js');
 
 /**
  * Every file that reads the eligible rows, and why it is allowed to.
@@ -34,27 +34,43 @@ const OWNER = path.join('services', 'concept-meta-service.js');
 const ALLOWED = new Map([
   [
     DECLARATION,
-    "the predicate's declaration: ELIGIBLE_ROW is declared here as a leaf constant (imported by the pager, re-exported by its services-layer owner)"
+    "the predicate's declaration: ELIGIBLE_ROW is declared here as a leaf constant (imported by the pager, the domain readers and the adapter)"
   ],
   [
     OWNER,
-    "the predicate's public owner: pins a REFERENCE, not a reader — it re-exports lib/eligible-row.js's ELIGIBLE_ROW beside the collection it filters"
+    'the host-side re-export: pins a REFERENCE, not a reader - it re-exports the domain constant for the pager and composition'
   ],
   [
-    path.join('lib', 'concept-meta-loader.js'),
+    path.join('src', 'host', 'http', 'lib', 'concept-meta-loader.js'),
     'the ONE pager: walks the eligible rows in bounded keyset pages (validation, dedup, the #2695 whole-corpus readers)'
   ],
   [
-    path.join('services', 'validation-service.js'),
+    path.join('src', 'host', 'composition.js'),
+    'the composition root passes the constant to the factories that take it as a dependency'
+  ],
+  [
+    path.join('src', 'domain', 'validation', 'service.js'),
     'listEligibleIds: one column per eligible row, DELIBERATELY unpaged (it must SEE the rows the keyset walk cannot read)'
   ],
   [
-    path.join('services', 'concept-dedup-service.js'),
-    'repoVersion: one AGGREGATE row (count + max(updated_at)), not a corpus read'
+    path.join('src', 'domain', 'llm-curation', 'service.js'),
+    'countLabelledConcepts: one AGGREGATE row over a STRICTER set (curatable rows carrying labels)'
   ],
   [
-    path.join('services', 'llm-curation-service.js'),
-    'countLabelledConcepts: one AGGREGATE row over a STRICTER set (curatable rows carrying labels)'
+    path.join('src', 'adapters', 'arangodb', 'topic-link-store.js'),
+    'the topic-link authoring read: bounded keyset pages over the eligible rows (the store owns its AQL)'
+  ],
+  [
+    path.join('services', 'concept-meta-service.js'),
+    'legacy shim: re-exports the domain constant beside the collection it filters'
+  ],
+  [
+    path.join('services', 'validation-service.js'),
+    'legacy shim over the domain validation service'
+  ],
+  [
+    path.join('services', 'concept-dedup-service.js'),
+    'legacy shim: repoVersion, one AGGREGATE row (count + max(updated_at)), not a corpus read'
   ]
 ]);
 
@@ -130,7 +146,7 @@ describe('#2698 — the eligible-row readers are a pinned census', () => {
 
   test('the sweep is not vacuous — the pager and the declaration are seen', () => {
     expect(carriers).toContain(DECLARATION);
-    expect(carriers).toContain(path.join('lib', 'concept-meta-loader.js'));
+    expect(carriers).toContain(path.join('src', 'host', 'http', 'lib', 'concept-meta-loader.js'));
   });
 
   test('exactly the pinned readers carry the predicate', () => {

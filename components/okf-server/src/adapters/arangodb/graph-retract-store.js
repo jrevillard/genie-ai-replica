@@ -11,23 +11,14 @@
 
 const { aql } = require('arangojs');
 const { assertPort } = require('../../domain/port-check');
-<<<<<<< HEAD
 const { PORT_MEMBERS } = require('../../ports/graph-retract-store');
-const { isArangoNotFound } = require('./absence');
+const { isArangoNotFound, isArangoCollectionNotFound, isGraphGone } = require('./absence');
 const { repoDocOrNull } = require('./repo-doc');
-=======
-const { isArangoNotFound, isArangoCollectionNotFound, isGraphGone, fetchDocOrNull } = require('./absence');
->>>>>>> origin/main
 
 function createGraphRetractStore({ getDb }) {
   const store = {
     async fetchRepoDoc(repoId) {
-<<<<<<< HEAD
       return repoDocOrNull(getDb, 'okf_repositories', repoId);
-=======
-      const db = await getDb();
-      return fetchDocOrNull(db, 'okf_repositories', repoId);
->>>>>>> origin/main
     },
 
     async listGraphs() {
@@ -43,15 +34,11 @@ function createGraphRetractStore({ getDb }) {
         await db.route('_api/gharial/' + encodeURIComponent(graph) + '?dropCollections=true').delete();
         return true;
       } catch (err) {
-<<<<<<< HEAD
-        if (!isArangoNotFound(err)) throw err;
-=======
         // A missing graph definition answers errorNum 1924 on the gharial
         // route (riding HTTP 404). isArangoNotFound deliberately covers only
         // the document-level absence, so the graph spelling is classified
         // here - a graph that is already gone is a clean no-op.
         if (!isGraphGone(err)) throw err;
->>>>>>> origin/main
         return false;
       }
     },
@@ -62,14 +49,10 @@ function createGraphRetractStore({ getDb }) {
         await db.collection(name).drop();
         return true;
       } catch (err) {
-<<<<<<< HEAD
-        if (!isArangoNotFound(err)) throw err;
-=======
         // 1203 (collection not found) is the absence a DROP can hit; it stays
         // out of isArangoNotFound because for a document read a missing
         // collection is a fault, not absence - hence the separate helper.
         if (!isArangoNotFound(err) && !isArangoCollectionNotFound(err)) throw err;
->>>>>>> origin/main
         return false;
       }
     },
@@ -128,20 +111,7 @@ function createGraphRetractStore({ getDb }) {
       return removed.length;
     }
   };
-<<<<<<< HEAD
   assertPort(store, 'graph-retract-store', PORT_MEMBERS);
-=======
-  assertPort(store, 'graph-retract-store', [
-    'fetchRepoDoc',
-    'listGraphs',
-    'dropGraphCascade',
-    'dropCollection',
-    'removeMetaByRepo',
-    'removeFilesByRepo',
-    'removeVersionsByRepo',
-    'removeBundleManifestByKey'
-  ]);
->>>>>>> origin/main
   return store;
 }
 

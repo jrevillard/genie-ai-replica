@@ -8,13 +8,9 @@
 // classification (the self-heal key) travels as Error{code:'STORE_CONFLICT'}.
 
 const { assertPort } = require('../../domain/port-check');
-<<<<<<< HEAD
 const { PORT_MEMBERS } = require('../../ports/version-store');
 const { isArangoNotFound, isArangoUniqueViolation } = require('./absence');
 const { repoDocOrNull } = require('./repo-doc');
-=======
-const { isArangoNotFound, isArangoUniqueViolation, fetchDocOrNull } = require('./absence');
->>>>>>> origin/main
 
 const VERSIONS = 'okf_versions';
 const REPOS = 'okf_repositories';
@@ -23,12 +19,7 @@ const META = 'okf_concepts_meta';
 function createVersionStore({ getDb }) {
   const store = {
     async fetchRepoDoc(repoId) {
-<<<<<<< HEAD
       return repoDocOrNull(getDb, REPOS, repoId);
-=======
-      const db = await getDb();
-      return fetchDocOrNull(db, REPOS, repoId);
->>>>>>> origin/main
     },
 
     async fetchCurrentFingerprintRows(repoId) {
@@ -44,16 +35,12 @@ function createVersionStore({ getDb }) {
 
     async fetchManifest(key) {
       const db = await getDb();
-<<<<<<< HEAD
       try {
         return await db.collection(VERSIONS).document(key);
       } catch (err) {
         if (!isArangoNotFound(err)) throw err;
         return null;
       }
-=======
-      return fetchDocOrNull(db, VERSIONS, key);
->>>>>>> origin/main
     },
 
     async hasPendingBundles(repoId) {
@@ -132,22 +119,7 @@ function createVersionStore({ getDb }) {
       }
     }
   };
-<<<<<<< HEAD
   assertPort(store, 'version-store', PORT_MEMBERS);
-=======
-  assertPort(store, 'version-store', [
-    'fetchRepoDoc',
-    'fetchCurrentFingerprintRows',
-    'fetchManifest',
-    'hasPendingBundles',
-    'snapshotConcepts',
-    'collectLedgerRows',
-    'saveManifest',
-    'bumpRepoCounter',
-    'listManifests',
-    'updateManifest'
-  ]);
->>>>>>> origin/main
   return store;
 }
 

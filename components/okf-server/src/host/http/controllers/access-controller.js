@@ -29,6 +29,7 @@
 // and shared-lib — legal in host files); the handler bodies are verbatim.
 
 const Joi = require('joi');
+const nodeCrypto = require('node:crypto');
 const dbService = require('../../../../shared-lib/db-connection-service');
 // producerService is an injected factory dep (its shim rides the barrel).
 // D4 (W4 story 2, 2026-11-04): the toggle propagates the restriction snapshot
@@ -163,6 +164,33 @@ function createAccessController({
     } catch (err) {
       logger.warn('OKF access: audit write failed', { action, error: err.message });
     }
+  }
+
+
+  /**
+   * Bump the repository's ACCESS VERSION - the cross-replica stamp of the
+   * access state (#2498).
+   *
+   * The Studio's caches (the holders memo, the negative role cache) live in
+   * the process that computed them. A grant served by THIS replica left the
+   * other replica's caches untouched, so its panel kept showing the state
+   * before the grant. The version is the shared fact both sides read: the
+   * write bumps it, and every cache entry computed under an older version
+   * answers nothing.
+   *
+   * It is written AFTER the Keycloak write: the version says "the access
+   * state at this version is in Keycloak", never "a change is on its way".
+   */
+  async function bumpAccessVersion(repoId) {
+    const db = await dbService.getConnection();
+    await db
+      .collection('okf_repositories')
+      .update(repoId, { access_version: nodeCrypto.randomUUID() })
+      .catch((err) => {
+        // A failed stamp does not fail the grant: the write to Keycloak
+        // already landed, and the caches still expire on their TTL.
+        logger.warn('OKF access: access version bump failed', { repo_id: repoId, error: err.message });
+      });
   }
 
   function requireConfigured() {
@@ -385,6 +413,7 @@ function createAccessController({
         }
         await Promise.all(Array.from({ length: Math.min(5, users.length) }, worker));
         holdersService.invalidate(repo.repo_id); // the holders changed
+        await bumpAccessVersion(repo.repo_id); // ... and every other replica (#2498)
         await audit('repo.access.grant', req, repo.repo_id, {
           query: body.query,
           matched: users.length,
@@ -411,6 +440,7 @@ function createAccessController({
         granted.push(username);
       }
       holdersService.invalidate(repo.repo_id); // the holders changed
+      await bumpAccessVersion(repo.repo_id); // ... and every other replica (#2498)
       await audit('repo.access.grant', req, repo.repo_id, { usernames: granted, missing, level, scope });
       res.status(missing.length && !granted.length ? 404 : 200).json({
         ok: granted.length > 0,
@@ -445,6 +475,7 @@ function createAccessController({
         revoked.push(username);
       }
       holdersService.invalidate(repo.repo_id); // the holders changed
+      await bumpAccessVersion(repo.repo_id); // ... and every other replica (#2498)
       await audit('repo.access.revoke', req, repo.repo_id, { usernames: revoked, missing });
       res.status(missing.length && !revoked.length ? 404 : 200).json({ ok: revoked.length > 0, revoked, missing });
     } catch (err) {
@@ -463,6 +494,7 @@ function createAccessController({
       const grp = await keycloakAccess.ensureGroup(group);
       await keycloakAccess.setGroupRole(grp, role, true);
       holdersService.invalidate(repo.repo_id); // the holders changed
+      await bumpAccessVersion(repo.repo_id); // ... and every other replica (#2498)
       await audit('repo.access.grant_group', req, repo.repo_id, { group, level, scope });
       res.status(200).json({ ok: true, group, level, scope, note: 'effective at each member next login' });
     } catch (err) {
@@ -507,6 +539,7 @@ function createAccessController({
         removed.push(lv);
       }
       holdersService.invalidate(repo.repo_id); // the holders changed
+      await bumpAccessVersion(repo.repo_id); // ... and every other replica (#2498)
       await audit('repo.access.revoke_group', req, repo.repo_id, { group, levels: removed });
       res.status(200).json({ ok: removed.length > 0, group, removed });
     } catch (err) {

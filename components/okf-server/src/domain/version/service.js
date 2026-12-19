@@ -33,23 +33,7 @@
 // path (require paths stable).
 
 const { assertPort } = require('../port-check');
-<<<<<<< HEAD
 const { PORT_MEMBERS } = require('../../ports/version-store');
-=======
-
-const PORT_MEMBERS = [
-  'fetchRepoDoc',
-  'fetchCurrentFingerprintRows',
-  'fetchManifest',
-  'hasPendingBundles',
-  'snapshotConcepts',
-  'collectLedgerRows',
-  'saveManifest',
-  'bumpRepoCounter',
-  'listManifests',
-  'updateManifest'
-];
->>>>>>> origin/main
 
 const TRIGGERS = ['manual', 'publish', 'crawl'];
 

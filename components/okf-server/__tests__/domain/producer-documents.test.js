@@ -20,10 +20,7 @@ const withSpan = async (name, fn) => fn({ setAttribute: jest.fn() });
 
 const FULL_STORE = {
   patchConversionReturningOld: async () => null,
-<<<<<<< HEAD
-=======
   closeConversionIfOwned: async () => true,
->>>>>>> origin/main
   patchConversion: async () => {},
   fetchRepoDoc: async () => null,
   repoDocExists: async () => false,
@@ -138,8 +135,6 @@ test('the adapter maps the canonical absence to null and rethrows real faults', 
   const store2 = createProducerDocumentsStore({ getDb: async () => failingDb });
   await expect(store2.fetchRepoDoc('r9')).rejects.toBe(boom);
 });
-<<<<<<< HEAD
-=======
 
 test('the CAS conversion close reports ownership truthfully', async () => {
   const seen = [];
@@ -155,4 +150,3 @@ test('the CAS conversion close reports ownership truthfully', async () => {
   expect(seen[0].mergeObjects).toBe(false);
   expect(seen[0].startedAt).toBe('t0');
 });
->>>>>>> origin/main

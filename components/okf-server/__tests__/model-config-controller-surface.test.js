@@ -20,12 +20,8 @@ jest.mock('../services/model-config-service', () => ({
 }));
 
 const svc = require('../services/model-config-service');
-<<<<<<< HEAD
-const ctrl = require('../controllers/model-config-controller');
-const { createDriver } = require('./helpers/controller-driver');
-=======
 const ctrl = require('../src/host/http/controllers/model-config-controller');
->>>>>>> origin/main
+const { createDriver } = require('./helpers/controller-driver');
 
 // The req/res/next driver is the shared controller-driver helper (#2413,
 // #2470): this suite used to carry the fourth pasted fakeReq/fakeRes pair.

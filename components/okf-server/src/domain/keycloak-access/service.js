@@ -4,11 +4,7 @@
 // #2711). Story 6-1c — the GRANT/REVOKE facility, built for enterprise scale.
 //
 // TWO grant mechanisms, both consumed by the same enforcement (the token's
-<<<<<<< HEAD
-// okf-scopes list — middleware/auth.js merges all sources):
-=======
 // okf-scopes list — src/host/http/middleware/auth.js merges all sources):
->>>>>>> origin/main
 //   1. PER-USER attribute grants: `okf:{tenant}:{repo}:{level}` entries in
 //      the user's okf_scopes attribute (the realm's existing user-attribute
 //      protocol mapper ships them in the JWT). Auditable per user, visible
@@ -281,16 +277,12 @@ function createKeycloakAccess({ admin, logger, consts, clockNow = Date.now }) {
    * outside this server is picked up when it expires — and the grant that
    * creates the role invalidates it at once.
    */
-<<<<<<< HEAD
   // #2498 - the entry carries the ACCESS VERSION it was computed under: a
   // grant made on ANOTHER replica bumps the repository's version, and the
   // negative entry of the OLD version no longer answers for the new one.
   // Without it the cache hid a grant for the whole TTL (30 minutes) on every
   // replica but the one that served the grant.
   const missingRoles = new Map(); // scope -> { at, version }
-=======
-  const missingRoles = new Map(); // scope -> { at }
->>>>>>> origin/main
   const MISSING_ROLE_TTL_MS = 30 * 60 * 1000; // the session TTL (Keycloak's SSO idle timeout)
 
   /**
@@ -309,7 +301,6 @@ function createKeycloakAccess({ admin, logger, consts, clockNow = Date.now }) {
     roleGenerations.set(scope, (roleGenerations.get(scope) || 0) + 1);
   }
 
-<<<<<<< HEAD
   /**
    * Is this scope's role known to be missing?
    *
@@ -319,16 +310,12 @@ function createKeycloakAccess({ admin, logger, consts, clockNow = Date.now }) {
    *   access state moved, so the "no grant ever ran" fact may be stale.
    */
   function roleIsMissing(scope, version) {
-=======
-  function roleIsMissing(scope) {
->>>>>>> origin/main
     const entry = missingRoles.get(scope);
     if (!entry) return false;
     if (clockNow() - entry.at >= MISSING_ROLE_TTL_MS) {
       missingRoles.delete(scope);
       return false;
     }
-<<<<<<< HEAD
     if (entry.version !== version) return false;
     return true;
   }
@@ -341,13 +328,6 @@ function createKeycloakAccess({ admin, logger, consts, clockNow = Date.now }) {
    *   asked for (see roleIsMissing)
    */
   async function roleMembers(scope, opts = {}) {
-=======
-    return true;
-  }
-
-  /** Direct user members + groups holding the role (raw-colon paths — verified live). */
-  async function roleMembers(scope) {
->>>>>>> origin/main
     // A role that does not exist yet (no grant ever ran, or the realm lost it)
     // HAS no members — Keycloak 404s both member listings. The groups leg always
     // treated that as empty; the users leg threw, surfacing "An error occurred"
@@ -356,11 +336,7 @@ function createKeycloakAccess({ admin, logger, consts, clockNow = Date.now }) {
     //
     // #2192 — the negative cache: a role that is known missing is answered
     // without asking Keycloak at all.
-<<<<<<< HEAD
     if (roleIsMissing(scope, opts.version)) {
-=======
-    if (roleIsMissing(scope)) {
->>>>>>> origin/main
       // The negative cache HIT: the answer is known, and asking Keycloak
       // again would cost a round-trip to learn the same thing.
       logger.info('OKF access: role lookup answered from the negative cache', { scope });
@@ -390,11 +366,7 @@ function createKeycloakAccess({ admin, logger, consts, clockNow = Date.now }) {
       // BOTH member listings 404 — the role genuinely does not exist. This is
       // the fact the negative cache is for.
       if ((roleGenerations.get(scope) || 0) === generation) {
-<<<<<<< HEAD
         missingRoles.set(scope, { at: clockNow(), version: opts.version });
-=======
-        missingRoles.set(scope, { at: clockNow() });
->>>>>>> origin/main
         logger.info('OKF access: role does not exist — negative-cached', { scope });
       } else {
         // A grant created the role while this lookup was in flight: the
@@ -452,13 +424,8 @@ function createKeycloakAccess({ admin, logger, consts, clockNow = Date.now }) {
     userScopes,
     setUserScopes,
     _clearTokenCache() {
-<<<<<<< HEAD
       // the minter lives in the adapter — clear it through the port
       // (#2903: the port assert guarantees invalidateTokenCache at construction)
-=======
-      // the minter lives in the adapter — clear it through the port (the
-      // member is asserted at construction, so no guard is needed)
->>>>>>> origin/main
       admin.invalidateTokenCache();
     },
     /** Test hook: drop the negative role cache (the TTL governs in production). */

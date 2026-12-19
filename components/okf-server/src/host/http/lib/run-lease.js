@@ -52,7 +52,7 @@ const os = require('os');
 // The DEEP import is required, not a shortcut: the barrel pulls the whole
 // shared library (validator, geoip-lite) at module load, and okf-server
 // does not install those.
-const { parsePositiveInt } = require('../shared-lib/validation-utils');
+const { parsePositiveInt } = require('../../../../shared-lib/validation-utils');
 
 /** This process's identity — the lease holder's name. */
 const LEASE_INSTANCE = os.hostname() + ':' + process.pid;

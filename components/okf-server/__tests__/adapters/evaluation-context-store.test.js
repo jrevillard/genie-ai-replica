@@ -1,5 +1,4 @@
 'use strict';
-<<<<<<< HEAD
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
 // Direct suite for the evaluation-context-store adapter (#2899). The
@@ -89,12 +88,11 @@ describe('adapters/arangodb evaluation-context-store', () => {
     await store.removeDoc('ctx-1');
     expect(db._stores['okf_evaluation_contexts']).toEqual({});
   });
-=======
-// The evaluation-context store: absence vs fault, the revision-conflict
-// mapping, the @@collection bind key (measured live: the wrong key 500s while
-// unit tests stay green), and the two bulk reads.
-const { createEvaluationContextStore } = require('../../src/adapters/arangodb/evaluation-context-store');
+});
 
+// ---------------------------------------------------------------------------
+// The same contract driven against a recording fake db: absence vs fault, the
+// revision-conflict mapping, the @@collection bind key and the bulk reads.
 const COLLECTION = 'okf_evaluation_contexts';
 
 function fakeDb({ rows = [], documentAnswer, replaceError, createError } = {}) {
@@ -169,15 +167,19 @@ test('listDocs binds the collection under the @collection KEY (the live 500)', a
   expect(binds).toEqual({ '@collection': COLLECTION });
 });
 
-test('the ensure-first read path tolerates a concurrent create (1207) and rethrows others', async () => {
-  const race = createEvaluationContextStore({
-    getDb: async () => fakeDb({ createError: { errorNum: 1207 } })
-  });
-  await expect(race.listDocs()).resolves.toEqual([]);
-  const broken = createEvaluationContextStore({
-    getDb: async () => fakeDb({ createError: { errorNum: 1205 } })
-  });
-  await expect(broken.listDocs()).rejects.toMatchObject({ errorNum: 1205 });
+test('the read path performs no runtime DDL (#2457) and rethrows real faults', async () => {
+  // #2457 supersedes the legacy ensure-first: the migrate tier is the
+  // collection's only creator and the serving credential holds no DDL
+  // rights, so the adapter must never try to create it (an ensure here
+  // would fail at request time on a real deployment).
+  const db = fakeDb({ createError: { errorNum: 1207 } });
+  const store = createEvaluationContextStore({ getDb: async () => db });
+  await expect(store.listDocs()).resolves.toEqual([]);
+  expect(db.calls.create).toBe(0);
+  // A real fault on a read still throws (absence is the only swallowed case).
+  const fault = Object.assign(new Error('locked'), { errorNum: 1205 });
+  const broken = createEvaluationContextStore({ getDb: async () => fakeDb({ documentAnswer: fault }) });
+  await expect(broken.getDoc('c1')).rejects.toMatchObject({ errorNum: 1205 });
 });
 
 test('headVersions binds the ids, maps by repo, and short-circuits on none', async () => {
@@ -202,5 +204,4 @@ test('fetchBoundSuites binds id and kinds and caps at 50', async () => {
   const [{ aql, binds }] = db.calls.query;
   expect(binds).toEqual({ id: 'ctx', kinds: ['head', 'ragas'] });
   expect(aql).toContain('LIMIT 50');
->>>>>>> origin/main
 });

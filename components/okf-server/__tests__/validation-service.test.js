@@ -15,7 +15,7 @@ jest.mock('../services/concept-meta-service', () => ({
   // here): the shared pager composes the filter from it, and a mock without
   // it would build queries reading `FILTER undefined` while every shape
   // assertion stayed green over a dead query.
-  ELIGIBLE_ROW: require('../lib/eligible-row').ELIGIBLE_ROW,
+  ELIGIBLE_ROW: require('../src/host/http/lib/eligible-row').ELIGIBLE_ROW,
   listEligibleIds: jest.fn(async () => []),
   patchConceptFields: jest.fn(async () => ({}))
 }));

@@ -15,24 +15,11 @@ const ROOT = path.resolve(__dirname, '..');
 // Legacy areas not yet migrated into src/. One line per area; each line is
 // removed by the MR that migrates it. Empty is the final state.
 const LEGACY_ALLOWLIST = [
-<<<<<<< HEAD
-  'config.js',
-  'controllers',
-  'db',
-  'index.js',
-  'lib',
-  'middleware',
-  'routes',
-  'services',
-  'validators',
-  'workers'
-=======
   // The deferred-leaf dissolution (okf-vocabulary, arango-errors, slug,
   // job-registry, llm-url, vllm-model-cache, the converters, and the ~20
   // composition shims) is its own wave — #2612's consolidator scope. Every
   // other area moved under src/host in the cleanup MR.
   'services'
->>>>>>> origin/main
 ];
 
 // C3 ratchet: adapter -> legacy helper edges that exist today, one per line,
@@ -44,9 +31,6 @@ const LEGACY_ALLOWLIST = [
 const KNOWN_ADAPTER_IMPORTERS = [];
 // C4 ratchet: host -> legacy edges that exist today, one per line, each
 // removed by the MR that migrates the target. Equality-pinned like C3.
-<<<<<<< HEAD
-const KNOWN_HOST_LEGACY_IMPORTS = [];
-=======
 const KNOWN_HOST_LEGACY_IMPORTS = [
   // The host move's own edges onto the unmigrated services area — the
   // ratchet shrinks as the deferred-leaf wave dissolves them.
@@ -96,15 +80,10 @@ const KNOWN_HOST_LEGACY_IMPORTS = [
   'src/host/workers/ingestWorker.js -> services/lifecycle-service',
   'src/host/workers/ingestWorker.js -> services/service-token'
 ];
->>>>>>> origin/main
 // Non-literal requires (deliberate plugin-style loading of routes and
 // services by name) that exist under src today, one file per line. Shrinks
 // only: convert a loader to a static map and remove its line.
 const KNOWN_DYNAMIC_REQUIRES = [];
-<<<<<<< HEAD
-
-const SKIP = new Set(['node_modules', 'coverage', 'coverage-json', 'logs', 'reports']);
-=======
 // C3-P ratchet: the packages each adapter tool directory imports today,
 // equality-pinned like KNOWN_ADAPTER_IMPORTERS. Every shared-lib spelling
 // (barrel or deep) collapses to one token. A new package is one visible MR
@@ -126,7 +105,6 @@ const SOURCE_EXT = /\.(js|cjs|mjs)$/;
 // the shared-lib spec spelling, wherever it appears (the Dockerfile's shared-lib
 // is a logical module, not a filesystem path)
 const SHARED_LIB_RE = /(^|\/)shared(-lib|\/lib)(\/|$)/;
->>>>>>> origin/main
 
 // ancestors: the realpath chain of the directories being descended, so a
 // symlink loop (revisiting an ancestor) stops while a diamond (two links to
@@ -145,11 +123,7 @@ function walk(dir, ancestors = new Set()) {
       return [];
     }
     if (st.isDirectory()) return SKIP.has(e.name) ? [] : walk(full, chain);
-<<<<<<< HEAD
-    return st.isFile() && e.name.endsWith('.js') ? [full] : [];
-=======
     return st.isFile() && SOURCE_EXT.test(e.name) ? [full] : [];
->>>>>>> origin/main
   });
 }
 
@@ -181,13 +155,9 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
   function scan(file) {
     if (scanCache.has(file)) return scanCache.get(file);
     const code = stripComments(fs.readFileSync(file, 'utf8'));
-<<<<<<< HEAD
-    const re = /require\(\s*['"]([^'"]+)['"]\s*\)/g;
-=======
     // require() AND the literal import() - a dynamic import is a loading
     // shape every boundary rule must see, not only the dynamicRequires count.
     const re = /(?:require|import)\(\s*['"]([^'"]+)['"]\s*\)/g;
->>>>>>> origin/main
     const imports = [];
     let m;
     while ((m = re.exec(code))) {
@@ -197,11 +167,7 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
       // relative prefix resolves to: treat it as a library target (target
       // null), so R1 catches it in domain/ and the path rules never see it.
       // The regex deliberately matches any directory named shared/lib.
-<<<<<<< HEAD
-      const logical = /(^|\/)shared(-lib|\/lib)(\/|$)/.test(spec);
-=======
       const logical = SHARED_LIB_RE.test(spec);
->>>>>>> origin/main
       const target = logical
         ? null
         : spec.startsWith('.')
@@ -274,11 +240,7 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
       // only ports/ is legal for it.
       const tool = parts.length > 1 ? `adapters/${parts[0]}` : null;
       for (const { target } of scan(file).imports) {
-<<<<<<< HEAD
-        if (target === null) continue; // its tool libraries are the adapter's job
-=======
         if (target === null) continue; // packages: pinned by C3-P instead
->>>>>>> origin/main
         const r = relSrc(target);
         if (inZone(r, 'ports') || inZone(r, 'domain')) continue;
         if (tool && inZone(r, tool)) continue;
@@ -288,8 +250,6 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
     return v;
   }
 
-<<<<<<< HEAD
-=======
   // C3-P: the packages each adapter tool directory imports. The same lane
   // C3 skips (target null) - shared-lib collapses to one logical token.
   function adapterPackages() {
@@ -310,7 +270,6 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
     return out;
   }
 
->>>>>>> origin/main
   // The legacy edges a connector still needs today. c3() reports every
   // non-ports/non-own-tool edge; this set separates the legacy ones (the
   // ratchet) from the rest (real violations, always fatal).
@@ -357,9 +316,6 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
     return v;
   }
 
-<<<<<<< HEAD
-  return { c1, r1, c2, c3, c4, dynamicRequires, adapterLegacyEdges };
-=======
   // S1: the services/ -> composition-barrel edges. The barrel assigns
   // module.exports at its END, so a service that loads it while the barrel
   // is still evaluating reads an undefined member. C4 covers the other
@@ -376,7 +332,6 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
   }
 
   return { c1, r1, c2, c3, c4, dynamicRequires, adapterLegacyEdges, adapterPackages, serviceBarrelEdges, scan };
->>>>>>> origin/main
 }
 
 const gate = makeGate(ROOT);
@@ -384,13 +339,6 @@ const gate = makeGate(ROOT);
 // A temporary project carrying one planted violation per rule (and a legal
 // import per rule that must NOT be flagged).
 function fixture(files) {
-<<<<<<< HEAD
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bff-gate-'));
-  for (const [p, content] of Object.entries(files)) {
-    const full = path.join(dir, p);
-    fs.mkdirSync(path.dirname(full), { recursive: true });
-    fs.writeFileSync(full, content);
-=======
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'okf-gate-'));
   for (const [p, content] of Object.entries(files)) {
     const full = path.join(dir, p);
@@ -398,7 +346,6 @@ function fixture(files) {
     // A function content receives the fixture root: a planted ABSOLUTE
     // specifier needs the path of a file inside the fixture itself.
     fs.writeFileSync(full, typeof content === 'function' ? content(dir) : content);
->>>>>>> origin/main
   }
   return dir;
 }
@@ -406,15 +353,6 @@ function fixture(files) {
 describe('architecture: import boundaries', () => {
   test('the gate actually inspects files', () => {
     // A gate that matches nothing passes forever. The legacy tree always
-<<<<<<< HEAD
-    // carries files, so an empty scan means the walker broke. (The BFF's
-    // final-state form also asserted walk(src) > 0.)
-    expect(walk(ROOT).length).toBeGreaterThan(0);
-    // src/ carries modules now — the BFF's final-state half of the
-    // assertion is restored (#2902): an emptied src/ (a bad move or a
-    // filter regression) is a red gate, not a silent pass.
-    expect(walk(path.join(ROOT, 'src')).length).toBeGreaterThan(0);
-=======
     // carries files, so an empty scan means the walker broke. src/ is
     // populated since the first slice, so its share is asserted too (the
     // BFF's final-state form), and the hexagon's two cores cannot be one
@@ -425,7 +363,6 @@ describe('architecture: import boundaries', () => {
     expect(under(path.join(ROOT, 'src'))).toBeGreaterThan(0);
     expect(under(path.join(ROOT, 'src', 'domain'))).toBeGreaterThan(20);
     expect(under(path.join(ROOT, 'src', 'adapters'))).toBeGreaterThan(20);
->>>>>>> origin/main
   });
 
   test('every zone directory exists', () => {
@@ -460,13 +397,10 @@ describe('architecture: import boundaries', () => {
     expect([...gate.c4()].sort()).toEqual([...KNOWN_HOST_LEGACY_IMPORTS].sort());
   });
 
-<<<<<<< HEAD
-=======
   test('C3-P: adapter packages are exactly the pinned ones', () => {
     expect(gate.adapterPackages()).toEqual(KNOWN_ADAPTER_PACKAGES);
   });
 
->>>>>>> origin/main
   test('non-literal requires under src are the known ones only', () => {
     expect(gate.dynamicRequires().sort()).toEqual([...KNOWN_DYNAMIC_REQUIRES].sort());
   });
@@ -495,13 +429,8 @@ describe('architecture: import boundaries', () => {
       'src/host/h.js': "require('../../services/query-service');\nrequire('../../index');\nrequire('../ports/p');\n"
     });
     try {
-<<<<<<< HEAD
-      // The real allowlist is empty (the migration is complete), so this
-      // fixture states its own to keep the legacy-classification branch
-=======
       // The real allowlist carries only 'services' (the deferred leaves), so
       // this fixture states its own to keep the legacy-classification branch
->>>>>>> origin/main
       // exercised: a legacy target is a root area (config.js, index.js,
       // services/) reached from the tree.
       const g = makeGate(dir, ['config.js', 'index.js', 'services']);
@@ -557,15 +486,6 @@ describe('architecture: import boundaries', () => {
     }
   });
 
-<<<<<<< HEAD
-  test('a dynamic import() loader under src is reported too', () => {
-    // scan() only reads require('...') literals; an import( call is a
-    // loading shape the boundary rules cannot see — it must go loud here
-    // instead of passing silently (a loader that escapes every rule is the
-    // worst outcome this file exists to prevent).
-    const dir = fixture({
-      'src/host/h.js': "async function load() { return import('./plugin'); }\n"
-=======
   test('a NON-literal dynamic import() loader under src is reported', () => {
     // A literal import('./plugin') is now scanned like a require (it is a
     // real edge, judged by the boundary rules). A COMPUTED specifier is
@@ -574,7 +494,6 @@ describe('architecture: import boundaries', () => {
     // file exists to prevent).
     const dir = fixture({
       'src/host/h.js': "async function load(name) { return import('./' + name); }\n"
->>>>>>> origin/main
     });
     try {
       const g = makeGate(dir);
@@ -584,31 +503,6 @@ describe('architecture: import boundaries', () => {
     }
   });
 
-<<<<<<< HEAD
-  test('H1: only the composition root (main.js) requires src/adapters', () => {
-    // The composition root is the ONE place that builds connectors. A host
-    // module that requires an adapter directly bypasses it (and, before this
-    // rule, nothing over the use-case services said so).
-    const host = path.join(ROOT, 'src', 'host');
-    const adapters = path.join(ROOT, 'src', 'adapters');
-    const compositionRoot = path.join(host, 'main.js');
-    const offenders = [];
-    for (const file of walk(host)) {
-      if (file === compositionRoot) continue;
-      const code = stripComments(fs.readFileSync(file, 'utf8'));
-      const re = /require\(\s*['"]([^'"]+)['"]\s*\)/g;
-      let m;
-      while ((m = re.exec(code))) {
-        const spec = m[1];
-        if (!spec.startsWith('.')) continue;
-        const target = path.resolve(path.dirname(file), spec);
-        if (target === adapters || target.startsWith(adapters + path.sep)) {
-          offenders.push(`${path.relative(ROOT, file)} -> ${spec}`);
-        }
-      }
-    }
-    expect(offenders).toEqual([]);
-=======
   test('a LITERAL dynamic import() is an edge the boundary rules judge', () => {
     const dir = fixture({
       'src/host/h.js': "async function load() { return import('../../services/plugin'); }\n",
@@ -673,6 +567,5 @@ describe('architecture: import boundaries', () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
->>>>>>> origin/main
   });
 });

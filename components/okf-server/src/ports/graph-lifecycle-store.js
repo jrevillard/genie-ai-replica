@@ -65,7 +65,6 @@
 /** Re-point every meta row's graph_name after a transition. Throws. */
 // refreshMetaGraphNames(repoId, graphName)
 
-<<<<<<< HEAD
 // #2903 — the port-member convention: ONE home (this file) for the member list
 // assertPort checks; the domain and the adapter both import it.
 const PORT_MEMBERS = [
@@ -82,6 +81,3 @@ const PORT_MEMBERS = [
 ];
 
 module.exports = { PORT_MEMBERS };
-=======
-module.exports = {};
->>>>>>> origin/main

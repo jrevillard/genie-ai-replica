@@ -68,7 +68,6 @@ function inDegreeMap(rows) {
  * Pure grouping over {concept_id, title, links, body, updated_at} rows.
  * Returns { groups, near_dup_complete, comparisons, cap } — groups carry
  * members (+title/body_len), the suggested keeper and the signal
-<<<<<<< HEAD
  * ('exact' | 'near'). Empty ids never reach here (the pager skips them).
  * DUPLICATE ids REFUSE the analysis (#2805): the id-keyed union-find
  * collapsed the copies into ONE group whose signal could say 'exact'
@@ -126,18 +125,6 @@ async function groupDuplicates(sha256Hex, nearDupFinder, rows, opts = {}) {
   const near = await nearDupFinder(
     rows.map((r, i) => ({
       concept_id: idOf[i],
-=======
- * ('exact' | 'near'). Empty/duplicate ids are the caller's problem.
- * The sha256 hasher and the near-duplicate finder arrive injected (C3:
- * the domain imports nothing but the port check).
- */
-function groupDuplicates(sha256Hex, nearDupFinder, rows, opts = {}) {
-  const bodyHash = (text) => sha256Hex(normalizeBody(text));
-  const nearCap = opts.nearCap || undefined;
-  const near = nearDupFinder(
-    rows.map((r) => ({
-      concept_id: norm(r.concept_id),
->>>>>>> origin/main
       body_len: String(r.body || '').length,
       body_head: String(r.body || '').slice(0, HEAD_CHARS)
     })),
@@ -145,11 +132,7 @@ function groupDuplicates(sha256Hex, nearDupFinder, rows, opts = {}) {
   );
 
   // Union-find over the two passes' groups.
-<<<<<<< HEAD
   const parent = new Map(idOf.map((id) => [id, id]));
-=======
-  const parent = new Map(rows.map((r) => [norm(r.concept_id), norm(r.concept_id)]));
->>>>>>> origin/main
   const find = (x) => {
     while (parent.get(x) !== x) {
       parent.set(x, parent.get(parent.get(x)));
@@ -165,16 +148,9 @@ function groupDuplicates(sha256Hex, nearDupFinder, rows, opts = {}) {
 
   const byHash = new Map();
   for (const r of rows) {
-<<<<<<< HEAD
     const h = hashByRow.get(r);
     if (!byHash.has(h)) byHash.set(h, []);
     byHash.get(h).push(norm(r.concept_id));
-=======
-    const id = norm(r.concept_id);
-    const h = bodyHash(r.body);
-    if (!byHash.has(h)) byHash.set(h, []);
-    byHash.get(h).push(id);
->>>>>>> origin/main
   }
   for (const [, ids] of byHash) {
     for (let i = 1; i < ids.length; i += 1) union(ids[0], ids[i]);
@@ -184,16 +160,8 @@ function groupDuplicates(sha256Hex, nearDupFinder, rows, opts = {}) {
   }
 
   const byRoot = new Map();
-<<<<<<< HEAD
   for (const r of rows) {
     const root = find(norm(r.concept_id));
-=======
-  const hashOf = new Map();
-  for (const r of rows) {
-    const id = norm(r.concept_id);
-    hashOf.set(id, bodyHash(r.body));
-    const root = find(id);
->>>>>>> origin/main
     if (!byRoot.has(root)) byRoot.set(root, []);
     byRoot.get(root).push(r);
   }
@@ -202,11 +170,7 @@ function groupDuplicates(sha256Hex, nearDupFinder, rows, opts = {}) {
   const groups = [];
   for (const members of byRoot.values()) {
     if (members.length < 2) continue;
-<<<<<<< HEAD
     const hashes = new Set(members.map((m) => hashByRow.get(m)));
-=======
-    const hashes = new Set(members.map((m) => hashOf.get(norm(m.concept_id))));
->>>>>>> origin/main
     const exactShared = members.length !== hashes.size;
     const sorted = [...members].sort((a, b) => {
       const da = inc.get(norm(a.concept_id)) || 0;
@@ -244,15 +208,12 @@ function createConceptDedup(deps) {
     store,
     jobs,
     nearDupFinder,
-<<<<<<< HEAD
     // The corpus evidence pair (#2694) - both injected, one home each:
     // listEligibleIds reads the eligible corpus, gradeLoad is
     // validation-service's SHARED grader (the report and the analysis must
     // publish the same conjunct and the same reasons).
     listEligibleIds,
     gradeLoad,
-=======
->>>>>>> origin/main
     deleteConcept,
     audit,
     logger,
@@ -272,7 +233,6 @@ function createConceptDedup(deps) {
   }
 
   async function loadDedupRows(repo_id, onProgress) {
-<<<<<<< HEAD
     // #2579 - the concept_id KEYSET, not an offset: an offset page shifts when
     // the corpus moves under it (a concept written or removed mid-load shifts
     // every page: a row read twice, or missed), and the panel could propose
@@ -291,19 +251,6 @@ function createConceptDedup(deps) {
       if (page.length < PAGE) return out;
       lastId = page[page.length - 1].concept_id;
     }
-=======
-    const out = [];
-    let offset = 0;
-    for (;;) {
-      const page = await store.loadDedupPage(repo_id, offset, PAGE);
-      out.push(...page);
-      if (onProgress) onProgress(out.length);
-      await yieldNow(); // the event loop breathes between pages
-      if (page.length < PAGE) break;
-      offset += PAGE;
-    }
-    return out;
->>>>>>> origin/main
   }
 
   async function runAnalysis(job, repo_id) {
@@ -322,15 +269,12 @@ function createConceptDedup(deps) {
       const rows = await loadDedupRows(repo_id, (done) => {
         job.progress = { phase: 'load', done, total: null };
       });
-<<<<<<< HEAD
       // #2694 - the id read starts ALONGSIDE the grouping: the walk ordering
       // the grader needs (ids read AFTER the rows) is kept, while the DB wait
       // overlaps the CPU-bound pass. The no-op catch keeps a grouping failure
       // from leaving an UNHANDLED rejection; the await below still rethrows.
       const eligibleIdsPromise = listEligibleIds(repo_id);
       eligibleIdsPromise.catch(() => {});
-=======
->>>>>>> origin/main
       job.progress = { phase: 'analyze', done: rows.length, total: rows.length };
       await yieldNow();
       // AWAIT the wrapper: withSpan (which wraps an async fn) returns a promise —
@@ -338,7 +282,6 @@ function createConceptDedup(deps) {
       // done-log threw "Cannot read properties of undefined (reading 'length')":
       // every uncached analysis died (live finding 2026-12-02, #2263).
       const analysis = await withSpan('okf.dedup.analyze', async () => groupDuplicates(sha256Hex, nearDupFinder, rows));
-<<<<<<< HEAD
       const eligibleIds = await eligibleIdsPromise;
       const grade = gradeLoad(rows, eligibleIds);
       if (!grade.load_complete) {
@@ -353,8 +296,6 @@ function createConceptDedup(deps) {
           reason: grade.load_partial_reason
         });
       }
-=======
->>>>>>> origin/main
       const result = {
         repo_id,
         version,
@@ -363,7 +304,6 @@ function createConceptDedup(deps) {
         groups: analysis.groups,
         near_dup_complete: analysis.near_dup_complete,
         comparisons: analysis.comparisons,
-<<<<<<< HEAD
         cap: analysis.cap,
         // #2694 - false when the walk did not cover every eligible row; the
         // reason names which half of the gap ('rows_missing' = an eligible
@@ -371,9 +311,6 @@ function createConceptDedup(deps) {
         // fewer rows).
         load_complete: grade.load_complete,
         load_partial_reason: grade.load_partial_reason
-=======
-        cap: analysis.cap
->>>>>>> origin/main
       };
       resultCache.set(repo_id, { version, result });
       job.progress = { phase: 'done', done: 1, total: 1 };
@@ -389,7 +326,6 @@ function createConceptDedup(deps) {
       job.status = 'error';
       job.error = err.message;
       logger.error('OKF dedup analysis failed', { repo_id, error: err.message });
-<<<<<<< HEAD
     } finally {
       // #2481: the terminal mirror is awaited so any replica's poll reads the
       // final state (the lease would otherwise read it as failed later).
@@ -402,8 +338,6 @@ function createConceptDedup(deps) {
           job_id: job.job_id
         });
       }
-=======
->>>>>>> origin/main
     }
   }
 
@@ -412,7 +346,6 @@ function createConceptDedup(deps) {
     const job = jobs.create({ repo_id });
     // Detached: the route answers 202 immediately; the poll reports progress.
     runAnalysis(job, repo_id);
-<<<<<<< HEAD
     // The arm answer is the live snapshot: jobs.get is async (the registry
     // reads a mirrored doc for the cross-replica poll), so returning it
     // verbatim would hand the route a PROMISE with no job_id on it.
@@ -420,12 +353,6 @@ function createConceptDedup(deps) {
   }
 
   async function getAnalysisJob(job_id) {
-=======
-    return jobs.get(job.job_id);
-  }
-
-  function getAnalysisJob(job_id) {
->>>>>>> origin/main
     return jobs.get(job_id);
   }
 

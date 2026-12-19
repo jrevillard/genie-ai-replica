@@ -1,5 +1,4 @@
 'use strict';
-<<<<<<< HEAD
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
 // Direct suite for the Keycloak Admin transport (#2899). The contract the
@@ -102,13 +101,12 @@ describe('adapters/http keycloak-admin', () => {
     port.invalidateTokenCache();
     expect(minter.invalidate).toHaveBeenCalledTimes(1);
   });
-=======
-// The Keycloak Admin transport: bearer injection, the reduced response shape,
-// the single 401 refresh-retry, the 502 mint failure, and the lazy minter.
-const { createKeycloakAdmin } = require('../../src/adapters/http/keycloak-admin');
+});
 
-const CONSTS = { keycloakUrl: 'https://kc', keycloakRealm: 'genie', clientId: 'cid', clientSecret: 'sec' };
-
+// ---------------------------------------------------------------------------
+// The same transport driven through a token-sequence minter and a recording
+// fetch: the reduced shape, the single refresh-retry, the 502 and the lazy
+// minter.
 function makeMinter(tokens = ['t1', 't2']) {
   let i = 0;
   return {
@@ -128,7 +126,7 @@ function fakeFetch(responses) {
   return { impl, calls };
 }
 
-test('call injects the bearer, serializes the body, and returns the reduced shape', async () => {
+test('call (fake fetch) injects the bearer, serializes the body, and returns the reduced shape', async () => {
   const minter = makeMinter();
   const fetch = fakeFetch([{ ok: true, status: 200, body: '{"a":1}' }]);
   const admin = createKeycloakAdmin({
@@ -141,7 +139,7 @@ test('call injects the bearer, serializes the body, and returns the reduced shap
   expect(res).toEqual({ ok: true, status: 200, text: expect.any(Function) });
   expect(await res.text()).toBe('{"a":1}');
   const [{ url, options }] = fetch.calls;
-  expect(url).toBe('https://kc/admin/realms/genie/users');
+  expect(url).toBe('https://kc.example/admin/realms/genie/users');
   expect(options.headers.Authorization).toBe('Bearer t1');
   expect(options.body).toBe(JSON.stringify({ name: 'x' }));
 });
@@ -162,7 +160,7 @@ test('a 401 retries ONCE after invalidating the minter, then gives up', async ()
   expect(fetch.calls[1].options.headers.Authorization).toBe('Bearer t2'); // the replay mints FRESH
 });
 
-test('a mint failure is the historical 502, logged', async () => {
+test('a mint failure is the historical 502, logged (fake fetch)', async () => {
   const logger = { error: jest.fn() };
   const admin = createKeycloakAdmin({
     fetchImpl: jest.fn(),
@@ -179,7 +177,7 @@ test('a mint failure is the historical 502, logged', async () => {
   expect(logger.error).toHaveBeenCalled();
 });
 
-test('the minter is built LAZILY, once, and invalidateTokenCache reaches it', async () => {
+test('the minter is built LAZILY, once, and invalidateTokenCache reaches it (fake fetch)', async () => {
   const minter = makeMinter();
   const createMinter = jest.fn(() => minter);
   const admin = createKeycloakAdmin({
@@ -209,5 +207,4 @@ test('a null body is not sent, and a 404 is returned (the domain decides)', asyn
   const res = await admin.call('GET', '/missing');
   expect(res.status).toBe(404);
   expect(fetch.calls[0].options.body).toBeUndefined();
->>>>>>> origin/main
 });

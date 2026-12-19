@@ -89,6 +89,21 @@ function createLlmWindowService({
     return coerceWindow(env.DATAPREP_MAX_MODEL_LEN);
   }
 
+  /** The model the derivation resolves the window FOR: the model dataprep's
+   * generation requests name (DATAPREP_CONTEXTUAL_MODEL when set,
+   * VLLM_MODEL_ID otherwise, none when neither knob is set — the generation
+   * names the first-listed model, whose window plain discovery answers).
+   * The ceiling and dataprep's document-context budget must answer the SAME
+   * window for the same endpoint (#2888): on a multi-model gateway a
+   * first-listed pick here would derive the concept ceiling from one model's
+   * window while dataprep sizes its budget from another's.
+   *
+   * @returns {string|null} the model id, or null when neither knob is set
+   */
+  function contextualModel() {
+    return (env.DATAPREP_CONTEXTUAL_MODEL || '').trim() || (env.VLLM_MODEL_ID || '').trim() || null;
+  }
+
   /** Record a resolved window and log the STATE CHANGE (not every poll). */
   function applyWindow(window, source, error) {
     const changed = state.window !== window || state.source !== source;
@@ -133,7 +148,7 @@ function createLlmWindowService({
     }
 
     try {
-      const result = await getServedWindow(base, { apiKey: credentialForBase(base) });
+      const result = await getServedWindow(base, { apiKey: credentialForBase(base), model: contextualModel() });
       if (result.window !== null && result.window !== undefined) {
         const source = result.stale ? WINDOW_SOURCES.STALE : WINDOW_SOURCES.DISCOVERED;
         applyWindow(result.window, source, null);

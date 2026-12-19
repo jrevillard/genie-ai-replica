@@ -1,5 +1,4 @@
 'use strict';
-<<<<<<< HEAD
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
 // Direct suite for the edge-store adapter (#2899). The contract the author
@@ -70,13 +69,10 @@ describe('adapters/arangodb edge-store', () => {
     await db.collection('g1_LINKS_TO').save({ _key: 'k1', created_at: 't1' });
     await expect(store.fetchEdgeCreatedAt('g1', 'k1')).resolves.toMatchObject({ created_at: 't1' });
   });
-=======
-// The edge-store adapter's own contracts. Two legacy swallows travel with
-// the move (a removal race, a first-write read) - this suite pins their
-// exact breadth so a future edit cannot silently widen them, plus every
-// query's binds.
-const { createEdgeStore } = require('../../src/adapters/arangodb/edge-store');
+});
 
+// ---------------------------------------------------------------------------
+// The legacy swallows and bind exactness, driven against a recording fake db.
 const REPO = 'repo-1';
 
 function fakeDb() {
@@ -131,7 +127,7 @@ test('every read binds the repo id it filters on (never interpolates it)', async
   expect(parser.binds).toEqual({ src: 'ent/1' });
 });
 
-test('the saves carry the overwrite options the writes rely on', async () => {
+test('the saves carry the overwrite options the writes rely on (fake db)', async () => {
   const db = fakeDb();
   const store = createEdgeStore({ getDb: async () => db });
   await store.saveEntity('g', { k: 1 });
@@ -168,5 +164,4 @@ test('removeEdgeByKey swallows any removal failure (pinned as-is)', async () => 
     }
   });
   await expect(store.removeEdgeByKey('g', 'e1')).resolves.toBeUndefined();
->>>>>>> origin/main
 });

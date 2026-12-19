@@ -18,17 +18,6 @@ describe('repository model: the pure seams', () => {
     const enc = encodeCursor('2026-12-14T00:00:00.000Z', 'repo-1');
     expect(decodeCursor(enc)).toEqual({ ts: '2026-12-14T00:00:00.000Z', id: 'repo-1' });
     expect(() => decodeCursor('not-base64url!!')).toThrow(RepoError);
-<<<<<<< HEAD
-    // The degenerate-cursor refusal (#2900): an empty ts or id is INVALID, not
-    // "no filter" — a cursor carrying '' would replay page 1 forever.
-    expect(() => decodeCursor(Buffer.from(JSON.stringify({ ts: '', id: 'x' })).toString('base64url'))).toThrow(
-      RepoError
-    );
-    expect(() => decodeCursor(Buffer.from(JSON.stringify({ ts: 'x', id: '' })).toString('base64url'))).toThrow(
-      RepoError
-    );
-=======
->>>>>>> origin/main
     try {
       decodeCursor(Buffer.from(JSON.stringify({ ts: 3, id: 'x' })).toString('base64url'));
       throw new Error('should have thrown');
@@ -39,8 +28,6 @@ describe('repository model: the pure seams', () => {
     }
   });
 
-<<<<<<< HEAD
-=======
   test('an empty ts or id is INVALID, not "no filter" (the replay-page-1 guard)', () => {
     // A cursor carrying '' would make the adapter skip its cursor predicate
     // and replay page 1 forever (the !1491 review round).
@@ -59,7 +46,6 @@ describe('repository model: the pure seams', () => {
     }
   });
 
->>>>>>> origin/main
   test('toResponse strips arango internals and the topic-link cursor/lease (#2196)', () => {
     const doc = {
       _id: 'okf_repositories/1',

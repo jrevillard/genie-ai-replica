@@ -77,12 +77,8 @@ const mockDb = require('../shared-lib/db-connection-service').__mockDb;
 const retrievalConfigService = require('../services/retrieval-config-service');
 const { deriveScopeAuthz, resolveGraphSet } = require('../services/authz-resolver-service');
 const { callerMayTraverseRepo } = require('../services/access-control-service');
-<<<<<<< HEAD
 const { createDriver } = require('./helpers/controller-driver');
-const controller = require('../controllers/repository-controller');
-=======
 const controller = require('../src/host/composition').createRepositoryController();
->>>>>>> origin/main
 const repoService = require('../services/repository-service');
 
 function servingRow(overrides) {

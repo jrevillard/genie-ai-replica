@@ -175,6 +175,11 @@ function createVllmModelCache({ get, sha256Hex, logger, env, now, random }) {
   // seam (URL / credential construction) has no window — one line per
   // failure signature, ever, is the same flood rule as malformed above.
   const _softWarned = new Set();
+  // Named-model window gaps already warned about (endpoint|model|gap): the
+  // resolution runs per probe (TTL-cached, one per refresh interval) — a
+  // persistent gap must not become a warn per refresh. Same shape as the
+  // malformed-pair set: bounded by COUNT, at the warn site.
+  const _namedWindowWarned = new Set();
 
   /** The deployer pin, both spellings. Each spelling is trimmed BEFORE the
    * fallback so a whitespace-only VLLM_LLM_MODEL_ID cannot shadow a valid
@@ -293,9 +298,12 @@ function createVllmModelCache({ get, sha256Hex, logger, env, now, random }) {
       const entry = list[0] || null;
       const id = typeof entry === 'string' ? entry : entry && typeof entry.id === 'string' ? entry.id : null;
       if (id) {
-        // First entry is the rule (single-model vLLM — Python parity), but a
-        // multi-model gateway makes it an arbitrary pick: make the ambiguity
-        // visible instead of silently chatting with, say, an embedder.
+        // First entry is the rule for the model ID (single-model vLLM — the
+        // Python twin's get_model_id), but a multi-model gateway makes it an
+        // arbitrary pick: make the ambiguity visible instead of silently
+        // chatting with, say, an embedder. The WINDOW is not an arbitrary
+        // pick any more: it resolves per the model the consumer names (see
+        // getServedWindow's `model`).
         if (list.length > 1) {
           logger.warn('vllm_model_cache.multi_model_endpoint', {
             url,
@@ -304,12 +312,19 @@ function createVllmModelCache({ get, sha256Hex, logger, env, now, random }) {
             note: 'first listed model used — pin the model if that is not the chat model'
           });
         }
-        // The served CONTEXT WINDOW rides the SAME probe (the Python twin's
+        // The served CONTEXT WINDOWS ride the SAME probe (the Python twin's
         // "one HTTP call serves both values"): `max_model_len` is a vLLM
-        // extension to the OpenAI /v1/models payload, and the entry that
-        // carries it is the one we just read. A strict OpenAI-compatible
-        // provider omits it — the window is then unknown, not zero.
-        return { id, window: coerceWindow(entry && entry.max_model_len) };
+        // extension to the OpenAI /v1/models payload, and the map carries
+        // every listed entry's coerced value keyed by id — the per-model
+        // lookup the ceiling derivation resolves (#2888, the mirror of
+        // core.model_cache.py's computed `_windows`). A strict
+        // OpenAI-compatible provider omits the field — the window is then
+        // unknown, not zero.
+        const windows = {};
+        for (const item of list) {
+          if (item && typeof item.id === 'string') windows[item.id] = coerceWindow(item.max_model_len);
+        }
+        return { id, window: coerceWindow(entry && entry.max_model_len), windows };
       }
       // No inner warn line: the outer probe_failed catch below carries this
       // exact message — one incident must be one line in VL, not two.
@@ -369,19 +384,112 @@ function createVllmModelCache({ get, sha256Hex, logger, env, now, random }) {
    * means; the ceiling's fallback ladder (#1205) turns it into the static
    * default with a loud warning.
    *
-   * @returns {Promise<{window: number|null, stale: boolean, error: Error|null}>}
+   * `model` (#2888): the model the consumer's requests name. When one is
+   * given, its OWN entry answers — the exact id first, then the
+   * un-namespaced alias — and the first-listed entry's window serves only as
+   * the fallback, loudly (the mirror of core.model_cache.py's
+   * resolve_serving_window posture: the ceiling and dataprep's document-
+   * context budget must never answer different windows for the same
+   * endpoint). `reason` names what answered — 'named', 'first-listed',
+   * 'ambiguous' (the Python twin's consumer vocabulary; both gap flavors
+   * that fall back read 'first-listed'), or null when nothing was known.
+   *
+   * @returns {Promise<{window: number|null, stale: boolean, error: Error|null, reason: string|null}>}
    *   `window` null = unknown; `stale` true = served from the last-known
    *   value after a failed probe (stale beats broken).
    */
-  async function getServedWindow(baseUrl, { timeoutMs, apiKey, quiet = true } = {}) {
+  async function getServedWindow(baseUrl, { timeoutMs, apiKey, quiet = true, model } = {}) {
     try {
       const outcome = await sharedProbe(baseUrl, { timeoutMs, apiKey, quiet });
-      return { window: outcome.window, stale: Boolean(outcome.stale), error: outcome.err };
+      const answer = { window: outcome.window ?? null, stale: Boolean(outcome.stale), error: outcome.err };
+      // Nothing usable known — the Python twin's "fallback" tier (a null
+      // first-listed window IS the no-answer posture): no reason, no gap
+      // warn. An EMPTY windows map is nothing known too (a proxy listing
+      // bare-string ids is a payload-shape problem, not proof the named
+      // model is absent — the twin answers 'unknown' for a falsy map). The
+      // consumer's ladder owns what null means.
+      if (!model || !outcome.windows || Object.keys(outcome.windows).length === 0) {
+        return { ...answer, reason: answer.window === null ? null : 'first-listed' };
+      }
+      // openAiModelsUrl carries the base-completion rule (the trailing-slash
+      // strip included): the models URL the gap keys name is the SAME string
+      // the probe cache-keys on, derived once, here.
+      const modelsUrl = openAiModelsUrl(baseUrl);
+      const { key, gap, candidates } = resolveWindowKey(outcome.windows, model);
+      if (key !== null && outcome.windows[key] != null) {
+        // The gap CLOSED for this model: drop its latch signatures (the
+        // Python twin's _refresh_endpoint_warnings) so a gap that closes and
+        // later returns warns again instead of staying quiet for the
+        // process lifetime.
+        if (_namedWindowWarned.size > 0) {
+          for (const signature of _namedWindowWarned) {
+            if (signature.startsWith(`${modelsUrl}|${model}|`)) _namedWindowWarned.delete(signature);
+          }
+        }
+        return { ...answer, window: outcome.windows[key], reason: 'named' };
+      }
+      // The named model has no usable window of its own (unlisted, its base
+      // name fits several ids, or its value cannot serve): the FIRST-listed
+      // entry's window serves — the Python twin's posture — and the gap is
+      // visible, once per (endpoint, model, gap).
+      const why = gap || 'unusable';
+      warnNamedWindowGap(modelsUrl, model, why, why === 'ambiguous' ? candidates : []);
+      return {
+        ...answer,
+        reason: answer.window === null ? null : why === 'ambiguous' ? 'ambiguous' : 'first-listed'
+      };
     } catch (e) {
       // sharedProbe only throws when NOTHING was ever known and the caller
       // asked for the loud path; the window path treats that as "unknown".
-      return { window: null, stale: false, error: e };
+      return { window: null, stale: false, error: e, reason: null };
     }
+  }
+
+  /** The id naming `model` in a windows map, and the gap when none does: the
+   * exact id first, then the alias a deployment's naming produces — the
+   * payload lists a namespaced id ("ibm-granite/granite-4.1-8b") while the
+   * env names the bare base ("granite-4.1-8b"). A namespaced request matches
+   * only its exact id (two namespaces are two models), and an un-namespaced
+   * request fitting several ids is ambiguous: no key, no guess. The mirror
+   * of core.model_cache.py's _resolve_window_key.
+   *
+   * @param {Object<string, number|null>} windows the probed windows, keyed by id
+   * @param {string} model the model the consumer's requests name
+   * @returns {{key: string|null, gap: string|null, candidates: string[]}}
+   *   `key` the id whose window answers; null with `gap` 'unlisted' or
+   *   'ambiguous' when the lookup has no single answer.
+   */
+  function resolveWindowKey(windows, model) {
+    if (Object.prototype.hasOwnProperty.call(windows, model)) return { key: model, gap: null, candidates: [] };
+    if (String(model).includes('/')) return { key: null, gap: 'unlisted', candidates: [] };
+    const candidates = Object.keys(windows)
+      .filter((id) => id.slice(id.lastIndexOf('/') + 1) === model)
+      .sort();
+    if (candidates.length === 1) return { key: candidates[0], gap: null, candidates: [] };
+    if (candidates.length > 1) return { key: null, gap: 'ambiguous', candidates };
+    return { key: null, gap: 'unlisted', candidates: [] };
+  }
+
+  /** The one line a named-model gap gets: what was named, why its own entry
+   * could not answer, and what served instead. The Python twin's
+   * _warn_missing_model, keyed the same way (endpoint, model, reason). */
+  function warnNamedWindowGap(modelsUrl, model, gap, candidates) {
+    const signature = `${modelsUrl}|${model}|${gap}`;
+    if (_namedWindowWarned.has(signature)) return;
+    _namedWindowWarned.add(signature);
+    pruneOldest(_namedWindowWarned);
+    logger.warn('vllm_model_cache.named_model_window_gap', {
+      url: modelsUrl,
+      model,
+      gap,
+      ...(candidates.length ? { candidates } : {}),
+      note:
+        gap === 'ambiguous'
+          ? "the named model's base name fits several ids — the first-listed entry's window served"
+          : gap === 'unusable'
+            ? "the named model's max_model_len cannot serve as a window — the first-listed entry's window served"
+            : 'the named model is not listed — the first-listed entry\'s window served'
+    });
   }
 
   /** The shared probe chain: one probe serves the id AND the window (the
@@ -389,7 +497,7 @@ function createVllmModelCache({ get, sha256Hex, logger, env, now, random }) {
    * object every awaiter unwraps identically. */
   async function sharedProbe(baseUrl, { timeoutMs, apiKey, quiet = false } = {}) {
     const base = String(baseUrl || '').replace(/\/+$/, '');
-    if (!base) return { id: null, window: null, stale: false, err: null };
+    if (!base) return { id: null, window: null, windows: null, stale: false, err: null };
     // Cache key = the NORMALIZED probe URL + a HASH of the credential:
     // gateways can filter /v1/models per key, so two configs on one base
     // must never resolve each other's model — and two spellings of one base
@@ -400,7 +508,7 @@ function createVllmModelCache({ get, sha256Hex, logger, env, now, random }) {
     const cacheKey = `${modelsUrl}|${credentialHash(apiKey)}`;
     const entry = _cache.get(cacheKey);
     if (entry && cacheEntryIsFresh(entry.ts)) {
-      return { id: entry.id, window: entry.window ?? null, stale: false, err: null };
+      return { id: entry.id, window: entry.window ?? null, windows: entry.windows ?? null, stale: false, err: null };
     }
 
     // Concurrent callers share ONE probe — per probe BUDGET and probe CLASS
@@ -423,7 +531,7 @@ function createVllmModelCache({ get, sha256Hex, logger, env, now, random }) {
         // stale beats broken — the last-known id AND window, served without a
         // new probe (the window path reads the same stale entry the id path
         // serves, so the two can never disagree about what is known).
-        return { id: entry.id, window: entry.window ?? null, stale: true, err: null };
+        return { id: entry.id, window: entry.window ?? null, windows: entry.windows ?? null, stale: true, err: null };
       }
       // A COPY per caller: the stored stub would otherwise be thrown — and
       // travel to unrelated requests — as one shared, mutable Error whose
@@ -452,10 +560,10 @@ function createVllmModelCache({ get, sha256Hex, logger, env, now, random }) {
           // delete+set: the refreshed entry becomes the newest, so the
           // count-bounded prune drops the OLDEST one first.
           _cache.delete(cacheKey);
-          _cache.set(cacheKey, { id: probed.id, window: probed.window, ts: now() });
+          _cache.set(cacheKey, { id: probed.id, window: probed.window, windows: probed.windows, ts: now() });
           _negative.delete(probeKey);
           _inflight.delete(probeKey);
-          return { id: probed.id, window: probed.window, stale: false, err: null };
+          return { id: probed.id, window: probed.window, windows: probed.windows, stale: false, err: null };
         })
         .catch((err) => {
           // Stored SANITIZED: the axios error retains the request config —
@@ -490,6 +598,7 @@ function createVllmModelCache({ get, sha256Hex, logger, env, now, random }) {
           return {
             id: serving ? serving.id : null,
             window: serving ? (serving.window ?? null) : null,
+            windows: serving ? (serving.windows ?? null) : null,
             stale: Boolean(serving),
             err
           };
@@ -818,6 +927,7 @@ function createVllmModelCache({ get, sha256Hex, logger, env, now, random }) {
     _negative.clear();
     _malformedWarned.clear();
     _softWarned.clear();
+    _namedWindowWarned.clear();
     _inflight.clear();
   }
   return {

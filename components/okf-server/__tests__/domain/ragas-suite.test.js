@@ -74,6 +74,7 @@ function make(over = {}) {
     rerankTexts,
     getServiceToken: async () => 'token',
     sidecar: sidecarStub,
+    runLease: require('../../src/host/http/lib/run-lease'),
     nowMs: () => 1000,
     nowIso: () => '2026-01-01T00:00:00.000Z',
     env: {},

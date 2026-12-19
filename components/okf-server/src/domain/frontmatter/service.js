@@ -985,8 +985,9 @@ function createFrontmatterService(deps) {
   // timeout: gateway, proxy and browser each impose their own shorter
   // clock. Suggest therefore runs as the Lab's standard 202+poll job: the
   // route starts the job, the UI polls, and the model gets minutes, not
-  // seconds. Jobs live in the SHARED in-memory registry (job-registry.js —
-  // single-replica service; the bulk-PII job uses the same one).
+  // seconds. Jobs live in the SHARED registry (job-registry.js). #2481: the
+  // registry is backed by the job DOC in ArangoDB, so a poll on a second
+  // replica reads the same job instead of 404ing.
   const suggestJobs = createJobRegistry({ prefix: 'sg' });
   const SUGGEST_LLM_TIMEOUT_MS = 300000; // 5 min — thinking models get room
 
@@ -1010,12 +1011,18 @@ function createFrontmatterService(deps) {
         job.error = e.message || String(e);
       } finally {
         job.finished_at = new Date().toISOString();
+        // The terminal mirror is awaited: the poll on ANY replica must read
+        // the final state, not a 'running' doc (the lease would eventually
+        // read it as failed, but the honest answer is the job's own outcome).
+        if ((await suggestJobs.settle(job, { immediate: true })) === false) {
+          logger.warn('OKF suggest: terminal state not yet mirrored to the shared doc', { job_id: job.job_id });
+        }
       }
     })();
     return { ...job };
   }
 
-  function getSuggestJob(id) {
+  async function getSuggestJob(id) {
     return suggestJobs.get(id);
   }
 

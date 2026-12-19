@@ -57,7 +57,7 @@ function freshApp(envValue) {
   // fresh registry): the resolver answers 200 so the budget tests observe
   // the limiter, not the store.
   const keycloak = require('../shared-lib/keycloak-auth-service');
-  const { createApp } = require('../index');
+  const { createApp } = require('../src/host/main');
   return {
     app: createApp(),
     /** Authenticate subsequent requests as this subject. */

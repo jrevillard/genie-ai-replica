@@ -152,14 +152,10 @@ jest.mock('../services/scope-authz-service', () => {
   };
 });
 
-<<<<<<< HEAD
 const { createDriver } = require('./helpers/controller-driver');
-const controller = require('../controllers/repository-controller');
-=======
 const controller = require('../src/host/composition').createRepositoryController();
 const producerService = require('../src/host/composition').producerService;
 jest.spyOn(producerService, 'startDocumentsConversion').mockResolvedValue({});
->>>>>>> origin/main
 const repoService = require('../services/repository-service');
 const conformanceService = require('../services/conformance-service');
 const headTestService = require('../src/host/composition').headTestService;

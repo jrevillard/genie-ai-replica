@@ -18,6 +18,9 @@
  */
 'use strict';
 
-const ELIGIBLE_ROW = 'm.repo_id == @r AND m.index_status != "rejected"';
+// The constant's ONE home is the domain (src/domain/eligible-row.js): the
+// domain readers and the adapter import it there, and this path stays for
+// the host-side importers (the pager, composition).
+const { ELIGIBLE_ROW } = require('../../../domain/eligible-row');
 
 module.exports = { ELIGIBLE_ROW };

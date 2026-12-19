@@ -49,7 +49,7 @@
  */
 'use strict';
 
-const dbService = require('../shared-lib/db-connection-service');
+const dbService = require('../../../../shared-lib/db-connection-service');
 // The predicate is a LEAF constant (#2698): both this pager and
 // concept-meta-service (its public owner) import the same string.
 const { ELIGIBLE_ROW } = require('./eligible-row');

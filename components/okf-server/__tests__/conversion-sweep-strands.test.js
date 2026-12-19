@@ -36,7 +36,7 @@ jest.mock('../shared-lib/tracing', () => ({
 const ARM_COLLECTION = 'okf_conversion_arms';
 const REPOS = 'okf_repositories';
 
-const runLease = require('../lib/run-lease');
+const runLease = require('../src/host/http/lib/run-lease');
 const {
   canonicalClauseSet,
   leasePredicate,

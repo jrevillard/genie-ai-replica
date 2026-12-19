@@ -1,5 +1,4 @@
 'use strict';
-<<<<<<< HEAD
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
 // Direct suite for the crawl-conversion-store adapter (#2899). The
@@ -12,7 +11,7 @@
 const { createMockDb } = require('../mocks/arango-mock');
 const { unboundValuePlaceholders, captureQueries } = require('../helpers/bind-coverage');
 const { createCrawlConversionStore } = require('../../src/adapters/arangodb/crawl-conversion-store');
-const runLease = require('../../lib/run-lease');
+const runLease = require('../../src/host/http/lib/run-lease');
 
 const TERMINAL = ['failed', 'served', 'cancelled'];
 const FIELD = runLease.LEASE_FIELD.CONVERSION;
@@ -159,12 +158,11 @@ describe('adapters/arangodb crawl-conversion-store', () => {
     await db.collection('okf_repositories').save({ repo_id: 'r9', name: 'N' });
     await expect(store.fetchRepoDoc('r9')).resolves.toMatchObject({ repo_id: 'r9' });
   });
-=======
-// The crawl-conversion store: the MERGE patch (never a replace), the
-// TERMINAL-based boot sweep (enumerate terminal, never active - the
-// 2026-10-12 lesson), the source stamp and the repo read.
-const { createCrawlConversionStore } = require('../../src/adapters/arangodb/crawl-conversion-store');
+});
 
+// ---------------------------------------------------------------------------
+// The extended statements' own contracts (fake-db driven): the MERGE text,
+// the narrowed stamp bind set, the TERMINAL-based boot sweep.
 const REPO = 'repo-1';
 
 function fakeDb() {
@@ -233,5 +231,4 @@ test('sweepInterrupted excludes the TERMINAL states it is given (never a list of
   expect(aql).toContain('r.conversion.status NOT IN @terminal');
   expect(aql).toContain("status: 'failed'");
   expect(aql).toContain("code: 'CONVERSION_FAILED'");
->>>>>>> origin/main
 });

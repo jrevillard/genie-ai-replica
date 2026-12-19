@@ -1,5 +1,3 @@
-'use strict';
-<<<<<<< HEAD
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
 // Direct suite for the arangodb absence classifiers (#2899). These route
@@ -8,11 +6,19 @@
 // normal absence as a 500. The deliberate exclusions are the contract:
 // 1203 (collection not found) is NOT document absence, and 404 alone is not
 // absence without the server's own 'no match' message.
+//
+// The adapter tool dir's shared helpers: the duplicate-collection rule and
+// the fetch-with-absence read. Each contract is pinned in both directions
+// (the swallowed case AND the rethrown one) so a guard cannot regress to
+// swallow-all or to a dead condition.
 const {
   isArangoNotFound,
   isArangoConflict,
   isArangoCollectionNotFound,
-  isArangoUniqueViolation
+  isArangoUniqueViolation,
+  isDuplicateCollection,
+  fetchDocOrNull,
+  createCollectionIfAbsent
 } = require('../../src/adapters/arangodb/absence');
 
 describe('adapters/arangodb absence classifiers', () => {
@@ -65,17 +71,6 @@ describe('adapters/arangodb absence classifiers', () => {
     expect(isArangoUniqueViolation(null)).toBe(false);
   });
 });
-=======
-// The adapter tool dir's shared helpers: the duplicate-collection rule and
-// the fetch-with-absence read. Each contract is pinned in both directions
-// (the swallowed case AND the rethrown one) so a guard cannot regress to
-// swallow-all or to a dead condition.
-const {
-  isDuplicateCollection,
-  fetchDocOrNull,
-  isArangoUniqueViolation,
-  createCollectionIfAbsent
-} = require('../../src/adapters/arangodb/absence');
 
 describe('isDuplicateCollection', () => {
   test('1207 by errorNum (the arangojs shape carries it)', () => {
@@ -157,4 +152,3 @@ describe('createCollectionIfAbsent', () => {
     });
   });
 });
->>>>>>> origin/main

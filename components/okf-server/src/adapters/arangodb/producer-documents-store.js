@@ -12,11 +12,7 @@
 // (SOURCE_REPO_VANISHED / SOURCE_STAMP_FAILED) is the DOMAIN's; a real
 // fault THROWS.
 
-<<<<<<< HEAD
 const { isArangoNotFound } = require('./absence');
-=======
-const { fetchDocOrNull } = require('./absence');
->>>>>>> origin/main
 
 const COLLECTION = 'okf_repositories';
 
@@ -35,8 +31,6 @@ function createProducerDocumentsStore({ getDb }) {
     return previous === undefined ? null : previous;
   }
 
-<<<<<<< HEAD
-=======
   async function closeConversionIfOwned(repoId, startedAt, patch, restore, now) {
     const db = await getDb();
     const cursor = await db.query(
@@ -52,7 +46,6 @@ function createProducerDocumentsStore({ getDb }) {
     return !!(rows && rows.length);
   }
 
->>>>>>> origin/main
   async function patchConversion(repoId, patch, now) {
     const db = await getDb();
     await db.query(
@@ -65,7 +58,6 @@ function createProducerDocumentsStore({ getDb }) {
 
   async function fetchRepoDoc(repoId) {
     const db = await getDb();
-<<<<<<< HEAD
     let repo = null;
     try {
       repo = await db.collection(COLLECTION).document(repoId);
@@ -73,9 +65,6 @@ function createProducerDocumentsStore({ getDb }) {
       if (!isArangoNotFound(err)) throw err;
     }
     return repo;
-=======
-    return fetchDocOrNull(db, COLLECTION, repoId);
->>>>>>> origin/main
   }
 
   async function repoDocExists(key, db) {
@@ -129,10 +118,7 @@ function createProducerDocumentsStore({ getDb }) {
 
   return {
     patchConversionReturningOld,
-<<<<<<< HEAD
-=======
     closeConversionIfOwned,
->>>>>>> origin/main
     patchConversion,
     fetchRepoDoc,
     repoDocExists,

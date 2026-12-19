@@ -10,11 +10,8 @@
 // handles, exactly the legacy shape. Every op answers a plain value and
 // THROWS on a real fault — the domain owns the failure vocabulary.
 
-<<<<<<< HEAD
-=======
 const { isArangoCollectionNotFound } = require('./absence');
 
->>>>>>> origin/main
 function createIngestStore({ getDb, aql }) {
   // arangojs 8 reports AQL write counts at extra.stats.writesExecuted
   // (NOT extra.deleted — the pre-hexagon read was always 0, #2660: the
@@ -102,17 +99,12 @@ function createIngestStore({ getDb, aql }) {
           // Truncate (faster than REMOVE each row; both are fine since the
           // collection will be re-populated by the worker).
           await c.truncate();
-<<<<<<< HEAD
-        } catch {
-          /* collection may not exist yet on a fresh repo — that's fine */
-=======
         } catch (err) {
           // Only a MISSING collection is expected (a fresh repo has no graph
           // collections yet — the worker re-creates them). Every other fault
           // propagates: a swallow-all here would eat connection refusals and
           // throttles mid-sweep (#2899 — absence-vs-fault, both directions).
           if (!isArangoCollectionNotFound(err)) throw err;
->>>>>>> origin/main
         }
       }
     }

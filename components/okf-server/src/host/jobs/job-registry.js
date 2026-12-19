@@ -30,11 +30,10 @@
  *    one, so a burst of finished jobs cannot squeeze an active one out;
  *  - get() returns a SHALLOW COPY — a poller can never mutate the live entry.
  */
-<<<<<<< HEAD:components/okf-server/services/job-registry.js
 const nodeCrypto = require('node:crypto');
 const os = require('node:os');
 
-const { isExpectedAbsence } = require('../shared-lib/arango-absence');
+const { isExpectedAbsence } = require('../../../shared-lib/arango-absence');
 
 const JOBS_COLLECTION = 'okf_async_jobs';
 
@@ -86,23 +85,14 @@ const LEASE_RENEW_AQL =
   'UPDATE d WITH { owner: { instance: @instance, at: @at }, expires_at: @expires_at } IN ' +
   JOBS_COLLECTION;
 
-=======
->>>>>>> origin/main:components/okf-server/src/domain/import/job-registry.js
 /**
  * @param {object} opts
  * @param {string} opts.prefix  job-id prefix, one per registry (sg/bp/dd/…)
  * @param {number} [opts.cap]   max live jobs before finished ones prune (default 100)
-<<<<<<< HEAD:components/okf-server/services/job-registry.js
  * @param {object|Function} [opts.db]  ArangoDB handle (or an async resolver for it);
  *   with it the job docs are the durable, cross-replica truth
  */
 function createJobRegistry({ prefix, cap = 100, db = null }) {
-=======
- * @param {() => string} opts.mintSuffix  the random id suffix (R1: the crypto
- *   never enters the domain — the caller injects it, truncation included)
- */
-function createJobRegistry({ prefix, cap = 100, mintSuffix }) {
->>>>>>> origin/main:components/okf-server/src/domain/import/job-registry.js
   const jobs = new Map();
   const dbHandle = async () => (typeof db === 'function' ? db() : db);
   const timers = new Map(); // job_id -> pending debounce timeout
@@ -250,13 +240,8 @@ function createJobRegistry({ prefix, cap = 100, mintSuffix }) {
     /** Create + register a running job. Returns the LIVE object (the caller's
      * worker writes onto it); routes hand pollers the get() copy instead. */
     create(seed = {}) {
-<<<<<<< HEAD:components/okf-server/services/job-registry.js
       const id = `${prefix}${Date.now()}-${nodeCrypto.randomUUID().slice(0, 6)}`;
       const job = { job_id: id, status: 'running', started_at: nowIso(), ...seed };
-=======
-      const id = `${prefix}${Date.now()}-${mintSuffix()}`;
-      const job = { job_id: id, status: 'running', started_at: new Date().toISOString(), ...seed };
->>>>>>> origin/main:components/okf-server/src/domain/import/job-registry.js
       jobs.set(id, job);
       if (jobs.size > cap) {
         for (const [k, v] of jobs) {

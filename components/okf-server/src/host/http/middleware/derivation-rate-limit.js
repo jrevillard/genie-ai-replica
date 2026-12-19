@@ -51,7 +51,7 @@
 // exposure, not this budget's — counting refused spend would hand the
 // tokenless flood a starvation lever again.
 const rateLimit = require('express-rate-limit');
-const { parsePositiveInt } = require('../shared-lib/validation-utils');
+const { parsePositiveInt } = require('../../../../shared-lib/validation-utils');
 
 const DERIVATION_PATH = '/api/okf/authz/graphs';
 const DERIVATION_PATH_SLASH = `${DERIVATION_PATH}/`;

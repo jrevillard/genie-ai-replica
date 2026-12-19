@@ -40,6 +40,8 @@
 //
 'use strict';
 
+const { ELIGIBLE_ROW } = require('../eligible-row');
+
 // DOMAIN-INTERNAL imports (C1-legal): the bounded sanitizer, the shared
 // vocabulary (CONTENT_TYPES — the reserved root type is deliberately not
 // offered), the slug rule and the ONE chat-URL rule.
@@ -232,8 +234,16 @@ function hasLabels(meta) {
  * in the database (COLLECT WITH COUNT — no documents crossing the wire). Runs
  * once per pass, at the terminal write: the mid-pass numbers are seeded and
  * incremented from ground truth already in hand, so no tick needs a re-scan. */
+// The eligible-row predicate (#2698): a repository's curatable meta rows.
+// The host pager (src/host/http/lib/eligible-row.js) carries the same string
+// for its own consumers; the domain does not import host code, so it states
+// it ONCE here and both queries below compose it.
+// Rows per keyset page (#2695): the whole eligible corpus is read in bounded
+// passes, so one large repository never materializes every meta document.
+const META_PAGE = 400;
+
 const LABELLED_COUNT_AQL =
-  'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" ' +
+  `FOR m IN okf_concepts_meta FILTER ${ELIGIBLE_ROW} ` +
   'FILTER !m.is_index && IS_ARRAY(m.labels) && LENGTH(m.labels) > 0 ' +
   'COLLECT WITH COUNT INTO labelled RETURN labelled';
 
@@ -377,12 +387,29 @@ function createLlmCuration({
       injection_flagged: 0
     };
     const db = await getDb('default');
-    const rows = await (
-      await db.query(
-        'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" SORT m.concept_id RETURN m',
-        { r: repo.repo_id }
-      )
-    ).all();
+    // Through a keyset pager (#2695): the whole eligible corpus in bounded
+    // passes. The columns are what this pass reads: the prompt (title, body),
+    // the keyword labeler (summary, body) and the row's own identity and state
+    // (type, is_index, labels, _key for the write). The cursor is concept_id,
+    // unique per repository (the deployment's unique index) and ordered by the
+    // database, never re-derived in JavaScript.
+    const rows = [];
+    let lastId = '';
+    for (;;) {
+      const page = await (
+        await db.query(
+          `FOR m IN okf_concepts_meta FILTER ${ELIGIBLE_ROW} ` +
+            'AND m.concept_id > @last SORT m.concept_id LIMIT @page ' +
+            'RETURN { concept_id: m.concept_id, _key: m._key, title: m.title, type: m.type, ' +
+            'is_index: m.is_index, labels: m.labels, summary: m.summary, body: m.body }',
+          { r: repo.repo_id, last: lastId, page: META_PAGE }
+        )
+      ).all();
+      rows.push(...page);
+      if (page.length < META_PAGE) break;
+      lastId = page[page.length - 1].concept_id;
+      await new Promise((resolve) => setImmediate(resolve)); // the event loop breathes between pages
+    }
     // Denominator = the curatable population (the index root is excluded — see
     // the counter contract above). Numerator = seeded from ground truth, so the
     // FIRST tick already answers "how many of my concepts are labelled?" instead

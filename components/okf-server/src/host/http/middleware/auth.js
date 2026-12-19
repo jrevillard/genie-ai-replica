@@ -2,15 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Thin OKF auth middleware — uses the SHARED keycloak-auth-service (imported from shared/lib),
 // which has the KEYCLOAK_PUBLIC_URL split-URL issuer alias. No service-specific OIDC code.
-<<<<<<< HEAD:components/okf-server/middleware/auth.js
-const keycloakAuthService = require('../shared-lib/keycloak-auth-service');
-const { logger } = require('../shared-lib/logger');
-const { parseOkfScopes } = require('../shared-lib/okf-scope');
-=======
 const keycloakAuthService = require('../../../../shared-lib/keycloak-auth-service');
 const { logger } = require('../../../../shared-lib/logger');
 const { parseOkfScopes } = require('../../../../shared-lib/okf-scope');
->>>>>>> origin/main:components/okf-server/src/host/http/middleware/auth.js
 
 /**
  * Per-route Keycloak OIDC authentication. Verifies the Bearer JWT via the shared
@@ -56,8 +50,7 @@ async function authenticate(req, res, next) {
       // bootstrap, or the retry cooldown after it) and, since the
       // verifier's mid-life classification (#1723), a key-set fetch failure
       // after a successful init too — is NOT a bad token. 503, the doc-repo
-      // contract the frontend axios-instance interceptor handles: a 401 here
-      // would tell
+      // contract the frontend httpService handles: a 401 here would tell
       // the client its session had died and send it to the login page
       // during an infrastructure outage.
       // The detail rides IN the message string, not as structured meta:

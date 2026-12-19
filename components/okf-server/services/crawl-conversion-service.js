@@ -14,13 +14,8 @@ const dbService = require('../shared-lib/db-connection-service');
 const { logger } = require('../shared-lib/logger');
 const { withSpan } = require('../shared-lib/tracing');
 const { authedAxios } = require('./service-token');
-<<<<<<< HEAD
-const config = require('../config');
-const identity = require('./crawl-identity');
-=======
 const config = require('../src/host/config');
 const identity = require('../src/domain/repository/crawl-identity');
->>>>>>> origin/main
 // ONE identity: the pure vocabulary + helpers live in the domain module; the
 // shim re-exports the SAME objects.
 const {
@@ -43,13 +38,10 @@ const STATICS = new Set([
   'acquireSlot',
   'releaseSlot',
   'maxSourceBytesFromEnv',
-<<<<<<< HEAD
   // The lease delegates (#2482): reserve/release drive them, and the
   // documents path shares the slot through the same shim.
   'stampConversionLease',
   'releaseConversionLease',
-=======
->>>>>>> origin/main
   'deriveTitleFromUrl',
   'deriveTitleFromBody',
   'cleanTitle',
@@ -176,7 +168,6 @@ function claimSweep() {
   return true;
 }
 
-<<<<<<< HEAD
 /** Release the latch when a sweep FAILED: the strands are still there and the
  * next start must retry them (#2520). */
 function releaseSweep() {
@@ -191,8 +182,6 @@ function heldRuns() {
   return [...live.keys()];
 }
 
-=======
->>>>>>> origin/main
 const STATIC_VALUES = {
   TERMINAL_STATES,
   MODE_A_SOURCE_LIMIT_BYTES,
@@ -204,11 +193,8 @@ const STATIC_VALUES = {
   releaseConversion,
   acquireSlot,
   releaseSlot,
-<<<<<<< HEAD
   releaseSweep,
   heldRuns,
-=======
->>>>>>> origin/main
   maxSourceBytesFromEnv,
   deriveTitleFromUrl: identity.deriveTitleFromUrl,
   deriveTitleFromBody: identity.deriveTitleFromBody,
@@ -217,13 +203,10 @@ const STATIC_VALUES = {
 };
 
 let _svc = null;
-<<<<<<< HEAD
 /** The built domain service (the shim's delegates reach it lazily). */
 function svc() {
   return build();
 }
-=======
->>>>>>> origin/main
 function build() {
   if (_svc) return _svc;
   const { createCrawlConversionStore } = require('../src/adapters/arangodb/crawl-conversion-store');
@@ -245,12 +228,9 @@ function build() {
     releaseSlot,
     slotStats: () => ({ running, max: MAX_CONCURRENT, waiting: waiting.length }),
     claimSweep,
-<<<<<<< HEAD
     releaseSweep,
     heldRuns,
-    runLease: require('../lib/run-lease'),
-=======
->>>>>>> origin/main
+    runLease: require('../src/host/http/lib/run-lease'),
     maxSourceBytes: maxSourceBytesFromEnv,
     config
   });

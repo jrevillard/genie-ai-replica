@@ -23,11 +23,8 @@
 const { aql } = require('arangojs');
 const dbService = require('../../../shared-lib/db-connection-service');
 const { assertPort } = require('../../domain/port-check');
-<<<<<<< HEAD
 const { PORT_MEMBERS } = require('../../ports/repository-store');
-=======
 const { isArangoUniqueViolation: ARANGO_UNIQUE_VIOLATION } = require('./absence');
->>>>>>> origin/main
 
 const COLLECTION = 'okf_repositories';
 // #2335 WI-4a — the head-tuning ledger: append-only applied-edit rows.
@@ -45,11 +42,6 @@ const META_COLLECTION = 'okf_concepts_meta';
 // Kept for the registry CRUD paths' back-stop semantics; see the twins
 // comment there for the lockstep-edit rule and the #1350 unification item.
 const ARANGO_NOT_FOUND = (err) => err && (err.code === 404 || err.errorNum === 1204 || err.statusCode === 404);
-<<<<<<< HEAD
-const ARANGO_UNIQUE_VIOLATION = (err) =>
-  err && (err.errorNum === 1210 || err.errorNum === 1185 || err.code === 409 || err.statusCode === 409);
-=======
->>>>>>> origin/main
 
 /** firstExample that treats a no-match as null (real arangojs + the shared db
  * wrapper THROW "no match"; the unit mock returns null). API smoke test caught
@@ -99,15 +91,6 @@ function scopeFilters({ domain, authzIds } = {}) {
  *   chat-history-service: on failure the cache stays empty, so the next call
  *   retries (a transient boot-time outage does NOT permanently wedge the
  *   store, unlike caching a rejected promise).
-<<<<<<< HEAD
-=======
- * @param {(db: object, collection: string, fields: string[]) => Promise<void>} deps.ensureTreeIndex
- *   The concept-meta index guarantee the catalogueMarker's counts leg relies
- *   on (concept-meta-service.ensureTreeIndex today; the legacy lazy require
- *   dodged the load cycle with ingest-service). Injected — an adapter cannot
- *   reach a legacy sibling (C3); the legacy wiring passes it until that
- *   service's own migration slice.
->>>>>>> origin/main
  */
 function createRepositoryStore(deps = {}) {
   const getDb =
@@ -120,14 +103,6 @@ function createRepositoryStore(deps = {}) {
         return _db;
       };
     })();
-<<<<<<< HEAD
-=======
-  // Required, not defaulted: the catalogueMarker's counts leg scales with the
-  // corpus without this index, and a silent no-op would hide a composition
-  // root that forgot to inject it.
-  assertPort(deps, 'repository-store', ['ensureTreeIndex']);
-  const ensureTreeIndex = deps.ensureTreeIndex;
->>>>>>> origin/main
 
   const store = {
     async findDoc(repoId) {
@@ -222,19 +197,9 @@ function createRepositoryStore(deps = {}) {
     async catalogueMarker({ domain, authzIds }) {
       const db = await getDb();
       const { domainFilter, authzFilter } = scopeFilters({ domain, authzIds });
-<<<<<<< HEAD
       // The counts leg reads the concept meta rows BY repository, index-served
       // on repo_id by the migrate tier's schema (#2457: the service creates no
       // index at runtime).
-=======
-      // The counts leg reads the concept meta rows BY repository — the same
-      // index-served read every sibling reader of that collection takes first
-      // (concept-meta-service's ensureTreeIndex: the index is created when the
-      // collection predates it, and the verdict is cached per process). The
-      // marker reads the WHOLE authorised set on every poll, so an un-indexed
-      // read here is the one read in this service that scales with the corpus.
-      await ensureTreeIndex(db, META_COLLECTION, ['repo_id']);
->>>>>>> origin/main
       const query = aql`
         LET scope = (
           FOR d IN ${db.collection(COLLECTION)}
@@ -354,29 +319,7 @@ function createRepositoryStore(deps = {}) {
     }
   };
 
-<<<<<<< HEAD
   assertPort(store, 'repository-store', PORT_MEMBERS);
-=======
-  assertPort(store, 'repository-store', [
-    'findDoc',
-    'findByExample',
-    'insert',
-    'updateFields',
-    'removeDoc',
-    'listPage',
-    'catalogueMarker',
-    'metaCounts',
-    'conceptsByRepo',
-    'insertConceptMetaRow',
-    'purgeConceptMeta',
-    'removeStudioDraft',
-    'nameOf',
-    'ledgerRowsForRepo',
-    'ledgerRowsSince',
-    'repoNames',
-    'appendLedgerRows'
-  ]);
->>>>>>> origin/main
   return store;
 }
 

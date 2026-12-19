@@ -16,13 +16,8 @@
 //   the domain's policy (jsonOrThrow, the 404/502 mapping, the #2192
 //   negative cache).
 
-<<<<<<< HEAD
-// #2903 — the port-member convention: ONE home (this file) for the member list
-// assertPort checks; the domain and the adapter both import it.
-=======
 // The store port members. assertPort() checks this in the domain factory
 // and the adapter, so the single contract cannot drift per consumer.
->>>>>>> origin/main
 const PORT_MEMBERS = ['call', 'invalidateTokenCache'];
 
 module.exports = { PORT_MEMBERS };

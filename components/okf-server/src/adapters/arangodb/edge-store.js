@@ -8,22 +8,13 @@
 // saves. Absence via the adapter-local twin (./absence.js — the C3 rule).
 
 const { assertPort } = require('../../domain/port-check');
-<<<<<<< HEAD
 const { PORT_MEMBERS } = require('../../ports/edge-store');
 const { repoDocOrNull } = require('./repo-doc');
-=======
-const { fetchDocOrNull } = require('./absence');
->>>>>>> origin/main
 
 function createEdgeStore({ getDb }) {
   const store = {
     async fetchRepoDoc(repoId) {
-<<<<<<< HEAD
       return repoDocOrNull(getDb, 'okf_repositories', repoId);
-=======
-      const db = await getDb();
-      return fetchDocOrNull(db, 'okf_repositories', repoId);
->>>>>>> origin/main
     },
 
     async fetchAuthorRows(repoId) {
@@ -107,23 +98,7 @@ function createEdgeStore({ getDb }) {
       return await db.collection(graph + '_LINKS_TO').save(doc, { overwrite: true });
     }
   };
-<<<<<<< HEAD
   assertPort(store, 'edge-store', PORT_MEMBERS);
-=======
-  assertPort(store, 'edge-store', [
-    'fetchRepoDoc',
-    'fetchAuthorRows',
-    'fetchConceptIds',
-    'fetchMetaRow',
-    'probeRepoConceptIds',
-    'fetchParserEdgeKeys',
-    'removeEdgeByKey',
-    'saveEntity',
-    'saveAuthorEdge',
-    'fetchEdgeCreatedAt',
-    'saveEdge'
-  ]);
->>>>>>> origin/main
   return store;
 }
 

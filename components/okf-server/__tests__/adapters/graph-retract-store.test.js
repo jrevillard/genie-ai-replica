@@ -1,5 +1,4 @@
 'use strict';
-<<<<<<< HEAD
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
 // Direct suite for the graph-retract-store adapter (#2899). The teardown
@@ -76,14 +75,13 @@ describe('adapters/arangodb graph-retract-store', () => {
     await db.collection('okf_repositories').save({ repo_id: 'r9', name: 'N' });
     await expect(store.fetchRepoDoc('r9')).resolves.toMatchObject({ repo_id: 'r9' });
   });
-=======
-// The graph-retract store adapter's own contracts, driven against a fake db
-// that records every route call and AQL statement. The through-shim suites
-// mock by statement text, so a wrong endpoint or a silently swallowed
-// failure passes there - not here.
-const { createGraphRetractStore } = require('../../src/adapters/arangodb/graph-retract-store');
+});
 
-const REPO = 'repo-1';
+// ---------------------------------------------------------------------------
+// The same adapter driven against a recording fake db: the through-shim suites
+// mock by statement text, so a wrong endpoint or a silently swallowed failure
+// passes there - not here.
+const REPO2 = 'repo-1';
 
 function fakeDb({ routeError = null, rows = [] } = {}) {
   const calls = { routes: [], query: [], drop: [] };
@@ -115,7 +113,7 @@ function fakeDb({ routeError = null, rows = [] } = {}) {
   };
 }
 
-test('dropGraphCascade deletes through the gharial endpoint with dropCollections=true', async () => {
+test('dropGraphCascade (fake db) deletes through the gharial endpoint with dropCollections=true', async () => {
   const db = fakeDb();
   const store = createGraphRetractStore({ getDb: async () => db });
   await expect(store.dropGraphCascade('OKF_repo-1_v1')).resolves.toBe(true);
@@ -154,16 +152,16 @@ test('every per-repo sweep binds the repo id (never interpolates it) and returns
   const store = createGraphRetractStore({ getDb: async () => db });
   const ops = ['removeMetaByRepo', 'removeFilesByRepo', 'removeVersionsByRepo', 'removeBundleManifestByKey'];
   for (const op of ops) {
-    await expect(store[op](REPO)).resolves.toBe(2);
+    await expect(store[op](REPO2)).resolves.toBe(2);
   }
   expect(db.calls.query).toHaveLength(ops.length);
   for (const { aql, binds } of db.calls.query) {
-    expect(aql).not.toContain(REPO); // the id is a bind, never text
+    expect(aql).not.toContain(REPO2); // the id is a bind, never text
     // the FILTER is on the repo, never on its complement (a != would sweep
     // every OTHER repo's rows)
     expect(aql).toMatch(/FILTER (m|f|v|d)\.\w+ == @\w+/);
     expect(aql).not.toMatch(/!=/);
-    expect(Object.values(binds || {})).toContain(REPO);
+    expect(Object.values(binds || {})).toContain(REPO2);
     for (const m of aql.matchAll(/@(\w+)/g)) {
       expect(Object.keys(binds || {})).toContain(m[1]);
     }
@@ -178,15 +176,14 @@ test("listGraphs and fetchRepoDoc answer the driver's shape", async () => {
   db.listGraphs = async () => null;
   await expect(store.listGraphs()).resolves.toEqual([]);
   // fetchRepoDoc: the doc, or null when absent
-  let answer = { _key: REPO };
+  let answer = { _key: REPO2 };
   db.collection = () => ({
     document: async () => {
       if (answer === null) throw { errorNum: 1202, message: 'document not found' };
       return answer;
     }
   });
-  await expect(store.fetchRepoDoc(REPO)).resolves.toEqual({ _key: REPO });
+  await expect(store.fetchRepoDoc(REPO2)).resolves.toEqual({ _key: REPO2 });
   answer = null;
-  await expect(store.fetchRepoDoc(REPO)).resolves.toBeNull();
->>>>>>> origin/main
+  await expect(store.fetchRepoDoc(REPO2)).resolves.toBeNull();
 });

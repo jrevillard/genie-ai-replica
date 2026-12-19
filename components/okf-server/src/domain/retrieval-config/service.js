@@ -7,11 +7,7 @@
 // (config.retrieval); a stored doc overrides FIELD-BY-FIELD, so a partial doc
 // is legal and the doc never has to exist (mode 'legacy' is the safe default
 // and needs no row). EVERY value — env or stored — passes the read-path
-<<<<<<< HEAD
-// sanitizer (validators/retrieval-config-validator.js), so a garbled env var
-=======
 // sanitizer (src/host/http/validators/retrieval-config-validator.js), so a garbled env var
->>>>>>> origin/main
 // or a hand-edited doc degrades to the safe default instead of reaching the
 // read-model (code-review fix 2026-09-20: the old `mode !== 'legacy'`
 // engagement check would have engaged the fan-out on ANY invalid mode).
@@ -35,11 +31,7 @@
 // fields (code-review fix 2026-09-20: the KEEP once stripped them and
 // production resolved every repo to the not-yet-built v{N+1} draft name).
 //
-<<<<<<< HEAD
-// Every PUT is validated (joi — validators/retrieval-config-validator.js),
-=======
 // Every PUT is validated (joi — src/host/http/validators/retrieval-config-validator.js),
->>>>>>> origin/main
 // written under optimistic concurrency (_rev precondition, retry-once on
 // conflict), revision-bumped, and audited before→after to okf_audit_logs
 // (ADR-029 spine) with repo_id='_system' (config is repo-independent).
@@ -56,10 +48,7 @@
 // the same path (require paths stable).
 
 const { assertPort } = require('../port-check');
-<<<<<<< HEAD
 const { PORT_MEMBERS } = require('../../ports/retrieval-config-store');
-=======
->>>>>>> origin/main
 
 const DOC_KEY = 'retrieval';
 const AUDIT_REPO = '_system';
@@ -67,11 +56,6 @@ const AUDIT_REPO = '_system';
 // reads back — Story 10.7).
 const CONFIG_AUDIT_ACTION = 'system.retrieval_config.update';
 
-<<<<<<< HEAD
-=======
-const PORT_MEMBERS = ['fetchConfigDoc', 'saveConfigDoc', 'updateConfigDoc', 'fetchServingRows'];
-
->>>>>>> origin/main
 /**
  * Env boot defaults → raw wire-shape (then sanitized like every other source).
  * The env object arrives injected (C3).
@@ -240,11 +224,7 @@ function createRetrievalConfig(deps) {
         scope_mode: scopeMode,
         // Story 10.7 (#995): the VALIDATION bounds travel with the read-model
         // so the Studio card's inputs are bounded by the SERVER's own limits
-<<<<<<< HEAD
-        // (validators/retrieval-config-validator.js) — never a second copy of
-=======
         // (src/host/http/validators/retrieval-config-validator.js) — never a second copy of
->>>>>>> origin/main
         // the numbers in the frontend.
         limits: validator.LIMITS,
         modes: validator.MODES,

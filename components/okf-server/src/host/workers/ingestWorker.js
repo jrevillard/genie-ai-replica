@@ -21,28 +21,13 @@
 const os = require('node:os');
 const nodeCrypto = require('node:crypto');
 const { aql, literal } = require('arangojs/aql');
-<<<<<<< HEAD:components/okf-server/workers/ingestWorker.js
-const { stringify } = require('../services/safe-frontmatter');
-const { parsePositiveInt } = require('../shared-lib/validation-utils');
+const { stringify } = require('../../../services/safe-frontmatter');
+const { parsePositiveInt } = require('../../../shared-lib/validation-utils');
 // The dataprep ingest-already-running classifier — the ONE canonical copy
 // (doc-repo's ingest path consumes the same; a producer contract change is
 // one edit). Any other 409 fails CLOSED onto this worker's error path (#1259).
-const { isIngestAlreadyRunning } = require('../shared-lib/dataprep-ingest-contract');
-const { isDataprepTaskAlive } = require('../shared-lib/dataprep-task-status');
-const dbService = require('../shared-lib/db-connection-service');
-const { logger } = require('../shared-lib/logger');
-const { withSpan } = require('../shared-lib/tracing');
-const { getMeter } = require('../shared-lib/metrics');
-const auditService = require('../services/audit-service');
-const { authedAxios } = require('../services/service-token');
-const conceptMetaService = require('../services/concept-meta-service');
-const config = require('../config');
-const graphLifecycle = require('../services/graph-lifecycle-service');
-const { isArangoConflict, isConnectionError } = require('../services/arango-errors');
-const { withKeyedGate } = require('../services/keyed-gate'); // #2537 — the claim mutex rides the one keyed gate
-=======
-const { stringify } = require('../../../services/safe-frontmatter');
-const { parsePositiveInt } = require('../../../shared-lib/validation-utils');
+const { isIngestAlreadyRunning } = require('../../../shared-lib/dataprep-ingest-contract');
+const { isDataprepTaskAlive } = require('../../../shared-lib/dataprep-task-status');
 const dbService = require('../../../shared-lib/db-connection-service');
 const { logger } = require('../../../shared-lib/logger');
 const { withSpan } = require('../../../shared-lib/tracing');
@@ -54,7 +39,6 @@ const config = require('../config');
 const graphLifecycle = require('../../../services/graph-lifecycle-service');
 const { isArangoConflict, isConnectionError } = require('../../../services/arango-errors');
 const { withKeyedGate } = require('../../domain/import/keyed-gate'); // #2537 — the claim mutex rides the one keyed gate
->>>>>>> origin/main:components/okf-server/src/host/workers/ingestWorker.js
 
 const DEFAULT_INTERVAL_MS = 15000;
 const DEFAULT_SWEEP_INTERVAL_MS = 3600000;
@@ -2425,21 +2409,12 @@ function laneCount() {
 
 /** In-process claim mutex (Node is single-threaded): the claim READ + STAMP
  * must complete for one lane before the next lane claims, or two lanes could
-<<<<<<< HEAD:components/okf-server/workers/ingestWorker.js
  * pick the same row. The per-process gate is a cheap belt-and-braces (the ONE
  * keyed gate, services/keyed-gate.js, #2537); the CROSS-REPLICA claim is the
  * DB-side CAS: both strategies stamp the row with a conditional write (fifo:
  * read + CAS stamp; fair: the fused statement), and the stamp carries the
  * LEASE owner, so a second okf-server replica cannot claim a row this one
  * holds (ADR agentic-017 D7). */
-=======
- * pick the same row. One okf-server container is assumed (multi-process
- * deployments would need a DB-side atomic claim — the `fair` strategy's fused
- * statement IS that claim; the mutex stays as a cheap belt-and-braces that
- * also keeps `fifo` single-container-safe). The mechanism is the ONE keyed
- * gate (src/domain/import/keyed-gate.js) — this block was the idiom's FOURTH private
- * copy, consolidated in #2537. */
->>>>>>> origin/main:components/okf-server/src/host/workers/ingestWorker.js
 const _claimGates = new Map();
 function claimNextSerialized(db) {
   const run = withKeyedGate(_claimGates, 'ingest-claim', () =>

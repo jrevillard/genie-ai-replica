@@ -77,7 +77,7 @@ function makeDeps(over) {
       adaptiveChatCompletion: async () => cannedChat(),
       isRetriableUpstreamError: () => false,
       createJobRegistry: (opts) =>
-        require('../../src/domain/import/job-registry').createJobRegistry({ ...opts, mintSuffix: () => 't0' }),
+        require('../../src/host/jobs/job-registry').createJobRegistry({ ...opts, mintSuffix: () => 't0' }),
       TAG_LIMITS: { topic: 8, entity: 20, keyword: 20, forbidden: 12, tagLength: 64 },
       env: {},
       teiEmbedHost: 'http://tei:80',
@@ -145,7 +145,7 @@ function pollJob(svc, id) {
   let final = null;
   return (async () => {
     for (let i = 0; i < 200; i += 1) {
-      final = svc.getSuggestJob(id);
+      final = await svc.getSuggestJob(id);
       if (final && (final.status === 'done' || final.status === 'failed')) break;
       await new Promise((r) => setTimeout(r, 5));
     }

@@ -1,5 +1,4 @@
 'use strict';
-<<<<<<< HEAD
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
 // Direct suites for the concept-dedup-store and concept-rename-store
@@ -142,13 +141,12 @@ describe('adapters/arangodb concept-rename-store', () => {
     await expect(store.followReverseLinks('r1', 'c1', 'c2')).resolves.toBe(3);
     await expect(store.followIngestionLog('r1', 'c1', 'c2')).resolves.toBe(1);
   });
-=======
-// The concept-dedup and concept-rename stores: every statement's binds must be
-// exactly what its AQL reads (ArangoDB rejects both an unbound placeholder and
-// an unused bind), and the rename's collection binds are keyed with the @.
-const { createConceptDedupStore } = require('../../src/adapters/arangodb/concept-dedup-store');
-const { createConceptRenameStore } = require('../../src/adapters/arangodb/concept-rename-store');
+});
 
+// ---------------------------------------------------------------------------
+// The bind-rules suites: every statement's binds must be exactly what its AQL
+// reads (ArangoDB rejects both an unbound placeholder and an unused bind), and
+// the rename's collection binds are keyed with the @.
 function fakeDb(rows = []) {
   const calls = [];
   return {
@@ -175,20 +173,10 @@ function expectBindsConsistent({ aql, binds }) {
   }
 }
 
-test('concept-dedup: both reads bind the repo id and page the same way', async () => {
-  const db = fakeDb([{ count: 3, stamp: 't' }]);
-  const store = createConceptDedupStore({ getDb: async () => db });
-  await expect(store.repoVersionStamp('r1')).resolves.toEqual({ count: 3, stamp: 't' });
-  await store.loadDedupPage('r1', 40, 20);
-  expect(db.calls.map((c) => c.binds)).toEqual([{ r: 'r1' }, { r: 'r1', offset: 40, page: 20 }]);
-  for (const call of db.calls) expectBindsConsistent(call);
-  expect(db.calls[1].aql).toContain('LIMIT @offset, @page');
-});
-
 test('concept-dedup: an empty answer is {} for the stamp and [] for the page', async () => {
   const store = createConceptDedupStore({ getDb: async () => fakeDb([]) });
   await expect(store.repoVersionStamp('r1')).resolves.toEqual({});
-  await expect(store.loadDedupPage('r1', 0, 10)).resolves.toEqual([]);
+  await expect(store.loadDedupPage('r1', '', 10)).resolves.toEqual([]);
 });
 
 test('concept-rename: every statement declares exactly the binds it reads', async () => {
@@ -219,5 +207,4 @@ test('concept-rename: moveRow never touches updated_at (the drain FIFO key)', as
   await store.moveRow('k1', 'new', 'new/path.md');
   expect(db.calls[0].aql).toContain('concept_id: @new_id, path: @new_path');
   expect(db.calls[0].aql).not.toContain('updated_at');
->>>>>>> origin/main
 });

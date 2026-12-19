@@ -60,6 +60,11 @@ function headSuiteService() {
     const { routeKnobs, routeParity, intEnv } = routeKnobsService();
     const { norm } = ragasAttributionService();
     const headFailureClasses = require('../domain/head/failure-classes');
+    // The lease vocabulary is a HOST module: the domain may not import it
+    // (the architecture gate), so the composition hands it over. The module
+    // object itself is injected (never destructured) so a caller's spy on
+    // its exports lands on the live binding.
+    const runLease = require('./http/lib/run-lease');
     const { rerankTexts } = require('../adapters/http/rerank-client');
     const { sidecar } = require('../adapters/http/ragas-sidecar-client');
     const LIVE_ENV = new Proxy(
@@ -96,6 +101,7 @@ function headSuiteService() {
       routeParity,
       intEnv,
       leaseInstance: os.hostname() + ':' + process.pid,
+      runLease,
       nowMs: () => Date.now(),
       nowIso: () => new Date().toISOString(),
       env: LIVE_ENV
@@ -111,6 +117,9 @@ function ragasSuiteService() {
     const nodeCrypto = require('node:crypto');
     const { rerankTexts } = require('../adapters/http/rerank-client');
     const { sidecar } = require('../adapters/http/ragas-sidecar-client');
+    // The lease vocabulary is a HOST module: the domain may not import it, so
+    // the composition hands it over (the head-suite pattern above).
+    const runLease = require('./http/lib/run-lease');
     const LIVE_ENV = new Proxy(
       {},
       {
@@ -141,6 +150,7 @@ function ragasSuiteService() {
       rerankTexts,
       getServiceToken: serviceTokenSvc().getServiceToken,
       sidecar,
+      runLease,
       nowMs: () => Date.now(),
       nowIso: () => new Date().toISOString(),
       env: LIVE_ENV
@@ -637,13 +647,24 @@ function dedupService() {
   if (!_dedup) {
     const nodeCrypto = require('node:crypto');
     const dbService = require('../../shared-lib/db-connection-service');
-    const { createJobRegistry } = require('../domain/import/job-registry');
+    const { createJobRegistry } = require('./jobs/job-registry');
     const { createConceptDedup } = require('../domain/concept-dedup/service');
     const { createConceptDedupStore } = require('../adapters/arangodb/concept-dedup-store');
     _dedup = createConceptDedup({
-      store: createConceptDedupStore({ getDb: () => dbService.getConnection('default') }),
-      jobs: createJobRegistry({ prefix: 'dd', mintSuffix: () => require('node:crypto').randomUUID().slice(0, 6) }),
+      store: createConceptDedupStore({
+        getDb: () => dbService.getConnection('default'),
+        eligibleRow: require('./http/lib/eligible-row').ELIGIBLE_ROW
+      }),
+      // #2481: doc-backed so a poll on a second replica reads the job.
+      jobs: createJobRegistry({
+        prefix: 'dd',
+        db: () => dbService.getConnection('default'),
+        mintSuffix: () => require('node:crypto').randomUUID().slice(0, 6)
+      }),
       nearDupFinder: validationService().findNearDuplicateGroupsDetailed,
+      // The corpus evidence pair (#2694): both from the validation domain.
+      listEligibleIds: validationService().listEligibleIds,
+      gradeLoad: validationService().gradeLoad,
       deleteConcept: (...args) => ingestService().deleteConcept(...args),
       audit: auditService(),
       logger,

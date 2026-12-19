@@ -27,10 +27,7 @@
 // not drain at all — the winner is cached so refreshes skip dead endpoints).
 
 const { assertPort } = require('../port-check');
-<<<<<<< HEAD
 const { PORT_MEMBERS } = require('../../ports/token-transport');
-=======
->>>>>>> origin/main
 
 const BUFFER_SECONDS = 30;
 
@@ -46,11 +43,7 @@ const BUFFER_SECONDS = 30;
  *   what the callers actually build.
  */
 function createServiceTokenClient({ env, config, logger, createMinter, transport }) {
-<<<<<<< HEAD
   assertPort(transport, 'token-transport', PORT_MEMBERS);
-=======
-  assertPort(transport, 'token-transport', ['mintAt', 'request']);
->>>>>>> origin/main
 
   // Lazy env reads (test-friendly: env may be set after construction — the
   // reads go through the LIVE injected object per call).

@@ -9,12 +9,8 @@
 // import carried now travel here).
 
 const { assertPort } = require('../../domain/port-check');
-<<<<<<< HEAD
 const { PORT_MEMBERS } = require('../../ports/graph-lifecycle-store');
-const { isArangoNotFound, isArangoCollectionNotFound } = require('./absence');
-=======
 const { isArangoNotFound, isArangoCollectionNotFound, isGraphGone } = require('./absence');
->>>>>>> origin/main
 
 function createGraphLifecycleStore({ getDb }) {
   const store = {
@@ -29,11 +25,7 @@ function createGraphLifecycleStore({ getDb }) {
         await db.graph(graph).drop({ dropCollections: false });
         return { dropped: true };
       } catch (err) {
-<<<<<<< HEAD
-        if (isArangoNotFound(err)) return { dropped: false };
-=======
         if (isGraphGone(err)) return { dropped: false };
->>>>>>> origin/main
         throw err;
       }
     },
@@ -99,11 +91,7 @@ function createGraphLifecycleStore({ getDb }) {
         await db.route('_api/gharial/' + encodeURIComponent(graphName) + '?dropCollections=true').delete();
         return { dropped: true };
       } catch (err) {
-<<<<<<< HEAD
-        if (isArangoNotFound(err)) return { dropped: false };
-=======
         if (isGraphGone(err)) return { dropped: false };
->>>>>>> origin/main
         throw err;
       }
     },
@@ -128,22 +116,7 @@ function createGraphLifecycleStore({ getDb }) {
       );
     }
   };
-<<<<<<< HEAD
   assertPort(store, 'graph-lifecycle-store', PORT_MEMBERS);
-=======
-  assertPort(store, 'graph-lifecycle-store', [
-    'collectionExists',
-    'dropGraphDefinition',
-    'renameCollection',
-    'dropCollection',
-    'rewriteEdgeEndpoints',
-    'createGraph',
-    'graphDefinitionExists',
-    'dropGraphCascade',
-    'drainedGraphNames',
-    'refreshMetaGraphNames'
-  ]);
->>>>>>> origin/main
   return store;
 }
 

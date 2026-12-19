@@ -9,7 +9,6 @@
 // keep-soft policy is the domain's.
 
 const { assertPort } = require('../../domain/port-check');
-<<<<<<< HEAD
 const { PORT_MEMBERS } = require('../../ports/crawl-conversion-store');
 const { isArangoNotFound } = require('./absence');
 const { repoDocOrNull } = require('./repo-doc');
@@ -18,11 +17,6 @@ const COLLECTION = 'okf_repositories';
 // The durable arm registry (#2525): one doc per stranded conversion, keyed
 // repo:started_at. Declared in db/collections.js (the boot schema gate).
 const ARM_COLLECTION = 'okf_conversion_arms';
-=======
-const { fetchDocOrNull } = require('./absence');
-
-const COLLECTION = 'okf_repositories';
->>>>>>> origin/main
 
 function createCrawlConversionStore({ getDb }) {
   const store = {
@@ -40,12 +34,9 @@ function createCrawlConversionStore({ getDb }) {
 
     async stampSourceRow(repoId, fields) {
       const db = await getDb();
-<<<<<<< HEAD
-=======
       // Only the fields the AQL references: an unused bind is a server error,
       // and the domain's stamp is fail-soft (the loss would be silent).
       const { file_id, file_name, size_bytes, file_type, uploaded_date, url, crawl_job_id, generated_at } = fields;
->>>>>>> origin/main
       await db.query(
         `LET doc = DOCUMENT(${COLLECTION}, @repo_id)
        FILTER doc != null
@@ -63,8 +54,7 @@ function createCrawlConversionStore({ getDb }) {
          },
          updated_at: @generated_at
        } IN ${COLLECTION}`,
-<<<<<<< HEAD
-        fields
+        { repo_id: repoId, file_id, file_name, size_bytes, file_type, uploaded_date, url, crawl_job_id, generated_at }
       );
     },
 
@@ -85,21 +75,12 @@ function createCrawlConversionStore({ getDb }) {
           summary: null,
           finished_at: DATE_ISO8601(DATE_NOW())
         })`;
-=======
-        { repo_id: repoId, file_id, file_name, size_bytes, file_type, uploaded_date, url, crawl_job_id, generated_at }
-      );
-    },
-
-    async sweepInterrupted(terminalStates) {
-      const db = await getDb();
->>>>>>> origin/main
       await db.query(
         `
       FOR r IN ${COLLECTION}
         FILTER r.conversion != null
           && r.conversion.status != null
           && r.conversion.status NOT IN @terminal
-<<<<<<< HEAD
 ${clauses}
         UPDATE r WITH { conversion: ${payload} } IN ${COLLECTION}
     `,
@@ -197,32 +178,6 @@ ${clauses}
     }
   };
   assertPort(store, 'crawl-conversion-store', PORT_MEMBERS);
-=======
-        UPDATE r WITH { conversion: MERGE(r.conversion, {
-          status: 'failed',
-          stage: 'failed',
-          error: 'interrupted by server restart — start the conversion again',
-          code: 'CONVERSION_FAILED',
-          summary: null,
-          finished_at: DATE_ISO8601(DATE_NOW())
-        })} IN ${COLLECTION}
-    `,
-        { terminal: terminalStates }
-      );
-    },
-
-    async fetchRepoDoc(repoId) {
-      const db = await getDb();
-      return fetchDocOrNull(db, COLLECTION, repoId);
-    }
-  };
-  assertPort(store, 'crawl-conversion-store', [
-    'patchConversionRecord',
-    'stampSourceRow',
-    'sweepInterrupted',
-    'fetchRepoDoc'
-  ]);
->>>>>>> origin/main
   return store;
 }
 

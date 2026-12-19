@@ -12,15 +12,9 @@ const express = require('express');
 const router = express.Router();
 const { requireRole } = require('../middleware/require-role');
 const { requireRepoScope } = require('../middleware/require-scope');
-<<<<<<< HEAD:components/okf-server/routes/repos-routes.js
-const ctrl = require('../controllers/repository-controller');
-const accessCtrl = require('../controllers/access-controller');
-const { retired } = require('../lib/retired-route');
-=======
 const composition = require('../../composition');
 const accessCtrl = composition.createAccessController();
 const ctrl = composition.repositoryController;
->>>>>>> origin/main:components/okf-server/src/host/http/routers/repos-routes.js
 
 // List / Read — scope-filtered in the controller (default-deny, G3).
 router.get('/', ctrl.listRepos);
@@ -114,9 +108,7 @@ router.post('/:repo_id/import', requireRepoScope('repo_id', 'admin'), ctrl.impor
 // RETIRED ROUTE (import ≠ RAG, David 2026-09-04): /ingest no longer accepts
 // concept bodies — importing is POST /:repo_id/import; RAG ingestion is
 // POST /:repo_id/lifecycle {"action":"ingest"}. 410 with the pointers.
-// `retired(...)` is the declaration the smoke-route gate reads: retirement
-// is stated at the registration, never inferred from a handler's name.
-router.post('/:repo_id/ingest', requireRepoScope('repo_id', 'admin'), retired(ctrl.retiredIngestRoute));
+router.post('/:repo_id/ingest', requireRepoScope('repo_id', 'admin'), ctrl.retiredIngestRoute);
 
 // Story 1-8 (2026-10-08) — Testing Lab. rebuild fixes a
 // missing/stale okf_repositories.head (publish is warn-only on a TEI

@@ -6,7 +6,7 @@
 // these constants); this suite is the drift guard between the two.
 
 const path = require('path');
-const { COLLECTIONS, EXTRA_COLLECTIONS, INDEXES, EXTERNAL_INDEXES } = require('../db/collections');
+const { COLLECTIONS, EXTRA_COLLECTIONS, INDEXES, EXTERNAL_INDEXES } = require('../src/host/db/collections');
 const ddl = require(path.join(__dirname, '../../gov-chat-backend/scripts/provision/ddl/okf-server'));
 
 describe('the migrate tier carries the OKF schema okf-server demands', () => {
@@ -35,7 +35,7 @@ describe('the migrate tier carries the OKF schema okf-server demands', () => {
     // The migrations image cannot require okf-server's own modules, so the
     // DDL carries its own copy of the job-doc retention — drift-guarded
     // here like the collections and indexes above.
-    expect(ddl.JOB_DOC_TTL_SECONDS).toBe(require('../services/job-registry').JOB_DOC_TTL_SECONDS);
+    expect(ddl.JOB_DOC_TTL_SECONDS).toBe(require('../src/host/jobs/job-registry').JOB_DOC_TTL_SECONDS);
     expect(ddl.JOB_DOC_TTL_SECONDS).toBe(7 * 24 * 60 * 60);
   });
 });

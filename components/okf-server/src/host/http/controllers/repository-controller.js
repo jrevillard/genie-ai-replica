@@ -445,6 +445,11 @@ function createRepositoryController({
       const authz = authzForService(req);
       let catalogueVersion = null;
       if (wantVersion) {
+        // #2554 — the read-path self-heal runs BEFORE the marker is read: a
+        // stranded conversion MOVES the marker this poll will compare, so
+        // healing after it would answer 304 over the strand (the Building
+        // card spinning on a conversion no worker owns).
+        await repoService.healStrandedConversions();
         const version = await repoService.catalogueVersion({ authz });
         catalogueVersion = version.catalogue_version;
       }
@@ -1033,7 +1038,11 @@ function createRepositoryController({
         results: results.map((r) => ({
           concept_id: r.concept_id,
           pii_state: r.pii_state,
-          pii_hits_summary: r.pii_hits_summary
+          pii_hits_summary: r.pii_hits_summary,
+          // #2527 - the durable void reason (#2516) rides the verdict row so
+          // the panel can render WHY a whole-concept accept stopped
+          // suppressing. Present only on a void-explained hit.
+          ...(r.accept_void ? { accept_void: r.accept_void } : {})
         })),
         gate,
         ...(version ? { version } : {})
@@ -1358,7 +1367,21 @@ function createRepositoryController({
       // unstamped). Stamping never throws (transient failures leave rows
       // unmarked) and `missing` is additive on either shape.
       await stampOriginAvailability(concept);
-      res.status(200).json(steward ? { ...concept, max_doc_chars: maxConceptDocChars() } : projectConceptCard(concept));
+      const payload = steward ? { ...concept, max_doc_chars: maxConceptDocChars() } : projectConceptCard(concept);
+      // THE VERSION PIN (#2113): a client citing a concept carries its
+      // `bundle_version` (chatqna emits it, the snapshot rows persist it).
+      // A read that names `?bundle_version=` is a PINNED read: when the
+      // served row's version differs, the payload carries the mismatch as
+      // an additive flag naming BOTH versions - the client can tell that
+      // the body it reads is NOT the cited one. The body still serves (a
+      // refusal would punish the reader for the repository's evolution),
+      // and the flag rides BOTH arms additively - the stored doc is never
+      // written back, so the synthetic field cannot persist.
+      const requestedVersion = req.query ? req.query.bundle_version : undefined;
+      if (requestedVersion !== undefined && String(requestedVersion) !== String(concept.bundle_version ?? '')) {
+        payload.bundle_version_mismatch = { requested: String(requestedVersion), served: concept.bundle_version ?? null };
+      }
+      res.status(200).json(payload);
     } catch (err) {
       next(err);
     }
@@ -1619,7 +1642,7 @@ function createRepositoryController({
   async function getRepoBulkPiiJob(req, res, next) {
     try {
       const { repo_id, job_id: jobId } = req.params;
-      const job = piiService.getRepoBulkPiiJob(jobId);
+      const job = await piiService.getRepoBulkPiiJob(jobId);
       if (!job || job.repo_id !== repo_id) {
         return res.status(404).json({ error: 'BULK_PII_JOB_NOT_FOUND', message: `no bulk PII job ${jobId}` });
       }
@@ -1670,7 +1693,11 @@ function createRepositoryController({
         // PII REMEDIATION (David, 2026-09-09): the persisted before/after
         // ledger rides the inspect response so a fresh panel shows the
         // processed (green) items too.
-        resolutions: Array.isArray(concept.pii_resolutions) ? concept.pii_resolutions : []
+        resolutions: Array.isArray(concept.pii_resolutions) ? concept.pii_resolutions : [],
+        // #2527: the durable reason behind a suppressed finding rides the
+        // read the panel opens with (null when the row carries none -
+        // never undefined).
+        accept_void: concept.accept_void ?? null
       });
     } catch (err) {
       next(err);
@@ -1945,7 +1972,11 @@ function createRepositoryController({
         // already produced the fresh occurrences — ride them on THIS response
         // so the editor never needs a second pii-inspect call after a save
         // (that redundant scan was saturating the Presidio sidecar queue).
-        pii_occurrences: pii ? pii.occurrences || [] : []
+        pii_occurrences: pii ? pii.occurrences || [] : [],
+        // #2527 - the save's re-scan verdict carries the durable void reason
+        // (#2516) so the editor's adopt keeps the panel's notice current with
+        // the save (an edit that re-arms the void re-renders it immediately).
+        ...(pii && pii.accept_void ? { accept_void: pii.accept_void } : {})
       });
     } catch (err) {
       next(err);
@@ -1991,15 +2022,19 @@ function createRepositoryController({
   }
 
   /** #2232 — GET .../dedup/analyze/:job_id — the poll (404 for a foreign id). */
-  function dedupPoll(req, res) {
-    const job = dedupService.getAnalysisJob(req.params.job_id);
-    if (!job || job.repo_id !== req.params.repo_id) {
-      return res.status(404).json({
-        error: 'DEDUP_JOB_NOT_FOUND',
-        message: 'No dedup analysis job ' + req.params.job_id + ' for repo ' + req.params.repo_id
-      });
+  async function dedupPoll(req, res, next) {
+    try {
+      const job = await dedupService.getAnalysisJob(req.params.job_id);
+      if (!job || job.repo_id !== req.params.repo_id) {
+        return res.status(404).json({
+          error: 'DEDUP_JOB_NOT_FOUND',
+          message: 'No dedup analysis job ' + req.params.job_id + ' for repo ' + req.params.repo_id
+        });
+      }
+      res.status(200).json(job);
+    } catch (err) {
+      next(err);
     }
-    res.status(200).json(job);
   }
 
   /**

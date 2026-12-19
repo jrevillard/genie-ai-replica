@@ -12,11 +12,7 @@
 const { logger } = require('../shared-lib/logger');
 const { withSpan } = require('../shared-lib/tracing');
 const dbService = require('../shared-lib/db-connection-service');
-<<<<<<< HEAD
-const { slugFor } = require('./slug');
-=======
 const { slugFor } = require('../src/domain/repository/slug');
->>>>>>> origin/main
 // ONE class identity: the domain module owns GraphLifecycleError (the factory
 // throws it); the shim re-exports the SAME object so instanceof holds across
 // the shim boundary.
@@ -45,9 +41,10 @@ function workingGraphName(repo) {
 
 /**
  * The OPEN DRAFT name — always `v{version+1}` regardless of the repo's current
- * serving flags. Deterministic because the version counter is monotonic —
- * the next publish mints exactly version+1. Serves the lifecycle drain
- * payload (the graph the next drain will build).
+ * serving flags. demoteGraph must use this (not workingGraphName): at retract
+ * time the repo doc still carries the serving state, but the rename TARGET is
+ * the next draft. Deterministic because the version counter is monotonic —
+ * the next publish mints exactly version+1.
  */
 function draftGraphName(repo) {
   return `OKF_${slugFor(repo && repo.name)}_v${((repo && repo.version) || 0) + 1}`;

@@ -119,7 +119,10 @@ describeWithDatabase('the small stores against a real ArangoDB', () => {
   });
 
   test('concept-dedup: the version stamp excludes rejected rows and the page sorts', async () => {
-    const dedup = createConceptDedupStore({ getDb: async () => db });
+    const dedup = createConceptDedupStore({
+      getDb: async () => db,
+      eligibleRow: require('../../src/host/http/lib/eligible-row').ELIGIBLE_ROW
+    });
     const meta = db.collection(META);
     await meta.save({ _key: 'u1', repo_id: 'dd1', concept_id: 'b', index_status: 'indexed', updated_at: '2026-01-01' });
     await meta.save({ _key: 'u2', repo_id: 'dd1', concept_id: 'a', index_status: 'parsed', updated_at: '2026-02-01' });

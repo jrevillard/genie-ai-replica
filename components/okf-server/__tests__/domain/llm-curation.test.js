@@ -156,7 +156,7 @@ describe('llm-curation domain factory (L15)', () => {
     ];
     const routes = [
       [
-        'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" SORT m.concept_id RETURN m',
+        'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" AND m.concept_id > @last SORT m.concept_id LIMIT @page',
         rows
       ],
       ['FOR c IN serviceCategories', CATS],
@@ -184,7 +184,7 @@ describe('llm-curation domain factory (L15)', () => {
     const rows = [{ _key: 'k1', concept_id: 'a', is_index: false, labels: [], type: null, title: 'T', body: 'B' }];
     const routes = [
       [
-        'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" SORT m.concept_id RETURN m',
+        'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" AND m.concept_id > @last SORT m.concept_id LIMIT @page',
         rows
       ],
       ['FOR c IN serviceCategories', CATS],

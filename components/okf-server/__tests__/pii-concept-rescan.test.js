@@ -36,7 +36,7 @@ jest.mock('axios', () => ({
 }));
 
 const piiService = require('../services/pii-service');
-const runLease = require('../lib/run-lease');
+const runLease = require('../src/host/http/lib/run-lease');
 const { requireCandidateFilter, requireLeasePayload, requireLeasePredicate } = require('./mocks/lease-predicate');
 const conceptMetaService = require('../services/concept-meta-service');
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;

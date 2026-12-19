@@ -111,9 +111,9 @@ const BASE_ROWS = [
 ];
 
 describe('validation domain factory (L11)', () => {
-  test('computeReport composes the four check families with severities and remedies', () => {
+  test('computeReport composes the four check families with severities and remedies', async () => {
     const { svc } = make();
-    const report = svc.computeReport(BASE_ROWS);
+    const report = await svc.computeReport(BASE_ROWS);
     const byType = {};
     for (const i of report.issues) byType[i.type] = (byType[i.type] || 0) + 1;
     expect(byType).toMatchObject({
@@ -136,7 +136,7 @@ describe('validation domain factory (L11)', () => {
     expect(report.summary.warnings).toBe(3);
   });
 
-  test('findNearDuplicateGroupsDetailed honors the cap, reports partial results, and warns', () => {
+  test('findNearDuplicateGroupsDetailed honors the cap, reports partial results, and warns', async () => {
     const { svc, calls } = make();
     const rows = BASE_ROWS.concat(
       Array.from({ length: 8 }, (_, i) => ({
@@ -150,7 +150,7 @@ describe('validation domain factory (L11)', () => {
         body_len: 401
       }))
     );
-    const res = svc.findNearDuplicateGroupsDetailed(rows, { cap: 3 });
+    const res = await svc.findNearDuplicateGroupsDetailed(rows, { cap: 3 });
     expect(res.comparisons).toBe(3);
     expect(res.cap).toBe(3);
     expect(res.complete).toBe(false);

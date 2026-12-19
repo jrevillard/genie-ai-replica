@@ -1,5 +1,4 @@
 'use strict';
-<<<<<<< HEAD
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
 // Direct suites for the audit-store and bundle-rows adapters (#2899). Both
@@ -7,10 +6,32 @@
 // mocks could not see: WHICH collection the AQL names (audit lives in
 // okf_audit_logs since the 2026-08-31 rename — a revert to the old name
 // must be red HERE) and that every declared placeholder rides its bindVars.
+//
+// The audit sink and the bundle concept-rows adapters: their binds, their
+// projections and the connection cache's retry contract.
 const { createMockDb } = require('../mocks/arango-mock');
 const { unboundValuePlaceholders, captureQueries } = require('../helpers/bind-coverage');
 const { createAuditStore, COLLECTION } = require('../../src/adapters/arangodb/audit-store');
 const { createBundleRows, META } = require('../../src/adapters/arangodb/bundle-rows');
+
+function fakeDb() {
+  const calls = { query: [], save: [] };
+  return {
+    calls,
+    collection(name) {
+      return {
+        async save(row) {
+          calls.save.push({ name, row });
+          return { _key: 'k', _id: `${name}/k` };
+        }
+      };
+    },
+    async query(aql, binds) {
+      calls.query.push({ aql: String(aql), binds: binds || {} });
+      return { all: async () => [{ ts: 't' }] };
+    }
+  };
+}
 
 describe('adapters/arangodb audit-store', () => {
   test('append saves onto the renamed audit collection (the 2026-08-31 rename contract)', async () => {
@@ -65,30 +86,8 @@ describe('adapters/arangodb bundle-rows', () => {
     expect(issued[0].text).toContain(META);
     expect(unboundValuePlaceholders(issued[0].text, issued[0].bindVars)).toEqual([]);
     expect(issued[0].bindVars).toEqual({ repo_id: 'repo-9' });
-=======
-// The audit sink and the bundle concept-rows adapters: their binds, their
-// projections and the connection cache's retry contract.
-const { createAuditStore, COLLECTION: AUDIT_COLLECTION } = require('../../src/adapters/arangodb/audit-store');
-const { createBundleRows, META } = require('../../src/adapters/arangodb/bundle-rows');
-
-function fakeDb() {
-  const calls = { query: [], save: [] };
-  return {
-    calls,
-    collection(name) {
-      return {
-        async save(row) {
-          calls.save.push({ name, row });
-          return { _key: 'k', _id: `${name}/k` };
-        }
-      };
-    },
-    async query(aql, binds) {
-      calls.query.push({ aql: String(aql), binds: binds || {} });
-      return { all: async () => [{ ts: 't' }] };
-    }
-  };
-}
+  });
+});
 
 describe('audit-store', () => {
   test('append writes to okf_audit_logs (the renamed collection)', async () => {
@@ -97,7 +96,7 @@ describe('audit-store', () => {
     const row = { action: 'x', repo_id: 'r1' };
     await expect(store.append(row)).resolves.toMatchObject({ _key: 'k' });
     expect(db.calls.save).toEqual([{ name: 'okf_audit_logs', row }]);
-    expect(AUDIT_COLLECTION).toBe('okf_audit_logs');
+    expect(COLLECTION).toBe('okf_audit_logs');
   });
 
   test('both listings bind their filter and limit, and project only their KEEP fields', async () => {
@@ -152,6 +151,5 @@ describe('bundle-rows', () => {
     };
     const store = createBundleRows({ getDb: async () => db });
     await expect(store.fetchConceptRows('r1')).rejects.toThrow('arango down');
->>>>>>> origin/main
   });
 });

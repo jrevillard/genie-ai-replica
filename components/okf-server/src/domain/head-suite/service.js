@@ -113,6 +113,13 @@ const SUITE_GEN_CALL_BUDGET_MULTIPLIER = 5;
 const SUITE_ABORT_GUIDANCE =
   "Retry generation once the model endpoint is less loaded; if it fails repeatedly, check the endpoint's health first. A smaller per-generation ask keeps more of the suite on deterministic footing while capacity is constrained. Do NOT retry in a tight loop — the endpoint stays equally loaded; do NOT treat a fallback-only suite as scored coverage (its negatives are deterministic fillers and its positives are absent); do NOT raise lane counts to speed up a shared endpoint — it is call-count-bound and more concurrency slows every caller.";
 
+// The in-flight poll envelope, shared by every branch that answers a job from
+// its in-flight Map rather than from the doc: one shape per kind, and NO doc
+// payload rides a keep-waiting answer (the #2398/#2358 contract).
+function runningEnvelope(kind, key, suiteKey) {
+  return { run_key: key, kind, suite_key: suiteKey, status: 'running', payload: {} };
+}
+
 function createHeadSuite({
   getDb,
   logger,
@@ -133,6 +140,7 @@ function createHeadSuite({
   routeParity,
   intEnv,
   leaseInstance,
+  runLease,
   nowMs,
   nowIso,
   env
@@ -204,35 +212,11 @@ function createHeadSuite({
     return nowMs() - at < LEASE_FRESH_MS;
   }
 
-  // REFRESH/RELEASE with the own-instance predicate: a finishing generation
-  // must not erase the lease of the replica that took over from it, and a
-  // stalled generation must not stamp a foreign holder.
-  const LEASE_REFRESH_AQL =
-    'FOR d IN ' +
-    HEAD_TEST_RUNS_COLLECTION +
-    ' FILTER d._key == @key && d.liveness != null && d.liveness.instance == @instance ' +
-    'UPDATE d WITH { liveness: { instance: @instance, at: @at } } IN ' +
-    HEAD_TEST_RUNS_COLLECTION;
-  const LEASE_RELEASE_AQL =
-    'FOR d IN ' +
-    HEAD_TEST_RUNS_COLLECTION +
-    ' FILTER d._key == @key && d.liveness != null && d.liveness.instance == @instance ' +
-    'UPDATE d WITH { liveness: null } IN ' +
-    HEAD_TEST_RUNS_COLLECTION;
-
-  // One unref-ed interval per in-flight generation. Unreachable DB: the
-  // refresh is fire-and-forget — the staleness window, not the transport,
-  // decides liveness.
-  function startLeaseHeartbeat(db, runKey) {
-    const hb = setInterval(() => {
-      db.query(LEASE_REFRESH_AQL, { key: runKey, instance: LEASE_INSTANCE, at: nowIso() }).catch(() => {});
-    }, LEASE_HEARTBEAT_MS);
-    hb.unref();
-    return () => {
-      clearInterval(hb);
-      db.query(LEASE_RELEASE_AQL, { key: runKey, instance: LEASE_INSTANCE }).catch(() => {});
-    };
-  }
+  // The heartbeat and the stamp-stripping are the HOST's shared lease
+  // vocabulary (REFRESH/RELEASE with the own-instance predicate, one
+  // unref-ed interval per in-flight generation), injected as `runLease`
+  // because the domain may not import a host module. This factory owns only
+  // the freshness test above.
   // Sibling context for the LLM prompt (matches the lab's sibling bound).
   const SIBLING_CONTEXT_LIMIT = 20;
   // Deterministic forbidden-negative templates: {tag} is substituted.
@@ -3056,7 +3040,7 @@ no markdown fences.`;
       suiteRunInFlight.delete(suiteKey);
       throw e;
     }
-    const releaseLease = startLeaseHeartbeat(db, runKey);
+    const releaseLease = runLease.startLeaseHeartbeat(db, HEAD_TEST_RUNS_COLLECTION, runKey, LEASE_HEARTBEAT_MS);
     logger.info('head-suite.run_started', {
       repo_id: repoId,
       suite_key: suiteKey,
@@ -3142,6 +3126,15 @@ no markdown fences.`;
       const live = await loadSuiteDoc(db, repoId, runKey).catch(() => null);
       return { run_key: runKey, suite_key: suiteKey, status: 'running', progress: (live && live.progress) || null };
     }
+    // #2398 — the explain Map is consulted BEFORE the doc load, mirroring
+    // getExplainFailures' Map-first order: the Map is set before the
+    // placeholder save is awaited, so a client that adopted the job via the
+    // 409 EXPLAIN_IN_FLIGHT details.run_key and polls this endpoint in that
+    // ms window would otherwise 404 (loadSuiteDoc's not-found translation)
+    // while the job is generating. Only a Map miss loads the doc.
+    if (explainInFlight.get(suiteKey) === runKey) {
+      return runningEnvelope('explain', runKey, suiteKey);
+    }
     const doc = await loadSuiteDoc(db, repoId, runKey); // same collection
     if (doc.repo_id !== repoId || doc.suite_key !== suiteKey) {
       const err = new Error(`run ${runKey} not found for suite ${suiteKey}`);
@@ -3163,7 +3156,7 @@ no markdown fences.`;
       // from the doc. After a restart the Map is empty — a running explain
       // doc from a dead process IS an orphan and reaps exactly as before.
       if (doc.kind === 'explain' && explainInFlight.get(suiteKey) === runKey) {
-        return { run_key: runKey, kind: 'explain', status: 'running', payload: {} };
+        return runningEnvelope('explain', runKey, suiteKey);
       }
       // #2373 — the third signal, cross-process: a FRESH FOREIGN lease means
       // another replica holds the generation. Skip (the poll keeps waiting);
@@ -3202,14 +3195,16 @@ no markdown fences.`;
     if (doc.kind === 'explain') {
       const payload = doc.payload || {};
       await redactPairAdvice(payload, opts);
-      return { ...doc, payload };
+      // #2482 — the lease stamp never leaves the host.
+      return runLease.stripLease({ ...doc, payload });
     }
     // #2345 — the reader tolerance: a run doc minted before the explicit
     // terminal carried NO status; absent-status on a non-running, non-failed
     // run IS completion (the old implicit contract). Suite docs polled
     // through this endpoint keep passing through untouched.
-    if (doc.kind === 'run') return { ...doc, status: doc.status || 'done' };
-    return doc;
+    if (doc.kind === 'run') return runLease.stripLease({ ...doc, status: doc.status || 'done' });
+    // #2482 — the lease stamp never leaves the host.
+    return runLease.stripLease(doc);
   }
 
   // ---------- 1-8g-w: interrupted-run sweep ----------
@@ -3795,7 +3790,7 @@ no markdown fences.`;
       explainInFlight.delete(suiteKey);
       throw e;
     }
-    const releaseLease = startLeaseHeartbeat(db, runKey);
+    const releaseLease = runLease.startLeaseHeartbeat(db, HEAD_TEST_RUNS_COLLECTION, runKey, LEASE_HEARTBEAT_MS);
     logger.info('head-suite.explain_started', { repo_id: repoId, suite_key: suiteKey, run_key: runKey });
     const done = explainSuiteFailures(repoId, suiteKey, { ...opts, runKey })
       .catch(async (e) => {

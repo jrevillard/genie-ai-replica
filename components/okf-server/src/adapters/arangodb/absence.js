@@ -82,21 +82,11 @@ function isArangoCollectionNotFound(err) {
 
 /**
  * Unique-constraint violation (errorNum 1210/1185 or HTTP 409) — the
-<<<<<<< HEAD
- * unique-index race guard. Verbatim twin of services/arango-errors.js
-=======
  * unique-index race guard. Verbatim twin of src/domain/arango-errors.js
->>>>>>> origin/main
  * isArangoUniqueViolation (MR 4i adds it to this tool dir; the twin rule
  * above applies).
  */
 function isArangoUniqueViolation(err) {
-<<<<<<< HEAD
-  return !!(err && (err.errorNum === 1210 || err.errorNum === 1185 || err.code === 409));
-}
-
-module.exports = { isArangoNotFound, isArangoConflict, isArangoCollectionNotFound, isArangoUniqueViolation };
-=======
   if (!err) return false;
   // Normalized: a driver that stringifies the code ('1210') is the same race.
   const n = err.errorNum != null ? Number(err.errorNum) : null;
@@ -182,4 +172,3 @@ module.exports = {
   fetchDocOrNull,
   createCollectionIfAbsent
 };
->>>>>>> origin/main

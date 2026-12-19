@@ -69,7 +69,7 @@ const repositoryService = require('../services/repository-service');
 const headTestService = require('../src/host/composition').headTestService;
 const { actorFrom } = require('../src/host/http/controllers/actor-from');
 const { __mockDb } = require('../shared-lib/db-connection-service');
-const runLease = require('../lib/run-lease');
+const runLease = require('../src/host/http/lib/run-lease');
 const { canonicalClauseSet, wholeFilter, legLocator } = require('./mocks/lease-predicate');
 
 // The sweep legs are identified by WHAT they select, not by how the

@@ -98,18 +98,17 @@ function harvestAuthedAxiosCallSites(dir, acc = []) {
 }
 
 const callSites = harvestAuthedAxiosCallSites(ROOT);
-<<<<<<< HEAD
 // One policy, two shapes of evidence: a direct call interpolates the base
 // into its path (`${config.dataprep.url}/…`), a handoff passes the expression
 // itself (`helper(authedAxios, config.dataprep.url, …)`).
-const ALLOWED_BASES = ['config.documentRepository.url', 'config.dataprep.url'];
-=======
-// docRepoUrl() is the domain's injected thunk for the same origin:
-// services/pii-service.js wires it to src/host/config's
-// documentRepository.url. The runtime guard (assertAllowedUrl) still
-// rejects any origin that is not the configured pair.
-const BASE_MARKERS = ['${config.documentRepository.url}', '${config.dataprep.url}', '${docRepoUrl()}'];
->>>>>>> origin/main
+// docRepoUrl() is the domain's injected thunk for documentRepository.url
+// (services/pii-service.js wires it to src/host/config): the domain/cannot
+// import the host config, so the thunk IS its spelling of that origin, in a
+// direct interpolation as much as in a handoff.
+const ALLOWED_BASES = ['config.documentRepository.url', 'config.dataprep.url', 'docRepoUrl()'];
+// The runtime guard (assertAllowedUrl) still rejects any origin that is
+// not the configured pair.
+const ALLOWED_HANDOFF_BASES = [...ALLOWED_BASES, 'docRepoUrl()'];
 
 describe('egress contract: every authedAxios call targets a configured internal service (#1358)', () => {
   test('the sweep is not vacuous — the drain call sites are all seen', () => {
@@ -124,17 +123,13 @@ describe('egress contract: every authedAxios call targets a configured internal 
   });
 
   test.each(callSites.map((c) => [`${c.file}:${c.line}`, c]))(
-<<<<<<< HEAD
-    '%s names an allowed internal base (path marker, or exact handoff expression)',
-=======
     '%s names a configured internal service as its base (config.* or the docRepoUrl thunk)',
->>>>>>> origin/main
     (_label, site) => {
       // `!== undefined`, not truthiness: a handoff whose base captured empty
       // must FAIL, not fall back to the window search.
       const ok =
         site.base !== undefined
-          ? ALLOWED_BASES.includes(site.base)
+          ? ALLOWED_HANDOFF_BASES.includes(site.base)
           : ALLOWED_BASES.some((base) => site.url.includes('${' + base + '}'));
       // A one-line reason IN the failure: the guard admits exactly these two
       // origins, so a new base must either extend the guard DELIBERATELY

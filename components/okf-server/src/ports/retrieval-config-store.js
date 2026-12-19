@@ -40,12 +40,8 @@
  */
 // fetchServingRows()
 
-<<<<<<< HEAD
 // #2903 — the port-member convention: ONE home (this file) for the member list
 // assertPort checks; the domain and the adapter both import it.
 const PORT_MEMBERS = ['fetchConfigDoc', 'saveConfigDoc', 'updateConfigDoc', 'fetchServingRows'];
 
 module.exports = { PORT_MEMBERS };
-=======
-module.exports = {};
->>>>>>> origin/main

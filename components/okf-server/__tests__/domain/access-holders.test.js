@@ -3,11 +3,7 @@
 // Seam tests for the access-holders factory (src/domain/access/holders.js).
 // The memo behaviour (hit, invalidation, merge shapes, per-level isolation,
 // the in-flight race) is covered through the shim by
-<<<<<<< HEAD
-// __tests__/access-holders-service.test.js; these pin the factory contracts
-=======
 // __tests__/access-holders-composition.test.js; these pin the factory contracts
->>>>>>> origin/main
 // nothing else covers: the HOLDERS_TTL_MS EXPIRY (an entry aged past the 30s
 // safety net makes the next read go LIVE again — the mechanism that bounds a
 // grant made OUTSIDE this server), and the export surface. pruneExpired is

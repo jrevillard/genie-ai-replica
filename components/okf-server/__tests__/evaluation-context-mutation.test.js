@@ -206,7 +206,7 @@ describe('#2061 phase-4 amendment: managing an evaluation context', () => {
   // path (what a supertest against the app would pin — this component's
   // tests reach the controller directly).
   describe('the manage endpoints answer through the controller', () => {
-    const controller = require('../src/host/http/controllers/evaluation-context-controller');
+    const controller = require('../src/host/composition').createEvaluationContextController();
     const res = () => ({ status: jest.fn().mockReturnThis(), json: jest.fn() });
 
     test('a successful update answers 200 with the updated doc', async () => {
@@ -346,7 +346,7 @@ describe('#2061 phase-4 amendment: managing an evaluation context', () => {
   });
 
   describe('#2342 — ONE superadmin-gate factory (the four authority-rule copies collapse)', () => {
-    const controller = require('../src/host/http/controllers/evaluation-context-controller');
+    const controller = require('../src/host/composition').createEvaluationContextController();
     const superReq = { okfIsSuperAdmin: true, okfScopes: [] };
     const wildcardReq = { okfIsSuperAdmin: false, okfScopes: ['okf:*:*:admin'] };
     const scopedReq = { okfIsSuperAdmin: false, okfScopes: ['okf:t:r:admin'] };

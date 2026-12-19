@@ -15,45 +15,57 @@
 // LIVE effective ceiling, read from the LIVE server — not a second
 // derivation in the smoke (which would be the drift the spec forbids).
 
-const { effectiveCeiling } = require('../../../../services/concept-ceiling');
-const llmWindow = require('../../../../services/llm-window');
-const { budgetTerms, deriveCeiling, CHARS_PER_TOKEN } = require('../../../../services/contextual-budget-mirror');
+const { CHARS_PER_TOKEN } = require('../../../../src/domain/concept-ceiling/budget-mirror');
 
 /**
- * GET /api/okf/admin/ceiling — the effective ceiling and its provenance.
+ * Dissolution wave D2 (#2711): a FACTORY over the composition barrel's
+ * ceiling singleton — deps injected, body carried verbatim.
  *
- * @param {import('express').Request} req
- * @param {import('express').Response} res
- * @param {Function} next
+ * @param {{ ceiling: object, llmWindow: object, budgetMirror: object }} deps
+ * @returns {{ getCeiling: Function }}
  */
-async function getCeiling(req, res, next) {
-  try {
-    const effective = effectiveCeiling();
-    const window = llmWindow.currentWindow();
-    const terms = budgetTerms();
-    const derived = window.window ? deriveCeiling(window.window) : null;
+function createCeilingController({ ceiling, llmWindow, budgetMirror }) {
+  const { effectiveCeiling } = ceiling;
+  const { budgetTerms, deriveCeiling } = budgetMirror;
 
-    res.status(200).json({
-      ceiling: effective.ceiling,
-      source: effective.source,
-      window_tokens: effective.window,
-      window_source: window.source,
-      terms: {
-        prompt_tokens: terms.prompt,
-        batch_tokens: terms.batch,
-        output_tokens: terms.output,
-        scaffold_tokens: terms.scaffold,
-        reserved_tokens: terms.total,
-        chunk_chars: terms.chunkChars,
-        batch_size: terms.batchSize,
-        chars_per_token: CHARS_PER_TOKEN
-      },
-      derived_ceiling: derived ? derived.ceiling : null,
-      derived_fits: derived ? derived.fits : null
-    });
-  } catch (err) {
-    next(err);
+  /**
+   * GET /api/okf/admin/ceiling — the effective ceiling and its provenance.
+   *
+   * @param {import('express').Request} req
+   * @param {import('express').Response} res
+   * @param {Function} next
+   */
+  async function getCeiling(req, res, next) {
+    try {
+      const effective = effectiveCeiling();
+      const window = llmWindow.currentWindow();
+      const terms = budgetTerms();
+      const derived = window.window ? deriveCeiling(window.window) : null;
+
+      res.status(200).json({
+        ceiling: effective.ceiling,
+        source: effective.source,
+        window_tokens: effective.window,
+        window_source: window.source,
+        terms: {
+          prompt_tokens: terms.prompt,
+          batch_tokens: terms.batch,
+          output_tokens: terms.output,
+          scaffold_tokens: terms.scaffold,
+          reserved_tokens: terms.total,
+          chunk_chars: terms.chunkChars,
+          batch_size: terms.batchSize,
+          chars_per_token: CHARS_PER_TOKEN
+        },
+        derived_ceiling: derived ? derived.ceiling : null,
+        derived_fits: derived ? derived.fits : null
+      });
+    } catch (err) {
+      next(err);
+    }
   }
+
+  return { getCeiling };
 }
 
-module.exports = { getCeiling };
+module.exports = { createCeilingController };

@@ -28,8 +28,9 @@ function row(id, body, extra = {}) {
   };
 }
 
-const service = require('../services/concept-dedup-service');
-const { findNearDuplicateGroups, findNearDuplicateGroupsDetailed } = require('../services/validation-service');
+const service = require('../src/host/composition').dedupService;
+const { findNearDuplicateGroups, findNearDuplicateGroupsDetailed } =
+  require('../src/host/composition').validationService;
 
 beforeEach(() => {
   jest.clearAllMocks();

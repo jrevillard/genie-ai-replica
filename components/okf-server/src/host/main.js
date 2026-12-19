@@ -93,8 +93,8 @@ if (require.main === module) {
       // is gone (incl. repos deleted before the cascade shipped). Boot-only
       // would never reap in a quiet studio, so saveDraft also triggers this
       // through the same throttled entry point.
-      require('../../services/studio-draft-service')
-        .sweepStaleDrafts()
+      require('./composition')
+        .studioDraftService.sweepStaleDrafts()
         .catch((err) => logger.error('Studio draft boot sweep failed (non-fatal)', { error: err.message }));
       // Same self-heal for async repo-wide PII concept rescans: the in-memory
       // scan lock dies with the process, so every 'running' placeholder after
@@ -108,7 +108,7 @@ if (require.main === module) {
       // here and refreshed on the cache's TTL; until the first probe
       // settles, the ceiling falls back to its static default. Non-fatal:
       // an endpoint that cannot be reached must not stop the server.
-      const windowRefresh = require('../../services/llm-window').startWindowRefresh();
+      const windowRefresh = require('./composition').llmWindow.startWindowRefresh();
       // The SUCCESS line is applyWindow's own state-change log
       // (ceiling.window.discovered / .overridden) — logging it again here
       // was one incident, two lines. The boot path keeps only the failure

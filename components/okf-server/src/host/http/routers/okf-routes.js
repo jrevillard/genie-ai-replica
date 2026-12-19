@@ -7,6 +7,9 @@ const { requireScope, requireRepoScope } = require('../middleware/require-scope'
 const { requireRole } = require('../middleware/require-role');
 const retrievalConfigController = require('../controllers/retrieval-config-controller');
 const authzResolverController = require('../controllers/authz-resolver-controller');
+const composition = require('../../composition');
+const ceilingCtrl = composition.createCeilingController();
+const repositoryController = composition.createRepositoryController();
 const { withSpan } = require('../../../../shared-lib/tracing');
 
 // Auth on all OKF API routes (per-route via router.use, NOT global):
@@ -241,7 +244,7 @@ servingReads.get('/authz/graphs', authzResolverController.getGraphs);
  *           non-serving repo, anti-enumeration) or CONCEPT_NOT_FOUND.
  *           Body: {error, message}.
  */
-servingReads.get('/repos/:repo_id/concepts/:concept_id', require('../controllers/repository-controller').getConcept);
+servingReads.get('/repos/:repo_id/concepts/:concept_id', repositoryController.getConcept);
 // W9 (concept tree browse, 2026-11-08): the paginated tree INDEX is a
 // serving read like the concept GET above — the citizen's browser walks
 // the repo a citation grounded on, under the same default-open posture.
@@ -306,7 +309,7 @@ servingReads.get('/repos/:repo_id/concepts/:concept_id', require('../controllers
  *           Not found - REPO_NOT_FOUND: foreign, fenced or non-serving
  *           repository, anti-enumeration. Body: {error, message}.
  */
-servingReads.get('/repos/:repo_id/concept-tree', require('../controllers/repository-controller').getConceptTree);
+servingReads.get('/repos/:repo_id/concept-tree', repositoryController.getConceptTree);
 // #1817 (saved-conversation OKF restore, 2026-11-13): the PRE-CAP-1 citation
 // resolver is a serving read like the two above — a restored conversation
 // repairs a legacy row's lost repo identity under the same default-open
@@ -357,7 +360,7 @@ servingReads.get('/repos/:repo_id/concept-tree', require('../controllers/reposit
  *           Not found - CONCEPT_NOT_FOUND: no candidate survives every
  *           gate, foreign and fenced indistinguishable.
  */
-servingReads.get('/concepts/resolve-repo', require('../controllers/repository-controller').resolveConceptRepo);
+servingReads.get('/concepts/resolve-repo', repositoryController.resolveConceptRepo);
 // #2412 (ADR-017 D12, 2026-12-08): the BATCHED cross-repo identity surface —
 // the retriever's CAP-1 join and the agentic lane both consume THIS route
 // (the raw okf_concepts_meta read in the retriever dies with the migration;
@@ -413,7 +416,7 @@ servingReads.get('/concepts/resolve-repo', require('../controllers/repository-co
  *       '401':
  *         description: Unauthorized - invalid or missing authentication token.
  */
-servingReads.post('/concepts/resolve-repos', require('../controllers/repository-controller').resolveConceptReposBatch);
+servingReads.post('/concepts/resolve-repos', repositoryController.resolveConceptReposBatch);
 router.use(servingReads);
 
 router.use(requireScope('read'));
@@ -433,8 +436,8 @@ router.use('/model-configs', require('./model-config-routes'));
 // repositories a PRINCIPAL traverses, which is exactly the information a
 // non-superadmin caller has no business reading. The consumers are the
 // operator surfaces (the Studio editor, the Lab), which are admin-gated.
-const evalContextController = require('../controllers/evaluation-context-controller');
-const repositoryController = require('../controllers/repository-controller');
+const evalContextController = composition.createEvaluationContextController();
+// (D4: repositoryController is composed once above, with the barrel.)
 // #2335 WI-4a — the BULK head-tuning ledger: cross-repo, so the caller
 // must be a superadmin (the same posture the eval-context surfaces use).
 router.get(
@@ -475,7 +478,7 @@ router.get('/retrieval-config/audit', requireRole('tools-admin'), retrievalConfi
 // the number alone no longer says which lever moves it. Tools-admin only
 // (platform-level, like the governance reads above). The smoke harness
 // reads this to assert against the LIVE effective ceiling.
-router.get('/admin/ceiling', requireRole('tools-admin'), require('../controllers/ceiling-controller').getCeiling);
+router.get('/admin/ceiling', requireRole('tools-admin'), ceilingCtrl.getCeiling);
 
 // Frontmatter (Story 1.6, 2026-10-07): read-by-default for the BFF/retriever
 // hot path; the write paths (PATCH / GET suggest) require write scope, which

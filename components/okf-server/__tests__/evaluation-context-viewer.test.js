@@ -72,7 +72,7 @@ const mockDb = require('../shared-lib/db-connection-service').__mockDb;
 const retrievalConfigService = require('../services/retrieval-config-service');
 const keycloakAccess = require('../services/keycloak-access-service');
 const evalCtx = require('../services/evaluation-context-service');
-const evalCtxController = require('../src/host/http/controllers/evaluation-context-controller');
+const evalCtxController = require('../src/host/composition').createEvaluationContextController();
 
 function servingRow(overrides = {}) {
   const row = Object.assign(

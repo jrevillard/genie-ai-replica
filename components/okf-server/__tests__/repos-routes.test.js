@@ -16,7 +16,6 @@ jest.mock('../shared-lib/db-connection-service', () => ({ getConnection: jest.fn
 jest.mock('../services/crawl-conversion-service');
 // Story 10.5 — the wizard draft handlers are a thin HTTP pass-through;
 // the service itself is unit-tested in studio-draft-service.test.js.
-jest.mock('../services/studio-draft-service');
 // Auto-mock (no factory) so all exports become jest.fn() and tests can stub.
 jest.mock('../services/concept-meta-service');
 jest.mock('../services/llm-curation-service');
@@ -28,11 +27,9 @@ jest.mock('../services/pii-service');
 // #1577 story 1 — the per-concept split operation is auto-mocked: the route
 // test is an HTTP-layer concern (scope chain + pass-through shape); the
 // operation itself is unit-tested in concept-split-operation.test.js.
-jest.mock('../services/concept-split-operation');
 // #2232 — the dedup analysis/prune service is auto-mocked: the route tests
 // are HTTP-layer concerns (scope chain + pass-through shape); the grouping
 // itself is unit-tested in concept-dedup.test.js.
-jest.mock('../services/concept-dedup-service');
 // ingest-service is mocked further down (line 296) — that factory is the
 // authoritative one and already includes `resplitRepo` for Story #978.
 
@@ -40,7 +37,8 @@ const request = require('supertest');
 const { createApp } = require('../src/host/main');
 const keycloakAuthService = require('../shared-lib/keycloak-auth-service');
 const repoService = require('../services/repository-service');
-const dedupService = require('../services/concept-dedup-service');
+const dedupService = require('../src/host/composition').dedupService;
+for (const m of ['startAnalysis', 'getAnalysisJob', 'pruneDuplicates']) jest.spyOn(dedupService, m);
 
 const TOKEN = 'Bearer test-token';
 
@@ -428,7 +426,8 @@ jest.mock('../services/version-service', () => ({
   TRIGGERS: ['manual', 'publish', 'crawl']
 }));
 const ingestService = require('../services/ingest-service');
-const splitOperation = require('../services/concept-split-operation');
+const splitOperation = require('../src/host/composition').splitOperation;
+for (const m of ['splitConcept', 'previewConceptSplit']) jest.spyOn(splitOperation, m);
 const auditService = require('../services/audit-service');
 const versionService = require('../services/version-service');
 const crawlConversionService = require('../services/crawl-conversion-service');
@@ -2236,7 +2235,9 @@ describe('POST / born-right ACL slug — server authority (coordinator ruling, 2
 // nested /:repo_id/studio_drafts shape was called by no client at all.
 // ---------------------------------------------------------------------------
 describe('studio draft routes (Story 10.5)', () => {
-  const draftService = require('../services/studio-draft-service');
+  const draftService = require('../src/host/composition').studioDraftService;
+  for (const m of ['getDraft', 'saveDraft', 'clearDraft', 'sweepStaleDrafts', 'maybeSweepStaleDrafts'])
+    jest.spyOn(draftService, m);
 
   const body = { repo_id: 'r1', studio_step: 3, name: 'WIP', domain: 'agri' };
 

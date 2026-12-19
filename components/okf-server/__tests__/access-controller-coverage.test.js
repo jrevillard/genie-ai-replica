@@ -43,8 +43,9 @@ jest.mock('../services/keycloak-access-service', () => ({
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
 const kc = require('../services/keycloak-access-service');
-const holdersService = require('../services/access-holders-service');
-const controller = require('../src/host/http/controllers/access-controller');
+const composition = require('../src/host/composition');
+const holdersService = composition.holdersService;
+const controller = composition.createAccessController();
 
 const REPO = 'acc-0000-0000-0000-000000000001';
 const notFound = () => {

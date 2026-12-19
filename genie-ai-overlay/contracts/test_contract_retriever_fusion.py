@@ -24,6 +24,7 @@ the mocked dev env the tests skip via the ``comps`` fixture and the module guard
 from __future__ import annotations
 
 import inspect
+import sys
 
 import _harness
 import pytest
@@ -351,43 +352,79 @@ def test_viewget_error_carries_the_response_status_path():
     assert getattr(getattr(err, "response", None), "status_code", None) == 404
 
 
-# --- contract: the mocked suite's arango stubs must not poison this one (#2730) ---
+# --- contract: the mocked suite's stubs must not poison this one (#2730, #2966) ---
 
 
-def test_the_conftest_unstub_clears_the_mocked_suites_arango_stubs():
-    """#2730 — the mocked and contract suites in ONE pytest process used to
-    die at this file's ``from arango.request import Request``: the mocked
-    suite's conftest stubs ``arango`` (plus ``arango.database`` and
-    ``arango.exceptions``) as MagicMocks, and a MagicMock is not a package,
-    so the real submodule import fails with ``'arango' is not a package``.
-    The contract conftest un-stubs before any contract test imports the real
-    package; this pins the guard against the mocked suite's exact stub set
-    and the exact import that died. Skips where python-arango is absent (the
-    dev env) — the guard has nothing real to restore there.
+def test_the_conftest_unstub_clears_every_importable_mocked_stub(monkeypatch, request):
+    """#2966 — a stub whose real package is importable is popped, a stub whose
+    package is genuinely absent (the dev env) stays, so the suite keeps its
+    skip semantics instead of testing the mocked ``comps``.
     """
-    import sys
+    from unittest.mock import MagicMock
+
+    # A real stdlib package under a MagicMock stub, and a name nothing can
+    # satisfy, in the mocked suite's exact shape.
+    monkeypatch.setitem(sys.modules, "colorsys", MagicMock())
+    monkeypatch.setitem(sys.modules, "no_such_package_2966", MagicMock())
+    monkeypatch.setitem(sys.modules, "no_such_package_2966.sub", MagicMock())
+
+    popped = _harness.unstub_mocked_modules()
+    # LIFO finalizers: this runs before monkeypatch's undo (registered
+    # earlier), so the restore is itself undone and the stubs do not leak
+    # into the session.
+    request.addfinalizer(lambda d=popped: sys.modules.update(d))
+
+    assert "colorsys" in popped
+    assert "no_such_package_2966" not in popped
+    assert "no_such_package_2966.sub" not in popped
+    import colorsys
+
+    # A MagicMock would satisfy this import too: assert the REAL module.
+    assert not isinstance(colorsys, MagicMock)
+
+    # A NON-mock module cached under a stubbed root is a mocked-collection
+    # artifact as well: it is popped with its root, not served to this suite.
+    real_decoder = sys.modules["json.decoder"]
+    monkeypatch.setitem(sys.modules, "json", MagicMock())
+    monkeypatch.setitem(sys.modules, "json.decoder", real_decoder)
+    popped = _harness.unstub_mocked_modules()
+    request.addfinalizer(lambda d=popped: sys.modules.update(d))
+    assert popped.get("json.decoder") is real_decoder
+
+
+def test_the_conftest_unstub_surfaces_a_broken_package(monkeypatch, tmp_path):
+    """A package that exists but cannot import must fail loudly, not skip the
+    in-image suite green (#2966's false-green shape)."""
+    from unittest.mock import MagicMock
+
+    (tmp_path / "broken_pkg_2966").mkdir()
+    (tmp_path / "broken_pkg_2966" / "__init__.py").write_text("import definitely_missing_dep_xyz\n")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    saved = dict(sys.modules)
+    try:
+        monkeypatch.setitem(sys.modules, "broken_pkg_2966", MagicMock())
+        monkeypatch.setitem(sys.modules, "broken_pkg_2966.child", MagicMock())
+        with pytest.raises(ModuleNotFoundError) as exc:
+            _harness.unstub_mocked_modules()
+        assert exc.value.name == "definitely_missing_dep_xyz"
+    finally:
+        sys.modules.clear()
+        sys.modules.update(saved)
+
+
+def test_the_conftest_unstub_clears_the_mocked_suites_arango_stubs(monkeypatch, request):
+    """#2730 — the dual run used to die at ``from arango.request import Request``:
+    a MagicMock is not a package. Skips where python-arango is absent.
+    """
     from unittest.mock import MagicMock
 
     pytest.importorskip("arango")
+    for name in ("arango", "arango.database", "arango.exceptions"):
+        monkeypatch.setitem(sys.modules, name, MagicMock())
 
-    import _harness
+    popped = _harness.unstub_mocked_modules()
+    # LIFO finalizers: restore before monkeypatch's undo (see the test above).
+    request.addfinalizer(lambda: sys.modules.update(popped))
 
-    stub_names = ("arango", "arango.database", "arango.exceptions")
-    saved = {name: sys.modules.get(name) for name in stub_names}
-    try:
-        # The mocked-suite state: all three names stubbed.
-        for name in stub_names:
-            sys.modules[name] = MagicMock()
-        popped = _harness.unstub_mocked_arango()
-        assert popped == ["arango", "arango.database", "arango.exceptions"]
-        # The import that died in the collision — beside the two names the
-        # ViewGetError contract above needs.
-        import arango.database  # noqa: F401
-        import arango.exceptions  # noqa: F401
-        import arango.request  # noqa: F401
-    finally:
-        for name, mod in saved.items():
-            if mod is None:
-                sys.modules.pop(name, None)
-            else:
-                sys.modules[name] = mod
+    assert {"arango", "arango.database", "arango.exceptions"} <= set(popped)
+    import arango.request  # noqa: F401

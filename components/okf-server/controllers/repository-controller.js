@@ -1016,7 +1016,11 @@ async function piiScan(req, res, next) {
       results: results.map((r) => ({
         concept_id: r.concept_id,
         pii_state: r.pii_state,
-        pii_hits_summary: r.pii_hits_summary
+        pii_hits_summary: r.pii_hits_summary,
+        // #2527 — the durable void reason (#2516) rides the verdict row so
+        // the panel can render WHY a whole-concept accept stopped
+        // suppressing. Present only on a void-explained hit.
+        ...(r.accept_void ? { accept_void: r.accept_void } : {})
       })),
       gate,
       ...(version ? { version } : {})
@@ -1666,7 +1670,13 @@ async function inspectPii(req, res, next) {
       // PII REMEDIATION (David, 2026-09-09): the persisted before/after
       // ledger rides the inspect response so a fresh panel shows the
       // processed (green) items too.
-      resolutions: Array.isArray(concept.pii_resolutions) ? concept.pii_resolutions : []
+      resolutions: Array.isArray(concept.pii_resolutions) ? concept.pii_resolutions : [],
+      // #2527 — the durable void reason (#2516, persisted on the meta row by
+      // every hit verdict) reaches the panel's open read: the steward sees
+      // WHY a whole-concept accept stopped suppressing ('legacy' | 'edited').
+      // Null when the row has no reason — the panel renders the notice only
+      // beside a hit it explains.
+      accept_void: concept.accept_void || null
     });
   } catch (err) {
     next(err);
@@ -1941,7 +1951,11 @@ async function patchConcept(req, res, next) {
       // already produced the fresh occurrences — ride them on THIS response
       // so the editor never needs a second pii-inspect call after a save
       // (that redundant scan was saturating the Presidio sidecar queue).
-      pii_occurrences: pii ? pii.occurrences || [] : []
+      pii_occurrences: pii ? pii.occurrences || [] : [],
+      // #2527 — the save's re-scan verdict carries the durable void reason
+      // (#2516) so the editor's adopt keeps the panel's notice current with
+      // the save (an edit that re-arms the void re-renders it immediately).
+      ...(pii && pii.accept_void ? { accept_void: pii.accept_void } : {})
     });
   } catch (err) {
     next(err);

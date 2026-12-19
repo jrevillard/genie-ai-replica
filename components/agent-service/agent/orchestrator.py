@@ -577,7 +577,16 @@ async def _resume_segment(request: AgentRunRequest, *, pause_store, secret: str 
         # completed-FALSE consume is a lost race (the racing winner owns the
         # record now): no re-arm either — an unconsume would un-arm a
         # single-use record whose resume is already executing.
-        outcome, _ = await await_through_cancellations(consume_task)
+        outcome, consume_failure = await await_through_cancellations(consume_task)
+        if consume_failure is not None:
+            # #2947 — the discarded failure is the only evidence the store
+            # call itself failed: an operator correlating a disconnect with a
+            # vanished pause gets the WHY, in the re-arm warning's shape.
+            logger.warning(
+                "the gate's interrupted consume failed: %s: %s",
+                type(consume_failure).__name__,
+                consume_failure,
+            )
         if outcome:
             # Held in ONE task before the wait: a repeated cancel re-awaits
             # the same unconsume instead of spawning a second one against a

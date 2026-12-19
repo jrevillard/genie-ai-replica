@@ -3359,6 +3359,10 @@ export default {
       descFallback:
         'Data pribadi terdeteksi di sini (GDPR Pasal 4(1) — terkait dengan orang yang dapat diidentifikasi).',
       scanError: 'Pemindaian tidak tersedia',
+      voidLegacy:
+        '“Terima semua” yang lama dibuat sebelum penyematan konten dan tidak menyembunyikan apa pun — temuannya ditandai lagi di bawah. Terima ulang agar permanen.',
+      voidEdited:
+        'Konten berubah sejak “Terima semua” untuk seluruh konsep — penerimaan itu tidak lagi cocok. Terima ulang agar permanen.',
       type: {
         PERSON: 'Nama orang',
         LOCATION: 'Lokasi',

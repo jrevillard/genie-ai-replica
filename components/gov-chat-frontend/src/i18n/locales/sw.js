@@ -3355,6 +3355,10 @@ export default {
       how: 'Suluhisho: ondoa au badilisha maneno (mfano kutumia jukumu badala ya jina), kisha hifadhi — uchanganuzi upya utasasisha orodha hii.',
       descFallback: 'Data za kibinafsi zimetambuliwa hapa (GDPR Art. 4(1) — zinazohusiana na mtu anayetambulika).',
       scanError: 'Uchanganuzi haupatikani',
+      voidLegacy:
+        '“Kubali zote” ya awali ilitangulia kuunganisha maudhui na haizuizi chochote — matokeo yake yamealizwa tena hapa chini. Idhinisha tena ili iwe ya kudumu.',
+      voidEdited:
+        'Maudhui yalibadilika tangu “kubali zote” ya dhana nzima — uidhinishaji huo haulingani tena. Idhinisha tena ili uwe wa kudumu.',
       type: {
         PERSON: 'Jina la mtu',
         LOCATION: 'Mahali',

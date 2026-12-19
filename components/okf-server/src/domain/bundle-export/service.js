@@ -39,6 +39,7 @@
 // Ingested progression.
 
 const { assertPort } = require('../port-check');
+const { PORT_MEMBERS } = require('../../ports/bundle-rows');
 
 class ExportError extends Error {
   constructor(code, message, status) {
@@ -80,7 +81,7 @@ function createBundleExport(deps) {
     linkBundle,
     clockNow = Date.now
   } = deps;
-  assertPort(rows, 'bundle-rows', ['fetchConceptRows']);
+  assertPort(rows, 'bundle-rows', PORT_MEMBERS);
 
   /** The exported zip's file name — THE visible repo+version link (David:
    * "even if it is the name of the file, it can be established by association"). */

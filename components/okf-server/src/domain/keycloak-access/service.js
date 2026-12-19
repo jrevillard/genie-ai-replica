@@ -29,6 +29,7 @@
 // (access-control-service) never needs Keycloak and keeps working.
 
 const { assertPort } = require('../port-check');
+const { PORT_MEMBERS } = require('../../ports/keycloak-admin');
 
 const USERS_PAGE = 100; // per-page ceiling for paginated user queries
 
@@ -42,7 +43,7 @@ const USERS_PAGE = 100; // per-page ceiling for paginated user queries
  * }} deps
  */
 function createKeycloakAccess({ admin, logger, consts, clockNow = Date.now }) {
-  assertPort(admin, 'keycloak-admin', ['call']);
+  assertPort(admin, 'keycloak-admin', PORT_MEMBERS);
 
   function isConfigured() {
     return Boolean(consts.keycloakUrl && consts.keycloakRealm && consts.clientId && consts.clientSecret);
@@ -403,8 +404,9 @@ function createKeycloakAccess({ admin, logger, consts, clockNow = Date.now }) {
     userScopes,
     setUserScopes,
     _clearTokenCache() {
-      // the minter lives in the adapter — clear it through the port
-      if (admin.invalidateTokenCache) admin.invalidateTokenCache();
+      // the minter lives in the adapter — clear it through the port (the
+      // member is asserted at construction, so no guard is needed)
+      admin.invalidateTokenCache();
     },
     /** Test hook: drop the negative role cache (the TTL governs in production). */
     _resetRoleCache() {

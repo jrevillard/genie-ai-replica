@@ -82,12 +82,93 @@ function isArangoCollectionNotFound(err) {
 
 /**
  * Unique-constraint violation (errorNum 1210/1185 or HTTP 409) — the
- * unique-index race guard. Verbatim twin of services/arango-errors.js
+ * unique-index race guard. Verbatim twin of src/domain/arango-errors.js
  * isArangoUniqueViolation (MR 4i adds it to this tool dir; the twin rule
  * above applies).
  */
 function isArangoUniqueViolation(err) {
-  return !!(err && (err.errorNum === 1210 || err.errorNum === 1185 || err.code === 409));
+  if (!err) return false;
+  // Normalized: a driver that stringifies the code ('1210') is the same race.
+  const n = err.errorNum != null ? Number(err.errorNum) : null;
+  // A 409 with an errorNum that is NOT a unique violation (1200 revision
+  // conflict, 1205 collection locked) is a different fault: the status is
+  // only consulted when the driver gave no errorNum at all.
+  if (n != null) return n === 1210 || n === 1185;
+  return err.code === 409 || err.statusCode === 409;
 }
 
-module.exports = { isArangoNotFound, isArangoConflict, isArangoCollectionNotFound, isArangoUniqueViolation };
+/**
+ * Duplicate collection (errorNum 1207, which rides HTTP 409 - a bare 409
+ * without 1207 is NOT treated as a duplicate) on a createCollection
+ * race: another request created it first, which is fine. NO twin exists in
+ * services/arango-errors.js or shared/lib today - this is the adapter tool
+ * dir's own rule (the ensure-first stores share it). Any other error is
+ * real and must propagate.
+ */
+function isDuplicateCollection(err) {
+  return !!(err && Number(err.errorNum || err.code) === 1207);
+}
+
+/**
+ * A missing graph definition answers errorNum 1924 (riding HTTP 404) on both
+ * the graph handle and the gharial route. isArangoNotFound deliberately covers
+ * only the document-level absence, so the graph spelling is classified here.
+ */
+function isGraphGone(err) {
+  return isArangoNotFound(err) || !!(err && err.errorNum === 1924);
+}
+
+/**
+ * Document read that maps absence to null and rethrows everything else -
+ * the fetch-then-classify copy the arangodb stores share, in one place.
+ * A store whose read projects or classifies differently keeps its own (the
+ * list here would go stale - grep the adapters). The driver call shape stays exactly
+ * `db.collection(collection).document(id)` (the through-shim suites route
+ * the arango mock by statement shape).
+ *
+ * @param {object} db the arango db handle
+ * @param {string} collection
+ * @param {string} id
+ * @returns {Promise<object|null>}
+ */
+async function fetchDocOrNull(db, collection, id) {
+  try {
+    return await db.collection(collection).document(id);
+  } catch (err) {
+    if (!isArangoNotFound(err)) throw err;
+    return null;
+  }
+}
+
+/**
+ * Ensure a collection exists, tolerating the create race - the ONE rule the
+ * ensure-first stores share. Answers whether THIS call created it (the
+ * ..._collection_created log reads that), never whether it exists.
+ *
+ * @param {object} db
+ * @param {string} name
+ * @returns {Promise<boolean>} true when this call created the collection
+ */
+async function createCollectionIfAbsent(db, name) {
+  const existing = new Set((await db.listCollections()).map((c) => c.name));
+  if (existing.has(name)) return false;
+  try {
+    await db.createCollection(name);
+    return true;
+  } catch (err) {
+    // a concurrent first request created it - any other failure propagates
+    if (!isDuplicateCollection(err)) throw err;
+    return false;
+  }
+}
+
+module.exports = {
+  isArangoNotFound,
+  isArangoConflict,
+  isArangoCollectionNotFound,
+  isGraphGone,
+  isArangoUniqueViolation,
+  isDuplicateCollection,
+  fetchDocOrNull,
+  createCollectionIfAbsent
+};

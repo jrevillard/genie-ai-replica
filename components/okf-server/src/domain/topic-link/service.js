@@ -498,116 +498,6 @@ function advanceCursor(cursor, keyByIndex) {
   const batches = [...entries.entries()].sort((a, b) => a[0] - b[0]).map(([i, k]) => [i, k]);
   return normalizeCursor({ batches });
 }
-const REPOS_COLLECTION = 'okf_repositories';
-
-/** DOCUMENT(collection, key) — BOTH arguments are bound, and they are NOT the
- * same value: ArangoDB reads the FIRST slot as the collection name. A live
- * probe (2026-10-11) caught the first draft binding the repo id to both, so
- * the lookup silently matched nothing and returned 0 documents — no error, the
- * run state just never landed. `_key === repo_id` for this collection
- * (repository-service.document(repo_id)). Exported so the test suite can pin
- * the two-slot invariant that unit mocks can never see. */
-const RUN_STATE_AQL =
-  'LET doc = DOCUMENT(@collection, @repo_id) FILTER doc != null UPDATE doc WITH { topic_links: @patch } IN ' +
-  REPOS_COLLECTION +
-  ' RETURN doc';
-/**
- * The RUN STATE, read from the store.
- *
- * The run state (and its cursor) is INTERNAL — the responses strip it, so
- * the repository document the caller hands in does NOT carry the cursor. The
- * service therefore reads the state it owns from the store itself. Both
- * values are bound parameters; the query is a projection, not an
- * interpolation.
- */
-const RUN_STATE_READ_AQL =
-  'LET doc = DOCUMENT(@collection, @repo_id) FILTER doc != null ' +
-  'RETURN { topic_links: doc.topic_links, heartbeat: doc.topic_links_heartbeat }';
-/**
- * The LEASE only — the poll's read.
- *
- * The cursor grows with the run (one entry per certified batch — ~20 KB over
- * a 1,002-batch pass), and the editor polls the run state every 3 s for the
- * WHOLE hour the pass takes. The poll reads the lease (60 bytes) and never
- * the cursor, so it must not fetch it: the poll asks for the lease alone.
- */
-const LEASE_READ_AQL =
-  'LET doc = DOCUMENT(@collection, @repo_id) FILTER doc != null ' + 'RETURN { heartbeat: doc.topic_links_heartbeat }';
-/**
- * The HEARTBEAT — the cross-process liveness signal (#2196).
- *
- * The `inflight` set is process-local: it can see a run in THIS process and
- * nothing else. With more than one okf-server replica, a second process would
- * read the document's 'running' status, judge the run dead, and RESUME it —
- * two passes over the same concepts at once, and two writers on one run
- * state. The heartbeat is a LEASE on the document that the running pass
- * refreshes; a FRESH lease held by ANOTHER instance means the run is alive,
- * wherever it runs.
- *
- * It is a SIBLING of the run state, not a field inside it: the run state is
- * rewritten wholesale on every progress write (and it carries the cursor),
- * so a heartbeat inside it would be dragged along by every one of those
- * writes. Here it is one small record.
- *
- * THE LEASE NAMES ITS HOLDER. A lease held by ANOTHER instance is live (its
- * timestamp is fresh) and the start refuses it. A lease held by THIS instance
- * is VOID: the container runs ONE okf-server process (the Dockerfile's CMD),
- * so a lease naming this instance was taken by a process that is gone — the
- * container was restarted and the run it left behind is resumable AT ONCE.
- * Without that distinction the operator is told "a run is already executing"
- * for a run that is dead, for as long as the lease's window lasts (the live
- * catch of 2026-11-28: the resume was refused with 409 right after the
- * service was killed).
- */
-/**
- * The lease has THREE writes and THREE ownership rules.
- *
- * TAKE — the start path claims the lease when it is free, when it is already
- * OURS (the container restarted: the same instance, a new process — the run
- * it left is resumable at once), or when it is STALE (its holder is gone: a
- * process that died, or a host that froze). A live lease held by ANOTHER
- * instance is refused before the start gets here.
- *
- * REFRESH — the running pass refreshes ITS OWN lease and nobody else's. A
- * refresh that finds a foreign lease means the lease was TAKEN OVER while
- * this pass was stalled: the refresh reports it, and the pass is fenced
- * instead of writing over the new holder's run.
- *
- * RELEASE — the pass clears ITS OWN lease and nobody else's. A pass that
- * finishes must not erase the lease of the pass that took over from it: that
- * is exactly how the protection is lost (the review round's finding — the
- * release had no ownership predicate, so a finishing run erased a live
- * lease and a third instance could then resume a running pass).
- *
- * The staleness test uses DATE_TIMESTAMP — the same function the repository's
- * own settle lease uses (lifecycle-service). The live catch of 2026-11-29:
- * the first draft used DATE_PARSE, which ArangoDB 3.12.4 does NOT have
- * ("usage of unknown function") — every start that reached the lease threw
- * and the editor answered 500. A date function must not be introduced on the
- * assumption that a newer database has it.
- */
-const LEASE_TAKE_AQL =
-  'LET doc = DOCUMENT(@collection, @repo_id) FILTER doc != null ' +
-  'FILTER doc.topic_links_heartbeat == null || doc.topic_links_heartbeat.instance == @instance || ' +
-  'DATE_TIMESTAMP(doc.topic_links_heartbeat.at) == null || ' +
-  'DATE_TIMESTAMP(doc.topic_links_heartbeat.at) < DATE_NOW() - @fresh_ms ' +
-  'UPDATE doc WITH { topic_links_heartbeat: @hb } IN ' +
-  REPOS_COLLECTION +
-  ' RETURN doc';
-
-const LEASE_REFRESH_AQL =
-  'LET doc = DOCUMENT(@collection, @repo_id) FILTER doc != null ' +
-  'FILTER doc.topic_links_heartbeat != null && doc.topic_links_heartbeat.instance == @instance ' +
-  'UPDATE doc WITH { topic_links_heartbeat: @hb } IN ' +
-  REPOS_COLLECTION +
-  ' RETURN doc';
-
-const LEASE_RELEASE_AQL =
-  'LET doc = DOCUMENT(@collection, @repo_id) FILTER doc != null ' +
-  'FILTER doc.topic_links_heartbeat != null && doc.topic_links_heartbeat.instance == @instance ' +
-  'UPDATE doc WITH { topic_links_heartbeat: null } IN ' +
-  REPOS_COLLECTION +
-  ' RETURN doc';
 /**
  * The refusal's shape — ONE construction site.
  *
@@ -1036,77 +926,42 @@ function createTopicLinkService(deps) {
       certified: failedConcepts.length === 0
     };
   }
+  // The persistence vocabulary (AQL text, collection names) lives in the
+  // adapter, not here: the port is these named operations.
   async function patchRunState(repoId, patch) {
-    await store.queryRows(RUN_STATE_AQL, { collection: REPOS_COLLECTION, repo_id: repoId, patch });
+    await store.patchRunState(repoId, patch);
   }
   async function readRunState(repoId) {
-    // `.all()` belongs on the AWAITED CURSOR, never on the promise: `db.query()`
-    // is async, so `db.query(...).all()` is a TypeError at runtime ("db.query(...).
-    // all is not a function") — the live 500 of 2026-11-28, which the unit mocks
-    // could not see because they returned the cursor synchronously. The shape is
-    // the one `loadConcepts` above already uses.
-    const rows = await store.queryRows(RUN_STATE_READ_AQL, { collection: REPOS_COLLECTION, repo_id: repoId });
-    return rows && rows[0] ? rows[0] : { topic_links: null, heartbeat: null };
+    const row = await store.readRunState(repoId);
+    return row || { topic_links: null, heartbeat: null };
   }
 
-  /** The lease, alone — the poll's read (see LEASE_READ_AQL). */
+  /** The lease, alone - the poll's read (the adapter's readLease). */
   async function readLease(repoId) {
-    const rows = await store.queryRows(LEASE_READ_AQL, { collection: REPOS_COLLECTION, repo_id: repoId });
-    return rows && rows[0] ? rows[0].heartbeat || null : null;
-  }
-  /**
-   * The lease writes — ONE shape.
-   *
-   * `db.query()` is ASYNC: it resolves to a cursor, and `.all()` must be
-   * called on the AWAITED cursor, never on the promise. Each lease write
-   * re-typed that shape, and this file's own comment says what happens when
-   * one of them gets it wrong — the live 500 of 2026-11-28 ("db.query(...).all
-   * is not a function") behind a suite that was green all along. The helper
-   * owns it once.
-   *
-   * @returns {Promise<boolean>} whether the write matched a row (the lease is
-   *   ours). The release ignores the answer — it is best-effort either way.
-   */
-  async function leaseWrite(aql, binds) {
-    const rows = await store.queryRows(aql, binds);
-    return rows.length > 0;
+    const heartbeat = await store.readLease(repoId);
+    return heartbeat || null;
   }
 
   /**
-   * Claim the lease. False when it is held, live, by another instance — the
+   * Claim the lease. False when it is held, live, by another instance - the
    * start refuses it (409) rather than taking it.
    */
   async function takeLease(repoId, hb) {
-    return leaseWrite(LEASE_TAKE_AQL, {
-      collection: REPOS_COLLECTION,
-      repo_id: repoId,
-      instance: INSTANCE_ID,
-      hb,
-      fresh_ms: HEARTBEAT_FRESH_MS
-    });
+    return store.takeLease({ repo_id: repoId, instance: INSTANCE_ID, hb, fresh_ms: HEARTBEAT_FRESH_MS });
   }
 
   /**
-   * Refresh the lease. False when the lease is no longer OURS — another
+   * Refresh the lease. False when the lease is no longer OURS - another
    * instance took it over while this pass was stalled, and this pass must not
    * write over its run.
    */
   async function refreshLease(repoId, hb) {
-    return leaseWrite(LEASE_REFRESH_AQL, {
-      collection: REPOS_COLLECTION,
-      repo_id: repoId,
-      instance: INSTANCE_ID,
-      hb
-    });
+    return store.refreshLease({ repo_id: repoId, instance: INSTANCE_ID, hb });
   }
 
-  /** Release the lease — OURS only. */
+  /** Release the lease - OURS only (best-effort: the answer is ignored). */
   async function releaseLease(repoId) {
-    await leaseWrite(LEASE_RELEASE_AQL, {
-      collection: REPOS_COLLECTION,
-      repo_id: repoId,
-      instance: INSTANCE_ID
-    });
+    await store.releaseLease({ repo_id: repoId, instance: INSTANCE_ID });
   }
 
   /** The lease, or null when there is none / it is stale / it is unparsable. */
@@ -1769,14 +1624,6 @@ function createTopicLinkService(deps) {
     normalizeCursor,
     advanceCursor,
     RUN_IN_FLIGHT,
-    // the AQL test contracts
-    RUN_STATE_AQL,
-    RUN_STATE_READ_AQL,
-    LEASE_READ_AQL,
-    LEASE_TAKE_AQL,
-    LEASE_REFRESH_AQL,
-    LEASE_RELEASE_AQL,
-    REPOS_COLLECTION,
     // factory members
     INSTANCE_ID,
     enabled,
@@ -1790,7 +1637,6 @@ function createTopicLinkService(deps) {
     readRunState,
     readLease,
     leaseValue,
-    leaseWrite,
     takeLease,
     refreshLease,
     releaseLease,
@@ -1811,13 +1657,6 @@ function createTopicLinkService(deps) {
 
 module.exports = {
   LINK_TYPES,
-  RUN_STATE_AQL,
-  RUN_STATE_READ_AQL,
-  LEASE_READ_AQL,
-  LEASE_TAKE_AQL,
-  LEASE_REFRESH_AQL,
-  LEASE_RELEASE_AQL,
-  REPOS_COLLECTION,
   norm,
   tokensFor,
   buildNeighborIndex,

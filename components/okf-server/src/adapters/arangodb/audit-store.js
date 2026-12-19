@@ -9,6 +9,7 @@
 // The old collection keeps existing legacy rows; all new writes land here.
 
 const { assertPort } = require('../../domain/port-check');
+const { PORT_MEMBERS } = require('../../ports/audit-store');
 
 const COLLECTION = 'okf_audit_logs';
 
@@ -58,7 +59,7 @@ function createAuditStore({ getDb }) {
   }
 
   const port = { append, listByRepo, listByAction };
-  assertPort(port, 'audit-store', ['append', 'listByRepo', 'listByAction']);
+  assertPort(port, 'audit-store', PORT_MEMBERS);
   return port;
 }
 

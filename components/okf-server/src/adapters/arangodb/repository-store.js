@@ -23,6 +23,7 @@
 const { aql } = require('arangojs');
 const dbService = require('../../../shared-lib/db-connection-service');
 const { assertPort } = require('../../domain/port-check');
+const { isArangoUniqueViolation: ARANGO_UNIQUE_VIOLATION } = require('./absence');
 
 const COLLECTION = 'okf_repositories';
 // #2335 WI-4a — the head-tuning ledger: append-only applied-edit rows.
@@ -40,8 +41,6 @@ const META_COLLECTION = 'okf_concepts_meta';
 // Kept for the registry CRUD paths' back-stop semantics; see the twins
 // comment there for the lockstep-edit rule and the #1350 unification item.
 const ARANGO_NOT_FOUND = (err) => err && (err.code === 404 || err.errorNum === 1204 || err.statusCode === 404);
-const ARANGO_UNIQUE_VIOLATION = (err) =>
-  err && (err.errorNum === 1210 || err.errorNum === 1185 || err.code === 409 || err.statusCode === 409);
 
 /** firstExample that treats a no-match as null (real arangojs + the shared db
  * wrapper THROW "no match"; the unit mock returns null). API smoke test caught
@@ -91,7 +90,7 @@ function scopeFilters({ domain, authzIds } = {}) {
  *   chat-history-service: on failure the cache stays empty, so the next call
  *   retries (a transient boot-time outage does NOT permanently wedge the
  *   store, unlike caching a rejected promise).
- * @param {(db: object, collection: string, fields: string[]) => Promise<void>} [deps.ensureTreeIndex]
+ * @param {(db: object, collection: string, fields: string[]) => Promise<void>} deps.ensureTreeIndex
  *   The concept-meta index guarantee the catalogueMarker's counts leg relies
  *   on (concept-meta-service.ensureTreeIndex today; the legacy lazy require
  *   dodged the load cycle with ingest-service). Injected — an adapter cannot
@@ -109,7 +108,11 @@ function createRepositoryStore(deps = {}) {
         return _db;
       };
     })();
-  const ensureTreeIndex = deps.ensureTreeIndex || (async () => {});
+  // Required, not defaulted: the catalogueMarker's counts leg scales with the
+  // corpus without this index, and a silent no-op would hide a composition
+  // root that forgot to inject it.
+  assertPort(deps, 'repository-store', ['ensureTreeIndex']);
+  const ensureTreeIndex = deps.ensureTreeIndex;
 
   const store = {
     async findDoc(repoId) {

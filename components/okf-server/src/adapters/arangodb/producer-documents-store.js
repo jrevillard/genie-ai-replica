@@ -12,7 +12,7 @@
 // (SOURCE_REPO_VANISHED / SOURCE_STAMP_FAILED) is the DOMAIN's; a real
 // fault THROWS.
 
-const { isArangoNotFound } = require('./absence');
+const { fetchDocOrNull } = require('./absence');
 
 const COLLECTION = 'okf_repositories';
 
@@ -58,13 +58,7 @@ function createProducerDocumentsStore({ getDb }) {
 
   async function fetchRepoDoc(repoId) {
     const db = await getDb();
-    let repo = null;
-    try {
-      repo = await db.collection(COLLECTION).document(repoId);
-    } catch (err) {
-      if (!isArangoNotFound(err)) throw err;
-    }
-    return repo;
+    return fetchDocOrNull(db, COLLECTION, repoId);
   }
 
   async function repoDocExists(key, db) {

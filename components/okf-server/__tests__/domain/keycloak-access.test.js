@@ -20,7 +20,10 @@ const CONSTS = {
 
 function makeDeps(overrides = {}) {
   const deps = {
-    admin: { call: jest.fn(async () => ({ ok: false, status: 404, text: async () => 'not found' })) },
+    admin: {
+      call: jest.fn(async () => ({ ok: false, status: 404, text: async () => 'not found' })),
+      invalidateTokenCache: jest.fn()
+    },
     logger: { info: jest.fn(), error: jest.fn(), warn: jest.fn(), debug: jest.fn() },
     consts: CONSTS,
     clockNow: () => 1_000_000

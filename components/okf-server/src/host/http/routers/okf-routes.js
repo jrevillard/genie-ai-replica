@@ -9,7 +9,7 @@ const retrievalConfigController = require('../controllers/retrieval-config-contr
 const authzResolverController = require('../controllers/authz-resolver-controller');
 const composition = require('../../composition');
 const ceilingCtrl = composition.createCeilingController();
-const repositoryController = composition.createRepositoryController();
+const repositoryController = composition.repositoryController;
 const { withSpan } = require('../../../../shared-lib/tracing');
 
 // Auth on all OKF API routes (per-route via router.use, NOT global):
@@ -436,7 +436,7 @@ router.use('/model-configs', require('./model-config-routes'));
 // repositories a PRINCIPAL traverses, which is exactly the information a
 // non-superadmin caller has no business reading. The consumers are the
 // operator surfaces (the Studio editor, the Lab), which are admin-gated.
-const evalContextController = composition.createEvaluationContextController();
+const evalContextController = composition.evaluationContextController;
 // (D4: repositoryController is composed once above, with the barrel.)
 // #2335 WI-4a — the BULK head-tuning ledger: cross-repo, so the caller
 // must be a superadmin (the same posture the eval-context surfaces use).

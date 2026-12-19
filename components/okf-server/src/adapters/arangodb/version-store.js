@@ -8,7 +8,7 @@
 // classification (the self-heal key) travels as Error{code:'STORE_CONFLICT'}.
 
 const { assertPort } = require('../../domain/port-check');
-const { isArangoNotFound, isArangoUniqueViolation } = require('./absence');
+const { isArangoNotFound, isArangoUniqueViolation, fetchDocOrNull } = require('./absence');
 
 const VERSIONS = 'okf_versions';
 const REPOS = 'okf_repositories';
@@ -18,12 +18,7 @@ function createVersionStore({ getDb }) {
   const store = {
     async fetchRepoDoc(repoId) {
       const db = await getDb();
-      try {
-        return await db.collection(REPOS).document(repoId);
-      } catch (err) {
-        if (!isArangoNotFound(err)) throw err;
-        return null;
-      }
+      return fetchDocOrNull(db, REPOS, repoId);
     },
 
     async fetchCurrentFingerprintRows(repoId) {
@@ -39,12 +34,7 @@ function createVersionStore({ getDb }) {
 
     async fetchManifest(key) {
       const db = await getDb();
-      try {
-        return await db.collection(VERSIONS).document(key);
-      } catch (err) {
-        if (!isArangoNotFound(err)) throw err;
-        return null;
-      }
+      return fetchDocOrNull(db, VERSIONS, key);
     },
 
     async hasPendingBundles(repoId) {

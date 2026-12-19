@@ -6,6 +6,7 @@
 // KEEP projection); getDb injected (C3: no shared-lib import).
 
 const { assertPort } = require('../../domain/port-check');
+const { PORT_MEMBERS } = require('../../ports/bundle-rows');
 
 const META = 'okf_concepts_meta';
 
@@ -22,7 +23,7 @@ function createBundleRows({ getDb }) {
   }
 
   const port = { fetchConceptRows };
-  assertPort(port, 'bundle-rows', ['fetchConceptRows']);
+  assertPort(port, 'bundle-rows', PORT_MEMBERS);
   return port;
 }
 

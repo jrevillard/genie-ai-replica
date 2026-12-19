@@ -9,15 +9,14 @@
 
 const { PORT_MEMBERS, DRAFTS_COLLECTION: COLLECTION } = require('../../ports/studio-draft-store');
 const { assertPort } = require('../../domain/port-check');
+const { createCollectionIfAbsent } = require('./absence');
 
 function createStudioDraftStore({ getDb, logger }) {
   let ensured = false;
   const ensureOn = async (db) => {
     if (ensured) return;
     logger.info('okf.studio_draft.ensure_collection', { name: COLLECTION });
-    const existing = new Set((await db.listCollections()).map((c) => c.name));
-    if (!existing.has(COLLECTION)) {
-      await db.createCollection(COLLECTION);
+    if (await createCollectionIfAbsent(db, COLLECTION)) {
       logger.info('okf.studio_draft.collection_created', { name: COLLECTION });
     }
     const col = db.collection(COLLECTION);

@@ -37,6 +37,7 @@ function build() {
   const { v4: uuidv4 } = require('uuid');
   const nodeCrypto = require('node:crypto');
   _svc = createRepositoryService({
+    deleteGraceHours: process.env.OKF_DELETE_GRACE_HOURS,
     store: createRepositoryStore({
       ensureTreeIndex: (db, collection, fields) => conceptMetaService.ensureTreeIndex(db, collection, fields)
     }),

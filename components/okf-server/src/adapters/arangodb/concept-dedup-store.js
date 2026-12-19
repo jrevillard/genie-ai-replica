@@ -8,6 +8,7 @@
 // 'LET n' text prefix.
 
 const { assertPort } = require('../../domain/port-check');
+const { PORT_MEMBERS } = require('../../ports/concept-dedup-store');
 
 function createConceptDedupStore({ getDb }) {
   const store = {
@@ -35,7 +36,7 @@ function createConceptDedupStore({ getDb }) {
       ).all();
     }
   };
-  assertPort(store, 'concept-dedup-store', ['repoVersionStamp', 'loadDedupPage']);
+  assertPort(store, 'concept-dedup-store', PORT_MEMBERS);
   return store;
 }
 

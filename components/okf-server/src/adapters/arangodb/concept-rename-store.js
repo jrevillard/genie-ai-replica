@@ -55,7 +55,7 @@ function createConceptRenameStore({ getDb }) {
         query:
           'FOR m IN okf_concepts_meta FILTER m.repo_id == @repo_id AND m.concept_id != @new_id ' +
           'FILTER m.links != null AND LENGTH(FOR l IN m.links FILTER l.to_concept_id == @old RETURN 1) > 0 ' +
-          'UPDATE m WITH { links: (FOR l IN m.links RETURN { to_concept_id: (l.to_concept_id == @old ? @new : l.to_concept_id), label: l.label }) } ' +
+          'UPDATE m WITH { links: (FOR l IN m.links RETURN (l.to_concept_id == @old ? MERGE(l, { to_concept_id: @new_id }) : l)) } ' +
           'IN okf_concepts_meta RETURN m._key',
         bindVars: { repo_id: repoId, new_id: newId, old: oldId }
       });

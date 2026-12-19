@@ -36,7 +36,7 @@
 //
 // Injected: the window sources (vllm-model-cache's five exports), the
 // logger and the env — this module stays R1-pure (no require at all); the
-// stateful singleton is composed ONCE in services/llm-window.js (the shim).
+// stateful singleton is composed ONCE in src/host/composition.js.
 
 /** The window sources the ceiling's ladder can see. */
 const WINDOW_SOURCES = {

@@ -2643,6 +2643,18 @@ build:document-repository:
     IMAGE_NAME: "genie-ai-document-repository"
     CONTEXT: "components/"
     DOCKERFILE: "components/document-repository/Dockerfile"
+  # The integration job tests THIS candidate when the branch built one, and the
+  # current main image's digest otherwise - automatic, never a manual choice.
+  after_script:
+    - |
+      if [ "$CI_JOB_STATUS" = "success" ]; then
+        if [ -n "$CI_MERGE_REQUEST_IID" ]; then TAG="mr-${CI_MERGE_REQUEST_IID}-${CI_COMMIT_SHORT_SHA}"; else TAG="pending-${CI_COMMIT_SHORT_SHA}"; fi
+        echo "DOCREPO_IMAGE=$CI_REGISTRY_IMAGE/tmp/genie-ai-document-repository:${TAG}" > docrepo-image.env
+      fi
+  artifacts:
+    when: always
+    reports:
+      dotenv: docrepo-image.env
   rules:
     - *train_skip
     - if: $FORCE_IMAGE_REBUILD == "true"
@@ -4363,7 +4375,7 @@ test:backend-arango:
     # components/arangodb/compose.yaml): the gate proves the AQL against
     # the engine that will run it, so a production bump must bump this tag
     # too — the two production pin files are in the changes filter below.
-    - name: arangodb/arangodb:3.12.4
+    - name: library/arangodb:3.12.14
       alias: arangodb
       variables:
         ARANGO_NO_AUTH: "1"
@@ -4499,6 +4511,206 @@ test:okf-server:
       when: on_success
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
       when: on_success
+
+# The okf-server real-ArangoDB integration suites (the BFF's
+# test:backend-arango model): the adapter statements are proven against the
+# engine that will run them - the driver's bind rules, the two-slot DOCUMENT
+# bind and the lease's conditional writes are things a fake db cannot see.
+# The service container is a throwaway on the runner's private network
+# (ARANGO_NO_AUTH: nothing to protect, discarded with the job) and the suite
+# creates and drops its OWN database.
+
+
+# Resolves the doc-repo service image to a DIGEST for this pipeline.
+# `if-not-present` is the only pull policy the runner allows, so a warm cache
+# can serve a stale tag: a digest is content-addressed and cannot. The ref is
+# the branch candidate when the build produced one, the CURRENT main tag
+# otherwise (never a pinned digest - the main tag is resolved here, per run).
+resolve:docrepo-image:
+  extends: .test_node
+  stage: e2e
+  needs:
+    - job: build:document-repository
+      optional: true
+      artifacts: true
+  script:
+    # node:22-alpine has no curl, and the registry v2 API only accepts a Bearer
+    # token (JOB-TOKEN is not a registry credential): resolve with node's global
+    # fetch through the /jwt/auth token flow.
+    # <<'EOF' is quoted on purpose: unquoted, the shell would expand the JS
+    # template literals before node ever sees them.
+    - |
+      node --input-type=module - <<'EOF' > docrepo-resolved.env
+      const ref =
+        process.env.DOCREPO_IMAGE ||
+        `${process.env.CI_REGISTRY_IMAGE}/genie-ai-document-repository:main`;
+      if (ref.includes('@')) {
+        console.log(`DOCREPO_IMAGE_DIGEST=${ref}`);
+        process.exit(0);
+      }
+      const colon = ref.lastIndexOf(':');
+      const hasTag = colon > ref.lastIndexOf('/');
+      const repoFull = hasTag ? ref.slice(0, colon) : ref;
+      const tag = hasTag ? ref.slice(colon + 1) : 'latest';
+      const registry = process.env.CI_REGISTRY;
+      const repo = repoFull.startsWith(`${registry}/`)
+        ? repoFull.slice(registry.length + 1)
+        : repoFull;
+      const auth = new URL(`${process.env.CI_SERVER_URL}/jwt/auth`);
+      auth.searchParams.set('service', 'container_registry');
+      auth.searchParams.set('scope', `repository:${repo}:pull`);
+      const basic =
+        process.env.CI_REGISTRY_USER && process.env.CI_REGISTRY_PASSWORD
+          ? `Basic ${Buffer.from(
+              `${process.env.CI_REGISTRY_USER}:${process.env.CI_REGISTRY_PASSWORD}`
+            ).toString('base64')}`
+          : null;
+      const tokenRes = await fetch(auth, basic ? { headers: { Authorization: basic } } : {});
+      if (!tokenRes.ok) {
+        console.error(`jwt/auth answered HTTP ${tokenRes.status} for ${repo}`);
+        process.exit(1);
+      }
+      const { token } = await tokenRes.json();
+      const manifestRes = await fetch(
+        `https://${registry}/v2/${repo}/manifests/${tag}`,
+        {
+          method: 'HEAD',
+          headers: {
+            Authorization: `Bearer ${token}`,
+            Accept: [
+              'application/vnd.docker.distribution.manifest.list.v2+json',
+              'application/vnd.oci.image.index.v1+json',
+              'application/vnd.docker.distribution.manifest.v2+json',
+              'application/vnd.oci.image.manifest.v1+json',
+            ].join(', '),
+          },
+        }
+      );
+      const digest = manifestRes.headers.get('docker-content-digest');
+      if (!manifestRes.ok || !digest) {
+        console.error(
+          `cannot resolve ${ref}: HTTP ${manifestRes.status}, digest=${digest}`
+        );
+        process.exit(1);
+      }
+      console.error(`resolved ${ref} -> ${digest}`);
+      // Distinct from the DOCREPO_IMAGE input: a project-level or manual
+      // override of the input can never leak into the service reference.
+      console.log(`DOCREPO_IMAGE_DIGEST=${repoFull}@${digest}`);
+      EOF
+  artifacts:
+    reports:
+      dotenv: docrepo-resolved.env
+  rules: &docrepo_integration_rules
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - "components/okf-server/src/adapters/**/*"
+        - "components/okf-server/src/ports/**/*"
+        - "components/okf-server/__tests__/integration/**/*"
+        - "components/okf-server/__tests__/adapters/keycloak-admin-real.test.js"
+        - "components/okf-server/__tests__/adapters/doc-repo-client-real.test.js"
+        - "components/okf-server/scripts/ci-bootstrap-docrepo.js"
+        # a doc-repo change rebuilds the candidate this job then tests
+        - "components/document-repository/**/*"
+        - "components/okf-server/package.json"
+        - "components/shared/**/*"
+        - ".gitlab-ci.yml"
+      when: on_success
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
+      when: on_success
+
+test:okf-server-integration:
+  extends: .test_node
+  # After build: the doc-repo service may be this branch's candidate image.
+  stage: e2e
+  needs:
+    - job: resolve:docrepo-image
+      artifacts: true
+  services:
+    # ONE real stack for every integration suite. Each image is the production
+    # pin (see the version-alignment guard in tests/config-validator); doc-repo
+    # is referenced by DIGEST (resolved per pipeline above), so the runner's
+    # if-not-present cache can never serve a different content than resolved.
+    - name: library/arangodb:3.12.14
+      alias: arangodb
+    - name: quay.io/keycloak/keycloak:26.8.2
+      alias: keycloak
+      command: ["start-dev", "--http-port=8080"]
+    - name: $DOCREPO_IMAGE_DIGEST
+      alias: doc-repo
+      # The runner allows only if-not-present; the name is a digest (resolved
+      # by resolve:docrepo-image), so a cache hit is the same content.
+      pull_policy: if-not-present
+  variables:
+    # doc-repo is an inter-dependent service: it resolves keycloak and
+    # arangodb BY ALIAS from inside its own container. Without a per-build
+    # network the service containers get no DNS for each other (the job
+    # container does, through its links): doc-repo logged
+    # "getaddrinfo ENOTFOUND arangodb" and answered every authenticated call
+    # 503 AUTH_SERVICE_UNAVAILABLE (its OIDC discovery fetch failed the same
+    # way). This is the flag GitLab documents for container-to-container
+    # networking; it must stay set for as long as the stack has a service
+    # that talks to another one.
+    FF_NETWORK_PER_BUILD: "1"
+    # DOCREPO_IMAGE_DIGEST comes from resolve:docrepo-image's dotenv artifact:
+    # the branch candidate's digest when one was built, the current main's
+    # otherwise (operator ruling: always the CURRENT main, never a pin).
+    ARANGO_TEST_URL: "http://arangodb:8529"
+    # Job-level variables are the channel PROVEN to reach the service
+    # containers (KC_HOSTNAME moved the master realm issuer). The Keycloak
+    # bootstrap creds live here for that reason; async bootstrap is off so the
+    # ports open only after initialization (otherwise the master realm answers
+    # WHILE bootstrapping and the admin grant is invalid_grant for minutes).
+    KC_BOOTSTRAP_ADMIN_USERNAME: admin
+    KC_BOOTSTRAP_ADMIN_PASSWORD: ci-keycloak-placeholder
+    KC_SERVER_ASYNC_BOOTSTRAP: "false"
+    # doc-repo's OIDC verifier defaults to a 5s discovery budget: a cold
+    # Keycloak on a shared runner can exceed it (503 AUTH_SERVICE_UNAVAILABLE)
+    KEYCLOAK_DISCOVERY_TIMEOUT_MS: "30000"
+    # Everything the SERVICE containers need lives here, at job level: that
+    # is the channel proven to reach them (KC_HOSTNAME moved an issuer). The
+    # services:variables channel is not relied on.
+    ARANGO_NO_AUTH: "1"
+    ARANGO_URL: "http://arangodb:8529"
+    ARANGO_DB: "_system"
+    ARANGO_USER: "root"
+    ARANGO_PASSWORD: "ci-placeholder"
+    KEYCLOAK_REALM: "genie"
+    KEYCLOAK_EXPECTED_ISSUER: "http://keycloak:8080/realms/genie"
+    KEYCLOAK_URL: "http://keycloak:8080"
+    # Job-local names, NOT KEYCLOAK_ADMIN_*: the project defines those for the
+    # real deployment and its values override the job's in the job container
+    # (service containers keep the YAML ones - the asymmetry that broke the
+    # admin grant while the Keycloak admin was correct all along).
+    OKF_IT_KC_ADMIN_USER: "admin"
+    OKF_IT_KC_ADMIN_PASSWORD: "ci-keycloak-placeholder"
+    DOCREPO_URL: "http://doc-repo:3001"
+    DOCREPO_EXPECTED_ISSUER: "http://keycloak:8080/realms/genie"
+  before_script:
+    - cd components/shared/lib && npm ci
+    - cd - && cd components/okf-server && npm ci
+  script:
+    - cd "$CI_PROJECT_DIR/components/okf-server"
+    - mkdir -p reports
+    # The schema, from the SAME runner the compose stack and the chart apply
+    # (the genie-ai-db-migrations image runs this file). doc-repo never
+    # creates its collections: against a bare Arango its upload keeps the
+    # file but loses the metadata, and every read of that file answers 500.
+    # The runner needs arangojs and dotenv, which okf-server's npm ci installed.
+    - NODE_PATH="$CI_PROJECT_DIR/components/okf-server/node_modules" node "$CI_PROJECT_DIR/components/gov-chat-backend/scripts/migrations/run-migrations.js"
+    # Bootstraps ONE Keycloak (both suites' users) and uploads one doc-repo
+    # file; writes docrepo.env with the *_TEST_* variables.
+    - node scripts/ci-bootstrap-docrepo.js
+    - . ./docrepo.env
+    - npx jest __tests__/integration __tests__/adapters/keycloak-admin-real.test.js __tests__/adapters/doc-repo-client-real.test.js --maxWorkers=2 --workerIdleMemoryLimit=500MB --json --outputFile=reports/jest-integration-all.json
+    # Every suite must have RUN: a silently skipped one (lost env) proves nothing.
+    - node -e "const r = require('./reports/jest-integration-all.json'); if (!r.numPassedTests || r.numPendingTests) { console.error('integration run incomplete - passed=' + r.numPassedTests + ' pending=' + r.numPendingTests); process.exit(1); }"
+  artifacts:
+    when: always
+    expire_in: *retention_short
+    paths:
+      - components/okf-server/reports/jest-integration-all.json
+  rules: *docrepo_integration_rules
 
 # --- Contract jobs ---
 # NOTE: Contract stage removed — route handler tests already run in the test stage

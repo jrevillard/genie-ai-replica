@@ -68,7 +68,11 @@ function harvestAuthedAxiosCallSites(dir, acc = []) {
       harvestAuthedAxiosCallSites(full, acc);
     } else if (/\.js$/.test(entry.name)) {
       const src = fs.readFileSync(full, 'utf8');
-      const re = /authedAxios\s*\.\s*(?:get|post|patch|delete)\s*\(/g;
+      // The second alternative sweeps the destructured ALIASES
+      // (authedAxiosGet(...), ...) as well: they are the same guarded verbs,
+      // and the pii /view GET escaped the contract under the bare
+      // authedAxios.<verb> spelling.
+      const re = /authedAxios\s*\.\s*(?:get|post|patch|delete)\s*\(|authedAxios[A-Z]\w*\s*\(/g;
       let m;
       while ((m = re.exec(src)) !== null) {
         const line = src.slice(0, m.index).split('\n').length;
@@ -81,17 +85,26 @@ function harvestAuthedAxiosCallSites(dir, acc = []) {
 }
 
 const callSites = harvestAuthedAxiosCallSites(ROOT);
-const BASE_MARKERS = ['${config.documentRepository.url}', '${config.dataprep.url}'];
+// docRepoUrl() is the domain's injected thunk for the same origin:
+// services/pii-service.js wires it to src/host/config's
+// documentRepository.url. The runtime guard (assertAllowedUrl) still
+// rejects any origin that is not the configured pair.
+const BASE_MARKERS = ['${config.documentRepository.url}', '${config.dataprep.url}', '${docRepoUrl()}'];
 
 describe('egress contract: every authedAxios call targets a configured internal service (#1358)', () => {
   test('the sweep is not vacuous — the drain call sites are all seen', () => {
     expect(callSites.length).toBeGreaterThanOrEqual(20);
     const drain = callSites.filter((c) => /dataprep\.url/.test(c.url));
     expect(drain.length).toBeGreaterThanOrEqual(3); // probe, retract, ingest POST
+    // The destructured ALIAS spelling is swept too: the pii /view GET is the
+    // one site that would silently leave the contract if the regex regressed.
+    expect(callSites.some((c) => c.file.endsWith('domain/pii/service.js') && c.url.startsWith('authedAxiosGet('))).toBe(
+      true
+    );
   });
 
   test.each(callSites.map((c) => [`${c.file}:${c.line}`, c]))(
-    '%s names config.documentRepository.url or config.dataprep.url as its base',
+    '%s names a configured internal service as its base (config.* or the docRepoUrl thunk)',
     (_label, site) => {
       const ok = BASE_MARKERS.some((marker) => site.url.includes(marker));
       // A one-line reason IN the failure: the guard admits exactly these two

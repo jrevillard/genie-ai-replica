@@ -7,7 +7,7 @@
 
 const { PORT_MEMBERS } = require('../../ports/pii-store');
 const { assertPort } = require('../../domain/port-check');
-const { isArangoNotFound } = require('./absence');
+const { isArangoNotFound, isArangoUniqueViolation, createCollectionIfAbsent, fetchDocOrNull } = require('./absence');
 
 const META = 'okf_concepts_meta';
 const REPOS = 'okf_repositories';
@@ -52,7 +52,7 @@ function createPiiStore({ getDb, aql }) {
         await col.save({ repo_id, concept_id, ...patch });
         return 'created';
       } catch (err) {
-        if (err && (err.errorNum === 1210 || err.errorNum === 1185 || err.code === 409)) {
+        if (isArangoUniqueViolation(err)) {
           const again = await out.findConceptRow(repo_id, concept_id);
           if (again) {
             await col.update(again._key, patch);
@@ -66,12 +66,7 @@ function createPiiStore({ getDb, aql }) {
       await (await getDb()).collection(META).update(key, patch);
     },
     getRepoDoc: async (repo_id) => {
-      try {
-        return await (await getDb()).collection(REPOS).document(repo_id);
-      } catch (err) {
-        if (!isArangoNotFound(err)) throw err;
-        return null;
-      }
+      return fetchDocOrNull(await getDb(), REPOS, repo_id);
     },
     updateRepoDoc: async (repo_id, patch) => {
       await (await getDb()).collection(REPOS).update(repo_id, patch);
@@ -156,10 +151,7 @@ function createPiiStore({ getDb, aql }) {
       return async () => {
         if (ensured) return true;
         const db = await getDb();
-        const existing = new Set((await db.listCollections()).map((c) => c.name));
-        if (!existing.has(PII_SCAN_RUNS_COLLECTION)) {
-          await db.createCollection(PII_SCAN_RUNS_COLLECTION);
-        }
+        await createCollectionIfAbsent(db, PII_SCAN_RUNS_COLLECTION);
         const col = db.collection(PII_SCAN_RUNS_COLLECTION);
         const idx = (await col.indexes()).map((i) => i.fields.join(','));
         if (!idx.includes('repo_id')) {

@@ -298,7 +298,6 @@ function createCrawlConversionService(deps) {
       // The metadata size doubles as the cap/mode-A guard + progress total
       // (/download streams chunked with no content-length).
       await store.stampSourceRow(repoId, {
-        repo_id: repoId,
         file_id,
         ...docRepo.docRepoFileFields(f),
         url: safeSourceUrl(url),

@@ -1127,6 +1127,41 @@ def test_the_net_still_tries_when_the_handler_re_arm_landed_nothing(tmp_path, mo
     assert pause_id not in store.consumed  # the net's re-arm landed — the decision stays decidable
 
 
+def test_the_net_still_tries_when_the_handler_re_arm_raised(tmp_path, monkeypatch):
+    """The third unsettled outcome (#2855 review): the handler's re-arm
+    RAISED (a store failure during the unwind leaves the note unset), so
+    the record's state is not settled and the net must still re-arm. A
+    flag set on any store answer, rather than only on a LANDED one, would
+    stand the net down here and strand the decision at 409 until the TTL."""
+    model = HangingLoopModel({})
+    store = FakePauseStore()
+    orchestrator = _mcp_runtime(model, tmp_path, RecordingSchedulerAdapter(), pause_store=store)
+    pause_id = stored_pause(store, user_id=CALLER_IDENTITY)
+    request = app_module.AgentRunRequest(
+        question="q",
+        deadline_ms=5000,
+        context=DERIVED_CONTEXT,
+        caller_identity=CALLER_IDENTITY,
+        bearer=None,
+        resume=ResumeBody.model_validate({"pause_id": pause_id, "decisions": [{"call_index": 0, "approve": True}]}),
+    )
+    real_rearm = orchestrator.rearm_pause
+    rearm_calls = 0
+
+    async def handler_raises_then_net_real(segment):
+        nonlocal rearm_calls
+        rearm_calls += 1
+        if rearm_calls == 1:
+            raise RuntimeError("pause store write failed")
+        return await real_rearm(segment)
+
+    monkeypatch.setattr(orchestrator, "rearm_pause", handler_raises_then_net_real)
+
+    asyncio.run(cancel_resumed_stream(orchestrator, request, store, pause_id))
+
+    assert rearm_calls == 2  # the handler raised; the net tried anyway
+    assert pause_id not in store.consumed  # the net's re-arm landed — the decision stays decidable
+
 def test_a_terminal_yielded_to_the_transport_stands_consumed(tmp_path, monkeypatch):
     """The delivered-terminal invariant at the exact yield: a disconnect
     processed while the generator is SUSPENDED AT THE TERMINAL's yield

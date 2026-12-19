@@ -217,7 +217,10 @@ def create_app(assembly=None) -> FastAPI:
         # (never a caller token), so okf-server's answer does not vary
         # with the caller: an identity is withheld from this service only
         # when the concept is genuinely unattributable.
-        if body.allowed_repos:
+        if body.allowed_repos is not None:
+            # An EMPTY set fences to nothing: any resolved repo is outside
+            # it, so the read refuses — [] is a fence, never the no-fence
+            # None (#2837).
             try:
                 identities = await asm.corpus.resolve_identity(body.graph_name, [body.file_id])
             except Exception as e:

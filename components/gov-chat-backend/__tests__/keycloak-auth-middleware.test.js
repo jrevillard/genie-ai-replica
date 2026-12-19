@@ -26,11 +26,11 @@ jest.mock('../src/adapters/keycloak/token-verifier', () => ({
   })
 }));
 
-// Mock keycloak-auth-service (the signature-verified marker's key is its own
-// export; the real module pulls the ESM-only jose into this suite)
-jest.mock('../shared-lib/keycloak-auth-service', () => ({ SIGNATURE_VERIFIED_DETAIL: 'signatureVerified' }), {
-  virtual: true
-});
+// The signature-verified marker's key: ONE definition the middleware reads
+// (shared-lib/keycloak-auth-markers — a light module; the real auth-service
+// is never loaded in this suite, the verifier and provisioning mocks cover
+// its only consumers).
+const { SIGNATURE_VERIFIED_DETAIL } = require('../../shared/lib/keycloak-auth-markers');
 
 // Mock user-provisioning-service
 const mockProvisionUser = jest.fn();
@@ -230,7 +230,7 @@ describe('keycloakAuthMiddleware.authenticate', () => {
     err.code = 'TOKEN_EXPIRED';
     // A genuinely expired token: jose raised JWTExpired AFTER the signature
     // verified — the rejection carries the probe precondition (#1766).
-    err.details = { signatureVerified: true };
+    err.details = { [SIGNATURE_VERIFIED_DETAIL]: true };
     mockVerifyToken.mockRejectedValue(err);
     mockCheckUserStatusInKeycloak.mockResolvedValue({ active: false, disabled: true });
     mockMarkUserAsDeleted.mockResolvedValue(undefined);
@@ -266,7 +266,7 @@ describe('keycloakAuthMiddleware.authenticate', () => {
     err.code = 'TOKEN_EXPIRED';
     // A genuinely expired token: jose raised JWTExpired AFTER the signature
     // verified — the rejection carries the probe precondition (#1766).
-    err.details = { signatureVerified: true };
+    err.details = { [SIGNATURE_VERIFIED_DETAIL]: true };
     mockVerifyToken.mockRejectedValue(err);
     mockCheckUserStatusInKeycloak.mockResolvedValue({ active: true, disabled: false });
 
@@ -332,7 +332,7 @@ describe('keycloakAuthMiddleware.authenticate', () => {
     err.code = 'TOKEN_EXPIRED';
     // A genuinely expired token: jose raised JWTExpired AFTER the signature
     // verified — the rejection carries the probe precondition (#1766).
-    err.details = { signatureVerified: true };
+    err.details = { [SIGNATURE_VERIFIED_DETAIL]: true };
     mockVerifyToken.mockRejectedValue(err);
     mockCheckUserStatusInKeycloak.mockResolvedValue(null); // Introspection failed
 
@@ -365,7 +365,7 @@ describe('keycloakAuthMiddleware.authenticate', () => {
     err.code = 'TOKEN_EXPIRED';
     // A genuinely expired token: jose raised JWTExpired AFTER the signature
     // verified — the rejection carries the probe precondition (#1766).
-    err.details = { signatureVerified: true };
+    err.details = { [SIGNATURE_VERIFIED_DETAIL]: true };
     mockVerifyToken.mockRejectedValue(err);
 
     await keycloakAuthMiddleware.authenticate(req, res, next);

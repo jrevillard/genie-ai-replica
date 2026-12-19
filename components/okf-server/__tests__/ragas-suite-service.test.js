@@ -2051,25 +2051,32 @@ describe('xlsx passthrough + listing', () => {
       return Promise.reject(new Error('unexpected ' + u));
     });
     const begun = await svc.beginSuiteGeneration('me', { testset_size: 2 }, {});
-    // Let the sidecar's first poll land so the live progress (not the seed)
-    // is what the list row carries.
-    await new Promise((resolve) => setTimeout(resolve, 25));
-    // In-flight window — no suite doc exists yet, but the list must show it.
-    const suites = await svc.listRuns('me', { kind: 'ragas_suite' });
-    const gen = suites.find((r) => r.status === 'generating');
-    expect(gen).toBeTruthy();
-    expect(gen.suite_key).toBe(begun.suite_key);
-    expect(gen.kind).toBe('ragas_suite');
-    // The live progress carries the sidecar's counts AND the effective
-    // judge (2026-10-21) — the panel shows which model the run is using.
-    expect(gen.progress).toMatchObject({ phase: 'synthesizing-questions', done: 1, total: 2 });
-    expect(gen.progress.judge).toMatchObject({ source: expect.any(String) });
-    // Newest-first: the live generation leads the list.
-    expect(suites[0].status).toBe('generating');
-    // The synthetic suite row must NOT leak into ragas_run listings.
-    const runs = await svc.listRuns('me', { kind: 'ragas_run' });
-    expect(runs.some((r) => r.kind === 'ragas_suite')).toBe(false);
-    await begun.done; // let the poller finish so no work dangles past the test
+    try {
+      // Wait for the sidecar's first poll to LAND (the mock counts it) so the
+      // live progress, not the seed, is what the list row carries. A fixed
+      // sleep raced the poll on a loaded CI runner and, worse, the assertion
+      // threw before `begun.done` was awaited, leaving the generation in
+      // flight for every later test in the file (409 cascade).
+      for (let i = 0; i < 200 && polls === 0; i++) await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(polls).toBeGreaterThan(0);
+      // In-flight window — no suite doc exists yet, but the list must show it.
+      const suites = await svc.listRuns('me', { kind: 'ragas_suite' });
+      const gen = suites.find((r) => r.status === 'generating');
+      expect(gen).toBeTruthy();
+      expect(gen.suite_key).toBe(begun.suite_key);
+      expect(gen.kind).toBe('ragas_suite');
+      // The live progress carries the sidecar's counts AND the effective
+      // judge (2026-10-21) — the panel shows which model the run is using.
+      expect(gen.progress).toMatchObject({ phase: 'synthesizing-questions', done: 1, total: 2 });
+      expect(gen.progress.judge).toMatchObject({ source: expect.any(String) });
+      // Newest-first: the live generation leads the list.
+      expect(suites[0].status).toBe('generating');
+      // The synthetic suite row must NOT leak into ragas_run listings.
+      const runs = await svc.listRuns('me', { kind: 'ragas_run' });
+      expect(runs.some((r) => r.kind === 'ragas_suite')).toBe(false);
+    } finally {
+      await begun.done; // let the poller finish so no work dangles past the test
+    }
   });
 });
 

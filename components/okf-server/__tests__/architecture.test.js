@@ -111,7 +111,7 @@ const KNOWN_ADAPTER_PACKAGES = {
   'adapters/doc-repo': [],
   'adapters/documents': ['mammoth', 'pdf-parse', 'turndown'],
   'adapters/frontmatter': ['gray-matter'],
-  'adapters/http': [],
+  'adapters/http': ['shared-lib'],
   'adapters/markdown': ['markdown-it'],
   'adapters/zip': ['adm-zip']
 };

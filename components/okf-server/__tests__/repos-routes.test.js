@@ -613,6 +613,11 @@ describe('POST /api/okf/repos/:repo_id/import (Story 2.9.1; /import since David 
 // ─── Story 2.9.7: version mint + manifests ─────────────────────────────────────
 
 test('RETIRED ROUTE: POST /ingest refuses concept bodies → 410 ROUTE_RETIRED (import ≠ RAG)', async () => {
+  // The auth middleware answers 401 before the retirement guard: the test
+  // resolves its own user instead of relying on an earlier test's mock
+  // surviving `clearAllMocks` (which keeps implementations, clears nothing
+  // else) — in isolation no earlier test has run (#2896).
+  authUser(['tools-admin']);
   const res = await request(createApp())
     .post('/api/okf/repos/repoA/ingest')
     .set('Authorization', TOKEN)

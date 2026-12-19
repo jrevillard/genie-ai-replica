@@ -316,11 +316,11 @@ def test_a_malformed_request_answers_422(monkeypatch, broken_body):
 
 
 # ---------------------------------------------------------------------
-# The pre-stream resume gate (ADR-017 D3b): a resumed run's validation
-# runs BEFORE the stream opens — a refusal is a 4xx JSON answer, never a
-# 200 whose SSE body refuses. The BFF maps the 4xx to its pause-decision
-# revert; a refusal inside the stream (the expiry race) rides the
-# distinguishable `resume_refused` marker event instead.
+# The pre-stream resume gate (ADR-017 D3): a resumed run's validation
+# runs BEFORE the stream opens — a refusal is a 4xx JSON answer (relayed
+# verbatim by the BFF), never a 200 whose SSE body refuses. The gate
+# CONSUMED the record it validated, so the run that follows never
+# re-validates: no refusal can happen inside the stream.
 # ---------------------------------------------------------------------
 
 
@@ -822,7 +822,7 @@ class _FailingOrchestrator:
     def __init__(self, record: RunUsageRecord) -> None:
         self._records: dict[str, RunUsageRecord] = {record.run_id: record}
 
-    async def run(self, request, sink=None, lease=None, resumed=None):
+    async def run(self, request, sink=None, lease=None, resumed=None, rearm_note=None):
         from agent.events import AgentEvent
 
         if sink is not None:
@@ -1033,6 +1033,71 @@ def test_a_stream_closed_before_any_terminal_re_arms_the_pause(tmp_path, monkeyp
 
     asyncio.run(scenario())
     assert pause_id not in store.consumed  # the net re-armed it
+
+
+def test_the_net_stands_down_when_the_runs_own_handler_re_armed(tmp_path, monkeypatch):
+    """#2855: the cancelled run's own CancelledError handler re-arms the
+    pause, and in the gap before the generator's teardown a retry decision
+    can pass the gate and consume the record AGAIN. The net's second
+    unconsume must not flip THAT fresh consume — the decision is the
+    retry's run's now. The note the handler set on its definitive re-arm
+    stands the net down; a record consumed by the retry stays consumed."""
+    model = HangingLoopModel({})
+    store = FakePauseStore()
+    # The MCP runtime: book_slot is genuinely declared, so the resumed
+    # segment's pre-step dispatches (the plain catalog refuses the entry)
+    # and the run hangs at its first model call.
+    orchestrator = _mcp_runtime(model, tmp_path, RecordingSchedulerAdapter(), pause_store=store)
+    pause_id = stored_pause(store, user_id=CALLER_IDENTITY)
+    request = app_module.AgentRunRequest(
+        question="q",
+        deadline_ms=5000,
+        context=DERIVED_CONTEXT,
+        caller_identity=CALLER_IDENTITY,
+        bearer=None,
+        resume=ResumeBody.model_validate({"pause_id": pause_id, "decisions": [{"call_index": 0, "approve": True}]}),
+    )
+    # The retry decision's gate consume lands in the gap between the
+    # handler's re-arm and the generator's teardown: the wrapper injects
+    # it the moment the handler's own re-arm lands, so the record is
+    # consumed again — by a NEW decision — before the net can look.
+    real_unconsume = store.unconsume
+    rearm_calls = {"count": 0}
+    injected = {"fresh_consume": False}
+
+    async def handler_rearm_then_retry_consumes(unconsume_pause_id, unconsume_nonce):
+        rearm_calls["count"] += 1
+        re_armed = await real_unconsume(unconsume_pause_id, unconsume_nonce)
+        if re_armed and rearm_calls["count"] == 1:
+            injected["fresh_consume"] = await store.consume(unconsume_pause_id, unconsume_nonce)
+        return re_armed
+
+    monkeypatch.setattr(store, "unconsume", handler_rearm_then_retry_consumes)
+
+    async def scenario():
+        resumed = await orchestrator.resume_segment(request)
+        assert pause_id in store.consumed  # the gate consumed, as always
+
+        admit_ctx = orchestrator.admit()
+        await admit_ctx.__aenter__()
+        gen = app_module._run_stream(orchestrator, request, admit_ctx, resumed=resumed)
+        task = asyncio.ensure_future(drain(gen, []))
+        # The run reaches its first model call and hangs there; the
+        # cancellation lands INSIDE the governed run, so the run's own
+        # handler executes (this is the path the plain-net test excludes).
+        await asyncio.sleep(0.05)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await asyncio.sleep(0.05)
+        async with orchestrator.admit():
+            pass  # the slot was released too
+
+    asyncio.run(scenario())
+
+    assert injected["fresh_consume"]  # the retry's consume landed in the gap
+    assert pause_id in store.consumed  # the fresh consume STANDS — the net never flipped it
+    assert rearm_calls["count"] == 1  # the handler re-armed; the net stood down
 
 
 def test_a_terminal_yielded_to_the_transport_stands_consumed(tmp_path, monkeypatch):

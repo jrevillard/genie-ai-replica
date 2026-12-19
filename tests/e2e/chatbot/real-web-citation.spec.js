@@ -61,7 +61,7 @@ test.describe('Chatbot — a real answer cites the web through the real agent ch
     // (answer-source-card-<kind>-<i>): the kind is the declared handle —
     // the rendered badge copy ('WEB') is design text, never a locator (#2826).
     const webCards = page.locator('[data-testid^="answer-source-card-web-"]');
-    await expect(webCards.first(), 'a source card renders under the WEB badge').toBeVisible({
+    await expect(webCards.first(), 'a source card renders with the web-kind handle').toBeVisible({
       timeout: 15000
     });
   });

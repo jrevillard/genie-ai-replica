@@ -5348,6 +5348,30 @@ describe('ChatBotComponent', () => {
       );
     });
 
+    // The default kind: an ordinary document citation is neither OKF nor web,
+    // so its handle says 'file' — the branch a mutation could silently fold
+    // into one of the two named kinds.
+    it('keys an ordinary document citation as the file kind', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+
+      vm.newMessage = 'File citation test';
+      await vm.sendMessage();
+      await wrapper.vm.$nextTick();
+
+      capturedCallbacks.onMetadata({
+        source_documents: [
+          { document_id: 'doc-1', document_name: 'Test Doc', url: 'http://example.com/file.pdf', score: 0.9 }
+        ]
+      });
+      await wrapper.vm.$nextTick();
+
+      const card = wrapper.find('[data-testid="answer-source-card-file-0"]');
+      expect(card.exists()).toBe(true);
+      expect(card.find('.file-type-badge').text()).toBe('PDF');
+      expect(card.find('.answer-source-card__title').text()).toBe('Test Doc');
+    });
+
     it('filters duplicate source documents', async () => {
       const wrapper = createChatBotWrapper();
       const vm = wrapper.vm;

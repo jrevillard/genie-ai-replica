@@ -126,15 +126,14 @@ def apply_ceiling(chunks: list[RetrievedChunk], allowed_repos: list[str] | None)
     credential's own serving-set scope governs it).
 
     ``None`` and ``[]`` are distinct requests: ``None`` names NO fence (the
-    deployment credential's own serving set governs), while ``[]`` fences to
-    NOTHING — the caller was authorized for no repository, so everything
-    narrows away. The two were conflated here (#2837) and an empty fence
-    served everything.
+    deployment credential's own serving set governs), while ``[]`` fences out
+    EVERY attributed chunk — the caller was authorized for no repository. The
+    two were conflated here (#2837) and an empty fence served everything. An
+    unattributable chunk still passes under ``[]``, exactly as under any other
+    fence and exactly as ``/v1/read`` serves it: it belongs to no repository,
+    so there is nothing the fence can narrow it against.
     """
     if allowed_repos is None:
         return chunks
-    if not allowed_repos:
-        # An empty set authorizes nothing: the fence narrows to zero.
-        return []
     allowed = set(allowed_repos)
     return [c for c in chunks if c.repo_id is None or c.repo_id in allowed]

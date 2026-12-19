@@ -22,7 +22,7 @@ jest.mock('../shared-lib/logger', () => ({
   logger: { info: jest.fn(), error: jest.fn(), warn: jest.fn(), debug: jest.fn() }
 }));
 
-const pairing = require('../services/evaluation-pairing-service');
+const pairing = require('../src/host/composition').pairingService;
 
 const SNAPSHOT = {
   id: 'ctx-1',

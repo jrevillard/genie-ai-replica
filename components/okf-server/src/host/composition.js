@@ -13,9 +13,10 @@
 // is the first batch that composed with NO new services edge of its own: the
 // mirror, the window and the ceiling all build from their domain factories.
 //
-// SINGLE-INSTANCE RULE: producer's content-claim registry is module-private
-// to its shim (#1744) and keycloak's token cache is per-instance — both are
-// consumed through the shim objects here, NEVER re-composed.
+// SINGLE-INSTANCE RULE: the per-process states live HERE, single-homed —
+// producer's content-claim registry (#1744, module-private to the barrel)
+// and keycloak's token cache (one memoized composition, _keycloakAccess).
+// A composer that builds a second instance of either splits the state.
 
 const { logger } = require('../../shared-lib/logger');
 const { withSpan } = require('../../shared-lib/tracing');
@@ -28,11 +29,9 @@ const { createLlmWindowService } = require('../domain/model-config/llm-window-se
 // that consume them — see the load-hygiene note above. Each is a lazy Proxy
 // itself, so requiring it at factory-call time is the same first-touch
 // moment the legacy wiring had.
-const keycloakAccess = () => require('../../services/keycloak-access-service');
 const scopeAuthz = () => require('../../services/scope-authz-service');
 const aclGate = () => require('../../services/access-control-service');
 const auditService = () => require('../../services/audit-service');
-const evalCtxService = () => require('../../services/evaluation-context-service');
 // D4 (#2711): the repository surface's shims — same lazy-accessor doctrine.
 // Each is a lazy Proxy itself; requiring it at factory-call time is the
 // same first-touch moment the legacy wiring had.
@@ -46,7 +45,6 @@ const conformanceService = () => require('../../services/conformance-service');
 const docRepoClient = () => require('../../services/doc-repo-client');
 const typeInference = () => require('../../services/type-inference-service');
 const crawlConversionService = () => require('../../services/crawl-conversion-service');
-const headTestService = () => require('../../services/head-test-service');
 // ── D5b fresh compositions (the wave-1 wires) ────────────────────────────
 // head-suite: the domain factories' closure state (in-flight Maps, cancel
 // sets, AsyncJobGate) makes ONE instance per process load-bearing; the lease
@@ -59,8 +57,8 @@ function headSuiteService() {
     const dbs = require('../../shared-lib/db-connection-service');
     const os = require('os');
     const nodeCrypto = require('node:crypto');
-    const { routeKnobs, routeParity, intEnv } = routeKnobsSvc();
-    const { norm } = ragasAttributionSvc();
+    const { routeKnobs, routeParity, intEnv } = routeKnobsService();
+    const { norm } = ragasAttributionService();
     const headFailureClasses = require('../domain/head/failure-classes');
     const { rerankTexts } = require('../adapters/http/rerank-client');
     const { sidecar } = require('../adapters/http/ragas-sidecar-client');
@@ -88,8 +86,8 @@ function headSuiteService() {
       modelCache: vllmModelCacheSvc(),
       repositoryService: repoService(),
       headTestService: headTestService(),
-      pairingService: evaluationPairingSvc(),
-      evaluationContextService: evalCtxService(),
+      pairingService: evaluationPairingService(),
+      evaluationContextService: evaluationContextService(),
       rerankTexts,
       sidecar,
       headFailureClasses,
@@ -137,9 +135,9 @@ function ragasSuiteService() {
       modelCache: vllmModelCacheSvc(),
       repositoryService: repoService(),
       headTestService: headTestService(),
-      pairingService: evaluationPairingSvc(),
+      pairingService: evaluationPairingService(),
       modelConfigService: modelConfigSvc(),
-      ragasAttributionService: ragasAttributionSvc(),
+      ragasAttributionService: ragasAttributionService(),
       rerankTexts,
       getServiceToken: serviceTokenSvc().getServiceToken,
       sidecar,
@@ -361,12 +359,176 @@ function studioDraftService() {
   }
   return _draft;
 }
+
+// ── D5c (#2711): the wave-2 wires compose FRESH ───────────────────────────
+// route-knobs: ONE loader per process (the warn-once registry lives in the
+// composed instance's closure); env PASSED LIVE (per-run read). The domain's
+// parity tables + pure parse helpers ride the composed object (the shim's
+// STATIC_VALUES).
+let _routeKnobs = null;
+function routeKnobsService() {
+  if (!_routeKnobs) {
+    const domain = require('../domain/route-knobs');
+    const svc = domain.createRouteKnobs({ logger, env: process.env });
+    Object.assign(svc, {
+      ROUTE_KNOB_DEFAULTS: domain.ROUTE_KNOB_DEFAULTS,
+      ROUTE_KNOB_ENV: domain.ROUTE_KNOB_ENV,
+      ROUTE_KNOB_TYPES: domain.ROUTE_KNOB_TYPES,
+      floatEnv: domain.floatEnv,
+      intEnv: domain.intEnv
+    });
+    _routeKnobs = svc;
+  }
+  return _routeKnobs;
+}
+// ragas-attribution: the tei-embed leg stays a LAZY call-time thunk through
+// the frontmatter shim (a jest.mock of that path binds at call time); the
+// domain's four consts ride the composed object.
+let _attribution = null;
+function ragasAttributionService() {
+  if (!_attribution) {
+    const domain = require('../domain/ragas/attribution');
+    const svc = domain.createRagasAttribution({
+      teiEmbed: (...args) => frontmatterService().teiEmbed(...args),
+      logger
+    });
+    Object.assign(svc, {
+      COVERAGE_MIN: domain.COVERAGE_MIN,
+      PROBE_STRIDE: domain.PROBE_STRIDE,
+      PROBE_WINDOW_WORDS: domain.PROBE_WINDOW_WORDS,
+      RANK_PROBE_CAVEAT: domain.RANK_PROBE_CAVEAT
+    });
+    _attribution = svc;
+  }
+  return _attribution;
+}
+// evaluation-pairing: logger only; the floor const rides the composed object.
+let _pairing = null;
+function evaluationPairingService() {
+  if (!_pairing) {
+    const domain = require('../domain/ragas/evaluation-pairing');
+    const svc = domain.createEvaluationPairing({ logger });
+    Object.assign(svc, { MIN_POOL_COVERAGE: domain.MIN_POOL_COVERAGE });
+    _pairing = svc;
+  }
+  return _pairing;
+}
+// keycloak-access: the four env consts read at FIRST TOUCH — the composer
+// body is the same moment the shim's lazy build() ran (the coverage suite
+// stages env around the getter call, so the timing parity holds). fetch is
+// wired LATE-BOUND (the suites' global fetch mocks keep working after the
+// barrel loads). The DEEP shared-lib spelling (Docker-resolved — see
+// components/CLAUDE.md § deep imports). Token cache: the composed service's
+// own — ONE instance per process.
+let _keycloakAccess = null;
+function keycloakAccessService() {
+  if (!_keycloakAccess) {
+    const { createClientCredentialsMinter } = require('../../shared-lib/client-credentials');
+    const consts = {
+      keycloakUrl: process.env.KEYCLOAK_URL,
+      keycloakRealm: process.env.KEYCLOAK_REALM,
+      clientId: process.env.KC_OKF_ACCESS_CLIENT_ID || 'genie-proxy-client',
+      clientSecret: process.env.KC_OKF_ACCESS_CLIENT_SECRET || ''
+    };
+    const { createKeycloakAccess } = require('../domain/keycloak-access/service');
+    const { createKeycloakAdmin } = require('../adapters/http/keycloak-admin');
+    _keycloakAccess = createKeycloakAccess({
+      admin: createKeycloakAdmin({
+        fetchImpl: (...args) => fetch(...args),
+        createMinter: createClientCredentialsMinter,
+        logger,
+        consts
+      }),
+      logger,
+      consts
+    });
+  }
+  return _keycloakAccess;
+}
+// head-test: the LIVE_ENV view + the db driver bound at BUILD (IIFE capture —
+// the ragas-suite header doctrine); the frontmatter/repository shims inject
+// as the shim MODULE OBJECTS (the same first-touch moment); the vector
+// primitives + knob parsers destructure off the staying modules.
+let _headTest = null;
+function headTestService() {
+  if (!_headTest) {
+    const fm = frontmatterService();
+    const rk = routeKnobsService();
+    const LIVE_ENV = new Proxy(
+      {},
+      {
+        get(_, key) {
+          return process.env[key];
+        },
+        has(_, key) {
+          return key in process.env;
+        }
+      }
+    );
+    _headTest = require('../domain/head-test/service').createHeadTest({
+      // dbService binds at BUILD time (the legacy module-load moment) — a
+      // deferred require here resolves a POST-resetModules module in suites
+      // that reset the registry mid-file, splitting the db mock identity.
+      getDb: (
+        (dbs) => async () =>
+          dbs.getConnection()
+      )(require('../../shared-lib/db-connection-service')),
+      logger,
+      withSpan,
+      frontmatterService: fm,
+      repositoryService: repoService(),
+      averageVectors: fm.averageVectors,
+      combinePerFieldVectors: fm.combinePerFieldVectors,
+      routeKnobs: rk.routeKnobs,
+      floatEnv: rk.floatEnv,
+      intEnv: rk.intEnv,
+      env: LIVE_ENV
+    });
+  }
+  return _headTest;
+}
+// evaluation-context: EVERY external effect injects — the ONE authority
+// (authz-resolver, #2629's deferred home) destructured at compose, the
+// scope-authz helpers destructured, the audit write destructured (a mock
+// lacking writeAudit would break every suite), the keycloak facility the
+// wave's OWN fresh composer. The collection name + the domain error class
+// ride the composed object (ONE identity).
+let _evalCtx = null;
+const EVALCTX_COLLECTION = 'okf_evaluation_contexts';
+function evaluationContextService() {
+  if (!_evalCtx) {
+    const dbService = require('../../shared-lib/db-connection-service');
+    const { createEvaluationContextStore } = require('../adapters/arangodb/evaluation-context-store');
+    const domain = require('../domain/evaluation-context/service');
+    const scopeAuthzMod = scopeAuthz();
+    const svc = domain.createEvaluationContextService({
+      store: createEvaluationContextStore({ getDb: () => dbService.getConnection('default') }),
+      resolveGraphSet: authzResolverSvc().resolveGraphSet,
+      deriveReadAuthz: scopeAuthzMod.deriveReadAuthz,
+      baseWithinMode: scopeAuthzMod.baseWithinMode,
+      parseOkfScope: scopeAuthzMod.parseOkfScope,
+      callerMayTraverseRepo: aclGate().callerMayTraverseRepo,
+      servingRepos: retrievalConfigSvc().servingRepos,
+      keycloakAccess: keycloakAccessService(),
+      writeAudit: auditService().writeAudit,
+      logger,
+      withSpan,
+      runPool: require('../domain/run-pool').runPool,
+      sha256Hex: (s) => require('crypto').createHash('sha256').update(s).digest('hex').slice(0, 32),
+      mintId: () => require('crypto').randomUUID()
+    });
+    Object.assign(svc, { COLLECTION: EVALCTX_COLLECTION, EvalContextError: domain.EvalContextError });
+    _evalCtx = svc;
+  }
+  return _evalCtx;
+}
+const authzResolverSvc = () => require('../../services/authz-resolver-service');
+const retrievalConfigSvc = () => require('../../services/retrieval-config-service');
+
 const arangoErrors = () => require('../../services/arango-errors');
-// D5b (#2711): the wave-1 wires' surfaced legs — same lazy-accessor doctrine.
-const routeKnobsSvc = () => require('../../services/route-knobs');
-const ragasAttributionSvc = () => require('../../services/ragas-attribution-service');
+// D5c (#2711): the wave-2 accessors — authz-resolver (#2629's dep surfaced)
+// and retrieval-config. The six wave-2 wires compose FRESH below.
 const frontmatterService = () => require('../../services/frontmatter-service');
-const evaluationPairingSvc = () => require('../../services/evaluation-pairing-service');
 const modelConfigSvc = () => require('../../services/model-config-service');
 const serviceTokenSvc = () => require('../../services/service-token');
 const adaptiveLlmCall = () => require('../../services/adaptive-llm-call');
@@ -383,8 +545,8 @@ function buildHolders() {
   if (_holders) return _holders;
   _holders = createAccessHolders({
     directory: {
-      usersWithAttribute: keycloakAccess().usersWithAttribute,
-      roleMembers: keycloakAccess().roleMembers
+      usersWithAttribute: keycloakAccessService().usersWithAttribute,
+      roleMembers: keycloakAccessService().roleMembers
     },
     logger
   });
@@ -565,7 +727,7 @@ function createRepositoryController() {
     crawlConversionService: crawlConversionService(),
     producerService: producerService(),
     headTestService: headTestService(),
-    evaluationContextService: evalCtxService(),
+    evaluationContextService: evaluationContextService(),
     headSuiteService: headSuiteService(),
     studioDraftService: studioDraftService(),
     ragasSuiteService: ragasSuiteService(),
@@ -588,14 +750,14 @@ function createCeilingController() {
 
 function createEvaluationContextController() {
   return require('./http/controllers/evaluation-context-controller').createEvaluationContextController({
-    evalCtxService: evalCtxService(),
+    evalCtxService: evaluationContextService(),
     scopeAuthz: scopeAuthz()
   });
 }
 
 function createAccessController() {
   return require('./http/controllers/access-controller')({
-    keycloakAccess: keycloakAccess(),
+    keycloakAccess: keycloakAccessService(),
     holdersService,
     scopeAuthz: scopeAuthz(),
     aclGate: aclGate(),
@@ -645,6 +807,24 @@ module.exports = {
   },
   get producerService() {
     return producerService();
+  },
+  get routeKnobs() {
+    return routeKnobsService();
+  },
+  get ragasAttributionService() {
+    return ragasAttributionService();
+  },
+  get pairingService() {
+    return evaluationPairingService();
+  },
+  get keycloakAccess() {
+    return keycloakAccessService();
+  },
+  get headTestService() {
+    return headTestService();
+  },
+  get evaluationContextService() {
+    return evaluationContextService();
   },
   createRepositoryController,
   get repositoryController() {

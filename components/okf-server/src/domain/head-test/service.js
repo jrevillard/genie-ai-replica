@@ -238,7 +238,8 @@ function createHeadTest({
   // ---------- route knobs ----------
   //
   // #2061 phase 1b: the knobs are read PER RUN through the ONE shared loader
-  // (services/route-knobs.js), not captured at module load. The retriever's
+  // (the barrel's routeKnobs composition over src/domain/route-knobs.js),
+  // not captured at module load. The retriever's
   // config.py is the authority; the loader mirrors it and the config-validator
   // suite fails loud when the two drift apart.
   //

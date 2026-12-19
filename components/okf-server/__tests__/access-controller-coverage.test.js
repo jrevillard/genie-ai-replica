@@ -13,24 +13,26 @@ jest.mock('../shared-lib/db-connection-service', () => {
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
 jest.mock('../services/audit-service', () => ({ writeAudit: jest.fn().mockResolvedValue(null) }));
-jest.mock('../services/keycloak-access-service', () => ({
-  isConfigured: jest.fn(() => true),
-  usersWithAttribute: jest.fn(async () => []),
-  roleMembers: jest.fn(async () => ({ users: [], groups: [] })),
-  searchUsers: jest.fn(async () => []),
-  countUsers: jest.fn(async () => 0),
-  findUserByUsername: jest.fn(),
-  usersMatching: jest.fn(async () => []),
-  userScopes: jest.fn(() => []),
-  setUserScopes: jest.fn(),
-  ensureRole: jest.fn(),
-  ensureGroup: jest.fn(),
-  findGroupByName: jest.fn(),
-  setGroupRole: jest.fn()
+jest.mock('../src/domain/keycloak-access/service', () => ({
+  createKeycloakAccess: () => ({
+    isConfigured: jest.fn(() => true),
+    usersWithAttribute: jest.fn(async () => []),
+    roleMembers: jest.fn(async () => ({ users: [], groups: [] })),
+    searchUsers: jest.fn(async () => []),
+    countUsers: jest.fn(async () => 0),
+    findUserByUsername: jest.fn(),
+    usersMatching: jest.fn(async () => []),
+    userScopes: jest.fn(() => []),
+    setUserScopes: jest.fn(),
+    ensureRole: jest.fn(),
+    ensureGroup: jest.fn(),
+    findGroupByName: jest.fn(),
+    setGroupRole: jest.fn()
+  })
 }));
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
-const kc = require('../services/keycloak-access-service');
+const kc = require('../src/host/composition').keycloakAccess;
 const composition = require('../src/host/composition');
 const holdersService = composition.holdersService;
 const controller = composition.createAccessController();

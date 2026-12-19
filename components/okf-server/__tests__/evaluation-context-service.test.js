@@ -32,45 +32,47 @@ jest.mock('../services/audit-service', () => ({ writeAudit: jest.fn().mockResolv
 
 // The Keycloak side is the only external dependency of a resolution: the
 // realm roles each referenced group carries. The mock answers per group id.
-jest.mock('../services/keycloak-access-service', () => ({
-  isConfigured: jest.fn(() => true),
-  // The real service resolves a principal reference by NAME first (the
-  // reference may also be a uuid-shaped group id).
-  findGroupByName: jest.fn(async (name) => {
-    const known = {
-      'g-a': 'g-a',
-      'g-b': 'g-b',
-      'g-fence-a': 'g-fence-a',
-      'g-fence-b': 'g-fence-b',
-      'g-wild': 'g-wild',
-      'g-admin': 'g-admin',
-      'g-none': 'g-none',
-      'g-broken': 'g-broken'
-    };
-    return known[name] ? { id: known[name], name } : null;
-  }),
-  groupRealmRoles: jest.fn(async (groupId) => {
-    // A Keycloak that cannot answer for a group it knows.
-    if (groupId === 'g-broken') throw new Error('keycloak unreachable');
-    const groups = {
-      'g-a': [{ id: 'r1', name: 'okf:t:r-a:read' }],
-      'g-b': [{ id: 'r2', name: 'okf:t:r-b:read' }],
-      'g-fence-a': [{ id: 'r5', name: 'okf:t:r-fence-a:read' }],
-      'g-fence-b': [{ id: 'r6', name: 'okf:t:r-fence-b:read' }],
-      'g-wild': [{ id: 'r3', name: 'okf:*:*:admin' }],
-      'g-admin': [{ id: 'r4', name: 'tools-admin' }],
-      'g-none': []
-    };
-    return groups[groupId] || [];
+jest.mock('../src/domain/keycloak-access/service', () => ({
+  createKeycloakAccess: () => ({
+    isConfigured: jest.fn(() => true),
+    // The real service resolves a principal reference by NAME first (the
+    // reference may also be a uuid-shaped group id).
+    findGroupByName: jest.fn(async (name) => {
+      const known = {
+        'g-a': 'g-a',
+        'g-b': 'g-b',
+        'g-fence-a': 'g-fence-a',
+        'g-fence-b': 'g-fence-b',
+        'g-wild': 'g-wild',
+        'g-admin': 'g-admin',
+        'g-none': 'g-none',
+        'g-broken': 'g-broken'
+      };
+      return known[name] ? { id: known[name], name } : null;
+    }),
+    groupRealmRoles: jest.fn(async (groupId) => {
+      // A Keycloak that cannot answer for a group it knows.
+      if (groupId === 'g-broken') throw new Error('keycloak unreachable');
+      const groups = {
+        'g-a': [{ id: 'r1', name: 'okf:t:r-a:read' }],
+        'g-b': [{ id: 'r2', name: 'okf:t:r-b:read' }],
+        'g-fence-a': [{ id: 'r5', name: 'okf:t:r-fence-a:read' }],
+        'g-fence-b': [{ id: 'r6', name: 'okf:t:r-fence-b:read' }],
+        'g-wild': [{ id: 'r3', name: 'okf:*:*:admin' }],
+        'g-admin': [{ id: 'r4', name: 'tools-admin' }],
+        'g-none': []
+      };
+      return groups[groupId] || [];
+    })
   })
 }));
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
 const retrievalConfigService = require('../services/retrieval-config-service');
 const { resolveGraphSet } = require('../services/authz-resolver-service');
-const keycloakAccess = require('../services/keycloak-access-service');
+const keycloakAccess = require('../src/host/composition').keycloakAccess;
 const { writeAudit } = require('../services/audit-service');
-const evalCtx = require('../services/evaluation-context-service');
+const evalCtx = require('../src/host/composition').evaluationContextService;
 
 /** A serving row, in the shape retrieval-config-service.servingRepos reads.
  *  The graph name is minted from the row's NAME and version

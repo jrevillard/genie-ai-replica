@@ -888,6 +888,28 @@ def test_m3_b_surface_counts_the_driver_refusal_rows():
     assert b_m3["n_ok_rows"] == 2
 
 
+def test_m3_b_surface_names_a_marker_bearing_failure_row_as_a_limit_hit():
+    """#2957: the terminal-name precedence is one home
+    (counter_metrics.terminal_state) — a config-B failure row carrying the
+    limit marker is a LIMIT HIT there, so the E01 M-3 B surface must name it
+    in ``n_limit_hit``, never fold it into ``n_failure_rows`` while the
+    census and the E02 report call it a limit hit. The bucket exists on this
+    surface for exactly that row: a carve without a name would leave it
+    unnamed here (#2654)."""
+    b_rows = _b_rows()
+    b_rows["c4"] = {
+        "case_id": "c4",
+        "status": "failure",
+        "abstention_reason": "result_budget_exhausted",
+        "wall_ms": 1.0,
+    }
+    report = _build(b_rows=b_rows)
+    b_m3 = report["dimensions"]["M-3"]["B"]["values"]
+    assert b_m3["n_limit_hit"] == 1
+    assert b_m3["n_failure_rows"] == 1  # only c3, the plain failure
+    assert b_m3["n_ok_rows"] == 2
+
+
 def test_e01_m3_b_reads_the_abstention_fact_the_counter_metrics_layer_names():
     """The E01 M-3 B surface's abstention tallies read the counter-metrics
     layer's own abstention fact, like the E02 report's same-named dimension

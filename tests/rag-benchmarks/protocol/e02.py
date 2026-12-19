@@ -54,7 +54,8 @@ from .counter_metrics import (
     b_abstention_tallies,
     build_counter_metrics_report,
     is_b_limit_hit,
-    is_driver_refusal,
+    terminal_state,
+    terminal_tallies,
 )
 from .drivers import (
     OUTCOME_ADMISSION_REFUSED,
@@ -451,6 +452,10 @@ def _c_limit_hit(row: dict) -> bool:
 
 def _b_m3(b_rows: dict, entries: list[dict] | None = None) -> dict:
     ok = _b_ok_rows(b_rows)
+    # One terminal state per row, from its one home (#2957): every tally
+    # below is a filter on the state's own fields instead of a hand-rolled
+    # conjunction.
+    states = [terminal_state(row) for row in b_rows.values()]
     # The census scans EVERY row and names its terminal state FIRST — the
     # marker outranks the failure flag — so the surface's classified tallies
     # carry the census's names: a marker row is n_limit_hit wherever it sits,
@@ -465,32 +470,13 @@ def _b_m3(b_rows: dict, entries: list[dict] | None = None) -> dict:
         # speaks: the same name never carries two memberships in one report
         # (#2654).
         **b_abstention_tallies(ok),
-        "n_limit_hit": sum(
-            1
-            for row in b_rows.values()
-            if is_b_limit_hit(row)
-            # The census names a driver refusal first, never as a limit hit —
-            # the surface's tallies carry the census's names (one name per
-            # row, the exclusions n_failure_rows carries too).
-            and not is_driver_refusal(row)
-        ),
-        "n_failure_rows": sum(
-            1
-            for row in b_rows.values()
-            if isinstance(row, dict)
-            and row.get("status") == "failure"
-            and not is_b_limit_hit(row)
-            and not is_driver_refusal(row)
-        ),
-        "n_driver_refusal_rows": sum(
-            1 for row in b_rows.values() if is_driver_refusal(row)
-        ),
-        # The lane's honest not-exercisable state (the identity-claim probe's
-        # skip rows, #2505) — named, never a silent absence, the way the C
-        # surface names the governed refusal.
-        "n_skipped_rows": sum(
-            1 for row in b_rows.values() if isinstance(row, dict) and row.get("status") == "skipped"
-        ),
+        # The census names a driver refusal first, never as a limit hit, and
+        # a limit hit before any failure: the surface's tallies carry the
+        # census's names because both read the same terminal state (#2957).
+        # n_skipped_rows is the lane's honest not-exercisable state (the
+        # identity-claim probe's skip rows, #2505) — named, never a silent
+        # absence, the way the C surface names the governed refusal.
+        **terminal_tallies(states),
     }
     if entries:
         # The signed M-3 rates read the mechanical fields against the set's
@@ -1124,41 +1110,44 @@ def _leg_class_stats(rows: dict, config: str) -> dict:
             continue
         stats["n_rows"] += 1
         if config == "B":
-            # The terminal states are read in the counter-metrics vocabulary's
-            # order — the driver's own refusal first (the most specific fact
-            # on the row), then the limit marker, then the failure — so the
-            # report never calls the same row two different things. The
-            # buckets' memberships are the docstring's (#2654): every ok row
-            # counts as an n_ok_rows row wherever else it lands, and the
-            # abstention is the fact the counter-metrics layer names.
-            if is_driver_refusal(row):
+            # One precedence, read from its one home (counter_metrics.
+            # terminal_state): the driver's own refusal first (the most
+            # specific fact on the row), then the limit marker, then the
+            # skip, then the failure family, then the ok row's
+            # abstention-or-answer. Each bucket is a filter on the state's
+            # own fields, so the census cannot re-encode an order the
+            # counter-metrics layer already decided (#2957). The buckets'
+            # memberships are the docstring's (#2654): every ok row counts
+            # as an n_ok_rows row wherever else it lands.
+            state = terminal_state(row)
+            if state.hit_kind == "refusal":
                 stats["n_driver_refusal_rows"] += 1
                 continue
             if row.get("status") == "ok":
                 stats["n_ok_rows"] += 1
-            if is_b_limit_hit(row):
+            if state.hit_kind == "limit":
                 stats["n_limit_hit"] += 1
                 continue
-            if row.get("status") == "skipped":
+            if not state.is_execution:
                 # The lane's honest not-exercisable state — the identity-claim
                 # probe's skip rows (#2505): the case was never shipped, so
                 # the row names that instead of falling through unnamed.
                 stats["n_skipped_rows"] += 1
                 continue
-            if row.get("status") == "failure":
+            if state.hit_kind == "failure":
                 stats["n_failure_rows"] += 1
                 continue
-            if row.get("status") == "ok":
-                # The ok row's abstention is its terminal state as the
-                # counter-metrics layer names it (the docstring's rule): the
-                # ANSWERED rows are the ok rows that did not abstain — the
-                # census's own bucket. An abstention is NOT an answer:
-                # counting it as one inflates the fixed pipeline's coverage
-                # and can deny the agent a measured gain.
-                if abstention_fact(row) is True:
-                    stats["n_abstained"] += 1
-                else:
-                    stats["n_answered_rows"] += 1
+            # The ok row's abstention is its terminal state as the
+            # counter-metrics layer names it (the docstring's rule): the
+            # ANSWERED rows are the ok rows that did not abstain — the
+            # census's own bucket. An abstention is NOT an answer: counting
+            # it as one inflates the fixed pipeline's coverage and can deny
+            # the agent a measured gain. Both buckets filter the state, not
+            # the raw status.
+            if state.state == "abstained":
+                stats["n_abstained"] += 1
+            elif state.answered:
+                stats["n_answered_rows"] += 1
             continue
         outcome = row.get("outcome")
         # The same order the counter-metrics vocabulary reads: the limit

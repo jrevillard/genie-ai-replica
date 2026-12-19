@@ -57,7 +57,7 @@ from datetime import UTC, datetime
 
 from . import PROTOCOL_VERSION
 from . import pairs as pairs_mod
-from .counter_metrics import b_abstention_tallies, is_driver_refusal
+from .counter_metrics import b_abstention_tallies, terminal_state, terminal_tallies
 from .evalset import as_label_list, base_case_id
 from .manifest import manifest_digest, sha256_json
 from .redaction import (
@@ -534,6 +534,10 @@ def _build_m3(captured_rows: dict, b_rows: dict) -> tuple[dict, dict]:
             ),
         },
     )
+    # One terminal state per B row, from its one home (#2957): the tallies
+    # below are filters on the state's own fields, so this surface cannot
+    # name a row differently from the census or the E02 report.
+    b_states = [terminal_state(row) for row in b_rows.values()]
     b = _surface_record(
         surface=B_M3_SURFACE,
         available=True,
@@ -544,22 +548,14 @@ def _build_m3(captured_rows: dict, b_rows: dict) -> tuple[dict, dict]:
             # (counter_metrics.b_abstention_tallies), so the two reports'
             # abstention tallies cannot drift (#2753).
             **b_abstention_tallies(b_ok),
-            # The driver's OWN refusal (the typed flag) counts beside the
-            # failures — a refusal to measure is neither an abstention nor a
-            # measured failure, and reading it as error prose alone hid it
-            # from this surface.
-            "n_driver_refusal_rows": sum(1 for row in b_rows.values() if is_driver_refusal(row)),
-            "n_failure_rows": sum(
-                1
-                for row in b_rows.values()
-                if isinstance(row, dict) and row.get("status") == "failure" and not is_driver_refusal(row)
-            ),
-            # The lane's honest not-exercisable state (the identity-claim
-            # probe's skip rows, #2505) — named, never a silent absence: the
-            # A surface names its skips, the B surface names its own.
-            "n_skipped_rows": sum(
-                1 for row in b_rows.values() if isinstance(row, dict) and row.get("status") == "skipped"
-            ),
+            # The terminal tallies from the ONE home (terminal_tallies over
+            # terminal_state): the driver's OWN refusal counts beside the
+            # failures (a refusal to measure is neither an abstention nor a
+            # measured failure), the limit marker keeps its own bucket here
+            # (#2957: carving it out of n_failure_rows without naming it
+            # elsewhere would leave it unnamed, #2654), and the skip is the
+            # lane's honest not-exercisable state (#2505).
+            **terminal_tallies(b_states),
         },
     )
     return a, b

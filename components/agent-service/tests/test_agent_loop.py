@@ -353,7 +353,10 @@ def test_an_unregistered_tool_call_ends_the_run_honestly():
     assert result.outcome == OUTCOME_ERROR
     assert result.final_text is None
     assert "delete_everything" in result.error
-    assert [event.kind.value for event in collector] == ["run_started", "tool_call_started", "run_error"]
+    # No started frame escapes: the refusal precedes the event (the
+    # dispatcher's contract) — the BFF pairs started with finished, and an
+    # unpaired started is a permanently spinning tool card.
+    assert [event.kind.value for event in collector] == ["run_started", "run_error"]
     assert collector[-1].payload["code"] == OUTCOME_ERROR
     assert port.search_calls == []  # the refusal preceded any resolution
 

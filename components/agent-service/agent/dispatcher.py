@@ -40,7 +40,7 @@ from capabilities.model import ToolCallRequest
 from .budget import RunBudgetMonitor
 from .cancellation import CancellationToken, run_cancellable
 from .events import MESSAGE_TRUNCATION, EventEmitter, EventKind
-from .registry import ApprovalRequired, ToolRegistry
+from .registry import ApprovalRequired, ToolRegistry, UnregisteredToolError
 from .run_store import RunAudit
 from .taint import scan_tool_result
 from .verification import VerificationPipeline
@@ -127,6 +127,15 @@ class ToolDispatcher:
             # evidence) stay ahead of the raise: a run the deployment is
             # ending never stops to ask.
             raise ApprovalRequired(name=request.name, arguments=dict(request.arguments))
+        if not self._registry.carries(request.name):
+            # The registry's refusal of an unregistered name, surfaced at
+            # its documented place: BEFORE the budget claim and the started
+            # event ("both fire BEFORE the ``tool_call_started`` event").
+            # The registry.dispatch raise would strand a started frame the
+            # consumer pairs with a finished one, and count a tool call
+            # that never ran — the interception's rule: a call that never
+            # dispatches is not a call.
+            raise UnregisteredToolError(request.name)
         self._monitor.take_tool_call()
         self._emitter.emit(
             EventKind.TOOL_CALL_STARTED,

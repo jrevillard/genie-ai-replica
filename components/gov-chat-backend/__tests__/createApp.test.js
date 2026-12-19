@@ -98,6 +98,10 @@ describe('createApp', () => {
       const response = await request(app).get('/api/health');
       expect(response.status).toBe(200);
       expect(response.body).toHaveProperty('status', 'ok');
+      // The translation supervisor state rides the health payload (#2842).
+      // This suite mocks the service empty: the block degrades, and the
+      // static health endpoint still answers 200.
+      expect(response.body.translation).toEqual({ error: expect.any(String) });
     });
   });
 

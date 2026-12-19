@@ -21,7 +21,10 @@ const { parseAgentSeamLine, seamSpoke } = require('./agent-seam-parser');
  *   - `shouldStop()` — optional; when truthy the pump stops mid-chunk, and
  *     lines behind the latch are dead input (the JSON consumer's failure
  *     latch: a run_error makes the rest of its chunk — the terminal usage
- *     record included — unreachable).
+ *     record included — unreachable). It is expected to be a PERMANENT
+ *     latch: once it turns truthy the pump drops the unread remainder
+ *     (partial line included) and never dispatches again, so a resumed
+ *     push can never splice live bytes onto dead ones.
  *
  * Whether an ending flushes the remainder stays the consumer's decision:
  * both entries flush the same endings (a clean end, a destroyed stream, the
@@ -86,7 +89,13 @@ function createSeamStreamConsumer({ logPrefix, queryId, onEvent, onUsageRecord, 
       buffer = lines.pop() || '';
 
       for (const line of lines) {
-        if (shouldStop && shouldStop()) break;
+        if (shouldStop && shouldStop()) {
+          // A stopped consumer takes no further input: drop the unread
+          // remainder, partial line included, so nothing dead is ever
+          // spliced onto a later chunk.
+          buffer = '';
+          return;
+        }
         const trimmed = line.trim();
         if (!trimmed || !trimmed.startsWith('data: ')) continue;
 
@@ -101,6 +110,11 @@ function createSeamStreamConsumer({ logPrefix, queryId, onEvent, onUsageRecord, 
      * comment is dropped, never a spurious `seam_parse_error`).
      */
     flushRemainder() {
+      if (shouldStop && shouldStop()) {
+        // Behind a permanent latch the remainder is dead input too.
+        buffer = '';
+        return;
+      }
       const remainder = buffer.trim();
       if (remainder.startsWith('data: ')) {
         handleSeamDataLine(remainder.slice(6));

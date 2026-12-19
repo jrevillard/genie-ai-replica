@@ -10,8 +10,14 @@
 // constructor's call count and each spawned mock's own handlers.
 function makeWorkerMock() {
   const handlers = {};
+  const onceHandlers = {};
   const emit = (event, ...args) => {
     for (const handler of handlers[event] || []) handler(...args);
+    // `once` is once: a handler registered through it runs on this emission
+    // only, exactly as worker_threads' Worker behaves.
+    const once = onceHandlers[event] || [];
+    onceHandlers[event] = [];
+    for (const handler of once) handler(...args);
   };
   return {
     handlers,
@@ -23,8 +29,8 @@ function makeWorkerMock() {
       handlers[event].push(handler);
     }),
     once: jest.fn((event, handler) => {
-      handlers[event] = handlers[event] || [];
-      handlers[event].push(handler);
+      onceHandlers[event] = onceHandlers[event] || [];
+      onceHandlers[event].push(handler);
     })
   };
 }
@@ -151,6 +157,10 @@ describe('adapters/cpu-translation worker supervisor (#2851, #2842)', () => {
     expect(first.terminate).toHaveBeenCalledTimes(1);
     // The real init failure is latched, not the terminate()'s plain exit artifact.
     expect(backend.workerError).toBeInstanceOf(Error);
+    expect(backend.workerError.message).toContain('Worker initialization failed: model file unreadable');
+    // terminate()'s own exit must not overwrite the real cause with the
+    // plain-exit wording (the `workerError ||= cause` precedence).
+    first.emit('exit', 1);
     expect(backend.workerError.message).toContain('Worker initialization failed: model file unreadable');
     // No re-spawn before the backend served: the boot failure is init()'s problem.
     expect(mockWorkerCtor).toHaveBeenCalledTimes(1);

@@ -435,10 +435,29 @@ function createApp({ services = {} } = {}) {
     try {
       const now = new Date();
       const formattedDate = now.toISOString().replace('T', ' ').substring(0, 19);
+      // The translation backend's supervisor state (#2842): a CPU worker that
+      // hit the re-spawn bound stays unavailable until the process restarts,
+      // and that fact must be observable here, not only in the log. Lazy
+      // require: the health route is static and must answer before (and
+      // without) service initialization.
+      let translation;
+      try {
+        const info = require('./chat/translation-service').getBackendInfo();
+        translation = {
+          backend: info.type,
+          initialized: info.initialized,
+          workerReady: info.workerReady,
+          respawnAttempts: info.respawnAttempts,
+          gaveUp: info.gaveUp
+        };
+      } catch (infoError) {
+        translation = { error: infoError.message };
+      }
       res.json({
         status: 'ok',
         serverTime: formattedDate,
-        uptime: Math.floor(process.uptime()) + ' seconds'
+        uptime: Math.floor(process.uptime()) + ' seconds',
+        translation
       });
     } catch (error) {
       logger.error('Health check endpoint error:', {

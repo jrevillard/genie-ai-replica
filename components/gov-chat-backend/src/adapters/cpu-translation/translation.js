@@ -215,6 +215,10 @@ class CpuTranslateBackend {
     try {
       this.spawnWorker();
     } catch (error) {
+      // No worker, no future exit event, no further re-spawn: this is the
+      // give-up state as much as the bound is, so the observability surface
+      // must not report a recoverable backend (#2842).
+      this.respawnGaveUp = true;
       logger.error(`[CPU-BACKEND] Re-spawn failed: ${error.message}`);
     }
   }
@@ -261,7 +265,11 @@ class CpuTranslateBackend {
         // thread and model memory until process exit. During boot
         // (`initialized` false) the death path re-spawns nothing: the
         // failure is init()'s, which throws fast on the latch above.
-        this.worker.terminate();
+        this.worker.terminate().catch((terminateError) => {
+          // terminate() only rejects on an already-broken thread; the death
+          // path still owns the recovery, so log and keep going.
+          logger.warn(`[CPU-BACKEND] Worker terminate failed: ${terminateError.message}`);
+        });
       }
       return;
     }

@@ -12,9 +12,7 @@ Three primitives, one discipline:
   dispatch sites.
 * :func:`await_through_cancellations` is the shielded-store-write pattern:
   a store write that must outlive the caller's death storm is awaited
-  through it — every repeated caller ``CancelledError`` re-awaits the SAME
-  task, so the write's outcome is observed however many times the caller's
-  death is delivered.
+  through it.
 
 ``asyncio.CancelledError`` is never mapped to a result, a failure or an
 insufficiency: it is a ``BaseException`` and a cancelled run's outcome is
@@ -26,10 +24,12 @@ the repeated-cancellation absorption in :func:`await_through_cancellations`
 (a repeated caller cancellation re-awaits the task instead of aborting the
 wait; once the outcome is in hand the helper returns normally — propagating
 the caller's own cancellation is the CALL SITE's move, the explicit bare
-``raise`` in its ``except`` block). A bare ``asyncio.shield`` anywhere
-else is unsanctioned — it
-survives ONE cancellation only, and the second one aborts the wait mid-
-write. The terminal event is withheld on the cancelled path too — there is
+``raise`` in its ``except`` block). A bare ``asyncio.shield`` anywhere else
+is unsanctioned — the one sanctioned bare shape is the gate's first-delivery
+exit, where the shield's SINGLE absorbed cancellation hands a racing store
+write into :func:`await_through_cancellations` for the outcome wait (the
+bare shield survives one cancellation only; the helper is what absorbs the
+storm). The terminal event is withheld on the cancelled path too — there is
 no honest terminal state to emit for a run whose outcome is "stopped".
 """
 
@@ -91,7 +91,7 @@ async def cancel_and_join(task: asyncio.Task) -> None:
         await task
 
 
-async def await_through_cancellations(task: "asyncio.Task[bool]") -> tuple[bool | None, Exception | None]:
+async def await_through_cancellations(task: "asyncio.Task[T]") -> tuple[T | None, Exception | None]:
     """Await a task shielded, surviving repeated cancellations of THIS
     coroutine: every new ``CancelledError`` re-awaits the SAME task, so a
     caller's death storm cannot abort the wait the way a single one would
@@ -106,11 +106,10 @@ async def await_through_cancellations(task: "asyncio.Task[bool]") -> tuple[bool 
     ``asyncio.shield`` absorbs the FIRST cancellation only, and the second
     one abandons the wait before the write's outcome is in hand. The wait
     still ends when the TASK's own bound ends — the store client's
-    per-call request timeout (``ARANGO_REQUEST_TIMEOUT_S`` on the client
-    ``build_pause_store`` builds in ``assembly.py``, shared by the gate's
-    consume and the re-arm) — so a caller parked here lives until the
-    write resolves or errors, never past it; handing this a task with no
-    bound lets a wedged write park the caller forever."""
+    per-call request timeout, at the gate's consume and the re-arm — so a
+    caller parked here lives until the write resolves or errors, never
+    past it; handing this a task with no bound lets a wedged write park
+    the caller forever."""
     while True:
         try:
             value = await asyncio.shield(task)

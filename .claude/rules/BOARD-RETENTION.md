@@ -40,11 +40,9 @@ target, then deleted from the board) only when ALL of these hold:
      verify by eye, not a verdict. Today, for the record: 18
      `landings[].go_note` in `genie-ai-orchestration.json` and
      `board_note` in `triage/<date>/go-<MR>.json`;
-   - (the clause this list once carried here — a note inside the gate's
-     newest-100 page was unarchivable — died with that page: #2807 made
-     the gate read the whole board, and condition 3 already keeps every
-     note naming an unresolved MR, which is the only MR a gate decides
-     on; revokes are never archived regardless, below).
+   - (the list once carried a fourth exclusion here — notes inside the
+     gate's newest-100 page — which died with that page: #2807, see
+     *The gates' read path* below).
 
 State is part of the audit trail: a note a state record points at stays.
 

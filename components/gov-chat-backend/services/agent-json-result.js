@@ -14,6 +14,7 @@ const {
   SEAM_SPOKE_CUT_MESSAGE,
   AGENT_SERVICE_UNAVAILABLE_MESSAGE,
   AGENT_SERVICE_TIMEOUT_MESSAGE,
+  agentServiceAnsweredMessage,
   createAgentRunAttribution,
   readUpstreamBody,
   passthroughBody,
@@ -337,10 +338,9 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     clearDeadline();
     // The typed 503s keep their own log events, the catch-all covers the
     // rest — the shared home's split (agent-run-contract.js), the same
-    // body-conditional classification the streaming path makes. When the
-    // body parsed, the true error rides in the logged `body`; when it did
-    // not, the bounded raw text does (a typed status can carry a proxy's
-    // HTML page too — `body: null` would erase the only trace of the fault).
+    // body-conditional classification the streaming path makes; the logged
+    // `body` carries the parsed error or the bounded text (the JSDoc home
+    // owns the parsed-vs-text rule).
     const event = status === 503 ? runRefusal503LogEvent('AgentJsonResult', refusal.event, parsed) : refusal.event;
     logger.warn(event, { queryId, body: loggableUpstreamBody(parsed, text) });
     const headersOut = {};
@@ -352,17 +352,15 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
   if (status !== 200 || !response.data) {
     const { text, parsed } = await readUpstreamBody(response.data, status);
     clearDeadline();
-    // The upstream body's message is NOT relayed on this catch-all: at an
-    // unrecognized status its authorship is unverified (it can be a
-    // downstream proxy's transport diagnostic naming an internal host and
-    // port). The status is the client-visible fact; the body stays in the
-    // log for the operator (loggableUpstreamBody bounds the text fallback).
+    // The masked catch-all: the masking rule lives on agentServiceAnsweredMessage
+    // (agent-run-contract.js) — the status is the client-visible fact, the
+    // body stays in this log line.
     logger.error('AgentJsonResult.upstream_status_error', {
       queryId,
       status,
       body: loggableUpstreamBody(parsed, text)
     });
-    throw unavailable(`agent service answered ${status}`, 502);
+    throw unavailable(agentServiceAnsweredMessage(status), 502);
   }
 
   // ── seam aggregation. The stream is finished from the BFF's perspective

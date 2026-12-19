@@ -448,6 +448,19 @@ const AGENT_SERVICE_UNAVAILABLE_MESSAGE = 'Agent service unavailable';
 const AGENT_SERVICE_TIMEOUT_MESSAGE = 'Agent service unavailable or timed out';
 
 /**
+ * The catch-all refusal's client sentence (#2917), ONE home beside the other
+ * pinned wordings: the upstream body's message is NOT relayed at an
+ * unrecognized status (its authorship is unverified — it can be a downstream
+ * proxy's transport diagnostic naming an internal host and port), so the
+ * STATUS is the client-visible fact and the body stays in the log
+ * (loggableUpstreamBody bounds it). Both entries answer this; a reword
+ * cannot drift the pair.
+ * @param {number|string} status - The unrecognized upstream status.
+ * @returns {string}
+ */
+const agentServiceAnsweredMessage = (status) => `agent service answered ${status}`;
+
+/**
  * The per-run attribution writer pair both consumers share — ONE home for
  * the fire-and-forget discipline (an attribution write failure must never
  * break the answer path) and the one-honest-outcome latch (first fact
@@ -537,7 +550,7 @@ const loggableUpstreamBody = (parsed, text) => {
 // misattribution this closes: an identity-provider outage read as a missing
 // budget knob). Any other body — the budget knob's own refusal, and one that
 // did not parse — keeps the consumers' catch-all run-surface name; the true
-// error (the parsed body, or the unparseable text bounded) rides in the
+// error (the parsed body, or the non-object body's text bounded) rides in the
 // logged `body`.
 const TYPED_503_EVENT_SUFFIXES = ['scope_unavailable', 'identity_provider_unavailable', 'lane_configuration_error'];
 
@@ -645,6 +658,7 @@ module.exports = {
   SEAM_SPOKE_CUT_MESSAGE,
   AGENT_SERVICE_UNAVAILABLE_MESSAGE,
   AGENT_SERVICE_TIMEOUT_MESSAGE,
+  agentServiceAnsweredMessage,
   createAgentRunAttribution,
   passthroughBody,
   loggableUpstreamBody,

@@ -1073,11 +1073,8 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
   });
 
   it('any other upstream status answers 502 AGENT_SERVICE_UNAVAILABLE with the masked status sentence', async () => {
-    // The catch-all covers every unrecognized status, where the upstream
-    // body's authorship is unverified: its message is never relayed (it can
-    // be a downstream transport diagnostic naming an internal host and
-    // port) — the status is the client-visible fact, the body stays in the
-    // log.
+    // The masked catch-all (the rule lives on agentServiceAnsweredMessage):
+    // the status is the client-visible fact, the body stays in the log.
     axios.post.mockResolvedValue({ status: 500, headers: {}, data: dataStream('{"message":"kaboom"}') });
 
     const response = await postQuery();

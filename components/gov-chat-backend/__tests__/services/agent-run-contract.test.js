@@ -63,11 +63,15 @@ describe('loggableUpstreamBody', () => {
     expect(loggableUpstreamBody({ message: 'kaboom' }, '{"message":"kaboom"}')).toEqual({ message: 'kaboom' });
   });
 
-  it('falls back to the raw text when the body did not parse, or parsed to a falsy scalar', () => {
+  it('falls back to the raw text when the body did not parse, or parsed to a non-object value', () => {
     const html = '<html>upstream at 10.0.0.5:8000</html>';
     expect(loggableUpstreamBody(null, html)).toBe(html);
     // '' is what a JSON empty string parses to: the text is the diagnostic.
     expect(loggableUpstreamBody('', '""')).toBe('""');
+    // A TRUTHY scalar takes the same path — the shape test is the passthrough's
+    // object test, not a truthiness check.
+    expect(loggableUpstreamBody('error', '"error"')).toBe('"error"');
+    expect(loggableUpstreamBody(123, '123')).toBe('123');
   });
 
   it('treats a parsed array as garbage, not a structured answer', () => {

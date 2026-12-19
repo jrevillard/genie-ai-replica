@@ -920,11 +920,8 @@ describe('POST /api/queries/stream — pre-stream refusals (JSON, before any SSE
   });
 
   it('an unexpected upstream status answers 502 before any SSE byte, with the masked status sentence', async () => {
-    // The catch-all covers every unrecognized status, where the upstream
-    // body's authorship is unverified: its message is never relayed (it can
-    // be a downstream transport diagnostic naming an internal host and
-    // port) — the status is the client-visible fact, the body stays in the
-    // log.
+    // The masked catch-all (the rule lives on agentServiceAnsweredMessage):
+    // the status is the client-visible fact, the body stays in the log.
     setupAgentQuery();
     axios.post.mockResolvedValue({ status: 500, headers: {}, data: dataStream('{"message":"kaboom"}') });
 

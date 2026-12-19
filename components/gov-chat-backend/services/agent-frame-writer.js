@@ -16,6 +16,7 @@ const {
   SEAM_SPOKE_CUT_MESSAGE,
   AGENT_SERVICE_UNAVAILABLE_MESSAGE,
   AGENT_SERVICE_TIMEOUT_MESSAGE,
+  agentServiceAnsweredMessage,
   createAgentRunAttribution,
   readUpstreamBody,
   passthroughBody,
@@ -501,10 +502,9 @@ async function proxyAgentRun({
     }
     // The typed 503s keep their own log events, the catch-all covers the
     // rest — ONE home for the split (agent-run-contract.js), so the same
-    // body classifies the same way on both consumers. When the body parsed,
-    // the true error rides in the logged `body`; when it did not, the
-    // bounded raw text does (a typed status can carry a proxy's HTML page
-    // too — `body: null` would erase the only trace of the fault).
+    // body classifies the same way on both consumers; the logged `body`
+    // carries the parsed error or the bounded text (the JSDoc home owns the
+    // parsed-vs-text rule).
     logger.warn(runRefusal503LogEvent('AgentFrameWriter', 'AgentFrameWriter.run_surface_unconfigured', parsed), {
       queryId,
       body: loggableUpstreamBody(parsed, text)
@@ -548,18 +548,16 @@ async function proxyAgentRun({
     if (left) {
       return;
     }
-    // The upstream body's message is NOT relayed on this catch-all: at an
-    // unrecognized status its authorship is unverified (it can be a
-    // downstream proxy's transport diagnostic naming an internal host and
-    // port). The status is the client-visible fact; the body stays in the
-    // log for the operator (loggableUpstreamBody bounds the text fallback).
+    // The masked catch-all: the masking rule lives on agentServiceAnsweredMessage
+    // (agent-run-contract.js) — the status is the client-visible fact, the
+    // body stays in this log line.
     logger.error('AgentFrameWriter.upstream_status_error', {
       queryId,
       status,
       body: loggableUpstreamBody(parsed, text)
     });
     streamFinished = true;
-    return res.status(502).json({ error: 'AGENT_SERVICE_UNAVAILABLE', message: `agent service answered ${status}` });
+    return res.status(502).json({ error: 'AGENT_SERVICE_UNAVAILABLE', message: agentServiceAnsweredMessage(status) });
   }
 
   const stream = response.data;

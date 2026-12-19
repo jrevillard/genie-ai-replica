@@ -59,7 +59,7 @@ from preparation.registry import LanguageRegistry
 from preparation.translation import ModelEndpointCache, TranslationClient
 
 from .budget import RunBudget, RunBudgetMonitor
-from .cancellation import CancellationToken
+from .cancellation import CancellationToken, await_through_cancellations
 from .config import required_positive_float, required_positive_int, tolerant_flag, tolerant_positive_int
 from .continuation import (
     Continuation,
@@ -426,27 +426,6 @@ class ResumeRefused(RuntimeError):
         self.status = status
 
 
-async def _await_through_cancellations(task: "asyncio.Task[bool]") -> tuple[bool | None, Exception | None]:
-    """Await a task shielded, surviving repeated cancellations of THIS
-    coroutine: every new ``CancelledError`` re-awaits the SAME task, so a
-    caller's death storm cannot abort the wait the way a single one would
-    (#2926). The task's OWN cancellation ends the wait — a cancelled task
-    never completes, and the next shield cannot resurrect it — and so does
-    the task's own failure. Returns ``(value, failure)``: the task's result
-    when it completed, ``None`` (with ``failure`` carrying the exception,
-    or ``None`` for a cancelled task) when it did not."""
-    while True:
-        try:
-            value = await asyncio.shield(task)
-            return value, None
-        except asyncio.CancelledError:
-            if task.cancelled():
-                return None, None
-            continue
-        except Exception as failure:  # noqa: BLE001 — the caller decides what a failed task means
-            return None, failure
-
-
 async def _resume_segment(request: AgentRunRequest, *, pause_store, secret: str = "") -> ResumedSegment:
     """The resume's ordered refusals, each with its HTTP status (ADR-017
     D3: the state lives in the agent's store, so the gate LOADS the
@@ -593,31 +572,19 @@ async def _resume_segment(request: AgentRunRequest, *, pause_store, secret: str 
         # already committed and whose run already started is bounded by
         # the minted idempotency keys: the same segment replays the same
         # keys, the dispatch dedupes.
-        # A SECOND cancellation must not abort the outcome wait: the loop
-        # re-awaits the SAME consume task on every new CancelledError, so
-        # the re-arm below runs whenever the write commits, however many
-        # times the caller's death is delivered. The wait is bounded by the
-        # store's own per-call request timeout (ARANGO_REQUEST_TIMEOUT_S on
-        # the client the host builds, assembly.py) — a cancelled handler now
-        # lives until the write's own bound, not forever: a wedged store
-        # call resolves or errors inside it, and this guard re-arms or
-        # reports instead of stranding. A CancelledError that comes FROM the
-        # consume itself (the task was cancelled, the write never happened)
-        # ends the wait instead of re-arming it — the task stays cancelled,
-        # so the next shield cannot resurrect it.
         # The consume's own failure or cancellation answers no outcome: a
         # failed or cancelled write never committed, nothing to undo. A
         # completed-FALSE consume is a lost race (the racing winner owns the
         # record now): no re-arm either — an unconsume would un-arm a
         # single-use record whose resume is already executing.
-        outcome, _ = await _await_through_cancellations(consume_task)
+        outcome, _ = await await_through_cancellations(consume_task)
         if outcome:
             # Held in ONE task before the wait: a repeated cancel re-awaits
             # the same unconsume instead of spawning a second one against a
             # still-running first. Best-effort, never masks the cancel: a
             # failed re-arm warns and re-raises the cancellation.
             unconsume_task = asyncio.ensure_future(pause_store.unconsume(body.pause_id, record.nonce))
-            _, rearm_failure = await _await_through_cancellations(unconsume_task)
+            _, rearm_failure = await await_through_cancellations(unconsume_task)
             if rearm_failure is not None:
                 logger.warning(
                     "the gate's interrupted consume could not re-arm its pause: %s: %s",
@@ -1031,17 +998,31 @@ class RequestOrchestrator:
     async def rearm_pause(self, resumed: ResumedSegment) -> bool:
         """The pause re-arm under a validated segment (ADR-017 D3): flip
         the consumed record back to decidable, keyed by the segment's own
-        mint nonce. SHIELDED: callers invoke it while an unwind is in
+        mint nonce. STORM-PROOF: callers invoke it while an unwind is in
         flight (the cancelled run's handler and the stream generator's
         teardown net — the two run-side no-terminal exits; the gate's own
         interrupted-consume guard re-arms inline in
-        :func:`_resume_segment`). A pause whose run never delivered an
-        outcome can always be decided again. ``False`` means nothing
-        matched (not consumed, foreign nonce, unknown id): the callers
-        treat it as a no-op, never as an error."""
+        :func:`_resume_segment`), and both catch only ``Exception`` — so
+        the wait goes through
+        :func:`agent.cancellation.await_through_cancellations`: a
+        cancellation delivered while the unconsume is in flight re-awaits
+        the SAME task instead of escaping into an ``except Exception``
+        that cannot catch it, and the re-arm lands whatever the unwind
+        throws at it. The wait is bounded by the store's own per-call
+        request timeout. A pause whose run never delivered an outcome can
+        always be decided again. ``False`` means nothing matched (not
+        consumed, foreign nonce, unknown id — or the write itself was
+        cancelled, its outcome unobserved): the callers treat it as a
+        no-op, never as an error. A store failure propagates — the
+        callers log it and leave the record consumed, where the TTL
+        erasure bounds the damage."""
         if self._pause_store is None:
             return False
-        return await asyncio.shield(self._pause_store.unconsume(resumed.body.pause_id, resumed.nonce))
+        unconsume_task = asyncio.ensure_future(self._pause_store.unconsume(resumed.body.pause_id, resumed.nonce))
+        outcome, failure = await await_through_cancellations(unconsume_task)
+        if failure is not None:
+            raise failure
+        return bool(outcome)
 
     def take_usage_record(self, run_id: str) -> RunUsageRecord | None:
         """Take the usage record of a run that ended without a terminal
@@ -1382,7 +1363,7 @@ class RequestOrchestrator:
                 # that ends with NO terminal (the client's disconnect
                 # cancelled it mid-flight) must not strand the decision —
                 # the re-arm makes the pause decidable again, exactly what
-                # the old BFF-side revert served. SHIELDED: the outer
+                # the old BFF-side revert served. STORM-PROOF: the outer
                 # cancellation has been consumed by this raise; a store
                 # write racing the unwind must still complete (a failed or
                 # cancelled re-arm logs and leaves the record consumed —

@@ -10,14 +10,7 @@
 // paragraph, one text leaf, transparent behavior.
 jest.mock('http', () => ({ request: jest.fn() }));
 jest.mock('https', () => ({ request: jest.fn() }));
-jest.mock(
-  '../../../shared-lib',
-  () => ({
-    ...jest.requireActual('../../../../shared/lib/validation-utils'),
-    logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }
-  }),
-  { virtual: true }
-);
+jest.mock('../../../shared-lib', () => require('../../mocks/shared-lib'), { virtual: true });
 jest.mock(
   'unified',
   () => {

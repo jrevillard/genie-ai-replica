@@ -5130,9 +5130,22 @@ describe('the root Playwright config has a lint home (#1716)', () => {
     );
     let failure;
     try {
+      // #2552 — the probe runs eslint through THIS Node (`process.execPath`
+      // + the package's own bin script), not through the `.bin/eslint` shim:
+      // the extensionless shim is a POSIX shell script a Windows checkout
+      // cannot exec, so the probe died before measuring anything there.
+      // The bin script is the same file the shim wraps — the invocation is
+      // identical on every platform.
       execFileSync(
-        path.join(ROOT, 'tests/e2e/node_modules/.bin/eslint'),
-        ['--max-warnings', '0', '--config', path.join(ROOT, 'tests/e2e/eslint.config.js'), 'playwright.config.js'],
+        process.execPath,
+        [
+          path.join(ROOT, 'tests/e2e/node_modules/eslint/bin/eslint.js'),
+          '--max-warnings',
+          '0',
+          '--config',
+          path.join(ROOT, 'tests/e2e/eslint.config.js'),
+          'playwright.config.js'
+        ],
         // Bounded below the jest timeout: the call is synchronous, so
         // jest's own timer cannot run while a hung child blocks the
         // worker — without this a wedged eslint would wedge the job.
@@ -5145,7 +5158,8 @@ describe('the root Playwright config has a lint home (#1716)', () => {
     // An ENOENT (tests/e2e deps not installed on a dev checkout) surfaces
     // as status null with a code — name the remedy instead of rendering
     // "expected null to be 1". CI installs the deps (config:validate's
-    // before_script), so only dev checkouts can take this branch.
+    // before_script), so only dev checkouts can take this branch. The
+    // TESTING.md install order carries the same step for local runs.
     if (failure.code === 'ENOENT') {
       throw new Error('tests/e2e deps missing on this checkout — fix: cd tests/e2e && npm ci');
     }

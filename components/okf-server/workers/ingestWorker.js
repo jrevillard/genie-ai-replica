@@ -790,8 +790,10 @@ const RELEASE_STATES = {
   },
   unknown: {
     outcome: 'the claim release could not be executed (the write state is unknown)',
-    // The deferral sites' wording for an unexecutable release is #2598's, still open.
-    reason: 'the lease was lost'
+    // #2598 — an unexecutable release is not a lost lease: the row's owner
+    // is unknown, not another replica. The deferral sites' parenthetical
+    // says so instead of claiming a takeover nobody observed.
+    reason: 'the write state is unknown'
   },
   no_token: {
     outcome: 'the claim release could not be attempted (no lease token — the write was never attempted)',
@@ -819,19 +821,34 @@ function releaseLossReason(release) {
 
 /**
  * The LOSS-CLASS buckets, stated ONCE: the counter bucket a release state
- * maps to whenever the release did not land AND the loss class is the fact
- * worth counting. Both consumers (deferralBucket below, _releaseAndCount)
- * read this map, so a new release state threads its bucket in one place —
- * the two sites keep their own rules only for the states that are NOT loss
+ * maps to at EVERY site that counts it — one release state, one dashboard
+ * bucket (#2956). Both consumers (deferralBucket below, _releaseAndCount)
+ * read this map, so a new release state threads its bucket in one place.
+ *
+ * The names name what HAPPENED, not an attributed cause: a REFUSED release
+ * matched no row, and the miss's causes are wider than a lost lease (the
+ * claim was cleared by a stale-cutoff re-arm, the row was re-ingested, a
+ * bundle retract deleted it) — 'lease_lost' claimed one cause as the fact
+ * and filed retracts and re-arms as lease losses on the dashboards
+ * (#2956). A PROBE-FAILED release is a miss whose cause is unknown (the
+ * legacy probe could not run) — one bucket at both sites, instead of the
+ * cycle's outcome here and 'lease_lost' there. An UNKNOWN release (the
+ * query threw) never executed — its owner is unknown, not another replica
+ * (#2598). LEGACY keeps its own bucket (#2932).
+ *
+ * The two sites keep their own rules only for the states that are NOT loss
  * classes: a LANDED release and a NO-TOKEN one (never attempted — its own
- * bucket per site), and _releaseAndCount's non-loss states keep the cycle's
- * own outcome. A state absent from the map falls to each site's default
- * ('lease_lost' in deferralBucket — the UNEXECUTABLE release counts as a
- * loss there, #2598's shape; the cycle's own outcome in _releaseAndCount).
+ * bucket per site), and _releaseAndCount's catch (an unexecutable release
+ * keeps the cycle's own outcome there). A state absent from the map falls
+ * to each site's default ('release_unknown' in deferralBucket — an
+ * unmapped state claims no cause; the cycle's own outcome in
+ * _releaseAndCount).
  */
 const RELEASE_LOSS_BUCKETS = {
-  refused: 'lease_lost',
-  legacy: 'legacy_claim'
+  refused: 'release_refused',
+  probe_failed: 'release_probe_failed',
+  legacy: 'legacy_claim',
+  unknown: 'release_unknown'
 };
 
 /**
@@ -848,11 +865,14 @@ const RELEASE_LOSS_BUCKETS = {
  * nobody took: no lease was lost either, and the row re-arms at the stale
  * cutoff — its own bucket, for the same reason (#2932).
  *
- * An UNEXECUTABLE release (the query threw) still counts as a loss here:
- * that site's outcome shape is #2598's, still open. A PROBE-FAILED release
- * counts the same way — the miss is a fact, the cause is not (#2949). A
+ * An UNEXECUTABLE release (the query threw) has an unknown write state —
+ * the row's owner is unknown, not another replica: its own bucket, never a
+ * lost lease (#2598). A PROBE-FAILED release is a miss whose cause is
+ * unknown — the same bucket here and at the drain's error sites (#2956). A
  * NO-MATCH release never reaches this table: only the re-index reset's
- * release carries the index-status filter, and no deferral site does.
+ * release carries the index-status filter, and no deferral site does. An
+ * unmapped state (no_match included, should it ever arrive) falls to
+ * 'release_unknown' — an unattributable bucket, never a claimed cause.
  *
  * @param {ReleaseState} release
  * @param {string} ownBucket the site's own bucket ('deferred' / 'deferred_live')
@@ -861,7 +881,7 @@ const RELEASE_LOSS_BUCKETS = {
 function deferralBucket(release, ownBucket) {
   if (release === 'no_token') return 'release_not_attempted';
   if (release === 'landed') return ownBucket;
-  return RELEASE_LOSS_BUCKETS[release] || 'lease_lost';
+  return RELEASE_LOSS_BUCKETS[release] || 'release_unknown';
 }
 
 /**
@@ -912,8 +932,12 @@ async function _releaseDeferralAndCount(db, job, conceptId, patch, ownBucket) {
  *
  * The counter states what HAPPENED, like the log: a REFUSED release (the
  * CAS matched no row) did not do what the cycle
- * was about to record, and counting it as that would hide the loss. A
- * release that could not be EXECUTED (an ArangoDB outage — the query threw)
+ * was about to record, and counting it as that would hide the loss. Its
+ * bucket names the MISS ('release_refused') — the miss's causes are wider
+ * than a lost lease (#2956). A PROBE-FAILED release is a miss whose cause
+ * is unknown: the same bucket the deferral sites count it under, instead
+ * of the cycle's outcome here and 'lease_lost' there (#2956). A release
+ * that could not be EXECUTED (an ArangoDB outage — the query threw)
  * leaves the write's state UNKNOWN: that is not a lost lease, and counting
  * it as one would mask the outage as a lease loss. A release with NO lease
  * token was never attempted at all: no lease was lost and no write

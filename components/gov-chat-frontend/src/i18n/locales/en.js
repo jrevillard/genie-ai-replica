@@ -3301,6 +3301,10 @@ export default {
       how: 'Fix: remove or reword it (e.g. to the role instead of the name), then save — the re-scan updates this list.',
       descFallback: 'Personal data was detected here (GDPR Art. 4(1) — relating to an identifiable person).',
       scanError: 'Scan unavailable',
+      voidLegacy:
+        'An earlier “Accept all” predates content pinning and suppresses nothing — its findings are flagged again below. Re-accept to make it durable.',
+      voidEdited:
+        'The content changed since the whole-concept “Accept all” — its acceptance no longer matches. Re-accept to make it durable.',
       type: {
         PERSON: 'Person name',
         LOCATION: 'Location',

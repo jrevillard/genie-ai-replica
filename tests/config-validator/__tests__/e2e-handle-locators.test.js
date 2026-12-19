@@ -1,7 +1,7 @@
 const path = require('path');
 const fs = require('fs');
 
-const { jsFiles, stripJsComments } = require('../validators/js-files');
+const { jsFiles, stripJsComments, toPosix } = require('../validators/js-files');
 const { withTree } = require('../validators/temp-tree');
 
 const ROOT = path.resolve(__dirname, '../../..');
@@ -152,7 +152,9 @@ const findOffenders = (dir, exemptRel, relBase = dir) => {
   const offenders = [];
   const files = jsFiles(dir).sort();
   for (const file of files) {
-    const rel = path.relative(relBase, file);
+    // #2552 — the grandfathered list is spelled with '/': the native
+    // separators a Windows checkout answers would miss every exemption.
+    const rel = toPosix(path.relative(relBase, file));
     if (exemptRel.includes(rel)) continue; // grandfathered — see the list above
     const source = stripJsComments(fs.readFileSync(file, 'utf8'));
     for (const { className, quoted } of classSelectorsIn(source)) {

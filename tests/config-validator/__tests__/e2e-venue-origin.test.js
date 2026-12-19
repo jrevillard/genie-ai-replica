@@ -1,7 +1,7 @@
 const path = require('path');
 const fs = require('fs');
 
-const { jsFiles, stripJsComments } = require('../validators/js-files');
+const { jsFiles, stripJsComments, toPosix } = require('../validators/js-files');
 const { withTree } = require('../validators/temp-tree');
 
 const ROOT = path.resolve(__dirname, '../../..');
@@ -104,7 +104,12 @@ const WATCHED = [...jsFiles(E2E_ROOT), CONFIG_FILE];
  * definition, wherever it is.
  */
 const baseUrlReaders = (files) =>
-  files.filter((f) => READS_EDGE.test(stripJsComments(fs.readFileSync(f, 'utf8')))).map((f) => path.relative(ROOT, f));
+  files
+    .filter((f) => READS_EDGE.test(stripJsComments(fs.readFileSync(f, 'utf8'))))
+    // #2552 — POSIX spellings: the equality pins and the allowance entries
+    // are written with '/', and the native separators a Windows checkout
+    // answers would miss them.
+    .map((f) => toPosix(path.relative(ROOT, f)));
 
 /**
  * The spellings of the edge's read: the property
@@ -127,14 +132,14 @@ const offenders = (files, allowed = MOCK_ORIGINS) =>
     .filter((f) => path.resolve(f) !== path.resolve(DEFINING_MODULE))
     .filter((f) => {
       // The allowance an entry grants is scoped to its own file.
-      const rel = path.relative(ROOT, f);
+      const rel = toPosix(path.relative(ROOT, f));
       const allowedHere = allowed.filter((entry) => entry.file === rel).map((entry) => entry.origin);
       const origins = stripJsComments(fs.readFileSync(f, 'utf8')).match(LOCAL_ORIGIN) || [];
       // Every local origin the file names must be one the suite may
       // drive on purpose — in THIS file.
       return origins.some((origin) => !allowedHere.includes(origin));
     })
-    .map((f) => path.relative(ROOT, f));
+    .map((f) => toPosix(path.relative(ROOT, f)));
 
 describe('the e2e suite names the venue it was given, and names it once', () => {
   test("the suite's config is watched with the tree", () => {

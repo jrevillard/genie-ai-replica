@@ -3296,6 +3296,10 @@ export default {
       how: 'Fix: remove nattraga reword tou (e.g. name gi mahutta role), aduga save tou — re-scan na list asi update touba ngamgani.',
       descFallback: 'Personal data detected toure (GDPR Art. 4(1) — relating to an identifiable person).',
       scanError: 'Ban etale',
+      voidLegacy:
+        '“Accept all” kunnufiya sisanta kuto la — a bolo bula ka fɔ a makɔnɔ nothing, afindings lu flagata saaying je. Re-accept ka a durungo ke.',
+      voidEdited:
+        'Kunnufiya sisanta “Accept all” koto bula ka chango — a acceptingo matchi saaying. Re-accept ka a durungo ke.',
       type: {
         PERSON: 'Mooko toh',
         LOCATION: 'Dulaa',

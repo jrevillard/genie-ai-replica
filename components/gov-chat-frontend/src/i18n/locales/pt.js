@@ -3376,6 +3376,10 @@ export default {
       how: 'Correção: remova ou reformule (ex. para a função em vez do nome), depois guarde — o novo exame atualizará esta lista.',
       descFallback: 'Foram detetados dados pessoais aqui (RGPD Art. 4(1) — relativos a uma pessoa identificável).',
       scanError: 'Verificação indisponível',
+      voidLegacy:
+        'Um “Aceitar tudo” anterior é anterior à fixação de conteúdo e não suprime nada — suas detecções são marcadas novamente abaixo. Aceite novamente para torná-lo duradouro.',
+      voidEdited:
+        'O conteúdo mudou desde o “Aceitar tudo” de todo o conceito — essa aceitação não corresponde mais. Aceite novamente para torná-la duradoura.',
       type: {
         PERSON: 'Nome de pessoa',
         LOCATION: 'Localização',

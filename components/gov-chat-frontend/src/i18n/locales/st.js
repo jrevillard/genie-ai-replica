@@ -3378,6 +3378,10 @@ export default {
       how: 'Lokisa: tlosa kapa fetola mantsoe (mohlala, the role ho e-na le lebitso), ebe u-save — the re-scan e tlisa sena nakong.',
       descFallback: 'Personal data e fumanwe mona (GDPR Art. 4(1) — relating to an identifiable person).',
       scanError: 'Ho hlahloba ha ho fumanehe',
+      voidLegacy:
+        '“Amohela tsohle” ea kileng ea pea pele ga ho tiea ha content ha e sa thibela letho — lithatiso tsa eona li supiloe hape ka tlasa. Amohela hape ho etsa ea moo e tsoang.',
+      voidEdited:
+        'Content e fetobile ho tloha ka “Amohela tsohle” ea tsohle tsa konsepo — kamohelo eo ha e sa lumellana. Amohela hape ho e etsa ea moo e tsoang.',
       type: {
         PERSON: 'Lebitso la motho',
         LOCATION: 'Sebaka',

@@ -3398,6 +3398,10 @@ export default {
       descFallback:
         'Hier wurden personenbezogene Daten erkannt (DSGVO Art. 4(1) — beziehen sich auf eine identifizierbare Person).',
       scanError: 'Scan nicht verfügbar',
+      voidLegacy:
+        'Ein früheres „Alles akzeptieren“ stammt aus der Zeit vor dem Content-Pinning und unterdrückt nichts — seine Funde sind unten erneut markiert. Zum dauerhaften Speichern erneut akzeptieren.',
+      voidEdited:
+        'Der Inhalt hat sich seit dem gesamtkonzeptweiten „Alles akzeptieren“ geändert — die Akzeptanz passt nicht mehr. Zum dauerhaften Speichern erneut akzeptieren.',
       type: {
         PERSON: 'Name der Person',
         LOCATION: 'Ort',

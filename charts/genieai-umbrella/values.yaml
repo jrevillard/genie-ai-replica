@@ -1532,6 +1532,26 @@ agent:
     # opea-style env override map — rows here win over the template's
     # derived rows of the same name.
     env: {}
+  # The MCP upstreams this deployment declares. ONE entry carries BOTH
+  # halves of an upstream — the agent's AGENT_MCP_SERVER_<NAME>_URL row
+  # and the agent-service NetworkPolicy's egress rule to the peer that
+  # serves it — so a deployment cannot carry the row without the rule.
+  # A hand-set AGENT_MCP_SERVER_*_URL row in agent.server.env that no
+  # entry here declares fails the render: the row would reach the pod
+  # while the default-deny policy dropped the call.
+  #
+  #   mcpServers:
+  #     scheduler:
+  #       url: http://mock-scheduler:8080/mcp
+  #       port: 8080                       # the POD's port (post-DNAT)
+  #       podSelector:
+  #         matchLabels:
+  #           app: mock-scheduler
+  #
+  # Empty by default: the agent rows carry AGENT_MCP_SERVER_SCHEDULER_URL
+  # empty — the same unset default Compose ships — and the assembly's own
+  # rule costs the catalog entries that name a server nobody declared.
+  mcpServers: {}
   # The agent's web_search tool — the opt-in meta-search sub-tier. DARK
   # by default, like every agent knob: the flag decides whether the
   # searxng workload renders, whether the agent's env carries the

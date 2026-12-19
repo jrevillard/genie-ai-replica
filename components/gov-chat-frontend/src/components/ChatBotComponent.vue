@@ -791,9 +791,10 @@ import DsPill from './ds/Pill.vue';
 // sidebar's browse-document emit).
 import ConceptBrowserDialog from './okf/ConceptBrowserDialog.vue';
 import {
-  SIDEBAR_DEFAULTS,
   SIDEBAR_MIN_WIDTHS,
   closedForViewport,
+  initialRightCollapsed,
+  initialRightWidth,
   resizeForcesClose,
   SIDEBAR_INFLOW_MIN_WIDTH,
   KEY_WIDTH_LEFT,
@@ -801,8 +802,7 @@ import {
   clampWidth,
   persistWidth,
   persistOpen,
-  readStoredWidth,
-  readStoredOpen
+  readStoredWidth
 } from '../composables/sidebarLayout.js';
 import DsButton from './ds/Button.vue';
 import DsCard from './ds/Card.vue';
@@ -1012,6 +1012,8 @@ export default {
   },
 
   data() {
+    // The viewport the right sidebar's restored state is settled for.
+    const viewport = typeof window !== 'undefined' ? window.innerWidth : 1920;
     return {
       newMessage: '',
       feedbackDialog: {
@@ -1077,12 +1079,16 @@ export default {
       // by a prompt it never belonged to.
       hiddenPromptForText: null,
       // Right sidebar width / collapsed state, both persisted in
-      // localStorage and restored clamped against the current viewport.
-      rightSidebarWidth: SIDEBAR_DEFAULTS.right,
-      rightSidebarCollapsed: false,
+      // localStorage and restored HERE, clamped against the current
+      // viewport — in `data()`, so the first render already paints the
+      // panel the user left. Restoring in `mounted` painted the
+      // expanded default first and the panel's width transition then
+      // animated default → stored on every reload.
+      rightSidebarWidth: initialRightWidth(viewport),
+      rightSidebarCollapsed: initialRightCollapsed(viewport),
       // The left sidebar's width, mirrored here so the max computed
       // has a reactive dependency. App.vue is the single writer.
-      leftWidthSnapshot: SIDEBAR_DEFAULTS.left,
+      leftWidthSnapshot: readStoredWidth('left'),
       // rAF handle for the resize coalescing; 0 = no pending frame.
       resizeRaf: 0
     };
@@ -1396,25 +1402,18 @@ export default {
   },
 
   mounted() {
-    // Restore the right sidebar's persisted width and collapsed state.
-    // The width is clamped on the way IN, not just on drag: a value
-    // saved at 1920 px must not be applied blind at 1400 px, where it
-    // would push the centre below its usable floor.
-    this.leftWidthSnapshot = readStoredWidth('left');
-    this.rightSidebarWidth = clampWidth('right', readStoredWidth('right'), this.leftWidthSnapshot, window.innerWidth);
-    // Below the in-flow breakpoint the drawer STARTS CLOSED (a view
-    // default, never persisted): the stored wide-viewport preference
-    // must not mount the off-canvas sheet over the chat.
-    this.rightSidebarCollapsed = closedForViewport(!readStoredOpen('right', true), window.innerWidth);
     // The crossing tracker (#2379) is a PLAIN instance property, not a
     // data() field: Vue 3 makes every data() field reactive, nothing
     // renders from this one, and one future template read would turn
     // every width write during a drag into a render dependency. This
     // assignment is the seed — the only reader is handleResize, which
     // is reachable only through the listener attached right below, so
-    // no earlier value is ever observed. The seed here also means a
-    // resize that landed between data() and mount cannot leave a stale
-    // value behind and fake a wide-to-narrow crossing.
+    // no earlier value is ever observed. It is read here rather than in
+    // data(), beside the sidebar's first-render state: the seed has to
+    // be the width the listener starts from. `mounted` runs in the same
+    // flush as the first render, so it is also the viewport that state
+    // was settled for — the handler's first crossing check compares
+    // against the viewport the panel was rendered for, never a stale one.
     this.lastViewportWidth = window.innerWidth;
     window.addEventListener('resize', this.handleResize);
     window.addEventListener('storage', this.handleStorage);

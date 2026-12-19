@@ -51,13 +51,16 @@ function expectDriven(called, members) {
   expect([...called].sort()).toEqual([...members].sort());
 }
 
+/** One wiring for every store: mock db, query capture, recording store. */
+function setup(createStore, extras = {}) {
+  const db = createMockDb();
+  const { issued } = captureQueries(db);
+  const { store, called } = drive(createStore({ getDb: async () => db, ...extras }));
+  return { db, issued, store, called };
+}
+
 describe('adapters/arangodb backing-file-store', () => {
-  function make() {
-    const db = createMockDb();
-    const { issued } = captureQueries(db);
-    const { store, called } = drive(createBackingFileStore({ getDb: async () => db }));
-    return { db, issued, store, called };
-  }
+  const make = () => setup(createBackingFileStore);
 
   test('every port member is driven and every query is fully bind-covered', async () => {
     const { issued, store, called } = make();
@@ -74,12 +77,7 @@ describe('adapters/arangodb backing-file-store', () => {
 });
 
 describe('adapters/arangodb version-store', () => {
-  function make() {
-    const db = createMockDb();
-    const { issued } = captureQueries(db);
-    const { store, called } = drive(createVersionStore({ getDb: async () => db }));
-    return { db, issued, store, called };
-  }
+  const make = () => setup(createVersionStore);
 
   test('every port member is driven and every query is fully bind-covered', async () => {
     const { db, issued, store, called } = make();
@@ -101,13 +99,8 @@ describe('adapters/arangodb version-store', () => {
 });
 
 describe('adapters/arangodb ingest-store', () => {
-  function make() {
-    const db = createMockDb();
-    const { issued } = captureQueries(db);
-    // the production `aql` template: interpolated values become bind vars
-    const { store, called } = drive(createIngestStore({ getDb: async () => db, aql }));
-    return { db, issued, store, called };
-  }
+  // the production `aql` template: interpolated values become bind vars
+  const make = () => setup(createIngestStore, { aql });
 
   test('every port member is driven and every query is fully bind-covered', async () => {
     const { db, issued, store, called } = make();
@@ -139,12 +132,7 @@ describe('adapters/arangodb ingest-store', () => {
 });
 
 describe('adapters/arangodb producer-documents-store', () => {
-  function make() {
-    const db = createMockDb();
-    const { issued } = captureQueries(db);
-    const { store, called } = drive(createProducerDocumentsStore({ getDb: async () => db }));
-    return { db, issued, store, called };
-  }
+  const make = () => setup(createProducerDocumentsStore);
 
   test('every port member is driven and every query is fully bind-covered', async () => {
     const { db, issued, store, called } = make();
@@ -161,12 +149,7 @@ describe('adapters/arangodb producer-documents-store', () => {
 });
 
 describe('adapters/arangodb repository-store', () => {
-  function make() {
-    const db = createMockDb();
-    const { issued } = captureQueries(db);
-    const { store, called } = drive(createRepositoryStore({ getDb: async () => db }));
-    return { db, issued, store, called };
-  }
+  const make = () => setup(createRepositoryStore);
 
   test('every port member is driven and every query is fully bind-covered', async () => {
     const { issued, store, called } = make();
@@ -197,12 +180,7 @@ describe('adapters/arangodb repository-store', () => {
 });
 
 describe('adapters/arangodb graph-lifecycle-store', () => {
-  function make() {
-    const db = createMockDb();
-    const { issued } = captureQueries(db);
-    const { store, called } = drive(createGraphLifecycleStore({ getDb: async () => db }));
-    return { db, issued, store, called };
-  }
+  const make = () => setup(createGraphLifecycleStore);
 
   test('every port member is driven and every query is fully bind-covered', async () => {
     const { db, issued, store, called } = make();

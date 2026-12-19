@@ -200,37 +200,37 @@
                 </ul>
                 <div class="agent-pause__actions">
                   <template v-if="msg.agentPause.kind === 'approval'">
-                    <button
-                      type="button"
-                      class="agent-pause__btn agent-pause__btn--approve"
+                    <DsButton
+                      variant="primary"
+                      small
                       data-testid="agent-pause-approve"
                       :disabled="!agentPauseDecidable(msg)"
                       @click="decidePause(msg, { approve: true })"
                     >
                       {{ translate('chatbot.agentPause.approve', 'Approve') }}
-                    </button>
-                    <button
-                      type="button"
-                      class="agent-pause__btn"
+                    </DsButton>
+                    <DsButton
+                      variant="secondary"
+                      small
                       data-testid="agent-pause-decline"
                       :disabled="!agentPauseDecidable(msg)"
                       @click="decidePause(msg, { approve: false })"
                     >
                       {{ translate('chatbot.agentPause.decline', 'Decline') }}
-                    </button>
+                    </DsButton>
                   </template>
                   <template v-else>
-                    <button
+                    <DsButton
                       v-for="(option, oi) in msg.agentPause.options"
                       :key="oi"
-                      type="button"
-                      class="agent-pause__btn"
+                      variant="secondary"
+                      small
                       :data-testid="'agent-pause-option-' + oi"
                       :disabled="!agentPauseDecidable(msg)"
                       @click="decidePause(msg, { chosen_option: option })"
                     >
                       {{ option }}
-                    </button>
+                    </DsButton>
                   </template>
                 </div>
                 <!-- A refusal the endpoint wrote a reason for (410 expired,
@@ -4795,7 +4795,7 @@ export default {
 .agent-pause__item {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-xs);
   min-width: 0;
 }
 
@@ -4817,38 +4817,6 @@ export default {
   flex-wrap: wrap;
   gap: var(--space-xs);
   padding-top: var(--space-xs);
-}
-
-.agent-pause__btn {
-  padding: var(--space-xs) var(--space-sm);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: var(--btn-secondary-bg);
-  color: var(--btn-secondary-fg);
-  font-size: var(--text-sm);
-  cursor: pointer;
-}
-
-.agent-pause__btn:hover {
-  background: var(--btn-secondary-hover);
-}
-
-.agent-pause__btn--approve {
-  border-color: transparent;
-  background: var(--accent);
-  color: var(--accent-fg);
-}
-
-.agent-pause__btn--approve:hover {
-  background: var(--accent-hover);
-}
-
-/* A disabled decision button (the in-flight POST): the pointer affordance
-   is off — the endpoint single-uses the pause, a second POST could only
-   409. */
-.agent-pause__btn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
 }
 
 /* A decision refusal's reason (410 expired, 404 foreign turn): the

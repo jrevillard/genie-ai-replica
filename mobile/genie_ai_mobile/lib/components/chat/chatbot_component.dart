@@ -1239,10 +1239,16 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// retry affordance rides it. Idempotent — an already-stamped message
   /// re-stamps to the same state.
   void _stampInterruptedAnswer(Map<String, dynamic> msg) {
-    if (_metadataOf(msg['metadata'])?['answer_interrupted'] != true) return;
+    if (!_isInterruptedAnswer(msg)) return;
     msg['isError'] = true;
     msg['errorKey'] = 'chatbot.answerInterrupted';
   }
+
+  /// Whether the message carries the backend's truncated-stream marker
+  /// (#2857) — the ONE read of the marker, shared by the interrupted
+  /// derivation above and the save loop's exemption for it.
+  bool _isInterruptedAnswer(Map<String, dynamic> msg) =>
+      _metadataOf(msg['metadata'])?['answer_interrupted'] == true;
 
   /// The message's citation rows as the typed list, or null — the same
   /// one-home rule for the sources reads (review round 1 + simplify): a
@@ -2845,10 +2851,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         // this loop is the answer's ONLY persistence path — the query that
         // carried it named no conversation yet. Skipping it lost the
         // partial answer for good.
-        if (msg['isError'] == true &&
-            _metadataOf(msg['metadata'])?['answer_interrupted'] != true) {
-          continue;
-        }
+        if (msg['isError'] == true && !_isInterruptedAnswer(msg)) continue;
         // Nor is an answer the server never acknowledged (no done frame):
         // the same web predicate requires a bot message's queryId.
         if (msg['role'] != 'user' && msg['queryId'] == null) continue;

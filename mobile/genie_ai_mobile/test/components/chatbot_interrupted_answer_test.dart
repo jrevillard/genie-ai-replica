@@ -99,26 +99,38 @@ void main() {
     utf8.encode(list.map((f) => 'data: ${jsonEncode(f)}\n\n').join()),
   );
 
+  /// Mounts the chatbot and sends one scoped question over the streaming
+  /// path, leaving the turn open with no frames played — the live
+  /// scenarios' shared preamble; each test keeps only its frames and its
+  /// assertions. The controller is created by the test (the mock takes it
+  /// in its constructor), never here.
+  Future<GlobalKey<ChatBotComponentState>> _startLiveTurn(
+    WidgetTester tester,
+    http.BaseClient mock,
+  ) async {
+    final chatKey = GlobalKey<ChatBotComponentState>();
+    usePhoneSurface(tester);
+    mockChatbotConfigAsset(tester, config);
+    await pumpChatBot(
+      tester,
+      mock,
+      chatKey: chatKey,
+      httpClient: mock,
+      streamBaseUrl: 'http://mock',
+    );
+    await tester.tap(find.text('Births Card'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, 'permit question');
+    await tester.tap(find.byIcon(Icons.send));
+    await tester.pump();
+    return chatKey;
+  }
+
   testWidgets(
     'a live turn that ends interrupted renders the interrupted state',
     (tester) async {
       final controller = StreamController<Uint8List>();
-      final mock = _StreamMockClient(tree, controller);
-      final chatKey = GlobalKey<ChatBotComponentState>();
-      usePhoneSurface(tester);
-      mockChatbotConfigAsset(tester, config);
-      await pumpChatBot(
-        tester,
-        mock,
-        chatKey: chatKey,
-        httpClient: mock,
-        streamBaseUrl: 'http://mock',
-      );
-      await tester.tap(find.text('Births Card'));
-      await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField).first, 'permit question');
-      await tester.tap(find.byIcon(Icons.send));
-      await tester.pump();
+      await _startLiveTurn(tester, _StreamMockClient(tree, controller));
 
       // The truncated turn's frames: answer text, the metadata frame that
       // honestly carries the marker, then the done frame that settles the
@@ -149,22 +161,7 @@ void main() {
     tester,
   ) async {
     final controller = StreamController<Uint8List>();
-    final mock = _StreamMockClient(tree, controller);
-    final chatKey = GlobalKey<ChatBotComponentState>();
-    usePhoneSurface(tester);
-    mockChatbotConfigAsset(tester, config);
-    await pumpChatBot(
-      tester,
-      mock,
-      chatKey: chatKey,
-      httpClient: mock,
-      streamBaseUrl: 'http://mock',
-    );
-    await tester.tap(find.text('Births Card'));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).first, 'permit question');
-    await tester.tap(find.byIcon(Icons.send));
-    await tester.pump();
+    await _startLiveTurn(tester, _StreamMockClient(tree, controller));
 
     controller.add(
       frames([
@@ -198,21 +195,7 @@ void main() {
     // the partial answer and the question restores alone.
     final controller = StreamController<Uint8List>();
     final mock = _SaveCaptureMockClient(tree, controller);
-    final chatKey = GlobalKey<ChatBotComponentState>();
-    usePhoneSurface(tester);
-    mockChatbotConfigAsset(tester, config);
-    await pumpChatBot(
-      tester,
-      mock,
-      chatKey: chatKey,
-      httpClient: mock,
-      streamBaseUrl: 'http://mock',
-    );
-    await tester.tap(find.text('Births Card'));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).first, 'permit question');
-    await tester.tap(find.byIcon(Icons.send));
-    await tester.pump();
+    final chatKey = await _startLiveTurn(tester, mock);
 
     controller.add(
       frames([
@@ -264,24 +247,17 @@ class _StreamMockClient extends QuickHelpTreeMockClient {
   }
 }
 
-/// The save-path capture mock: the turn-stream route answers open, the
-/// conversation create POST answers 201, and every message POST is
-/// captured in arrival order for the test's assertions.
-class _SaveCaptureMockClient extends ChatbotMockClient {
-  _SaveCaptureMockClient(super.tree, this.controller);
+/// The save-path capture mock: the turn-stream route answers open (the
+/// [_StreamMockClient] base), the conversation create POST answers 201,
+/// and every message POST is captured in arrival order for the test's
+/// assertions.
+class _SaveCaptureMockClient extends _StreamMockClient {
+  _SaveCaptureMockClient(super.tree, super.controller);
 
-  final StreamController<Uint8List> controller;
   final List<Map<String, dynamic>> savedMessages = [];
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
-    if (request.url.path.endsWith('/api/queries/stream')) {
-      return http.StreamedResponse(
-        controller.stream,
-        200,
-        headers: {'content-type': 'text/event-stream'},
-      );
-    }
     if (request.method == 'POST' && request.url.path.contains('/messages')) {
       savedMessages.add(
         jsonDecode((request as http.Request).body) as Map<String, dynamic>,

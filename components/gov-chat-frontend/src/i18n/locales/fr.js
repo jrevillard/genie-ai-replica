@@ -3259,7 +3259,7 @@ export default {
         notReady: 'La validation sera raccordée dans une story ultérieure.'
       },
       piiTitle: 'Données personnelles — vérifiez chaque concept signalé',
-      loading: 'Checking the repository…',
+      loading: 'Vérification du référentiel…',
       loadFailed: 'Impossible de charger le rapport de validation.',
       loadPartial:
         "Le rapport de validation n'a pas couvert chaque ligne du dépôt — certaines lignes n'ont jamais été vérifiées.",
@@ -3334,7 +3334,7 @@ export default {
       wireCreated: 'Page Sources créée et {n} page(s) liée(s).',
       mergedPages: '{n} pages',
       preview: {
-        loading: 'Loading page contents…',
+        loading: 'Chargement du contenu de la page…',
         truncated: "Premiers {n} caractères — ouvrez l'éditeur pour la page complète."
       },
       tip: {

@@ -437,6 +437,26 @@ def test_cm3_counts_the_config_b_limit_marker():
     assert cm3["values"]["rate"] == pytest.approx(0.5)
 
 
+def test_cm3_does_not_read_the_metadata_usage_outcome_on_a_config_b_row():
+    """The usage outcome is the config-C vocabulary: the record CM-3 reads a
+    limit marker from is the C-row ``usage_record``, never the metadata
+    fallback (a config-B metadata usage record carries cost counters, never
+    a terminal outcome). A config-B row carrying only
+    ``metadata.usage.outcome`` is an ANSWERED row — the same name the E02
+    census and M-3 surface call it, so the report reconciles (#2755)."""
+    candidate = {
+        "c1": {"case_id": "c1", "status": "ok", "metadata": {"usage": {"outcome": "budget_exhausted"}}},
+        "c2": {"case_id": "c2", "status": "ok"},
+    }
+    report = build_counter_metrics_report(
+        reference_rows={}, candidate_rows=candidate, created_utc=CREATED
+    )
+    cm3 = report["counter_metrics"]["CM-3"]
+    assert cm3["values"]["n_limit_hits"] == 0
+    states = {row["case_id"]: row for row in cm3["values"]["per_case_terminal_states"]}
+    assert states["c1"]["terminal_state"] == "answered"
+
+
 def test_cm3_records_a_failure_beside_the_rate():
     candidate = {
         "c1": _candidate_row("c1", 10.0),

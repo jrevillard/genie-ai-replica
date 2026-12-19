@@ -5347,6 +5347,11 @@ test:docrepo-dataprep:
         - "components/document-repository/babel.config.js"
         - "components/shared/lib/dataprep-task-status.js"
         - "components/shared/lib/dataprep-ingest-contract.js"
+        # Loaded transitively at suite start: the shared-lib mock barrel
+        # re-exports from it top-level (alongside dataprep-task-status), so
+        # a change to its export shape must rerun this job even when no
+        # listed path moved.
+        - "components/shared/lib/arango-absence.js"
         - "components/document-repository/package.json"
         - "components/document-repository/package-lock.json"
         - ".gitlab-ci.yml"
@@ -6004,91 +6009,12 @@ chart:lint:
     # The render-time refusal in agent-service.yaml catches whatever the
     # render merges; THIS pin holds the shipped file and the sub-tier's
     # web entry to the same rule, so the drift dies in CI before any
-    # render.
-    - |
-      python3 - <<'PY'
-      import json, re, sys
-
-      # The kind vocabulary is READ from the loader's own type, never copied:
-      # a kind added to or removed from ToolKind would otherwise leave this
-      # pin green while the loader refuses the catalog WHOLE (every run 503s).
-      # A copy that can drift is the one defect a second declaration exists
-      # to prevent — the definition file is the one reading that cannot.
-      kinds_source = open('components/agent-service/agent/kernel_contracts.py').read()
-      kinds_match = re.search(r'ToolKind\s*=\s*Literal\[(.*?)\]', kinds_source, re.S)
-      if not kinds_match:
-          sys.exit('cannot read the ToolKind vocabulary from '
-                   'components/agent-service/agent/kernel_contracts.py — the pin '
-                   'cannot hold the catalog to a vocabulary it cannot see')
-      TOOL_KINDS = tuple(re.findall(r"['\"]([^'\"]+)['\"]", kinds_match.group(1)))
-
-      catalog = json.load(open('charts/genieai-assets/files/agent-tool-catalog.json'))
-      bad = []
-      if catalog.get('version') != 2:
-          bad.append(f"the catalog declares version {catalog.get('version')!r}, not 2")
-      for entry in catalog.get('tools', []):
-          name = entry.get('name')
-          # A DISCOVERED entry is one that names the server AND the tool
-          # it is addressed by - the LOADER's rule (components/agent-service/
-          # tool_catalog.py). The pin classifies the entries the same way,
-          # so the pair of gates (this pin and the chart's render) holds the
-          # shipped file to the DECLARATION rules (the document's version,
-          # the kind, the text fields, the egress class) before any pod
-          # boots. The LOADER stays the authority for everything else -
-          # an ENTRY it refuses costs the ENTRY (the tool is absent, a
-          # loud startup ERROR, the catalog's other tools keep serving);
-          # only the whole-file defects (a duplicate name, an unreadable
-          # file, a wrong shape) refuse the catalog and answer 503
-          # naming it.
-          server = entry.get('server')
-          tool = entry.get('tool')
-          discovered = server is not None or tool is not None
-          if discovered and (server is None or tool is None):
-              bad.append(f"discovered entry {name!r} names only one of the pair (server {server!r}, tool {tool!r})")
-          if discovered and server is not None and not re.fullmatch(r'[A-Za-z0-9_]+', str(server)):
-              # server is not None here (the half-pair check above already
-              # reported the None half), so the name check reports the
-              # entry's ONE defect, not two.
-              bad.append(f"discovered entry {name!r} names server {server!r}, whose characters are outside [A-Za-z0-9_]")
-          # The loader reads an ABSENT field and a NULL field the same way
-          # (both are None), so the pin does too.
-          has_kind = entry.get('kind') is not None
-          if not discovered and has_kind:
-              bad.append(f"static entry {name!r} declares kind {entry['kind']!r}")
-          if discovered and not has_kind:
-              bad.append(f"discovered entry {name!r} (server {server!r}, tool {tool!r}) declares no kind")
-          if has_kind and entry['kind'] not in TOOL_KINDS:
-              # The loader types the kind (agent/kernel_contracts.py: ToolKind,
-              # read above from the definition itself); a kind it does not
-              # know refuses the catalog WHOLE.
-              bad.append(f"entry {name!r} declares the unknown kind {entry['kind']!r}")
-          has_text = entry.get('text_fields') is not None
-          if not discovered and has_text:
-              bad.append(f"static entry {name!r} declares text_fields {entry['text_fields']!r}")
-          if discovered and not has_text:
-              bad.append(f"discovered entry {name!r} (server {server!r}, tool {tool!r}) declares no text_fields")
-          if has_text and (not isinstance(entry['text_fields'], list)
-                           or not all(isinstance(f, str) for f in entry['text_fields'])):
-              # The loader types the declared fields (a tuple of names);
-              # a shape it does not know refuses the catalog WHOLE.
-              bad.append(f"entry {name!r} declares text_fields {entry['text_fields']!r}, which is not a list of names")
-          egress = entry.get('egress')
-          if egress is None:
-              bad.append(f"entry {name!r} declares no egress class")
-          elif egress not in ('internal', 'open_web', 'external'):
-              bad.append(f"entry {name!r} declares the unknown egress class {egress!r}")
-          elif egress == 'external':
-              bad.append(f"entry {name!r} declares the external egress class: no pack declares it yet")
-      if bad:
-          sys.exit('tool-catalog declaration discipline violated: ' + '; '.join(bad))
-
-      template = open('charts/genieai-umbrella/templates/services/agent-service.yaml').read()
-      ws = re.search(r'\$wsEntry := dict ([^\n]+)', template)
-      if not ws or 'kind' in ws.group(1) or 'text_fields' in ws.group(1):
-          sys.exit('the web_search catalog entry the template merges must stay kind-less and '
-                   'text-field-less (a static source declares neither)')
-      print('tool-catalog declaration discipline:', len(catalog.get('tools', [])), 'entries + the web_search merge, all clean')
-      PY
+    # render. The gate's body lives in scripts/ci/agent-tool-catalog-check.py
+    # (promoted out of this job's former inline heredoc) — its branches run
+    # in the pytest sibling, the way arango-credential-check.py's do: a gate
+    # that stops catching a declaration defect is a silently weaker audit.
+    - python3 scripts/ci/agent-tool-catalog-check.py
+    - python3 -m pytest scripts/ci/test_agent_tool_catalog_check.py -q
     # Full-surface render (render-only, no install cost): with defaults
     # opea.enabled / observability.metrics / traces / grafana are all OFF,
     # so ~half the templates never render and a typo in any of them

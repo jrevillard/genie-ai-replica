@@ -401,6 +401,26 @@ describe('conversation store — agent pause', () => {
       expect(store.state.conversation.agentPauseDeciding).toBe(false);
     });
 
+    it('abortStream during the deciding window clears the flag — the aborted POST settles silently', async () => {
+      // Production bug flipped red: abortStream also kills the decision
+      // POST inside the deciding window, and the service's catch swallows
+      // the AbortError before any callback — the flag has no other
+      // terminal. Full invariant: the abortStream comment in
+      // store/modules/conversation.js.
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      store.dispatch('conversation/decideAgentPause', {
+        queryId: 'q-turn-1',
+        pauseId: 'pause-1',
+        decision: { call_index: 0, approve: true }
+      });
+      expect(store.state.conversation.agentPauseDeciding).toBe(true);
+
+      store.dispatch('conversation/abortStream');
+
+      expect(store.state.conversation.agentPauseDeciding).toBe(false);
+    });
+
     it('a duplicate decision (409 already decided) terminates silently — the winner owns the stream', async () => {
       // Production bug flipped red: the double-tap loser's shared onError
       // ran failStream on the WINNER's in-flight resumed stream —

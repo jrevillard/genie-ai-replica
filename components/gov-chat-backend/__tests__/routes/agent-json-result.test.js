@@ -1404,10 +1404,7 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
       // The typed branch still logs the diagnostic: an HTML page at a typed
       // status rides the log as the bounded text head, never `body: null`.
       const { logger } = require('../mocks/shared-lib');
-      expect(logger.warn).toHaveBeenCalledWith(
-        expect.any(String),
-        expect.objectContaining({ body })
-      );
+      expect(logger.warn).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ body }));
     }
   });
 

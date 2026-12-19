@@ -6557,6 +6557,19 @@ chart:lint:
     # services' optional PVC block, the convergence templates, the
     # identity CR's sub-blocks, the edge tier's tls/cors blocks).
     - python3 scripts/ci/clearable-blocks-check.py charts/genieai-umbrella
+    # Every rendered probe states its own timeoutSeconds. The kubelet
+    # defaults it to 1 s, and on a loaded node that default kills healthy
+    # pods: measured on the shared 16-core venue at load 18-20, Keycloak
+    # died on its liveness probe (exit 137) and the Envoy data-plane
+    # proxies restarted mid-E2E-run. A text sweep of values.yaml cannot
+    # see the probes built inside templates (dataprep, pii-service, the
+    # model Deployments), so this gate reads the RENDER: it renders every
+    # tier surface in both GPU modes and refuses any readiness, liveness
+    # or startup probe that carries no timeoutSeconds, naming the
+    # resource and the probe. Operator-managed CRs (the OpenTelemetry
+    # collector, Victoria*, Grafana) are out of reach by construction:
+    # their CRDs expose no probe configuration.
+    - python3 scripts/ci/probe-timeouts-check.py charts/genieai-umbrella
     # The data tier's instance counts resolve the way the values say: the
     # profile map supplies the count when the operator states none, and
     # an explicit data.<tier>.instances WINS over the profile. The prod

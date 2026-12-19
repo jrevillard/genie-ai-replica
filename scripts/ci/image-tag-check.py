@@ -31,17 +31,38 @@ pod that never restarts onto the new build.
 
 The model
 ---------
-A tag is MUTABLE when it moves under its own name (a branch tag, "main")
-and IMMUTABLE when it names one build (a release tag, a digest). The
-pull policy follows that: a mutable tag pulls Always (IfNotPresent would
-serve whatever digest the first deploy cached — a green reconcile over
-stale code), an immutable one IfNotPresent. The variant suffix must not
-change that verdict: "main-slim" is as mutable as "main", "v2.1.0-slim" as
-immutable as "v2.1.0" — so the policy judges the BASE tag.
+A tag is IMMUTABLE when it names one build — a RELEASE VERSION:
+`MAJOR.MINOR` or `MAJOR.MINOR.PATCH`, each optionally prefixed with `v`
+and followed by a `-prerelease` / `+build` suffix — and MUTABLE when it
+does not: a branch tag, a sha-suffixed branch tag, "main", "latest",
+"stable-debian". The pull policy follows that: a mutable tag pulls Always
+(IfNotPresent would serve whatever digest the first deploy cached — a
+green reconcile over stale code, and measured on the shared venue: a
+floating branch tag served a STALE agent image and a STALE run-store
+migration hook), an immutable one IfNotPresent. The variant suffix must
+not change that verdict: "main-slim" is as mutable as "main",
+"v2.1.0-slim" as immutable as "v2.1.0" — so the policy judges the BASE
+tag.
+
+The two-component half of the release version is load-bearing: the
+third-party images carry their own version axis (`1.3`, `7.2-alpine`) and
+their call sites pass only the global pullPolicy, so reading those tags as
+mutable flipped them to Always with no per-image way back — a regression
+on a mirrored, air-gapped or rate-limited registry, where the cached
+digest used to be enough. The rows below pin that half.
+
+The rule is the chart helper's own (genieai-umbrella.imagePullPolicy in
+charts/genieai-umbrella/templates/_lib/_service-factory.tpl). A Go
+template cannot be imported, so the pattern is copied here VERBATIM —
+`[.]` rather than `\\.` so the two strings compare equal — and
+`assert_helper_agreement()` pins the copy to the template: a helper edit
+that does not reach this script fails the run, and a copy that drifts
+fails it too.
 
 The GENIE.AI images are the ones under the chart's own registry; the
 upstream ones (clamav, redis, vllm, tei, ...) carry their own pinned tags
-and are outside the knob.
+and are outside the knob — but NOT outside this model: the self-test
+classifies their tags too, because the helper renders their pull policy.
 
 Usage: scripts/ci/image-tag-check.py <rendered.yaml> [<rendered.yaml>...]
        (the renders are the ones the CI job produced; the script only reads
@@ -50,8 +71,15 @@ Usage: scripts/ci/image-tag-check.py <rendered.yaml> [<rendered.yaml>...]
 
 import re
 import sys
+from pathlib import Path
 
 import yaml
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+HELPER = (
+    REPO_ROOT
+    / "charts/genieai-umbrella/templates/_lib/_service-factory.tpl"
+)
 
 # The GENIE.AI image repositories the chart owns: every image under the
 # chart's registry is one of these; the upstream images are not.
@@ -71,11 +99,85 @@ SLIM_CAPABLE = (
 # never affected by the version or the variant.
 UPSTREAM = ("clamav/clamav", "redis", "arango", "postgres", "keycloak")
 
-MUTABLE = re.compile(r"^(main|latest|stable.*)$")
+# A RELEASE VERSION names one build — MAJOR.MINOR or MAJOR.MINOR.PATCH,
+# optionally `v`-prefixed and `-prerelease` / `+build`-suffixed; everything
+# else is mutable. The pattern is the chart helper's own, character for
+# character — see assert_helper_agreement().
+RELEASE_VERSION = re.compile(r"^v?[0-9]+([.][0-9]+){1,2}([-+].*)?$")
+
+
+def expected_policy(base_tag):
+    """The pull policy the helper renders for a base tag."""
+    return "IfNotPresent" if RELEASE_VERSION.match(base_tag) else "Always"
+
+
+# The classification, pinned on tags the CI renders never carry — so a
+# regression goes red here instead of on a venue. Two rules are pinned:
+# the branch-tag rows (a regression to the OLD rule — mutable = `main` /
+# `latest` / `stable*` only — served a stale digest) and the two-component
+# rows (a regression to a three-component-only release version flipped
+# every pinned third-party image to Always; those call sites pass only the
+# global pullPolicy, so there was no per-image way back).
+SELF_TEST = (
+    # A branch tag, and the same tag with the CI's sha suffix: floating.
+    ("feat-agentic-foundations-prd", "Always"),
+    ("feat-agentic-foundations-prd-3f862df2", "Always"),
+    ("main", "Always"),
+    ("latest", "Always"),
+    ("stable-debian", "Always"),
+    # Three-component release versions.
+    ("v2.1.0", "IfNotPresent"),
+    ("2.1.0", "IfNotPresent"),
+    ("v2.1.0-rc.1", "IfNotPresent"),
+    ("v2.1.0+build.1", "IfNotPresent"),
+    ("2026.11.23-a7163d091", "IfNotPresent"),
+    # Two-component release versions: the third-party pins.
+    ("1.3", "IfNotPresent"),
+    ("7.2-alpine", "IfNotPresent"),
+)
+
+
+def assert_helper_agreement():
+    """The copied pattern is the helper's pattern, or the run fails.
+
+    The helper is a Go template and cannot be imported; a copy nobody
+    checks is a copy that drifts. The template spells the dots `[.]`
+    (a Go string literal cannot carry `\\.`), and so does this script —
+    the two strings compare equal instead of "equivalently".
+    """
+    if not HELPER.is_file():
+        return [
+            "the imagePullPolicy helper file is missing at %s — the pull-policy "
+            "rule has no single home" % HELPER.relative_to(REPO_ROOT)
+        ]
+    text = HELPER.read_text(encoding="utf-8")
+    block = re.search(
+        r'define "genieai-umbrella\.imagePullPolicy"(.*?)\{\{-? *end -?\}\}',
+        text,
+        re.S,
+    )
+    if not block:
+        return [
+            "the imagePullPolicy helper is missing from %s — the pull-policy "
+            "rule has no single home" % HELPER.relative_to(REPO_ROOT)
+        ]
+    pattern = re.search(r'regexMatch "([^"]+)"', block.group(1))
+    if not pattern:
+        return [
+            "the imagePullPolicy helper no longer classifies the tag with a "
+            "regexMatch — this check's copy has nothing to agree with"
+        ]
+    if pattern.group(1) != RELEASE_VERSION.pattern:
+        return [
+            "the pull-policy rule drifted: the helper matches %r, this check "
+            "matches %r — one rule, two homes, and a render that follows one "
+            "while this check follows the other" % (pattern.group(1), RELEASE_VERSION.pattern)
+        ]
+    return []
 
 
 def images(rendered):
-    """The (repository, tag, pullPolicy) of every container in a render."""
+    """The (repository, tag, pullPolicy) of every container (init ones too) in a render."""
     found = []
     for document in yaml.safe_load_all(rendered):
         if not document:
@@ -84,7 +186,8 @@ def images(rendered):
         pod_spec = (
             spec.get("template", {}).get("spec", {}) if "template" in spec else spec
         )
-        for container in pod_spec.get("containers", []) or []:
+        containers = (pod_spec.get("containers") or []) + (pod_spec.get("initContainers") or [])
+        for container in containers:
             image = container.get("image")
             if not image:
                 continue
@@ -135,11 +238,10 @@ def check(rendered, expectations, label):
         base = entry["tag"]
         for suffix in ("-slim", "-pydantic-ai", "-deep-agents"):
             base = base.removesuffix(suffix)
-        mutable = bool(MUTABLE.match(base))
-        expected_policy = "Always" if mutable else "IfNotPresent"
-        if entry["pullPolicy"] != expected_policy:
+        policy = expected_policy(base)
+        if entry["pullPolicy"] != policy:
             failures.append(
-                f"{label}: {name} pulls with {entry['pullPolicy']}, expected {expected_policy} "
+                f"{label}: {name} pulls with {entry['pullPolicy']}, expected {policy} "
                 f"for the base tag {base}"
             )
     return failures
@@ -233,6 +335,15 @@ def main():
     }
 
     failures = []
+    # The rule itself, before any render is judged: a check whose model
+    # regressed judges the renders against the wrong rule and passes.
+    failures.extend(assert_helper_agreement())
+    for tag, policy in SELF_TEST:
+        actual = expected_policy(tag)
+        if actual != policy:
+            failures.append(
+                f"self-test: {tag} classifies as {actual}, expected {policy}"
+            )
     for path in sys.argv[1:]:
         label = path
         for suffix, key in (
@@ -255,7 +366,7 @@ def main():
         )
         return 1
 
-    print("the version, the variant and the pin resolve as documented")
+    print("the version, the variant and the pin resolve as documented, and the pull-policy rule is the helper's own")
     return 0
 
 

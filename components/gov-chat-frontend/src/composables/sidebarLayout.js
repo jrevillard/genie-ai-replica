@@ -236,3 +236,30 @@ export function clampWidth(side, value, otherWidth, viewport) {
   const max = computeMaxFor(side, otherWidth, viewport);
   return Math.max(SIDEBAR_MIN_WIDTHS[side], Math.min(max, value));
 }
+
+// --- Initial state ---------------------------------------------------
+//
+// What the right panel starts a page with, read from storage and settled
+// for the viewport. The owner reads both in `data()`, never in `mounted`:
+// the first render has to paint the panel the user left. A restore after
+// the mount paints the defaults first, and the panel's own
+// `transition: width` then animates default → stored on every reload —
+// 320 → 24 px for a user who collapsed it, 320 → the stored width for
+// one who resized it.
+
+// The starting width: the stored one, clamped on the way IN, not only
+// on drag — a value saved at 1920 px must not be applied blind at
+// 1400 px, where it would push the centre below its usable floor. The
+// left panel's STORED width stands in for its in-force one: at first
+// paint nothing has announced the latter yet.
+export function initialRightWidth(viewportWidth, leftStoredWidth = readStoredWidth('left')) {
+  return clampWidth('right', readStoredWidth('right'), leftStoredWidth, viewportWidth);
+}
+
+// Whether the panel starts collapsed: the stored choice, read in the
+// key's own "open" polarity, and closed below the in-flow breakpoint —
+// a view default, never persisted, so the stored wide-viewport
+// preference cannot mount the off-canvas sheet over the chat.
+export function initialRightCollapsed(viewportWidth) {
+  return closedForViewport(!readStoredOpen('right', true), viewportWidth);
+}

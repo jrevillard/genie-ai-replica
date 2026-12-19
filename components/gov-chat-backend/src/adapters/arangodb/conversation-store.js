@@ -12,18 +12,19 @@ const { notFoundOr } = require('./absence');
 const { findQueryDocument } = require('./query-document');
 const { isExpectedAbsence } = require('../../../shared-lib/arango-absence');
 
-// One visibility rule for a folder edge row, as an AQL fragment: the archived
-// gate always, the parent-scope gate when a parentFolderId rides (undefined =
-// no parent filter — the child-count subqueries gate on archived alone).
+// One visibility rule for a folder edge row, as a PURE AQL predicate (no
+// FILTER keyword): the archived gate always, the parent-scope gate when a
+// parentFolderId rides (undefined = no parent filter — the child-count
+// subqueries gate on archived alone). Every call site writes its own FILTER,
+// so a fragment can never smuggle a second one in.
 // `folderVar` is the AQL row variable the rule reads.
-function folderVisibilityFilter(includeArchived, folderVar, parentFolderId) {
+function folderVisibilityPredicate(includeArchived, folderVar, parentFolderId) {
   const v = literal(folderVar);
-  const archived = aql`FILTER ${includeArchived} ? true : (${v}.isArchived == false || ${v}.isArchived == null)`;
+  const archived = aql`(${includeArchived} ? true : (${v}.isArchived == false || ${v}.isArchived == null))`;
   if (parentFolderId === undefined) {
     return archived;
   }
-  return aql`${archived}
-    FILTER ${parentFolderId} != null ? ${v}.parentFolderId == ${parentFolderId} : (${v}.parentFolderId == null || ${v}.parentFolderId == "" || !HAS(${v}, "parentFolderId"))`;
+  return aql`${archived} && (${parentFolderId} != null ? ${v}.parentFolderId == ${parentFolderId} : (${v}.parentFolderId == null || ${v}.parentFolderId == "" || !HAS(${v}, "parentFolderId")))`;
 }
 
 // The last message of a conversation, used by both list readers.
@@ -344,7 +345,7 @@ function createConversationStore({ getDb }) {
             FILTER childEdge._from == ${userIdWithPrefix}
             LET childFolder = DOCUMENT(childEdge._to)
             FILTER childFolder != null
-            FILTER ${folderVisibilityFilter(includeArchived, 'childFolder')}
+            FILTER ${folderVisibilityPredicate(includeArchived, 'childFolder')}
             COLLECT parentFolderId = childFolder.parentFolderId WITH COUNT INTO count
             RETURN { parentFolderId, count }
         )
@@ -357,7 +358,7 @@ function createConversationStore({ getDb }) {
           // a phantom all-null row.
           FILTER folder != null
 
-          ${folderVisibilityFilter(includeArchived, 'folder', parentFolderId)}
+          FILTER ${folderVisibilityPredicate(includeArchived, 'folder', parentFolderId)}
 
           LET conversationCount = LENGTH(
             FOR convEdge IN folderConversations
@@ -412,7 +413,7 @@ function createConversationStore({ getDb }) {
             LET folder = DOCUMENT(edge._to)
             FILTER folder != null
 
-            ${folderVisibilityFilter(includeArchived, 'folder', parentFolderId)}
+            FILTER ${folderVisibilityPredicate(includeArchived, 'folder', parentFolderId)}
             RETURN 1
         )
         RETURN n
@@ -802,7 +803,7 @@ function createConversationStore({ getDb }) {
             LET childFolderCount = LENGTH(
               FOR childFolder IN folders
                 FILTER childFolder.parentFolderId == folder._key
-                ${folderVisibilityFilter(includeArchived, 'childFolder')}
+                FILTER ${folderVisibilityPredicate(includeArchived, 'childFolder')}
                 RETURN 1
             )
 

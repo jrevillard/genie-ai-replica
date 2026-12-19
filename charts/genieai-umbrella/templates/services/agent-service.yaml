@@ -96,6 +96,55 @@
 {{- range $_ := $existingRows -}}
 {{- $_ := set $operatorRows (index . "name") (index . "value") -}}
 {{- end -}}
+{{- /* The MCP upstreams this deployment declares (agent.mcpServers). One
+  declaration carries BOTH halves of an upstream: the agent's
+  AGENT_MCP_SERVER_<NAME>_URL row and the egress rule the
+  agent-service NetworkPolicy needs to reach the peer that serves it.
+  They render from the same map, in the same template, so a deployment
+  cannot carry the row without the rule — the half-wired state a
+  hand-set env row plus a hand-edited policy produced (measured on the
+  shared venue: the agent logged "the MCP server 'scheduler' could not
+  be discovered" and every run refused the catalog entry, because the
+  default-deny policy dropped the call to a pod that answered).
+
+  The operator's own row for a declared server is superseded by the
+  declaration (the declared rows are appended AFTER the operator's, so
+  the dedupe keeps the declared URL): the egress rule follows the
+  declaration's podSelector and port, and an operator URL that pointed
+  elsewhere would leave the two halves disagreeing again. */ -}}
+{{- $mcpServers := index $agent "mcpServers" | default dict -}}
+{{- /* The SHAPE of each entry (the name pattern, the http(s) URL, the
+  integer port in 1..65535, the non-empty matchLabels) is the schema's
+  (values.schema.json, agent.mcpServers) and helm applies it on every
+  render. This block owns only what the schema cannot express (the
+  cross-field refusal below) and normalizes each entry ONCE into the
+  record both readers use: the env row and the NetworkPolicy egress
+  rule. */ -}}
+{{- $mcpRules := list -}}
+{{- range $mcpName, $mcpServer := $mcpServers -}}
+{{- $mcpRules = append $mcpRules (dict
+  "name" $mcpName
+  "url" (index $mcpServer "url" | toString)
+  "port" (int (index $mcpServer "port"))
+  "labels" (index (index $mcpServer "podSelector") "matchLabels")) -}}
+{{- end -}}
+{{- $mcpEnv := list -}}
+{{- range $rule := $mcpRules -}}
+{{- $mcpEnv = append $mcpEnv (dict "name" (printf "AGENT_MCP_SERVER_%s_URL" (upper (index $rule "name"))) "value" (index $rule "url")) -}}
+{{- end -}}
+{{- /* A hand-set AGENT_MCP_SERVER_*_URL row that no agent.mcpServers
+  entry declares is the half-wired state this map exists to make
+  unrenderable: the row reaches the pod, the default-deny policy has no
+  egress rule for the peer, and the agent's startup discovery fails
+  against a server that is running. The render refuses it BY NAME. */ -}}
+{{- range $rowName, $rowValue := $operatorRows -}}
+{{- if and (regexMatch "^AGENT_MCP_SERVER_.+_URL$" $rowName) (ne (trim (toString $rowValue)) "") -}}
+{{- $rowServer := lower (regexReplaceAll "^AGENT_MCP_SERVER_(.+)_URL$" $rowName "${1}") -}}
+{{- if not (hasKey $mcpServers $rowServer) -}}
+{{- fail (printf "agent.server.env sets %s=%q, but agent.mcpServers declares no server named %q: an MCP upstream's URL row and the agent-service NetworkPolicy's egress rule to its peer render TOGETHER from agent.mcpServers — a hand-set row reaches the pod while the default-deny policy drops the call. Declare the server under agent.mcpServers (url, port, podSelector) and drop the env row." $rowName (toString $rowValue) $rowServer) -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
 {{- /* The runtime this deployment serves (ADR agentic-018 R5): ONE value
   carrying BOTH facts of the agent's image — the runtime id (the row the
   service reads) and the VARIANT suffix (the image the CI publishes per
@@ -473,6 +522,11 @@ error. */ -}}
     (dict "name" "MODEL_DETECT_TTL" "value" "60")
     (dict "name" "MODEL_PROBE_TIMEOUT_SECONDS" "value" "10")
 -}}
+{{- /* The empty AGENT_MCP_SERVER_SCHEDULER_URL literal above is the
+  UNSET default Compose ships. A declared server's row is concatenated
+  AFTER it in $finalEnv and envRowsDedupe keeps the LAST row per name, so
+  the declaration supersedes the literal (and any operator row) by that
+  ordering alone — no pre-pass here. */ -}}
 {{- /* The retrieval/rerank knob family — the SAME names the legacy
   query path reads, rendered from the SAME values keys the sibling
   templates render them from (opea.retriever.* for the retrieval knobs,
@@ -530,8 +584,11 @@ error. */ -}}
   name (the last wins): helm-controller applies with server-side apply,
   which merges `env` as a list of dicts keyed by `name` — a duplicate name
   is a hard install error there, not the last-wins merge plain kubectl
-  performs (issue #1362). */ -}}
-{{- $finalEnv := include "genieai-umbrella.envRowsDedupe" (concat $addressEnv $budgetEnv $tuningEnv $knobEnv $secretEnv $existingRows | toJson) | fromJsonArray -}}
+  performs (issue #1362). The declared MCP rows come after them, and for
+  the one reason the order matters: the egress rule below follows the
+  declaration's podSelector and port, so the declaration's URL is the one
+  the pod must carry. */ -}}
+{{- $finalEnv := include "genieai-umbrella.envRowsDedupe" (concat $addressEnv $budgetEnv $tuningEnv $knobEnv $secretEnv $existingRows $mcpEnv | toJson) | fromJsonArray -}}
 {{- /* The PIN lives in the merge, not the helper: sprig merge keeps a
   NON-EMPTY existing value, so an operator's tag wins verbatim and the
   composed tag lands only when the values' tag is empty — the same
@@ -809,6 +866,22 @@ spec:
       ports:
         - protocol: TCP
           port: 9031
+    {{- end }}
+    {{- range $rule := $mcpRules }}
+    # The MCP upstream {{ index $rule "name" }} (agent.mcpServers.{{ index $rule "name" }}):
+    # the peer half of the AGENT_MCP_SERVER_{{ upper (index $rule "name") }}_URL row
+    # this same map renders into the container. A podSelector alone is a
+    # same-namespace peer, like every other rule here; the port is the
+    # POD's, which is the space the policy is evaluated in after DNAT.
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- range $labelKey, $labelValue := index $rule "labels" }}
+              {{ $labelKey | quote }}: {{ $labelValue | toString | quote }}
+              {{- end }}
+      ports:
+        - protocol: TCP
+          port: {{ index $rule "port" }}
     {{- end }}
 {{- if $webSearchEnabled }}
 

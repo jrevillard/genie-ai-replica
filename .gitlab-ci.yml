@@ -4642,9 +4642,16 @@ test:okf-server-integration:
       # by resolve:docrepo-image), so a cache hit is the same content.
       pull_policy: if-not-present
   variables:
-    # Stream the service containers' logs into the job trace (doc-repo's
-    # verifier is the only place that names WHY it answers 503).
-    CI_DEBUG_SERVICES: "true"
+    # doc-repo is an inter-dependent service: it resolves keycloak and
+    # arangodb BY ALIAS from inside its own container. Without a per-build
+    # network the service containers get no DNS for each other (the job
+    # container does, through its links): doc-repo logged
+    # "getaddrinfo ENOTFOUND arangodb" and answered every authenticated call
+    # 503 AUTH_SERVICE_UNAVAILABLE (its OIDC discovery fetch failed the same
+    # way). This is the flag GitLab documents for container-to-container
+    # networking; it must stay set for as long as the stack has a service
+    # that talks to another one.
+    FF_NETWORK_PER_BUILD: "1"
     # DOCREPO_IMAGE_DIGEST comes from resolve:docrepo-image's dotenv artifact:
     # the branch candidate's digest when one was built, the current main's
     # otherwise (operator ruling: always the CURRENT main, never a pin).

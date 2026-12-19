@@ -195,11 +195,6 @@ function topicLinkAuthoring() {
     // promote members ride the svc natively on a plain object).
     Object.assign(svc, {
       LINK_TYPES: domain.LINK_TYPES,
-      RUN_STATE_AQL: domain.RUN_STATE_AQL,
-      LEASE_TAKE_AQL: domain.LEASE_TAKE_AQL,
-      LEASE_REFRESH_AQL: domain.LEASE_REFRESH_AQL,
-      LEASE_RELEASE_AQL: domain.LEASE_RELEASE_AQL,
-      REPOS_COLLECTION: domain.REPOS_COLLECTION,
       INSTANCE_ID: TOPIC_LINK_INSTANCE_ID,
       buildNeighborIndex: domain.buildNeighborIndex,
       buildReduceIndex: domain.buildReduceIndex,
@@ -267,7 +262,7 @@ function producerService() {
     const getDb = () => dbService.getConnection('default');
     const { createProducerSource } = require('../adapters/doc-repo/producer-source');
     const { createDocumentExtractors } = require('../adapters/documents/extractors');
-    const { createDocRepoClient } = require('../domain/doc-repo/client');
+    const { createDocRepoClient } = require('../adapters/doc-repo/client');
     const { convertXlsx, slugify } = convertersXlsx();
     const { convertCsv } = convertersCsv();
     const domain = require('../domain/producer-documents/service');
@@ -695,6 +690,21 @@ function splitOperation() {
   return _split;
 }
 
+// ONE controller per process, whatever the number of routers that mount it:
+// okf-routes and repos-routes share the repository controller, and the
+// repository controller's superadmin gate is the evaluation-context
+// controller's own (it used to build a second one just to read the gate).
+let _repositoryController = null;
+let _evalCtxController = null;
+function evaluationContextController() {
+  if (!_evalCtxController) _evalCtxController = createEvaluationContextController();
+  return _evalCtxController;
+}
+function repositoryController() {
+  if (!_repositoryController) _repositoryController = createRepositoryController();
+  return _repositoryController;
+}
+
 function createRepositoryController() {
   return require('./http/controllers/repository-controller').createRepositoryController({
     repoService: repoService(),
@@ -725,7 +735,8 @@ function createRepositoryController() {
     topicLinks: topicLinkAuthoring(),
     llmCuration: llmCuration(),
     conceptCeiling: ceilingService(),
-    originAvailabilityCache
+    originAvailabilityCache,
+    requireSuperadminGate: evaluationContextController().requireSuperadminGate
   });
 }
 
@@ -815,5 +826,11 @@ module.exports = {
   get evaluationContextService() {
     return evaluationContextService();
   },
-  createRepositoryController
+  createRepositoryController,
+  get repositoryController() {
+    return repositoryController();
+  },
+  get evaluationContextController() {
+    return evaluationContextController();
+  }
 };

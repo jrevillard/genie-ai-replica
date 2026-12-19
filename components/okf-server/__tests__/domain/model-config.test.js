@@ -354,6 +354,61 @@ describe('the arangodb adapter', () => {
     await store.saveConfig({ _key: 'k', name: 'N' });
     expect(db.createCollection).toHaveBeenCalledWith('okf_model_configs');
   });
+  test('a CODED failure is never swallowed by its wording (a 1205 "conflict" is a fault)', async () => {
+    const db = fakeDb();
+    db.listCollections = async () => [];
+    db.createCollection = jest.fn(async () => {
+      throw { errorNum: 1205, code: 409, message: 'conflict: collection locked' };
+    });
+    const store = createModelConfigStore({
+      getDb: async () => db,
+      isArangoNotFound: (e) => !!e && e.errorNum === 404,
+      logger: fakeLogger()
+    });
+    await expect(store.ensureCollection()).rejects.toMatchObject({ errorNum: 1205 });
+  });
+
+  test('an UNCODED wrapped error matching the wording is tolerated, with a warn', async () => {
+    const logger = fakeLogger();
+    const db = fakeDb();
+    db.listCollections = async () => [];
+    db.createCollection = jest.fn(async () => {
+      throw new Error('collection already exists (wrapped)');
+    });
+    const store = createModelConfigStore({
+      getDb: async () => db,
+      isArangoNotFound: (e) => !!e && e.errorNum === 404,
+      logger
+    });
+    await expect(store.ensureCollection()).resolves.toBe(true);
+    expect(logger.warn).toHaveBeenCalledWith('model_config.create_unclassified', expect.anything());
+  });
+
+  test('ensureCollection tolerates the create race (1207) and rethrows anything else', async () => {
+    const race = fakeDb();
+    race.listCollections = async () => []; // absent -> the create runs
+    race.createCollection = jest.fn(async () => {
+      throw { errorNum: 1207, message: 'duplicate name' };
+    });
+    const store = createModelConfigStore({
+      getDb: async () => race,
+      isArangoNotFound: (e) => !!e && e.errorNum === 404,
+      logger: fakeLogger()
+    });
+    await expect(store.ensureCollection()).resolves.toBe(true);
+
+    const broken = fakeDb();
+    broken.listCollections = async () => [];
+    broken.createCollection = jest.fn(async () => {
+      throw { errorNum: 1205, message: 'locked' };
+    });
+    const store2 = createModelConfigStore({
+      getDb: async () => broken,
+      isArangoNotFound: (e) => !!e && e.errorNum === 404,
+      logger: fakeLogger()
+    });
+    await expect(store2.ensureCollection()).rejects.toMatchObject({ errorNum: 1205 });
+  });
   test('getConfigDoc nulls a not-found doc', async () => {
     const db = fakeDb();
     const store = createModelConfigStore({

@@ -1,5 +1,9 @@
 'use strict';
 
+// The store port members. assertPort() checks this in the domain factory
+// and the adapter, so the single contract cannot drift per consumer.
+const PORT_MEMBERS = ['repoVersionStamp', 'loadDedupPage'];
+
 // The concept-dedup-store port (MR 4d of the hexagonal carry-over, #2711) —
 // the two reads the dedup flow needs over okf_concepts_meta: the version
 // stamp (the cache key: count + max updated_at over the non-rejected rows)
@@ -30,4 +34,4 @@
  */
 // loadDedupPage(repoId, offset, page)
 
-module.exports = {};
+module.exports = { PORT_MEMBERS };

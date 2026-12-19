@@ -40,7 +40,8 @@ libraries in product code: arangojs x7, axios x5, express x6, fs/http/https.
 | C2   | `ports/` imports nothing concrete                                                                                 |
 | C3   | an adapter imports only `ports/`, `domain/` and its own tool directory                                            |
 | C4   | `host/` reaches legacy only through the ratchet (equality-pinned, shrinks only)                                   |
-| H1   | only the composition root (`src/host/main.js`) requires `src/adapters`                                            |
+| H1   | only the composition roots (`src/host/main.js`, `src/host/composition.js`) require `src/adapters`                  |
+| S1   | a legacy service reaches the composition barrel only through the ceiling shim's lazy delegation                     |
 
 ## Non-regression — what the BFF run taught (#2660)
 
@@ -55,7 +56,7 @@ pass against the new wiring.
 
 | Level            | Mechanism                                                                                              |
 | ---------------- | ------------------------------------------------------------------------------------------------------ |
-| Unit/integration | the 125 existing jest suites, unchanged during migration                                               |
+| Unit/integration | the 125 existing jest suites keep their INTENT during migration; a suite MAY be edited when the module surface it drives changes (mock heads re-pointed at the deps-injected factory), never to weaken an assertion. 40 pre-existing suites were edited in the merged series - 35 of them by the host move alone (the require paths), the rest by the slices' mock re-pointing; new suites were added besides |
 | Architecture     | the gate's ratchets (equality-pinned: a new forbidden edge is red, a stale ratchet line is red)        |
 | Coverage         | never decreases (standing rule); a poorly covered domain gets a characterization test BEFORE its slice |
 | Review           | slice-by-slice diffs                                                                                   |

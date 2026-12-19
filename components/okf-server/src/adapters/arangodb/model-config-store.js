@@ -9,6 +9,7 @@
 
 const { PORT_MEMBERS } = require('../../ports/model-config-store');
 const { assertPort } = require('../../domain/port-check');
+const { isDuplicateCollection } = require('./absence');
 
 const COLLECTION = 'okf_model_configs';
 
@@ -20,12 +21,22 @@ function createModelConfigStore({ getDb, isArangoNotFound, logger }) {
       const db = await getDb();
       const existing = new Set((await db.listCollections()).map((c) => c.name));
       if (!existing.has(COLLECTION)) {
+        let created = true;
         try {
           await db.createCollection(COLLECTION);
         } catch (e) {
-          if (!/conflict|duplicate|exists/i.test(String(e && e.message))) throw e;
+          // 1207 = duplicate collection (the same rule the other ensure-first
+          // twins use). The message regex is a last resort for a WRAPPED error
+          // that carries no numeric code at all - a coded error never matches
+          // it by wording (a 1205 'conflict: collection locked' is a fault).
+          const code = e && (e.errorNum != null ? e.errorNum : e.code);
+          const coded = code != null && Number.isFinite(Number(code));
+          if (coded ? !isDuplicateCollection(e) : !/conflict|duplicate|exists/i.test(String(e && e.message))) throw e;
+          if (!coded)
+            logger.warn('model_config.create_unclassified', { message: String(e && e.message).slice(0, 200) });
+          created = false;
         }
-        logger.info('model_config.collection_created', { name: COLLECTION });
+        if (created) logger.info('model_config.collection_created', { name: COLLECTION });
       }
       const col = db.collection(COLLECTION);
       const idx = (await col.indexes()).map((i) => i.fields.join(','));

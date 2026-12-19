@@ -4,10 +4,16 @@
 // carry-over, #2711). The okf_concepts_meta read behind
 // src/domain/bundle-export/service.js: the domain owns the zip assembly,
 // the store call and the non-fatal branches; the adapter owns the AQL.
-// JSDoc-only — the contract is the shape, asserted by assertPort at the
+// One runtime export (PORT_MEMBERS); the rest is JSDoc — the contract is the shape, asserted by assertPort at the
 // factory end.
 //
 // Method contract:
 // - fetchConceptRows(repoId) → every concept row of the repository, SORTed
 //   by concept_id ASC, projected to KEEP(m, ["concept_id", "title",
 //   "frontmatter", "body", "is_index"]). Errors REJECT.
+
+// The store port members. assertPort() checks this in the domain factory
+// and the adapter, so the single contract cannot drift per consumer.
+const PORT_MEMBERS = ['fetchConceptRows'];
+
+module.exports = { PORT_MEMBERS };

@@ -4438,7 +4438,8 @@ describe('the jest worker-memory cap contract (#1419)', () => {
       'test:backend-arango',
       'test:doc-repo',
       'test:frontend',
-      'test:okf-server'
+      'test:okf-server',
+      'test:okf-server-integration'
     ]);
   });
 
@@ -4517,7 +4518,7 @@ describe('the jest worker-memory cap contract (#1419)', () => {
   // command matches TEST_RUNNER_LOOKING but not this predicate, so it
   // fails the accounting below. The node -e token may carry a prefix
   // (`timeout 300 node -e ...`), so the match is position-independent.
-  const isJestReportReader = (cmd) => /(^|\s)node -e\b/.test(cmd) && cmd.includes('reports/jest-integration');
+  const isJestReportReader = (cmd) => /(^|\s)node -e\b/.test(cmd) && cmd.includes('reports/jest-');
   // Every command of the given shell blocks — no JEST_INVOCATION filter.
   const commandsOf = (blocks) => blocks.flatMap((b) => splitCommands(b.text));
 
@@ -4532,9 +4533,10 @@ describe('the jest worker-memory cap contract (#1419)', () => {
     expect(looking.length).toBeGreaterThanOrEqual(5);
     // Nothing outside the matcher's vocabulary except the pinned reader.
     expect(looking.filter((cmd) => !JEST_INVOCATION.test(cmd) && !isJestReportReader(cmd))).toEqual([]);
-    // The pin is not vacuous: exactly the report reader of
-    // test:backend-arango rides the exemption today.
-    expect(looking.filter((cmd) => isJestReportReader(cmd))).toHaveLength(1);
+    // The pin is not vacuous: exactly the two report readers - the
+    // BFF's test:backend-arango and OKF's full-stack integration gate -
+    // ride the exemption today.
+    expect(looking.filter((cmd) => isJestReportReader(cmd))).toHaveLength(2);
   });
 
   test('an exotic runner spelling is looking-but-unmatched (#1676)', () => {
@@ -4674,6 +4676,50 @@ describe('the test:e2e name exclusion stays root-only (#1674)', () => {
   });
 });
 
+// --- One version per backing service -------------------------------------
+// The compose stack, the chart and the CI service containers must run the
+// SAME engine versions: an integration gate that proves the AQL against a
+// different build than production is the drift it exists to catch.
+describe('the backing-service images are version-aligned across compose, chart and CI', () => {
+  const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf-8');
+  // The chart TEMPLATES carry hardcoded fallbacks too (the arango image is
+  // not even a value): every place an image can be pinned is scanned.
+  const templateFiles = fs
+    .readdirSync(path.join(ROOT, 'charts/genieai-umbrella/templates'), { recursive: true })
+    .filter((f) => /\.ya?ml$/.test(f))
+    .map((f) => path.join('charts/genieai-umbrella/templates', f));
+
+  // Every occurrence is pinned, per file: a pin rewritten to `latest` (or
+  // deleted) is red, not merely absent from an equality set.
+  const pinsOf = (pattern) => {
+    const rows = [];
+    for (const rel of [
+      'docker-compose.yaml',
+      'charts/genieai-umbrella/values.yaml',
+      '.gitlab-ci.yml',
+      ...templateFiles
+    ]) {
+      for (const m of read(rel).matchAll(pattern)) rows.push([rel, m[1]]);
+    }
+    return rows;
+  };
+
+  test('keycloak', () => {
+    const pins = pinsOf(/keycloak\/keycloak:([\w.-]+)/g);
+    expect(pins.length).toBeGreaterThanOrEqual(3); // compose, chart value and/or template, CI
+    for (const [rel, version] of pins) expect(`${rel}=${version}`).toMatch(/=26\.8\.2$/);
+  });
+
+  test('arangodb', () => {
+    // a version triple only - `arangodb:8529` is a port, not an image
+    const pins = pinsOf(/arangodb:(\d+\.\d+\.\d+)/g);
+    expect(pins.length).toBeGreaterThanOrEqual(4); // root compose, component compose, chart template(s), CI
+    for (const [rel, version] of pins) expect(`${rel}=${version}`).toMatch(/=3\.12\.14$/);
+    // the component compose is a pinned file too (its image line, not a comment)
+    expect(read('components/arangodb/compose.yaml')).toMatch(/^\s*image:\s*library\/arangodb:3\.12\.14/m);
+  });
+});
+
 // --- The ArangoDB integration directory's self-skip gate ---
 describe('every integration suite gates itself on ARANGO_TEST_URL', () => {
   // The test:backend-arango anti-skip gate counts numPassedTests across
@@ -4689,17 +4735,28 @@ describe('every integration suite gates itself on ARANGO_TEST_URL', () => {
   // carrying the line plus a top-level test would still need the CI
   // gate itself to catch.
   test('every test file in __tests__/integration carries the URL gate', () => {
-    const dir = path.join(ROOT, 'components/gov-chat-backend/__tests__/integration');
-    const files = fs
-      .readdirSync(dir, { recursive: true })
-      .filter((f) => f.endsWith('.test.js'))
-      .sort();
-    expect(files.length).toBeGreaterThanOrEqual(2);
+    // One entry per component carrying an integration directory, with the
+    // floor that proves the scan is not vacuous.
+    const dirs = [
+      ['components/gov-chat-backend/__tests__/integration', 2],
+      ['components/okf-server/__tests__/integration', 1]
+    ];
 
-    for (const file of files) {
-      const source = fs.readFileSync(path.join(dir, file), 'utf-8');
-      if (!/TEST_URL\s*\?\s*describe\s*:\s*describe\.skip/.test(source)) {
-        throw new Error(`${file} must gate itself: const describeWithDatabase = TEST_URL ? describe : describe.skip`);
+    for (const [rel, floor] of dirs) {
+      const dir = path.join(ROOT, rel);
+      const files = fs
+        .readdirSync(dir, { recursive: true })
+        .filter((f) => f.endsWith('.test.js'))
+        .sort();
+      expect(files.length).toBeGreaterThanOrEqual(floor);
+
+      for (const file of files) {
+        const source = fs.readFileSync(path.join(dir, file), 'utf-8');
+        if (!/TEST_URL\s*\?\s*describe\s*:\s*describe\.skip/.test(source)) {
+          throw new Error(
+            `${rel}/${file} must gate itself: const describeWithDatabase = TEST_URL ? describe : describe.skip`
+          );
+        }
       }
     }
   });

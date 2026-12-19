@@ -9,7 +9,7 @@
 // services/arango-errors, same body, see the twin rule there).
 
 const { assertPort } = require('../../domain/port-check');
-const { isArangoNotFound } = require('./absence');
+const { fetchDocOrNull } = require('./absence');
 
 const COLLECTION = 'okf_repositories';
 
@@ -39,12 +39,7 @@ function createBackingFileStore({ getDb }) {
 
     async fetchRepoDoc(repoId) {
       const db = await getDb();
-      try {
-        return await db.collection(COLLECTION).document(repoId);
-      } catch (err) {
-        if (!isArangoNotFound(err)) throw err;
-        return null;
-      }
+      return fetchDocOrNull(db, COLLECTION, repoId);
     },
 
     async findFileById(fileId) {
@@ -70,7 +65,8 @@ function createBackingFileStore({ getDb }) {
         { repo_id: repoId, file_id: fileId }
       );
       const rows = await cursor.all();
-      return rows.length ? rows[0].repo_id : null;
+      // the AQL returns the repo_id string itself, not a row object
+      return rows.length ? rows[0] : null;
     },
 
     async clearOkfRepoStamp(repoId, fileId) {

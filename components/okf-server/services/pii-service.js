@@ -55,10 +55,11 @@ function build() {
     auditService,
     conceptMeta: () => require('./concept-meta-service'),
     bulkPiiJobs: createJobRegistry({ prefix: 'bp', mintSuffix: () => require('node:crypto').randomUUID().slice(0, 6) }),
-    // Bracket access: the #1358 egress sweep regex-harvests every dotted
-    // call site and pins its base expression — the BASE expression now
-    // lives in the domain's injected thunk (docRepoUrl()), so this wiring
-    // line must not present itself as an un-pinned call site.
+    // Bracket access is deliberate: the #1358 egress sweep harvests dotted
+    // call sites and pins their base expression, and this forwarder has no
+    // base of its own (the URL comes from the caller). The DOMAIN call site
+    // it forwards - src/domain/pii/service.js, the /view GET - IS swept and
+    // pinned to the docRepoUrl() thunk wired two lines below.
     authedAxiosGet: (url, opts) => require('./service-token').authedAxios['get'](url, opts),
     docRepoUrl: () => require('../src/host/config').documentRepository.url,
     withSpan,

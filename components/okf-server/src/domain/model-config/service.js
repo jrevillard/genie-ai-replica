@@ -57,6 +57,9 @@ function createModelConfigService(deps) {
     withSpan,
     env
   } = deps;
+  // the HTTP leg: one read point (the platform fetch), so a future injected
+  // transport has one home
+  const httpFetch = (...args) => fetch(...args);
   assertPort(store, 'model-config-store', PORT_MEMBERS);
 
   /** Strip the key for ANY read path — the UI sees a hint, never the secret.
@@ -314,7 +317,7 @@ function createModelConfigService(deps) {
     const timer = setTimeout(() => ctrl.abort(), LIST_TIMEOUT_MS);
     let resp;
     try {
-      resp = await fetch(url, { headers, signal: ctrl.signal });
+      resp = await httpFetch(url, { headers, signal: ctrl.signal });
     } catch (e) {
       throw httpErr('MODEL_LIST_FAILED', 502, `could not reach ${url}: ${e.message}`);
     } finally {
@@ -411,7 +414,7 @@ function createModelConfigService(deps) {
     const timer = setTimeout(() => ctrl.abort(), TEST_TIMEOUT_MS);
     let resp;
     try {
-      resp = await fetch(url, { method: 'POST', headers, body, signal: ctrl.signal });
+      resp = await httpFetch(url, { method: 'POST', headers, body, signal: ctrl.signal });
     } catch (e) {
       return { ok: false, error: `could not reach ${url}: ${e.message}` };
     } finally {

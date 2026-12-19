@@ -14,25 +14,20 @@
 // with the cause attached (the version-store convention) — the domain
 // maps it to 409 CONTEXT_MODIFIED; everything else THROWS.
 
-const { isArangoConflict, isArangoNotFound } = require('./absence');
+const { isArangoConflict, createCollectionIfAbsent, fetchDocOrNull } = require('./absence');
 
 const COLLECTION = 'okf_evaluation_contexts';
 
 function createEvaluationContextStore({ getDb }) {
+  let _ensured = false;
   async function ensureCollection(db) {
-    const col = db.collection(COLLECTION);
-    if (!(await col.exists())) {
-      try {
-        await col.create();
-      } catch (err) {
-        // 1207 = duplicate collection: another request created it first, which
-        // is fine — the collection is there either way. Any other failure is
-        // real and propagates.
-        const code = err && (err.errorNum || err.code);
-        if (Number(code) !== 1207) throw err;
-      }
+    // Once per process: the listing inside createCollectionIfAbsent is not
+    // free, and every read on this store would pay it.
+    if (!_ensured) {
+      await createCollectionIfAbsent(db, COLLECTION);
+      _ensured = true;
     }
-    return col;
+    return db.collection(COLLECTION);
   }
 
   async function saveDoc(doc) {
@@ -43,18 +38,11 @@ function createEvaluationContextStore({ getDb }) {
 
   async function getDoc(id) {
     const db = await getDb();
-    const col = await ensureCollection(db);
-    try {
-      return await col.document(id);
-    } catch (err) {
-      // The canonical absence classifier (the ./absence twin rule): a
-      // miss answers null and the domain throws CONTEXT_NOT_FOUND; a real
-      // fault still throws.
-      if (isArangoNotFound(err)) {
-        return null;
-      }
-      throw err;
-    }
+    await ensureCollection(db);
+    // The canonical absence classifier (the ./absence twin rule): a miss
+    // answers null and the domain throws CONTEXT_NOT_FOUND; a real fault
+    // still throws.
+    return fetchDocOrNull(db, COLLECTION, id);
   }
 
   async function replaceDoc(id, doc) {

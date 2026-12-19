@@ -4,7 +4,8 @@
 // (the admin transport suite's users AND the token doc-repo accepts), uploads
 // one small file to doc-repo, and writes the env the suites read.
 //
-// Inputs (env): KEYCLOAK_URL, DOCREPO_URL, OKF_IT_KC_ADMIN_USER,
+// Inputs (env): KEYCLOAK_URL, DOCREPO_URL, ARANGO_TEST_URL (the Arango
+// doc-repo writes to), OKF_IT_KC_ADMIN_USER,
 // OKF_IT_KC_ADMIN_PASSWORD (a job-local name: KEYCLOAK_ADMIN_PASSWORD is a
 // real deployment secret at project level and overrides the job's value in
 // the job container while the service keeps the YAML one), DOCREPO_EXPECTED_ISSUER
@@ -17,6 +18,7 @@ const fs = require('node:fs');
 
 const KC = process.env.KEYCLOAK_URL;
 const DOCREPO = process.env.DOCREPO_URL;
+const ARANGO = process.env.ARANGO_TEST_URL;
 const ADMIN_USER = process.env.OKF_IT_KC_ADMIN_USER || 'admin';
 const ADMIN_PASSWORD = process.env.OKF_IT_KC_ADMIN_PASSWORD || '';
 const ISSUER = process.env.DOCREPO_EXPECTED_ISSUER || `${KC}/realms/genie`;
@@ -41,6 +43,27 @@ async function waitFor(url, what) {
     await new Promise((r) => setTimeout(r, 2000));
   }
   throw new Error(`${what} at ${url} did not answer in time`);
+}
+
+// doc-repo's own collections, with the definition the backend's
+// 001-create-collections migration gives them (type 2 = document). doc-repo
+// never creates them: against a bare Arango its upload keeps the file on disk
+// but loses the metadata, and every read of that file answers 500.
+const DOCREPO_COLLECTIONS = ['files', 'labels', 'crawl_job', 'crawl_log', 'crawl_metrics'];
+
+async function ensureDocRepoCollections() {
+  for (const name of DOCREPO_COLLECTIONS) {
+    const res = await fetch(`${ARANGO}/_api/collection`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name, type: 2 })
+    });
+    const json = await res.json().catch(() => ({}));
+    // errorNum 1207 is Arango's "duplicate name": the collection is already there.
+    if (!res.ok && json.errorNum !== 1207) {
+      throw new Error(`collection ${name}: ${res.status} ${json.errorMessage || ''}`.trim());
+    }
+  }
 }
 
 async function adminToken() {
@@ -83,6 +106,7 @@ async function userToken() {
 async function main() {
   await waitFor(`${KC}/realms/master`, 'Keycloak');
   await waitFor(`${DOCREPO}/health`, 'doc-repo');
+  await ensureDocRepoCollections();
 
   const tok = await adminToken();
   // the realm doc-repo validates against

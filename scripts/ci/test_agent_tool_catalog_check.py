@@ -13,6 +13,7 @@ assert its exit code and its own words.
 """
 
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -74,20 +75,24 @@ def test_a_kind_outside_the_vocabulary_fails(tmp_path):
 
 
 def test_the_vocabulary_follows_kernel_contracts_not_a_hand_copy(tmp_path):
-    # The SAME catalog against the unmutated source refuses 'draft'...
+    # The SAME catalog against the unmutated source refuses the probe
+    # kind. The probe is invented (not a real kind) and read back through
+    # the SAME parse the gate uses, so the test survives unrelated
+    # vocabulary growth or reformatting of the Literal.
+    probe = "ci_probe_kind"
     source = KIND_SOURCE.read_text()
-    assert "draft" not in source
-    result = _run(tmp_path, ["draft"])
+    literal = re.search(r"ToolKind\s*=\s*Literal\[(.*?)\]", source, re.S)
+    assert literal, "the ToolKind literal vanished from kernel_contracts.py"
+    assert probe not in re.findall(r"['\"]([^'\"]+)['\"]", literal.group(1))
+    result = _run(tmp_path, [probe])
     assert result.returncode != 0
 
     # ...and the gate accepts it the moment the DEFINITION declares it —
-    # proof the gate reads the file, not a copied tuple.
-    mutated = source.replace(
-        'ToolKind = Literal["retrieval", "fact", "scratch"]',
-        'ToolKind = Literal["retrieval", "fact", "scratch", "draft"]',
-    )
+    # proof the gate reads the file, not a copied tuple. The mutated
+    # source appends INSIDE the literal, whatever its formatting.
+    mutated = source[: literal.end(1)] + f', "{probe}"' + source[literal.end(1) :]
     assert mutated != source
-    result = _run(tmp_path, ["draft"], kind_source_override=mutated)
+    result = _run(tmp_path, [probe], kind_source_override=mutated)
     assert result.returncode == 0
 
 

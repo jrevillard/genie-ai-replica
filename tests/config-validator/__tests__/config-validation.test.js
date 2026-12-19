@@ -4601,6 +4601,29 @@ describe('the jest worker-memory cap contract (#1419)', () => {
   });
 });
 
+// --- chart:lint runs the tool-catalog gate and its pytest sibling (#2854) ---
+// The gate's body lives in scripts/ci/agent-tool-catalog-check.py, and its
+// proof is the pytest sibling chart:lint runs right after it (the
+// arango-credential-check pattern). Before #2854 the block lived inline in
+// the job and a config-validator test pinned its presence by block
+// extraction; the promotion moved the body out of .gitlab-ci.yml, so the
+// pin moves to the INVOCATION: the gate's local pytest drives the script
+// directly and cannot see whether chart:lint still calls it. A dropped or
+// renamed invocation would otherwise leave chart:lint green with no
+// declaration-discipline audit at all.
+describe('chart:lint runs the tool-catalog gate and its pytest sibling (#2854)', () => {
+  test('the chart:lint job invokes the gate and its pytest sibling', () => {
+    const content = fs.readFileSync(path.join(ROOT, '.gitlab-ci.yml'), 'utf-8');
+    const { blocks, errors } = extractCiShellBlocks(content);
+    expect(errors).toEqual([]);
+    const scriptCmds = blocks
+      .filter((b) => b.owner === 'chart:lint')
+      .flatMap((b) => b.text.split('\n').map((line) => line.trim()));
+    expect(scriptCmds).toContain('python3 scripts/ci/agent-tool-catalog-check.py');
+    expect(scriptCmds).toContain('python3 -m pytest scripts/ci/test_agent_tool_catalog_check.py -q');
+  });
+});
+
 // --- The capped-jest template structure (#1670) ---
 // The worker-memory cap is enforced STRUCTURALLY by the .test_capped_jest
 // template: the capped script line lives there once, and every

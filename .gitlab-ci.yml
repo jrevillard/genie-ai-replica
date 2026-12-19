@@ -4666,6 +4666,9 @@ test:okf-server-integration:
     # the branch candidate's digest when one was built, the current main's
     # otherwise (operator ruling: always the CURRENT main, never a pin).
     ARANGO_TEST_URL: "http://arangodb:8529"
+    # probe: the master realm issuer printed by the bootstrap script reflects
+    # it only if job-level variables reach service containers
+    KC_HOSTNAME: "probe.invalid"
     KEYCLOAK_URL: "http://keycloak:8080"
     KEYCLOAK_ADMIN_USER: "admin"
     KEYCLOAK_ADMIN_PASSWORD: "ci-keycloak-placeholder"

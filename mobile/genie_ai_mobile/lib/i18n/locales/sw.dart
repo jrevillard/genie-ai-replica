@@ -1035,6 +1035,7 @@ const Map<String, dynamic> swLocale = {
     "fileReceived": "Faili imepokelewa.",
     "fileUploadError": "Hitilafu kupakia faili.",
     "processingError": "Hitilafu kuchakata ombi lako.",
+    "retry": "Jaribu tena",
     "answerInterrupted": "Jibu hili lilikatizwa na huenda halikamilika.",
     "unsupportedLanguage": 'Lugha hii haipatikani katika mfumo huu.',
     "noResponse": "Hakuna jibu lililopokelewa.",

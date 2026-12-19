@@ -1018,6 +1018,7 @@ const Map<String, dynamic> thLocale = {
     "fileReceived": "ได้รับไฟล์เรียบร้อยแล้ว",
     "fileUploadError": "เกิดข้อผิดพลาดในการอัปโหลดไฟล์",
     "processingError": "เกิดข้อผิดพลาดในการประมวลผลคำขอของคุณ",
+    "retry": "ลองอีกครั้ง",
     "answerInterrupted": "คำตอบนี้ถูกขัดจังหวะและอาจไม่สมบูรณ์",
     "unsupportedLanguage": 'ภาษานี้ไม่พร้อมใช้งานในการติดตั้งนี้',
     "noResponse": "ไม่ได้รับคำตอบ",

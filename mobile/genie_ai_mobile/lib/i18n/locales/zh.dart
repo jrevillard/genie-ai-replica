@@ -923,6 +923,7 @@ const Map<String, dynamic> zhLocale = {
     "fileReceived": "文件接收成功。",
     "fileUploadError": "文件上传错误。",
     "processingError": "处理您的请求时出错。",
+    "retry": "重试",
     "answerInterrupted": "该回复已中断，可能不完整。",
     "unsupportedLanguage": '此语言在当前部署中不可用。',
     "noResponse": "未收到回复。",

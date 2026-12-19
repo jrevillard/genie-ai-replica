@@ -1,0 +1,322 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:genie_ai_mobile/components/chat/chatbot_component.dart';
+import 'package:http/http.dart' as http;
+
+import '../helpers/chatbot_harness.dart';
+
+// #2961: the web's answer-level Retry affordance (!1565, #2830) has its
+// mobile twin. A failed or interrupted bot answer offers a re-ask that
+// re-sends the turn's user question through the existing send path —
+// the failed pair (question + answer) is REPLACED, not stacked under a
+// second attempt. A quick-help card's failed turn re-asks the hidden
+// prompt on the wire while the new bubble shows the visible text again
+// (the 2-prompt split the send path already carries).
+
+/// Answers the turn-stream route with the test's queued open streams,
+/// in arrival order, capturing every stream request's body — the
+/// wire a re-ask assertion reads the re-sent question off.
+class _RetryStreamMockClient extends QuickHelpTreeMockClient {
+  _RetryStreamMockClient(super.tree, this.controllers);
+
+  final List<StreamController<Uint8List>> controllers;
+  final List<String> streamBodies = [];
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.url.path.endsWith('/api/queries/stream')) {
+      streamBodies.add((request as http.Request).body);
+      final controller = controllers.removeAt(0);
+      return http.StreamedResponse(
+        controller.stream,
+        200,
+        headers: {'content-type': 'text/event-stream'},
+      );
+    }
+    if (request.method == 'POST' &&
+        request.url.path.contains('/api/chat/conversations')) {
+      return httpResponseJson(<String, dynamic>{'_key': 'conv-new'}, 201);
+    }
+    if (request.method == 'POST' && request.url.path.contains('/messages')) {
+      return httpResponseJson(<String, dynamic>{'_id': 'm-saved'}, 201);
+    }
+    return super.send(request);
+  }
+}
+
+/// The restore-and-retry mock: one saved conversation whose assistant
+/// answer carries the interrupted marker, plus the turn-stream capture.
+class _RestoredRetryMockClient extends _RetryStreamMockClient {
+  _RestoredRetryMockClient(super.tree, super.controllers);
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.method == 'GET' &&
+        request.url.path.contains('/api/chat/conversations/')) {
+      return httpResponseJson(<String, dynamic>{
+        '_key': 'conv-1',
+        'title': 'Saved conversation',
+        'categoryId': '2',
+        'tags': <dynamic>[],
+        'messages': const [
+          {'sender': 'user', 'content': 'permit question'},
+          {
+            'sender': 'assistant',
+            'content': 'The partial answer the stream delivered.',
+            'metadata': {'answer_interrupted': true, 'confidence_score': 0.5},
+          },
+        ],
+      }, 200);
+    }
+    return super.send(request);
+  }
+}
+
+void main() {
+  final tree = quickHelpTreeFixture();
+
+  late Uint8List config;
+  late Uint8List autoSendConfig;
+  setUpAll(() async {
+    config = await chatbotConfigBytesWithButtons(const [
+      {
+        'title': {'en': 'Births Card'},
+        'category': '2',
+        'serviceLabels': ['Births'],
+      },
+    ]);
+    autoSendConfig = await chatbotConfigBytesWithButtons(const [
+      {
+        'title': {'en': 'Births Card'},
+        'category': '2',
+        'serviceLabels': ['Births'],
+        'action': {
+          'visibleText': {'en': 'Ask about births'},
+          'hiddenPrompt': {'en': 'the hidden births prompt'},
+        },
+      },
+    ]);
+  });
+
+  setUp(resetChatbotTestState);
+  tearDown(resetChatbotTestState);
+
+  Uint8List frames(List<Map<String, dynamic>> list) => Uint8List.fromList(
+    utf8.encode(list.map((f) => 'data: ${jsonEncode(f)}\n\n').join()),
+  );
+
+  /// Mounts the chatbot with the mocked APIs and the production streaming
+  /// shape — the live scenarios' shared preamble.
+  Future<GlobalKey<ChatBotComponentState>> mount(
+    WidgetTester tester,
+    http.BaseClient mock, {
+    Uint8List? withConfig,
+  }) async {
+    final chatKey = GlobalKey<ChatBotComponentState>();
+    usePhoneSurface(tester);
+    mockChatbotConfigAsset(tester, withConfig ?? config);
+    await pumpChatBot(
+      tester,
+      mock,
+      chatKey: chatKey,
+      httpClient: mock,
+      streamBaseUrl: 'http://mock',
+    );
+    return chatKey;
+  }
+
+  /// Types one question into the composer and sends it (the manual send
+  /// path — no quick-help card involved). The Quick Help overlay opens
+  /// by default and sits over the composer, so it is dismissed with the
+  /// card tap first — the same preamble the non-streaming context test
+  /// uses (the plain config card installs the scope, it never auto-sends).
+  Future<void> sendQuestion(WidgetTester tester, String text) async {
+    await tester.tap(find.text('Births Card'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, text);
+    await tester.tap(find.byIcon(Icons.send));
+    await tester.pump();
+  }
+
+  testWidgets(
+    'a failed live answer offers Retry and re-asks the question in place',
+    (tester) async {
+      final c1 = StreamController<Uint8List>();
+      final c2 = StreamController<Uint8List>();
+      final mock = _RetryStreamMockClient(tree, [c1, c2]);
+      await mount(tester, mock);
+      await sendQuestion(tester, 'permit question');
+
+      // The transport dies mid-turn: the partial answer reads as errored.
+      c1.add(
+        frames([
+          {'type': 'chunk', 'content': 'partial answer'},
+        ]),
+      );
+      c1.addError(Exception('transport died'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('partial answer'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      await tester.pump();
+
+      // The failed pair is replaced: the question is re-asked on the wire
+      // exactly once, the errored answer is gone, one user bubble remains.
+      // The wire history carries the component's synthesized welcome turn
+      // before the re-asked question.
+      expect(mock.streamBodies, hasLength(2));
+      final second = jsonDecode(mock.streamBodies[1]) as Map<String, dynamic>;
+      final messages = second['messages'] as List<dynamic>;
+      expect(messages, hasLength(2));
+      expect(messages.last['role'], 'user');
+      expect(messages.last['content'], 'permit question');
+      expect(find.text('partial answer'), findsNothing);
+      expect(find.text('Retry'), findsNothing);
+      expect(find.text('permit question'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'an interrupted answer offers Retry beside the interrupted caption',
+    (tester) async {
+      final c1 = StreamController<Uint8List>();
+      final c2 = StreamController<Uint8List>();
+      final mock = _RetryStreamMockClient(tree, [c1, c2]);
+      await mount(tester, mock);
+      await sendQuestion(tester, 'permit question');
+
+      // The truncated turn settles COMPLETE with the honesty marker.
+      c1.add(
+        frames([
+          {'type': 'chunk', 'content': 'The partial answer.'},
+          {
+            'type': 'metadata',
+            'source_documents': <dynamic>[],
+            'confidence_score': 0.5,
+            'is_grounded': true,
+            'answer_interrupted': true,
+          },
+          {'type': 'done', 'queryId': 'q-1'},
+        ]),
+      );
+      await c1.close();
+      await tester.pumpAndSettle();
+
+      // The caption still names the interruption, and the Retry affordance
+      // rides it (the mark-only posture is retired by #2961).
+      expect(find.text('The partial answer.'), findsOneWidget);
+      expect(
+        find.text('This response was interrupted and may be incomplete.'),
+        findsOneWidget,
+      );
+      expect(find.text('Retry'), findsOneWidget);
+
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      await tester.pump();
+
+      final second = jsonDecode(mock.streamBodies[1]) as Map<String, dynamic>;
+      final messages = second['messages'] as List<dynamic>;
+      expect(messages.last['content'], 'permit question');
+      expect(find.text('The partial answer.'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'a restored interrupted answer offers Retry and re-asks the saved question',
+    (tester) async {
+      final c1 = StreamController<Uint8List>();
+      final c2 = StreamController<Uint8List>();
+      final mock = _RestoredRetryMockClient(tree, [c1, c2]);
+      final chatKey = await mount(tester, mock);
+
+      await chatKey.currentState!.loadConversation('conv-1');
+      await tester.pumpAndSettle();
+
+      // A restored transcript counts as interaction: the Quick Help
+      // overlay stays closed, the Retry affordance rides the interrupted
+      // answer.
+      expect(find.text('Retry'), findsOneWidget);
+
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      await tester.pump();
+
+      // The persisted transcript carries no wire-query stamp: the re-ask
+      // reads the question off the sibling user turn of the restored pair.
+      expect(mock.streamBodies, hasLength(1));
+      final first = jsonDecode(mock.streamBodies.first) as Map<String, dynamic>;
+      final messages = first['messages'] as List<dynamic>;
+      expect(messages.last['content'], 'permit question');
+      expect(
+        find.text('The partial answer the stream delivered.'),
+        findsNothing,
+      );
+    },
+  );
+
+  testWidgets(
+    'a quick-help failed turn re-asks the hidden prompt and shows the visible text',
+    (tester) async {
+      final c1 = StreamController<Uint8List>();
+      final c2 = StreamController<Uint8List>();
+      final mock = _RetryStreamMockClient(tree, [c1, c2]);
+      await mount(tester, mock, withConfig: autoSendConfig);
+
+      // The card's auto-send: the bubble shows the visible text, the wire
+      // carries the hidden prompt (the 2-prompt send).
+      await tester.tap(find.text('Births Card'));
+      await tester.pumpAndSettle();
+
+      c1.addError(Exception('transport died'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Retry'), findsOneWidget);
+
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      await tester.pump();
+
+      // The re-ask sends the HIDDEN prompt on the wire, and the new user
+      // bubble shows the visible text the user originally saw.
+      final second = jsonDecode(mock.streamBodies[1]) as Map<String, dynamic>;
+      final messages = second['messages'] as List<dynamic>;
+      expect(messages.last['content'], 'the hidden births prompt');
+      expect(find.text('Ask about births'), findsOneWidget);
+      expect(find.text('the hidden births prompt'), findsNothing);
+    },
+  );
+
+  testWidgets('a complete answer offers no Retry', (tester) async {
+    final c1 = StreamController<Uint8List>();
+    final mock = _RetryStreamMockClient(tree, [c1]);
+    await mount(tester, mock);
+    await sendQuestion(tester, 'permit question');
+
+    c1.add(
+      frames([
+        {'type': 'chunk', 'content': 'A complete answer.'},
+        {
+          'type': 'metadata',
+          'source_documents': <dynamic>[],
+          'confidence_score': 0.9,
+          'is_grounded': true,
+        },
+        {'type': 'done', 'queryId': 'q-1'},
+      ]),
+    );
+    await c1.close();
+    await tester.pumpAndSettle();
+
+    expect(find.text('A complete answer.'), findsOneWidget);
+    expect(find.text('Retry'), findsNothing);
+  });
+}

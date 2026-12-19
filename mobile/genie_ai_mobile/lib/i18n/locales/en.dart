@@ -1030,6 +1030,7 @@ const Map<String, dynamic> enLocale = {
     "fileReceived": "File received successfully.",
     "fileUploadError": "Error uploading file.",
     "processingError": "Error processing your request.",
+    "retry": "Retry",
     "answerInterrupted": "This response was interrupted and may be incomplete.",
     "unsupportedLanguage":
         'This language is not available for this deployment.',

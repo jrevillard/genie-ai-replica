@@ -1020,6 +1020,7 @@ const Map<String, dynamic> arLocale = {
     "fileReceived": "تم استلام الملف بنجاح.",
     "fileUploadError": "خطأ في رفع الملف.",
     "processingError": "خطأ في معالجة طلبك.",
+    "retry": "إعادة المحاولة",
     "answerInterrupted": "تمت مقاطعة هذه الاستجابة وقد تكون غير مكتملة.",
     "unsupportedLanguage": 'هذه اللغة غير متاحة في هذا التثبيت.',
     "noResponse": "لم يتم تلقي أي رد.",

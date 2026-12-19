@@ -1327,7 +1327,6 @@ okf:
   #   * a PROTECTED judge base (one that requires a bearer) needs an
   #     explicit RAGAS_JUDGE_API_KEY in the map of each container that must
   #     reach it. The sidecar's row carries the deployment's GPU bearer (the
-<<<<<<< HEAD
   #     vllm-api-key Secret, as in Compose). Its scope-out rule compares the
   #     judge base against the VLLM_ENDPOINT it sets (the deployment's own
   #     endpoint): while the judge base stays on that endpoint the bearer is
@@ -1337,17 +1336,6 @@ okf:
   #     row stays empty (as in Compose): it sends the deployment bearer only
   #     to the deployment endpoint, so its calls to a protected judge base
   #     need that explicit key in okf.server.env.
-=======
-  #     vllm-api-key Secret, as in Compose) and that bearer is NOT scoped to
-  #     another endpoint: the sidecar's scope-out rule needs the
-  #     deployment's own VLLM_ENDPOINT in that container, and NEITHER
-  #     SURFACE'S WIRING sets one there — so WITHOUT an explicit key the
-  #     GPU bearer IS SENT to whatever base the judge names, and setting
-  #     the explicit key both authenticates and stops that. This server's own row stays empty
-  #     (as in Compose): it sends the deployment bearer only to the
-  #     deployment endpoint, so its calls to a protected judge base need
-  #     that explicit key in okf.server.env.
->>>>>>> origin/main
   server:
     # The address the other services call the OKF server at. The
     # default is the tier's own in-cluster Service name; when the tier

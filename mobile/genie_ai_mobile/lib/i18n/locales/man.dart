@@ -1202,7 +1202,6 @@ const Map<String, dynamic> manLocale = {
   },
   'welcomeMessage': 'An be i je! Mun na an sota ke i ye oo la?',
   "okfBrowser": {
-<<<<<<< HEAD
     "translationFallback": "Konten dogo man translation — original be je moto.",
     "title": "Repository browse.",
     "currentNotice": "A be je mun index ta — citation version te a doron.",
@@ -1215,20 +1214,6 @@ const Map<String, dynamic> manLocale = {
     "backToList": "List na back.",
     "conceptUnavailable": "Concept oo te je.",
     "unavailable": "Repository oo te je ka browse.",
-=======
-    "translationFallback":
-        "Jipañ bar kein rej jañin kajjeḷọk — ren kōṃṃane kōn kōṇake anan.",
-    "title": "Browse y repository",
-    "currentNotice":
-        "Ta shoh fockley magh cre ta goll er oltchiaragley nish — cha nee yn wershoon va cit shickyr.",
-    "selectHint": "Tagh concept ass y billey dy lhaih aynshoh.",
-    "showMore": "Jeeagh ny smoo",
-    "back": "Ass",
-    "forward": "Ersooylt",
-    "backToList": "Goll er-ash gys y rolley",
-    "conceptUnavailable": "Cha nel y concept ry-akin.",
-    "unavailable": "Cha nel y repository ry-akin dy browse nish.",
->>>>>>> origin/main
     "download": "Download",
     "downloadEmpty": "Concept oo te konten je ka download.",
     "downloadFailed": "Download manta.",

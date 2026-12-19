@@ -2003,22 +2003,14 @@ class TestTranslationHelpers:
     # in the predominant language of the document/answer is there ON PURPOSE
     # (quoted statutes, foreign-language names, terms of art) and must pass
     # through VERBATIM. The canonical wording lives in the Node translation
-<<<<<<< HEAD
     # service (components/gov-chat-backend/src/domain/translation/
-=======
-    # service (components/gov-chat-backend/services/translation/
->>>>>>> origin/main
     # preserve-instruction.js); the Python helpers mirror it. Pinned at every
     # prompt shape the translation model can receive here.
     # ------------------------------------------------------------------
 
     def test_preserve_instruction_mirrors_the_canonical_wording(self):
         # the FULL sentence, pinned: the JS module
-<<<<<<< HEAD
         # (components/gov-chat-backend/src/domain/translation/preserve-instruction.js)
-=======
-        # (components/gov-chat-backend/services/translation/preserve-instruction.js)
->>>>>>> origin/main
         # is the canonical wording origin; fragment asserts let wording
         # drift (or a malformed sentence) past green.
         text = chatqna_module._preserve_instruction("English")

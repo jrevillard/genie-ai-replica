@@ -241,7 +241,9 @@ describe('deep shared-lib imports resolve under the IMAGE layout', () => {
         f.file.endsWith(path.join('document-repository', 'src', 'controllers', 'fileController.js'))
       )
     ).toBe(true);
-    expect(imageFiles.some((f) => f.file.endsWith(path.join('okf-server', 'workers', 'ingestWorker.js')))).toBe(true);
+    expect(
+      imageFiles.some((f) => f.file.endsWith(path.join('okf-server', 'src', 'host', 'workers', 'ingestWorker.js')))
+    ).toBe(true);
   });
 
   it('the specifier pattern still MATCHES the shipped imports', () => {

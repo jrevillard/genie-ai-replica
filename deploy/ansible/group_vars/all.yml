@@ -326,7 +326,6 @@ keycloak_theme: genie
 #   dataprep_contextual_model: ""         # empty = auto-detect the served model;
 #                                         #   must support guided JSON (response_format=json_object)
 #   dataprep_max_model_len: 0             # 0 (default) = discover the served context window at
-<<<<<<< HEAD
 #                                         #   runtime (from VLLM_ENDPOINT): the window of the model
 #                                         #   the requests name (dataprep_contextual_model, else
 #                                         #   VLLM_MODEL_ID), even when the endpoint lists that
@@ -336,14 +335,6 @@ keycloak_theme: genie
 #                                         #   no max_model_len). An override wins over discovery,
 #                                         #   so it also disables the per-model lookup: state it
 #                                         #   only when discovery cannot answer.
-=======
-#                                         #   runtime (from VLLM_ENDPOINT). Set >0 to state the
-#                                         #   window the endpoint serves — the only lever on a
-#                                         #   strict OpenAI-compatible provider (its /v1/models
-#                                         #   carries no max_model_len) and the way to state the
-#                                         #   window of a dataprep_contextual_model that is not
-#                                         #   the model the endpoint lists first.
->>>>>>> origin/main
 #   dataprep_embed_max_input_length: 0    # 0 (default) = probe the embedding endpoint's /info
 #                                         #   for its per-input token cap (TEI max_input_length,
 #                                         #   image default 512); chunks clamp to cap-32 so chunk

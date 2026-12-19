@@ -4591,25 +4591,19 @@ describe('the jest worker-memory cap contract (#1419)', () => {
     // The guard must SEE the class it protects: today's population is the
     // four materialized template lines, the two hand-rolled single-file
     // npx jest lines (test:backend-arango and test:docrepo-dataprep),
-    // config:validate's two lines, and the two pinned report readers
-    // (10 commands).
+    // config:validate's two lines, and the three pinned report readers
+    // (11 commands).
     // The floor guards catastrophic extraction breakage, not per-line
     // drift — individual lines are pinned by the owner-set and exempt-jobs
     // inventories above.
     expect(looking.length).toBeGreaterThanOrEqual(5);
     // Nothing outside the matcher's vocabulary except the pinned readers.
     expect(looking.filter((cmd) => !JEST_INVOCATION.test(cmd) && !isJestReportReader(cmd))).toEqual([]);
-<<<<<<< HEAD
-    // The pin is not vacuous: exactly the report readers ride the
-    // exemption today — test:backend-arango's and test:docrepo-dataprep's,
-    // the two single-file jest jobs carrying the same numPassedTests
-    // anti-skip guard.
-=======
-    // The pin is not vacuous: exactly the two report readers - the
-    // BFF's test:backend-arango and OKF's full-stack integration gate -
-    // ride the exemption today.
->>>>>>> origin/main
-    expect(looking.filter((cmd) => isJestReportReader(cmd))).toHaveLength(2);
+    // The pin is not vacuous: exactly the three report readers ride the
+    // exemption today - test:backend-arango's, test:docrepo-dataprep's and
+    // test:okf-server-integration's, each a single-file jest job carrying a
+    // numPassedTests anti-skip guard.
+    expect(looking.filter((cmd) => isJestReportReader(cmd))).toHaveLength(3);
   });
 
   test('an exotic runner spelling is looking-but-unmatched (#1676)', () => {
@@ -5312,7 +5306,6 @@ describe('the root Playwright config has a lint home (#1716)', () => {
   });
 });
 
-<<<<<<< HEAD
 // --- Slim build lane cache contract ---
 // The slim lane (jobs declaring SLIM_REQUIREMENTS_FILE: dataprep, retriever,
 // reranker) builds the SAME Dockerfiles as the fat lane — Dockerfiles the
@@ -5831,7 +5824,6 @@ describe("the runner forwards the mock scheduler's reset door", () => {
     expect(noForwarderWithin(token)).toBe(true);
   });
 });
-=======
 // The gate's own triggers: every file it READS must be covered by one of
 // the job's trigger globs. A read that no trigger covers is a hole: the MR
 // that changes that file never runs the gate, and the break surfaces only
@@ -5889,7 +5881,10 @@ describe('the config:validate job triggers on every file the gate reads', () => 
 const GATE_OWNING_FILES = [
   'components/shared/eslint-rules-base.js',
   'components/gov-chat-frontend/scripts/validate-config-schema.js',
-  '.husky/pre-commit'
+  '.husky/pre-commit',
+  // The agent-path manifest is an INPUT to the gate: the suite pins the
+  // package list it declares, so a manifest-only edit must run the gate.
+  'scripts/ci/agent-path-packages.json'
 ];
 
 // The gate's reads, taken from the suite's own source: `repo('...')` and
@@ -5961,4 +5956,3 @@ const coveredByTrigger = (readPath, triggers) => {
     return readIsDir && triggers.some((t) => t.startsWith(readPath + '/'));
   });
 };
->>>>>>> origin/main

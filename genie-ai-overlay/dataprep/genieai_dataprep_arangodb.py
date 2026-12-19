@@ -1028,15 +1028,6 @@ DATAPREP_EMBED_MAX_INPUT_LENGTH = _sanitize_window_override(
     int_env("DATAPREP_EMBED_MAX_INPUT_LENGTH", 0), name="DATAPREP_EMBED_MAX_INPUT_LENGTH"
 )
 
-# The embed path's override knob (#2844) — the deployer's statement of the
-# cap the embedding endpoint serves per input, when the /info probe cannot
-# answer (the same lever the LLM window's DATAPREP_MAX_MODEL_LEN is). 0 =
-# discover it at runtime from the endpoint; the refusal posture when both
-# fail is the module's EmbedWindowUnusableError, never a guessed clamp.
-DATAPREP_EMBED_MAX_INPUT_LENGTH = _sanitize_window_override(
-    _env_int("DATAPREP_EMBED_MAX_INPUT_LENGTH", 0), name="DATAPREP_EMBED_MAX_INPUT_LENGTH"
-)
-
 # Spec 5.3: Externalized Prompt - Two-tier priority
 # Level 1: ENV VAR (highest priority) - override via .env
 # Level 2: Hardcoded default (fallback) - works out-of-the-box
@@ -1703,220 +1694,8 @@ def render_embed_failure(message: str) -> str:
     )
 
 
-<<<<<<< HEAD
 def _warn_on_contextual_model_mismatch(endpoint: str, window: int, named_model: str, strict: bool = False) -> None:
     """Warn when the served window is NOT the model the requests name.
-=======
-# ── the EMBED window (#2844) ─────────────────────────────────────────────────
-# The embed path's analogue of _serving_model_window: the TEI /embed route
-# enforces a per-input token cap (max_input_length, the TEI image default is
-# 512) and NOTHING on the ingest path consulted it — chunks were sized against
-# a static DATAPREP_CHUNK_SIZE default (500) that assumes a >=512 cap AFTER the
-# context prefix, so a 500-token chunk plus its prefix measured 516 tokens and
-# TEI 422'd every over-limit chunk. The batch's graph insertion died ("0 graph
-# documents were written after retries"), the concept was retracted, and the
-# drain settled "serving partial" with no per-concept reason anywhere.
-#
-# The postures differ from the LLM path ON PURPOSE: a wrong LLM budget
-# truncates contexts harmlessly (fail-closed fallback), but a wrong EMBED
-# budget RETRACTS concepts — so a window nobody knows is a REFUSAL, not a
-# guess. Token limits on this path are never hard-coded: the cap derives from
-# the backend (TEI /info), and DATAPREP_EMBED_MAX_INPUT_LENGTH is the
-# operator's override when the probe cannot answer.
-
-# Reserved for the per-chunk context prefix + tokenizer drift (the issue's
-# "cap − 32" margin): a chunk clamped to cap−32 keeps its prefix inside the
-# served cap even when the tokenizer disagrees with CHARS_PER_TOKEN. Sized
-# for the raw-chunk embed leg (CONTEXTUAL_LABEL_RAW decouples label from
-# embed input when the context is small or absent); the contextual prefix
-# itself is a separate budget (see the follow-up issue — the ~196-token
-# generated context is not bounded by this margin, and a long context on a
-# small window still 422s, now with the classified failure naming the cap).
-EMBED_INPUT_MARGIN = 32
-# Below this a "chunk" carries no retrievable content — a window that cannot
-# hold one after the margin is unusable, not clampable.
-EMBED_MIN_CHUNK_TOKENS = 128
-# Chunk sizes are CHARACTERS (RecursiveCharacterTextSplitter semantics); the
-# window is TOKENS. This is the conversion the clamp uses: 1 treats every
-# character as a token — the only assumption that holds for every content
-# class the corpus carries (the DEV failure measured a 500-character chunk
-# as ~500 tokens on token-dense content, which is what made 500+16 = 516
-# against a 512 cap). English prose is ~4 chars/token, so the clamp is
-# conservative for it: it costs chunk granularity, never correctness.
-EMBED_CHARS_PER_TOKEN = 1
-
-
-class EmbedWindowUnusableError(RuntimeError):
-    """The embed window cannot be established — the kick is refused.
-
-    Raised at ingest entry (the arm boundary) instead of running and
-    retracting the corpus: discovery failed with no operator override, or the
-    discovered window cannot hold a minimum chunk after the margin. The
-    message names the remedy (the override knob or the backend fix) — the
-    worker records it as the kick failure, so the settle report says why
-    instead of grepping sidecar stderr.
-    """
-
-
-def _probe_active_embed_window() -> int | None:
-    """The active embedding backend's per-input token cap, or None.
-
-    tei (the default) answers ``GET /info`` with ``max_input_length``; the
-    vllm pooling backend answers ``GET /v1/models`` with ``max_model_len``.
-    Both probes are TTL-cached in their own modules; any failure answers None
-    (the caller decides the refusal posture — a guessed cap retracts corpus).
-    The endpoint comes from core's ``active_embed_endpoint`` — the single
-    authority for where embeddings actually go.
-    """
-    backend, endpoint = active_embed_endpoint()
-    if backend == "vllm":
-        return get_max_model_len(endpoint)
-    return get_max_input_length(endpoint)
-
-
-def resolve_embed_window() -> int | None:
-    """The active embedding backend's per-input token cap, in two tiers.
-
-    1. DATAPREP_EMBED_MAX_INPUT_LENGTH (import-time constant) wins — the
-       deployer's statement of the cap. When it disagrees with a discovered
-       cap, that is warned about too: an override larger than what the
-       endpoint accepts recreates exactly the silent overflow this issue
-       exists to stop.
-    2. Otherwise the ACTIVE backend's endpoint is probed (tei → /info
-       max_input_length; vllm → /v1/models max_model_len).
-
-    Returns the window, or None when nobody knows the cap — the caller
-    REFUSES (see ensure_embed_window_usable), because a clamped-to-a-guess
-    chunk size silently corrupts the corpus. (None ⟺ non-authoritative: the
-    gate's two refusal modes are exactly None and too-small.)
-    """
-    discovered = _probe_active_embed_window()
-    if DATAPREP_EMBED_MAX_INPUT_LENGTH > 0:
-        if discovered and discovered != DATAPREP_EMBED_MAX_INPUT_LENGTH:
-            _warn_once(
-                f"embed-override|{active_embed_endpoint()[1]}",
-                f"Embed window: DATAPREP_EMBED_MAX_INPUT_LENGTH={DATAPREP_EMBED_MAX_INPUT_LENGTH} does not match "
-                f"the cap the active embed endpoint serves ({discovered} tokens) — chunks sized for the larger "
-                "of the two are rejected with 422 and the batch dies. Align the override with the served cap.",
-            )
-        return DATAPREP_EMBED_MAX_INPUT_LENGTH
-    return discovered
-
-
-def embed_window_ceiling(window: int | None) -> int | None:
-    """The chunk-size ceiling in CHARS for a window: ``(window − margin) × ratio``.
-
-    DATAPREP_CHUNK_SIZE_* are CEILINGS TO CLAMP, never pins: the chunk plus its
-    context prefix must fit the served cap with margin (issue #2844's hard
-    requirement). The window is TOKENS; the conversion to the CHAR ceiling runs
-    through EMBED_CHARS_PER_TOKEN (1: chars treated as tokens; see the constant
-    for why that is the conservative choice). ``window=None`` (nobody knows the
-    cap) and a window that cannot hold a minimum chunk both answer ``None`` —
-    the caller refuses the kick (ensure_embed_window_usable) rather than
-    chunking garbage. This is the ONE copy of the ceiling math: the gate
-    delegates its unusable-window decision here and the ingest entry clamps its
-    per-extension chunk size against the returned ceiling.
-    """
-    if window is None:
-        return None
-    ceiling = (window - EMBED_INPUT_MARGIN) * EMBED_CHARS_PER_TOKEN
-    if ceiling < EMBED_MIN_CHUNK_TOKENS * EMBED_CHARS_PER_TOKEN:
-        return None
-    return ceiling
-
-
-def ensure_embed_window_usable() -> int:
-    """The arm-boundary gate: the window-derived chunk ceiling (CHARS), or a refusal.
-
-    Called at ingest entry (after request validation, before the slot lock).
-    A window nobody knows (discovery failed, no override) or a window that
-    cannot hold a minimum chunk after the margin raises
-    EmbedWindowUnusableError with the remedy — fail fast instead of running
-    and retracting the corpus. Returns the window-derived ceiling in CHARS
-    the caller clamps its per-extension chunk size against (the caller's
-    ``min(configured, ceiling)``; the GLOBAL default is not folded in here —
-    folding it would cap per-extension overrides at the global value even
-    where the window binds nothing).
-    """
-    window = resolve_embed_window()
-    if window is None:
-        backend, endpoint = active_embed_endpoint()
-        raise EmbedWindowUnusableError(
-            f"the embed endpoint's per-input cap cannot be established (backend {backend}, the discovery "
-            f"probe at {endpoint or '<unset>'} answered nothing) and no DATAPREP_EMBED_MAX_INPUT_LENGTH "
-            "override is set — refusing to ingest, because chunks sized against a guessed cap are retracted "
-            "when the guess is wrong. Fix the embedding endpoint's discovery route (/info for tei, /v1/models "
-            "for vllm), or set DATAPREP_EMBED_MAX_INPUT_LENGTH to the cap it serves (the TEI image default "
-            "is 512)."
-        )
-    ceiling = embed_window_ceiling(window)
-    if ceiling is None:
-        raise EmbedWindowUnusableError(
-            f"the embed window ({window} tokens) cannot hold a minimum chunk after the "
-            f"{EMBED_INPUT_MARGIN}-token margin — refusing to ingest, chunks clamped to the window would "
-            "carry no retrievable content. Serve a larger per-input cap on the embedding endpoint, or "
-            "set DATAPREP_EMBED_MAX_INPUT_LENGTH to the cap it actually serves."
-        )
-    return ceiling
-
-
-# The TEI 422 shape: "Input validation error: `inputs` must have less than 512
-# tokens. Given: 516". The vLLM/OpenAI shape the pooling backend raises: "This
-# model's maximum context length is 4096 tokens. However, you requested 5000
-# tokens". Both classified by substring markers, the same lock-out decision as
-# the vLLM overflow markers above.
-# Both patterns are written lowercase: the classifier lowercases the haystack
-# first (the aggregated _overflow_message_from_exc body is already lowercase,
-# and TEI's "Given:" capitalizes in its raw form only).
-_EMBED_CAP_PATTERN = r"must have less than (\d+) tokens\. given: (\d+)"
-_EMBED_VLLM_CAP_PATTERN = r"maximum context length is (\d+) tokens.*?requested (\d+)"
-
-
-def classify_embed_failure(message: str) -> tuple[str | None, int | None, int | None]:
-    """Classify an embed-endpoint rejection into (class, cap, measured).
-
-    The TEI /embed 422 names the cap and the offending length in its message;
-    the vLLM pooling backend (the ROCm profile's embedding backend) names them
-    in its own context-length message. Parsing them here turns the drain's
-    "serving partial" into a diagnosable per-concept surface (issue #2844
-    requirement 4) — the failure row carries the class, the served cap and the
-    measured input, not just a raw 422 dump. The message may be the aggregated
-    haystack _overflow_message_from_exc builds (the body of openai/httpx
-    exceptions does not survive str()). Any unclassified failure answers
-    (None, None, None).
-    """
-    haystack = (message or "").lower()
-    m = re.search(_EMBED_CAP_PATTERN, haystack)
-    if m:
-        return "embed_input_too_long", int(m.group(1)), int(m.group(2))
-    m = re.search(_EMBED_VLLM_CAP_PATTERN, haystack)
-    if m:
-        return "embed_input_too_long", int(m.group(1)), int(m.group(2))
-    return None, None, None
-
-
-def render_embed_failure(message: str) -> str:
-    """The per-concept failure line for the ingestion log and the meta row.
-
-    A classified embed-cap rejection renders the class, the served cap and the
-    measured input with the remedy; anything else renders the message
-    verbatim (the classifier answered None — not an embed-cap failure, and
-    inventing one would misdirect the operator).
-    """
-    cls, cap, measured = classify_embed_failure(message)
-    if cls is None:
-        return message or "unknown"
-    return (
-        f"{cls}: the embed endpoint rejects inputs over {cap} tokens and this chunk measured {measured} "
-        f"(chunk + context prefix). The chunk size is clamped against the served cap since #2844 — if you "
-        f"still see this, the deployment's DATAPREP_EMBED_MAX_INPUT_LENGTH override (or the endpoint's served "
-        f"max_input_length) changed after the chunks were written; re-ingest rebuilds them at the clamped size."
-    )
-
-
-def _warn_on_contextual_model_mismatch(endpoint: str, window: int, named_model: str) -> None:
-    """Warn when the model the request names is not the model the endpoint lists first.
->>>>>>> origin/main
 
     Called only when discovery answered from the FIRST-listed entry while a
     model was named (the resolver's ``"first-listed"`` or ``"ambiguous"``
@@ -5522,7 +5301,8 @@ class GenieArangoDataprep(OpeaArangoDataprep):
                 # The per-batch surface (#2844 requirement 4): an embed-cap
                 # rejection renders classified (class + cap + measured) in the
                 # WARN row, so PARTIAL failures are diagnosable too — not just
-<<<<<<< HEAD
+                # the all-batches-failed refusal. Unclassified errors render
+                # verbatim (behavior-preserving passthrough).
                 # the all-batches-failed refusal. The body goes through the
                 # SAME aggregation the per-doc retry path uses
                 # (_overflow_message_from_exc): str() drops openai/httpx
@@ -5530,21 +5310,14 @@ class GenieArangoDataprep(OpeaArangoDataprep):
                 # rendering unclassified here. Unclassified errors render the
                 # aggregated body verbatim (the passthrough classifier
                 # leaves alone).
-=======
-                # the all-batches-failed refusal. Unclassified errors render
-                # verbatim (behavior-preserving passthrough).
->>>>>>> origin/main
                 logger.warning(f"Batch {current_batch_num} failed graph extraction: {ve}")
                 await self._write_ingestion_log(
                     input.file_id,
                     "WARN",
                     "Graph",
-<<<<<<< HEAD
+                    f"Batch {current_batch_num} skipped due to extraction error: {render_embed_failure(str(ve))}",
                     f"Batch {current_batch_num} skipped due to extraction error: "
                     f"{render_embed_failure(_overflow_message_from_exc(ve))}",
-=======
-                    f"Batch {current_batch_num} skipped due to extraction error: {render_embed_failure(str(ve))}",
->>>>>>> origin/main
                 )
 
                 async def _retry_round(round_label):

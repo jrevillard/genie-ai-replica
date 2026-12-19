@@ -148,17 +148,9 @@ gitlab_runner_instances: "{{ gitlab_runner_instances_by_host[inventory_hostname]
   fails loudly before any template is written.
 - **Missing token** — the per-instance assert fails on a `token_key` that does
   not resolve in the vault; it never renders a broken `config.toml`.
-<<<<<<< HEAD
 - **Cutover** (GitLab.com migration): the runners serve gitlab.com only —
   each host's list carries its single gitlab.com entry, and the legacy
   self-hosted instance is gone. `concurrent`/`limit` stay daemon-wide.
-=======
-- **Transition** (GitLab.com migration, 2026-11): the runners still serve
-  both the legacy self-hosted instance and gitlab.com;
-  `concurrent`/`limit` are daemon-wide and shared across the instances.
-  At cutover, remove the legacy instance entry from each host's list and
-  re-run the playbook.
->>>>>>> origin/main
 
 ### Security (group_vars/gitlab_runners/vars.yml)
 

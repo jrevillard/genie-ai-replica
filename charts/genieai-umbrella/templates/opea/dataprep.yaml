@@ -51,17 +51,10 @@ the retriever block's key (mismatch = zero rows for every BM25 query).
 Cross-block read, like ARANGO_GRAPH_NAME below. */ -}}
 {{- $tuningEnv := list
     (dict "name" "DATAPREP_COMPONENT_NAME" "value" ($opeaDataprep.dataprepComponentName | default "GENIE_DATAPREP_ARANGODB" | toString))
-<<<<<<< HEAD
     (dict "name" "DATAPREP_INGEST_CONCURRENCY" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.dataprepIngestConcurrency "default" "1")))
     (dict "name" "VLLM_MAX_MODEL_LEN" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.dataprepVllmMaxModelLen "default" "65536")))
     (dict "name" "DATAPREP_MAX_MODEL_LEN" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.dataprepMaxModelLen "default" "0")))
     (dict "name" "DATAPREP_EMBED_MAX_INPUT_LENGTH" "value" (include "genieai-umbrella.numEnvValue" (dict "value" $opeaDataprep.dataprepEmbedMaxInputLength "default" "0")))
-=======
-    (dict "name" "DATAPREP_INGEST_CONCURRENCY" "value" ($opeaDataprep.dataprepIngestConcurrency | default "1" | toString))
-    (dict "name" "VLLM_MAX_MODEL_LEN" "value" ($opeaDataprep.dataprepVllmMaxModelLen | default "65536" | toString))
-    (dict "name" "DATAPREP_MAX_MODEL_LEN" "value" ($opeaDataprep.dataprepMaxModelLen | default "0" | toString))
-    (dict "name" "DATAPREP_EMBED_MAX_INPUT_LENGTH" "value" ($opeaDataprep.dataprepEmbedMaxInputLength | default "0" | toString))
->>>>>>> origin/main
     (dict "name" "DATAPREP_RECOVERY_MAX_ATTEMPTS" "value" "30")
     (dict "name" "DATAPREP_RECOVERY_RETRY_SECONDS" "value" "10")
     (dict "name" "MODEL_DETECT_TTL" "value" "60")

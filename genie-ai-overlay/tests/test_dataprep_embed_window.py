@@ -207,7 +207,6 @@ class TestEmbedFailureClassification:
         assert cap == 4096
         assert measured == 5000
 
-<<<<<<< HEAD
     def test_multi_line_body_classifies(self):
         # The aggregated exception body may wrap the markers across lines: a
         # newline can land between any two words of the endpoint's message.
@@ -245,11 +244,6 @@ class TestEmbedFailureClassification:
         # The regression pin: the UN-aggregated form does not classify.
         assert dp_module.classify_embed_failure(str(exc))[0] is None
 
-=======
-    def test_unrelated_failure_answers_none(self):
-        assert dp_module.classify_embed_failure("connection reset by peer") == (None, None, None)
-
->>>>>>> origin/main
     def test_the_empty_graph_refusal_names_the_class_and_the_numbers(self):
         # The per-concept surface: the refusal message the meta row carries
         # must name the class, the cap and the measured length — not just the
@@ -258,7 +252,6 @@ class TestEmbedFailureClassification:
         rendered = dp_module.render_embed_failure(msg)
         assert "embed_input_too_long" in rendered
         assert "512" in rendered and "516" in rendered
-<<<<<<< HEAD
 
 
 @pytest.fixture(autouse=True)
@@ -409,5 +402,3 @@ class TestGraphBatchSizeRead:
         monkeypatch.setenv("DATAPREP_GRAPH_BATCH_SIZE", "10x")
         batch_size, _b, _w, _worst = dp_module._graph_reference_arithmetic()
         assert batch_size == 10  # no ValueError
-=======
->>>>>>> origin/main

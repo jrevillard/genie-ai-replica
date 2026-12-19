@@ -718,7 +718,7 @@
             "IfNotPresent",
             "Never"
           ],
-          "description": "Global pull-policy override for the service images; empty = follows the tag (mutable tags pull Always, pinned tags IfNotPresent), and a per-service services.<svc>.image.pullPolicy beats both."
+          "description": "Global pull-policy override for the service images; empty = follows the tag (every tag that is NOT a release version \u2014 MAJOR.MINOR or MAJOR.MINOR.PATCH, optionally v-prefixed and -prerelease/+build-suffixed \u2014 pulls Always, a release version pulls IfNotPresent), and a per-service services.<svc>.image.pullPolicy beats both."
         }
       },
       "additionalProperties": false

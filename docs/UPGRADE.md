@@ -362,6 +362,30 @@ No other surface changes: the traces, the logs (the fluentd driver's
 Compose label) and the dashboards shipped in this repository already named
 the backend `backend`.
 
+### Chart: every tag that is not a release version now pulls Always
+
+The chart's image pull policy used to treat only `main`, `latest` and
+`stable*` as mutable. A branch tag such as
+`feat-agentic-foundations-prd` therefore pulled `IfNotPresent` and kept
+serving whatever digest the first deploy cached — on the shared venue the
+agent image and the run-store migration hook Job both ran stale digests,
+the migration provisioned an OLD manifest and was deleted by its
+`hook-succeeded` policy, and the agent then refused every run. The rule is
+now inverted: ONLY a release version pulls `IfNotPresent`, and a release
+version is `MAJOR.MINOR` or `MAJOR.MINOR.PATCH`, each optionally prefixed
+with `v` and followed by a `-prerelease` / `+build` suffix (`v2.1.0`,
+`2.1.0`, `v2.1.0-rc.1`, `1.3`, `7.2-alpine`). Every other tag pulls
+`Always`. An explicit per-service or global `pullPolicy` still wins,
+unchanged.
+
+**No manual step required.** Only a tag that is neither `MAJOR.MINOR` nor
+`MAJOR.MINOR.PATCH` changes behaviour: a GENIE.AI branch tag (and a
+sha-suffixed branch tag) re-pulls on the next rollout instead of serving
+the cached digest. Pinned third-party images do not move — `redis:7.2-alpine`
+and the translation image's `1.3` keep `IfNotPresent`, so a mirrored,
+air-gapped or rate-limited registry still serves them from the node's
+cache.
+
 ## v3.1.1 → v3.1.2
 
 v3.1.2 fixes two deployment-blocking defects found live on 2026-11-26. No breaking change, no manual step.

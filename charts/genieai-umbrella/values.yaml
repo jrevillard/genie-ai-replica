@@ -90,9 +90,11 @@ global:
   # the public URLs).
   kubeletToolsMirror: ""
   # Global pull-policy override for the service images. Leave empty: the
-  # default follows the tag (mutable tags — main, latest, stable* — pull
-  # Always; a pinned tag pulls IfNotPresent), and a per-service
-  # services.<svc>.image.pullPolicy beats both.
+  # default follows the tag — every tag that is NOT a release version
+  # (`MAJOR.MINOR` or `MAJOR.MINOR.PATCH`, optionally v-prefixed and
+  # -prerelease/+build-suffixed) pulls Always, a release version pulls
+  # IfNotPresent — and a per-service services.<svc>.image.pullPolicy beats
+  # both.
   imagePullPolicy: ""
 
 # Drives chart-derived defaults (replica counts, data-tier topology,
@@ -1220,7 +1222,8 @@ services:
     # pullPolicy: read by this template directly (the service factory
     # reads it for the other services, where the per-service shape block
     # documents it). Empty = derived from the tag by the factory's
-    # helper (a mutable tag pulls Always, a pinned one does not).
+    # helper (every tag that is not a release version pulls Always; a
+    # release version pulls IfNotPresent).
     image: { repository: clamav/clamav, tag: "stable-debian", pullPolicy: "" }
     # Listener port. The template derives the Service port, the
     # NetworkPolicy rules, the tcpSocket probe ports, the helm-test
@@ -1274,7 +1277,8 @@ services:
     # pullPolicy: read by this template directly (the service factory
     # reads it for the other services, where the per-service shape block
     # documents it). Empty = derived from the tag by the factory's
-    # helper (a mutable tag pulls Always, a pinned one does not).
+    # helper (every tag that is not a release version pulls Always; a
+    # release version pulls IfNotPresent).
     # 7.2 is the last BSD-3-Clause line — Redis >= 7.4 re-licensed to
     # RSALv2/SSPLv1 (source-available), and the floating 7-alpine tag
     # crossed that line underneath us (issue #2241).

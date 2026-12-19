@@ -511,21 +511,22 @@ const cutLogText = (text) => {
 
 /**
  * The payload for an upstream-body log line: the parsed body when it is a
- * structured value (the same shape test the client-facing passthrough makes —
- * an array or a scalar is garbage, not an answer), else the raw text's
+ * structured value (the client-facing passthrough's own shape test — an
+ * array or a scalar is garbage, not an answer), else the raw text's
  * bounded prefix (a body that parsed to a falsy scalar says less than the
  * text it came from). A structured body larger than the bound logs its
  * stringified prefix. The cut never splits a surrogate pair. ONE home —
- * both agent entries log the same upstream refusals, and the bound must not
- * drift between them.
+ * every upstream-refusal branch that logs a body on either entry logs it
+ * here, so the shape test and the bound cannot drift between them.
  * @param {Object|null} parsed - The parsed upstream body (null when not JSON).
  * @param {string} text - The raw upstream body text.
  * @returns {Object|string}
  */
 const loggableUpstreamBody = (parsed, text) => {
-  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-    const full = JSON.stringify(parsed);
-    return full.length <= UPSTREAM_LOG_TEXT_CHARS ? parsed : cutLogText(full);
+  const structured = passthroughBody(parsed);
+  if (structured) {
+    const full = JSON.stringify(structured);
+    return full.length <= UPSTREAM_LOG_TEXT_CHARS ? structured : cutLogText(full);
   }
   return cutLogText(text);
 };
@@ -535,8 +536,9 @@ const loggableUpstreamBody = (parsed, text) => {
 // classify the same upstream refusal under different event names (the
 // misattribution this closes: an identity-provider outage read as a missing
 // budget knob). Any other body — the budget knob's own refusal, and one that
-// did not parse — keeps the consumers' catch-all run-surface name; when the
-// body parsed, the true error rides in the logged `body`.
+// did not parse — keeps the consumers' catch-all run-surface name; the true
+// error (the parsed body, or the unparseable text bounded) rides in the
+// logged `body`.
 const TYPED_503_EVENT_SUFFIXES = ['scope_unavailable', 'identity_provider_unavailable', 'lane_configuration_error'];
 
 /**

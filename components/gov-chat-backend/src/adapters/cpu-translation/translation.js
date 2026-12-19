@@ -267,7 +267,10 @@ class CpuTranslateBackend {
         // thread and model memory until process exit. During boot
         // (`initialized` false) the death path re-spawns nothing: the
         // failure is init()'s, which throws fast on the latch above.
-        this.worker.terminate().catch((terminateError) => {
+        // Promise.resolve: terminate() is a promise in worker_threads, but
+        // the rejection must be handled even when a caller's worker stub
+        // returns nothing.
+        Promise.resolve(this.worker.terminate()).catch((terminateError) => {
           // terminate() only rejects on an already-broken thread; the death
           // path still owns the recovery, so log and keep going.
           logger.warn(`[CPU-BACKEND] Worker terminate failed: ${terminateError.message}`);
@@ -560,7 +563,7 @@ class CpuTranslateBackend {
           if (this.worker) {
             // Same rejection class as the init-failure terminate: a broken
             // thread must not become an unhandled rejection.
-            this.worker.terminate().catch((terminateError) => {
+            Promise.resolve(this.worker.terminate()).catch((terminateError) => {
               logger.warn(`[CPU-BACKEND] Worker terminate failed: ${terminateError.message}`);
             });
           }

@@ -118,7 +118,8 @@ describe('createApp', () => {
       const app = createApp();
       const response = await request(app).get('/api/health');
       expect(response.status).toBe(200);
-      expect(response.body.translation).toEqual({ error: 'backend exploded' });
+      // The public endpoint gets a fixed marker; the detail stays in the log.
+      expect(response.body.translation).toEqual({ error: 'unavailable' });
     });
 
     it('surfaces the translation supervisor state in GET /api/health (#2842)', async () => {

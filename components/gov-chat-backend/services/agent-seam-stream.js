@@ -84,6 +84,12 @@ function createSeamStreamConsumer({ logPrefix, queryId, onEvent, onUsageRecord, 
      * @param {string} chunk
      */
     push(chunk) {
+      if (shouldStop && shouldStop()) {
+        // A stopped consumer takes no further input, newline or not: a
+        // newline-less chunk must not grow the buffer behind the latch.
+        buffer = '';
+        return;
+      }
       buffer += chunk;
       const lines = buffer.split('\n');
       buffer = lines.pop() || '';

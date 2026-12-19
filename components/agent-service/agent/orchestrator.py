@@ -1012,7 +1012,7 @@ class RequestOrchestrator:
         request timeout. A pause whose run never delivered an outcome can
         always be decided again. ``False`` means nothing matched (not
         consumed, foreign nonce, unknown id — or the write itself was
-        cancelled, so nothing was written): the callers treat it as a
+        cancelled, its outcome unobserved): the callers treat it as a
         no-op, never as an error. A store failure propagates — the
         callers log it and leave the record consumed, where the TTL
         erasure bounds the damage."""
@@ -1363,7 +1363,7 @@ class RequestOrchestrator:
                 # that ends with NO terminal (the client's disconnect
                 # cancelled it mid-flight) must not strand the decision —
                 # the re-arm makes the pause decidable again, exactly what
-                # the old BFF-side revert served. SHIELDED: the outer
+                # the old BFF-side revert served. STORM-PROOF: the outer
                 # cancellation has been consumed by this raise; a store
                 # write racing the unwind must still complete (a failed or
                 # cancelled re-arm logs and leaves the record consumed —

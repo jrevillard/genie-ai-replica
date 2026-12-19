@@ -107,10 +107,10 @@ async def await_through_cancellations(task: "asyncio.Task[bool]") -> tuple[bool 
     one abandons the wait before the write's outcome is in hand. The wait
     still ends when the TASK's own bound ends — the store client's
     per-call request timeout (``ARANGO_REQUEST_TIMEOUT_S`` on the client
-    the host builds, ``assembly.py``, at the gate's consume) — so a
-    caller parked here lives until the write resolves or errors, never
-    past it; handing this a task with no bound lets a wedged write park
-    the caller forever."""
+    ``build_pause_store`` builds in ``assembly.py``, shared by the gate's
+    consume and the re-arm) — so a caller parked here lives until the
+    write resolves or errors, never past it; handing this a task with no
+    bound lets a wedged write park the caller forever."""
     while True:
         try:
             value = await asyncio.shield(task)

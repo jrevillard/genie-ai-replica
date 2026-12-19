@@ -2286,6 +2286,38 @@ describe('ChatBotComponent', () => {
       expect(chatHistoryService.deleteMessage).toHaveBeenCalledWith('conv-1', 'm-b');
     });
 
+    it('the saved halves are deleted one after the other, never concurrently', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      const chatHistoryService = require('../../services/chatHistoryService');
+      let resolveFirst;
+      chatHistoryService.deleteMessage
+        .mockClear()
+        .mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              resolveFirst = () => resolve({ deleted: true });
+            })
+        )
+        .mockResolvedValue({ deleted: true });
+
+      vm.$store.commit('conversation/setConversationId', 'conv-1');
+      vm.$store.commit('conversation/setMessages', [
+        { sender: 'user', content: 'saved question', isSaved: true, serverId: 'm-u' },
+        { sender: 'bot', content: '', _query: 'saved question', isError: true, isSaved: true, serverId: 'm-b' }
+      ]);
+
+      await vm.retryAnswer(1);
+      await flushPromises();
+
+      // The second delete waits for the first: two concurrent writers of the
+      // conversation stats document make ArangoDB abort one.
+      expect(chatHistoryService.deleteMessage).toHaveBeenCalledTimes(1);
+      resolveFirst();
+      await flushPromises();
+      expect(chatHistoryService.deleteMessage).toHaveBeenCalledTimes(2);
+    });
+
     it('a retry whose borrowed scope can no longer be sent keeps the failed pair', async () => {
       const wrapper = createChatBotWrapper();
       const vm = wrapper.vm;

@@ -3204,13 +3204,16 @@ export default {
     // fallback. Unsaved halves exist only locally and are skipped.
     deleteSavedHalves(halves) {
       if (!this.conversationId) return;
+      // Captured once: the chain may outlive a conversation switch, and the
+      // halves belong to the conversation they were saved in.
+      const conversationId = this.conversationId;
       const ids = halves.filter((half) => half && half.isSaved && half.serverId).map((half) => half.serverId);
       // Chained, not parallel: every delete updates the conversation's stats
       // document, and two concurrent writers of it make ArangoDB abort one.
       ids.reduce(
         (chain, id) =>
           chain
-            .then(() => this.chatHistoryService.deleteMessage(this.conversationId, id))
+            .then(() => this.chatHistoryService.deleteMessage(conversationId, id))
             .catch((error) => console.warn('[ChatBotComponent] Stale saved turn not deleted:', error)),
         Promise.resolve()
       );

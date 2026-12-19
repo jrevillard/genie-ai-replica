@@ -429,37 +429,67 @@ describe('Locale consistency', () => {
   // so a Marshallese locale could not translate chat answers at all), and
   // the file's original commit is Mandinka throughout. Earlier waves wrote
   // parts of the file in Marshallese (a wrong-identity repair), Twi, Soninke
-  // and Manx; re-translating that bulk is a separate campaign. The pins here
-  // hold the ground this change recovered: the validation panel and the
-  // agent activity/pause captions (the subtrees the wrong-language waves
-  // wrote) must carry Mandinka-compatible orthography — no Marshallese
-  // macron vowels or combining diacritics, no Twi open vowels — and none
-  // of a class sample of the ASCII-only Marshallese vocabulary those
-  // leaves historically carried (macron-free words the character classes
-  // cannot see). The vocabulary list is class samples, not an exhaustive
-  // Marshallese classifier.
-  const FOREIGN_ORTHOGRAPHY = /[\u0101\u014D\u016B\u0157\u013C\u0146\u1E37\u1E47\u1E43\u025B\u0254]|\p{M}/u;
-  const MARSHALLESE_PANEL_VOCABULARY = /\b(bwebwenato|jerbal|jikin|aolep|riiti|kobban|etale|peij)\b/i;
-  const PINNED_IDENTITY_SUBTREES = ['okf.validation', 'chatbot.agentActivity', 'chatbot.agentPause'];
+  // and Manx; re-translating that bulk is a tracked campaign (#2959), and no
+  // Mandinka-capable engine is available yet. This guard freezes the debt
+  // instead of letting it drift: every foreign-language leaf of the WHOLE
+  // file is pinned by key in tests/i18n-locale-markers/man-locale-markers.json,
+  // shared with the mobile suite so the two cannot disagree on what
+  // "foreign" means. A NEW offender fails; a repaired leaf must leave the pin
+  // in the same change (the equality fails until it does), so the debt can
+  // only shrink.
+  const manMarkers = JSON.parse(
+    fs.readFileSync(
+      path.join(__dirname, '..', '..', '..', '..', 'tests', 'i18n-locale-markers', 'man-locale-markers.json'),
+      'utf8'
+    )
+  );
+  const MARKER_CLASSES = ['orthography', 'marshallese', 'manx', 'rawEnglish'];
+  const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const vocabularyRegex = (group) => new RegExp(`\\b(${group.words.map(escapeRegex).join('|')})\\b`, 'iu');
+  const MAN_ORTHOGRAPHY = new RegExp(manMarkers.orthography.regex, 'u');
+  const MAN_VOCABULARY = {
+    marshallese: vocabularyRegex(manMarkers.vocabulary.marshallese),
+    manx: vocabularyRegex(manMarkers.vocabulary.manx)
+  };
+  // The classification, in precedence order (a leaf is pinned under the
+  // first class that matches). The Dart twin in
+  // mobile/genie_ai_mobile/test/services/locale_consistency_test.dart runs
+  // the same order over the same data.
+  function classifyManLeaf(value, enValue) {
+    if (MAN_ORTHOGRAPHY.test(value)) return 'orthography';
+    if (MAN_VOCABULARY.marshallese.test(value)) return 'marshallese';
+    if (MAN_VOCABULARY.manx.test(value)) return 'manx';
+    if (typeof enValue === 'string' && value === enValue && value.length >= manMarkers.rawEnglishMinLength) {
+      return 'rawEnglish';
+    }
+    return null;
+  }
 
-  test("the man locale's validation panel and agent captions carry no foreign-language orthography", () => {
-    const offenders = [];
+  test('the man locale carries no foreign-language leaf beyond the pinned debt', () => {
     const man = getLocaleData('man');
-    for (const path of PINNED_IDENTITY_SUBTREES) {
-      const root = deepGet(man, path);
-      if (!root || typeof root !== 'object') {
-        offenders.push(`${path}: subtree missing — the pin is vacuous`);
-        continue;
+    const en = getLocaleData('en');
+    const manKeys = flattenKeys(man);
+    // FLOOR: a vacuous scan stays green. The file ships thousands of
+    // leaves; a loader or walker regression that finds a handful must fail
+    // here instead of passing with an empty offender set.
+    expect(manKeys.length).toBeGreaterThan(3000);
+    const seen = Object.fromEntries(MARKER_CLASSES.map((c) => [c, []]));
+    for (const key of manKeys) {
+      const cls = classifyManLeaf(deepGet(man, key), deepGet(en, key));
+      if (cls) seen[cls].push(key);
+    }
+    const pinned = manMarkers.debt.web;
+    const diff = [];
+    for (const cls of MARKER_CLASSES) {
+      const pin = new Set(pinned[cls]);
+      const now = new Set(seen[cls]);
+      for (const key of seen[cls]) {
+        if (!pin.has(key)) diff.push(`${cls}: NEW offender ${key}: ${deepGet(man, key).slice(0, 60)}`);
       }
-      for (const leafPath of flattenKeys(root)) {
-        const v = deepGet(root, leafPath);
-        if (FOREIGN_ORTHOGRAPHY.test(v)) {
-          offenders.push(`${path}.${leafPath}: foreign orthography: ${v.slice(0, 50)}`);
-        } else if (MARSHALLESE_PANEL_VOCABULARY.test(v)) {
-          offenders.push(`${path}.${leafPath}: Marshallese vocabulary: ${v.slice(0, 50)}`);
-        }
+      for (const key of pinned[cls]) {
+        if (!now.has(key)) diff.push(`${cls}: pinned but clean now ${key} — remove it from the pin`);
       }
     }
-    expect(offenders).toEqual([]);
+    expect(diff).toEqual([]);
   });
 });

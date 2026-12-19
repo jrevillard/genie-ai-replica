@@ -103,6 +103,7 @@ an unwired, undocumented directory is how the drift starts.
 | `config-validator/` | env coverage, e2e executed-set pin, tree gates (venue-origin, handle-locators, stray-copy) | CI `config:validate` |
 | `dependencies/` | licence-detector tests (`scripts/dependencies/` script) | CI `test:dependencies-scripts` |
 | `e2e/` | Playwright suite — NO CI resources (operator decision 2026-11-10) | local `tests/e2e/run/run-local-e2e.sh` |
+| `i18n-locale-markers/` | shared foreign-language marker vocabulary + the pinned man-locale debt, read by BOTH locale guards (`man-locale-markers.json`) | web `localeConsistency.test.js` (gov-chat-frontend) + mobile `locale_consistency_test.dart` |
 | `legacy/` | archived manual harnesses (2026-03 RAG parameter-grid sweep) — renamed off `*_test.py` so a bare pytest never collects them | nothing; revive manually if the grid sweep is needed |
 | `log-assertions/` | polyglot (js+py) log-assertion helpers from the admin-logs VL work — no runner wired | manual library |
 | `metrics-overhead/` | k6 metrics-overhead probe | manual / venue-only |

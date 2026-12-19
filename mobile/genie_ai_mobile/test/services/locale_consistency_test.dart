@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:genie_ai_mobile/i18n/locales/ar.dart';
@@ -106,6 +107,93 @@ const List<String> agentPauseKeys = [
   'decline',
   'decisionFailed',
 ];
+
+/// Shared marker vocabulary and pinned debt for the man (Mandinka) locale
+/// guards: the SAME data file the web suite reads
+/// (components/gov-chat-frontend/src/__tests__/localeConsistency.test.js),
+/// so the two suites cannot drift on what "foreign" means.
+const String _manMarkersPath =
+    '../../tests/i18n-locale-markers/man-locale-markers.json';
+const List<String> _markerClasses = [
+  'orthography',
+  'marshallese',
+  'manx',
+  'rawEnglish',
+];
+
+Map<String, dynamic> loadManMarkers() =>
+    jsonDecode(File(_manMarkersPath).readAsStringSync())
+        as Map<String, dynamic>;
+
+RegExp manOrthographyRegex(Map<String, dynamic> markers) =>
+    RegExp((markers['orthography'] as Map<String, dynamic>)['regex'] as String);
+
+RegExp manVocabularyRegex(Map<String, dynamic> markers, String group) {
+  final words =
+      ((markers['vocabulary'] as Map<String, dynamic>)[group]
+              as Map<String, dynamic>)['words']
+          as List;
+  return RegExp(
+    '\\b(${words.map((w) => RegExp.escape(w as String)).join('|')})\\b',
+    caseSensitive: false,
+  );
+}
+
+/// The classification, in precedence order (a leaf is pinned under the first
+/// class that matches) — the same order the web twin runs.
+String? classifyManLeaf(
+  String value,
+  dynamic enValue,
+  Map<String, dynamic> markers,
+  RegExp orthography,
+  RegExp marshallese,
+  RegExp manx,
+) {
+  if (orthography.hasMatch(value)) return 'orthography';
+  if (marshallese.hasMatch(value)) return 'marshallese';
+  if (manx.hasMatch(value)) return 'manx';
+  final minLength = markers['rawEnglishMinLength'] as int;
+  if (enValue is String && value == enValue && value.length >= minLength) {
+    return 'rawEnglish';
+  }
+  return null;
+}
+
+int countLeaves(dynamic node) {
+  if (node is Map) return node.values.fold(0, (sum, v) => sum + countLeaves(v));
+  return node is String ? 1 : 0;
+}
+
+Map<String, List<String>> scanManLeaves(
+  Map<String, dynamic> man,
+  Map<String, dynamic> en,
+  Map<String, dynamic> markers,
+) {
+  final orthography = manOrthographyRegex(markers);
+  final marshallese = manVocabularyRegex(markers, 'marshallese');
+  final manx = manVocabularyRegex(markers, 'manx');
+  final out = {for (final c in _markerClasses) c: <String>[]};
+  void walk(dynamic node, String path) {
+    if (node is Map) {
+      node.forEach(
+        (key, value) => walk(value, path.isEmpty ? '$key' : '$path.$key'),
+      );
+    } else if (node is String) {
+      final cls = classifyManLeaf(
+        node,
+        resolveDottedKey(en, path),
+        markers,
+        orthography,
+        marshallese,
+        manx,
+      );
+      if (cls != null) out[cls]!.add(path);
+    }
+  }
+
+  walk(man, '');
+  return out;
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -278,11 +366,9 @@ void main() {
       // or a known Manx vocabulary word means a foreign-language leaf came
       // back. The Manx words are class samples of the vocabulary the old
       // leaves carried, not an exhaustive Manx classifier.
-      final markers = RegExp('[āōūŗļņḷṇṃɛɔ\\u0300-\\u036F]');
-      final manxWords = RegExp(
-        '\\b(Cha nel|ry-akin|dooarsh|Ersooylt|Tagh|Jeeagh|fockley|chionyallagh|lhieggan)\\b',
-        caseSensitive: false,
-      );
+      final shared = loadManMarkers();
+      final markers = manOrthographyRegex(shared);
+      final manxWords = manVocabularyRegex(shared, 'manx');
       final bad = <String>[];
       void walk(dynamic node, String path) {
         if (node is Map) {
@@ -300,6 +386,38 @@ void main() {
       walk(manLocale, '');
       expect(bad, isEmpty, reason: 'foreign-language leaves found in man.dart');
     });
+
+    test(
+      'the man locale carries no foreign-language leaf beyond the pinned debt',
+      () {
+        // Whole-file ratchet, the mobile half of the web guard: every foreign
+        // leaf is pinned by key in the shared data file. A NEW offender fails;
+        // a repaired leaf must leave the pin in the same change (the equality
+        // fails until it does), so the debt can only shrink.
+        final markers = loadManMarkers();
+        final en = shippedLocales['en']!;
+        // FLOOR: a vacuous scan stays green; the file ships ~860 leaves.
+        expect(countLeaves(manLocale), greaterThan(800));
+        final seen = scanManLeaves(manLocale, en, markers);
+        final debt =
+            (markers['debt'] as Map<String, dynamic>)['mobile']
+                as Map<String, dynamic>;
+        final diff = <String>[];
+        for (final cls in _markerClasses) {
+          final pin = (debt[cls] as List).cast<String>().toSet();
+          final now = seen[cls]!.toSet();
+          for (final key in now.difference(pin)) {
+            diff.add('$cls: NEW offender $key');
+          }
+          for (final key in pin.difference(now)) {
+            diff.add(
+              '$cls: pinned but clean now $key — remove it from the pin',
+            );
+          }
+        }
+        expect(diff, isEmpty, reason: 'man locale debt drift');
+      },
+    );
 
     test(
       'the man locale okfBrowser block and recovered singles are translated (no raw English)',

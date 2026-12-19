@@ -357,12 +357,13 @@ void main() {
   testWidgets('a retry tap while a newer turn streams keeps the failed pair', (
     tester,
   ) async {
-    // The state guard's streaming leg is reachable: after the newer turn
-    // starts, auto-scroll clips the OLDER errored answer (its Retry with
-    // it) out of the viewport — a user scrolls back up and taps it
-    // mid-stream. The tap must be refused by the same send guards the
-    // composer runs: a bounced send must not take the failed question
-    // with it.
+    // The state guard's streaming state is reachable: the newer turn
+    // keeps the older errored answer (and its Retry) on screen — this
+    // transcript is short enough that nothing clips — and a tap on it
+    // mid-stream is exactly what the guard refuses (both the loading and
+    // the streaming flags are set). The tap must be refused by the same
+    // send guards the composer runs: a bounced send must not take the
+    // failed question with it.
     final c1 = StreamController<Uint8List>();
     final c2 = StreamController<Uint8List>();
     final mock = _RetryStreamMockClient(tree, [c1, c2]);

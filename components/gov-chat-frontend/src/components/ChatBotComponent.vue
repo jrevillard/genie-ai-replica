@@ -3177,6 +3177,10 @@ export default {
       if (scope) this.installScope(scope);
       try {
         await this.sendMessageFromText(q);
+      } catch (error) {
+        // An unexpected send error must not take the failed turn with it.
+        if (this.openMessages.length === afterSplice) this.restoreTurn(start, removed);
+        throw error;
       } finally {
         this.installScope(previous);
       }
@@ -3184,9 +3188,7 @@ export default {
       // flight) appended nothing: the failed turn goes back, and nothing
       // saved was deleted. Same contract as the mobile twin's retry.
       if (this.openMessages.length === afterSplice) {
-        const restored = [...this.openMessages];
-        restored.splice(start, 0, ...removed);
-        this.$store.commit('conversation/setMessages', restored);
+        this.restoreTurn(start, removed);
         return;
       }
       this.deleteSavedHalves(removed);
@@ -3195,6 +3197,14 @@ export default {
         // saw — the display text rides the same mechanism the composer uses.
         this.$store.commit('conversation/setMessageProperty', [this.openMessages.length - 2, 'content', display]);
       }
+    },
+
+    // Put a removed failed turn back where it was (the send refused, or it
+    // threw before appending anything).
+    restoreTurn(start, removed) {
+      const restored = [...this.openMessages];
+      restored.splice(start, 0, ...removed);
+      this.$store.commit('conversation/setMessages', restored);
     },
 
     // The saved halves of a retried turn are stale on the server: left

@@ -2313,9 +2313,30 @@ describe('ChatBotComponent', () => {
       // The second delete waits for the first: two concurrent writers of the
       // conversation stats document make ArangoDB abort one.
       expect(chatHistoryService.deleteMessage).toHaveBeenCalledTimes(1);
+      // A conversation switch while the chain runs must not retarget the
+      // remaining delete: the halves belong to the conversation they were
+      // saved in.
+      vm.$store.commit('conversation/setConversationId', 'conv-2');
       resolveFirst();
       await flushPromises();
       expect(chatHistoryService.deleteMessage).toHaveBeenCalledTimes(2);
+      expect(chatHistoryService.deleteMessage).toHaveBeenLastCalledWith('conv-1', 'm-b');
+    });
+
+    it('an unexpected send error restores the failed pair', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      vm.$store.commit('conversation/setConversationId', 'conv-1');
+      vm.$store.commit('conversation/setMessages', [
+        { sender: 'user', content: 'saved question', isSaved: true, serverId: 'm-u' },
+        { sender: 'bot', content: '', _query: 'saved question', isError: true, isSaved: true, serverId: 'm-b' }
+      ]);
+      jest.spyOn(vm, 'sendMessageFromText').mockRejectedValueOnce(new Error('boom'));
+
+      await expect(vm.retryAnswer(1)).rejects.toThrow('boom');
+
+      expect(vm.openMessages).toHaveLength(2);
+      expect(vm.openMessages[0].content).toBe('saved question');
     });
 
     it('a retry whose borrowed scope can no longer be sent keeps the failed pair', async () => {

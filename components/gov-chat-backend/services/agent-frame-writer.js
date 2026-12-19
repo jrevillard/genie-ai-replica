@@ -1059,11 +1059,7 @@ async function proxyAgentRun({
       // file's own 'end' path use — one suffix to grep on both entries.
       logger.error('AgentFrameWriter.agent_stream_ended_without_answer', { queryId });
     }
-    finishWithErrorFrame(
-      spoke ? SEAM_SPOKE_CUT_MESSAGE : SEAM_NO_ANSWER_MESSAGE,
-      'AGENT_STREAM_ERROR',
-      'interrupted'
-    );
+    finishWithErrorFrame(spoke ? SEAM_SPOKE_CUT_MESSAGE : SEAM_NO_ANSWER_MESSAGE, 'AGENT_STREAM_ERROR', 'interrupted');
   };
 
   // Multi-byte UTF-8 characters can split across chunk boundaries — decode on

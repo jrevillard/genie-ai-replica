@@ -114,6 +114,7 @@ describe('createApp', () => {
       const app = createApp({
         services: {
           translationService: {
+            translate: () => {},
             getBackendInfo: () => {
               throw new Error('backend exploded');
             }
@@ -130,6 +131,7 @@ describe('createApp', () => {
       const app = createApp({
         services: {
           translationService: {
+            translate: () => {},
             getBackendInfo: () => ({
               type: 'cpu',
               initialized: true,

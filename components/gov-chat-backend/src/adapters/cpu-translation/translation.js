@@ -232,7 +232,7 @@ class CpuTranslateBackend {
    * Terminate a worker without letting its rejection escape: terminate() is a
    * promise in worker_threads, and a stub may return nothing. The death path
    * still owns the recovery, so a failure is logged and dropped.
-   * @param {Object} [worker] - Defaults to the current worker.
+   * @param {import('worker_threads').Worker} [worker] - Defaults to the current worker.
    */
   terminateWorkerQuietly(worker = this.worker) {
     Promise.resolve(worker.terminate()).catch((terminateError) => {

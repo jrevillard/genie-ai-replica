@@ -36,7 +36,9 @@ def unstub_mocked_suite_for_this_suite():
     The restore is in ``pytest_runtest_teardown`` below, not in this
     fixture's teardown: a session fixture would restore only at session end,
     so a mocked suite collected AFTER the contracts would run against the
-    real packages.
+    real packages. Verify the ordering by hand with both directories in one
+    process (``pytest contracts/<one file> tests/<one file>``) and check that
+    a stub popped by the contracts is a MagicMock again in the mocked test.
     """
     global _POPPED
     _POPPED = _harness.unstub_mocked_modules()

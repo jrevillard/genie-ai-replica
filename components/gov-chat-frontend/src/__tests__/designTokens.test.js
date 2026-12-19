@@ -67,13 +67,14 @@ function vueFiles(dir, out = []) {
 const DS_DIR = path.join('components', 'ds');
 const CONFORMANCE_BASELINE = path.resolve(__dirname, 'designTokens.baseline.json');
 const SPACING_DECL =
-  /(?<![\w-])(gap|grid-gap|row-gap|column-gap|padding|padding-[a-z-]+|margin|margin-[a-z-]+)\s*:\s*([^;{}]+)(?=;|})/g;
+  /(?<![\w-])(gap|grid-gap|grid-(?:row|column)-gap|row-gap|column-gap|padding|padding-[a-z-]+|margin|margin-[a-z-]+)\s*:\s*([^;{}]+)(?=;|})/g;
 
 /** The value with every var(...) reference removed (balanced parentheses). */
 function withoutVar(value) {
   let out = '';
   for (let i = 0; i < value.length;) {
-    if (value.startsWith('var(', i)) {
+    // CSS function names are ASCII case-insensitive: VAR() is var().
+    if (/^var\(/i.test(value.slice(i, i + 4))) {
       let depth = 0;
       let j = i + 3;
       for (; j < value.length; j += 1) {
@@ -95,13 +96,15 @@ function withoutVar(value) {
 /** Violation keys (with duplicates) for one component source. */
 function scanComponent(rel, src) {
   const found = [];
+  // Comments and script strings are not markup (nor styles): a template
+  // comment, a raw-HTML print view or a CSS snippet built in script must not
+  // count as a bypass.
+  const noScript = src.replace(/<script[^>]*>[\s\S]*?<\/script>/g, '');
   if (!rel.startsWith(DS_DIR + path.sep)) {
-    // Comments and script strings are not markup: a template comment or a
-    // raw-HTML print view built in script must not count as a bypass.
-    const template = src.replace(/<script[^>]*>[\s\S]*?<\/script>/g, '').replace(/<!--[\s\S]*?-->/g, '');
+    const template = noScript.replace(/<!--[\s\S]*?-->/g, '');
     found.push(...Array.from(template.matchAll(/<button\b/g), () => `${rel} :: native-button`));
   }
-  for (const block of src.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)) {
+  for (const block of noScript.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)) {
     const css = block[1].replace(/\/\*[\s\S]*?\*\//g, '');
     for (const m of css.matchAll(SPACING_DECL)) {
       const value = m[2].trim();
@@ -240,6 +243,12 @@ describe('design tokens', () => {
     expect(scanComponent('components/Widget.vue', '<style>.x { gap: 4PX; }</style>')).toEqual([
       'components/Widget.vue :: spacing-px :: gap: 4PX'
     ]);
+    expect(scanComponent('components/Widget.vue', '<style>.x { grid-column-gap: 6px; }</style>')).toEqual([
+      'components/Widget.vue :: spacing-px :: grid-column-gap: 6px'
+    ]);
+    // A commented-out declaration and a case-insensitive VAR() are not bypasses.
+    expect(scanComponent('components/Widget.vue', '<style>/* gap: 6px; */</style>')).toEqual([]);
+    expect(scanComponent('components/Widget.vue', '<style>.x { gap: VAR(--space-xs, 4px); }</style>')).toEqual([]);
     expect(scanComponent('components/Widget.vue', '<style>.x { margin: var(--space-md) 6px; }</style>')).toEqual([
       'components/Widget.vue :: spacing-px :: margin: var(--space-md) 6px'
     ]);

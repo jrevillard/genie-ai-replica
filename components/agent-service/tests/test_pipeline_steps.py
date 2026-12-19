@@ -418,6 +418,45 @@ def test_a_cancelled_branch_propagates_cancellederror_never_an_error_terminal():
     asyncio.run(_scenario())
 
 
+def test_a_paused_branch_propagates_approvalrequired_never_a_survivor():
+    """The pause is a run outcome, never a skippable branch failure: a
+    branch whose dispatch raised ApprovalRequired re-raises the SAME
+    trigger out of the fan-out. The survivor filter must never bury it
+    behind a sibling's answer — the paused branch already cancelled the
+    run's token in ``loop._paused``, so a surviving result would run the
+    rest of the pipeline on a cancelled token and the operator would
+    never see the approval prompt."""
+
+    class PausingBranchModel(ScriptedModel):
+        async def complete(self, messages, tools, *, max_output_tokens=None, response_format=None, on_delta=None):
+            if "p-pause" in json.dumps(messages):
+                raise ApprovalRequired(name="deploy", arguments={})
+            return ModelTurn(content="sibling answer")
+
+    async def _scenario():
+        model = PausingBranchModel([])
+        base = _base_inputs(model)
+        spec = StepSpec(
+            name="search",
+            kind="fanout",
+            tools=(),
+            required=True,
+            budget=StepBudget(max_model_calls=4, wall_clock_share=0.3),
+        )
+        with pytest.raises(ApprovalRequired):
+            await run_fanout_step(
+                base,
+                spec,
+                _registry_with_two_tools(),
+                model,
+                None,
+                branches=("p-pause", "p-ok"),
+                branch_instruction="SEARCH",
+            )
+
+    asyncio.run(_scenario())
+
+
 def test_the_plan_step_carries_the_conversation_turns():
     """A pipeline step declared with carry_turns drives the loop with the
     run's re-bounded turns — the simple run carries the conversation; a

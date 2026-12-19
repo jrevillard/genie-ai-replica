@@ -335,14 +335,16 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
   // Retry-After header (the caller retries on it).
   const refusal = RUN_REFUSALS[status];
   if (refusal) {
-    const { parsed } = await readUpstreamBody(response.data, status);
+    const { text, parsed } = await readUpstreamBody(response.data, status);
     clearDeadline();
     // The typed 503s keep their own log events, the catch-all covers the
     // rest — the shared home's split (agent-run-contract.js), the same
     // body-conditional classification the streaming path makes. When the
-    // body parsed, the true error rides in the logged `body`.
+    // body parsed, the true error rides in the logged `body`; when it did
+    // not, the bounded raw text does (a typed status can carry a proxy's
+    // HTML page too — `body: null` would erase the only trace of the fault).
     const event = status === 503 ? runRefusal503LogEvent('AgentJsonResult', refusal.event, parsed) : refusal.event;
-    logger.warn(event, { queryId, body: parsed });
+    logger.warn(event, { queryId, body: loggableUpstreamBody(parsed, text) });
     const headersOut = {};
     if (status === 429 && response.headers?.['retry-after'] !== undefined) {
       headersOut['Retry-After'] = String(response.headers['retry-after']);

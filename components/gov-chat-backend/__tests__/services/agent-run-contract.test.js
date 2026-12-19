@@ -70,6 +70,13 @@ describe('loggableUpstreamBody', () => {
     expect(loggableUpstreamBody('', '""')).toBe('""');
   });
 
+  it('treats a parsed array as garbage, not a structured answer', () => {
+    // The passthrough's shape test rejects arrays; the logged body degrades
+    // the same way, to the raw text's bounded head.
+    const text = '[1,2,3]';
+    expect(loggableUpstreamBody([1, 2, 3], text)).toBe(text);
+  });
+
   it('bounds the text and never splits a surrogate pair at the cut', () => {
     expect(loggableUpstreamBody(null, 'a'.repeat(3000))).toHaveLength(2000);
     // The pair's high half would be the 2000th code unit: dropped, not logged.
@@ -77,5 +84,15 @@ describe('loggableUpstreamBody', () => {
     const logged = loggableUpstreamBody(null, straddling);
     expect(logged).toHaveLength(1999);
     expect(/[\uD800-\uDBFF]$/.test(logged)).toBe(false);
+  });
+
+  it('bounds a structured body that stringifies past the limit', () => {
+    // An unverified upstream cannot push its whole 64 KiB parse into the log:
+    // past the bound the stringified form is logged, cut surrogate-safe.
+    const parsed = { message: 'x'.repeat(3000) };
+    const logged = loggableUpstreamBody(parsed, JSON.stringify(parsed));
+    expect(typeof logged).toBe('string');
+    expect(logged).toHaveLength(2000);
+    expect(logged.startsWith('{"message":"xxx')).toBe(true);
   });
 });

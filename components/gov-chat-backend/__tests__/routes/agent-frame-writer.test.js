@@ -966,6 +966,28 @@ describe('POST /api/queries/stream — pre-stream refusals (JSON, before any SSE
     );
   });
 
+  it('a non-JSON body at a typed status rides the log as text, never null', async () => {
+    // The typed branches log through the same bounded home as the catch-all:
+    // an HTML proxy page at a typed status keeps its diagnostic in the log
+    // (`body: null` would erase the only trace of the fault).
+    setupAgentQuery();
+    const html = '<html>service unavailable at 10.0.0.5:8000</html>';
+    axios.post.mockResolvedValue({ status: 503, headers: {}, data: dataStream(html) });
+
+    const response = await authPost('/api/queries/stream', {
+      sessionId: 's1',
+      messages: [{ role: 'user', content: 'hello' }]
+    });
+
+    expect(response.status).toBe(503);
+    expect(response.body).toEqual({ error: 'budget_configuration_missing' });
+    const { logger } = require('../mocks/shared-lib');
+    expect(logger.warn).toHaveBeenCalledWith(
+      'AgentFrameWriter.run_surface_unconfigured',
+      expect.objectContaining({ body: html })
+    );
+  });
+
   it('a connect failure before the stream answers 502 with the masked message, raw text in the log', async () => {
     // The transport text names the agent service's internal host and port —
     // masked for the client, kept in the log (the rationale lives at

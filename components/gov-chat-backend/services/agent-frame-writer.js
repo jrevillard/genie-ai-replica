@@ -495,17 +495,19 @@ async function proxyAgentRun({
     return res.status(403).json(passthroughBody(parsed) || { error: 'scope_refused' });
   }
   if (status === 503) {
-    const { left, parsed } = await readRefusalBody(status);
+    const { left, text, parsed } = await readRefusalBody(status);
     if (left) {
       return;
     }
     // The typed 503s keep their own log events, the catch-all covers the
     // rest — ONE home for the split (agent-run-contract.js), so the same
     // body classifies the same way on both consumers. When the body parsed,
-    // the true error rides in the logged `body`.
+    // the true error rides in the logged `body`; when it did not, the
+    // bounded raw text does (a typed status can carry a proxy's HTML page
+    // too — `body: null` would erase the only trace of the fault).
     logger.warn(runRefusal503LogEvent('AgentFrameWriter', 'AgentFrameWriter.run_surface_unconfigured', parsed), {
       queryId,
-      body: parsed
+      body: loggableUpstreamBody(parsed, text)
     });
     streamFinished = true;
     return res.status(503).json(passthroughBody(parsed) || { error: 'budget_configuration_missing' });
@@ -514,11 +516,11 @@ async function proxyAgentRun({
     // A malformed run request is a request problem, not an outage — the
     // upstream's validation answer passes through (the fallback names it as
     // the BFF's own invalid request).
-    const { left, parsed } = await readRefusalBody(status);
+    const { left, text, parsed } = await readRefusalBody(status);
     if (left) {
       return;
     }
-    logger.warn('AgentFrameWriter.run_request_invalid', { queryId, body: parsed });
+    logger.warn('AgentFrameWriter.run_request_invalid', { queryId, body: loggableUpstreamBody(parsed, text) });
     streamFinished = true;
     return res.status(422).json(passthroughBody(parsed) || { error: 'invalid_run_request' });
   }
@@ -533,11 +535,11 @@ async function proxyAgentRun({
     // routing fault, and the catch-all below classifies it honestly
     // instead of borrowing the gate's client-facing meaning (the same
     // split agent-json-result.js makes).
-    const { left, parsed } = await readRefusalBody(status);
+    const { left, text, parsed } = await readRefusalBody(status);
     if (left) {
       return;
     }
-    logger.warn('AgentFrameWriter.pause_gate_refused', { queryId, status, body: parsed });
+    logger.warn('AgentFrameWriter.pause_gate_refused', { queryId, status, body: loggableUpstreamBody(parsed, text) });
     streamFinished = true;
     return res.status(status).json(passthroughBody(parsed) || { error: 'resume_refused' });
   }

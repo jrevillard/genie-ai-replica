@@ -495,30 +495,39 @@ function createAgentRunAttribution({ queryService, queryId, logPrefix, gate }) {
  */
 const passthroughBody = (parsed) => (parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null);
 
-// The text fallback's bound in a logged upstream body. A parsed body logs
-// whole (structured, and the pre-existing shape); the raw text is the one
-// that can run to readUpstreamBody's 64 KiB cap (an HTML error page), and
-// the head is what names the fault.
+// The bound of a logged upstream body. The raw text is the one that can run
+// to readUpstreamBody's 64 KiB cap (an HTML error page), and the head is
+// what names the fault; a parsed body rides the same bound once stringified,
+// so an unverified upstream cannot push its whole 64 KiB into the log.
 const UPSTREAM_LOG_TEXT_CHARS = 2000;
+
+// The surrogate-safe cut: a cut between a surrogate pair leaves a lone high
+// surrogate, which serializes as mojibake in the log sink — drop it, one
+// code unit short.
+const cutLogText = (text) => {
+  const cut = text.slice(0, UPSTREAM_LOG_TEXT_CHARS);
+  return /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut;
+};
 
 /**
  * The payload for an upstream-body log line: the parsed body when it is a
- * structured value, else the raw text's bounded prefix (a body that parsed
- * to a falsy scalar says less than the text it came from). The cut never
- * splits a surrogate pair. ONE home — both agent entries log the same
- * upstream refusals, and the bound must not drift between them.
+ * structured value (the same shape test the client-facing passthrough makes —
+ * an array or a scalar is garbage, not an answer), else the raw text's
+ * bounded prefix (a body that parsed to a falsy scalar says less than the
+ * text it came from). A structured body larger than the bound logs its
+ * stringified prefix. The cut never splits a surrogate pair. ONE home —
+ * both agent entries log the same upstream refusals, and the bound must not
+ * drift between them.
  * @param {Object|null} parsed - The parsed upstream body (null when not JSON).
  * @param {string} text - The raw upstream body text.
  * @returns {Object|string}
  */
 const loggableUpstreamBody = (parsed, text) => {
-  if (parsed && typeof parsed === 'object') {
-    return parsed;
+  if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+    const full = JSON.stringify(parsed);
+    return full.length <= UPSTREAM_LOG_TEXT_CHARS ? parsed : cutLogText(full);
   }
-  const cut = text.slice(0, UPSTREAM_LOG_TEXT_CHARS);
-  // A cut between a surrogate pair leaves a lone high surrogate, which
-  // serializes as mojibake in the log sink: drop it, one code unit short.
-  return /[\uD800-\uDBFF]$/.test(cut) ? cut.slice(0, -1) : cut;
+  return cutLogText(text);
 };
 
 // The typed 503 refusal bodies the agent service answers, each keeping a log

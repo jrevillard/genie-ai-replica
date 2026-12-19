@@ -689,11 +689,22 @@ class TranslationService {
    *   undefined are both "no options".
    * @param {AbortSignal} [options.signal] - The caller's abort (#2940: the
    *   streaming relay hands the leg's signal over). It is joined into the
-   *   deadline's on the CREATOR path only: the caller's abort stops the work
-   *   the same way the deadline does. A waiter does not own the shared work —
+   *   deadline's on the CREATOR path only: the caller's abort stops the
+   *   work the way the deadline does. A waiter does not own the shared work —
    *   the same rule its deadline already follows — so its signal is not
    *   threaded into it, and a waiter's abort cannot stop a translation
    *   another live caller still waits for.
+   *
+   *   Two known bounds, accepted as documentation rather than widened here:
+   *   the CPU backend's translate takes no options (only the GPU backend
+   *   honors the signal — on a CPU-selected deployment the in-flight unit's
+   *   ONNX work runs to completion; the relay's post-abort scheduling guard
+   *   still holds everywhere), and the join widens the deadline's own
+   *   in-flight exposure (#2878): two concurrent streams whose units share
+   *   one in-flight key see the creator's leg abort stop the shared work,
+   *   and the live waiter's unit goes out in English with the failure
+   *   latch — a bounded window over identical unit text, and a completed
+   *   translation becomes a cache hit.
    * @returns {Promise<string>} The translated markdown content as a string.
    */
   async _translateMarkdownWithPair(markdownContent, pair, options) {

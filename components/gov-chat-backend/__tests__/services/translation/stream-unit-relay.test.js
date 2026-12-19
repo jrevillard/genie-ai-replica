@@ -18,7 +18,12 @@ const { createStreamUnitRelay } = require('../../../services/translation/stream-
 
 // The relay commits complete units (sentence boundaries) to the translator;
 // 'Bonjour. ' and 'Au revoir. ' each carry one, 'Bonjour, je' carries none.
-const liveRes = () => ({ writableEnded: false, write: jest.fn() });
+// The write mock records every frame so a test can assert what reached the
+// client.
+const liveRes = () => {
+  const frames = [];
+  return { writableEnded: false, write: jest.fn((s) => frames.push(s)), frames };
+};
 
 describe('stream-unit-relay abort signal (#2940)', () => {
   it('hands the caller abort signal to the translator it schedules', async () => {
@@ -59,8 +64,9 @@ describe('stream-unit-relay abort signal (#2940)', () => {
           })
       )
       .mockResolvedValue('Au revoir.');
+    const res = liveRes();
     const relay = createStreamUnitRelay({
-      res: liveRes(),
+      res,
       translator: { translate },
       targetLanguage: 'FR',
       queryId: 'q1',
@@ -76,5 +82,36 @@ describe('stream-unit-relay abort signal (#2940)', () => {
     await relay.flush();
 
     expect(translate).toHaveBeenCalledTimes(1);
+    // The unit scheduled after the break is not dropped: it goes out in
+    // English while the response still accepts frames — the answer keeps
+    // its tail, no model call spent on it.
+    expect(res.frames.some((frame) => frame.includes('Au revoir.'))).toBe(true);
+  });
+
+  it('flush after the abort writes the buffered tail, never a model call', async () => {
+    // The deadline-abort terminal flushes with the response still open and
+    // an uncommitted remainder in the buffer (the stream stopped
+    // mid-sentence). Scheduling the remainder through the chain would skip
+    // it on the aborted guard and the client would lose every byte after
+    // the last committed sentence — the flush writes it out instead.
+    const controller = new AbortController();
+    const translate = jest.fn(async () => 'never');
+    const res = liveRes();
+    const relay = createStreamUnitRelay({
+      res,
+      translator: { translate },
+      targetLanguage: 'FR',
+      queryId: 'q1',
+      signal: controller.signal
+    });
+
+    relay.onChunk('Sentence one. '); // commits, written translated
+    await relay.flush();
+    controller.abort();
+    relay.onChunk('Sentence two'); // no boundary yet: buffered
+    await relay.flush();
+
+    expect(translate).toHaveBeenCalledTimes(1);
+    expect(res.frames.some((frame) => frame.includes('Sentence two'))).toBe(true);
   });
 });

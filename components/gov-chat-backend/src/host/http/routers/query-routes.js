@@ -809,11 +809,13 @@ module.exports = (queryService) => {
       // (transport, setup, the database) never reaches the client with
       // its raw text: the lane's user-facing sentence answers. The
       // sentence turns on what the CLIENT HOLDS — the same discrimination
-      // the stream-error handler applies (#2938): the awaited agentic run
-      // (proxyAgentRun) streams SSE frames inside this try, so a failure
-      // that escapes it can hit a client that already holds part of an
-      // answer — the branch is a net for that escape, not a claim that
-      // the legacy awaits cannot reach it.
+      // the stream-error handler applies (#2938). The discrimination here
+      // is honest only for the legacy bindings: the awaited agentic run
+      // (proxyAgentRun) streams SSE frames inside this try but owns its
+      // own frame state, so an escape from it answers the no-answer
+      // sentence — the frame writer already answers its own delivered /
+      // nothing wording on its paths, and its rethrow reaching this catch
+      // is the net, not the wording's owner.
       const message = upstreamAnswered(error)
         ? error.message
         : streamFailureMessage(clientHoldsAnswer(streamRelay, fullResponseText));

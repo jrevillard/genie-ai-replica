@@ -31,10 +31,12 @@ const { writeSSEFrame } = require('../sse-frame');
  *   (log-facing only; the value is caller-controlled and never logged raw).
  * @param {string} params.queryId - Log correlation.
  * @param {AbortSignal} [params.signal] - The leg's abort signal. When the
- *   stream breaks (an upstream error, a client disconnect) the owner aborts
- *   it: units scheduled after the break skip the model call entirely, and the
- *   in-flight unit's call is aborted through the translator (#2940) — a
- *   translation must never spend a model call on a dead response.
+ *   stream breaks (an upstream error, a client disconnect) or the leg
+ *   aborts (the deadline terminal), the owner aborts it: the in-flight
+ *   unit's call is aborted through the translator (#2940) — a translation
+ *   must never spend a model call on a dead response — and units scheduled
+ *   after the abort skip the model call and go out in English while the
+ *   response still accepts frames, so the answer keeps its tail.
  * @returns {Object} `{ onChunk, flush, hasDeliveredContent }`.
  */
 function createStreamUnitRelay({ res, translator, targetLanguage, queryId, signal }) {
@@ -72,7 +74,17 @@ function createStreamUnitRelay({ res, translator, targetLanguage, queryId, signa
   const scheduleUnitTranslation = (content, separator) => {
     translationChain = translationChain.then(async () => {
       if (res.writableEnded) return;
-      if (signal?.aborted) return;
+      if (signal?.aborted) {
+        // The leg aborted after the unit was scheduled (a deadline terminal
+        // that flushes with the response still open, a stream that broke
+        // between commits): the unit goes out in English rather than being
+        // dropped — the answer keeps its tail. The translator is not asked
+        // (#2940), and on a broken stream writeChunk no-ops on the ended
+        // response. The failure latch is untouched: an abort is not a
+        // translation failure.
+        writeChunk(`${content}${separator}`);
+        return;
+      }
       if (failed) {
         // The translation failed for an earlier unit: the answer stays in
         // English for the remainder, so the unit goes out as it is. The

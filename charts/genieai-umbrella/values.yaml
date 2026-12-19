@@ -269,20 +269,51 @@ gateway-helm:
   # probe exceeds 1 s three times (liveness failureThreshold defaults to 3 —
   # not declared upstream) and the graceful restart drops gateway leadership
   # — 73 restarts in 2.7 days, a kill every ~33-55 min, and the same bursts
-  # restarted the data-plane proxies mid-E2E-run. 3 s absorbs the bursts; a
+  # restarted the data-plane proxies mid-E2E-run. 5 s absorbs the bursts; a
   # genuinely hung controller still restarts within three liveness periods
   # (~60 s). The partial overrides merge over the subchart's defaults (helm
   # deep-merges maps): paths, periods and thresholds stay upstream's — side
   # effect: the startup probe's period is 1 s, so its effective period
-  # becomes 3 s and the startup allowance grows accordingly (benign).
+  # becomes 5 s and the startup allowance grows accordingly (benign).
   deployment:
     envoyGateway:
       startupProbe:
-        timeoutSeconds: 3
+        timeoutSeconds: 5
       livenessProbe:
-        timeoutSeconds: 3
+        timeoutSeconds: 5
       readinessProbe:
-        timeoutSeconds: 3
+        timeoutSeconds: 5
+  # The DATA PLANE's probe timeouts (the EnvoyProxy default this chart's
+  # EnvoyGateway config carries — the proxy pods the controller provisions
+  # per Gateway, which the deployment.* block above does NOT reach). Nothing
+  # configured them: the live data plane served liveness timeout 1 s
+  # failureThreshold 3 and readiness timeout 1 s failureThreshold 1, and the
+  # same loaded-node bursts restarted the proxies in the middle of an E2E
+  # run (measured on the shared 16-core venue, load 18-20). The patch is a
+  # strategic merge on the proxy Deployment, applied by the controller;
+  # thresholds stay upstream's — only the timeouts move. The shape is the
+  # EnvoyProxy CRD's own `provider.kubernetes.envoyDeployment.patch`
+  # ({type, value}), the same field the subchart writes for the rate-limit
+  # deployment's pull policy.
+  config:
+    envoyGateway:
+      envoyProxy:
+        provider:
+          type: Kubernetes
+          kubernetes:
+            envoyDeployment:
+              patch:
+                type: StrategicMerge
+                value:
+                  spec:
+                    template:
+                      spec:
+                        containers:
+                          - name: envoy
+                            livenessProbe:
+                              timeoutSeconds: 5
+                            readinessProbe:
+                              timeoutSeconds: 5
 
 ingress:
   # Create the cluster-scoped GatewayClass. Cluster-scoped singleton:
@@ -992,9 +1023,9 @@ services:
       # read by the backend.
     pvc: null
     probes:
-      readiness: { httpGet: { path: /api/health, port: http }, initialDelaySeconds: 10, periodSeconds: 10 }
-      liveness:  { httpGet: { path: /api/health, port: http }, initialDelaySeconds: 30, periodSeconds: 30 }
-      startup:   { httpGet: { path: /api/health, port: http }, initialDelaySeconds: 5, failureThreshold: 12 }
+      readiness: { httpGet: { path: /api/health, port: http }, initialDelaySeconds: 10, periodSeconds: 10, timeoutSeconds: 5 }
+      liveness:  { httpGet: { path: /api/health, port: http }, initialDelaySeconds: 30, periodSeconds: 30, timeoutSeconds: 5 }
+      startup:   { httpGet: { path: /api/health, port: http }, initialDelaySeconds: 5, failureThreshold: 12, timeoutSeconds: 5 }
     podDisruptionBudget: { minAvailable: 1 }
 
   frontend:
@@ -1047,8 +1078,8 @@ services:
     secrets: []
     pvc: null
     probes:
-      readiness: { httpGet: { path: /health, port: http }, initialDelaySeconds: 5, periodSeconds: 10 }
-      liveness:  { httpGet: { path: /health, port: http }, initialDelaySeconds: 30, periodSeconds: 30 }
+      readiness: { httpGet: { path: /health, port: http }, initialDelaySeconds: 5, periodSeconds: 10, timeoutSeconds: 5 }
+      liveness:  { httpGet: { path: /health, port: http }, initialDelaySeconds: 30, periodSeconds: 30, timeoutSeconds: 5 }
     # prod scales this service to 2 replicas for zero-downtime rolling
     # updates — a budget with no PDB lets a voluntary disruption take
     # BOTH at once, which is the exact outage the second replica exists
@@ -1169,8 +1200,8 @@ services:
     command: ["node"]
     args: ["src/server.js"]
     probes:
-      readiness: { httpGet: { path: /health, port: http }, initialDelaySeconds: 10, periodSeconds: 10 }
-      liveness:  { tcpSocket: { port: http }, initialDelaySeconds: 30, periodSeconds: 30 }
+      readiness: { httpGet: { path: /health, port: http }, initialDelaySeconds: 10, periodSeconds: 10, timeoutSeconds: 5 }
+      liveness:  { tcpSocket: { port: http }, initialDelaySeconds: 30, periodSeconds: 30, timeoutSeconds: 5 }
     # Same prod-2-replica reasoning as frontend: minAvailable 1.
     podDisruptionBudget: { minAvailable: 1 }
 
@@ -1215,8 +1246,8 @@ services:
       # here would either be dead (the template overrides it) or would
       # win over the derivation, and the probe would then dial a port
       # the pod does not listen on.
-      readiness: { tcpSocket: {}, initialDelaySeconds: 60, periodSeconds: 30 }
-      liveness:  { tcpSocket: {}, initialDelaySeconds: 120, periodSeconds: 60, failureThreshold: 5 }
+      readiness: { tcpSocket: {}, initialDelaySeconds: 60, periodSeconds: 30, timeoutSeconds: 5 }
+      liveness:  { tcpSocket: {}, initialDelaySeconds: 120, periodSeconds: 60, failureThreshold: 5, timeoutSeconds: 5 }
       # The upstream entrypoint starts freshclam (which downloads the
       # ~200 MB CVD signature set) and only then opens the clamd
       # listener: the tcpSocket probe fails for the whole download, and
@@ -1225,7 +1256,7 @@ services:
       # pod restarts from zero — a crash loop. The startup probe covers
       # the download window (30 × 10 s = 5 min) and suspends the
       # liveness/readiness probes until the listener answers.
-      startup:  { tcpSocket: {}, failureThreshold: 30, periodSeconds: 10 }
+      startup:  { tcpSocket: {}, failureThreshold: 30, periodSeconds: 10, timeoutSeconds: 5 }
     podDisruptionBudget: null
     # Egress to the ClamAV signature-distribution network on 80/443.
     # `database.clamav.net` is a CNAME-to-A round-robin and the IP set

@@ -24,8 +24,8 @@ suffix (this image has no slim build). */ -}}
     "resources" (dict "requests" (dict "cpu" "200m" "memory" "512Mi") "limits" (dict "cpu" "1" "memory" "2Gi"))
     "env" (include "genieai-umbrella.envRowsDedupe" (concat $piiTuningEnv $opeaEnvRows | toJson) | fromJsonArray)
     "probes" (dict
-      "readiness" (dict "httpGet" (dict "path" "/ready" "port" 8000) "initialDelaySeconds" 20 "periodSeconds" 30 "failureThreshold" 4)
-      "liveness"  (dict "httpGet" (dict "path" "/ready" "port" 8000) "initialDelaySeconds" 120 "periodSeconds" 30 "failureThreshold" 3)
+      "readiness" (dict "httpGet" (dict "path" "/ready" "port" 8000) "initialDelaySeconds" 20 "periodSeconds" 30 "failureThreshold" 4 "timeoutSeconds" 5)
+      "liveness"  (dict "httpGet" (dict "path" "/ready" "port" 8000) "initialDelaySeconds" 120 "periodSeconds" 30 "failureThreshold" 3 "timeoutSeconds" 5)
     )
 -}}
 {{- $valsServices := $vals.services | default dict -}}

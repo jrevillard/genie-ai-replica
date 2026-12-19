@@ -48,9 +48,9 @@ image) or a digest. The default is unchanged. */ -}}
     "resources" (dict "requests" (dict "cpu" "200m" "memory" "256Mi") "limits" (dict "cpu" "2" "memory" "2Gi"))
     "env" (include "genieai-umbrella.envRowsDedupe" (concat $urls $secretEnv $opeaEnvRows | toJson) | fromJsonArray)
     "probes" (dict
-      "readiness" (dict "tcpSocket" (dict "port" 8000) "periodSeconds" 15)
-      "liveness"  (dict "tcpSocket" (dict "port" 8000) "initialDelaySeconds" 60 "periodSeconds" 30)
-      "startup"   (dict "tcpSocket" (dict "port" 8000) "failureThreshold" 30 "periodSeconds" 10)
+      "readiness" (dict "tcpSocket" (dict "port" 8000) "periodSeconds" 15 "timeoutSeconds" 5)
+      "liveness"  (dict "tcpSocket" (dict "port" 8000) "initialDelaySeconds" 60 "periodSeconds" 30 "timeoutSeconds" 5)
+      "startup"   (dict "tcpSocket" (dict "port" 8000) "failureThreshold" 30 "periodSeconds" 10 "timeoutSeconds" 5)
     )
 -}}
 {{- /* The service map is rebuilt rather than mutated in place: a

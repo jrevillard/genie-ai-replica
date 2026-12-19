@@ -45,9 +45,9 @@ variant suffix (this image has no slim build). */ -}}
     "resources" (dict "requests" (dict "cpu" "100m" "memory" "256Mi") "limits" (dict "cpu" "1" "memory" "1Gi"))
     "env" (include "genieai-umbrella.envRowsDedupe" (concat $urls $secretEnv $opeaEnvRows | toJson) | fromJsonArray)
     "probes" (dict
-      "readiness" (dict "httpGet" (dict "path" "/health" "port" 6000) "periodSeconds" 15)
-      "liveness"  (dict "httpGet" (dict "path" "/health" "port" 6000) "initialDelaySeconds" 60 "periodSeconds" 30)
-      "startup"   (dict "httpGet" (dict "path" "/health" "port" 6000) "failureThreshold" 30 "periodSeconds" 10)
+      "readiness" (dict "httpGet" (dict "path" "/health" "port" 6000) "periodSeconds" 15 "timeoutSeconds" 5)
+      "liveness"  (dict "httpGet" (dict "path" "/health" "port" 6000) "initialDelaySeconds" 60 "periodSeconds" 30 "timeoutSeconds" 5)
+      "startup"   (dict "httpGet" (dict "path" "/health" "port" 6000) "failureThreshold" 30 "periodSeconds" 10 "timeoutSeconds" 5)
     )
 -}}
 {{- /* The service map is rebuilt rather than mutated in place: a

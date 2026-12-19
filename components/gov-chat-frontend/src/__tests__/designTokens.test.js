@@ -259,8 +259,13 @@ describe('design tokens', () => {
       // A commented-out declaration and a case-insensitive VAR() are not bypasses.
       ['<style>/* gap: 6px; */</style>', []],
       ['<style>.x { gap: VAR(--space-xs, 4px); }</style>', []],
-      // toLowerCase() can change a string's length (İ); indices must still align.
-      ['<style>.x { gap: İ var(--space-xs, 4px); }</style>', []]
+      // toLowerCase() can change a string's length (İ): a lowered copy indexed
+      // with the original offsets would swallow the px after the var() and miss
+      // this bypass entirely.
+      [
+        '<style>.x { gap: İ var(--space-xs) 4px; }</style>',
+        ['components/Widget.vue :: spacing-px :: gap: İ var(--space-xs) 4px']
+      ]
     ];
     for (const [src, expected] of cases) {
       expect(scanComponent('components/Widget.vue', src)).toEqual(expected);

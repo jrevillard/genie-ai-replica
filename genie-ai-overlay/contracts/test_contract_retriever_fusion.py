@@ -369,8 +369,9 @@ def test_the_conftest_unstub_clears_every_importable_mocked_stub(monkeypatch, re
     monkeypatch.setitem(sys.modules, "no_such_package_2966.sub", MagicMock())
 
     popped = _harness.unstub_mocked_modules()
-    # LIFO finalizers: this runs before monkeypatch's undo (registered earlier),
-    # so the stubs the helper popped are back for the rest of the session.
+    # LIFO finalizers: this runs before monkeypatch's undo (registered
+    # earlier), so the restore is itself undone and the stubs do not leak
+    # into the session.
     request.addfinalizer(lambda: sys.modules.update(popped))
 
     assert "colorsys" in popped

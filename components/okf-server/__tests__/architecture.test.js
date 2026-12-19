@@ -112,6 +112,7 @@ const KNOWN_ADAPTER_PACKAGES = {
   'adapters/documents': ['mammoth', 'pdf-parse', 'turndown'],
   'adapters/frontmatter': ['gray-matter'],
   'adapters/http': [],
+  'adapters/markdown': ['markdown-it'],
   'adapters/zip': ['adm-zip']
 };
 

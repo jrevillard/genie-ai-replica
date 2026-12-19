@@ -9,6 +9,7 @@
 // keep-soft policy is the domain's.
 
 const { assertPort } = require('../../domain/port-check');
+const { PORT_MEMBERS } = require('../../ports/crawl-conversion-store');
 const { isArangoNotFound } = require('./absence');
 const { repoDocOrNull } = require('./repo-doc');
 
@@ -173,19 +174,7 @@ ${clauses}
       return repoDocOrNull(getDb, COLLECTION, repoId);
     }
   };
-  assertPort(store, 'crawl-conversion-store', [
-    'patchConversionRecord',
-    'stampSourceRow',
-    'sweepInterrupted',
-    'fetchRepoDoc',
-    'closeConversionOwned',
-    'leaseClaim',
-    'leaseRelease',
-    'leaseRenew',
-    'saveArm',
-    'readArms',
-    'removeArm'
-  ]);
+  assertPort(store, 'crawl-conversion-store', PORT_MEMBERS);
   return store;
 }
 

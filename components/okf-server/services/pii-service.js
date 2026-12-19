@@ -620,7 +620,10 @@ async function finishRemediation(repo_id, concept_id, resolutions, updated, audi
     occurrences: unresolved,
     resolutions,
     frontmatter: updated.frontmatter,
-    body: updated.body
+    body: updated.body,
+    // #2527 — the fresh verdict recomputed the durable void reason; the
+    // panel reads it instead of re-deriving the clearing rule client-side.
+    ...(pii.accept_void ? { accept_void: pii.accept_void } : {})
   };
 }
 
@@ -738,7 +741,8 @@ async function remediatePii(repo_id, concept_id, selection, actor) {
       counts_by_type: state.counts_by_type,
       resolutions,
       frontmatter: updated.frontmatter,
-      body: updated.body
+      body: updated.body,
+      accept_void: null // #2527 — deriveStateAfterResolution CLEARED the void; the panel reads this
     };
   });
 }
@@ -857,7 +861,8 @@ async function acceptPii(repo_id, concept_id, selection, actor) {
       suppressed: { where: occ.where, type: occ.type, hit: before },
       resolutions,
       frontmatter: fm,
-      body: bodyText
+      body: bodyText,
+      accept_void: null // #2527 — the per-item accept CLEARED the void; the panel reads this
     };
   });
 }
@@ -988,7 +993,8 @@ async function fileActionPii(repo_id, concept_id, payload, actor) {
         occurrences: [],
         resolutions,
         frontmatter: fm,
-        body: oldBody
+        body: oldBody,
+        accept_void: null // #2527 — the whole-file accept CLEARED the void; the panel reads this
       };
     }
     // redact / remove: persist the body change — the destroyed body takes
@@ -1029,7 +1035,8 @@ async function fileActionPii(repo_id, concept_id, payload, actor) {
       occurrences: [],
       resolutions,
       frontmatter: updated.frontmatter,
-      body: updated.body
+      body: updated.body,
+      accept_void: null // #2527 — the whole-file action CLEARED the void; the panel reads this
     };
   });
 }

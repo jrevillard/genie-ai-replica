@@ -31,6 +31,7 @@
 // happened at all.
 
 const { assertPort } = require('../port-check');
+const { PORT_MEMBERS } = require('../../ports/access-directory');
 
 const LEVELS = ['read', 'admin'];
 
@@ -50,7 +51,7 @@ const HOLDERS_TTL_MS = 30_000;
  *   Date.now is byte-parity with the legacy module-level reads.
  */
 function createAccessHolders({ directory, logger, clockNow = Date.now }) {
-  assertPort(directory, 'access-directory', ['usersWithAttribute', 'roleMembers']);
+  assertPort(directory, 'access-directory', PORT_MEMBERS);
 
   /**
    * memo: repo_id -> { levels: { <level>: { at, value } } }

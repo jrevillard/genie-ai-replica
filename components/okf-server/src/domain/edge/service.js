@@ -30,20 +30,7 @@
 // the wiring shim at the same path (require paths stable).
 
 const { assertPort } = require('../port-check');
-
-const PORT_MEMBERS = [
-  'fetchRepoDoc',
-  'fetchAuthorRows',
-  'fetchConceptIds',
-  'fetchMetaRow',
-  'probeRepoConceptIds',
-  'fetchParserEdgeKeys',
-  'removeEdgeByKey',
-  'saveEntity',
-  'saveAuthorEdge',
-  'fetchEdgeCreatedAt',
-  'saveEdge'
-];
+const { PORT_MEMBERS } = require('../../ports/edge-store');
 
 /** REVIEW FIX (P1, 2026-08-17): canonical concept_id — a `concepts/` prefix is
  * a LEGACY artifact (pre-2026-08-30 subdirectory bundles; the writers have

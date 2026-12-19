@@ -1925,6 +1925,48 @@ def test_a_second_cancellation_during_the_outcome_wait_still_re_arms(tmp_path):
     assert pause_id not in store.consumed  # re-armed: the pause is decidable again
 
 
+def test_a_failed_consume_after_cancellation_logs_why(tmp_path, caplog):
+    """#2947: the interrupted-consume guard retrieves the store's failure
+    alongside the outcome — and used to discard it (``outcome, _ = ...``), so
+    an operator correlating a disconnect with a vanished pause had no evidence
+    the store call itself failed. The failure is logged before the raise,
+    mirroring the re-arm warning's shape. MUTATION GATE: restoring the bare
+    ``outcome, _ =`` discard reds THIS pin."""
+    consume_started = asyncio.Event()
+    release_consume = asyncio.Event()
+
+    class FailingConsumeStore(FakePauseStore):
+        async def consume(self, pause_id, nonce):
+            consume_started.set()
+            await release_consume.wait()
+            raise RuntimeError("arangodb write refused")
+
+    model = ScriptedLoopModel((ModelTurn(content="never reached"),))
+    store = FailingConsumeStore()
+    orchestrator, _ = _resume_orchestrator(model, tmp_path, pause_store=store)
+    pause_id = stored_pause(store)
+    request = _resume(pause_id, [{"call_index": 0, "approve": True}])
+
+    async def scenario():
+        task = asyncio.ensure_future(orchestrator.resume_segment(request))
+        await consume_started.wait()
+        task.cancel()  # the caller's death mid-consume
+        await asyncio.sleep(0.05)  # the guard parks on the shielded outcome wait
+        release_consume.set()  # the consume FAILS after the caller died
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    with caplog.at_level(logging.WARNING, logger="agent.orchestrator"):
+        asyncio.run(scenario())
+
+    # The discarded failure is now evidence: type and message, in the same
+    # shape the re-arm failure logs.
+    assert any(
+        "the gate's interrupted consume failed" in rec.getMessage() and "RuntimeError" in rec.getMessage()
+        for rec in caplog.records
+    )
+
+
 def test_a_lost_consume_race_after_cancellation_is_never_unconsumed(tmp_path):
     """The gate's consume can legitimately complete FALSE: this call lost
     the racing pair, the racing winner consumed the record and its resume

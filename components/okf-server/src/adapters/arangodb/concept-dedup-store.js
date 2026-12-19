@@ -8,6 +8,7 @@
 // 'LET n' text prefix.
 
 const { assertPort } = require('../../domain/port-check');
+const { PORT_MEMBERS } = require('../../ports/concept-dedup-store');
 
 function createConceptDedupStore({ getDb, eligibleRow }) {
   // The eligible-row fragment is injected by the host (it belongs to
@@ -45,7 +46,7 @@ function createConceptDedupStore({ getDb, eligibleRow }) {
       ).all();
     }
   };
-  assertPort(store, 'concept-dedup-store', ['repoVersionStamp', 'loadDedupPage']);
+  assertPort(store, 'concept-dedup-store', PORT_MEMBERS);
   return store;
 }
 

@@ -891,6 +891,54 @@ describe('repository-controller — pii / lifecycle / export / autocorrect surfa
     expect(next).toHaveBeenCalledWith(expect.any(ValidationError));
   });
 
+  // #2527 — the Studio PII panel renders the durable accept_void reason
+  // (#2516 backend surface). Every surface the panel reads must carry it:
+  // the inspect response (the panel's open read, from the meta row), the
+  // pii-scan result rows (the Re-scan verdict) and the patch response (the
+  // save's re-scan, adopted by the editor).
+  it('accept_void rides the inspect, pii-scan rows and patch responses', async () => {
+    // 1. inspect — the meta row's reason reaches the panel's open read.
+    const mod = require('../services/concept-meta-service');
+    mod.getConceptMeta.mockResolvedValueOnce({
+      concept_id: 'c1',
+      frontmatter: { topic: ['t'] },
+      body: 'B',
+      accept_void: 'legacy'
+    });
+    let { res } = await drive(controller.inspectPii);
+    expect(res.statusCode).toBe(200);
+    expect(res.body.accept_void).toBe('legacy');
+
+    // Absent on the meta row → null, never undefined.
+    mod.getConceptMeta.mockResolvedValueOnce({ concept_id: 'c1', frontmatter: {}, body: 'B' });
+    ({ res } = await drive(controller.inspectPii));
+    expect(res.body.accept_void).toBeNull();
+
+    // 2. pii-scan — the verdict row keeps its reason through the mapping.
+    piiService.scanConcept.mockResolvedValueOnce({
+      concept_id: 'c1',
+      pii_state: 'hit',
+      pii_hits_summary: { EMAIL_ADDRESS: 1 },
+      accept_void: 'edited'
+    });
+    ({ res } = await drive(controller.piiScan, {
+      body: { concepts: [{ concept_id: 'c1', frontmatter: {}, body: 'B' }] }
+    }));
+    expect(res.statusCode).toBe(200);
+    expect(res.body.results[0].accept_void).toBe('edited');
+
+    // 3. patch — the save's re-scan reason rides the save response.
+    piiService.scanConcept.mockResolvedValueOnce({
+      concept_id: 'c1',
+      pii_state: 'hit',
+      pii_hits_summary: {},
+      accept_void: 'edited'
+    });
+    ({ res } = await drive(controller.patchConcept, { body: { body: 'B' } }));
+    expect(res.statusCode).toBe(200);
+    expect(res.body.accept_void).toBe('edited');
+  });
+
   it('transitionLifecycle forwards action + frontmatter to lifecycleService', async () => {
     const lifecycleService = require('../services/lifecycle-service');
     const { res } = await drive(controller.transitionLifecycle, {

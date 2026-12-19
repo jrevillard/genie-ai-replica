@@ -23,6 +23,7 @@
 const { aql } = require('arangojs');
 const dbService = require('../../../shared-lib/db-connection-service');
 const { assertPort } = require('../../domain/port-check');
+const { PORT_MEMBERS } = require('../../ports/repository-store');
 
 const COLLECTION = 'okf_repositories';
 // #2335 WI-4a — the head-tuning ledger: append-only applied-edit rows.
@@ -319,25 +320,7 @@ function createRepositoryStore(deps = {}) {
     }
   };
 
-  assertPort(store, 'repository-store', [
-    'findDoc',
-    'findByExample',
-    'insert',
-    'updateFields',
-    'removeDoc',
-    'listPage',
-    'catalogueMarker',
-    'metaCounts',
-    'conceptsByRepo',
-    'insertConceptMetaRow',
-    'purgeConceptMeta',
-    'removeStudioDraft',
-    'nameOf',
-    'ledgerRowsForRepo',
-    'ledgerRowsSince',
-    'repoNames',
-    'appendLedgerRows'
-  ]);
+  assertPort(store, 'repository-store', PORT_MEMBERS);
   return store;
 }
 

@@ -129,7 +129,11 @@ class DataprepStub {
     return this._answer(res, status, responseBody);
   }
 
-  listen(port) {
+  // #2948 — the bind host is a parameter defaulting to the loopback literal:
+  // the suite passes GATE.hostname so the gate's host AND port ARE the
+  // stub's bind address (a `localhost` gate on an IPv6-first resolver no
+  // longer points the client at ::1 while the stub listens on 127.0.0.1).
+  listen(port, host = '127.0.0.1') {
     return new Promise((resolve, reject) => {
       this.server = http.createServer((req, res) => {
         const chunks = [];
@@ -147,7 +151,7 @@ class DataprepStub {
         });
       });
       this.server.once('error', reject);
-      this.server.listen(port, '127.0.0.1', () => {
+      this.server.listen(port, host, () => {
         resolve({ port: this.server.address().port });
       });
     });
@@ -194,7 +198,9 @@ describeReal('the dataprep client over real HTTP (#2919)', () => {
     // The client's config is read once at module load: point it at the stub
     // and at the temp upload dir BEFORE the controller modules load. The
     // gate's host/port ARE the stub's bind address (port 0 = ephemeral).
-    const { port } = await stub.listen(parseInt(GATE.port, 10) || 0);
+    // #2948 — the HOST too: binding GATE.hostname keeps the client (which
+    // dials GATE.hostname) and the stub on the same address family.
+    const { port } = await stub.listen(parseInt(GATE.port, 10) || 0, GATE.hostname);
     // Small, fast busy-wait knobs — the batch retry test runs real backoff
     // sleeps, and the production defaults (2s base, 45s budget) would turn
     // it into a 30s test. Every value this suite sets (the three config

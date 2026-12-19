@@ -48,14 +48,13 @@
 // the same path (require paths stable).
 
 const { assertPort } = require('../port-check');
+const { PORT_MEMBERS } = require('../../ports/retrieval-config-store');
 
 const DOC_KEY = 'retrieval';
 const AUDIT_REPO = '_system';
 // The audit action the governance write stamps (the trail the Studio card
 // reads back — Story 10.7).
 const CONFIG_AUDIT_ACTION = 'system.retrieval_config.update';
-
-const PORT_MEMBERS = ['fetchConfigDoc', 'saveConfigDoc', 'updateConfigDoc', 'fetchServingRows'];
 
 /**
  * Env boot defaults → raw wire-shape (then sanitized like every other source).

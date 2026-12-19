@@ -15,3 +15,9 @@
 //   Transport errors REJECT; HTTP status errors DO NOT — reading them is
 //   the domain's policy (jsonOrThrow, the 404/502 mapping, the #2192
 //   negative cache).
+
+// #2903 — the port-member convention: ONE home (this file) for the member list
+// assertPort checks; the domain and the adapter both import it.
+const PORT_MEMBERS = ['call', 'invalidateTokenCache'];
+
+module.exports = { PORT_MEMBERS };

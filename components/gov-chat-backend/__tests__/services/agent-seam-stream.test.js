@@ -99,8 +99,9 @@ describe('services/agent-seam-stream', () => {
     let stopped = false;
     const { consumer, seen } = makeConsumer({ shouldStop: () => stopped });
     stopped = true;
-    // The stop lands on the first line: a pump that kept the trailing partial
-    // line would splice the next chunk onto it and dispatch a mangled event.
+    // The latch is already set: the entry check drops the whole chunk. A
+    // pump that kept the trailing partial line would splice the next chunk
+    // onto it and dispatch a mangled event.
     consumer.push('junk\ndata: {"run_id":"r","seq":1,"kind":"verdict"');
     stopped = false;
     consumer.push(',"payload":{}}\n');
@@ -129,16 +130,27 @@ describe('services/agent-seam-stream', () => {
   });
 
   it('stops mid-chunk once shouldStop turns truthy — lines behind it are dead input', () => {
+    // The latch flips DURING the chunk (from the first event's handler), so
+    // this pins the per-line check, not the entry check.
+    const events = [];
     let stopped = false;
-    const { consumer: c, seen: s } = makeConsumer({ shouldStop: () => stopped });
-    c.push('data: {"run_id":"r","seq":0,"kind":"run_started","payload":{}}\n');
-    stopped = true;
-    c.push(
-      'data: {"run_id":"r","seq":1,"kind":"verdict","payload":{}}\n' +
+    const consumer = createSeamStreamConsumer({
+      logPrefix: 'TestConsumer',
+      queryId: 'q-1',
+      onEvent: (event) => {
+        events.push(event);
+        stopped = true;
+      },
+      onUsageRecord: () => {},
+      shouldStop: () => stopped
+    });
+    consumer.push(
+      'data: {"run_id":"r","seq":0,"kind":"run_started","payload":{}}\n' +
+        'data: {"run_id":"r","seq":1,"kind":"verdict","payload":{}}\n' +
         'data: {"run_id":"r","seq":2,"kind":"run_finished","payload":{}}\n'
     );
-    // The events dispatched BEFORE the latch held still arrived; the two
-    // behind it never did.
-    expect(s.events.map((e) => e.kind)).toEqual(['run_started']);
+    // The event that flipped the latch still arrived; the two behind it
+    // never did.
+    expect(events.map((e) => e.kind)).toEqual(['run_started']);
   });
 });

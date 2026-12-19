@@ -73,10 +73,12 @@ class CpuTranslateBackend {
     // success does not reset it): a worker that keeps dying must not
     // reload the model forever.
     this.respawnAttempts = 0;
-    // The bound was hit: no more re-spawns, CPU translation stays
-    // unavailable until the process restarts. Surfaced by getBackendInfo()
-    // — the crawl supervisor's `gaveUp` sibling (#2842): a give-up that only
-    // a log line saw is a give-up an operator cannot observe.
+    // The bound was hit (or a re-spawn could not spawn): no more re-spawns,
+    // CPU translation stays unavailable until the process restarts. TERMINAL
+    // by design — nothing clears it, because a give-up leaves no worker that
+    // could serve and prove recovery. Surfaced by getBackendInfo() — the
+    // crawl supervisor's `gaveUp` sibling (#2842): a give-up that only a log
+    // line saw is a give-up an operator cannot observe.
     this.respawnGaveUp = false;
     // Set by terminate(): a shutdown's exit event must never re-spawn.
     this.shuttingDown = false;
@@ -294,10 +296,6 @@ class CpuTranslateBackend {
           // inference re-loads the model, reports a clean init and dies
           // again, and that loop must still hit the bound (#2739).
           this.respawnAttempts = 0;
-          // A worker that actually served clears the give-up latch too: a
-          // spawn-throw may have latched it while a live worker existed
-          // (spawnWorker assigns `this.worker` before postMessage can throw).
-          this.respawnGaveUp = false;
           resolve(data.translations);
         } else {
           reject(new Error(error || 'Translation failed'));

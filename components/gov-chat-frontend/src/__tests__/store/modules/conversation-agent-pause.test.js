@@ -348,14 +348,11 @@ describe('conversation store — agent pause', () => {
     });
 
     it('abortStream during the deciding window clears the flag — the aborted POST settles silently', async () => {
-      // Production bug flipped red: abortStream aborts whatever
-      // activeController holds — including the decision POST inside the
-      // deciding window (the user switched chat, started a new one or
-      // saved settings). The service's catch swallows the AbortError
-      // before any callback, so neither onAccepted nor onError runs, and
-      // a flag cleared only by those two callbacks sticks true: the
-      // composer's send guard refuses every later send and the card's
-      // controls stay disabled until a full page reload.
+      // Production bug flipped red: abortStream also kills the decision
+      // POST inside the deciding window, and the service's catch swallows
+      // the AbortError before any callback — the flag has no other
+      // terminal. Full invariant: the abortStream comment in
+      // store/modules/conversation.js.
       const store = createStoreWithConversation();
       await startPausedTurn(store);
       store.dispatch('conversation/decideAgentPause', {

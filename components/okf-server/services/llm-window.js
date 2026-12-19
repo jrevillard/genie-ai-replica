@@ -6,8 +6,11 @@
 // (20 prior slices): lazy then-guard, write-through MUTABLE STATIC_VALUES,
 // ownKeys dedupe, gOPD VALUE descriptors, NO bind in the get trap — and
 // ONE composed instance per process (the window state is shared by every
-// consumer), so build() caches the service and the vllm-model-cache bits,
-// the logger and process.env are injected at first touch.
+// consumer). Dissolution wave D2: build() no longer wires anything — it
+// delegates to the composition barrel's window singleton, so THIS proxy
+// and the barrel hand out the SAME instance to every consumer (the
+// vllm-model-cache legs, the logger and process.env inject at the
+// barrel's first touch).
 
 const STATIC_VALUES = {
   WINDOW_SOURCES: require('../src/domain/model-config/llm-window-service').WINDOW_SOURCES
@@ -21,24 +24,8 @@ const promote = (name) =>
 
 function build() {
   if (cached) return cached;
-  const {
-    getServedWindow,
-    deploymentVllmBase,
-    credentialForBase,
-    coerceWindow,
-    ttlSeconds
-  } = require('./vllm-model-cache');
-  const { logger } = require('../shared-lib/logger');
-  const { createLlmWindowService } = require('../src/domain/model-config/llm-window-service');
-  const svc = createLlmWindowService({
-    getServedWindow,
-    deploymentVllmBase,
-    credentialForBase,
-    coerceWindow,
-    ttlSeconds,
-    logger,
-    env: process.env
-  });
+  const composition = require('../src/host/composition');
+  const svc = composition.llmWindow;
   Object.assign(STATIC_VALUES, {
     currentWindow: promote('currentWindow'),
     operatorStatedWindow: promote('operatorStatedWindow'),

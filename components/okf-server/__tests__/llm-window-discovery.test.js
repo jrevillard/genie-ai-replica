@@ -151,7 +151,7 @@ describe('#1205 — the ceiling readout (admin surface)', () => {
 
   /** Drive the handler the way the route does. */
   async function call() {
-    const controller = require('../src/host/http/controllers/ceiling-controller');
+    const controller = require('../src/host/composition').createCeilingController();
     const res = {
       statusCode: null,
       body: null,

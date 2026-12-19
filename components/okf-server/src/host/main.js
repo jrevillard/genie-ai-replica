@@ -108,7 +108,7 @@ if (require.main === module) {
       // here and refreshed on the cache's TTL; until the first probe
       // settles, the ceiling falls back to its static default. Non-fatal:
       // an endpoint that cannot be reached must not stop the server.
-      const windowRefresh = require('../../services/llm-window').startWindowRefresh();
+      const windowRefresh = require('./composition').llmWindow.startWindowRefresh();
       // The SUCCESS line is applyWindow's own state-change log
       // (ceiling.window.discovered / .overridden) — logging it again here
       // was one incident, two lines. The boot path keeps only the failure

@@ -28,9 +28,11 @@
 // now DERIVED from the serving-model window the SAME endpoint dataprep reads
 // (/v1/models, cached, stale-served), so the number is right on every
 // deployment instead of right on one. The derivation lives in
-// services/contextual-budget-mirror.js (dataprep's formula, mirrored and
-// pinned by a config-validator check) and the window comes from
-// services/llm-window.js (dataprep's discovery tiers, mirrored).
+// src/domain/concept-ceiling/budget-mirror.js (dataprep's formula, mirrored
+// and pinned by a config-validator check) and the window comes from
+// src/domain/model-config/llm-window-service.js — both composed ONCE per
+// process by src/host/composition.js (dissolution wave D2), which this shim
+// now delegates to.
 //
 // WHY THIS IS A SEPARATE MODULE (2026-11-06): the ceiling was read from
 // `process.env` inside ingest-service, so the two OTHER paths that must
@@ -42,10 +44,10 @@
 // Doctrine (22 prior slices): lazy then-guard, write-through MUTABLE
 // STATIC_VALUES, ownKeys dedupe, gOPD VALUE descriptors, NO bind in the get
 // trap — and ONE composed instance per process (lastKnownDerived +
-// the warn-once set are shared by every consumer). The deps inject at
-// first touch: parsePositiveInt (shared-lib), deriveCeiling (the
-// contextual-budget mirror), the window view (the llm-window shim),
-// the logger, and process.env (#2901: the domain factory reads nothing
+// the warn-once set are shared by every consumer). Dissolution wave D2:
+// build() no longer wires anything — it delegates to the composition
+// barrel's ceiling singleton, so THIS proxy and the barrel hand out the
+// SAME instance to every consumer (#2901: the domain factory reads nothing
 // of the world itself).
 
 const STATIC_VALUES = {
@@ -61,16 +63,8 @@ const promote = (name) =>
 
 function build() {
   if (cached) return cached;
-  const { parsePositiveInt } = require('../shared-lib/validation-utils');
-  const { logger } = require('../shared-lib/logger');
-  const { createConceptCeiling } = require('../src/domain/concept-ceiling/service');
-  const svc = createConceptCeiling({
-    parsePositiveInt,
-    deriveCeiling: (window) => require('./contextual-budget-mirror').deriveCeiling(window),
-    currentWindow: () => require('./llm-window').currentWindow(),
-    logger,
-    env: process.env
-  });
+  const composition = require('../src/host/composition');
+  const svc = composition.ceiling;
   Object.assign(STATIC_VALUES, {
     effectiveCeiling: promote('effectiveCeiling'),
     maxConceptDocChars: promote('maxConceptDocChars'),

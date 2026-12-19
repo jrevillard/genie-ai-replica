@@ -637,7 +637,7 @@ async function _probeLegacyClaim(db, repoId, conceptId, fallbackWording) {
  * @param {string} [opts.requireIndexStatus]  release only when the row still
  *   carries this index_status (the re-index retry demotes a 'failed' row back
  *   to 'parsed' — a row re-ingested meanwhile must not be demoted)
- * @returns {Promise<'landed'|'refused'|'probe_failed'|'legacy'|'no_token'>} 'landed' when the write
+ * @returns {Promise<ReleaseState>} 'landed' when the write
  *   landed (the lease was still ours), 'refused' when the CAS matched no row
  *   (the cause is NOT attributable from this path — the lease was lost, the
  *   claim was cleared, the row was re-ingested, or the row is gone),
@@ -697,17 +697,21 @@ async function _releaseClaim(db, repoId, conceptId, owner, patch = {}, opts = {}
       );
       return 'legacy';
     }
-    logger.warn(
-      'Ingest worker: claim release refused — the CAS matched no row (the lease was lost, the claim was cleared, the row was re-ingested, or the row is gone)',
-      {
-        repo_id: repoId,
-        concept_id: conceptId
-      }
-    );
+    logger.warn(`Ingest worker: claim release refused — ${RELEASE_STATES.refused.reason}`, {
+      repo_id: repoId,
+      concept_id: conceptId
+    });
     return 'refused';
   }
   return 'landed';
 }
+
+/**
+ * The release-state union, named once: every JSDoc below reads this typedef,
+ * so a new state is one edit here instead of one per signature.
+ *
+ * @typedef {'landed'|'refused'|'probe_failed'|'legacy'|'unknown'|'no_token'} ReleaseState
+ */
 
 /**
  * The release states, in words, once: the operator-facing outcome (the
@@ -759,7 +763,7 @@ const RELEASE_STATES = {
 
 /**
  * What the release did, in the operator-facing words.
- * @param {'landed'|'refused'|'probe_failed'|'legacy'|'unknown'|'no_token'} release
+ * @param {ReleaseState} release
  * @returns {string} the outcome (empty when the release landed)
  */
 function releaseOutcome(release) {
@@ -768,7 +772,7 @@ function releaseOutcome(release) {
 
 /**
  * WHY a release did not land — the parenthetical the container log states.
- * @param {'landed'|'refused'|'probe_failed'|'legacy'|'unknown'|'no_token'} release
+ * @param {ReleaseState} release
  * @returns {string} the reason (empty when the release landed)
  */
 function releaseLossReason(release) {
@@ -810,7 +814,7 @@ const RELEASE_LOSS_BUCKETS = {
  * that site's outcome shape is #2598's, still open. A PROBE-FAILED release
  * counts the same way — the miss is a fact, the cause is not (#2949).
  *
- * @param {'landed'|'refused'|'probe_failed'|'legacy'|'unknown'|'no_token'} release
+ * @param {ReleaseState} release
  * @param {string} ownBucket the site's own bucket ('deferred' / 'deferred_live')
  * @returns {string} the bucket the cycle is counted under
  */
@@ -843,7 +847,7 @@ function deferralBucket(release, ownBucket) {
  * @param {string} conceptId
  * @param {object} patch the defer's patch (the attempt un-count is added here)
  * @param {string} ownBucket the site's bucket when the defer LANDED
- * @returns {Promise<{release: 'landed'|'refused'|'probe_failed'|'legacy'|'unknown'|'no_token', landed: boolean}>}
+ * @returns {Promise<{release: ReleaseState, landed: boolean}>}
  */
 async function _releaseDeferralAndCount(db, job, conceptId, patch, ownBucket) {
   let release = 'unknown'; // a throwing release leaves the write's state unknown
@@ -882,7 +886,7 @@ async function _releaseDeferralAndCount(db, job, conceptId, patch, ownBucket) {
  * @param {{instance: string, nonce: string}} owner the lease token
  * @param {string} outcome the cycle's own outcome bucket
  * @param {object} [patch] the release's patch
- * @returns {Promise<'landed'|'refused'|'probe_failed'|'legacy'|'unknown'|'no_token'>} what the release did
+ * @returns {Promise<ReleaseState>} what the release did
  */
 async function _releaseAndCount(db, repoId, conceptId, owner, outcome, patch = {}) {
   try {

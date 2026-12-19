@@ -220,14 +220,18 @@ function logLines() {
 }
 
 /** The lines that state a release MISS: the release's own refusal
- * ('claim release refused — the CAS matched no row (the lease was lost,
- * …)') — the miss's causes are named, none claimed (#2950). The deferral
- * sites mention the miss too ('the defer did NOT land (the CAS matched no
- * row …)'), but they speak of a defer, not of a release — so they are not
- * counted here, and a change that made one of them reachable would not
- * turn this pin red for an unrelated reason. */
+ * ('claim release refused — the CAS matched no row — the lease was lost,
+ * …'), composed from RELEASE_STATES.refused.reason — the miss's causes are
+ * named, none claimed (#2950). The filter matches the MISS phrase, not the
+ * cause list: a regression restoring the old takeover wording ('the lease
+ * was lost (another replica owns the row)') would drop out of this helper
+ * and turn the toHaveLength(1) pins red. The deferral sites mention the
+ * miss too ('the defer did NOT land (the CAS matched no row …)'), but they
+ * speak of a defer, not of a release — so they are not counted here, and a
+ * change that made one of them reachable would not turn this pin red for
+ * an unrelated reason. */
 function releaseLossLines() {
-  return logLines().filter((l) => l.message.includes('release') && l.message.includes('the lease was lost'));
+  return logLines().filter((l) => l.message.includes('release') && l.message.includes('the CAS matched no row'));
 }
 
 /** The lines that state an UNEXECUTABLE release ('the claim release could

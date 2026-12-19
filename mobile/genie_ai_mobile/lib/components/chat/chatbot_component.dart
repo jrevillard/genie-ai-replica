@@ -1273,10 +1273,6 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// (review round 1): the state guards and the same scope predicate the
   /// composer reads — a bounced send must not take the failed question
   /// with it.
-  ///
-  /// A saved half of the removed pair is deleted after the re-ask is
-  /// out: the backend would otherwise keep the failed exchange in the
-  /// history beside its replacement.
   void _retryAnswer(int index) {
     if (index < 0 || index >= _messages.length) return;
     if (_messages[index]['isError'] != true) return;
@@ -1303,29 +1299,27 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     // and this guard is the direct defense if one ever does.
     if (displayText.trim().isEmpty || wireText.isEmpty) return;
     final Map<String, dynamic>? stamp = user['scope'] is Map
-        ? Map<String, dynamic>.from(user['scope'] as Map)
+        ? (user['scope'] as Map).cast<String, dynamic>()
         : null;
-    final Map<String, dynamic>? previous = stamp == null
-        ? null
-        : _captureScope();
+    final Map<String, dynamic> previous = _captureScope();
+    late List<Map<String, dynamic>> removed;
     if (stamp != null) setState(() => _installScopeFields(stamp));
-    final String? scopeRefusal = _scopeRefusalCaption();
-    if (scopeRefusal != null) {
-      if (previous != null) setState(() => _installScopeFields(previous));
-      NotificationService.error(scopeRefusal);
-      return;
+    try {
+      final String? scopeRefusal = _scopeRefusalCaption();
+      if (scopeRefusal != null) {
+        NotificationService.error(scopeRefusal);
+        return;
+      }
+      removed = _messages.sublist(start, index + 1);
+      setState(() {
+        _messages.removeRange(start, index + 1);
+      });
+      // The send reads the wire facts in its synchronous prefix; the
+      // composer's scope goes back in the finally below.
+      _sendMessage(displayText, hiddenPrompt: wireText);
+    } finally {
+      setState(() => _installScopeFields(previous));
     }
-    final List<Map<String, dynamic>> removed = _messages.sublist(
-      start,
-      index + 1,
-    );
-    setState(() {
-      _messages.removeRange(start, index + 1);
-    });
-    // The send reads the wire facts in its synchronous prefix, so the
-    // composer's scope is safe to put back right after the call.
-    _sendMessage(displayText, hiddenPrompt: wireText);
-    if (previous != null) setState(() => _installScopeFields(previous));
     unawaited(_deleteSavedHalves(removed));
   }
 
@@ -2583,7 +2577,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     'serviceLabels': List<String>.of(_activeServiceLabels),
     'sidebarLabels': List<String>.of(_sidebarServiceLabelsEn),
     'sidebarCount': _sidebarServiceCount,
-    'quickHelpScope': _activeQuickHelpScope,
+    // A copy, like the lists: the resolver's state map must not be
+    // aliased by a snapshot that outlives it.
+    'quickHelpScope': _activeQuickHelpScope == null
+        ? null
+        : Map<String, dynamic>.of(_activeQuickHelpScope!),
     'quickHelpIdentity': _activeQuickHelpIdentity,
   };
 
@@ -2603,8 +2601,10 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       (scope['sidebarLabels'] as List?)?.cast<String>() ?? const [],
     );
     _sidebarServiceCount = (scope['sidebarCount'] as int?) ?? 0;
-    _activeQuickHelpScope = (scope['quickHelpScope'] as Map?)
-        ?.cast<String, dynamic>();
+    final quickHelpScope = scope['quickHelpScope'];
+    _activeQuickHelpScope = quickHelpScope is Map
+        ? Map<String, dynamic>.of(quickHelpScope.cast<String, dynamic>())
+        : null;
     _activeQuickHelpIdentity = scope['quickHelpIdentity'] as String?;
   }
 
@@ -3061,18 +3061,19 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     }
   }
 
+  /// The bare key of the open conversation: `conversations/` stripped, the
+  /// id shape the chat-history API paths take.
+  String? get _conversationKey =>
+      _currentConversationId?.replaceFirst('conversations/', '');
+
   /// Deletes the server copies of saved halves a retry removed from the
   /// transcript, one at a time: each delete runs its own multi-collection
   /// transaction on the conversation, and two concurrent ones abort each
   /// other. An unsaved half has no server copy, and one failure stays its
   /// own (the other half is still tried).
   Future<void> _deleteSavedHalves(List<Map<String, dynamic>> halves) async {
-    final String? conversation = _currentConversationId;
-    if (conversation == null) return;
-    final String conversationId = conversation.replaceFirst(
-      'conversations/',
-      '',
-    );
+    final String? conversationId = _conversationKey;
+    if (conversationId == null) return;
     final chatHistoryApi = ref.read(chatHistoryApiProvider);
     for (final half in halves) {
       final serverId = half['serverId']?.toString();
@@ -3092,9 +3093,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         // for the conversation the halves belong to: a delete that lands
         // after a conversation switch must not decrement the NEW one's
         // count.
-        if (_currentConversationId?.replaceFirst('conversations/', '') ==
-                conversationId &&
-            _lastSavedMessageCount > 0) {
+        if (_conversationKey == conversationId && _lastSavedMessageCount > 0) {
           _lastSavedMessageCount--;
         }
       } catch (e) {

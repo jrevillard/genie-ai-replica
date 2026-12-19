@@ -93,6 +93,7 @@ class _RestoredDeletingMockClient extends _RestoredRetryMockClient {
   _RestoredDeletingMockClient(
     super.tree, {
     required super.controllers,
+    super.conversationTags,
     super.conversationMessages,
     this.failFirstDelete = 0,
     this.holdFirstDelete,
@@ -136,6 +137,19 @@ class _RetryDeletingMockClient extends _RetryStreamMockClient {
     return super.send(request);
   }
 }
+
+/// The saved interrupted pair the deletion scenarios load: the question
+/// and the partial answer carrying the #2857 marker, with the server keys
+/// a retry deletes by.
+const List<Map<String, dynamic>> _savedInterruptedPair = [
+  {'_key': 'u-1', 'sender': 'user', 'content': 'permit question'},
+  {
+    '_key': 'a-1',
+    'sender': 'assistant',
+    'content': 'partial answer',
+    'metadata': {'answer_interrupted': true},
+  },
+];
 
 /// The interrupted pair the restore scenarios load — the question and
 /// the partial answer carrying the #2857 marker.
@@ -396,7 +410,7 @@ void main() {
       // re-ask must be refused the same way — BEFORE the pair leaves
       // the transcript, or the bounced send takes the question with it.
       final c1 = StreamController<Uint8List>();
-      final mock = _RestoredRetryMockClient(
+      final mock = _RestoredDeletingMockClient(
         tree,
         controllers: [c1],
         conversationTags: ['births-card'],
@@ -410,8 +424,9 @@ void main() {
       await tapRetry(tester);
 
       // The pair is intact — the question and the partial answer stay —
-      // and no re-ask reached the wire.
+      // and no re-ask reached the wire, so no saved half was deleted.
       expect(mock.streamBodies, isEmpty);
+      expect(mock.deletedPaths, isEmpty);
       expect(find.text('permit question'), findsOneWidget);
       expect(
         find.text('The partial answer the stream delivered.'),
@@ -528,15 +543,7 @@ void main() {
       tree,
       controllers: [c1, c2],
       holdFirstDelete: hold,
-      conversationMessages: const [
-        {'_key': 'u-1', 'sender': 'user', 'content': 'permit question'},
-        {
-          '_key': 'a-1',
-          'sender': 'assistant',
-          'content': 'partial answer',
-          'metadata': {'answer_interrupted': true},
-        },
-      ],
+      conversationMessages: _savedInterruptedPair,
     );
     final chatKey = await mount(tester, mock);
     await chatKey.currentState!.loadConversation('conv-1');
@@ -563,15 +570,7 @@ void main() {
     final mock = _RestoredDeletingMockClient(
       tree,
       controllers: [c1, c2],
-      conversationMessages: const [
-        {'_key': 'u-1', 'sender': 'user', 'content': 'permit question'},
-        {
-          '_key': 'a-1',
-          'sender': 'assistant',
-          'content': 'partial answer',
-          'metadata': {'answer_interrupted': true},
-        },
-      ],
+      conversationMessages: _savedInterruptedPair,
     );
     final chatKey = await mount(tester, mock);
     await chatKey.currentState!.loadConversation('conv-1');
@@ -620,15 +619,7 @@ void main() {
       tree,
       controllers: [c1, c2],
       failFirstDelete: 1,
-      conversationMessages: const [
-        {'_key': 'u-1', 'sender': 'user', 'content': 'permit question'},
-        {
-          '_key': 'a-1',
-          'sender': 'assistant',
-          'content': 'partial answer',
-          'metadata': {'answer_interrupted': true},
-        },
-      ],
+      conversationMessages: _savedInterruptedPair,
     );
     final chatKey = await mount(tester, mock);
     await chatKey.currentState!.loadConversation('conv-1');

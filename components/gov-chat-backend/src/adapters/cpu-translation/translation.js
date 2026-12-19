@@ -229,6 +229,18 @@ class CpuTranslateBackend {
   }
 
   /**
+   * Terminate a worker without letting its rejection escape: terminate() is a
+   * promise in worker_threads, and a stub may return nothing. The death path
+   * still owns the recovery, so a failure is logged and dropped.
+   * @param {Object} [worker] - Defaults to the current worker.
+   */
+  terminateWorkerQuietly(worker = this.worker) {
+    Promise.resolve(worker.terminate()).catch((terminateError) => {
+      logger.warn(`[CPU-BACKEND] Worker terminate failed: ${terminateError.message}`);
+    });
+  }
+
+  /**
    * Reject every in-flight translation with the worker's real cause, so a
    * death never leaves callers waiting for the timeout to mislabel it.
    * @param {Error} cause - What actually happened to the worker.
@@ -275,14 +287,7 @@ class CpuTranslateBackend {
         // thread and model memory until process exit. During boot
         // (`initialized` false) the death path re-spawns nothing: the
         // failure is init()'s, which throws fast on the latch above.
-        // Promise.resolve: terminate() is a promise in worker_threads, but
-        // the rejection must be handled even when a caller's worker stub
-        // returns nothing.
-        Promise.resolve(this.worker.terminate()).catch((terminateError) => {
-          // terminate() only rejects on an already-broken thread; the death
-          // path still owns the recovery, so log and keep going.
-          logger.warn(`[CPU-BACKEND] Worker terminate failed: ${terminateError.message}`);
-        });
+        this.terminateWorkerQuietly();
       }
       return;
     }
@@ -567,9 +572,7 @@ class CpuTranslateBackend {
           if (this.worker) {
             // Same rejection class as the init-failure terminate: a broken
             // thread must not become an unhandled rejection.
-            Promise.resolve(this.worker.terminate()).catch((terminateError) => {
-              logger.warn(`[CPU-BACKEND] Worker terminate failed: ${terminateError.message}`);
-            });
+            this.terminateWorkerQuietly();
           }
           resolve();
         }, forceTimeout);

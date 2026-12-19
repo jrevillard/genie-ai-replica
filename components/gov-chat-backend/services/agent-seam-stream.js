@@ -42,8 +42,8 @@ const { parseAgentSeamLine, seamSpoke } = require('./agent-seam-parser');
  * @param {Function} params.onEvent - Called with each validated seam event.
  * @param {Function} params.onUsageRecord - Called with the terminal usage
  *   record.
- * @param {Function} [params.shouldStop] - Optional latch; truthy stops the
- *   pump mid-chunk.
+ * @param {Function} [params.shouldStop] - Optional permanent latch; see the
+ *   module contract.
  * @returns {Object} `{ push(chunk), flushRemainder(), spoke() }`.
  */
 function createSeamStreamConsumer({ logPrefix, queryId, onEvent, onUsageRecord, shouldStop }) {
@@ -85,8 +85,7 @@ function createSeamStreamConsumer({ logPrefix, queryId, onEvent, onUsageRecord, 
      */
     push(chunk) {
       if (shouldStop && shouldStop()) {
-        // A stopped consumer takes no further input, newline or not: a
-        // newline-less chunk must not grow the buffer behind the latch.
+        // Behind the latch: no input, newline or not.
         buffer = '';
         return;
       }
@@ -96,9 +95,7 @@ function createSeamStreamConsumer({ logPrefix, queryId, onEvent, onUsageRecord, 
 
       for (const line of lines) {
         if (shouldStop && shouldStop()) {
-          // A stopped consumer takes no further input: drop the unread
-          // remainder, partial line included, so nothing dead is ever
-          // spliced onto a later chunk.
+          // The latch flipped mid-chunk: drop the unread remainder.
           buffer = '';
           return;
         }
@@ -117,7 +114,7 @@ function createSeamStreamConsumer({ logPrefix, queryId, onEvent, onUsageRecord, 
      */
     flushRemainder() {
       if (shouldStop && shouldStop()) {
-        // Behind a permanent latch the remainder is dead input too.
+        // Behind the latch the remainder is dead input too.
         buffer = '';
         return;
       }

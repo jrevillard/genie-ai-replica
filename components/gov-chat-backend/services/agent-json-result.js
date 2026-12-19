@@ -549,7 +549,7 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     stream.on('close', resolve);
   });
   clearDeadline();
-  if (!failure && !transportFailed) {
+  if (!transportFailed) {
     // The trailing line that never got its newline is still a frame — flush
     // the remainder through the parser before the terminal (the frame
     // writer's same idiom): a lost usage_record or verdict must not be

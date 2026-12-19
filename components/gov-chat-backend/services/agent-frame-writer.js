@@ -1053,13 +1053,14 @@ async function proxyAgentRun({
   // event). The relay fact is `interrupted` on both paths (the one-shot
   // latch keeps a deadline's earlier `timed_out`).
   const finishStreamEnding = () => {
-    if (!seamStream.spoke()) {
+    const spoke = seamStream.spoke();
+    if (!spoke) {
       // The no-answer fact under the event suffix the JSON entry and this
       // file's own 'end' path use — one suffix to grep on both entries.
       logger.error('AgentFrameWriter.agent_stream_ended_without_answer', { queryId });
     }
     finishWithErrorFrame(
-      seamStream.spoke() ? SEAM_SPOKE_CUT_MESSAGE : SEAM_NO_ANSWER_MESSAGE,
+      spoke ? SEAM_SPOKE_CUT_MESSAGE : SEAM_NO_ANSWER_MESSAGE,
       'AGENT_STREAM_ERROR',
       'interrupted'
     );

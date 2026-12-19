@@ -437,12 +437,12 @@ function createApp({ services = {} } = {}) {
       const formattedDate = now.toISOString().replace('T', ' ').substring(0, 19);
       // The translation backend's supervisor state (#2842): a CPU worker that
       // hit the re-spawn bound stays unavailable until the process restarts,
-      // and that fact must be observable here, not only in the log. Lazy
-      // require: the health route is static and must answer before (and
-      // without) service initialization.
+      // and that fact must be observable here, not only in the log. The
+      // injected service may be absent (the route is static and answers
+      // before initialization): then every field is reported as not known.
       let translation;
       try {
-        const info = require('./chat/translation-service').getBackendInfo();
+        const info = services.translationService?.getBackendInfo?.() ?? {};
         // Normalized to null, not omitted: the backends report different
         // field sets (the GPU one has no worker supervisor), and an absent
         // key reads as "fine" while null reads as "not reported".

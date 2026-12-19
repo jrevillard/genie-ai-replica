@@ -58,7 +58,7 @@ jest.mock('../src/host/catalog/service-category-service', () => ({}));
 jest.mock('../src/host/admin/logs-service', () => ({}));
 jest.mock('../src/host/weather/weather-service', () => ({}));
 jest.mock('../src/host/admin/database-operations-service', () => ({}));
-jest.mock('../src/host/chat/translation-service', () => ({ getBackendInfo: jest.fn(() => ({})) }));
+jest.mock('../src/host/chat/translation-service', () => ({}));
 jest.mock('../src/host/identity/user-provisioning-service', () => ({ initialize: jest.fn() }));
 jest.mock('../src/host/admin/security-scan-service', () => ({}));
 jest.mock('../src/host/chat/history/chat-history-service', () => ({}));
@@ -111,11 +111,15 @@ describe('createApp', () => {
     });
 
     it('keeps GET /api/health answering when the translation service cannot report', async () => {
-      const translationService = require('../src/host/chat/translation-service');
-      translationService.getBackendInfo.mockImplementationOnce(() => {
-        throw new Error('backend exploded');
+      const app = createApp({
+        services: {
+          translationService: {
+            getBackendInfo: () => {
+              throw new Error('backend exploded');
+            }
+          }
+        }
       });
-      const app = createApp();
       const response = await request(app).get('/api/health');
       expect(response.status).toBe(200);
       // The public endpoint gets a fixed marker; the detail stays in the log.
@@ -123,15 +127,19 @@ describe('createApp', () => {
     });
 
     it('surfaces the translation supervisor state in GET /api/health (#2842)', async () => {
-      const translationService = require('../src/host/chat/translation-service');
-      translationService.getBackendInfo.mockReturnValueOnce({
-        type: 'cpu',
-        initialized: true,
-        workerReady: false,
-        respawnAttempts: 3,
-        gaveUp: true
+      const app = createApp({
+        services: {
+          translationService: {
+            getBackendInfo: () => ({
+              type: 'cpu',
+              initialized: true,
+              workerReady: false,
+              respawnAttempts: 3,
+              gaveUp: true
+            })
+          }
+        }
       });
-      const app = createApp();
       const response = await request(app).get('/api/health');
       expect(response.status).toBe(200);
       expect(response.body.translation).toEqual({

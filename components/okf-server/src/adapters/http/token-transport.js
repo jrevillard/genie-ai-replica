@@ -9,6 +9,7 @@
 // default transport does not carry.
 
 const { assertPort } = require('../../domain/port-check');
+const { PORT_MEMBERS } = require('../../ports/token-transport');
 
 /**
  * @param {{
@@ -48,7 +49,7 @@ function createTokenTransport({ axiosImpl, env, httpsAgentFactory }) {
   }
 
   const port = { mintAt, request };
-  assertPort(port, 'token-transport', ['mintAt', 'request']);
+  assertPort(port, 'token-transport', PORT_MEMBERS);
   return port;
 }
 

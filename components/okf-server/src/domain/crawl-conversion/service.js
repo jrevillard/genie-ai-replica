@@ -25,20 +25,8 @@
 // THROWS — the keep-soft (non-fatal) semantics are carried HERE.
 
 const { assertPort } = require('../port-check');
-
-const PORT_MEMBERS = [
-  'patchConversionRecord',
-  'stampSourceRow',
-  'sweepInterrupted',
-  'fetchRepoDoc',
-  'closeConversionOwned',
-  'leaseClaim',
-  'leaseRelease',
-  'leaseRenew',
-  'saveArm',
-  'readArms',
-  'removeArm'
-];
+const { PORT_MEMBERS } = require('../../ports/crawl-conversion-store');
+const { PORT_MEMBERS: STREAM_PORT_MEMBERS } = require('../../ports/crawl-source-stream');
 
 // The cross-replica lease vocabulary (#2482): the shared primitives name every
 // rule once, so the shim's writer and the sweep's reader cannot drift.
@@ -297,7 +285,7 @@ function createCrawlConversionService(deps) {
     return [...ids];
   }
   assertPort(store, 'crawl-conversion-store', PORT_MEMBERS);
-  assertPort(stream, 'crawl-source-stream', ['open', 'downloadToTempFile', 'iteratePages', 'readFile', 'unlinkQuiet']);
+  assertPort(stream, 'crawl-source-stream', STREAM_PORT_MEMBERS);
 
   // ── the conversion lease and the stranded-close chain ───────────────────
   //

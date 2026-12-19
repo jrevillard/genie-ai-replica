@@ -59,4 +59,20 @@
  * still throws). Feeds the REPO-GONE guard and the curation read. */
 // fetchRepoDoc(repoId)
 
-module.exports = {};
+// #2903 — the port-member convention: ONE home (this file) for the member list
+// assertPort checks; the domain and the adapter both import it.
+const PORT_MEMBERS = [
+  'patchConversionRecord',
+  'stampSourceRow',
+  'sweepInterrupted',
+  'fetchRepoDoc',
+  'closeConversionOwned',
+  'leaseClaim',
+  'leaseRelease',
+  'leaseRenew',
+  'saveArm',
+  'readArms',
+  'removeArm'
+];
+
+module.exports = { PORT_MEMBERS };

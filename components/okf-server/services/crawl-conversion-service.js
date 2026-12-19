@@ -211,7 +211,7 @@ function build() {
   if (_svc) return _svc;
   const { createCrawlConversionStore } = require('../src/adapters/arangodb/crawl-conversion-store');
   const { createCrawlSourceStream } = require('../src/adapters/crawl/source-stream');
-  const { createDocRepoClient } = require('../src/domain/doc-repo/client');
+  const { createDocRepoClient } = require('../src/adapters/doc-repo/client');
   const { createCrawlConversionService } = require('../src/domain/crawl-conversion/service');
   _svc = createCrawlConversionService({
     store: createCrawlConversionStore({ getDb: () => dbService.getConnection('default') }),

@@ -10,6 +10,7 @@
 // factory and the logger are INJECTED (C3: no package/shared-lib imports).
 
 const { assertPort } = require('../../domain/port-check');
+const { PORT_MEMBERS } = require('../../ports/keycloak-admin');
 
 const FETCH_TIMEOUT_MS = 10_000;
 
@@ -83,7 +84,7 @@ function createKeycloakAdmin({ fetchImpl, createMinter, logger, consts }) {
       if (_minter) _minter.invalidate();
     }
   };
-  assertPort(port, 'keycloak-admin', ['call', 'invalidateTokenCache']);
+  assertPort(port, 'keycloak-admin', PORT_MEMBERS);
   return port;
 }
 

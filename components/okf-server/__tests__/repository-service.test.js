@@ -411,6 +411,30 @@ describe('repository-service', () => {
       expect(deletes).toHaveLength(1);
     });
 
+    test('the grace knob is read LAZILY: a value staged after the shim built still applies (#2901)', async () => {
+      // the shim captured a GETTER, not the string (the service-token env
+      // convention): the SAME built singleton must honor an env change made
+      // after require time. The window is asserted from the returned stamps:
+      // delete_after - deleted_at == graceHours * 3600 * 1000 exactly.
+      const spanOf = (result) => new Date(result.delete_after) - new Date(result.deleted_at);
+      const env = process.env.OKF_DELETE_GRACE_HOURS;
+      try {
+        process.env.OKF_DELETE_GRACE_HOURS = '1';
+        const r1 = await repoService.remove((await repoService.create(validCreateInput(), ACTOR)).repo_id, ACTOR);
+        expect(spanOf(r1)).toBe(3600 * 1000);
+        process.env.OKF_DELETE_GRACE_HOURS = '2';
+        const r2 = await repoService.remove((await repoService.create(validCreateInput(), ACTOR)).repo_id, ACTOR);
+        expect(spanOf(r2)).toBe(2 * 3600 * 1000);
+        // unset degrades to the 168h default (the knob's documented fallback)
+        delete process.env.OKF_DELETE_GRACE_HOURS;
+        const r3 = await repoService.remove((await repoService.create(validCreateInput(), ACTOR)).repo_id, ACTOR);
+        expect(spanOf(r3)).toBe(168 * 3600 * 1000);
+      } finally {
+        if (env === undefined) delete process.env.OKF_DELETE_GRACE_HOURS;
+        else process.env.OKF_DELETE_GRACE_HOURS = env;
+      }
+    });
+
     // ── W8 EPIC-8 slice 1: the concept-keyed ingestion_log purge. dataprep
     // writes per-concept progress rows keyed file_id == concept_id (content-only
     // chunking has no files doc, so doc-repo's file DELETE never reaches them);

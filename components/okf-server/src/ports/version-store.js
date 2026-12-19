@@ -59,4 +59,19 @@
  * {absent:true} (best-effort by contract); a real fault THROWS. */
 // updateManifest(key, patch)
 
-module.exports = {};
+// #2903 — the port-member convention: ONE home (this file) for the member list
+// assertPort checks; the domain and the adapter both import it.
+const PORT_MEMBERS = [
+  'fetchRepoDoc',
+  'fetchCurrentFingerprintRows',
+  'fetchManifest',
+  'hasPendingBundles',
+  'snapshotConcepts',
+  'collectLedgerRows',
+  'saveManifest',
+  'bumpRepoCounter',
+  'listManifests',
+  'updateManifest'
+];
+
+module.exports = { PORT_MEMBERS };

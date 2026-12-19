@@ -1040,7 +1040,7 @@ def test_the_net_stands_down_when_the_runs_own_handler_re_armed(tmp_path, monkey
     pause, and in the gap before the generator's teardown a retry decision
     can pass the gate and consume the record AGAIN. The net's second
     unconsume must not flip THAT fresh consume — the decision is the
-    retry's run's now. The note the handler set on its definitive re-arm
+    retry's run's now. The note the handler set on its LANDED re-arm
     stands the net down; a record consumed by the retry stays consumed."""
     model = HangingLoopModel({})
     store = FakePauseStore()

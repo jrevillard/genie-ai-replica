@@ -49,42 +49,52 @@ class _RetryStreamMockClient extends QuickHelpTreeMockClient {
   }
 }
 
-/// The restore-and-retry mock: one saved conversation whose assistant
-/// answer carries the interrupted marker, plus the turn-stream capture.
+/// The restore-and-retry mock: the harness's own restore mock (the
+/// saved-conversation GET shape lands ONCE there) plus the turn-stream
+/// capture and the message POST the retry's re-ask rides.
 /// [conversationTags] arms the restored-scope resolution — a tag naming
 /// a card whose declared label has left the tree marks the scope broken
-/// at restore (the scope-refusal scenario's input).
-class _RestoredRetryMockClient extends _RetryStreamMockClient {
+/// at restore (the scope-refusal scenario's input); [conversationMessages]
+/// carries the interrupted pair the transcript restores.
+class _RestoredRetryMockClient extends ChatbotMockClient {
   _RestoredRetryMockClient(
-    super.tree,
-    super.controllers, {
-    this.conversationTags = const <dynamic>[],
+    super.tree, {
+    required this.controllers,
+    super.conversationTags,
+    super.conversationMessages,
   });
 
-  final List<dynamic> conversationTags;
+  final List<StreamController<Uint8List>> controllers;
+  final List<String> streamBodies = [];
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
-    if (request.method == 'GET' &&
-        request.url.path.contains('/api/chat/conversations/')) {
-      return httpResponseJson(<String, dynamic>{
-        '_key': 'conv-1',
-        'title': 'Saved conversation',
-        'categoryId': '2',
-        'tags': conversationTags,
-        'messages': const [
-          {'sender': 'user', 'content': 'permit question'},
-          {
-            'sender': 'assistant',
-            'content': 'The partial answer the stream delivered.',
-            'metadata': {'answer_interrupted': true, 'confidence_score': 0.5},
-          },
-        ],
-      }, 200);
+    if (request.url.path.endsWith('/api/queries/stream')) {
+      streamBodies.add((request as http.Request).body);
+      final controller = controllers.removeAt(0);
+      return http.StreamedResponse(
+        controller.stream,
+        200,
+        headers: {'content-type': 'text/event-stream'},
+      );
+    }
+    if (request.method == 'POST' && request.url.path.contains('/messages')) {
+      return httpResponseJson(<String, dynamic>{'_id': 'm-saved'}, 201);
     }
     return super.send(request);
   }
 }
+
+/// The interrupted pair the restore scenarios load — the question and
+/// the partial answer carrying the #2857 marker.
+const List<Map<String, dynamic>> _restoredInterruptedPair = [
+  {'sender': 'user', 'content': 'permit question'},
+  {
+    'sender': 'assistant',
+    'content': 'The partial answer the stream delivered.',
+    'metadata': {'answer_interrupted': true, 'confidence_score': 0.5},
+  },
+];
 
 void main() {
   final tree = quickHelpTreeFixture();
@@ -168,6 +178,15 @@ void main() {
     await tester.pump();
   }
 
+  /// Taps the Retry affordance and settles the two frames the handler
+  /// takes (the transcript mutation and the send's first state) — one
+  /// home for the gesture every re-ask scenario drives.
+  Future<void> tapRetry(WidgetTester tester) async {
+    await tester.tap(find.text('Retry'));
+    await tester.pump();
+    await tester.pump();
+  }
+
   testWidgets(
     'a failed live answer offers Retry and re-asks the question in place',
     (tester) async {
@@ -189,9 +208,7 @@ void main() {
       expect(find.text('partial answer'), findsOneWidget);
       expect(find.text('Retry'), findsOneWidget);
 
-      await tester.tap(find.text('Retry'));
-      await tester.pump();
-      await tester.pump();
+      await tapRetry(tester);
 
       // The failed pair is replaced: the question is re-asked on the wire
       // exactly once, the errored answer is gone, one user bubble remains.
@@ -244,9 +261,7 @@ void main() {
       );
       expect(find.text('Retry'), findsOneWidget);
 
-      await tester.tap(find.text('Retry'));
-      await tester.pump();
-      await tester.pump();
+      await tapRetry(tester);
 
       final second = jsonDecode(mock.streamBodies[1]) as Map<String, dynamic>;
       final messages = second['messages'] as List<dynamic>;
@@ -260,7 +275,11 @@ void main() {
     (tester) async {
       final c1 = StreamController<Uint8List>();
       final c2 = StreamController<Uint8List>();
-      final mock = _RestoredRetryMockClient(tree, [c1, c2]);
+      final mock = _RestoredRetryMockClient(
+        tree,
+        controllers: [c1, c2],
+        conversationMessages: _restoredInterruptedPair,
+      );
       final chatKey = await mount(tester, mock);
 
       await chatKey.currentState!.loadConversation('conv-1');
@@ -271,9 +290,7 @@ void main() {
       // answer.
       expect(find.text('Retry'), findsOneWidget);
 
-      await tester.tap(find.text('Retry'));
-      await tester.pump();
-      await tester.pump();
+      await tapRetry(tester);
 
       // The persisted transcript carries no wire-query stamp: the re-ask
       // reads the question off the sibling user turn of the restored pair.
@@ -306,9 +323,7 @@ void main() {
 
       expect(find.text('Retry'), findsOneWidget);
 
-      await tester.tap(find.text('Retry'));
-      await tester.pump();
-      await tester.pump();
+      await tapRetry(tester);
 
       // The re-ask sends the HIDDEN prompt on the wire, and the new user
       // bubble shows the visible text the user originally saw.
@@ -331,17 +346,16 @@ void main() {
       final c1 = StreamController<Uint8List>();
       final mock = _RestoredRetryMockClient(
         tree,
-        [c1],
+        controllers: [c1],
         conversationTags: ['births-card'],
+        conversationMessages: _restoredInterruptedPair,
       );
       final chatKey = await mount(tester, mock, withConfig: brokenScopeConfig);
       await chatKey.currentState!.loadConversation('conv-1');
       await tester.pumpAndSettle();
 
       expect(find.text('Retry'), findsOneWidget);
-      await tester.tap(find.text('Retry'));
-      await tester.pump();
-      await tester.pump();
+      await tapRetry(tester);
 
       // The pair is intact — the question and the partial answer stay —
       // and no re-ask reached the wire.
@@ -389,9 +403,7 @@ void main() {
     );
     await tester.pump();
 
-    await tester.tap(find.text('Retry'));
-    await tester.pump();
-    await tester.pump();
+    await tapRetry(tester);
 
     // The failed pair is intact and no re-ask was sent.
     expect(mock.streamBodies, hasLength(2));

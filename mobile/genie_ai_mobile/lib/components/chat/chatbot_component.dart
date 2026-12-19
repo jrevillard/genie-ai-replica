@@ -1395,10 +1395,9 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// composer; a broken restored Quick Help scope names what is gone
   /// rather than the generic unnameable message.
   String? _scopeRefusalCaption() {
-    final quickHelpBroken =
-        (_activeQuickHelpScope?['broken'] as bool?) ?? false;
-    if (quickHelpBroken) {
-      return _quickHelpErrorCaption(_activeQuickHelpScope!);
+    final scope = _activeQuickHelpScope;
+    if (scope != null && quickHelpScopeBroken(scope)) {
+      return _quickHelpErrorCaption(scope);
     }
     if (!scopeCanGoOnTheWire(
       categoryId: _selectedCategoryId,

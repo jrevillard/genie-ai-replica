@@ -2,8 +2,8 @@
 
 /**
  * The conversation folder readers compose their AQL from fragments: the
- * visibility fragment carries its own FILTER keyword, and every reader
- * interpolates it. The unit suite pins each clause on the QUERY TEXT; it
+ * visibility fragment is a pure predicate and every reader wraps it in its
+ * own FILTER. The unit suite pins each clause on the QUERY TEXT; it
  * cannot prove the ENGINE accepts the statement. A clause keyword emitted
  * twice ("FILTER FILTER …") is a syntax error only the server reports, and
  * the server reports it on every call of the reader that carries it. This

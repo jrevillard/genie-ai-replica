@@ -474,12 +474,12 @@ describe('adapters/arangodb conversation-store', () => {
     // The gate is bound to the archived flag: the bind variable its clause
     // names carries the caller's value.
     const [archivedBind] = Object.keys(template.bindVars).filter((name) => template.bindVars[name] === includeArchived);
-    // The visibility fragment carries its own FILTER, so its clause is that
-    // keyword and the gate: a second keyword at the call site is a syntax
-    // error the server rejects on every call.
+    // The visibility predicate is PURE: the call site writes the one FILTER
+    // keyword and the gate is its parenthesized expression. A second keyword
+    // would be a syntax error the server rejects on every call.
     const gateLine = childCount.split('\n').find((line) => line.includes(`@${archivedBind} ? true`));
     expect(gateLine.trim()).toBe(
-      `FILTER @${archivedBind} ? true : (childFolder.isArchived == false || childFolder.isArchived == null)`
+      `FILTER (@${archivedBind} ? true : (childFolder.isArchived == false || childFolder.isArchived == null))`
     );
     // Three clauses in all: the caller's edges, the dangling-folder guard,
     // the archived gate. No parent gate rides the child count.

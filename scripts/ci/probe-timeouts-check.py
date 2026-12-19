@@ -37,9 +37,11 @@ Usage: scripts/ci/probe-timeouts-check.py [chart-path]
        CHART=charts/genieai-umbrella scripts/ci/probe-timeouts-check.py
 """
 
+import functools
 import os
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 
 import yaml
 
@@ -71,6 +73,7 @@ def fixture_flags(chart_path, name):
     return flags
 
 
+@functools.lru_cache(maxsize=None)
 def kube_version(chart_path):
     """The Kubernetes version every render targets (charts/ci/kube-version)."""
     ci_dir = os.path.join(os.path.dirname(os.path.abspath(chart_path)), "ci")
@@ -171,7 +174,11 @@ def probes(docs):
         if not isinstance(doc, dict) or doc.get("kind") not in WORKLOAD_KINDS:
             continue
         resource = doc.get("metadata", {}).get("name", "<unnamed>")
-        for container in pod_spec(doc).get("containers") or []:
+        pod = pod_spec(doc)
+        # Init containers carry probes too (a restartable sidecar), and a
+        # gate that claims to refuse every rendered probe must see them.
+        containers = (pod.get("containers") or []) + (pod.get("initContainers") or [])
+        for container in containers:
             for name in PROBES:
                 probe = container.get(name)
                 if probe is not None:
@@ -186,9 +193,26 @@ def main():
         else os.environ.get("CHART", "charts/genieai-umbrella")
     )
     failures = []
+    vacuous = []
     total = 0
-    for label, flags in surfaces(chart_path):
-        found = probes(render(chart_path, flags))
+    plan = surfaces(chart_path)
+    # The renders are independent helm subprocesses: render them together,
+    # then walk the surfaces in their declared order so the report reads
+    # the same as a sequential run.
+    with ThreadPoolExecutor(max_workers=min(4, len(plan))) as pool:
+        rendered = list(pool.map(lambda surface: render(chart_path, surface[1]), plan))
+    for (label, _flags), docs in zip(plan, rendered):
+        found = probes(docs)
+        if not found:
+            # A surface that renders nothing gates nothing: a renamed
+            # toggle, a flags typo or a workload that stopped rendering
+            # would otherwise turn this gate green over an empty set.
+            vacuous.append(label)
+            print(
+                f"FAIL: {label} — 0 probes rendered: the surface gated nothing "
+                "(a tier switched off, a flags typo, or a workload that stopped rendering)"
+            )
+            continue
         total += len(found)
         missing = [
             (resource, container, name, probe)
@@ -208,11 +232,17 @@ def main():
         else:
             print(f"PASS: {label} — {len(found)} probes, all with an explicit timeoutSeconds")
 
+    if vacuous:
+        print(
+            f"\n{len(vacuous)} surface(s) rendered no probe at all: {', '.join(vacuous)} — "
+            "fix the surface before trusting this gate"
+        )
     if failures:
         print(
             f"\n{len(failures)} probe(s) across the surfaces inherit the 1 s default — "
             "set timeoutSeconds explicitly (5 s where no considered value exists)"
         )
+    if failures or vacuous:
         return 1
     print(f"\nevery rendered probe ({total} across the surfaces) carries an explicit timeoutSeconds")
     return 0

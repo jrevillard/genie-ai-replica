@@ -5441,6 +5441,8 @@ describe("the runner forwards the mock scheduler's reset door", () => {
   // nothing behind for the next one. SIGKILL, because a case deliberately
   // runs a forwarder that ignores the kill.
   const caseTokens = [];
+  // The hermetic PATH's tool targets, resolved once (see the case setup).
+  let toolPaths;
 
   afterEach(() => {
     for (const token of caseTokens.splice(0)) {
@@ -5462,12 +5464,17 @@ describe("the runner forwards the mock scheduler's reset door", () => {
     const deadline = Date.now() + budgetMs;
     while (Date.now() < deadline) {
       if (forwardersOf(token).length === 0) return true;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+      // 200 ms: a process death is not a 50 ms-scale event, and the poll
+      // cost is a pgrep spawn per tick.
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
     }
     return forwardersOf(token).length === 0;
   };
 
-  const scriptOf = () => fs.readFileSync(RUN_SCRIPT, 'utf-8');
+  // Read once: the runner does not change while the suite runs, and every
+  // assertion below slices the same text.
+  let scriptText;
+  const scriptOf = () => (scriptText ??= fs.readFileSync(RUN_SCRIPT, 'utf-8'));
 
   const blockOf = () => {
     const script = scriptOf();
@@ -5533,10 +5540,17 @@ describe("the runner forwards the mock scheduler's reset door", () => {
       // case and a missing tool would fail a case for the wrong reason.
       const tools = path.join(root, 'tools');
       fs.mkdirSync(tools, { recursive: true });
-      for (const tool of ['bash', 'node', 'mktemp', 'grep', 'sed', 'sleep', 'rm']) {
-        const resolved = spawnSync('bash', ['-c', `command -v ${tool}`], { encoding: 'utf8' });
-        expect(resolved.status).toBe(0);
-        fs.symlinkSync(resolved.stdout.trim(), path.join(tools, tool));
+      // Resolved once for the whole suite: the host's tools do not move
+      // between cases, and one `command -v` per tool per case added up.
+      toolPaths ??= Object.fromEntries(
+        ['bash', 'node', 'mktemp', 'grep', 'sed', 'sleep', 'rm'].map((tool) => {
+          const resolved = spawnSync('bash', ['-c', `command -v ${tool}`], { encoding: 'utf8' });
+          expect(resolved.status).toBe(0);
+          return [tool, resolved.stdout.trim()];
+        })
+      );
+      for (const [tool, target] of Object.entries(toolPaths)) {
+        fs.symlinkSync(target, path.join(tools, tool));
       }
       // The ambient value must not decide these cases: only the case that
       // PRESETS the variable supplies one.

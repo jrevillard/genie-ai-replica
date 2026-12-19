@@ -240,17 +240,22 @@ spec:
           clearable block follows — a bare $svc.probes.readiness crashed
           the render with a nil-pointer error instead. */ -}}
           {{- $probes := $svc.probes | default dict -}}
+          {{- /* The 5 s default is applied HERE, once, for every service the
+          factory renders: the Kubernetes default timeout is 1 s and a
+          loaded node kills a pod whose probe needed longer. A probe that
+          carries its own timeoutSeconds keeps it (sprig merge keeps the
+          destination's non-empty values). */ -}}
           {{- with $probes.readiness }}
           readinessProbe:
-            {{- toYaml . | nindent 12 }}
+            {{- toYaml (merge (dict "timeoutSeconds" 5) .) | nindent 12 }}
           {{- end }}
           {{- with $probes.liveness }}
           livenessProbe:
-            {{- toYaml . | nindent 12 }}
+            {{- toYaml (merge (dict "timeoutSeconds" 5) .) | nindent 12 }}
           {{- end }}
           {{- with $probes.startup }}
           startupProbe:
-            {{- toYaml . | nindent 12 }}
+            {{- toYaml (merge (dict "timeoutSeconds" 5) .) | nindent 12 }}
           {{- end }}
 {{- end -}}
 

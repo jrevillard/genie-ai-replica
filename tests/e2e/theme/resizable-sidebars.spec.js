@@ -162,10 +162,19 @@ async function seedAndReload(page, widths) {
     localStorage.setItem('sidebarOpen', 'true');
     localStorage.removeItem('sidebarOpenRight');
   }, widths);
-  await page.reload({ waitUntil: 'networkidle' });
-  await page.waitForSelector(QUICK_HELP_GRID_ITEM, { timeout: 15000 });
-  // The restore path renders the seeded widths through the 0.3 s
-  // transition; the caller measures the layout, so it must wait out.
+  // The restore is a first-render state (read in data(), no transition);
+  // the helper's settle wait is what the caller's measurement needs.
+  await reloadAndSettle(page, QUICK_HELP_GRID_ITEM);
+}
+
+// Reload and wait for the one thing the caller will read.
+async function reloadAndSettle(page, selector) {
+  // The document's own load event, not `networkidle`: on a non-English
+  // locale the right sidebar's FAQ translation can stay pending 16–25 s
+  // after the panels are up, and the readers that follow wait for what
+  // they need themselves (the named element, then the panels at rest).
+  await page.reload({ waitUntil: 'load', timeout: 30000 });
+  await page.waitForSelector(selector, { timeout: 15000 });
   await waitForWidthSettled(page, [LEFT, RIGHT]);
 }
 
@@ -377,9 +386,7 @@ test.describe('Resizable sidebars behind one handle', () => {
       localStorage.setItem('sidebarOpen', 'false');
       localStorage.setItem('sidebarOpenRight', 'false');
     });
-    await page.reload({ waitUntil: 'networkidle' });
-    await page.waitForSelector(QUICK_HELP_GRID_ITEM, { timeout: 15000 });
-    await waitForWidthSettled(page, [LEFT, RIGHT]);
+    await reloadAndSettle(page, QUICK_HELP_GRID_ITEM);
 
     const m = await measure(page);
     // A collapsed rail is exactly as wide as the control it carries —
@@ -427,9 +434,7 @@ test.describe('Resizable sidebars behind one handle', () => {
       localStorage.setItem('sidebarOpen', 'true');
       localStorage.setItem('sidebarOpenRight', 'true');
     });
-    await page.reload({ waitUntil: 'networkidle' });
-    await page.waitForSelector('[data-testid="sidebar-handle-left"]', { timeout: 15000 });
-    await waitForWidthSettled(page, [LEFT, RIGHT]);
+    await reloadAndSettle(page, '[data-testid="sidebar-handle-left"]');
 
     const openLeft = await measure(page);
     expect(
@@ -482,9 +487,7 @@ test.describe('Resizable sidebars behind one handle', () => {
       localStorage.setItem('sidebarOpen', 'true');
       localStorage.setItem('sidebarOpenRight', 'true');
     });
-    await page.reload({ waitUntil: 'networkidle' });
-    await page.waitForSelector('[data-testid="sidebar-handle-left"]', { timeout: 15000 });
-    await waitForWidthSettled(page, [LEFT, RIGHT]);
+    await reloadAndSettle(page, '[data-testid="sidebar-handle-left"]');
 
     const openState = async () => {
       const m = await measure(page);
@@ -517,9 +520,7 @@ test.describe('Resizable sidebars behind one handle', () => {
     // the panels' geometry and the stored keys, never a late request, and
     // both reloads below wait for exactly those — the handles, then the
     // panels at rest.
-    await page.reload({ waitUntil: 'load', timeout: 30000 });
-    await page.waitForSelector('[data-testid="sidebar-handle-left"]', { timeout: 15000 });
-    await waitForWidthSettled(page, [LEFT, RIGHT]);
+    await reloadAndSettle(page, '[data-testid="sidebar-handle-left"]');
     const collapsed = await measure(page);
     expect(collapsed.left.width, 'the left stays collapsed across a reload').toBe(collapsed.leftHandle.width);
     expect(collapsed.right.width, 'the right stays collapsed across a reload').toBe(collapsed.rightHandle.width);
@@ -536,9 +537,7 @@ test.describe('Resizable sidebars behind one handle', () => {
         right: 'true'
       });
 
-    await page.reload({ waitUntil: 'load', timeout: 30000 });
-    await page.waitForSelector('[data-testid="sidebar-handle-left"]', { timeout: 15000 });
-    await waitForWidthSettled(page, [LEFT, RIGHT]);
+    await reloadAndSettle(page, '[data-testid="sidebar-handle-left"]');
     s = await openState();
     expect(s.left, 'the left comes back open').toBeGreaterThan(300);
     expect(s.right, 'the right comes back open').toBeGreaterThan(300);
@@ -1007,11 +1006,9 @@ test.describe('Resizable sidebars behind one handle', () => {
     // way IN — a drag has live geometry to clamp against, a restore
     // from storage does not.
     await page.setViewportSize({ width: 1400, height: 900 });
-    await page.reload({ waitUntil: 'networkidle' });
-    await page.waitForSelector(QUICK_HELP_GRID_ITEM, { timeout: 15000 });
-    // The restore path renders through the 0.3 s transition; the
-    // clamp assertions below read the settled geometry.
-    await waitForWidthSettled(page, [LEFT, RIGHT]);
+    // The restore is a first-render state; the clamp assertions below
+    // read the settled geometry.
+    await reloadAndSettle(page, QUICK_HELP_GRID_ITEM);
 
     const m = await measure(page);
     // The invariant is a property of the PAIR, not of one side. Which
@@ -1041,9 +1038,7 @@ test.describe('Resizable sidebars behind one handle', () => {
     // not a rewrite. Widening the viewport back gives the panel what
     // the user chose.
     await page.setViewportSize({ width: 2400, height: 900 });
-    await page.reload({ waitUntil: 'networkidle' });
-    await page.waitForSelector(QUICK_HELP_GRID_ITEM, { timeout: 15000 });
-    await waitForWidthSettled(page, [LEFT, RIGHT]);
+    await reloadAndSettle(page, QUICK_HELP_GRID_ITEM);
     expect(
       (await measure(page)).left.width,
       `the stored ${stored.left} px must come back at 2400 px — the clamp must not have overwritten it`

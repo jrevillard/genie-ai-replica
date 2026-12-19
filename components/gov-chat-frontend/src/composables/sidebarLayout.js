@@ -252,8 +252,8 @@ export function clampWidth(side, value, otherWidth, viewport) {
 // 1400 px, where it would push the centre below its usable floor. The
 // left panel's STORED width stands in for its in-force one: at first
 // paint nothing has announced the latter yet.
-export function initialRightWidth(viewportWidth) {
-  return clampWidth('right', readStoredWidth('right'), readStoredWidth('left'), viewportWidth);
+export function initialRightWidth(viewportWidth, leftStoredWidth = readStoredWidth('left')) {
+  return clampWidth('right', readStoredWidth('right'), leftStoredWidth, viewportWidth);
 }
 
 // Whether the panel starts collapsed: the stored choice, read in the

@@ -1014,6 +1014,9 @@ export default {
   data() {
     // The viewport the right sidebar's restored state is settled for.
     const viewport = typeof window !== 'undefined' ? window.innerWidth : 1920;
+    // Read once: the clamp of the right width and the max computed below
+    // both need the left panel's stored width.
+    const leftStoredWidth = readStoredWidth('left');
     return {
       newMessage: '',
       feedbackDialog: {
@@ -1084,11 +1087,11 @@ export default {
       // panel the user left. Restoring in `mounted` painted the
       // expanded default first and the panel's width transition then
       // animated default → stored on every reload.
-      rightSidebarWidth: initialRightWidth(viewport),
+      rightSidebarWidth: initialRightWidth(viewport, leftStoredWidth),
       rightSidebarCollapsed: initialRightCollapsed(viewport),
       // The left sidebar's width, mirrored here so the max computed
       // has a reactive dependency. App.vue is the single writer.
-      leftWidthSnapshot: readStoredWidth('left'),
+      leftWidthSnapshot: leftStoredWidth,
       // rAF handle for the resize coalescing; 0 = no pending frame.
       resizeRaf: 0
     };

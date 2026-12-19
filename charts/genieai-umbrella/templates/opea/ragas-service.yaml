@@ -64,8 +64,8 @@ suffix (this image has no slim build). */ -}}
     "volumes" (list (dict "name" "ragas-llm-cache" "persistentVolumeClaim" (dict "claimName" "ragas-llm-cache")))
     "volumeMounts" (list (dict "name" "ragas-llm-cache" "mountPath" "/tmp/ragas-llm-cache"))
     "probes" (dict
-      "readiness" (dict "httpGet" (dict "path" "/health" "port" 8090) "initialDelaySeconds" 10 "periodSeconds" 30 "failureThreshold" 3 "timeoutSeconds" 5)
-      "liveness"  (dict "httpGet" (dict "path" "/health" "port" 8090) "initialDelaySeconds" 30 "periodSeconds" 30 "failureThreshold" 3 "timeoutSeconds" 5)
+      "readiness" (dict "httpGet" (dict "path" "/health" "port" 8090) "initialDelaySeconds" 10 "periodSeconds" 30 "failureThreshold" 3)
+      "liveness"  (dict "httpGet" (dict "path" "/health" "port" 8090) "initialDelaySeconds" 30 "periodSeconds" 30 "failureThreshold" 3)
     )
 -}}
 {{- $valsServices := $vals.services | default dict -}}

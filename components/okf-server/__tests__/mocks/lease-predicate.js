@@ -665,8 +665,20 @@ function filterClauses(text) {
   return clauses;
 }
 
-/** The clause a sweep states its running-status filter in. */
-const RUNNING_CLAUSE = /d\.status\s*==\s*['"]running['"]/;
+/**
+ * The clause a sweep over `doc` states its running-status filter in. The
+ * doc variable is the caller's: a locator that read `d.status` for a
+ * statement binding `r` would answer false for every clause, silently.
+ *
+ * @param {string} doc the document variable (e.g. 'd')
+ * @returns {RegExp} the running-status clause
+ */
+function runningClauseFor(doc) {
+  return new RegExp(`${escapeRegExp(doc)}\\.status\\s*==\\s*['"]running['"]`);
+}
+
+/** The clause the `d`-scoped sweeps state their running-status filter in. */
+const RUNNING_CLAUSE = runningClauseFor('d');
 
 /**
  * The locator of a statement identified by what its CLAUSES state: every
@@ -725,7 +737,11 @@ function legLocator(kind) {
  * @returns {{test: (text: string) => boolean}} the locator
  */
 function runningLeaseLocator(leaseField) {
-  return clauseLocator([(clause) => RUNNING_CLAUSE.test(clause), (clause) => namesField(clause, leaseField)]);
+  // The running-status clause is read over the SAME document variable the
+  // lease field names: a locator hard-wired to `d` would answer false for
+  // every clause of an `r`-scoped statement.
+  const runningClause = runningClauseFor(String(leaseField).split('.')[0]);
+  return clauseLocator([(clause) => runningClause.test(clause), (clause) => namesField(clause, leaseField)]);
 }
 
 /**

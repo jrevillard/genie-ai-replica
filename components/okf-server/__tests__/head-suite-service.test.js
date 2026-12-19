@@ -3066,6 +3066,7 @@ describe('beginRunSuite — async run lifecycle (1-8g-v/w)', () => {
     const routingGate = new Promise((resolve) => {
       releaseRouting = resolve;
     });
+    const prevRouting = headTestService.routingTest.getMockImplementation();
     headTestService.routingTest.mockImplementation(() => routingGate.then(() => fakeResult(true, 0.5, 0)));
     const { run_key, done } = await svc.beginRunSuite('me', suite._key, {});
     __mockDb._stores.okf_head_test_runs[run_key].liveness = {
@@ -3085,8 +3086,65 @@ describe('beginRunSuite — async run lifecycle (1-8g-v/w)', () => {
       expect(__mockDb._stores.okf_head_test_runs[run_key].status).toBe('running');
     } finally {
       __mockDb.query.mockImplementation(prev || (() => Promise.resolve({ all: async () => [] })));
+      // The implementation is restored too: clearAllMocks clears calls, not
+      // implementations, so a leaked gate would answer every later test.
+      if (prevRouting) headTestService.routingTest.mockImplementation(prevRouting);
+      else headTestService.routingTest.mockReset();
       releaseRouting();
       await done;
+    }
+  });
+
+  it('#2701 — the EXPLAIN leg consults its OWN in-flight map too (a live explain is never reaped)', async () => {
+    // The symmetric half of the pin above: the run leg alone would stay
+    // green if the explain leg read the run map.
+    const suite = await seedSuite({ positive: 1 });
+    await runHandle().save({
+      _key: 'rPrior',
+      repo_id: 'me',
+      kind: 'run',
+      status: 'done',
+      suite_key: suite._key,
+      created_at: '2026-10-11T00:00:00.000Z',
+      payload: { results: [] }
+    });
+    // The explain work parks on its first query, so the explain map stays
+    // SET while the sweep runs.
+    let releaseExplain;
+    const explainGate = new Promise((resolve) => {
+      releaseExplain = resolve;
+    });
+    const prev = __mockDb.query.getMockImplementation();
+    __mockDb.query.mockImplementation(async (aql, vars) => {
+      // BRANCH ORDER IS LOAD-BEARING: begin's own query ends "RETURN
+      // r._key" and is a SUPERSTRING of the work's "LIMIT 1 RETURN r".
+      if (aql.includes('RETURN r._key')) return { all: async () => [{ _key: 'rPrior' }] };
+      if (aql.includes('LIMIT 1 RETURN r')) {
+        await explainGate;
+        return { all: async () => [] };
+      }
+      return prev ? prev(aql, vars) : { all: async () => [] };
+    });
+    const { run_key, done } = await svc.beginExplainFailures('me', suite._key, {});
+    __mockDb._stores.okf_head_test_runs[run_key].liveness = {
+      instance: 'other-replica-host',
+      at: LEASE_AT_STALE()
+    };
+    const sweepPrev = __mockDb.query.getMockImplementation();
+    __mockDb.query.mockImplementation(async (aql, vars) => {
+      if (RUN_LEG.test(aql)) return { all: async () => [] };
+      if (EXPLAIN_LEG.test(aql)) {
+        return { all: async () => [{ ...__mockDb._stores.okf_head_test_runs[run_key] }] };
+      }
+      return sweepPrev ? sweepPrev(aql, vars) : { all: async () => [] };
+    });
+    try {
+      await svc.sweepInterruptedRuns();
+      expect(__mockDb._stores.okf_head_test_runs[run_key].status).toBe('running');
+    } finally {
+      __mockDb.query.mockImplementation(prev || (() => Promise.resolve({ all: async () => [] })));
+      releaseExplain();
+      await done.catch(() => {});
     }
   });
 

@@ -421,6 +421,21 @@ describe('the canonical form of a lease-bearing clause set', () => {
     expect(
       sweep.test("FOR d IN c FILTER d.status == 'running' UPDATE d WITH { p: 1 } IN c RETURN { liveness: d.liveness }")
     ).toBe(false);
+    // The running-status clause follows the document variable the lease
+    // field names: a locator hard-wired to `d` would never match `r`.
+    const rSweep = runningLeaseLocator('r.conversion_liveness');
+    expect(
+      rSweep.test(
+        "FOR r IN c FILTER r.status == 'running' FILTER r.conversion_liveness == null " +
+          'UPDATE r WITH { conversion_liveness: null } IN c'
+      )
+    ).toBe(true);
+    expect(
+      rSweep.test(
+        "FOR r IN c FILTER d.status == 'running' FILTER r.conversion_liveness == null " +
+          'UPDATE r WITH { conversion_liveness: null } IN c'
+      )
+    ).toBe(false);
   });
 
   // #2780 defect 1: the clause scanners read a nested region (brackets,

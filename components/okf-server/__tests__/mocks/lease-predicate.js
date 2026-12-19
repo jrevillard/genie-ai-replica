@@ -665,6 +665,27 @@ function filterClauses(text) {
   return clauses;
 }
 
+/** The clause a sweep states its running-status filter in. */
+const RUNNING_CLAUSE = /d\.status\s*==\s*['"]running['"]/;
+
+/**
+ * The locator of a statement identified by what its CLAUSES state: every
+ * test must be satisfied by some clause. A mention that is not a clause at
+ * all (inside a RETURN projection) never satisfies one, and a conjunction
+ * re-split across two FILTER clauses still does.
+ *
+ * @param {Array<(clause: string) => boolean>} tests one test per clause the statement must state
+ * @returns {{test: (text: string) => boolean}} the locator
+ */
+function clauseLocator(tests) {
+  return {
+    test: (text) => {
+      const clauses = filterClauses(text);
+      return tests.every((test) => clauses.some((clause) => test(clause)));
+    }
+  };
+}
+
 /**
  * The locator of a sweep LEG: the statement that selects one leg's rows.
  *
@@ -689,13 +710,22 @@ function legLocator(kind) {
   // agree with, and it points the read at another leg's statement.
   const escapedKind = escapeRegExp(kind);
   const kindClause = new RegExp(`d\\.kind\\s*==\\s*['"]${escapedKind}['"]`);
-  const runningClause = /d\.status\s*==\s*['"]running['"]/;
-  return {
-    test: (text) => {
-      const clauses = filterClauses(text);
-      return clauses.some((clause) => kindClause.test(clause)) && clauses.some((clause) => runningClause.test(clause));
-    }
-  };
+  return clauseLocator([(clause) => kindClause.test(clause), (clause) => RUNNING_CLAUSE.test(clause)]);
+}
+
+/**
+ * The locator of a lease-aware SWEEP: the statement that filters the
+ * running records AND judges them by the lease field. It is identified by
+ * the clauses it states, not by a needle on the raw text: a statement that
+ * merely mentions the status and updates something else (a progress write)
+ * is not the sweep, and neither is one that touches the leased collection
+ * without the running filter (the lease heartbeat).
+ *
+ * @param {string} leaseField the lease field the sweep's predicate names (e.g. 'd.liveness')
+ * @returns {{test: (text: string) => boolean}} the locator
+ */
+function runningLeaseLocator(leaseField) {
+  return clauseLocator([(clause) => RUNNING_CLAUSE.test(clause), (clause) => namesField(clause, leaseField)]);
 }
 
 /**
@@ -1280,22 +1310,42 @@ function canonicalValue(value) {
 }
 
 /**
- * The value a payload writes under a key, as one canonical form. The key
- * must be a WHOLE identifier: 'liveness' does not match 'lease_liveness'.
+ * The value a payload writes under a key PATH, as one canonical form. Each
+ * segment must be a WHOLE identifier: 'liveness' does not match
+ * 'lease_liveness'. A dotted path ('conversion.status') reads the next
+ * segment inside the value the previous one wrote, so a nested payload is
+ * pinned by the part the test names instead of by the whole outer object.
  *
- * The key is read at the TOP LEVEL of the payload object only (#2801): its
- * pattern used to match a key of the same name at ANY nesting depth, so a
- * statement that writes no lease at all satisfied the pin because a NESTED
- * object carried the key. The value is read BALANCED: the old form stopped
- * at the first closing brace, so an object value was cut at its first
- * inner object and everything written after it was invisible to the pin.
+ * Each segment is read at the TOP LEVEL of the object in scope (#2801):
+ * its pattern used to match a key of the same name at ANY nesting depth, so
+ * a statement that writes no lease at all satisfied the pin because a
+ * NESTED object carried the key. The value is read BALANCED: the old form
+ * stopped at the first closing brace, so an object value was cut at its
+ * first inner object and everything written after it was invisible to the
+ * pin.
  *
  * @param {string} text the statement's UPDATE
- * @param {string} key the key to read
- * @returns {string|null} the canonical value, or null when the key is
+ * @param {string} key the key (or dotted key path) to read
+ * @returns {string|null} the canonical value, or null when a segment is
  *   absent
  */
 function payloadValue(text, key) {
+  let value = String(text);
+  for (const segment of String(key).split('.')) {
+    value = payloadEntryValue(value, segment);
+    if (value === null) return null;
+  }
+  return value;
+}
+
+/**
+ * The value one payload OBJECT writes under a key, at its top level.
+ *
+ * @param {string} text the statement's UPDATE, or a value read from one
+ * @param {string} key the key to read
+ * @returns {string|null} the canonical value, or null when the key is absent
+ */
+function payloadEntryValue(text, key) {
   const flat = String(text);
   // The payload object: the first top-level '{' outside a quoted literal or
   // a regex, reached before the statement's IN clause (the payload is the
@@ -1529,5 +1579,6 @@ module.exports = {
   requireCandidateFilter,
   requireLeasePredicate,
   requireLeasePayload,
-  requireProjection
+  requireProjection,
+  runningLeaseLocator
 };

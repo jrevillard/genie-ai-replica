@@ -40,9 +40,11 @@ const runLease = require('../lib/run-lease');
 const {
   canonicalClauseSet,
   leasePredicate,
+  payloadValue,
   requireCandidateFilter,
   requireLeasePayload,
-  requireLeasePredicate
+  requireLeasePredicate,
+  statementUpdate
 } = require('./mocks/lease-predicate');
 
 /**
@@ -157,6 +159,19 @@ function programQuery(mockDb, faults) {
       // so the mock refuses to model it.
       requireCandidateFilter(text, LEASE_CANDIDATES.sweep, 'boot sweep', 'conversion_liveness');
       requireLeasePredicate(text, 'conversion_liveness', LEASE_PREDICATES.reap, 'boot sweep');
+      // The TERMINAL record is the payload's, not the mock's: the statement
+      // merges @failure into the record, so the mock APPLIES that bind and
+      // refuses a statement that stopped merging it. A mock that writes its
+      // own 'failed' cannot see the production vocabulary change (mutation:
+      // status 'cancelled' kept every test green).
+      if (
+        !/^MERGE\(\s*r\.conversion\s*,\s*@failure\s*\)$/.test(payloadValue(statementUpdate(text), 'conversion') || '')
+      ) {
+        throw new Error('mock: the boot sweep no longer merges @failure into the conversion record it models');
+      }
+      if (!bind.failure || bind.failure.status !== 'failed') {
+        throw new Error('mock: the boot sweep no longer writes a FAILED terminal conversion');
+      }
       for (const repo of Object.values((mockDb._stores && mockDb._stores[REPOS]) || {})) {
         const conv = repo && repo.conversion;
         if (!conv || !conv.status || (bind.terminal || []).includes(conv.status)) continue;
@@ -165,15 +180,7 @@ function programQuery(mockDb, faults) {
         // is left alone.
         const lease = repo.conversion_liveness;
         if (lease && lease.at && lease.instance && !(lease.at <= bind.staleBefore)) continue;
-        repo.conversion = {
-          ...conv,
-          status: 'failed',
-          stage: 'failed',
-          error:
-            'interrupted — the holder stopped renewing its lease (a restart or a crash) — start the conversion again',
-          code: 'CONVERSION_FAILED',
-          summary: null
-        };
+        repo.conversion = { ...conv, ...bind.failure };
       }
       return { all: async () => [] };
     }

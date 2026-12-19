@@ -3051,6 +3051,45 @@ describe('beginRunSuite — async run lifecycle (1-8g-v/w)', () => {
     expect(stored.error.code).toBe('RUN_INTERRUPTED');
   });
 
+  it('#2701 — each sweep leg consults its OWN in-flight map (a live run is never reaped)', async () => {
+    // The two legs write the SAME error code, so a reaped doc cannot say
+    // which leg consumed it: swapping the legs in the boot sweep kept every
+    // test green. The discriminating effect is the MAP each leg consults.
+    // The in-process map is the truth when the doc-borne lease is stale
+    // (heartbeat lag): the run is alive HERE, the lease just aged. A run
+    // leg reading the run rows and consulting the explain map finds no
+    // in-flight entry and reaps a live run.
+    const suite = await seedSuite({ positive: 1 });
+    // ONE gate for every row: the run's workers all wait on it, so the run
+    // stays in flight while the sweep runs.
+    let releaseRouting;
+    const routingGate = new Promise((resolve) => {
+      releaseRouting = resolve;
+    });
+    headTestService.routingTest.mockImplementation(() => routingGate.then(() => fakeResult(true, 0.5, 0)));
+    const { run_key, done } = await svc.beginRunSuite('me', suite._key, {});
+    __mockDb._stores.okf_head_test_runs[run_key].liveness = {
+      instance: 'other-replica-host',
+      at: LEASE_AT_STALE()
+    };
+    const prev = __mockDb.query.getMockImplementation();
+    __mockDb.query.mockImplementation(async (aql) => {
+      if (RUN_LEG.test(aql)) {
+        return { all: async () => [{ ...__mockDb._stores.okf_head_test_runs[run_key] }] };
+      }
+      if (EXPLAIN_LEG.test(aql)) return { all: async () => [] };
+      return prev ? prev(aql) : { all: async () => [] };
+    });
+    try {
+      await svc.sweepInterruptedRuns();
+      expect(__mockDb._stores.okf_head_test_runs[run_key].status).toBe('running');
+    } finally {
+      __mockDb.query.mockImplementation(prev || (() => Promise.resolve({ all: async () => [] })));
+      releaseRouting();
+      await done;
+    }
+  });
+
   it('#2373 — the run-poll lazy reap SKIPS a fresh-foreign-lease explain (the cross-replica fix on the read path)', async () => {
     const suite = await seedSuite({ positive: 1 });
     await seed2373Doc('xFreshForeign', { instance: 'other-replica-host', at: LEASE_AT_NOW() });

@@ -19,6 +19,7 @@ const {
   leasePredicate,
   nameEndAt,
   requireCandidateFilter,
+  runningLeaseLocator,
   scannedCollection,
   statementUpdate,
   updatedCollection,
@@ -400,6 +401,28 @@ describe('the canonical form of a lease-bearing clause set', () => {
     expect(plus.test("FILTER d.kind == 'aab' && d.status == 'running'")).toBe(false);
   });
 
+  // #2714: the lease-aware sweep is located by its CLAUSES, not by a needle
+  // on the raw text.
+  test('the running-lease locator matches the sweep by its clauses', () => {
+    const sweep = runningLeaseLocator('d.liveness');
+    expect(
+      sweep.test(
+        "FOR d IN c FILTER d.status == 'running' FILTER d.liveness == null || d.liveness.at <= @s " +
+          'UPDATE d WITH { liveness: null } IN c RETURN 1'
+      )
+    ).toBe(true);
+    // The lease heartbeat names the lease but states no running-status clause.
+    expect(
+      sweep.test('FOR d IN c FILTER d._key == @key && d.liveness.at <= @s UPDATE d WITH { liveness: null } IN c')
+    ).toBe(false);
+    // A status-carrying statement with no lease clause is not the sweep.
+    expect(sweep.test("FOR d IN c FILTER d.status == 'running' UPDATE d WITH { progress: 1 } IN c")).toBe(false);
+    // A mention in a RETURN projection is not a clause.
+    expect(
+      sweep.test("FOR d IN c FILTER d.status == 'running' UPDATE d WITH { p: 1 } IN c RETURN { liveness: d.liveness }")
+    ).toBe(false);
+  });
+
   // #2780 defect 1: the clause scanners read a nested region (brackets,
   // braces, an AQL inline filter) as top level when they track only
   // parentheses.
@@ -510,6 +533,19 @@ describe('the lease-payload pin reads the payload top level (#2801)', () => {
       '{ inner: { deep: 1 }, tail: 2 }'
     );
     expect(payloadValue('UPDATE d WITH { lease: { a: 1, b: 2 } } IN c', 'lease')).toBe('{ a: 1, b: 2 }');
+  });
+
+  test('a dotted key path reads inside the value the outer key wrote', () => {
+    expect(
+      payloadValue(
+        "UPDATE r WITH { conversion: MERGE(r.conversion, { status: 'failed', code: 'X' }) } IN c",
+        'conversion.status'
+      )
+    ).toBe("'failed'");
+    // A segment the nested value does not carry is absent, not the outer value.
+    expect(
+      payloadValue("UPDATE r WITH { conversion: MERGE(r.conversion, { code: 'X' }) } IN c", 'conversion.status')
+    ).toBeNull();
   });
 
   test('the pin accepts the honest flat statement, unchanged', () => {

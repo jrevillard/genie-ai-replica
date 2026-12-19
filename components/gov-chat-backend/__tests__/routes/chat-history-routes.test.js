@@ -1193,4 +1193,29 @@ describe('global error middleware: statusCode-carrying faults', () => {
       message: 'VictoriaLogs is currently unreachable'
     });
   });
+
+  it('a generic fault answers the masked 500 sentence, and only development exposes its message', async () => {
+    chatHistoryService.getConversation.mockRejectedValue(new Error('secret details'));
+    const origEnv = process.env.NODE_ENV;
+    try {
+      process.env.NODE_ENV = 'production';
+      const production = await authGet('/api/chat/conversations/conv-1');
+      expect(production.status).toBe(500);
+      expect(production.body).toEqual({ message: 'An unexpected error occurred' });
+
+      process.env.NODE_ENV = 'development';
+      const development = await authGet('/api/chat/conversations/conv-1');
+      expect(development.status).toBe(500);
+      expect(development.body).toEqual({ message: 'An unexpected error occurred', error: 'secret details' });
+    } finally {
+      process.env.NODE_ENV = origEnv;
+    }
+  });
+
+  it('an unmatched route answers the terminal 404 handler', async () => {
+    const response = await request(app).get('/api/this-route-does-not-exist');
+
+    expect(response.status).toBe(404);
+    expect(response.body).toEqual({ message: 'Resource not found' });
+  });
 });

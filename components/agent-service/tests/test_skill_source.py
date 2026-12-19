@@ -183,8 +183,8 @@ def test_a_multibyte_resource_truncates_on_the_byte_boundary(tmp_path):
 
 def test_a_three_byte_code_point_split_by_the_cap_is_not_refused(tmp_path):
     """The cap can leave one or two bytes of a 3-byte code point in the
-    head: the file is valid and merely cut, so the incremental decoder
-    tolerates the incomplete tail instead of refusing the resource."""
+    head: the file is valid and merely cut, so the decoder's
+    unexpected-end-of-data is tolerated instead of refusing the resource."""
     # 304 UTF-8 bytes; cap 5 -> head 6 bytes = "abcd" + the first byte of '€'.
     skill = _skill(tmp_path, resources=(("euro.md", "abcd" + "€" * 100),))
     tiny = OperationBudget(timeout_ms=20000, max_results=5, max_result_bytes=5)
@@ -240,3 +240,23 @@ def test_a_resource_read_past_the_budget_answers_the_deadline(tmp_path, monkeypa
     asyncio.run(pairs["activate_skill"]({"name": "triage-checklist"}))
     result = asyncio.run(pairs["read_skill_resource"]({"skill": "triage-checklist", "path": "references/scores.md"}))
     assert "deadline" in result["error"]
+
+
+def test_a_filesystem_timeout_is_unreadable_not_the_deadline(tmp_path, monkeypatch):
+    """A filesystem-level ETIMEDOUT is an unreadable resource, never this
+    operation's deadline: the deadline's own TimeoutError carries no errno,
+    a filesystem one does (OSError maps ETIMEDOUT to TimeoutError)."""
+    import errno
+
+    import agent.skills as skills_module
+
+    def _timed_out(path, limit):
+        raise OSError(errno.ETIMEDOUT, "timed out")
+
+    monkeypatch.setattr(skills_module, "_read_head", _timed_out)
+    skill = _skill(tmp_path)
+    source = SkillToolSource(skills=(skill,), catalogue_text=CATALOGUE, operation_budget=BUDGET)
+    pairs = {definition.name: executor for definition, executor in source.tools(CONTEXT, None)}
+    asyncio.run(pairs["activate_skill"]({"name": "triage-checklist"}))
+    result = asyncio.run(pairs["read_skill_resource"]({"skill": "triage-checklist", "path": "references/scores.md"}))
+    assert result["error"].startswith("unreadable resource")

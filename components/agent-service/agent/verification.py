@@ -325,7 +325,8 @@ class RetrievalLedger:
         result = payload.get("result")
         fields = self._text_fields_of(name)
         triples = retrieved_texts(fields, payload)
-        if self._kind_of(name) != "scratch":
+        kind = self._kind_of(name)
+        if kind != "scratch":
             # A scratch-kind tool settles nothing and cites nothing BY
             # DECLARATION — its dispatch claims no corpus evidence, so it is
             # not the dispatch the ``no_successful_retrieval`` reason keys
@@ -340,7 +341,7 @@ class RetrievalLedger:
             self._degradation_count += 1
         if len(self._entries) > before:
             self._successful_retrievals += 1
-        elif _is_settled_fact(name, payload, self._kind_of):
+        elif _is_settled_fact(payload, kind):
             # A success here is a settled fact — the contract (what counts,
             # what it discharges, what it never satisfies) lives on
             # _is_settled_fact.
@@ -425,7 +426,7 @@ def _missing_declared_fields(text_fields: Sequence[str], result: object) -> list
     return [field for field in text_fields if field not in result]
 
 
-def _is_settled_fact(name: str, payload: dict, kind_of: Callable[[str], str | None]) -> bool:
+def _is_settled_fact(payload: dict, kind: str | None) -> bool:
     """Whether one dispatched result is a SETTLED TOOL FACT: a tool the
     deployment DECLARED as a fact whose result envelope is a success that
     is not the degradation outcome.
@@ -441,7 +442,7 @@ def _is_settled_fact(name: str, payload: dict, kind_of: Callable[[str], str | No
     The kind rides the run's registry: the deployment declares what each
     tool MEANS (ADR agentic-005 — a static tool's kind is intrinsic to its
     source, a discovered tool's kind is the catalog entry's)."""
-    if kind_of(name) != "fact":
+    if kind != "fact":
         return False
     result = payload.get("result")
     return isinstance(result, dict) and "error" not in payload and result.get("outcome") != "degraded_availability"

@@ -148,9 +148,7 @@ def test_the_call_carries_the_per_call_fields_only():
 
 def test_a_caller_with_no_repository_rows_sends_the_empty_ceiling():
     """Zero repository rows is the EMPTY fence, never no fence: [] drops
-    every attributed chunk while unattributable rows still pass, so the
-    legacy corpus is not narrowed away and no attributed chunk is served
-    unfenced (#2978)."""
+    attributed chunks while unattributable rows still pass (#2978)."""
     retrieval = FakeRetrievalService()
     capability = make_capability(retrieval)
     asyncio.run(capability.search_knowledge(context(), prepared(), BUDGET))

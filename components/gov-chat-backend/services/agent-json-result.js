@@ -79,11 +79,7 @@ const unavailable = (message, statusCode = 504) =>
 // axios's CanceledError (the http adapter emits it when the signal fires)
 // or a native AbortError. Anything else is the transport's own failure,
 // whatever the abort flag says (#2970).
-const isOwnAbort = (error) =>
-  error?.name === 'AbortError' ||
-  error?.name === 'CanceledError' ||
-  error?.code === 'ABORT_ERR' ||
-  error?.code === 'ERR_CANCELED';
+const isOwnAbort = (error) => error?.name === 'AbortError' || error?.name === 'CanceledError';
 
 /**
  * The V05-derived abstention overlay — a small pure function over the

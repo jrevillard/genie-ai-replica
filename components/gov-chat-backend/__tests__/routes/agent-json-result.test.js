@@ -1163,10 +1163,11 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
     );
   });
 
-  // The error shape the BFF's own abort really produces on the response
-  // stream (axios's CanceledError) — the identity the entry attributes a
-  // teardown by (#2970). A plain Error would be the transport's.
-  const bffAbortError = () => Object.assign(new Error('canceled'), { name: 'CanceledError', code: 'ERR_CANCELED' });
+  // The error the BFF's own abort really produces on the response stream:
+  // axios's CanceledError (the class itself, not a hand-built shape) — the
+  // identity the entry attributes a teardown by (#2970). A plain Error
+  // would be the transport's.
+  const bffAbortError = () => new (jest.requireActual('axios').CanceledError)();
 
   // The wall-clock-abort driver: one chunk trickles in, the deadline fires,
   // the leg is aborted — then `terminate` emits the stream's end-of-life

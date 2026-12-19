@@ -1,7 +1,7 @@
 // Unit test of the CPU translation backend's request bookkeeping, with the
 // worker thread mocked: it pins that an unanswered request fails on the 1h
 // timeout instead of hanging, and that each timeout addresses its OWN entry.
-const mockWorker = { postMessage: jest.fn(), on: jest.fn(), terminate: jest.fn() };
+const mockWorker = { postMessage: jest.fn(), on: jest.fn(), terminate: jest.fn(() => Promise.resolve()) };
 
 jest.mock('worker_threads', () => ({ Worker: jest.fn(() => mockWorker) }));
 

@@ -32,6 +32,7 @@ const scopeAuthz = () => require('../../services/scope-authz-service');
 const aclGate = () => require('../../services/access-control-service');
 const auditService = () => require('../../services/audit-service');
 const producerService = () => require('../../services/producer-service');
+const evalCtxService = () => require('../../services/evaluation-context-service');
 
 let _holders = null;
 function buildHolders() {
@@ -123,6 +124,13 @@ function createCeilingController() {
   });
 }
 
+function createEvaluationContextController() {
+  return require('./http/controllers/evaluation-context-controller').createEvaluationContextController({
+    evalCtxService: evalCtxService(),
+    scopeAuthz: scopeAuthz()
+  });
+}
+
 function createAccessController() {
   return require('./http/controllers/access-controller')({
     keycloakAccess: keycloakAccess(),
@@ -147,5 +155,6 @@ module.exports = {
   get ceiling() {
     return ceilingService();
   },
-  createCeilingController
+  createCeilingController,
+  createEvaluationContextController
 };

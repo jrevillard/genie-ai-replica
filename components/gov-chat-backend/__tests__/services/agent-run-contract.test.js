@@ -4,7 +4,11 @@ require('../setup-env');
 
 jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: true });
 
-const { clientFacingMetadata, loggableUpstreamBody } = require('../../services/agent-run-contract');
+const {
+  clientFacingMetadata,
+  loggableUpstreamBody,
+  upstreamFailureStatus
+} = require('../../services/agent-run-contract');
 
 // The client-facing projection's shape contract: the pause block's
 // server-side pair (the signed continuation and the decided fact) never
@@ -98,5 +102,15 @@ describe('loggableUpstreamBody', () => {
     expect(typeof logged).toBe('string');
     expect(logged).toHaveLength(2000);
     expect(logged.startsWith('{"message":"xxx')).toBe(true);
+  });
+});
+
+describe('upstreamFailureStatus', () => {
+  it('answers 502 when the transport failed — the upstream owns the failure', () => {
+    expect(upstreamFailureStatus(true)).toBe(502);
+  });
+
+  it('answers 504 when it did not — the BFF-attributed deadline or silent ending', () => {
+    expect(upstreamFailureStatus(false)).toBe(504);
   });
 });

@@ -461,6 +461,20 @@ const AGENT_SERVICE_TIMEOUT_MESSAGE = 'Agent service unavailable or timed out';
 const agentServiceAnsweredMessage = (status) => `agent service answered ${status}`;
 
 /**
+ * WHO failed, for the client status (#2918): a genuine transport error is the
+ * upstream's failure (502) — so a retry policy or a monitor keyed on 504
+ * never reads a rapid upstream death as a timeout of its own making; 504 is
+ * the BFF-attributed deadline (and the unclassified silent ending). ONE home
+ * beside the other client-visible failure vocabularies: the JSON-entry sites
+ * where either side could have failed (the spoke cut, the event-less gate,
+ * the abort gate that answers the same cut wording) all read the rule here,
+ * so the 502/504 split cannot drift the way the pre-#2918 code did.
+ * @param {boolean} transportFailed - Whether the stream died on a transport error.
+ * @returns {number} 502 when the upstream failed, 504 when the BFF did.
+ */
+const upstreamFailureStatus = (transportFailed) => (transportFailed ? 502 : 504);
+
+/**
  * The per-run attribution writer pair both consumers share — ONE home for
  * the fire-and-forget discipline (an attribution write failure must never
  * break the answer path) and the one-honest-outcome latch (first fact
@@ -659,6 +673,7 @@ module.exports = {
   AGENT_SERVICE_UNAVAILABLE_MESSAGE,
   AGENT_SERVICE_TIMEOUT_MESSAGE,
   agentServiceAnsweredMessage,
+  upstreamFailureStatus,
   createAgentRunAttribution,
   passthroughBody,
   loggableUpstreamBody,

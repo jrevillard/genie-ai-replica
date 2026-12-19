@@ -56,6 +56,10 @@ dynamic resolveDottedKey(Map<String, dynamic> map, String dottedKey) {
   for (final segment in dottedKey.split('.')) {
     if (current is Map && current.containsKey(segment)) {
       current = current[segment];
+    } else if (current is List && int.tryParse(segment) != null) {
+      final index = int.parse(segment);
+      if (index < 0 || index >= current.length) return null;
+      current = current[index];
     } else {
       return null;
     }
@@ -161,6 +165,7 @@ String? classifyManLeaf(
 
 int countLeaves(dynamic node) {
   if (node is Map) return node.values.fold(0, (sum, v) => sum + countLeaves(v));
+  if (node is List) return node.fold(0, (sum, v) => sum + countLeaves(v));
   return node is String ? 1 : 0;
 }
 
@@ -178,6 +183,10 @@ Map<String, List<String>> scanManLeaves(
       node.forEach(
         (key, value) => walk(value, path.isEmpty ? '$key' : '$path.$key'),
       );
+    } else if (node is List) {
+      for (var i = 0; i < node.length; i++) {
+        walk(node[i], path.isEmpty ? '$i' : '$path.$i');
+      }
     } else if (node is String) {
       final cls = classifyManLeaf(
         node,
@@ -413,6 +422,19 @@ void main() {
             diff.add(
               '$cls: pinned but clean now $key — remove it from the pin',
             );
+          }
+        }
+        // Protected subtrees may never carry a foreign leaf, pinned or not:
+        // they are the surfaces a previous wave already recovered.
+        for (final subtree in (markers['protectedSubtrees'] as List?) ?? []) {
+          for (final cls in _markerClasses) {
+            for (final key in seen[cls]!) {
+              if (key == subtree || key.startsWith('$subtree.')) {
+                diff.add(
+                  '$cls: protected subtree offender $key ($subtree may not carry foreign leaves)',
+                );
+              }
+            }
           }
         }
         expect(diff, isEmpty, reason: 'man locale debt drift');

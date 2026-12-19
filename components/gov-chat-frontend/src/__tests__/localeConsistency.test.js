@@ -437,59 +437,22 @@ describe('Locale consistency', () => {
   // "foreign" means. A NEW offender fails; a repaired leaf must leave the pin
   // in the same change (the equality fails until it does), so the debt can
   // only shrink.
-  const manMarkers = JSON.parse(
-    fs.readFileSync(
-      path.join(__dirname, '..', '..', '..', '..', 'tests', 'i18n-locale-markers', 'man-locale-markers.json'),
-      'utf8'
-    )
-  );
-  const MARKER_CLASSES = ['orthography', 'marshallese', 'manx', 'rawEnglish'];
-  const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const vocabularyRegex = (group) => new RegExp(`\\b(${group.words.map(escapeRegex).join('|')})\\b`, 'iu');
-  const MAN_ORTHOGRAPHY = new RegExp(manMarkers.orthography.regex, 'u');
-  const MAN_VOCABULARY = {
-    marshallese: vocabularyRegex(manMarkers.vocabulary.marshallese),
-    manx: vocabularyRegex(manMarkers.vocabulary.manx)
-  };
-  // The classification, in precedence order (a leaf is pinned under the
-  // first class that matches). The Dart twin in
-  // mobile/genie_ai_mobile/test/services/locale_consistency_test.dart runs
-  // the same order over the same data.
-  function classifyManLeaf(value, enValue) {
-    if (MAN_ORTHOGRAPHY.test(value)) return 'orthography';
-    if (MAN_VOCABULARY.marshallese.test(value)) return 'marshallese';
-    if (MAN_VOCABULARY.manx.test(value)) return 'manx';
-    if (typeof enValue === 'string' && value === enValue && value.length >= manMarkers.rawEnglishMinLength) {
-      return 'rawEnglish';
-    }
-    return null;
-  }
+  const {
+    loadMarkers,
+    walkLeaves,
+    scan,
+    debtDiff
+  } = require('../../../../tests/i18n-locale-markers/man-locale-guard.js');
+  const manMarkers = loadMarkers();
 
   test('the man locale carries no foreign-language leaf beyond the pinned debt', () => {
     const man = getLocaleData('man');
     const en = getLocaleData('en');
-    const manKeys = flattenKeys(man);
     // FLOOR: a vacuous scan stays green. The file ships thousands of
     // leaves; a loader or walker regression that finds a handful must fail
     // here instead of passing with an empty offender set.
-    expect(manKeys.length).toBeGreaterThan(3000);
-    const seen = Object.fromEntries(MARKER_CLASSES.map((c) => [c, []]));
-    for (const key of manKeys) {
-      const cls = classifyManLeaf(deepGet(man, key), deepGet(en, key));
-      if (cls) seen[cls].push(key);
-    }
-    const pinned = manMarkers.debt.web;
-    const diff = [];
-    for (const cls of MARKER_CLASSES) {
-      const pin = new Set(pinned[cls]);
-      const now = new Set(seen[cls]);
-      for (const key of seen[cls]) {
-        if (!pin.has(key)) diff.push(`${cls}: NEW offender ${key}: ${deepGet(man, key).slice(0, 60)}`);
-      }
-      for (const key of pinned[cls]) {
-        if (!now.has(key)) diff.push(`${cls}: pinned but clean now ${key} — remove it from the pin`);
-      }
-    }
+    expect(walkLeaves(man).length).toBeGreaterThan(3000);
+    const diff = debtDiff(scan(man, en, manMarkers), manMarkers.debt.web, manMarkers);
     expect(diff).toEqual([]);
   });
 });

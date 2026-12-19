@@ -5376,6 +5376,7 @@ test:frontend:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
         - "components/gov-chat-frontend/**/*"
+        - "tests/i18n-locale-markers/**/*"
         - ".gitlab-ci.yml"
       when: on_success
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
@@ -5723,6 +5724,7 @@ test:flutter:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
         - "mobile/genie_ai_mobile/**/*"
+        - "tests/i18n-locale-markers/**/*"
         - ".gitlab-ci.yml"
       when: on_success
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'

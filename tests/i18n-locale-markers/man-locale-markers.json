@@ -1,5 +1,5 @@
 {
-  "_note": "Shared marker vocabulary and pinned debt for the man (Mandinka) locale guards: components/gov-chat-frontend/src/__tests__/localeConsistency.test.js and mobile/genie_ai_mobile/test/services/locale_consistency_test.dart both read this file, so the two suites cannot drift apart. The man locale is MANDINKA (picker label, backend translation registry and mobile twin all name it; the engine serves it through the Dyula pivot). Earlier waves wrote leaves in Marshallese, Twi, Soninke and Manx; this file freezes the remaining debt as an exact per-key ratchet: a new offender fails the suite, and a repaired leaf must be removed from the pin (the equality fails until the pin is regenerated), so the debt can only shrink. The vocabulary lists are class samples of markers actually measured in the files, not exhaustive language classifiers. The rawEnglish class pins leaves byte-identical to en; some of them are untranslated in several OTHER locales too, so a future global translation wave shrinks that pin as well.",
+  "_note": "Shared marker vocabulary and pinned debt for the man (Mandinka) locale guards: components/gov-chat-frontend/src/__tests__/localeConsistency.test.js and mobile/genie_ai_mobile/test/services/locale_consistency_test.dart both read this file, so the two suites cannot drift apart. The man locale is MANDINKA (picker label, backend translation registry and mobile twin all name it; the engine serves it through the Dyula pivot). Earlier waves wrote leaves in Marshallese, Twi, Soninke and Manx; this file freezes the remaining debt as an exact per-key ratchet: a new offender fails the suite, and a repaired leaf must be removed from the pin (the equality fails until the pin is regenerated), so the debt only changes deliberately. Regenerate it with `node tests/i18n-locale-markers/update-debt.js`; the pin DIFF is the review surface, because a wave that adds an offender and pins it in the same change is only visible there (protectedSubtrees may never carry an offender, pinned or not). The vocabulary lists are class samples of markers actually measured in the files, not exhaustive language classifiers. The rawEnglish class pins leaves byte-identical to en; some of them are untranslated in several OTHER locales too, so a future global translation wave shrinks that pin as well.",
   "orthography": {
     "_note": "Characters foreign to Mandinka Latin orthography: Marshallese macron vowels and combining diacritics, and Twi open vowels. Mandinka uses plain vowels.",
     "regex": "[\\u0101\\u014D\\u016B\\u0157\\u013C\\u0146\\u1E37\\u1E47\\u1E43\\u025B\\u0254\\u0300-\\u036F]"
@@ -38,19 +38,23 @@
     "manx": {
       "_note": "Manx phrases seen in the file ('Cha nel…', 'Cha dooarsh…'). Phrases, not single words, because Manx shares English spelling for many single words.",
       "words": [
-        "Cha nel",
         "Cha dooarsh",
-        "ry-akin",
+        "Cha nel",
         "Ersooylt",
+        "Jeeagh",
+        "Tagh",
         "chionyallagh",
+        "dooarsh",
+        "dy lhaih",
         "fockley",
         "lhieggan",
-        "ry-gholl",
-        "dy lhaih"
+        "ry-akin",
+        "ry-gholl"
       ]
     }
   },
   "rawEnglishMinLength": 25,
+  "protectedSubtrees": ["okf.validation", "chatbot.agentActivity", "chatbot.agentPause"],
   "debt": {
     "web": {
       "orthography": [
@@ -920,6 +924,7 @@
         "chatbot.okfBrowser.empty",
         "chatbot.okfBrowser.forward",
         "chatbot.okfBrowser.selectHint",
+        "chatbot.okfBrowser.showMore",
         "chatbot.okfBrowser.unavailable",
         "chatbot.okfBrowser.versionDrift",
         "chatbot.okfOriginMissing",

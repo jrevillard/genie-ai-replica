@@ -49,6 +49,12 @@ def test_blank_allowed_repos_entry_refused():
         _retrieve(allowed_repos=["repo-a", "  "])
 
 
+def test_empty_allowed_repos_set_survives_as_empty():
+    # [] fences out every ATTRIBUTED chunk, NOT the no-fence None: the
+    # validator must not conflate the two (#2837).
+    assert _retrieve(allowed_repos=[]).allowed_repos == []
+
+
 def test_defaults_carry_the_ported_shape():
     req = _retrieve()
     assert req.k == 10

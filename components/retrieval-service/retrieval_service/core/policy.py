@@ -124,8 +124,16 @@ def apply_ceiling(chunks: list[RetrievedChunk], allowed_repos: list[str] | None)
     A chunk with no resolved repository has nothing to narrow against and
     passes (the legacy free-form corpus is not a repository; the deployment
     credential's own serving-set scope governs it).
+
+    ``None`` and ``[]`` are distinct requests: ``None`` names NO fence (the
+    deployment credential's own serving set governs), while ``[]`` fences out
+    EVERY attributed chunk — the caller was authorized for no repository. The
+    two were conflated here (#2837) and an empty fence served everything. An
+    unattributable chunk still passes under ``[]``, exactly as under any other
+    fence and exactly as ``/v1/read`` serves it: it belongs to no repository,
+    so there is nothing the fence can narrow it against.
     """
-    if not allowed_repos:
+    if allowed_repos is None:
         return chunks
     allowed = set(allowed_repos)
     return [c for c in chunks if c.repo_id is None or c.repo_id in allowed]

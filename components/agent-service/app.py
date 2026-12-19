@@ -46,6 +46,7 @@ from agent.orchestrator import (
     AgentRunRequest,
     MissingKnobsError,
     OrchestratorConfig,
+    RearmNote,
     RequestOrchestrator,
     ResumeRefused,
     build_preparer_factory,
@@ -850,7 +851,10 @@ async def _run_stream(
     the run executes it without re-validating.
     """
     events: asyncio.Queue[AgentEvent] = asyncio.Queue()
-    run_task = asyncio.ensure_future(orchestrator.run(request, sink=events.put_nowait, lease=lease, resumed=resumed))
+    rearm_note = RearmNote()
+    run_task = asyncio.ensure_future(
+        orchestrator.run(request, sink=events.put_nowait, lease=lease, resumed=resumed, rearm_note=rearm_note)
+    )
     getter = asyncio.ensure_future(events.get())
     # The run id, read off the envelope: it is the key of the run's usage
     # record (the seam takes it when the run ends on a refusal).
@@ -924,10 +928,14 @@ async def _run_stream(
         # that exits BEFORE any terminal was delivered — the cancel landed
         # before the run task's first step, so the run's own CancelledError
         # handler never executed — re-arms the pause here, under the
-        # segment's nonce. A run that already re-armed answers False (the
-        # net is always safe to attempt); a run that DELIVERED a terminal
-        # stands consumed (the decision produced its outcome).
-        if resumed is not None and not saw_terminal:
+        # segment's nonce. CONDITIONAL (#2855): a LANDED handler re-arm
+        # already made the record decidable, and a second unconsume here
+        # could flip a FRESH consume a retry decision made in the gap
+        # between the handler's re-arm and this write — the flag's
+        # contract (what stands the net down, and what leaves it trying)
+        # is RearmNote's. A run that DELIVERED a terminal stands consumed
+        # (the decision produced its outcome).
+        if resumed is not None and not saw_terminal and not rearm_note.handler_rearmed:
             try:
                 await orchestrator.rearm_pause(resumed)
             except Exception as rearm_failure:  # noqa: BLE001 — best-effort, never masks the exit

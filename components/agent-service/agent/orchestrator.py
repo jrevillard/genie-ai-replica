@@ -139,6 +139,24 @@ class AdmissionRefused(RuntimeError):
     """
 
 
+@dataclass
+class RearmNote:
+    """The per-run channel between the run's own cancellation handler and
+    the stream's teardown net (#2855): both re-arm the same
+    ``(pause_id, nonce)``, and the net must not re-arm what the handler
+    already settled. The handler sets the flag ONLY when its re-arm
+    LANDED — ``rearm_pause`` returned ``True``, the flip is committed and
+    the record is decidable. Every other outcome leaves it unset and the
+    net still tries: a raised (failed) handler re-arm, and ``False`` —
+    which covers both "matched nothing" and "the write's outcome was
+    unobserved", where the record's state is not settled and the net is
+    the designated fallback. The host constructs the note and hands it to
+    :meth:`RequestOrchestrator.run` alongside the segment; ``None`` is a
+    direct caller that runs no net."""
+
+    handler_rearmed: bool = False
+
+
 @dataclass(frozen=True)
 class OrchestratorConfig:
     """The deployment's budget numbers, read fail-closed from the environment.
@@ -344,9 +362,10 @@ class AgentRunRequest:
     deployment's bounds are the authority. ``plan`` names a pipeline
     (optional): ``None`` is a simple run, an unknown name is the build
     failure the honest terminal reports. ``resume`` is the pause-resume
-    body (§6.1: the continuation and one decision per pending call) —
-    present only on a resumed segment; its validation is the ordered
-    refusal list of :func:`_validate_resume`. ``turn_id`` is the run's
+    body (the pause id and one decision per pending call — ADR-017 D3) —
+    present only on a resumed request; its validation is the pre-stream
+    gate's (:meth:`RequestOrchestrator.resume_segment`) ordered refusal
+    list, and the run receives only the VALIDATED segment. ``turn_id`` is the run's
     turn identity (optional, the BFF's queryId, §4.9): the pause mint
     feeds it to the idempotency derivation, where it replaces the user as
     the turn's identity. The identity is PER RUN REQUEST — a resumed
@@ -1050,6 +1069,7 @@ class RequestOrchestrator:
         sink: EventSink | None = None,
         lease: "LaneLease | None" = None,
         resumed: "ResumedSegment | None" = None,
+        rearm_note: "RearmNote | None" = None,
     ) -> RunUsageRecord:
         """One governed run to its terminal usage record; cancellation propagates.
 
@@ -1075,6 +1095,14 @@ class RequestOrchestrator:
         the client's disconnect — the consumption is RE-ARMED (#2419's
         guarantee, re-homed): a decision whose run never delivered
         anything stays decidable.
+
+        ``rearm_note`` is the host's channel to the stream's teardown net
+        (:class:`RearmNote` — #2855): the run's own cancellation handler
+        marks a LANDED re-arm on it, and the net stands down when the
+        handler's flip committed — every unsettled outcome (a failed
+        re-arm, a matched-nothing) leaves the net trying. The serving
+        surface hands one on EVERY stream; ``None`` is a direct caller
+        that runs no net.
 
         The monitor, token and emitter are built HERE, so a cancellation
         leaves the monitor's partial counts readable: the ``CancelledError``
@@ -1380,6 +1408,10 @@ class RequestOrchestrator:
                 # the honest 409).
                 try:
                     rearmed = await self.rearm_pause(resumed)
+                    if rearm_note is not None and rearmed:
+                        # LANDED: the net stands down (#2855 — the flag's
+                        # contract and the unsettled outcomes live on RearmNote).
+                        rearm_note.handler_rearmed = True
                     if rearmed:
                         logger.info("the cancelled resumed run re-armed its pause (the decision stays decidable)")
                     else:
@@ -1543,12 +1575,18 @@ class RequestOrchestrator:
                 )
                 self._background_persists.add(persist)
                 persist.add_done_callback(self._background_persists.discard)
-        # A resumed path reaches here with the pause consumed and the
-        # terminal DELIVERED: the re-arm on the cancel branch above is safe
-        # precisely because there is NO await between the governed run's
-        # return and this return — a cancel cannot land after a delivered
-        # terminal and spuriously re-arm. Any await added before `return
-        # usage` must keep that property or re-derive the re-arm's window.
+        # A resumed path reaches here with the pause consumed and — when a
+        # terminal was delivered — the decision decided. The re-arm on the
+        # cancel branch above is safe precisely because there is NO await
+        # AFTER a terminal's delivery: with no suspension point left, a
+        # cancel cannot land past the terminal and spuriously re-arm a
+        # decided pause. The paused path DOES await before this return —
+        # `pause_store.save` — and is safe by ORDER, not by absence: the
+        # save precedes the pause event's delivery, so a cancel landing
+        # there re-arms the consumed pause (the client never saw the new
+        # one; the decision stays decidable) and the unannounced record
+        # TTLs out. Any await added AFTER a terminal's delivery must keep
+        # that property or re-derive the re-arm's window.
         return usage
 
     async def drain_background_persists(self) -> None:

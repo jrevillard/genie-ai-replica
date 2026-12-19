@@ -2885,9 +2885,7 @@ describe('proxyAgentRun — client disconnect mid-run (res.on close)', () => {
 
       expect(res.jsonBody).toEqual(body);
       expect(res.statusCode).toBe(status);
-      // The logged body rides the same bounded home as every other refusal
-      // branch — the spread wiring is what this pins (a site reverted to
-      // `body:` would nest the fragment and every body query would miss it).
+      // Same spread-wiring pin as the run_request_invalid test above.
       const { logger } = require('../mocks/shared-lib');
       expect(logger.warn).toHaveBeenCalledWith(
         'AgentFrameWriter.pause_gate_refused',

@@ -779,6 +779,14 @@ const actions = {
     // A pending pause the user abandoned by stopping the turn is not a
     // surface worth keeping on a dead stream.
     commit('abandonAgentPause');
+    // An abort initiated here is one the service cannot report: its catch
+    // swallows the AbortError before any callback, so the decision stream's
+    // onAccepted and onError both stay silent. The deciding window armed by
+    // decideAgentPause must clear here, or a decision POST aborted mid-flight
+    // (switched chat, started a new one, saved settings) sticks the flag —
+    // the composer's send guard refuses every later send and the card's
+    // controls stay disabled until a full page reload.
+    commit('setAgentPauseDeciding', false);
     commit('setStreaming', { isStreaming: false, streamingQueryId: null });
   },
 

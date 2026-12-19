@@ -1144,5 +1144,29 @@ describe('chatbotService', () => {
       expect(error.message).toBe('this pause was already decided — single use');
       expect(onDone).not.toHaveBeenCalled();
     });
+
+    it('handles abort signal and fires neither onAccepted nor onError', async () => {
+      // Production invariant pinned: the store's deciding window (#2810)
+      // rests on this catch swallowing the AbortError BEFORE any callback —
+      // abortStream's clear is the only terminal of a POST aborted
+      // mid-flight, and a callback here would race it.
+      global.fetch = jest.fn().mockRejectedValue(Object.assign(new Error('Aborted'), { name: 'AbortError' }));
+
+      const onAccepted = jest.fn();
+      const onError = jest.fn();
+      chatbotService.submitDecisionStream(
+        'q-turn-1',
+        'pause-1',
+        { call_index: 0, approve: true },
+        {
+          onAccepted,
+          onError
+        }
+      );
+      await flush();
+
+      expect(onAccepted).not.toHaveBeenCalled();
+      expect(onError).not.toHaveBeenCalled();
+    });
   });
 });

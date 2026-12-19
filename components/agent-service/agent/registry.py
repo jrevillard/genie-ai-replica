@@ -99,6 +99,14 @@ class ToolRegistry:
     def names(self) -> tuple[str, ...]:
         return tuple(self._tools)
 
+    def carries(self, name: str) -> bool:
+        """Whether THIS registry carries the name — the dispatch refusal's
+        own question. The dispatcher raises :class:`UnregisteredToolError`
+        on a ``False`` answer BEFORE the ``tool_call_started`` event and
+        the tool-call budget claim, so no started frame ever precedes the
+        refusal and an unregistered call never consumes a budget slot."""
+        return name in self._tools
+
     def approval_required(self, name: str) -> bool:
         """Whether THIS name's registration carries the approval fact.
 

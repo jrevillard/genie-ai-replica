@@ -314,8 +314,13 @@ def test_a_declared_error_maps_to_the_error_row():
             raise AuthorizationError("the tool refused")
 
     audit = _RecordingAudit()
+    registry = _FailingRegistry()
+    # The tool must be REGISTERED: the unregistered refusal precedes the
+    # started event (#2818), so an empty registry would raise there
+    # instead of exercising the declared-error mapping this test pins.
+    registry.register(TOOL, lambda **kwargs: {"outcome": "success"})
     dispatcher = ToolDispatcher(
-        registry=_FailingRegistry(),
+        registry=registry,
         monitor=_monitor(),
         token=CancellationToken(),
         emitter=EventEmitter(run_id="run-audited-error"),

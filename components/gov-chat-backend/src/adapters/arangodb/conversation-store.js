@@ -1298,15 +1298,17 @@ function createConversationStore({ getDb }) {
                 REMOVE doc IN conversationFiles
             `)
           );
-          // The stats projection follows the append (which incremented the
-          // count and moved lastMessage): both are re-derived from the
-          // remaining messages here, so the delete cannot leave the preview
-          // or the search snippet naming a message that no longer exists.
+          // The stats projection follows the append: the count is
+          // decremented, and lastMessage is re-derived from the remaining
+          // messages so the preview and the search snippet cannot name a
+          // message that no longer exists. The remaining content is stored
+          // in FULL (the append's snippet rule lives in the service and is
+          // not duplicated here); the empty string is the no-message truth.
           await trx.step(() =>
             db.query(aql`
               FOR doc IN conversations
                 FILTER doc._key == ${convKey}
-                LET last = (
+                LET lastContent = (
                   FOR msg IN messages
                     FILTER msg.conversationId == ${convKey}
                     SORT msg.sequence DESC
@@ -1315,7 +1317,7 @@ function createConversationStore({ getDb }) {
                 )
                 UPDATE doc WITH {
                   messageCount: doc.messageCount > 0 ? doc.messageCount - 1 : 0,
-                  lastMessage: LENGTH(last) > 0 ? last[0] : doc.lastMessage
+                  lastMessage: LENGTH(lastContent) > 0 ? lastContent[0] : ''
                 } IN conversations
             `)
           );

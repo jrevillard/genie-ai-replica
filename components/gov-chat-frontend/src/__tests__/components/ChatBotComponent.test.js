@@ -2339,6 +2339,26 @@ describe('ChatBotComponent', () => {
       expect(vm.openMessages[0].content).toBe('saved question');
     });
 
+    it('a send that throws AFTER appending keeps the new pair instead of duplicating', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      vm.$store.commit('conversation/setConversationId', 'conv-1');
+      vm.$store.commit('conversation/setMessages', [
+        { sender: 'user', content: 'saved question', isSaved: true, serverId: 'm-u' },
+        { sender: 'bot', content: '', _query: 'saved question', isError: true, isSaved: true, serverId: 'm-b' }
+      ]);
+      jest.spyOn(vm, 'sendMessageFromText').mockImplementationOnce(async () => {
+        vm.$store.commit('conversation/appendUserMessage', { sender: 'user', content: 'new q' });
+        throw new Error('late boom');
+      });
+
+      await expect(vm.retryAnswer(1)).rejects.toThrow('late boom');
+
+      // Restoring the removed turn here would put the old pair above the
+      // new question, which the send already committed.
+      expect(vm.openMessages.map((m) => m.content)).toEqual(['new q']);
+    });
+
     it('a retry whose borrowed scope can no longer be sent keeps the failed pair', async () => {
       const wrapper = createChatBotWrapper();
       const vm = wrapper.vm;

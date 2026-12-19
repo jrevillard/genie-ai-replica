@@ -708,6 +708,15 @@ describe('ChatHistoryService', () => {
 
       const result = await chatHistoryService.deleteMessage('conv-1', 'm-1', 'user-1');
 
+      // The pair is the guard AND the removal: both filters must stay in the
+      // one statement, or a caller with an edge on one conversation could
+      // delete a message of another.
+      const removal = mockDb.query.mock.calls[1][0];
+      expect(removal.values).toEqual(['m-1', 'conv-1']);
+      expect(removal.strings.join('')).toContain('msg._key ==');
+      expect(removal.strings.join('')).toContain('msg.conversationId ==');
+      // access + removal + query edges + file rows + stats
+      expect(mockDb.query).toHaveBeenCalledTimes(5);
       expect(trx.commit).toHaveBeenCalled();
       expect(result).toEqual({ conversationId: 'conv-1', messageId: 'm-1', deleted: true });
     });
@@ -722,6 +731,8 @@ describe('ChatHistoryService', () => {
 
       const result = await chatHistoryService.deleteMessage('conv-1', 'foreign', 'user-1');
 
+      // Nothing after the removal ran: no edge/file cleanup, no stats write.
+      expect(mockDb.query).toHaveBeenCalledTimes(2);
       expect(trx.commit).toHaveBeenCalled();
       expect(result.deleted).toBe(false);
     });
@@ -734,6 +745,7 @@ describe('ChatHistoryService', () => {
 
       const result = await chatHistoryService.deleteMessage('conv-1', 'm-gone', 'user-1');
 
+      expect(mockDb.query).toHaveBeenCalledTimes(2);
       expect(result.deleted).toBe(false);
     });
 

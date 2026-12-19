@@ -1035,6 +1035,7 @@ const Map<String, dynamic> ptLocale = {
     "fileReceived": "Arquivo recebido com sucesso.",
     "fileUploadError": "Erro ao carregar arquivo.",
     "processingError": "Erro ao processar sua solicitação.",
+    "retry": "Repetir",
     "answerInterrupted":
         "Esta resposta foi interrompida e pode estar incompleta.",
     "unsupportedLanguage":

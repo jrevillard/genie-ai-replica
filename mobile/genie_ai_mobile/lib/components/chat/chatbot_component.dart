@@ -1234,14 +1234,74 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// it verbatim. Every surface that receives the message derives the
   /// interrupted state through this ONE read, so the arms cannot drift:
   /// the partial answer renders the existing errored state instead of
-  /// reading as final. Mark-only posture (the web's !1565 reuses a retry
-  /// card mobile never built): the caption names the interruption, no
-  /// retry affordance rides it. Idempotent — an already-stamped message
-  /// re-stamps to the same state.
+  /// reading as final. The errored state is the same surface the web's
+  /// !1565 retry card rides — the answer-level Retry affordance (#2961)
+  /// offers the re-ask on it, mobile included. Idempotent — an
+  /// already-stamped message re-stamps to the same state.
   void _stampInterruptedAnswer(Map<String, dynamic> msg) {
     if (!_isInterruptedAnswer(msg)) return;
     msg['isError'] = true;
     msg['errorKey'] = 'chatbot.answerInterrupted';
+  }
+
+  /// The answer-level Retry (the web `retryAnswer`'s twin, #2961):
+  /// re-asks a failed or interrupted turn's question through the
+  /// existing send path. The failed pair — the question and its errored
+  /// answer — is replaced, not stacked under a second attempt, so no
+  /// half of it leaks into the re-ask's context. The replacement is
+  /// LOCAL: the server copy of a SAVED interrupted pair stays until the
+  /// server-side follow-up exists, so a reload shows the old pair above
+  /// the retry attempt — the transcript never loses data over it.
+  ///
+  /// The question is read off the turn's OWN user message, not a stamp
+  /// on the answer: `actualContent` is the wire text a quick-help card
+  /// rode and `content` the visible text, so the re-ask sends the wire
+  /// question while the new bubble shows what the user saw — and a
+  /// restored interrupted answer (whose persisted record carries no
+  /// wire-query stamp) re-asks exactly like a live one. The re-ask rides
+  /// the CURRENT composer scope — the web's sendMessageFromText reads
+  /// the same current state, so a card-scoped question whose scope left
+  /// the composer answers over the changed scope on BOTH arms (the
+  /// turn-scoped stamp is a shared follow-up, not a mobile divergence).
+  ///
+  /// The send path's refusals run BEFORE the pair leaves the transcript
+  /// (review round 1): the state guards and the same scope predicate the
+  /// composer reads — a bounced send must not take the failed question
+  /// with it.
+  void _retryAnswer(int index) {
+    if (index < 0 || index >= _messages.length) return;
+    if (_messages[index]['isError'] != true) return;
+    if (_isLoading || _isStreaming || _agentPauseDeciding) return;
+    final String? scopeRefusal = _scopeRefusalCaption();
+    if (scopeRefusal != null) {
+      NotificationService.error(scopeRefusal);
+      return;
+    }
+    int? userIdx;
+    for (int i = index - 1; i >= 0; i--) {
+      if (_messages[i]['role'] == 'user') {
+        userIdx = i;
+        break;
+      }
+    }
+    if (userIdx == null) return;
+    // A fresh non-null local: the removal runs inside setState's closure,
+    // and a captured variable never carries the null promotion in.
+    final int start = userIdx;
+    final user = _messages[start];
+    final String displayText = user['content']?.toString() ?? '';
+    final String wireText = user['actualContent']?.toString() ?? displayText;
+    // An unwireable question refuses HERE, before the pair leaves the
+    // transcript: the send path refuses an empty display text and the
+    // quick-help press refuses an empty prompt, but _sendMessage never
+    // checks the HIDDEN prompt — an empty wire text with visible text
+    // would go OUT as actualContent ''. No producer creates one today,
+    // and this guard is the direct defense if one ever does.
+    if (displayText.trim().isEmpty || wireText.isEmpty) return;
+    setState(() {
+      _messages.removeRange(start, index + 1);
+    });
+    _sendMessage(displayText, hiddenPrompt: wireText);
   }
 
   /// Whether the message carries the backend's truncated-stream marker
@@ -1326,6 +1386,35 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     );
   }
 
+  /// The send path's scope refusal caption, or null when the wire scope
+  /// is sendable. ONE home for the two gates — the composer and the
+  /// answer-level Retry read the same predicate, so a re-ask is refused
+  /// exactly like a fresh send (review round 1: a bounced send must not
+  /// take the failed question with it). The composer's own refusal
+  /// happens BEFORE the turn is committed, so the question stays in the
+  /// composer; a broken restored Quick Help scope names what is gone
+  /// rather than the generic unnameable message.
+  String? _scopeRefusalCaption() {
+    final scope = _activeQuickHelpScope;
+    if (scope != null && quickHelpScopeBroken(scope)) {
+      return _quickHelpErrorCaption(scope);
+    }
+    if (!scopeCanGoOnTheWire(
+      categoryId: _selectedCategoryId,
+      categoryNameEn: _selectedCategoryNameEn,
+      serviceLabels: _activeServiceLabels,
+      sidebarServiceLabels: _sidebarServiceLabelsEn,
+      sidebarServiceCount: _sidebarServiceCount,
+    )) {
+      // A hierarchy that could not be loaded is not a configuration
+      // problem: naming it as one points the operator at the wrong thing.
+      return _treeUnavailable
+          ? tr('chatbot.quickHelpScopeUnavailable')
+          : tr('chatbot.scopeNotNameable');
+    }
+    return null;
+  }
+
   void _sendMessage(String text, {String? hiddenPrompt}) async {
     // The deciding window refuses sends, the web twin's composer guard:
     // a question sent while the decision POST is in flight would
@@ -1344,31 +1433,10 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     // translation, a label the hierarchy no longer carries — would leave
     // the query with NO filter at all: the corpus would answer from
     // outside the scope the selection declared. The send is refused, and
-    // the user is told why (the refusal happens BEFORE the turn is
-    // committed, so the question stays in the composer).
-    // A restored Quick Help scope whose button is broken refuses with
-    // the caption that NAMES what is gone — before the nameable guard,
-    // whose generic message would point at the wrong thing.
-    final quickHelpBroken =
-        (_activeQuickHelpScope?['broken'] as bool?) ?? false;
-    if (quickHelpBroken) {
-      NotificationService.error(_quickHelpErrorCaption(_activeQuickHelpScope!));
-      return;
-    }
-    if (!scopeCanGoOnTheWire(
-      categoryId: _selectedCategoryId,
-      categoryNameEn: _selectedCategoryNameEn,
-      serviceLabels: _activeServiceLabels,
-      sidebarServiceLabels: _sidebarServiceLabelsEn,
-      sidebarServiceCount: _sidebarServiceCount,
-    )) {
-      // A hierarchy that could not be loaded is not a configuration
-      // problem: naming it as one points the operator at the wrong thing.
-      NotificationService.error(
-        _treeUnavailable
-            ? tr('chatbot.quickHelpScopeUnavailable')
-            : tr('chatbot.scopeNotNameable'),
-      );
+    // the user is told why.
+    final String? scopeRefusal = _scopeRefusalCaption();
+    if (scopeRefusal != null) {
+      NotificationService.error(scopeRefusal);
       return;
     }
 
@@ -2885,7 +2953,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
             throw Exception("Add message failed: ${res.statusCode}");
           }
           setState(() {
-            _messages[i]['isSaved'] = true;
+            // The MAP reference, not _messages[i]: the awaited POST lets
+            // the transcript mutate (the answer-level Retry removes a
+            // failed pair), and an index read after the gap would mark a
+            // shifted row — the map itself cannot shift.
+            msg['isSaved'] = true;
           });
         } catch (msgError) {
           debugPrint("[SAVE] Error saving message index $i: $msgError");
@@ -3563,6 +3635,25 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                                       ),
                                     ),
                                   ],
+                                ),
+                              ),
+
+                            // The answer-level Retry (the web retry card's
+                            // twin, #2961): the failed turn's re-ask rides
+                            // the errored state itself, below the caption
+                            // row above.
+                            if (isErrored)
+                              Padding(
+                                padding: const EdgeInsets.only(
+                                  top: DsSpacing.xs,
+                                ),
+                                child: DsButton(
+                                  label: tr('chatbot.retry'),
+                                  icon: Icons.refresh,
+                                  variant: DsButtonVariant.ghost,
+                                  small: true,
+                                  overrideFg: tokens.danger,
+                                  onPressed: () => _retryAnswer(index),
                                 ),
                               ),
 

@@ -1042,6 +1042,7 @@ const Map<String, dynamic> deLocale = {
     "fileReceived": "Datei erfolgreich empfangen.",
     "fileUploadError": "Fehler beim Hochladen der Datei.",
     "processingError": "Fehler bei der Verarbeitung deiner Anfrage.",
+    "retry": "Erneut versuchen",
     "answerInterrupted":
         "Diese Antwort wurde unterbrochen und ist möglicherweise unvollständig.",
     "unsupportedLanguage":

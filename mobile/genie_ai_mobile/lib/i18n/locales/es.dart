@@ -1032,6 +1032,7 @@ const Map<String, dynamic> esLocale = {
     "fileReceived": "Archivo recibido con éxito.",
     "fileUploadError": "Error al subir archivo.",
     "processingError": "Error al procesar tu solicitud.",
+    "retry": "Reintentar",
     "answerInterrupted":
         "Esta respuesta fue interrumpida y puede estar incompleta.",
     "unsupportedLanguage":

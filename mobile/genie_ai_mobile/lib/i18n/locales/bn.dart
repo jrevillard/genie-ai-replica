@@ -1033,6 +1033,7 @@ const Map<String, dynamic> bnLocale = {
     "fileReceived": "ফাইলটি সফলভাবে গৃহীত হয়েছে।",
     "fileUploadError": "ফাইল আপলোডে ত্রুটি।",
     "processingError": "আপনার অনুরোধ প্রক্রিয়া করতে ত্রুটি।",
+    "retry": "পুনরায় চেষ্টা করুন",
     "answerInterrupted":
         "এই উত্তরটি বাধাপ্রাপ্ত হয়েছে এবং অসম্পূর্ণ হতে পারে।",
     "unsupportedLanguage": 'এই ভাষা এই ডিপ্লয়মেন্টে উপলব্ধ নয়।',

@@ -25,19 +25,8 @@
 // shim bridge — workers/ingestWorker.js:963 passes the db handle first).
 
 const { assertPort } = require('../port-check');
+const { PORT_MEMBERS } = require('../../ports/graph-lifecycle-store');
 
-const PORT_MEMBERS = [
-  'collectionExists',
-  'dropGraphDefinition',
-  'renameCollection',
-  'dropCollection',
-  'rewriteEdgeEndpoints',
-  'createGraph',
-  'graphDefinitionExists',
-  'dropGraphCascade',
-  'drainedGraphNames',
-  'refreshMetaGraphNames'
-];
 
 const GRAPH_SUFFIXES = ['_SOURCE', '_ENTITY', '_HAS_SOURCE', '_LINKS_TO'];
 

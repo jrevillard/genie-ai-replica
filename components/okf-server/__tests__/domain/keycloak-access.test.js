@@ -20,7 +20,14 @@ const CONSTS = {
 
 function makeDeps(overrides = {}) {
   const deps = {
-    admin: { call: jest.fn(async () => ({ ok: false, status: 404, text: async () => 'not found' })) },
+    // The FULL keycloak-admin port (#2903: the domain asserts PORT_MEMBERS,
+    // which the port file owns — invalidateTokenCache is the guarded
+    // invalidation hand the service calls, service.js's negative-cache
+    // grant path).
+    admin: {
+      call: jest.fn(async () => ({ ok: false, status: 404, text: async () => 'not found' })),
+      invalidateTokenCache: jest.fn()
+    },
     logger: { info: jest.fn(), error: jest.fn(), warn: jest.fn(), debug: jest.fn() },
     consts: CONSTS,
     clockNow: () => 1_000_000

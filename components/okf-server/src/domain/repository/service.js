@@ -58,25 +58,8 @@ function createRepositoryService(deps) {
   // strips it through the shared vocabulary, injected by the host.
   const stripLease = deps.stripLease ? (doc) => deps.stripLease(doc, deps.conversionLeaseField) : null;
   const assertPort = require('../port-check').assertPort;
-  assertPort(store, 'repository-store', [
-    'findDoc',
-    'findByExample',
-    'insert',
-    'updateFields',
-    'removeDoc',
-    'listPage',
-    'catalogueMarker',
-    'metaCounts',
-    'conceptsByRepo',
-    'insertConceptMetaRow',
-    'purgeConceptMeta',
-    'removeStudioDraft',
-    'nameOf',
-    'ledgerRowsForRepo',
-    'ledgerRowsSince',
-    'repoNames',
-    'appendLedgerRows'
-  ]);
+const { PORT_MEMBERS } = require('../../ports/repository-store');
+  assertPort(store, 'repository-store', PORT_MEMBERS);
 
   // MELT — OKF business operations counter (no-op when observability is off).
   const opsCounter = deps.meter.createCounter('okf_repo_operations_total', {

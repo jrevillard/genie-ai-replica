@@ -15,25 +15,8 @@
 // wiring.
 
 const { assertPort } = require('../port-check');
+const { PORT_MEMBERS } = require('../../ports/ingest-store');
 
-const PORT_MEMBERS = [
-  'countConceptMeta',
-  'countUnscannedConceptMeta',
-  'updateRepoDoc',
-  'mergeConversionRecord',
-  'updateRepoClassification',
-  'updateRepoCuration',
-  'collectRowGraphNames',
-  'removeRepoConceptRows',
-  'truncateGraphCollections',
-  'fetchConceptChunkIds',
-  'removeHasSourceEdges',
-  'removeSourceChunks',
-  'removeLinksToEdges',
-  'removeEntityVertex',
-  'sweepReverseLinks',
-  'purgeConceptLogRows'
-];
 
 /** Caller-supplied labels with an ACL prefix are NEVER trusted — the
  * orchestrator is the sole injector (a caller must not re-scope concepts). */

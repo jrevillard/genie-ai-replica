@@ -83,7 +83,7 @@ describe('okf-vocabulary', () => {
       // L15: the curation consumer IS the domain factory now — the shim
       // re-exports its statics and restates nothing.
       'llm-curation-service': '../src/domain/llm-curation/service',
-      'type-inference-service': '../services/type-inference-service',
+      'type-inference-service': '../src/domain/repository/type-inference',
       'conformance-service': '../services/conformance-service'
     };
 

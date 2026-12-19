@@ -107,6 +107,18 @@ describe('services/agent-seam-stream', () => {
     expect(seen.events).toHaveLength(0);
   });
 
+  it('drops a newline-less chunk pushed behind the latch', () => {
+    let stopped = false;
+    const { consumer, seen } = makeConsumer({ shouldStop: () => stopped });
+    stopped = true;
+    // No newline: the per-line check alone would keep this partial in the
+    // buffer and splice the next chunk onto it.
+    consumer.push('data: {"run_id":"r","seq":1,"kind":"verdict"');
+    stopped = false;
+    consumer.push(',"payload":{}}\n');
+    expect(seen.events).toHaveLength(0);
+  });
+
   it('flushRemainder honours the stop latch', () => {
     let stopped = false;
     const { consumer, seen } = makeConsumer({ shouldStop: () => stopped });

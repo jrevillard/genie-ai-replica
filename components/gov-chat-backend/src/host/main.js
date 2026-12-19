@@ -456,7 +456,9 @@ function createApp({ services = {} } = {}) {
       } catch (infoError) {
         // The endpoint is public: the detail stays in the log, the caller
         // gets a fixed marker.
-        logger.warn('Translation backend info unavailable', { error: infoError.message });
+        logger.warn('Translation backend info unavailable', {
+          error: String(infoError?.message ?? infoError)
+        });
         translation = { error: 'unavailable' };
       }
       res.json({

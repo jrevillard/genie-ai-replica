@@ -812,7 +812,14 @@ export default {
                   occurrences: Array.isArray(result.pii_occurrences) ? result.pii_occurrences : []
                 });
                 if (this.$refs.piiPanel) {
-                  this.$refs.piiPanel.adopt({ occurrences: result.pii_occurrences || [] });
+                  // #2527 — the verdict fields ride with the occurrences so
+                  // the panel's state (including the durable accept_void
+                  // reason) stays current with the save without a re-read.
+                  this.$refs.piiPanel.adopt({
+                    occurrences: result.pii_occurrences || [],
+                    pii_state: result.pii_state,
+                    accept_void: result.accept_void || null
+                  });
                 } else {
                   this.piiRevision += 1; // panel not mounted — fallback
                 }

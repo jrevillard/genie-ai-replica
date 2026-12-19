@@ -35,6 +35,18 @@ const SPEC_FILE_RE = /\.(?:spec|test)\.[cm]?[jt]sx?$/;
 const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /**
+ * The path with POSIX separators (#2552): `path.relative` answers
+ * OS-native separators, and every exclusion list and expected value these
+ * gates compare against is spelled with '/'. Normalizing at the comparison
+ * site keeps a Windows checkout matching the same lists a Linux CI run
+ * matches — the native spelling silently misses every exclusion (the
+ * grandfathered files, the allowance entries) and every equality pin.
+ * @param {string} value - the native path spelling
+ * @returns {string} the POSIX spelling ('/' separators)
+ */
+const toPosix = (value) => value.split(path.sep).join('/');
+
+/**
  * Every .js file under a root, with the dependency tree pruned.
  *
  * The tree under tests/e2e holds hundreds of .js files inside
@@ -277,4 +289,4 @@ const stripJsComments = (source) => {
   return out;
 };
 
-module.exports = { jsFiles, stripJsComments, SPEC_FILE_RE, escapeRegExp };
+module.exports = { jsFiles, stripJsComments, SPEC_FILE_RE, escapeRegExp, toPosix };

@@ -3392,6 +3392,10 @@ export default {
       descFallback:
         'Des données personnelles ont été détectées ici (RGPD Art. 4(1) — se rapportant à une personne identifiable).',
       scanError: 'Analyse non disponible',
+      voidLegacy:
+        "Un précédent « Tout accepter » est antérieur à l'ancrage du contenu et ne supprime plus rien — ses détections sont signalées à nouveau ci-dessous. Ré-acceptez pour le rendre durable.",
+      voidEdited:
+        'Le contenu a changé depuis le « Tout accepter » global — cette acceptation ne correspond plus. Ré-acceptez pour la rendre durable.',
       type: {
         PERSON: 'Nom de personne',
         LOCATION: 'Lieu',

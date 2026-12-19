@@ -26,7 +26,10 @@ jest.mock('@/services/repoOkfService', () => ({
   default: {
     inspectPii: jest.fn(),
     getConcept: jest.fn(),
-    scanConceptPii: jest.fn()
+    scanConceptPii: jest.fn(),
+    acceptPii: jest.fn(),
+    remediatePii: jest.fn(),
+    fileActionPii: jest.fn()
   }
 }));
 
@@ -57,6 +60,9 @@ describe('OkfPiiOccurrences — Re-scan PERSISTS (2026-10-12)', () => {
     repoOkfService.inspectPii.mockReset();
     repoOkfService.getConcept.mockReset();
     repoOkfService.scanConceptPii.mockReset();
+    repoOkfService.acceptPii.mockReset();
+    repoOkfService.remediatePii.mockReset();
+    repoOkfService.fileActionPii.mockReset();
     repoOkfService.inspectPii.mockResolvedValue({ ok: true, state: 'clean', occurrences: [], resolutions: [] });
     repoOkfService.getConcept.mockResolvedValue(CONCEPT);
     repoOkfService.scanConceptPii.mockResolvedValue(SCAN_CLEAN);
@@ -355,5 +361,184 @@ describe('OkfPiiOccurrences — Re-scan PERSISTS (2026-10-12)', () => {
     });
     expect(w.text()).toContain('kept in the text');
     expect(w.text()).toContain('Accepted');
+  });
+  // ── #2527 — THE DURABLE VOID RENDERS BESIDE THE ACCEPT STATE ─────────────
+  // #2516 persists WHY a whole-concept accept stopped suppressing on the
+  // concept meta row (accept_void: 'legacy' | 'edited'). The panel reads
+  // that reason on every surface that carries it and shows it while the
+  // void-explained findings sit unresolved — otherwise the green "Accepted"
+  // ledger row and the orange findings contradict each other with no
+  // explanation.
+  describe('accept_void (the voided whole-concept accept)', () => {
+    const VOID_INSPECT = {
+      ok: true,
+      state: 'hit',
+      occurrences: [{ where: 'body', type: 'PERSON', start: 0, end: 4, score: 0.9 }],
+      resolutions: [],
+      accept_void: 'legacy'
+    };
+
+    it('renders the LEGACY reason from the inspect payload', async () => {
+      repoOkfService.inspectPii.mockResolvedValue(VOID_INSPECT);
+      const w = mountPanel();
+      await settle(w);
+
+      expect(w.vm.acceptVoid).toBe('legacy');
+      expect(w.find('.okf-pii__void').exists()).toBe(true);
+      expect(w.text()).toContain('predates content pinning');
+      expect(w.text()).toContain('Re-accept');
+    });
+
+    it('renders the EDITED reason from the inspect payload', async () => {
+      repoOkfService.inspectPii.mockResolvedValue({ ...VOID_INSPECT, accept_void: 'edited' });
+      const w = mountPanel();
+      await settle(w);
+
+      expect(w.vm.acceptVoid).toBe('edited');
+      expect(w.text()).toContain('changed since');
+    });
+
+    it('renders no notice when the verdict carries no reason', async () => {
+      repoOkfService.inspectPii.mockResolvedValue({
+        ok: true,
+        state: 'hit',
+        occurrences: VOID_INSPECT.occurrences,
+        resolutions: []
+      });
+      const w = mountPanel();
+      await settle(w);
+
+      expect(w.vm.acceptVoid).toBeNull();
+      expect(w.find('.okf-pii__void').exists()).toBe(false);
+    });
+
+    it('adopts the reason from the persisting re-scan verdict', async () => {
+      repoOkfService.scanConceptPii.mockResolvedValue({
+        repo_id: 'r1',
+        scanned: 1,
+        results: [{ concept_id: 'c1', pii_state: 'hit', pii_hits_summary: { PERSON: 1 }, accept_void: 'edited' }]
+      });
+      const w = mountPanel();
+      await settle(w);
+      await w.vm.rescan();
+      await settle(w);
+
+      expect(w.vm.acceptVoid).toBe('edited');
+      expect(w.find('.okf-pii__void').exists()).toBe(true);
+    });
+
+    it('the parent save payload (adopt) carries the reason in and clears it', async () => {
+      const w = mountPanel();
+      await settle(w);
+      expect(w.find('.okf-pii__void').exists()).toBe(false);
+
+      // The save's re-scan verdict rides the PATCH response — adopted
+      // directly by the editor (no second round-trip).
+      w.vm.adopt({ pii_state: 'hit', occurrences: VOID_INSPECT.occurrences, accept_void: 'edited' });
+      await settle(w);
+      expect(w.vm.acceptVoid).toBe('edited');
+      expect(w.find('.okf-pii__void').exists()).toBe(true);
+
+      // A verdict without a reason (clean, or a hit the void no longer
+      // explains) clears the notice — a stale reason would mislead.
+      w.vm.adopt({ pii_state: 'clean', occurrences: [], accept_void: null });
+      await settle(w);
+      expect(w.vm.acceptVoid).toBeNull();
+      expect(w.find('.okf-pii__void').exists()).toBe(false);
+    });
+
+    const OCC = { where: 'body', type: 'PERSON', start: 0, end: 4, score: 0.9, excerpt: { hit: 'John' } };
+
+    it('an applied action reads the server word: a cleared void drops the notice', async () => {
+      // The scan-free accept CLEARS the reason server-side; the response
+      // names it (accept_void: null) and the panel obeys — the notice never
+      // re-derives the clearing rule client-side.
+      repoOkfService.acceptPii.mockResolvedValue({
+        ok: true,
+        pii_state: 'hit',
+        counts_by_type: { PERSON: 1 },
+        resolutions: [],
+        accept_void: null
+      });
+      const w = mountPanel();
+      await settle(w);
+      w.vm.acceptVoid = 'legacy';
+      await settle(w);
+
+      await w.vm.apply('accept', OCC);
+      await settle(w);
+
+      expect(w.vm.acceptVoid).toBeNull();
+      expect(w.find('.okf-pii__void').exists()).toBe(false);
+    });
+
+    it('a redact WITH findings remaining drops the notice on the server word alone', async () => {
+      // THE DISCRIMINATING CASE: the old client-side heuristic kept the
+      // notice here (not an accept action, occurrences still non-empty),
+      // while the server durably cleared the reason — the lie the fix
+      // removes. Only the response field decides.
+      repoOkfService.remediatePii.mockResolvedValue({
+        ok: true,
+        pii_state: 'hit',
+        counts_by_type: { EMAIL_ADDRESS: 1 },
+        occurrences: [{ where: 'body', type: 'EMAIL_ADDRESS', start: 6, end: 21, score: 0.9 }],
+        resolutions: [],
+        accept_void: null
+      });
+      const w = mountPanel();
+      await settle(w);
+      w.vm.acceptVoid = 'edited';
+      await settle(w);
+
+      await w.vm.apply('redact', OCC);
+      await settle(w);
+
+      expect(w.vm.acceptVoid).toBeNull();
+      expect(w.find('.okf-pii__void').exists()).toBe(false);
+    });
+
+    it('a whole-file action reads the same response field', async () => {
+      // applyFileAction is a second action path with its own response — the
+      // whole-file accept cleared the void server-side, so the notice drops.
+      repoOkfService.fileActionPii.mockResolvedValue({
+        ok: true,
+        pii_state: 'clean',
+        counts_by_type: {},
+        occurrences: [],
+        resolutions: [],
+        accept_void: null
+      });
+      const w = mountPanel();
+      await settle(w);
+      w.vm.acceptVoid = 'legacy';
+      await settle(w);
+
+      await w.vm.applyFileAction('accept');
+      await settle(w);
+
+      expect(w.vm.acceptVoid).toBeNull();
+      expect(w.find('.okf-pii__void').exists()).toBe(false);
+    });
+
+    it("a replace's fresh verdict re-arms the notice from the response field", async () => {
+      // The replace path re-scans server-side and its verdict may name the
+      // void again — the response field decides, not a local guess.
+      repoOkfService.remediatePii.mockResolvedValue({
+        ok: true,
+        pii_state: 'hit',
+        counts_by_type: { PERSON: 1 },
+        occurrences: [OCC],
+        resolutions: [],
+        accept_void: 'edited'
+      });
+      const w = mountPanel();
+      await settle(w);
+
+      await w.vm.apply('replace', OCC, 'Jane');
+      await settle(w);
+
+      expect(w.vm.acceptVoid).toBe('edited');
+      expect(w.find('.okf-pii__void').exists()).toBe(true);
+    });
   });
 });

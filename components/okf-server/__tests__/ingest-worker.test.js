@@ -571,10 +571,12 @@ describe('ingestWorker._processOneJob (content-only — claim a parsed meta row 
     // takeover the probe could not back.
     expect(warns.some((m) => m.includes('the CAS matched no row'))).toBe(false);
     expect(warns.some((m) => m.includes('another replica owns the row'))).toBe(false);
-    // The counter keeps the cycle's own bucket: a probe-failed release is a
-    // miss with an unknown cause, not a lease loss.
+    // The counter files the miss under its OWN bucket — the cause is
+    // unknown, not a lease loss, and it is the SAME bucket the deferral
+    // sites count it under (#2956: one release state, one dashboard bucket).
     const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
-    expect(buckets).toContain('error');
+    expect(buckets).toContain('release_probe_failed');
+    expect(buckets).not.toContain('error');
     expect(buckets).not.toContain('lease_lost');
     // The operator-facing bundle ingestion log states the unknown cause.
     await flushBundleLog();
@@ -2386,19 +2388,21 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     expect(releaseLossLines()).toHaveLength(1);
   });
 
-  test('a refused kick-failure release is counted as a LOST lease, not as a plain error', async () => {
+  test('a refused kick-failure release is counted as a REFUSED release, not as a plain error', async () => {
     // The dataprep POST failed: the lane releases the claim so the row goes
     // back to the pool. When that release is REFUSED (the CAS matched no
-    // row), the counter must state the miss — the lease_lost bucket — like
-    // the three other refusal sites do. Counting the cycle as a plain error
-    // hides the miss from the lease dashboards.
+    // row), the counter must state the miss — the release_refused bucket,
+    // like the three other refusal sites do. The causes the miss could have
+    // are wider than a lost lease (a bundle retract, a stale-cutoff re-arm
+    // — #2956), so the bucket names the MISS, not one attributed cause.
+    // Counting the cycle as a plain error would hide the miss entirely.
     programQueries([JOB]);
     programPosts({ kick: 'fail' }); // the retract succeeds, the KICK fails, the mirror lands
     refuseReleases();
     const res = await worker._processOneJob();
     expect(res.outcome).toBe('error'); // the drain still reports its outcome
     const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
-    expect(buckets).toContain('lease_lost');
+    expect(buckets).toContain('release_refused');
     expect(buckets).not.toContain('error');
     // The LOG states the loss too — the counter and the log agree. The
     // release refuses with its OWN line (it names the row and the cause),
@@ -2524,7 +2528,7 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     expect(buckets).not.toContain('lease_lost');
   });
 
-  test('a refused retract-failure release is counted as a LOST lease too', async () => {
+  test('a refused retract-failure release is counted as a REFUSED release too', async () => {
     // The dataprep RETRACT failed (the cycle aborts before the kick) — the
     // same refusal, on the same class of dataprep failure.
     programQueries([JOB]);
@@ -2533,7 +2537,7 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     const res = await worker._processOneJob();
     expect(res.outcome).toBe('retract_failed');
     const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
-    expect(buckets).toContain('lease_lost');
+    expect(buckets).toContain('release_refused');
     expect(buckets).not.toContain('error');
     // The operator sees the loss on both surfaces.
     const warns = logger.warn.mock.calls.map((c) => String(c[0]));
@@ -2650,17 +2654,18 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     }
   });
 
-  test('a refused non-200 kick release is counted as a LOST lease, not as a plain error', async () => {
+  test('a refused non-200 kick release is counted as a REFUSED release, not as a plain error', async () => {
     // The same refusal on the other kick arm: dataprep answered a non-200
     // (a 5xx here), so the lane released the claim — and the release was
-    // refused. The loss must be counted as a lost lease.
+    // refused. The miss is counted under the refused bucket, never as the
+    // cycle's plain error (#2956: the bucket names the miss, not a cause).
     programQueries([JOB]);
     programPosts({ kick: '500' }); // the retract succeeds, the KICK answers a 500, the mirror lands
     refuseReleases();
     const res = await worker._processOneJob();
     expect(res.outcome).toBe('error');
     const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
-    expect(buckets).toContain('lease_lost');
+    expect(buckets).toContain('release_refused');
     expect(buckets).not.toContain('error');
     // The logger line and the bundle ingestion log state the loss.
     const warns = logger.warn.mock.calls.map((c) => String(c[0]));
@@ -2807,9 +2812,11 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     const info = logger.info.mock.calls.map((c) => String(c[0]));
     expect(info.some((m) => m.includes('the defer did NOT land'))).toBe(true);
     expect(info.some((m) => m.includes('extending defer'))).toBe(false);
-    // and the COUNTER says so too — the cycle is not recorded as a defer
+    // and the COUNTER says so too — the cycle is not recorded as a defer:
+    // the miss files under the refused bucket (the cause is not attributable
+    // from the miss — #2956), never as the park landing.
     const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
-    expect(buckets).toContain('lease_lost');
+    expect(buckets).toContain('release_refused');
     expect(buckets).not.toContain('deferred');
   });
 
@@ -2859,6 +2866,47 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     }
   });
 
+  test('an UNEXECUTABLE park-extension release is NOT counted as a lost lease (#2598)', async () => {
+    // The release query THREW at the park-extension site: the write's state
+    // is UNKNOWN — the row's owner is unknown, not another replica — so the
+    // cycle is neither the park landing nor a lease loss. Its own bucket
+    // ('release_unknown') names that, at THIS site and at every other
+    // counter site the release states reach (#2956: one release state, one
+    // bucket). MUTATION GATE: an absent 'unknown' row in RELEASE_LOSS_BUCKETS
+    // (or a 'lease_lost' default) reds THIS pin — the outage then masks as
+    // a lease loss on the dashboards.
+    programQueries(
+      [
+        {
+          repo_id: REPO,
+          concept_id: 'parked-throwing-release',
+          graph_name: `OKF_${REPO}`,
+          frontmatter: {},
+          body: '# p',
+          next_attempt_after: new Date(Date.now() - 1000).toISOString() // the park EXPIRED
+        }
+      ],
+      [{ index_status: 'indexed', chunk_count: 1 }]
+    );
+    authedAxios.post.mockImplementation(async (url) => {
+      if (String(url).includes('/v1/dataprep/task_status')) return { status: 200, data: { alive: true } };
+      return { status: 200 };
+    });
+    failReleases();
+    const res = await worker._processOneJob();
+    expect(res.outcome).toBe('deferred');
+    const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
+    expect(buckets).toContain('release_unknown');
+    expect(buckets).not.toContain('lease_lost');
+    expect(buckets).not.toContain('deferred');
+    // And the log states the unknown write state, never a lost lease.
+    const info = logger.info.mock.calls.map((c) => String(c[0]));
+    expect(info.some((m) => m.includes('the defer did NOT land') && m.includes('the write state is unknown'))).toBe(
+      true
+    );
+    expect(info.some((m) => m.includes('the lease was lost'))).toBe(false);
+  });
+
   test('a refused stale-reclaim defer does NOT claim the row was deferred', async () => {
     // The stale-reclaim path probes dataprep before touching anything: a
     // LIVE task means the lane defers instead of retracting. When the
@@ -2889,7 +2937,7 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     expect(info.some((m) => m.includes('the defer did NOT land'))).toBe(true);
     expect(info.some((m) => m.includes('LIVE dataprep task — deferring'))).toBe(false);
     const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
-    expect(buckets).toContain('lease_lost');
+    expect(buckets).toContain('release_refused');
     expect(buckets).not.toContain('deferred_live');
   });
 
@@ -2991,7 +3039,7 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
       expect(info.some((m) => m.includes('the defer did NOT land'))).toBe(true);
       expect(info.some((m) => m.includes('deferred, no retract/re-kick'))).toBe(false);
       const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
-      expect(buckets).toContain('lease_lost');
+      expect(buckets).toContain('release_refused');
       expect(buckets).not.toContain('deferred');
     } finally {
       // The env knobs must not leak into the next test in this worker.

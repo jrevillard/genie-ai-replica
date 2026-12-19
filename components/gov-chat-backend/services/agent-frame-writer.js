@@ -479,7 +479,7 @@ async function proxyAgentRun({
     }
     logger.warn('AgentFrameWriter.admission_refused', {
       queryId,
-      body: loggableUpstreamBody(parsed, text)
+      ...loggableUpstreamBody(parsed, text)
     });
     // The refusal IS the terminal (see the catch branch above): the flag
     // keeps the response's own 'close' from reading as a client disconnect.
@@ -496,7 +496,7 @@ async function proxyAgentRun({
     }
     logger.warn('AgentFrameWriter.scope_refused', {
       queryId,
-      body: loggableUpstreamBody(parsed, text)
+      ...loggableUpstreamBody(parsed, text)
     });
     streamFinished = true;
     return res.status(403).json(passthroughBody(parsed) || { error: 'scope_refused' });
@@ -508,12 +508,12 @@ async function proxyAgentRun({
     }
     // The typed 503s keep their own log events, the catch-all covers the
     // rest — ONE home for the split (agent-run-contract.js), so the same
-    // body classifies the same way on both consumers; the logged `body`
-    // carries the parsed error or the bounded text (the JSDoc home owns the
-    // parsed-vs-text rule).
+    // body classifies the same way on both consumers; the logged `body` /
+    // `body_text` carries the parsed error or the bounded text (the JSDoc
+    // home owns the object-vs-text split).
     logger.warn(runRefusal503LogEvent('AgentFrameWriter', 'AgentFrameWriter.run_surface_unconfigured', parsed), {
       queryId,
-      body: loggableUpstreamBody(parsed, text)
+      ...loggableUpstreamBody(parsed, text)
     });
     streamFinished = true;
     return res.status(503).json(passthroughBody(parsed) || { error: 'budget_configuration_missing' });
@@ -526,7 +526,7 @@ async function proxyAgentRun({
     if (left) {
       return;
     }
-    logger.warn('AgentFrameWriter.run_request_invalid', { queryId, body: loggableUpstreamBody(parsed, text) });
+    logger.warn('AgentFrameWriter.run_request_invalid', { queryId, ...loggableUpstreamBody(parsed, text) });
     streamFinished = true;
     return res.status(422).json(passthroughBody(parsed) || { error: 'invalid_run_request' });
   }
@@ -545,7 +545,7 @@ async function proxyAgentRun({
     if (left) {
       return;
     }
-    logger.warn('AgentFrameWriter.pause_gate_refused', { queryId, status, body: loggableUpstreamBody(parsed, text) });
+    logger.warn('AgentFrameWriter.pause_gate_refused', { queryId, status, ...loggableUpstreamBody(parsed, text) });
     streamFinished = true;
     return res.status(status).json(passthroughBody(parsed) || { error: 'resume_refused' });
   }
@@ -560,7 +560,7 @@ async function proxyAgentRun({
     logger.error('AgentFrameWriter.upstream_status_error', {
       queryId,
       status,
-      body: loggableUpstreamBody(parsed, text)
+      ...loggableUpstreamBody(parsed, text)
     });
     streamFinished = true;
     return res.status(502).json({ error: 'AGENT_SERVICE_UNAVAILABLE', message: agentServiceAnsweredMessage(status) });

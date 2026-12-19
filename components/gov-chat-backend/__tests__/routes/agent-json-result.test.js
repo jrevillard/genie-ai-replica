@@ -1104,7 +1104,7 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
     const { logger } = require('../mocks/shared-lib');
     expect(logger.error).toHaveBeenCalledWith(
       'AgentJsonResult.upstream_status_error',
-      expect.objectContaining({ status: 500, body: html.slice(0, 2000) })
+      expect.objectContaining({ status: 500, body_text: html.slice(0, 2000) })
     );
   });
 
@@ -1399,9 +1399,10 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
       expect(response.body).toEqual({ error });
       expect(collections.update).not.toHaveBeenCalled();
       // The typed branch still logs the diagnostic: an HTML page at a typed
-      // status rides the log as the bounded text head, never `body: null`.
+      // status rides the log as the bounded text head, never an absent
+      // `body_text`.
       const { logger } = require('../mocks/shared-lib');
-      expect(logger.warn).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ body }));
+      expect(logger.warn).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ body_text: body }));
     }
   });
 

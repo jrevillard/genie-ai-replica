@@ -1,4 +1,4 @@
-const { flattenKeys } = require('./helpers/i18nKeys');
+const { flattenKeys, deepGet } = require('./helpers/i18nKeys');
 import fs from 'fs';
 import path from 'path';
 import { parse } from '@babel/parser';
@@ -401,7 +401,6 @@ describe('Locale consistency', () => {
   // gate. No translation legitimately reproduces an English sentence
   // verbatim, so these two leaves are pinned explicitly, per locale.
   test('the okf validation loading captions are translated in every locale', () => {
-    const get = (o, d) => d.split('.').reduce((a, k) => (a && a[k] != null ? a[k] : undefined), o);
     const en = getLocaleData('en');
     const pinnedKeys = ['okf.validation.loading', 'okf.validation.preview.loading'];
     const offenders = [];
@@ -409,14 +408,15 @@ describe('Locale consistency', () => {
     // vacuously (undefined === undefined) — the pin names it instead of
     // staying green over nothing.
     for (const key of pinnedKeys) {
-      if (typeof get(en, key) !== 'string') offenders.push(`en:${key} is not a string — the pin is vacuous`);
+      if (typeof deepGet(en, key) !== 'string') offenders.push(`en:${key} is not a string — the pin is vacuous`);
     }
+    const enVals = Object.fromEntries(pinnedKeys.map((k) => [k, deepGet(en, k)]));
     for (const locale of localeFiles) {
       if (locale === 'en') continue;
       const data = getLocaleData(locale);
       for (const key of pinnedKeys) {
-        const v = get(data, key);
-        if (v === get(en, key)) offenders.push(`${locale}:${key} is the raw English string: ${v}`);
+        const v = deepGet(data, key);
+        if (v === enVals[key]) offenders.push(`${locale}:${key} is the raw English string: ${v}`);
       }
     }
     expect(offenders).toEqual([]);
@@ -440,33 +440,25 @@ describe('Locale consistency', () => {
   // Marshallese classifier.
   const FOREIGN_ORTHOGRAPHY = /[\u0101\u014D\u016B\u0157\u013C\u0146\u1E37\u1E47\u1E43\u025B\u0254]|\p{M}/u;
   const MARSHALLESE_PANEL_VOCABULARY = /\b(bwebwenato|jerbal|jikin|aolep|riiti|kobban|etale|peij)\b/i;
-  const PINNED_IDENTITY_SUBTREES = [
-    ['okf.validation', 'okf.validation'],
-    ['chatbot.agentActivity', 'chatbot.agentActivity'],
-    ['chatbot.agentPause', 'chatbot.agentPause']
-  ];
+  const PINNED_IDENTITY_SUBTREES = ['okf.validation', 'chatbot.agentActivity', 'chatbot.agentPause'];
 
   test("the man locale's validation panel and agent captions carry no foreign-language orthography", () => {
     const offenders = [];
     const man = getLocaleData('man');
-    for (const [path, label] of PINNED_IDENTITY_SUBTREES) {
-      const root = path.split('.').reduce((a, k) => (a && a[k] != null ? a[k] : undefined), man);
+    for (const path of PINNED_IDENTITY_SUBTREES) {
+      const root = deepGet(man, path);
       if (!root || typeof root !== 'object') {
-        offenders.push(`${label}: subtree missing — the pin is vacuous`);
+        offenders.push(`${path}: subtree missing — the pin is vacuous`);
         continue;
       }
-      (function flat(node, prefix) {
-        for (const k of Object.keys(node || {})) {
-          const p = prefix ? `${prefix}.${k}` : k;
-          if (typeof node[k] === 'string') {
-            if (FOREIGN_ORTHOGRAPHY.test(node[k])) {
-              offenders.push(`${label}.${p}: foreign orthography: ${node[k].slice(0, 50)}`);
-            } else if (MARSHALLESE_PANEL_VOCABULARY.test(node[k])) {
-              offenders.push(`${label}.${p}: Marshallese vocabulary: ${node[k].slice(0, 50)}`);
-            }
-          } else if (node[k] && typeof node[k] === 'object') flat(node[k], p);
+      for (const leafPath of flattenKeys(root)) {
+        const v = deepGet(root, leafPath);
+        if (FOREIGN_ORTHOGRAPHY.test(v)) {
+          offenders.push(`${path}.${leafPath}: foreign orthography: ${v.slice(0, 50)}`);
+        } else if (MARSHALLESE_PANEL_VOCABULARY.test(v)) {
+          offenders.push(`${path}.${leafPath}: Marshallese vocabulary: ${v.slice(0, 50)}`);
         }
-      })(root, '');
+      }
     }
     expect(offenders).toEqual([]);
   });

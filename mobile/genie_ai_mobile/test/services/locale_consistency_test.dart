@@ -302,15 +302,27 @@ void main() {
     });
 
     test(
-      'the man locale okfBrowser captions are translated (no raw English)',
+      'the man locale okfBrowser block and recovered singles are translated (no raw English)',
       () {
         // The okfBrowser block on man.dart shipped a mix of Manx and RAW
-        // ENGLISH leaves ('Download', 'Close', 'Files'…). Mandinka never
-        // legitimately reproduces an English sentence verbatim, so every
-        // block leaf is pinned against the en value.
+        // ENGLISH leaves ('Download', 'Close', 'Files'…), and a handful of
+        // single leaves elsewhere did the same. Mandinka never legitimately
+        // reproduces an English sentence verbatim, so every block leaf and
+        // each named single is pinned against the en value.
         final bad = <String>[];
         final en = shippedLocales['en']!;
         final man = manLocale['okfBrowser'] as Map<String, dynamic>;
+        // The shared tail of both pins below: a missing man leaf, or one
+        // still carrying the raw English copy, is named. (In Dart, null
+        // fails `is! String` — one predicate covers a vanished key.)
+        void pinLeaf(String label, dynamic enValue, dynamic value) {
+          if (value is! String) {
+            bad.add('$label: missing in man');
+          } else if (value == enValue) {
+            bad.add('$label: is the raw English string: $value');
+          }
+        }
+
         final enBlock = en['okfBrowser'] as Map<String, dynamic>;
         enBlock.forEach((key, enValue) {
           if (enValue is! String) return;
@@ -318,12 +330,7 @@ void main() {
           // Mandinka ('Download', 'Close', 'index') — only sentences are
           // pinned against the raw English copy.
           if (!enValue.trim().contains(' ')) return;
-          final value = man[key];
-          if (value is! String) {
-            bad.add('okfBrowser.$key: missing in man');
-          } else if (value == enValue) {
-            bad.add('okfBrowser.$key: is the raw English string: $value');
-          }
+          pinLeaf('okfBrowser.$key', enValue, man[key]);
         });
         final pinnedSingles = <String>[
           'welcomeMessage',
@@ -337,20 +344,13 @@ void main() {
           final enValue = resolveDottedKey(en, dotted);
           // A key that vanished from en (or a typo'd path here) would make
           // the comparison below pass vacuously — the pin names it instead.
-          if (enValue == null) {
-            bad.add('$dotted: not found in en — the pin is vacuous');
-            continue;
-          }
           if (enValue is! String) {
-            bad.add('$dotted: en value is not a string');
+            bad.add(
+              '$dotted: not found in en as a string — the pin is vacuous',
+            );
             continue;
           }
-          final value = resolveDottedKey(manLocale, dotted);
-          if (value is! String) {
-            bad.add('$dotted: missing in man');
-          } else if (value == enValue) {
-            bad.add('$dotted: is the raw English string: $value');
-          }
+          pinLeaf(dotted, enValue, resolveDottedKey(manLocale, dotted));
         }
         expect(bad, isEmpty, reason: 'raw English leaves found in man.dart');
       },

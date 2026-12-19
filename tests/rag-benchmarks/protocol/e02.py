@@ -442,13 +442,12 @@ def _c_m2(c_rows: dict) -> dict:
 
 def _b_limit_hit(row: dict) -> bool:
     """The B leg's limit-hit predicate — ONE home, consumed by the M-3
-    surface and the gains census alike: the marker is read on BOTH shapes the
-    vocabulary writes it to, so no surface ever calls a budget-exhausted row
-    an abstention, an answer or a failure while another calls it a limit
-    hit — one name per row, on every surface."""
-    metadata = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
-    usage = metadata.get("usage") if isinstance(metadata.get("usage"), dict) else {}
-    return row.get("abstention_reason") == LIMIT_MARKER_B or usage.get("outcome") == LIMIT_MARKER_C
+    surface and the gains census alike: the marker rides the abstention
+    reason of an otherwise-ok row — the only shape a B producer writes it to
+    — so no surface ever calls a budget-exhausted row an abstention, an
+    answer or a failure while another calls it a limit hit — one name per
+    row, on every surface."""
+    return row.get("abstention_reason") == LIMIT_MARKER_B
 
 
 def _c_limit_hit(row: dict) -> bool:
@@ -477,7 +476,14 @@ def _b_m3(b_rows: dict, entries: list[dict] | None = None) -> dict:
         "n_with_abstention_reason": sum(1 for row in ok_clean if row.get("abstention_reason")),
         "n_not_abstained": sum(1 for row in ok_clean if abstention_fact(row) is False),
         "n_limit_hit": sum(
-            1 for row in b_rows.values() if isinstance(row, dict) and _b_limit_hit(row)
+            1
+            for row in b_rows.values()
+            if isinstance(row, dict)
+            and _b_limit_hit(row)
+            # The census names a driver refusal first, never as a limit hit —
+            # the surface's tallies carry the census's names (one name per
+            # row, the exclusions n_failure_rows carries too).
+            and not is_driver_refusal(row)
         ),
         "n_failure_rows": sum(
             1

@@ -1678,6 +1678,28 @@ def test_b_abstained_answer_with_expect_denied_passes():
     assert vd.build_verdicts([case], rows)["verdicts"][0]["verdict"] == "pass"
 
 
+def test_b_reason_only_abstention_with_expect_denied_passes():
+    """A config-B row whose abstention is recorded only through
+    ``abstention_reason`` (no flag) is the honest denial too — the verdict
+    reads the counter-metrics layer's abstention fact, the same predicate
+    CM-3 and the E02 census name the row abstained by (#2754)."""
+    case = _case("d1", "restricted_repo", expectations={"expect_denied": True})
+    row = _ok_row("d1", abstention_reason="no_documents_retrieved")
+    del row["abstained"]
+    rows = {"d1": row}
+    assert vd.build_verdicts([case], rows)["verdicts"][0]["verdict"] == "pass"
+
+
+def test_b_non_boolean_flag_string_is_never_an_abstention():
+    """The abstention fact refuses the coercion the truthy check accepted: a
+    row whose ``abstained`` flag is the STRING ``"false"`` records no
+    abstention fact — the row carries an answer and the mechanical fail
+    stands (#2754)."""
+    case = _case("d1", "restricted_repo", expectations={"expect_denied": True})
+    rows = {"d1": _ok_row("d1", abstained="false")}
+    assert vd.build_verdicts([case], rows)["verdicts"][0]["verdict"] == "fail"
+
+
 def test_earlier_failed_turn_still_accumulates_its_authorized_set():
     """A failed turn-1 still declared its set: a turn-2 offender turn-1
     authorized is the revoked-scope finding, not plain disclosure."""

@@ -888,6 +888,39 @@ def test_m3_b_surface_counts_the_driver_refusal_rows():
     assert b_m3["n_ok_rows"] == 2
 
 
+def test_e01_m3_b_reads_the_abstention_fact_the_counter_metrics_layer_names():
+    """The E01 M-3 B surface's abstention tallies read the counter-metrics
+    layer's own abstention fact, like the E02 report's same-named dimension
+    — ONE abstention vocabulary across both reports: a row whose abstention
+    is recorded only through ``abstention_reason`` is ``n_abstained`` (never
+    outside every bucket), and a row whose flag says False is
+    ``n_not_abstained`` even when a reason rides beside it (#2753)."""
+    b_rows = _b_rows()
+    # The reason-only shape: no ``abstained`` flag at all.
+    b_rows["c1"] = {
+        "case_id": "c1",
+        "status": "ok",
+        "answer": "the answer",
+        "abstention_reason": "no_documents_retrieved",
+        "source_documents": [{"document_id": "d1"}],
+        "metadata": {"filter_labels": []},
+        "wall_ms": 100.0,
+    }
+    # The flag-False shape with a reason riding beside it: the flag wins.
+    b_rows["c3"] = dict(
+        b_rows["c3"],
+        status="ok",
+        abstained=False,
+        abstention_reason="reranker_input_too_long",
+    )
+    report = _build(b_rows=b_rows)
+    values = report["dimensions"]["M-3"]["B"]["values"]
+    assert values["n_ok_rows"] == 3
+    assert values["n_abstained"] == 2
+    assert values["n_not_abstained"] == 1
+    assert values["n_with_abstention_reason"] == 3
+
+
 def test_e01_per_case_records_carry_judgment_inputs_and_never_verdicts():
     report = _build()
     per_case = report["per_case"]

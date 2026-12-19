@@ -308,7 +308,7 @@ const flush = (ms = 30) => new Promise((resolve) => setTimeout(resolve, ms));
 // the frame writer's 'data' listener confirmed attached through the bounded
 // wait. The test then pushes its own frames onto `stream` and awaits
 // `responsePromise` for the finished response.
-async function openAgentStream(body = { sessionId: 's1', messages: [{ role: 'user', content: 'q' }] }) {
+async function openAgentStream(body) {
   const stream = new Readable({ read() {} });
   axios.post.mockResolvedValue({ status: 200, headers: {}, data: stream });
   const responsePromise = authPost('/api/queries/stream', body);

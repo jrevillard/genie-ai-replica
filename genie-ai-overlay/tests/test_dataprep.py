@@ -1380,6 +1380,33 @@ class TestDataprepInputTooLong:
         assert _is_vllm_input_overflow(exc) is True
 
     @pytest.mark.asyncio
+    async def test_overflow_matcher_survives_a_marker_wrapped_across_lines(self):
+        """Unit-level: the aggregated body may wrap a marker phrase across
+        lines — a newline inside 'context length' must not evade the matcher
+        while the embed-cap classifier one consumer over catches the same
+        body. The haystack is normalized at the aggregation point, so every
+        marker consumer sees the same single-line text."""
+
+        class _WrappedBodyError(Exception):
+            """str() carries only the status phrase; the body lives on
+            .response.text, wrapped across lines mid-marker."""
+
+            def __init__(self, body_text):
+                self.response = type("Resp", (), {"text": body_text})()
+
+            def __str__(self):
+                return "Error code: 400"
+
+        from dataprep.genieai_dataprep_arangodb import _is_vllm_input_overflow
+
+        exc = _WrappedBodyError(
+            "This model's maximum context\nlength is 65536 tokens. However, you\n"
+            "requested 160 output tokens and your prompt contains at least\n65437 input tokens."
+        )
+        assert "context\nlength" in exc.response.text  # the wrap is real
+        assert _is_vllm_input_overflow(exc) is True
+
+    @pytest.mark.asyncio
     async def test_overflow_message_helper_skips_overbroad_string_too_long(self):
         """Unit-level: 'string too long' is overbroad per reviewer Finding 5
         (fires on tool_calls[id] oversize, not just context overflow). It is NOT

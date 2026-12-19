@@ -123,10 +123,10 @@ describe('the per-service ArangoDB users (#2457)', () => {
     }
   });
 
-  test('fails fast on a missing password before any write', async () => {
+  test('one run names EVERY missing key — an upgraded .env discovers them all at once (#2930)', async () => {
     const db = new FakeSystemDb();
     await expect(withEnv({ ARANGO_DB: 'genie-ai' }, () => entry.up(db))).rejects.toThrow(
-      /BACKEND_ARANGO_PASSWORD is required/
+      /BACKEND_ARANGO_PASSWORD \(backend\).*DOCUMENT_REPOSITORY_ARANGO_PASSWORD.*DATAPREP_ARANGO_PASSWORD.*RETRIEVAL_SERVICE_ARANGO_PASSWORD.*OKF_SERVER_ARANGO_PASSWORD/s
     );
     expect(db.calls).toEqual([]);
   });

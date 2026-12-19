@@ -73,6 +73,11 @@ class CpuTranslateBackend {
     // success does not reset it): a worker that keeps dying must not
     // reload the model forever.
     this.respawnAttempts = 0;
+    // The bound was hit: no more re-spawns, CPU translation stays
+    // unavailable until the process restarts. Surfaced by getBackendInfo()
+    // — the crawl supervisor's `gaveUp` sibling (#2842): a give-up that only
+    // a log line saw is a give-up an operator cannot observe.
+    this.respawnGaveUp = false;
     // Set by terminate(): a shutdown's exit event must never re-spawn.
     this.shuttingDown = false;
 
@@ -182,6 +187,7 @@ class CpuTranslateBackend {
             `[CPU-BACKEND] Worker died ${this.respawnAttempts + 1} times in a row; giving up on re-spawning. ` +
               'CPU translation stays unavailable until the process restarts.'
           );
+          this.respawnGaveUp = true;
           return;
         }
         this.respawnAttempts += 1;
@@ -245,9 +251,17 @@ class CpuTranslateBackend {
         const failure = new Error(`[CPU-BACKEND] Worker initialization failed: ${error}`);
         logger.error(failure.message);
         this.workerReady = false;
-        // The worker is alive but will never serve: init() throws this
-        // instead of polling until the 20-minute timeout.
+        // The worker will never serve: init() throws this instead of
+        // polling until the 20-minute timeout.
         this.workerError = failure;
+        // A live-but-unusable worker must not strand the backend (#2851):
+        // terminate it — its exit rides the same death path as any exit
+        // (drain + the bounded re-spawn once the backend has served), so a
+        // re-spawned worker whose init fails is REPLACED, not held with its
+        // thread and model memory until process exit. During boot
+        // (`initialized` false) the death path re-spawns nothing: the
+        // failure is init()'s, which throws fast on the latch above.
+        this.worker.terminate();
       }
       return;
     }
@@ -506,6 +520,10 @@ class CpuTranslateBackend {
       batches: this.batches,
       initialized: this.initialized,
       workerReady: this.workerReady,
+      // The bounded re-spawn budget and its give-up — the crawl supervisor's
+      // `gaveUp` surface in /health, this backend's own (#2842).
+      respawnAttempts: this.respawnAttempts,
+      gaveUp: this.respawnGaveUp,
       usingWorkerThreads: true
     };
   }

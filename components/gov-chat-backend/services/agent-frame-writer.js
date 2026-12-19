@@ -4,7 +4,7 @@ const axios = require('axios');
 const { trace } = require('@opentelemetry/api');
 const { logger, spanAttrs } = require('../shared-lib');
 const { agentRunUrl } = require('./agent-routing');
-const { parseAgentSeamLine, seamSpoke } = require('./agent-seam-parser');
+const { createSeamStreamConsumer } = require('./agent-seam-stream');
 const {
   resolveUpstreamTimeoutMs,
   deriveDeadlineMs,
@@ -145,7 +145,6 @@ async function proxyAgentRun({
 
   // ── stream state ──
   let keepalive = null;
-  let buffer = '';
   let fullResponseText = '';
   let runId = null;
   let capturedVerdict = null;
@@ -157,10 +156,6 @@ async function proxyAgentRun({
   // anything that arrives after the stream is finished.
   let capturedPause = null;
   let usageRecord = null;
-  // Whether the stream delivered ANY parsed seam content (a seam event or
-  // the terminal usage record). The event-less end below reads it: a stream
-  // that spoke never took the error contract, whatever it carried.
-  let seamContentSeen = false;
   // Whether the run reached a TERMINAL fact (run_finished, run_paused,
   // run_error, or the terminal usage record). A stream that ends after
   // delivering text but with none of these is truncated, not complete: the
@@ -1017,39 +1012,29 @@ async function proxyAgentRun({
     }
   };
 
-  // One seam data line → frame projection or state capture. Shared by the
-  // chunk handler and the end-of-stream remainder flush.
-  const handleSeamDataLine = (dataContent) => {
-    const parsed = parseAgentSeamLine(dataContent);
-    // The shared depth predicate: ANY parsed seam content counts as spoken.
-    seamContentSeen = seamContentSeen || seamSpoke(parsed);
-    if (parsed.type === 'event') {
-      onSeamEvent(parsed.event);
-    } else if (parsed.type === 'usage_record') {
-      // seamContentSeen is covered by the shared seamSpoke predicate above
-      // (a usage record spoke — the JSON sibling's own boundary test pins
-      // it); prd's terminalSeen marks the same record for the truncation
-      // checks below.
+  // The shared seam line pump (#2841): chunk buffering and splitting, the
+  // `data: ` filter, the remainder flush, the bounded parse-error log and
+  // the spoke fact are ONE copy's (agent-seam-stream.js) — the frame writer
+  // and the JSON sibling drifted once before (#2732). This entry supplies
+  // only its terminal handling: the frame projection (onSeamEvent) and the
+  // usage-record latch.
+  const seamStream = createSeamStreamConsumer({
+    logPrefix: 'AgentFrameWriter',
+    queryId,
+    onEvent: onSeamEvent,
+    onUsageRecord: (record) => {
       terminalSeen = true;
       // The failure latch: a usage record that arrives AFTER the terminal
       // (the stream's own teardown) must not overwrite the record the
       // terminal read — the JSON sibling's loop breaks on the same latch.
       if (streamFinished) return;
-      usageRecord = parsed.record;
-    } else {
-      logger.warn('AgentFrameWriter.seam_parse_error', {
-        queryId,
-        // Bounded: a misbehaving upstream must not flood the log pipeline
-        // with unbounded raw lines.
-        raw: parsed.raw.slice(0, 200),
-        rawLength: parsed.raw.length
-      });
+      usageRecord = record;
     }
-  };
+  });
 
   // A trailing data line that never got its newline is still a frame — flush
-  // the remainder through the parser before the terminal. The chunk handler's
-  // guard applies: only a `data: ` line reaches the parser (a trailing SSE
+  // the remainder through the parser before the terminal. The pump's guard
+  // applies: only a `data: ` line reaches the parser (a trailing SSE
   // comment is dropped, never a spurious seam_parse_error).
   //
   // The endings that flush it are the ones the sibling JSON consumer flushes
@@ -1057,13 +1042,7 @@ async function proxyAgentRun({
   // — there the failure owns the terminal on both entries (the sibling
   // skips the flush once its failure slot is set), so the two entries judge
   // the same bytes the same way.
-  const flushTrailingFrame = () => {
-    const remainder = buffer.trim();
-    if (remainder.startsWith('data: ')) {
-      handleSeamDataLine(remainder.slice(6));
-    }
-    buffer = '';
-  };
+  const flushTrailingFrame = () => seamStream.flushRemainder();
 
   // The ending verdict the 'error' and 'close' handlers share: the silent
   // stream answers the shared no-answer wording (the same sentence the JSON
@@ -1074,13 +1053,13 @@ async function proxyAgentRun({
   // event). The relay fact is `interrupted` on both paths (the one-shot
   // latch keeps a deadline's earlier `timed_out`).
   const finishStreamEnding = () => {
-    if (!seamContentSeen) {
+    if (!seamStream.spoke()) {
       // The no-answer fact under the event suffix the JSON entry and this
       // file's own 'end' path use — one suffix to grep on both entries.
       logger.error('AgentFrameWriter.agent_stream_ended_without_answer', { queryId });
     }
     finishWithErrorFrame(
-      seamContentSeen ? SEAM_SPOKE_CUT_MESSAGE : SEAM_NO_ANSWER_MESSAGE,
+      seamStream.spoke() ? SEAM_SPOKE_CUT_MESSAGE : SEAM_NO_ANSWER_MESSAGE,
       'AGENT_STREAM_ERROR',
       'interrupted'
     );
@@ -1091,16 +1070,7 @@ async function proxyAgentRun({
   stream.setEncoding('utf8');
   armStreamDeadline();
   stream.on('data', (chunk) => {
-    buffer += chunk;
-    const lines = buffer.split('\n');
-    buffer = lines.pop() || '';
-
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed || !trimmed.startsWith('data: ')) continue;
-
-      handleSeamDataLine(trimmed.slice(6));
-    }
+    seamStream.push(chunk);
   });
 
   stream.on('error', (error) => {
@@ -1149,7 +1119,7 @@ async function proxyAgentRun({
     // but silent (run_started captured, no text) goes to doAgentTerminal,
     // which persists it `interrupted` (no terminal fact = truncated), not an
     // answered-empty turn.
-    if (!seamContentSeen) {
+    if (!seamStream.spoke()) {
       logger.error('AgentFrameWriter.agent_stream_ended_without_answer', { queryId });
       finishWithErrorFrame(SEAM_NO_ANSWER_MESSAGE, 'AGENT_STREAM_ERROR', 'interrupted');
       return;

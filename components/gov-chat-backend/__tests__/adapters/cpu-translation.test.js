@@ -1,9 +1,36 @@
 // Unit test of the CPU translation backend's request bookkeeping, with the
 // worker thread mocked: it pins that an unanswered request fails on the 1h
 // timeout instead of hanging, and that each timeout addresses its OWN entry.
-const mockWorker = { postMessage: jest.fn(), on: jest.fn(), terminate: jest.fn() };
+// The worker-supervisor describe pins the bounded re-spawn policy's death
+// paths (#2851: a failed init must not strand a live-but-unusable worker)
+// and the give-up surface (#2842: the state the crawl supervisor reports in
+// /health, this backend reports in getBackendInfo).
 
-jest.mock('worker_threads', () => ({ Worker: jest.fn(() => mockWorker) }));
+// One worker mock per spawn: the re-spawn path is observable through the
+// constructor's call count and each spawned mock's own handlers.
+function makeWorkerMock() {
+  const handlers = {};
+  const emit = (event, ...args) => {
+    for (const handler of handlers[event] || []) handler(...args);
+  };
+  return {
+    handlers,
+    emit,
+    postMessage: jest.fn(),
+    terminate: jest.fn(() => Promise.resolve(1)),
+    on: jest.fn((event, handler) => {
+      handlers[event] = handlers[event] || [];
+      handlers[event].push(handler);
+    }),
+    once: jest.fn((event, handler) => {
+      handlers[event] = handlers[event] || [];
+      handlers[event].push(handler);
+    })
+  };
+}
+
+jest.mock('worker_threads', () => ({ Worker: jest.fn() }));
+const { Worker: mockWorkerCtor } = require('worker_threads');
 
 // The adapter pulls shared-lib through the runtime path; under Jest it is a
 // virtual module (same pattern as the translation-service suite).
@@ -30,14 +57,17 @@ async function flushMicrotasks() {
 
 describe('adapters/cpu-translation translation backend', () => {
   let backend;
+  let workerMock;
 
   beforeEach(() => {
     jest.useFakeTimers();
-    mockWorker.postMessage.mockClear();
+    workerMock = makeWorkerMock();
+    mockWorkerCtor.mockReset();
+    mockWorkerCtor.mockImplementation(() => workerMock);
     backend = new CpuTranslateBackend();
     backend.initialized = true;
     backend.workerReady = true;
-    backend.worker = mockWorker;
+    backend.worker = workerMock;
   });
 
   afterEach(() => {
@@ -88,5 +118,106 @@ describe('adapters/cpu-translation translation backend', () => {
     // second entry and leave the first request pending forever.
     expect(outcomes).toEqual(['rejected', 'rejected']);
     expect(backend.messageQueue.size).toBe(0);
+  });
+});
+
+describe('adapters/cpu-translation worker supervisor (#2851, #2842)', () => {
+  let backend;
+  let spawnedWorkers;
+
+  const currentWorker = () => spawnedWorkers[spawnedWorkers.length - 1];
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    spawnedWorkers = [];
+    mockWorkerCtor.mockReset();
+    mockWorkerCtor.mockImplementation(() => {
+      const worker = makeWorkerMock();
+      spawnedWorkers.push(worker);
+      return worker;
+    });
+    backend = new CpuTranslateBackend();
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('terminates a worker whose init failed during boot and never re-spawns before the backend served (#2851)', async () => {
+    const first = currentWorker();
+    first.emit('message', { type: 'init', success: false, error: 'model file unreadable' });
+
+    // The unusable thread is gone — it holds no model memory until process exit.
+    expect(first.terminate).toHaveBeenCalledTimes(1);
+    // The real init failure is latched, not the terminate()'s plain exit artifact.
+    expect(backend.workerError).toBeInstanceOf(Error);
+    expect(backend.workerError.message).toContain('Worker initialization failed: model file unreadable');
+    // No re-spawn before the backend served: the boot failure is init()'s problem.
+    expect(mockWorkerCtor).toHaveBeenCalledTimes(1);
+
+    // init() fails fast on the real cause instead of polling until the timeout.
+    await expect(backend.init()).rejects.toThrow('Worker initialization failed: model file unreadable');
+  });
+
+  it('treats a failed init on a re-spawned worker as a death: terminate, then bounded re-spawn (#2851)', async () => {
+    // The backend already served — the re-spawn path exists only here.
+    backend.initialized = true;
+
+    // The first worker dies; the supervisor re-spawns.
+    currentWorker().emit('exit', 1);
+    expect(mockWorkerCtor).toHaveBeenCalledTimes(2);
+    expect(backend.respawnAttempts).toBe(1);
+
+    // The re-spawned worker reports an init failure: terminated, and its exit
+    // rides the same death path (drain + bounded re-spawn) instead of
+    // stranding a live-but-unusable thread.
+    const respawned = currentWorker();
+    respawned.emit('message', { type: 'init', success: false, error: 'unreadable after reload' });
+    expect(respawned.terminate).toHaveBeenCalledTimes(1);
+    respawned.emit('exit', 1);
+    expect(mockWorkerCtor).toHaveBeenCalledTimes(3);
+    expect(backend.respawnAttempts).toBe(2);
+
+    // A completed translation resets the crash-loop counter (the same reset
+    // the exit-path deaths feed).
+    backend.workerReady = true;
+    const pending = backend.translate(['hi'], 'en', 'fr');
+    currentWorker().emit('message', {
+      type: 'translate',
+      success: true,
+      data: { messageId: 1, translations: ['bonjour'] }
+    });
+    await pending;
+    expect(backend.respawnAttempts).toBe(0);
+  });
+
+  it('gives up after the re-spawn bound and surfaces the give-up in getBackendInfo (#2842)', () => {
+    backend.initialized = true;
+
+    // Four deaths in a row: the initial worker plus the three re-spawns the
+    // bound allows. Every death is a failed init — terminate + exit, the
+    // #2851 path — but any death shape feeds the same bound.
+    for (let death = 0; death < 4; death++) {
+      const worker = currentWorker();
+      worker.emit('message', { type: 'init', success: false, error: 'still unreadable' });
+      worker.emit('exit', 1);
+    }
+
+    // 1 initial + 3 re-spawns — the 4th death hits the bound, no 5th worker.
+    expect(mockWorkerCtor).toHaveBeenCalledTimes(4);
+    expect(backend.respawnGaveUp).toBe(true);
+
+    const info = backend.getBackendInfo();
+    expect(info.gaveUp).toBe(true);
+    expect(info.respawnAttempts).toBe(3);
+  });
+
+  it('reports no give-up while the supervisor still has budget', () => {
+    backend.initialized = true;
+    currentWorker().emit('exit', 1);
+
+    const info = backend.getBackendInfo();
+    expect(info.gaveUp).toBe(false);
+    expect(info.respawnAttempts).toBe(1);
   });
 });

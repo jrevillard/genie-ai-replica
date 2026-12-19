@@ -314,6 +314,11 @@ from that zero. The delta is now published as not-measurable (`null`), and
 the earlier zero carried no information a reader could act on. Re-run the E02
 report to read it under the new vocabulary.
 
+**The E01 report's M-3 B surface speaks the same terminal names**: `n_limit_hit`
+joins its tallies, and `n_failure_rows` counts what the shared terminal-state
+reader calls a failure. A config-B failure row carrying the limit marker is a
+limit hit on every surface now, instead of a failure on one of them.
+
 ### An agent run whose retrieval posture cannot be read is refused
 
 On a deployment that serves the agent (`AGENT_ENABLED=1`), a run whose

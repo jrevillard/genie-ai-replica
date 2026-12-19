@@ -583,11 +583,13 @@ export default {
           );
         }
         this.resolutions = Array.isArray(out.resolutions) ? out.resolutions : [];
-        // #2527 — a per-item accept clears the whole-concept void
-        // server-side (every fresh verdict recomputes it), and so does the
-        // last outstanding finding. Mirror that locally — a void notice
-        // over an empty list would lie.
-        if (action === 'accept' || this.occurrences.length === 0) this.acceptVoid = null;
+        // #2527 — the response NAMES the durable void reason: a scan-free
+        // action clears it server-side (deriveStateAfterResolution), a
+        // replace's fresh verdict recomputes it. Read the server's word —
+        // never re-derive the clearing rule client-side (that mirror was
+        // already wrong for redact/remove with findings remaining, and it
+        // ignored the replace verdict's own field).
+        this.acceptVoid = (out && out.pii_state) === 'hit' ? (out && out.accept_void) || null : null;
         // The editor recomposes its text from the updated document — the fix
         // is visible in the editor pane immediately (David, 2026-09-09).
         this.$emit('applied', out);

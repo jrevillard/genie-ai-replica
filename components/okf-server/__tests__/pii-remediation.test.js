@@ -90,7 +90,9 @@ describe('pii remediation', () => {
 
   test('replace writes the user text; remove deletes the span', async () => {
     await seedConcept({ title: 'T' }, 'Email ada@lovelace.io now');
-    mockSidecarPost.mockResolvedValueOnce(regions('', [], 'Email Jane now', [])); // replace: 1 verify scan
+    mockSidecarPost.mockResolvedValueOnce(
+      regions('', [], 'Email Jane now', [{ type: 'EMAIL_ADDRESS', start: 6, end: 20, score: 0.9 }])
+    ); // replace: 1 verify scan
     await expect(mockSidecarPost).toBeDefined();
     const out = await piiService.remediatePii(
       'repoA',
@@ -424,5 +426,93 @@ describe('#2431 — acceptance converges on repo.pii_ack', () => {
     const out = await piiService.acceptPii('repoA', 'c1', SEL, ACTOR);
     expect(out.pii_state).toBe('clean');
     expect(ackDoc().pii_ack).toMatchObject({ by: 'steward-1', flagged_concepts: 0 });
+  });
+});
+
+describe('#2527 — the action responses name the durable void reason', () => {
+  test('a scan-free action answers accept_void: null — it CLEARED the void server-side', async () => {
+    // The pre-action verdict carried a durable reason (the row's accept_void);
+    // the redact clears it (deriveStateAfterResolution upserts null), and the
+    // RESPONSE must say so — the panel reads this field instead of re-deriving
+    // the clearing rule client-side.
+    await seedConcept({ title: 'T' }, 'Contact John Smith now', {
+      pii_state: 'hit',
+      pii_hits_summary: { PERSON: 1 },
+      accept_void: 'edited'
+    });
+    const out = await piiService.remediatePii(
+      'repoA',
+      'c1',
+      { action: 'redact', where: 'body', start: 8, end: 18, type: 'PERSON', hit: 'John Smith' },
+      ACTOR
+    );
+    expect(out.ok).toBe(true);
+    expect(out.accept_void).toBeNull();
+  });
+
+  test('the per-item accept answers accept_void: null the same way', async () => {
+    await seedConcept({ title: 'T' }, 'Visit Jakarta with Guide', {
+      pii_state: 'hit',
+      pii_hits_summary: { LOCATION: 1 },
+      accept_void: 'legacy'
+    });
+    const out = await piiService.acceptPii(
+      'repoA',
+      'c1',
+      { where: 'body', start: 6, end: 13, type: 'LOCATION', hit: 'Jakarta' },
+      ACTOR
+    );
+    expect(out.ok).toBe(true);
+    expect(out.accept_void).toBeNull();
+  });
+
+  test('the whole-file action answers accept_void: null the same way', async () => {
+    await seedConcept({ title: 'T' }, 'Email ada@lovelace.io now', {
+      pii_state: 'hit',
+      pii_hits_summary: { EMAIL_ADDRESS: 1 },
+      accept_void: 'edited'
+    });
+    const out = await piiService.fileActionPii(
+      'repoA',
+      'c1',
+      { action: 'accept', occurrences: [{ where: 'body', type: 'EMAIL_ADDRESS', hit: 'ada@lovelace.io' }] },
+      ACTOR
+    );
+    expect(out.ok).toBe(true);
+    expect(out.accept_void).toBeNull();
+  });
+
+  test("a replace's fresh verdict re-arms the reason when the void still explains the findings", async () => {
+    // The ledger holds a pre-#2245 whole-concept accept (no accepted_sig): the
+    // post-replace scan still flags findings and the verdict names the void —
+    // the response carries it so the notice stays current with the action.
+    await seedConcept({ title: 'T' }, 'Email ada@lovelace.io now', {
+      pii_state: 'hit',
+      pii_hits_summary: { EMAIL_ADDRESS: 1 },
+      accept_void: 'legacy',
+      pii_resolutions: [{ id: 'r1', action: 'accept_all_findings', at: '2026-11-18T00:00:00.000Z', actor: ACTOR.sub }]
+    });
+    mockSidecarPost.mockResolvedValueOnce(
+      regions('', [], 'Email Jane now', [{ type: 'EMAIL_ADDRESS', start: 6, end: 20, score: 0.9 }])
+    );
+    const out = await piiService.remediatePii(
+      'repoA',
+      'c1',
+      {
+        action: 'replace',
+        where: 'body',
+        start: 6,
+        end: 21,
+        type: 'EMAIL_ADDRESS',
+        hit: 'ada@lovelace.io',
+        replacement: 'Jane'
+      },
+      ACTOR
+    );
+    expect(out.ok).toBe(true);
+    // The fresh verdict re-flagged (the voided accept suppresses nothing) and
+    // the row names its reason — legacy: the entry predates content pinning.
+    expect(out.pii_state).toBe('hit');
+    expect(out.accept_void).toBe('legacy');
   });
 });

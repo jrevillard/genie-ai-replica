@@ -26,7 +26,9 @@ jest.mock('@/services/repoOkfService', () => ({
   default: {
     inspectPii: jest.fn(),
     getConcept: jest.fn(),
-    scanConceptPii: jest.fn()
+    scanConceptPii: jest.fn(),
+    acceptPii: jest.fn(),
+    remediatePii: jest.fn()
   }
 }));
 
@@ -57,6 +59,8 @@ describe('OkfPiiOccurrences — Re-scan PERSISTS (2026-10-12)', () => {
     repoOkfService.inspectPii.mockReset();
     repoOkfService.getConcept.mockReset();
     repoOkfService.scanConceptPii.mockReset();
+    repoOkfService.acceptPii.mockReset();
+    repoOkfService.remediatePii.mockReset();
     repoOkfService.inspectPii.mockResolvedValue({ ok: true, state: 'clean', occurrences: [], resolutions: [] });
     repoOkfService.getConcept.mockResolvedValue(CONCEPT);
     repoOkfService.scanConceptPii.mockResolvedValue(SCAN_CLEAN);
@@ -439,6 +443,52 @@ describe('OkfPiiOccurrences — Re-scan PERSISTS (2026-10-12)', () => {
       await settle(w);
       expect(w.vm.acceptVoid).toBeNull();
       expect(w.find('.okf-pii__void').exists()).toBe(false);
+    });
+
+    const OCC = { where: 'body', type: 'PERSON', start: 0, end: 4, score: 0.9, excerpt: { hit: 'John' } };
+
+    it('an applied action reads the server word: a cleared void drops the notice', async () => {
+      // The scan-free accept CLEARS the reason server-side; the response
+      // names it (accept_void: null) and the panel obeys — the notice never
+      // re-derives the clearing rule client-side.
+      repoOkfService.acceptPii.mockResolvedValue({
+        ok: true,
+        pii_state: 'hit',
+        counts_by_type: { PERSON: 1 },
+        resolutions: [],
+        accept_void: null
+      });
+      const w = mountPanel();
+      await settle(w);
+      w.vm.acceptVoid = 'legacy';
+      await settle(w);
+
+      await w.vm.apply('accept', OCC);
+      await settle(w);
+
+      expect(w.vm.acceptVoid).toBeNull();
+      expect(w.find('.okf-pii__void').exists()).toBe(false);
+    });
+
+    it("a replace's fresh verdict re-arms the notice from the response field", async () => {
+      // The replace path re-scans server-side and its verdict may name the
+      // void again — the response field decides, not a local guess.
+      repoOkfService.remediatePii.mockResolvedValue({
+        ok: true,
+        pii_state: 'hit',
+        counts_by_type: { PERSON: 1 },
+        occurrences: [OCC],
+        resolutions: [],
+        accept_void: 'edited'
+      });
+      const w = mountPanel();
+      await settle(w);
+
+      await w.vm.apply('replace', OCC, 'Jane');
+      await settle(w);
+
+      expect(w.vm.acceptVoid).toBe('edited');
+      expect(w.find('.okf-pii__void').exists()).toBe(true);
     });
   });
 });

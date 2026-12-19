@@ -5163,16 +5163,10 @@ describe('the root Playwright config has a lint home (#1716)', () => {
       failure = e;
     }
     expect(failure).toBeDefined();
-    // The missing-deps case is caught by the existsSync pre-check above
-    // (Node answers "Cannot find module" for a missing script, not ENOENT —
-    // #2552). An ENOENT here means the spawn itself failed (no Node at
-    // process.execPath): name the closest remedy instead of rendering
-    // "expected null to be 1". CI installs the deps (config:validate's
-    // before_script), so only dev checkouts can land here. The TESTING.md
-    // install order carries the same step for local runs.
-    if (failure.code === 'ENOENT') {
-      throw new Error('tests/e2e deps missing on this checkout — fix: cd tests/e2e && npm ci');
-    }
+    // The missing-deps case is owned by the existsSync pre-check above (a
+    // missing script is "Cannot find module", not ENOENT — #2552), so a
+    // spawn failure here has no remedy to name: it fails loudly on the
+    // status assertion below, at the real cause.
     // A child killed at the inner 14s bound is runner latency, not a gate
     // regression — name it, or the assertion would render "expected null
     // to be 1" and invite a misdiagnosis.

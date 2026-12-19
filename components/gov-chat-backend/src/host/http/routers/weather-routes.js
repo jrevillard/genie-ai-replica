@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const { keycloakAuthMiddleware } = require('../middleware/keycloak-auth-middleware');
 const { logger } = require('../../../../shared-lib');
+const { respondInternalError } = require('../internal-error');
 
 module.exports = (weatherService) => {
   // Apply authentication middleware
@@ -135,7 +136,7 @@ module.exports = (weatherService) => {
         });
       }
       logger.error(`Error fetching weather: ${error.message}`, { stack: error.stack });
-      res.status(500).json({ message: 'Internal server error' });
+      respondInternalError(res);
     }
   });
 

@@ -913,15 +913,15 @@ class QueryService {
     // (`q.userId == null`), so it would pay the indexed read for a set that
     // is silently empty (#2973, the #2874 shape).
     let stickyGraphs = [];
-    const stickyPromise =
-      engaged && sessionId && userId
-        ? this._loadStickyGraphs(sessionId, userId, queryId).catch((stickyErr) => {
-            // Sticky is an optimization — a lookup problem must never break the query.
-            logger.warn('QueryService.sticky_load_failed', { queryId, correlationId, error: stickyErr?.message });
-            return [];
-          })
-        : null;
-    if (engaged && sessionId && !userId) {
+    const stickyBinding = engaged && sessionId && userId;
+    const stickyPromise = stickyBinding
+      ? this._loadStickyGraphs(sessionId, userId, queryId).catch((stickyErr) => {
+          // Sticky is an optimization — a lookup problem must never break the query.
+          logger.warn('QueryService.sticky_load_failed', { queryId, correlationId, error: stickyErr?.message });
+          return [];
+        })
+      : null;
+    if (engaged && sessionId && !stickyBinding) {
       // The lookup binds the userId, so an incomplete binding is skipped
       // instead of run against a set it can never match. Named, so an
       // operator debugging a lost sticky set can tell a skip from an empty

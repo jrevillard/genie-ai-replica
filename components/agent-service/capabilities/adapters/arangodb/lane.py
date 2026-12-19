@@ -170,6 +170,13 @@ class ArangoAdmissionLane:
         return f"{self._replica}:{uuid.uuid4().hex}"
 
     @staticmethod
+    def _store_error(verb: str, exc: Exception) -> LaneConfigError:
+        """The typed configuration answer for a store call that failed: the
+        reason token is the driver exception's own class name."""
+        reason = type(exc).__name__
+        return LaneConfigError(f"the admission lane store {verb} failed: {reason}: {exc}", None, reason)
+
+    @staticmethod
     def _run_and_settle(fn, settled: threading.Event | None, *args, **kwargs):
         """Run one store write IN ITS THREAD and set its settle event when
         the call has RETURNED (committed, refused or failed — the event
@@ -204,11 +211,7 @@ class ArangoAdmissionLane:
             # reads a zero as a definitively lost lease and aborts the run.
             return sum(1 for _ in rows)
         except Exception as exc:  # noqa: BLE001 - classified to the typed answer
-            raise LaneConfigError(
-                f"the admission lane store read failed: {type(exc).__name__}: {exc}",
-                None,
-                f"{type(exc).__name__}",
-            ) from exc
+            raise self._store_error("read", exc) from exc
 
     async def _insert_claim(self, key: str, owner: str, settled: threading.Event | None = None) -> bool:
         """The never-claimed slot's INSERT; False = the slot is held (the
@@ -223,11 +226,7 @@ class ArangoAdmissionLane:
         except Exception as exc:  # noqa: BLE001 - classified below
             if _unique_constraint(exc):
                 return False
-            raise LaneConfigError(
-                f"the admission lane store write failed: {type(exc).__name__}: {exc}",
-                None,
-                f"{type(exc).__name__}",
-            ) from exc
+            raise self._store_error("write", exc) from exc
 
     async def _release(self, key: str, owner: str) -> None:
         """Remove the claim doc BY OWNER — a slot another replica
@@ -269,11 +268,7 @@ class ArangoAdmissionLane:
                 # answered as saturation, and never as a raw 500. The
                 # claim stays recorded (the write may have committed
                 # behind the dying await); acquire's unwind releases it.
-                raise LaneConfigError(
-                    f"the admission lane store write failed: {type(exc).__name__}: {exc}",
-                    None,
-                    f"{type(exc).__name__}",
-                ) from exc
+                raise self._store_error("write", exc) from exc
             if renewed:
                 return key
             claimed.pop(key, None)

@@ -13,7 +13,8 @@ const router = express.Router();
 const { requireRole } = require('../middleware/require-role');
 const { requireRepoScope } = require('../middleware/require-scope');
 const ctrl = require('../controllers/repository-controller');
-const accessCtrl = require('../controllers/access-controller');
+const composition = require('../../composition');
+const accessCtrl = composition.createAccessController();
 
 // List / Read — scope-filtered in the controller (default-deny, G3).
 router.get('/', ctrl.listRepos);

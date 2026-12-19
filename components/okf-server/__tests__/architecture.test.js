@@ -34,13 +34,12 @@ const KNOWN_ADAPTER_IMPORTERS = [];
 const KNOWN_HOST_LEGACY_IMPORTS = [
   // The host move's own edges onto the unmigrated services area — the
   // ratchet shrinks as the deferred-leaf wave dissolves them.
-  'src/host/http/controllers/access-controller.js -> services/access-control-service',
-  'src/host/http/controllers/access-controller.js -> services/access-holders-service',
-  'src/host/http/controllers/access-controller.js -> services/audit-service',
-  'src/host/http/controllers/access-controller.js -> services/keycloak-access-service',
-  'src/host/http/controllers/access-controller.js -> services/producer-service',
-  'src/host/http/controllers/access-controller.js -> services/scope-authz-service',
   'src/host/http/controllers/authz-resolver-controller.js -> services/authz-resolver-service',
+  'src/host/composition.js -> services/access-control-service',
+  'src/host/composition.js -> services/audit-service',
+  'src/host/composition.js -> services/keycloak-access-service',
+  'src/host/composition.js -> services/producer-service',
+  'src/host/composition.js -> services/scope-authz-service',
   'src/host/http/controllers/ceiling-controller.js -> services/concept-ceiling',
   'src/host/http/controllers/ceiling-controller.js -> services/contextual-budget-mirror',
   'src/host/http/controllers/ceiling-controller.js -> services/llm-window',

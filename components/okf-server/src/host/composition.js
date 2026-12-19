@@ -783,6 +783,7 @@ module.exports = {
   },
   createCeilingController,
   createEvaluationContextController,
+  createRepositoryController,
   get dedupService() {
     return dedupService();
   },
@@ -877,5 +878,5 @@ module.exports = {
   },
   get safeFrontmatter() {
     return safeFrontmatterSvc();
-  },
+  }
 };

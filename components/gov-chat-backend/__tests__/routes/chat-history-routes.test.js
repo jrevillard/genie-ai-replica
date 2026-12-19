@@ -205,6 +205,10 @@ describe('Auth guard (DW-119)', () => {
     );
     // The client renders this body: a stored message must not read as empty.
     expect(response.body.messageCount).toBe(1);
+    // The stored first question's key rides the response: the client never
+    // posted that message itself, so a retry of the first failed exchange
+    // deletes its saved half through this id.
+    expect(response.body.initialMessageId).toBe('m-1');
   });
 
   it('should return 401 on GET /api/chat/folders without token', async () => {

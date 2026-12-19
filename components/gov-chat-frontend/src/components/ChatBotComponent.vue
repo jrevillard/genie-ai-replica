@@ -3153,7 +3153,7 @@ export default {
       }
     },
 
-    retryAnswer(index) {
+    async retryAnswer(index) {
       const msg = this.openMessages[index];
       const q = msg._query;
       // The failed turn is its question plus the failed answer — replaced,
@@ -3165,9 +3165,9 @@ export default {
       // must ride: the composer may have moved on since the failure (a
       // sidebar selection, a restored transcript), and a retry answered
       // over a different corpus is invisible. A turn with no stamp (a
-      // restored transcript) keeps the composer's scope. The send reads the
-      // scope synchronously, so the composer's own state is restored right
-      // after the call returns.
+      // restored transcript) keeps the composer's scope. The send is
+      // awaited: the borrow lasts exactly as long as it reads the scope,
+      // and the composer's own state is handed back whatever the send does.
       const scope = dropUser ? before._scope : null;
       const start = dropUser ? index - 1 : index;
       const removed = dropUser ? [before, msg] : [msg];
@@ -3176,7 +3176,7 @@ export default {
       const afterSplice = this.openMessages.length;
       if (scope) this.installScope(scope);
       try {
-        this.sendMessageFromText(q);
+        await this.sendMessageFromText(q);
       } finally {
         this.installScope(previous);
       }
@@ -3204,12 +3204,16 @@ export default {
     // fallback. Unsaved halves exist only locally and are skipped.
     deleteSavedHalves(halves) {
       if (!this.conversationId) return;
-      for (const half of halves) {
-        if (!half || !half.isSaved || !half.serverId) continue;
-        this.chatHistoryService
-          .deleteMessage(this.conversationId, half.serverId)
-          .catch((error) => console.warn('[ChatBotComponent] Stale saved turn not deleted:', error));
-      }
+      const ids = halves.filter((half) => half && half.isSaved && half.serverId).map((half) => half.serverId);
+      // Chained, not parallel: every delete updates the conversation's stats
+      // document, and two concurrent writers of it make ArangoDB abort one.
+      ids.reduce(
+        (chain, id) =>
+          chain
+            .then(() => this.chatHistoryService.deleteMessage(this.conversationId, id))
+            .catch((error) => console.warn('[ChatBotComponent] Stale saved turn not deleted:', error)),
+        Promise.resolve()
+      );
     },
 
     // The composer's scope, as a plain snapshot: the category key plus the
@@ -3350,8 +3354,8 @@ export default {
           translationFailed: msg.metadata?.translation_status === 'failed',
           userFeedback: msg.metadata?.userFeedback || null,
           isSaved: true,
-          // The stored document's key: a retry on a restored turn deletes
-          // the server copy through it.
+          // The stored document's key: the saved halves of a failed turn
+          // are deleted through it on retry.
           serverId: msg._key || null,
           sources:
             Array.isArray(msg.metadata?.source_documents) && msg.metadata.source_documents.length
@@ -3685,6 +3689,15 @@ export default {
             // streaming placeholder stays unsaved: it is not storable yet.
             if (message.sender === 'user') {
               this.$store.commit('conversation/setMessageProperty', [messageIndex, 'isSaved', true]);
+              // The first question was stored by createConversation itself;
+              // its key rides the response, so a retry can delete it too.
+              if (conversation.initialMessageId) {
+                this.$store.commit('conversation/setMessageProperty', [
+                  messageIndex,
+                  'serverId',
+                  conversation.initialMessageId
+                ]);
+              }
             }
             continue;
           }

@@ -2231,7 +2231,7 @@ describe('ChatBotComponent', () => {
       expect(vm.getCategoryEnLabel('2')).toBe('Beta');
       const failedIndex = vm.openMessages.findIndex((m) => m.sender === 'bot' && m.isError);
       expect(failedIndex).toBeGreaterThan(0);
-      vm.retryAnswer(failedIndex);
+      await vm.retryAnswer(failedIndex);
 
       const payload = mockSubmitQueryStream.mock.calls.at(-1)[0];
       expect(payload.context.categoryLabel).toBe('Alpha');
@@ -2256,7 +2256,7 @@ describe('ChatBotComponent', () => {
       vm.currentCategoryId = '2';
       vm.$store.commit('conversation/setContextItems', [{ service: 'S2', serviceKey: 'Label2', category: '2' }]);
 
-      vm.retryAnswer(1);
+      await vm.retryAnswer(1);
 
       const payload = mockSubmitQueryStream.mock.calls.at(-1)[0];
       expect(payload.context.categoryLabel).toBe('Beta');
@@ -2275,7 +2275,10 @@ describe('ChatBotComponent', () => {
         { sender: 'bot', content: '', _query: 'saved question', isError: true, isSaved: true, serverId: 'm-b' }
       ]);
 
-      vm.retryAnswer(1);
+      await vm.retryAnswer(1);
+      // The deletions are chained (never concurrent), so the second one
+      // settles a microtask after the first.
+      await flushPromises();
 
       // Both saved halves are stale after the retry: a reload would
       // otherwise bring the dead pair back beside the new answer.
@@ -2301,7 +2304,7 @@ describe('ChatBotComponent', () => {
       const bot = { sender: 'bot', content: '', _query: 'saved q', isError: true, isSaved: true, serverId: 'm-b' };
       vm.$store.commit('conversation/setMessages', [user, bot]);
 
-      vm.retryAnswer(1);
+      await vm.retryAnswer(1);
 
       // Nothing left the transcript and nothing saved was deleted: a
       // refused send must not take the failed question with it.
@@ -2322,7 +2325,7 @@ describe('ChatBotComponent', () => {
         { sender: 'bot', content: '', _query: 'live question', isError: true, isSaved: false }
       ]);
 
-      vm.retryAnswer(1);
+      await vm.retryAnswer(1);
 
       expect(chatHistoryService.deleteMessage).not.toHaveBeenCalled();
       expect(mockSubmitQueryStream).toHaveBeenCalled();
@@ -2341,7 +2344,7 @@ describe('ChatBotComponent', () => {
       ]);
       mockSubmitQueryStream.mockClear();
 
-      vm.retryAnswer(1);
+      await vm.retryAnswer(1);
       await flushPromises();
 
       // The stale pair is the honest fallback: the question still goes out.
@@ -4652,6 +4655,24 @@ describe('ChatBotComponent', () => {
       const bot = vm.openMessages.find((m) => m.sender === 'bot' && m.content === 'Hi there');
       expect(bot.isSaved).toBe(true);
       expect(bot.serverId).toBe('m-7');
+    });
+
+    it('records the stored key of the first question, which createConversation posted', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      const chatHistoryService = require('../../services/chatHistoryService');
+      chatHistoryService.createConversation.mockResolvedValue({ _key: 'conv-init', initialMessageId: 'm-init' });
+      chatHistoryService.addMessage.mockClear();
+
+      vm.$store.commit('conversation/appendUserMessage', { sender: 'user', content: 'first q', isSaved: false });
+      vm.saveChatDialog = { visible: true, title: 'Init', folderId: 'default' };
+      await vm.handleSaveChat();
+
+      const first = vm.openMessages.find((m) => m.sender === 'user' && m.content === 'first q');
+      expect(first.isSaved).toBe(true);
+      expect(first.serverId).toBe('m-init');
+      // The first question rides the conversation's creation, not a second POST.
+      expect(chatHistoryService.addMessage).not.toHaveBeenCalled();
     });
 
     it('stores a repeated user message; only the first question rides as initialMessage', async () => {

@@ -251,7 +251,7 @@ module.exports = (chatHistoryService) => {
       const conversation = await chatHistoryService.createConversation(conversationData);
 
       if (initialMessage) {
-        await chatHistoryService.addMessage({
+        const initial = await chatHistoryService.addMessage({
           conversationId: conversation._key,
           content: initialMessage,
           sender: 'user',
@@ -261,6 +261,10 @@ module.exports = (chatHistoryService) => {
         // message, not an empty conversation. The count comes from the write
         // above, not from a re-read the background stats touch would race.
         conversation.messageCount = (conversation.messageCount ?? 0) + 1;
+        // The stored first question's key: a retry of the first failed
+        // exchange deletes that saved half through it (the client never
+        // posted this message itself, so it has no other way to know it).
+        conversation.initialMessageId = initial._key;
       }
 
       res.status(201).json(conversation);

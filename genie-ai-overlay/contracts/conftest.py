@@ -9,8 +9,39 @@ vendored ``comps`` from the built image and skips the test when it is absent
 (isolation — no green-on-green).
 """
 
+import sys
+
 import _harness
 import pytest
+
+
+@pytest.fixture(scope="session", autouse=True)
+def unstub_mocked_arango_for_this_suite():
+    """Pop the mocked suite's ``arango`` stubs for this suite, restore after (#2730).
+
+    The mocked suite's conftest stubs ``arango`` (+ submodules) as
+    MagicMocks; in ONE pytest process a stub breaks the real ``from
+    arango.request import Request`` with "'arango' is not a package". The
+    un-stub cannot be import-time: pytest loads BOTH conftests at
+    collection in command-line order, so with the mocked directory listed
+    first the stubs land only after this module has run. A session-autouse
+    fixture fires at the FIRST contract test's setup — after every
+    collection-time stub is in place — and its teardown restores exactly
+    what it popped, so a mocked suite running later in the same process
+    finds its stubs again.
+    """
+    before = {name: sys.modules.get(name) for name in _harness.ARANGO_STUB_NAMES}
+    popped = _harness.unstub_mocked_arango()
+    yield
+    # Restore exactly what the helper popped — the stub-detection criterion
+    # lives in the helper alone, so the restore set can never drift from the
+    # pop set.
+    for name in popped:
+        mod = before[name]
+        if mod is None:
+            sys.modules.pop(name, None)
+        else:
+            sys.modules[name] = mod
 
 
 @pytest.fixture(scope="session")

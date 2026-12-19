@@ -2489,6 +2489,215 @@ class TestTimeoutClassifier:
         assert dataprep._is_timeout(exc) is False
 
 
+class TestBlackholeLadderAbort:
+    """#2867 — a fully black-holed endpoint must not hold the ingest lane for
+    the whole graph envelope.
+
+    On an endpoint that drops every packet, every ladder attempt burns its
+    full SDK timeout (600 s x 3 SDK retries), so one resilient ladder costs
+    ~9,000 s and the batch's forward + r1 + r2 rounds re-price it per
+    document: every batch grinds its whole designed envelope, the gather
+    completes "normally", and the empty-graph refusal only fires after
+    ~6.25 days — with DATAPREP_INGEST_CONCURRENCY=1 holding the ONE ingest
+    lane the whole time. The abort counts CONSECUTIVE timeout-class ladder
+    exhaustions (``_is_timeout``'s class-name walk — a storm's 502/503/504
+    statuses carry "Timeout" in their text, never in the class name, so a
+    storm never arms it): after OKF_LLM_BLACKHOLE_LADDERS of them every
+    later ladder entry raises immediately instead of burning another
+    envelope, and the phase fails through the empty-graph refusal it
+    already has. A success resets the count — the storm's "attempts
+    eventually succeed" is exactly the shape the abort must not punish.
+    """
+
+    @staticmethod
+    def _abort_env(monkeypatch, *, ladders=2, attempts=2):
+        """A fast ladder: tiny attempt count, no backoff sleeps, clean counters.
+
+        Every counter the ladder mutates is patched (not assumed at 0): a
+        monkeypatched value restores the PRE-test value at teardown, so an
+        earlier test's leftovers would ride into this test through the
+        restore — the same reason _cool_llm_env patches the storm pair.
+        """
+        monkeypatch.setattr(dataprep, "OKF_LLM_BLACKHOLE_LADDERS", ladders)
+        monkeypatch.setattr(dataprep, "_LLM_BLACKHOLE_STRIKES", 0)
+        monkeypatch.setattr(dataprep, "_LLM_STORM_UNTIL", 0.0)
+        monkeypatch.setattr(dataprep, "_LLM_STORM_STRIKES", 0)
+        # The ladder's waits: the storm cool-down arms 20-120 s per transient
+        # failure and the backoff adds ~2-90 s — real sleeps a fast test
+        # cannot afford, so both knobs go to 0 (these tests measure the
+        # ladder's CONTROL FLOW, not its timing).
+        monkeypatch.setattr(dataprep, "_LLM_STORM_COOLDOWN_S", 0)
+        monkeypatch.setattr(dataprep, "_LLM_STORM_COOLDOWN_MAX_S", 0)
+        monkeypatch.setattr(dataprep, "_LLM_RETRY_ATTEMPTS", attempts)
+        monkeypatch.setattr(dataprep, "_llm_retry_delay_s", lambda _attempt: 0.0)
+
+    @staticmethod
+    def _blackholed(calls):
+        import httpx
+
+        async def afn():
+            calls.append(1)
+            raise httpx.ReadTimeout("blackholed")
+
+        return afn
+
+    def test_the_threshold_ladder_arms_the_abort_and_later_entries_never_burn_attempts(self, monkeypatch):
+        import httpx
+
+        self._abort_env(monkeypatch, ladders=2, attempts=2)
+        calls = []
+
+        # Ladder 1: exhausts with the timeout as its LAST error — the
+        # original error still raises (one strike, threshold 2 not reached).
+        with pytest.raises(httpx.ReadTimeout):
+            _run(dataprep._call_llm_resilient(self._blackholed(calls), what="probe"))
+        assert len(calls) == 2, "the first ladder did not run its own attempts"
+        assert dataprep._LLM_BLACKHOLE_STRIKES == 1
+
+        # Ladder 2: exhausts too — the threshold is reached and the abort
+        # replaces the re-raise, naming the knob that tunes it.
+        with pytest.raises(dataprep._LLMEndpointBlackholeError) as excinfo:
+            _run(dataprep._call_llm_resilient(self._blackholed(calls), what="probe"))
+        assert len(calls) == 4
+        assert "OKF_LLM_BLACKHOLE_LADDERS" in str(excinfo.value), f"the abort never named its knob: {excinfo.value}"
+
+        # Every later entry aborts WITHOUT burning a single attempt.
+        with pytest.raises(dataprep._LLMEndpointBlackholeError):
+            _run(dataprep._call_llm_resilient(self._blackholed(calls), what="probe"))
+        assert len(calls) == 4, "an armed abort still burned attempts — the ladder did not fail fast"
+
+    def test_a_success_resets_the_count(self, monkeypatch):
+        import httpx
+
+        self._abort_env(monkeypatch, ladders=2, attempts=2)
+        calls = []
+
+        # One exhausting timeout ladder arms one strike...
+        with pytest.raises(httpx.ReadTimeout):
+            _run(dataprep._call_llm_resilient(self._blackholed(calls), what="probe"))
+        assert dataprep._LLM_BLACKHOLE_STRIKES == 1
+
+        # ...and one success — the storm case's "attempts eventually
+        # succeed" — wipes it, so the next exhaustion starts from zero.
+        async def afn():
+            calls.append(1)
+            return "ok"
+
+        assert _run(dataprep._call_llm_resilient(afn, what="probe")) == "ok"
+        assert dataprep._LLM_BLACKHOLE_STRIKES == 0
+
+    def test_a_storm_that_exhausts_the_ladder_never_arms_the_abort(self, monkeypatch):
+        self._abort_env(monkeypatch, ladders=1, attempts=2)  # threshold 1: any armed strike would abort
+        calls = []
+
+        def storm(calls):
+            async def afn():
+                calls.append(1)
+                raise Exception("502 Bad Gateway")
+
+            return afn
+
+        # Two full storm ladders in a row: transient, fast-failing, never
+        # timeout-class — the #2809 shape the derived envelope exists for.
+        for _ in range(2):
+            with pytest.raises(Exception, match="502 Bad Gateway"):
+                _run(dataprep._call_llm_resilient(storm(calls), what="probe"))
+        assert dataprep._LLM_BLACKHOLE_STRIKES == 0
+        assert len(calls) == 4, "the storm ladder stopped re-burning its attempts"
+
+    def test_zero_disables_the_abort(self, monkeypatch):
+        import httpx
+
+        self._abort_env(monkeypatch, ladders=0, attempts=2)
+        monkeypatch.setattr(dataprep, "_LLM_BLACKHOLE_STRIKES", 5)  # an already-armed count, abort off
+        calls = []
+
+        with pytest.raises(httpx.ReadTimeout):
+            _run(dataprep._call_llm_resilient(self._blackholed(calls), what="probe"))
+        assert len(calls) == 2, "a disabled abort changed how the ladder itself runs"
+        assert dataprep._LLM_BLACKHOLE_STRIKES == 6  # still counted, never armed
+
+    def test_a_blackholed_batch_fails_fast_instead_of_reburning_every_round(self, monkeypatch):
+        """The batch-level pin: forward + r1 stop re-burning the envelope per
+        document, and the abort's reason rides the batch's last_error into
+        the empty-graph refusal (which surfaces 'Last error')."""
+        import httpx
+
+        self._abort_env(monkeypatch, ladders=2, attempts=2)
+        # A small positive delay OPENS the r2 gate (0 would skip r2 entirely):
+        # the round runs, and its every ladder entry must fail fast too.
+        monkeypatch.setattr(dataprep, "_LLM_ROUND2_DELAY_S", 0.05)
+
+        dp = _stub_dataprep()
+        dp.llm_transformer.convert_to_graph_documents = MagicMock(side_effect=httpx.ReadTimeout("blackholed"))
+
+        inp = _graph_ingest_input()
+        result = _run(dp._process_batch(["d1", "d2", "d3"], 1, 1, inp, "GRAPH", asyncio.Semaphore(4)))
+
+        assert result["failed"] is True
+        assert result["inserted"] == 0
+        # The knob name is lowercase here BY DESIGN: the batch's last_error
+        # goes through _overflow_message_from_exc, whose haystack is
+        # lowercased for the classifier — every error text it aggregates
+        # reads lowercase (the same path the embed-cap rows ride).
+        assert "okf_llm_blackhole_ladders" in result["last_error"], (
+            f"the abort's reason never reached the batch's last_error: {result.get('last_error')}"
+        )
+        # Forward ladder (2 attempts) + r1's FIRST document (2 attempts): 4
+        # calls, then the abort arms and every later entry — r1's remaining
+        # documents, and r2 — fails without touching the endpoint. Without
+        # the abort this batch burns 6 full ladders (3 rounds x 3 documents),
+        # each at the whole envelope.
+        assert dp.llm_transformer.convert_to_graph_documents.call_count == 4, (
+            "the batch re-burned the envelope per document: "
+            f"{dp.llm_transformer.convert_to_graph_documents.call_count} calls"
+        )
+
+    def test_a_new_graph_phase_starts_from_zero_after_an_armed_abort(self, monkeypatch):
+        """The latch is per-endpoint-episode, not per-process (review of !1651).
+
+        An armed entry raises before any attempt, so no success inside the
+        ladder can ever reset the count — without a reset at the phase
+        start, one arming wedged the PROCESS: every later ingest failed at
+        its first graph call without touching the endpoint, even hours after
+        the operator fixed it, until a container restart. The phase start
+        resets the count: a re-kicked ingest re-prices its own ladders, and
+        only a still-black-holed endpoint arms the abort again.
+        """
+        from unittest.mock import AsyncMock
+
+        import httpx
+        from fastapi import HTTPException
+
+        self._abort_env(monkeypatch, ladders=2, attempts=2)
+        monkeypatch.setattr(dataprep, "_LLM_ROUND2_DELAY_S", 0)
+        monkeypatch.setattr(dataprep, "DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS", 60.0)
+        monkeypatch.setattr(dataprep, "DATAPREP_LLM_PROGRESS_INTERVAL_SECONDS", 60.0)
+        monkeypatch.setattr(dataprep, "_PHASE_CANCEL_GRACE_SECONDS", 0.2)
+        monkeypatch.setattr(dataprep, "_GRAPH_WRITER_SETTLE_SECONDS", 0.05)
+        monkeypatch.setattr(dataprep, "_global_batch_gate", lambda: asyncio.Semaphore(4))
+
+        async def scenario():
+            dp = _stub_dataprep()
+            _stub_graph_phase_ingest(dp)
+            dp.retract_file = AsyncMock()
+            dp.llm_transformer.convert_to_graph_documents = MagicMock(side_effect=httpx.ReadTimeout("blackholed"))
+            inp = _graph_ingest_input()
+            with _patched_graph_ingest(), pytest.raises(HTTPException):
+                await dp.ingest_file_with_guardrail(inp, lock_file=None)
+            calls_first = dp.llm_transformer.convert_to_graph_documents.call_count
+            assert calls_first == 4, f"the first ingest burned {calls_first} calls, expected forward(2)+r1-doc1(2)"
+            with _patched_graph_ingest(), pytest.raises(HTTPException):
+                await dp.ingest_file_with_guardrail(inp, lock_file=None)
+            return calls_first, dp.llm_transformer.convert_to_graph_documents.call_count - calls_first
+
+        calls_first, calls_second = _run(scenario())
+        assert calls_second == calls_first, (
+            f"the re-kicked ingest burned {calls_second} calls against the first's {calls_first} — "
+            "the armed abort survived the phase boundary and the re-kick never touched the endpoint"
+        )
+
+
 class TestFailedTaskPropagates:
     def test_a_raising_task_is_not_swallowed(self, monkeypatch):
         """One bad batch must surface, exactly as ``gather`` would.

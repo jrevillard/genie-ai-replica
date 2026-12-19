@@ -2890,6 +2890,13 @@ GENIE_AI_TEMPO_PROXY_IMAGE_TAG=${GENIE_AI_IMAGE_TAG:-${GENIE_AI_GLOBAL_TAG:-late
 #   Default: 120. Used by: dataprep-arango-service. Compose: yes.
 # OKF_LLM_ROUND2_DELAY_S=45
 #   Default: 45. Used by: dataprep-arango-service. Compose: yes.
+# OKF_LLM_BLACKHOLE_LADDERS=2
+#   Default: 2. Consecutive timeout-only resilient-ladder exhaustions that
+#   arm the graph phase's black-hole abort (#2867): past it every later
+#   ladder entry fails fast instead of burning another full envelope on a
+#   black-holed endpoint, and the phase ends through its empty-graph
+#   refusal in hours instead of ~6.25 days. 0 = the abort is off (the
+#   pre-#2867 behavior). Used by: dataprep-arango-service. Compose: yes.
 # EMBEDDING_LABEL_THRESHOLD=0.75
 #   Default: 0.75 (cosine floor for chunk-label acceptance). Used by:
 #   dataprep-arango-service. Compose: yes.

@@ -2045,6 +2045,41 @@ _LLM_ROUND2_DELAY_S = max(0, int(os.getenv("OKF_LLM_ROUND2_DELAY_S", "45") or 45
 _LLM_STORM_UNTIL = 0.0  # module-level monotonic timestamp — the SHARED cool-down
 _LLM_STORM_STRIKES = 0
 
+# The black-hole abort (#2867). A fully black-holed endpoint (packets
+# dropped, every attempt a silent read-until-timeout) costs a resilient
+# ladder its FULL envelope per exhaustion — ~9,000 s at the shipped knobs
+# (5 attempts x the 1,800 s SDK ladder) — and _process_batch re-prices that
+# per document across the forward + r1 + r2 rounds, so every batch grinds
+# its whole designed envelope, the gather completes "normally", and the
+# empty-graph refusal fires only after ~6.25 days: the phase budget is
+# DERIVED from exactly that envelope (#2809), so it can no longer expire
+# first. With DATAPREP_INGEST_CONCURRENCY=1 that is the ONE ingest lane,
+# held for days. The discriminator is the timeout CLASS, read through the
+# classifier the timeout labelling already trusts (_is_timeout): a gateway
+# storm's attempts fail fast (502/503/504 — "Timeout" in their text, never
+# in the class name) and every success resets the count, so the storm shape
+# the envelope exists for (#2809) never arms the abort; a black hole's
+# attempts die in APITimeoutError / httpx.TimeoutException. After
+# OKF_LLM_BLACKHOLE_LADDERS consecutive timeout-class ladder exhaustions
+# (default 2 — the first is already ~2.5 h of silence, the second one full
+# extra ladder of grace) every later ladder entry raises
+# _LLMEndpointBlackholeError immediately instead of burning another
+# envelope, and the phase fails through the empty-graph refusal it always
+# had — hours instead of days. 0 disables the abort (the pre-#2867
+# behavior). Scoped to the graph phase by construction: the resilient
+# ladder's only callers are the graph extraction call sites.
+OKF_LLM_BLACKHOLE_LADDERS = max(0, int(os.getenv("OKF_LLM_BLACKHOLE_LADDERS", "2") or 2))
+_LLM_BLACKHOLE_STRIKES = 0  # module-level — consecutive timeout-class ladder exhaustions
+
+
+class _LLMEndpointBlackholeError(Exception):
+    """The endpoint timed out on every attempt of too many consecutive
+    resilient ladders (#2867). Raised instead of burning another ladder so a
+    black-holed endpoint cannot hold the ingest lane for the whole graph
+    envelope; lands in the batch's last_error and then the empty-graph
+    refusal's 'Last error'."""
+
+
 _TRANSIENT_LLM_MARKERS = (
     "502",
     "503",
@@ -2092,20 +2127,58 @@ async def _llm_storm_wait():
         await asyncio.sleep(_LLM_STORM_UNTIL - now)
 
 
+def _raise_if_blackhole_armed(what: str, last: BaseException | None = None) -> None:
+    """Raise the black-hole abort when the count sits at the threshold (#2867).
+
+    ONE home for the threshold test and the message — the armed-entry raise
+    (no *last*) and the post-exhaustion raise (with it) cannot drift apart.
+    Reads the knob and the count at call time: the tests' monkeypatch seam.
+    """
+    if not (OKF_LLM_BLACKHOLE_LADDERS and _LLM_BLACKHOLE_STRIKES >= OKF_LLM_BLACKHOLE_LADDERS):
+        return
+    if last is None:
+        raise _LLMEndpointBlackholeError(
+            f"{what}: the endpoint already exhausted {_LLM_BLACKHOLE_STRIKES} consecutive "
+            "timeout-only resilient ladders (OKF_LLM_BLACKHOLE_LADDERS; 0 = off) — failing "
+            "fast without another attempt."
+        )
+    raise _LLMEndpointBlackholeError(
+        f"{what}: black-holed endpoint abort after {_LLM_BLACKHOLE_STRIKES} consecutive "
+        "timeout-only resilient ladders (OKF_LLM_BLACKHOLE_LADDERS; 0 = off) — failing "
+        "fast instead of burning another envelope; the phase fails through its "
+        f"empty-graph refusal. Last ladder error: {type(last).__name__}: {str(last)[:160]}"
+    ) from last
+
+
+def _reset_llm_blackhole_strikes() -> None:
+    """Zero the black-hole count — the phase-start reset (#2867).
+
+    The latch's one mutation outside the ladder, kept beside the ladder's
+    own state ops (arming, the reset-on-success) so a reader sees the whole
+    latch in one region.
+    """
+    global _LLM_BLACKHOLE_STRIKES
+    _LLM_BLACKHOLE_STRIKES = 0
+
+
 async def _call_llm_resilient(afn, *, what: str):
     """Run one LLM call (``afn`` is a zero-arg factory returning an awaitable)
     with the transient-failure retry ladder + storm cool-down. Returns the
     result; raises the LAST error when the ladder exhausts. 4xx classes raise
-    immediately (retrying an auth/model error can never succeed)."""
-    global _LLM_STORM_UNTIL, _LLM_STORM_STRIKES
+    immediately (retrying an auth/model error can never succeed). Once the
+    black-hole abort is armed (#2867), every entry raises
+    _LLMEndpointBlackholeError without touching the endpoint."""
+    global _LLM_STORM_UNTIL, _LLM_STORM_STRIKES, _LLM_BLACKHOLE_STRIKES
     import time
 
+    _raise_if_blackhole_armed(what)
     last = None
     for attempt in range(_LLM_RETRY_ATTEMPTS):
         await _llm_storm_wait()
         try:
             result = await afn()
             _LLM_STORM_STRIKES = 0  # a success ends the storm
+            _LLM_BLACKHOLE_STRIKES = 0  # and the black-hole count (#2867)
             return result
         except Exception as e:  # noqa: BLE001 — classified below
             last = e
@@ -2123,6 +2196,13 @@ async def _call_llm_resilient(afn, *, what: str):
                 f"{str(e)[:160]} — retrying in {delay:.1f}s"
             )
             await asyncio.sleep(delay)
+    # The ladder exhausted. A timeout-class LAST error is the black-hole
+    # signature (#2867): count it, and past the threshold abort here instead
+    # of handing the same silence to the caller's next round (per-document
+    # retries r1/r2 would otherwise re-price the whole envelope).
+    if _is_timeout(last):
+        _LLM_BLACKHOLE_STRIKES += 1
+        _raise_if_blackhole_armed(what, last)
     raise last
 
 
@@ -5650,6 +5730,16 @@ class GenieArangoDataprep(OpeaArangoDataprep):
                     # int() here died on a hand-set 0 or typo mid-drain (#2813).
                     BATCH_SIZE = _graph_batch_size()
                     total_batches = (len(documents_to_process) + BATCH_SIZE - 1) // BATCH_SIZE
+
+                    # A fresh phase starts from a zero black-hole count (#2867):
+                    # the strikes are the consecutive silence of ONE endpoint
+                    # episode, and an armed entry raises before any attempt — so
+                    # no success inside the ladder could ever reset it, and
+                    # without this reset one arming wedged the PROCESS (every
+                    # later ingest failed at its first graph call without
+                    # touching the endpoint until a container restart, even
+                    # hours after the operator fixed it).
+                    _reset_llm_blackhole_strikes()
 
                     self.graph = ArangoGraph(db=self.db, generate_schema_on_init=False)
                     semaphore = _global_batch_gate()

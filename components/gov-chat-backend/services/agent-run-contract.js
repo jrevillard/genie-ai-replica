@@ -565,8 +565,9 @@ const cutLogText = (text) => {
  * The cut never splits a surrogate pair. ONE home — every upstream-refusal
  * branch that logs a body on either entry logs it here (log sites spread
  * the fragment), so the shape test and the bound cannot drift between them.
- * @param {Object|string|number|null} parsed - The parsed upstream body (a JSON
- *   scalar parse rides `body_text` like an unparsable body; null when not JSON).
+ * @param {Object|Array|string|number|boolean|null} parsed - The parsed upstream
+ *   body (any non-plain-object parse rides `body_text` like an unparsable body;
+ *   null when not JSON).
  * @param {string} text - The raw upstream body text.
  * @returns {{body: Object}|{body_text: string}}
  */
@@ -594,7 +595,8 @@ const TYPED_503_EVENT_SUFFIXES = ['scope_unavailable', 'identity_provider_unavai
  * `<logPrefix>.<error>`, everything else the caller's catch-all name.
  * @param {string} logPrefix - The consumer's log prefix (`AgentFrameWriter` / `AgentJsonResult`).
  * @param {string} fallbackEvent - The catch-all run-surface event name.
- * @param {Object|null} parsed - The parsed upstream 503 body.
+ * @param {Object|Array|string|number|boolean|null} parsed - The parsed upstream 503 body
+ *   (any shape JSON.parse can return; only a plain object's `error` classifies).
  * @returns {string}
  */
 const runRefusal503LogEvent = (logPrefix, fallbackEvent, parsed) => {
@@ -614,7 +616,9 @@ const runRefusal503LogEvent = (logPrefix, fallbackEvent, parsed) => {
  *
  * @param {Object} data - The axios response data (a Node stream).
  * @param {number} [status] - The upstream status, for the truncation warning.
- * @returns {Promise<{text: string, parsed: Object|null}>}
+ * @returns {Promise<{text: string, parsed: Object|Array|string|number|boolean|null}>}
+ *   `parsed` is whatever JSON.parse answered on the buffered prefix (null when
+ *   it answered nothing parseable).
  */
 function readUpstreamBody(data, status) {
   return new Promise((resolve) => {

@@ -2838,8 +2838,17 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         final msg = _messages[i];
         if (msg['isSaved'] == true) continue;
         // A failed turn is not history (the web's isStorableTurn refuses an
-        // errored message): saving it would reload as a normal answer.
-        if (msg['isError'] == true) continue;
+        // errored message): saving it used to reload as a normal answer.
+        // The interrupted turn is the exception (#2857): its metadata
+        // carries the backend's honesty marker, the restore derives the
+        // interrupted state from it, and on a mobile-created conversation
+        // this loop is the answer's ONLY persistence path — the query that
+        // carried it named no conversation yet. Skipping it lost the
+        // partial answer for good.
+        if (msg['isError'] == true &&
+            _metadataOf(msg['metadata'])?['answer_interrupted'] != true) {
+          continue;
+        }
         // Nor is an answer the server never acknowledged (no done frame):
         // the same web predicate requires a bot message's queryId.
         if (msg['role'] != 'user' && msg['queryId'] == null) continue;

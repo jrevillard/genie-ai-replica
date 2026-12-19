@@ -185,6 +185,62 @@ void main() {
     expect(find.text(interruptedCaption), findsNothing);
     expect(find.byIcon(Icons.error_outline), findsNothing);
   });
+
+  testWidgets('a saved conversation keeps the truncated answer it carried', (
+    tester,
+  ) async {
+    // The save loop refuses errored turns (the web's isStorableTurn twin:
+    // saving one used to reload as a normal answer). An INTERRUPTED turn
+    // is the exception since #2857: it carries the marker, the restore
+    // derives the interrupted state from it, and on a mobile-created
+    // conversation this loop is the answer's ONLY persistence path — the
+    // query that carried it named no conversation yet. Skipping it loses
+    // the partial answer and the question restores alone.
+    final controller = StreamController<Uint8List>();
+    final mock = _SaveCaptureMockClient(tree, controller);
+    final chatKey = GlobalKey<ChatBotComponentState>();
+    usePhoneSurface(tester);
+    mockChatbotConfigAsset(tester, config);
+    await pumpChatBot(
+      tester,
+      mock,
+      chatKey: chatKey,
+      httpClient: mock,
+      streamBaseUrl: 'http://mock',
+    );
+    await tester.tap(find.text('Births Card'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, 'permit question');
+    await tester.tap(find.byIcon(Icons.send));
+    await tester.pump();
+
+    controller.add(
+      frames([
+        {'type': 'chunk', 'content': partialAnswer},
+        {
+          'type': 'metadata',
+          'source_documents': <dynamic>[],
+          'confidence_score': 0.5,
+          'is_grounded': true,
+          'answer_interrupted': true,
+        },
+        {'type': 'done', 'queryId': 'q-save-1'},
+      ]),
+    );
+    await controller.close();
+    await tester.pumpAndSettle();
+
+    await chatKey.currentState!.saveConversation();
+    await tester.pump();
+
+    final assistantPosts = mock.savedMessages
+        .where((m) => m['sender'] == 'assistant')
+        .toList();
+    expect(assistantPosts, hasLength(1));
+    expect(assistantPosts.single['content'], partialAnswer);
+    final metadata = assistantPosts.single['metadata'] as Map<String, dynamic>;
+    expect(metadata['answer_interrupted'], isTrue);
+  });
 }
 
 /// Answers the turn-stream route with an open stream the test drives —
@@ -203,6 +259,38 @@ class _StreamMockClient extends QuickHelpTreeMockClient {
         200,
         headers: {'content-type': 'text/event-stream'},
       );
+    }
+    return super.send(request);
+  }
+}
+
+/// The save-path capture mock: the turn-stream route answers open, the
+/// conversation create POST answers 201, and every message POST is
+/// captured in arrival order for the test's assertions.
+class _SaveCaptureMockClient extends ChatbotMockClient {
+  _SaveCaptureMockClient(super.tree, this.controller);
+
+  final StreamController<Uint8List> controller;
+  final List<Map<String, dynamic>> savedMessages = [];
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.url.path.endsWith('/api/queries/stream')) {
+      return http.StreamedResponse(
+        controller.stream,
+        200,
+        headers: {'content-type': 'text/event-stream'},
+      );
+    }
+    if (request.method == 'POST' && request.url.path.contains('/messages')) {
+      savedMessages.add(
+        jsonDecode((request as http.Request).body) as Map<String, dynamic>,
+      );
+      return httpResponseJson(<String, dynamic>{'_id': 'm-saved'}, 201);
+    }
+    if (request.method == 'POST' &&
+        request.url.path.contains('/api/chat/conversations')) {
+      return httpResponseJson(<String, dynamic>{'_key': 'conv-new'}, 201);
     }
     return super.send(request);
   }

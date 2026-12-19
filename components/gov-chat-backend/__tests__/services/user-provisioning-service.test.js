@@ -837,6 +837,62 @@ describe('UserProvisioningService', () => {
       };
       const result = await userProvisioningService.provisionUser(token, AUTH);
       expect(result.deleted).toBe(false);
+      // The one reactivation line rides the committed write (the
+      // end-of-run classification), never the gate.
+      const { logger } = require('../../shared-lib');
+      expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('User re-activated'));
+    });
+
+    it('does not log the reactivation when the write fails after the gate', async () => {
+      // The gate-time log over-claimed: a write that fails below the gate
+      // (any non-1210/1202 error) fails the sign-in while the audit trail
+      // already said the user was re-activated. The line must appear only
+      // when the write's result stands.
+      const deletedUser = { _key: 'user-del', deleted: true, deletedAt: '2026-01-01' };
+      mockDb.query
+        .mockResolvedValueOnce(createMockCursor([])) // tombstone lookup
+        .mockResolvedValueOnce(createMockCursor([deletedUser])) // iss_sub read → reactivation pick
+        .mockRejectedValueOnce(new Error('connection refused')); // the UPDATE fails — not 1210/1202
+      mockCheckUserStatusInKeycloak.mockResolvedValue({ active: true, disabled: false });
+
+      const token = {
+        iss_sub: 'iss/sub-1',
+        iss: 'https://keycloak',
+        sub: 'sub-1',
+        email: 'test@test.com'
+      };
+      const { logger } = require('../../shared-lib');
+      await expect(userProvisioningService.provisionUser(token, AUTH)).rejects.toThrow('connection refused');
+      expect(logger.info).not.toHaveBeenCalledWith(expect.stringContaining('User re-activated'));
+    });
+
+    it('logs "User provisioned", not "re-activated", when the recovery INSERTs a fresh document', async () => {
+      // The first read named a soft-deleted document, but the write raced a
+      // removal (1202) and the recovery re-read found nothing: the retry
+      // INSERTs a document that was never restored — a created identity, not
+      // a reactivation. The audit line must say what the write did.
+      const deletedUser = { _key: 'user-del', deleted: true, deletedAt: '2026-01-01' };
+      const freshUser = { _key: 'user-new', deleted: false, email: 'test@test.com' };
+      mockDb.query
+        .mockResolvedValueOnce(createMockCursor([])) // tombstone lookup
+        .mockResolvedValueOnce(createMockCursor([deletedUser])) // iss_sub read → reactivation pick
+        .mockRejectedValueOnce(Object.assign(new Error('document not found'), { errorNum: 1202 })) // UPDATE races a removal
+        .mockResolvedValueOnce(createMockCursor([])) // recovery re-read — the document is gone
+        .mockResolvedValueOnce(createMockCursor([{ new: freshUser, old: null }])) // the retry INSERTs fresh
+        .mockResolvedValueOnce(createMockCursor([])); // post-write re-check — miss
+      mockCheckUserStatusInKeycloak.mockResolvedValue({ active: true, disabled: false });
+
+      const token = {
+        iss_sub: 'iss/sub-1',
+        iss: 'https://keycloak',
+        sub: 'sub-1',
+        email: 'test@test.com'
+      };
+      const { logger } = require('../../shared-lib');
+      const result = await userProvisioningService.provisionUser(token, AUTH);
+      expect(result._key).toBe('user-new');
+      expect(logger.info).toHaveBeenCalledWith(expect.stringContaining('User provisioned'));
+      expect(logger.info).not.toHaveBeenCalledWith(expect.stringContaining('User re-activated'));
     });
   });
 

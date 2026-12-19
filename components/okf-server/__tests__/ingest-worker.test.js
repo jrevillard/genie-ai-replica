@@ -160,7 +160,8 @@ function releaseClearsClaim() {
 }
 
 /** Program every lease-conditional release to MISS (the CAS matched
- * nothing — another replica owns the row). */
+ * nothing — the miss's cause is not attributable from the release path,
+ * #2950). */
 function refuseReleases() {
   const programmed = mockDb.query.getMockImplementation();
   mockDb.query.mockImplementation(async (q) => {
@@ -218,15 +219,19 @@ function logLines() {
   );
 }
 
-/** The lines that state a LOST LEASE for a RELEASE: the release's own
- * refusal ('claim release refused — the lease was lost') and the caller's
- * copy of it ('the release was refused (the lease was lost)'). The deferral
- * sites mention a lost lease too ('the defer did NOT land (the lease was
- * lost)'), but they speak of a defer, not of a release — so they are not
- * counted here, and a change that made one of them reachable would not
- * turn this pin red for an unrelated reason. */
+/** The lines that state a release MISS: the release's own refusal
+ * ('claim release refused — the CAS matched no row — the lease was lost,
+ * …'), composed from RELEASE_STATES.refused.reason — the miss's causes are
+ * named, none claimed (#2950). The filter matches the MISS phrase, not the
+ * cause list: a regression restoring the old takeover wording ('the lease
+ * was lost (another replica owns the row)') would drop out of this helper
+ * and turn the toHaveLength(1) pins red. The deferral sites mention the
+ * miss too ('the defer did NOT land (the CAS matched no row …)'), but they
+ * speak of a defer, not of a release — so they are not counted here, and a
+ * change that made one of them reachable would not turn this pin red for
+ * an unrelated reason. */
 function releaseLossLines() {
-  return logLines().filter((l) => l.message.includes('release') && l.message.includes('the lease was lost'));
+  return logLines().filter((l) => l.message.includes('release') && l.message.includes('the CAS matched no row'));
 }
 
 /** The lines that state an UNEXECUTABLE release ('the claim release could
@@ -536,15 +541,15 @@ describe('ingestWorker._processOneJob (content-only — claim a parsed meta row 
     expect(warns.some((m) => m.includes('claim already released/reclaimed'))).toBe(true);
   });
 
-  test('a FAILED legacy-claim probe on the release names the refusal answer', async () => {
+  test('a FAILED legacy-claim probe on the release answers an UNKNOWN cause, not a lost lease', async () => {
     // The release path's probe failure carries ITS tail: the refusal is
-    // answered as a lost lease, and the fallback lease-loss line follows —
-    // the composed wording must stay this site's own.
+    // answered with an unknown cause. The probe could not run, so NO cause
+    // — least of all a replica takeover — is backed by evidence (#2949);
+    // the definite miss wording must not follow the hedge either.
     programQueries([
       { repo_id: REPO, concept_id: 'a', graph_name: `OKF_${REPO}`, frontmatter: {}, body: '# a', ingest_attempts: 1 }
     ]);
-    authedAxios.post.mockResolvedValueOnce({ status: 200 }); // the retract succeeds
-    authedAxios.post.mockRejectedValue(new Error('dataprep down')); // the KICK fails → the release
+    programPosts({ kick: 'fail' }); // the retract succeeds, the KICK fails, the mirror lands
     const programmed = mockDb.query.getMockImplementation();
     mockDb.query.mockImplementation(async (q) => {
       const text = queryText(q);
@@ -560,10 +565,23 @@ describe('ingestWorker._processOneJob (content-only — claim a parsed meta row 
     expect(res.outcome).toBe('error'); // the drain still reports its outcome
     const warns = logLines().map((l) => l.message);
     expect(
-      warns.some((m) => m.includes('the legacy-claim probe failed — the refusal is answered as a lost lease'))
+      warns.some((m) => m.includes('the legacy-claim probe failed — the refusal is answered with an unknown cause'))
     ).toBe(true);
-    // The conservative fallback: the lease-loss wording stands.
-    expect(warns.some((m) => m.includes('the lease was lost'))).toBe(true);
+    // The hedge is ALL the release states: no definite miss wording, and no
+    // takeover the probe could not back.
+    expect(warns.some((m) => m.includes('the CAS matched no row'))).toBe(false);
+    expect(warns.some((m) => m.includes('another replica owns the row'))).toBe(false);
+    // The counter keeps the cycle's own bucket: a probe-failed release is a
+    // miss with an unknown cause, not a lease loss.
+    const buckets = mockMetricAdds.map(([, attrs]) => attrs && attrs.outcome);
+    expect(buckets).toContain('error');
+    expect(buckets).not.toContain('lease_lost');
+    // The operator-facing bundle ingestion log states the unknown cause.
+    await flushBundleLog();
+    expect(
+      bundleLogMessages().some((m) => m.includes('the legacy-claim probe could not run — the cause is unknown'))
+    ).toBe(true);
+    expectMirrorLanded();
   });
 
   // Issue #1391: the unclaim UPDATE races concurrent meta writers (rocksDB
@@ -2353,12 +2371,15 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     programQueries([JOB]);
     authedAxios.post.mockResolvedValueOnce({ status: 200 });
     authedAxios.post.mockRejectedValue(new Error('dataprep down'));
-    // The CAS matched nothing: another replica owns the row now.
+    // The CAS matched nothing: the miss's cause is not attributable (#2950).
     refuseReleases();
     const res = await worker._processOneJob();
     expect(res.outcome).toBe('error'); // the drain still reports its outcome
     const warned = logger.warn.mock.calls.map((c) => String(c[0]));
     expect(warned.some((m) => m.includes('the lease was lost'))).toBe(true);
+    // The miss states what the code can back — the causes are named, none
+    // claimed: no takeover as fact (#2950).
+    expect(warned.some((m) => m.includes('another replica owns the row'))).toBe(false);
     // And it is stated ONCE: the release's own line, at any level — a
     // second copy (the caller repeating the outcome) would read as the
     // failure happening twice.
@@ -2367,10 +2388,10 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
 
   test('a refused kick-failure release is counted as a LOST lease, not as a plain error', async () => {
     // The dataprep POST failed: the lane releases the claim so the row goes
-    // back to the pool. When that release is REFUSED (another replica owns
-    // the row now), the counter must state what happened — the lease was
-    // lost — like the three other refusal sites do. Counting the cycle as a
-    // plain error hides the loss from the lease dashboards.
+    // back to the pool. When that release is REFUSED (the CAS matched no
+    // row), the counter must state the miss — the lease_lost bucket — like
+    // the three other refusal sites do. Counting the cycle as a plain error
+    // hides the miss from the lease dashboards.
     programQueries([JOB]);
     programPosts({ kick: 'fail' }); // the retract succeeds, the KICK fails, the mirror lands
     refuseReleases();
@@ -2398,7 +2419,7 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     expect(lostLeaseLines[0].meta.repo_id).toBe(REPO);
     // And the operator-facing bundle ingestion log states it.
     await flushBundleLog();
-    expect(bundleLogMessages().some((m) => m.includes('the release was refused (the lease was lost)'))).toBe(true);
+    expect(bundleLogMessages().some((m) => m.includes('the release was refused (the CAS matched no row'))).toBe(true);
     expectMirrorLanded();
   });
 
@@ -2530,7 +2551,7 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     expect(lostLeaseLines[0].meta.concept_id).toBe(JOB.concept_id);
     expect(lostLeaseLines[0].meta.repo_id).toBe(REPO);
     await flushBundleLog();
-    expect(bundleLogMessages().some((m) => m.includes('the release was refused (the lease was lost)'))).toBe(true);
+    expect(bundleLogMessages().some((m) => m.includes('the release was refused (the CAS matched no row'))).toBe(true);
     expectMirrorLanded();
   });
 
@@ -2657,7 +2678,7 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
     expect(lostLeaseLines[0].meta.concept_id).toBe(JOB.concept_id);
     expect(lostLeaseLines[0].meta.repo_id).toBe(REPO);
     await flushBundleLog();
-    expect(bundleLogMessages().some((m) => m.includes('the release was refused (the lease was lost)'))).toBe(true);
+    expect(bundleLogMessages().some((m) => m.includes('the release was refused (the CAS matched no row'))).toBe(true);
     expectMirrorLanded();
   });
 
@@ -2761,7 +2782,7 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
 
   test('a refused park extension does NOT claim the park was extended', async () => {
     // The expired-park path: the probe says ALIVE, so the lane re-parks the
-    // row — unless the release was refused (another replica owns it), in
+    // row — unless the release was refused (the CAS matched no row), in
     // which case the park never landed and the log must say so.
     programQueries(
       [
@@ -2841,8 +2862,8 @@ describe('the drain LEASE (ADR agentic-017 D7 — a replica id + a claim nonce)'
   test('a refused stale-reclaim defer does NOT claim the row was deferred', async () => {
     // The stale-reclaim path probes dataprep before touching anything: a
     // LIVE task means the lane defers instead of retracting. When the
-    // release is refused, the row was NOT deferred by this lane — another
-    // replica owns it — and the log must say so.
+    // release is refused, the row was NOT deferred by this lane — the
+    // release matched no row — and the log must say so.
     programQueries(
       [
         {

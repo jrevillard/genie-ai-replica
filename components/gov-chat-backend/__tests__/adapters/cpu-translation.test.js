@@ -53,6 +53,7 @@ jest.mock(
   { virtual: true }
 );
 
+const { logger } = require('../../shared-lib');
 const CpuTranslateBackend = require('../../src/adapters/cpu-translation/translation');
 
 // Settle the pending microtask chain a `translate` call produces without
@@ -220,6 +221,30 @@ describe('adapters/cpu-translation worker supervisor (#2851, #2842)', () => {
     const info = backend.getBackendInfo();
     expect(info.gaveUp).toBe(true);
     expect(info.respawnAttempts).toBe(3);
+  });
+
+  it('latches the give-up when a re-spawn cannot spawn at all (#2842)', () => {
+    backend.initialized = true;
+
+    mockWorkerCtor.mockImplementationOnce(() => {
+      throw new Error('thread limit reached');
+    });
+    currentWorker().emit('exit', 1);
+
+    // No worker, no future exit, no further re-spawn: the give-up state must
+    // not report a recoverable backend.
+    expect(backend.respawnGaveUp).toBe(true);
+    expect(backend.getBackendInfo().gaveUp).toBe(true);
+  });
+
+  it('a rejected terminate does not become an unhandled rejection (#2851)', async () => {
+    const first = currentWorker();
+    first.terminate.mockImplementationOnce(() => Promise.reject(new Error('thread already gone')));
+
+    first.emit('message', { type: 'init', success: false, error: 'unreadable' });
+    await flushMicrotasks();
+
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('Worker terminate failed: thread already gone'));
   });
 
   it('reports no give-up while the supervisor still has budget', () => {

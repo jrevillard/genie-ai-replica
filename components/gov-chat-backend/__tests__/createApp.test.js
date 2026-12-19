@@ -58,7 +58,7 @@ jest.mock('../src/host/catalog/service-category-service', () => ({}));
 jest.mock('../src/host/admin/logs-service', () => ({}));
 jest.mock('../src/host/weather/weather-service', () => ({}));
 jest.mock('../src/host/admin/database-operations-service', () => ({}));
-jest.mock('../src/host/chat/translation-service', () => ({}));
+jest.mock('../src/host/chat/translation-service', () => ({ getBackendInfo: jest.fn(() => ({})) }));
 jest.mock('../src/host/identity/user-provisioning-service', () => ({ initialize: jest.fn() }));
 jest.mock('../src/host/admin/security-scan-service', () => ({}));
 jest.mock('../src/host/chat/history/chat-history-service', () => ({}));
@@ -99,9 +99,47 @@ describe('createApp', () => {
       expect(response.status).toBe(200);
       expect(response.body).toHaveProperty('status', 'ok');
       // The translation supervisor state rides the health payload (#2842).
-      // This suite mocks the service empty: the block degrades, and the
-      // static health endpoint still answers 200.
-      expect(response.body.translation).toEqual({ error: expect.any(String) });
+      // This suite mocks the service empty: every field is reported as null
+      // (not omitted), and the static health endpoint still answers 200.
+      expect(response.body.translation).toEqual({
+        backend: null,
+        initialized: null,
+        workerReady: null,
+        respawnAttempts: null,
+        gaveUp: null
+      });
+    });
+
+    it('keeps GET /api/health answering when the translation service cannot report', async () => {
+      const translationService = require('../src/host/chat/translation-service');
+      translationService.getBackendInfo.mockImplementationOnce(() => {
+        throw new Error('backend exploded');
+      });
+      const app = createApp();
+      const response = await request(app).get('/api/health');
+      expect(response.status).toBe(200);
+      expect(response.body.translation).toEqual({ error: 'backend exploded' });
+    });
+
+    it('surfaces the translation supervisor state in GET /api/health (#2842)', async () => {
+      const translationService = require('../src/host/chat/translation-service');
+      translationService.getBackendInfo.mockReturnValueOnce({
+        type: 'cpu',
+        initialized: true,
+        workerReady: false,
+        respawnAttempts: 3,
+        gaveUp: true
+      });
+      const app = createApp();
+      const response = await request(app).get('/api/health');
+      expect(response.status).toBe(200);
+      expect(response.body.translation).toEqual({
+        backend: 'cpu',
+        initialized: true,
+        workerReady: false,
+        respawnAttempts: 3,
+        gaveUp: true
+      });
     });
   });
 

@@ -209,7 +209,8 @@ class CpuTranslateBackend {
   /**
    * Replace a worker that died after initialization. A re-spawn that throws
    * (the thread limit, a resource error) leaves the backend un-spawned: the
-   * error is logged, and the next request fails fast on `workerReady`.
+   * error is logged, the give-up state is latched (nothing will re-spawn
+   * again), and the next request fails fast on `workerReady`.
    */
   respawn() {
     try {
@@ -289,6 +290,10 @@ class CpuTranslateBackend {
           // inference re-loads the model, reports a clean init and dies
           // again, and that loop must still hit the bound (#2739).
           this.respawnAttempts = 0;
+          // A worker that actually served clears the give-up latch too: a
+          // spawn-throw may have latched it while a live worker existed
+          // (spawnWorker assigns `this.worker` before postMessage can throw).
+          this.respawnGaveUp = false;
           resolve(data.translations);
         } else {
           reject(new Error(error || 'Translation failed'));
@@ -551,7 +556,13 @@ class CpuTranslateBackend {
       // Wait for worker to exit gracefully
       await new Promise((resolve) => {
         const timeout = setTimeout(() => {
-          if (this.worker) this.worker.terminate();
+          if (this.worker) {
+            // Same rejection class as the init-failure terminate: a broken
+            // thread must not become an unhandled rejection.
+            this.worker.terminate().catch((terminateError) => {
+              logger.warn(`[CPU-BACKEND] Worker terminate failed: ${terminateError.message}`);
+            });
+          }
           resolve();
         }, forceTimeout);
 

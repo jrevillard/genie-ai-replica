@@ -95,6 +95,23 @@ describe('services/agent-seam-stream', () => {
     expect(consumer.spoke()).toBe(false);
   });
 
+  it('drops the unread remainder on stop, and flushRemainder honours the latch', () => {
+    let stopped = false;
+    const { consumer, seen } = makeConsumer({ shouldStop: () => stopped });
+
+    // A complete line plus a partial tail held in the buffer.
+    consumer.push('data: {"run_id":"r","seq":0,"kind":"run_started","payload":{}}\ndata: {"run_id":"r","seq":1,"kind":"verdict"');
+    expect(seen.events).toHaveLength(1);
+
+    stopped = true;
+    // The tail completes the held line, but the latch is permanent: nothing
+    // dead is spliced onto it and dispatched.
+    consumer.push('"payload":{}}\n');
+    consumer.flushRemainder();
+
+    expect(seen.events).toHaveLength(1);
+  });
+
   it('stops mid-chunk once shouldStop turns truthy — lines behind it are dead input', () => {
     let stopped = false;
     const { consumer: c, seen: s } = makeConsumer({ shouldStop: () => stopped });

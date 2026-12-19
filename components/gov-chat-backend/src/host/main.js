@@ -443,12 +443,15 @@ function createApp({ services = {} } = {}) {
       let translation;
       try {
         const info = require('./chat/translation-service').getBackendInfo();
+        // Normalized to null, not omitted: the backends report different
+        // field sets (the GPU one has no worker supervisor), and an absent
+        // key reads as "fine" while null reads as "not reported".
         translation = {
-          backend: info.type,
-          initialized: info.initialized,
-          workerReady: info.workerReady,
-          respawnAttempts: info.respawnAttempts,
-          gaveUp: info.gaveUp
+          backend: info.type ?? null,
+          initialized: info.initialized ?? null,
+          workerReady: info.workerReady ?? null,
+          respawnAttempts: info.respawnAttempts ?? null,
+          gaveUp: info.gaveUp ?? null
         };
       } catch (infoError) {
         translation = { error: infoError.message };

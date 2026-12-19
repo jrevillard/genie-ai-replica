@@ -506,23 +506,45 @@ deployment that must not come up half-configured.
 **The tool catalog names an MCP upstream the chart does not ship.**
 `configs/agent/tool-catalog.json` carries five tools; three of them are
 MCP entries pointing at a `scheduler` server. The chart renders no MCP
-upstream (the Compose surface's `mock-scheduler` is a demo dependency of
-the errand pipeline, dark behind `AGENT_ENABLED` exactly like the agent
-tier, and the parity gate records it as not-compared). The agent rows
-carry `AGENT_MCP_SERVER_SCHEDULER_URL` empty - the same unset default
-Compose ships - and the assembly's own rule costs the entries that name
-it: the three scheduler tools are dropped with a LOUD error naming the
-knob at startup, never a refusal (the run surface stays up; one missing
-demo server must not take a deployment's runs down). Operators who need
-the scheduler tools point `AGENT_MCP_SERVER_SCHEDULER_URL` (through
-`agent.server.env`) at a server they deploy themselves, and MUST extend
-the agent-service NetworkPolicy's egress to admit that server: the
-tier's policy is default-deny and names only the peers the run surface
-dials (the document repository, the OKF server, ArangoDB, the model
-endpoints, the collector and DNS) - on a policy-enforcing CNI a
-scheduler call to a peer the policy does not admit is dropped as a tool
-timeout, not an error naming the policy. The absence is then visible in
-the startup log; the egress gap would not be.
+upstream of its own (the Compose surface's `mock-scheduler` is a demo
+dependency of the errand pipeline, dark behind `AGENT_ENABLED` exactly
+like the agent tier, and the parity gate records it as not-compared). The
+agent rows carry `AGENT_MCP_SERVER_SCHEDULER_URL` empty - the same unset
+default Compose ships - and the assembly's own rule costs the entries that
+name it: the three scheduler tools are dropped with a LOUD error naming
+the knob at startup, never a refusal (the run surface stays up; one
+missing demo server must not take a deployment's runs down).
+
+Operators who need those tools DECLARE the upstream under
+`agent.mcpServers`, one entry per server name:
+
+```yaml
+agent:
+  mcpServers:
+    scheduler:
+      url: http://mock-scheduler:8080/mcp
+      port: 8080            # the POD's port - the policy is evaluated after DNAT
+      podSelector:
+        matchLabels:
+          app: mock-scheduler
+```
+
+One declaration carries BOTH halves of the upstream, and the chart renders
+them together: the agent container's `AGENT_MCP_SERVER_SCHEDULER_URL` row
+and the egress rule the agent-service NetworkPolicy needs to reach that
+pod on that port. The tier's policy is default-deny and names only the
+peers the run surface dials (the document repository, the OKF server,
+ArangoDB, the model endpoints, the collector and DNS), so an upstream
+declared any other way - a hand-set `AGENT_MCP_SERVER_*_URL` row in
+`agent.server.env` - leaves the row reaching the pod while the call is
+dropped: on a policy-enforcing CNI the scheduler call becomes a tool
+timeout, and the agent refuses every catalog entry naming that server.
+That half-wired state is therefore not renderable: a non-empty
+`AGENT_MCP_SERVER_*_URL` row in `agent.server.env` that no
+`agent.mcpServers` entry declares fails the render, naming the row and
+the knob. A declared server's own row comes from the declaration and
+supersedes an operator row of the same name, so the URL and the egress
+rule cannot disagree. Nothing is left to extend by hand.
 
 ### document-repository image requirement
 

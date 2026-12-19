@@ -54,6 +54,13 @@ class SseMetadataEvent extends SseEvent {
   /// decides the caption exactly like a not-required one.
   final Map<String, dynamic>? insufficientEvidence;
 
+  /// The backend's honesty marker for a truncated agent stream
+  /// (agent-frame-writer.js): the turn settles COMPLETE with partial
+  /// answer text, and only this field says the answer was cut. Null when
+  /// the metadata frame carries no marker — an unmarked turn is a normal
+  /// completion, never an interrupted one.
+  final bool? answerInterrupted;
+
   /// Chatqna metadata keys outside the known set above, carried verbatim on
   /// the parsed event so a new diagnostic field survives the parser boundary
   /// without a parser edit. The backend parser (query-service.js) passes
@@ -72,6 +79,7 @@ class SseMetadataEvent extends SseEvent {
     this.queryTranslationStatus,
     this.groundingStatus,
     this.insufficientEvidence,
+    this.answerInterrupted,
     this.extra = const {},
   });
 }
@@ -275,6 +283,7 @@ class SseParser {
     'query_translation_status',
     'grounding_status',
     'insufficient_evidence',
+    'answer_interrupted',
   };
 
   SseMetadataEvent _parseMetadata(Map<String, dynamic> json) {
@@ -288,6 +297,7 @@ class SseParser {
       queryTranslationStatus: _asString(json, 'query_translation_status'),
       groundingStatus: _asString(json, 'grounding_status'),
       insufficientEvidence: _asMapOf(json, 'insufficient_evidence'),
+      answerInterrupted: _asBool(json, 'answer_interrupted'),
       extra: _extraOf(json, _knownMetadataKeys),
     );
   }

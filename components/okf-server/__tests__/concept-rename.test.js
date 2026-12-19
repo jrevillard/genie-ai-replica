@@ -58,7 +58,7 @@ beforeEach(() => {
     collection: jest.fn(() => ({ name: 'x' }))
   };
   dbService.getConnection.mockResolvedValue(mockDb);
-  service = require('../services/concept-rename-service');
+  service = require('../src/host/composition').renameService;
 });
 
 describe('renameConcept (#2231 — the id follows the filename, references follow the id)', () => {

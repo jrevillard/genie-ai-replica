@@ -235,7 +235,7 @@ jest.mock('../services/scope-authz-service', () => {
   };
 });
 
-const controller = require('../src/host/http/controllers/repository-controller');
+const controller = require('../src/host/composition').createRepositoryController();
 const repoService = require('../services/repository-service');
 const conformanceService = require('../services/conformance-service');
 const headTestService = require('../services/head-test-service');

@@ -109,7 +109,7 @@ afterEach(() => {
 });
 
 function svc() {
-  return require('../services/concept-split-operation');
+  return require('../src/host/composition').splitOperation;
 }
 
 describe('splitConcept — CAP-1: the lossless, ceiling-bounded split', () => {
@@ -650,7 +650,7 @@ describe('splitConcept controller — CAP-4: the write surface holds', () => {
     auditService = { writeAudit: jest.fn().mockResolvedValue(null) };
     jest.doMock('../services/repository-service', () => repoService);
     jest.doMock('../services/audit-service', () => auditService);
-    const controller = require('../src/host/http/controllers/repository-controller');
+    const controller = require('../src/host/composition').createRepositoryController();
     splitConceptHandler = controller.splitConcept;
   });
 

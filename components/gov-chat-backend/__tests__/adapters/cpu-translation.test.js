@@ -205,6 +205,31 @@ describe('adapters/cpu-translation worker supervisor (#2851, #2842)', () => {
     expect(backend.respawnAttempts).toBe(0);
   });
 
+  it('terminates a worker that reported a fatal error so its exit rides the bounded re-spawn (#2979)', async () => {
+    backend.initialized = true;
+    backend.workerReady = true;
+    const first = currentWorker();
+    const pending = backend.translate(['hello'], 'en', 'fr');
+    first.emit('message', { type: 'error', error: 'boom' });
+
+    // The worker's uncaughtException handler keeps the thread alive after
+    // posting the message: without the terminate no 'exit' event arrives,
+    // and the backend stays live-but-unusable for the process's life.
+    expect(first.terminate).toHaveBeenCalledTimes(1);
+    expect(backend.workerReady).toBe(false);
+    // The in-flight translation is drained with the worker's real cause.
+    await expect(pending).rejects.toMatchObject({
+      message: '[CPU-BACKEND] Failed to perform translation.',
+      cause: expect.objectContaining({ message: 'boom' })
+    });
+    expect(backend.messageQueue.size).toBe(0);
+
+    // terminate()'s exit is an ordinary death: drain + bounded re-spawn.
+    first.emit('exit', 1);
+    expect(mockWorkerCtor).toHaveBeenCalledTimes(2);
+    expect(backend.respawnAttempts).toBe(1);
+  });
+
   it('gives up after the re-spawn bound and surfaces the give-up in getBackendInfo (#2842)', () => {
     backend.initialized = true;
 

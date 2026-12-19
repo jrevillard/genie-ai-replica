@@ -36,7 +36,8 @@ jest.mock('worker_threads', () => {
     return {
       on: jest.fn(),
       postMessage: jest.fn(),
-      terminate: jest.fn(),
+      // Worker#terminate returns a promise: the backend chains a catch on it.
+      terminate: jest.fn(() => Promise.resolve()),
       once: jest.fn((event, cb) => {
         if (event === 'exit') {
           exitResolve = cb;

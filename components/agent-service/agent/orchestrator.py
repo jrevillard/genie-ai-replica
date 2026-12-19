@@ -1415,7 +1415,10 @@ class RequestOrchestrator:
                     if rearmed:
                         logger.info("the cancelled resumed run re-armed its pause (the decision stays decidable)")
                     else:
-                        logger.debug("the cancelled resumed run's re-arm matched nothing (the pause is not consumed)")
+                        logger.debug(
+                            "the cancelled resumed run's re-arm matched nothing, or its outcome was "
+                            "unobserved (the record's state is not settled)"
+                        )
                 except Exception as rearm_failure:  # noqa: BLE001 — best-effort, never masks the cancel
                     logger.warning(
                         "the cancelled resumed run could not re-arm its pause: %s: %s",

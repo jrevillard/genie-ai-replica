@@ -146,13 +146,13 @@ def test_the_call_carries_the_per_call_fields_only():
     assert call["filter_strategy"] is None
 
 
-def test_a_caller_with_no_repository_rows_sends_no_ceiling():
-    """The legacy corpus: an empty ceiling would narrow it away, so the
-    field is omitted."""
+def test_a_caller_with_no_repository_rows_sends_the_empty_ceiling():
+    """Zero repository rows is the EMPTY fence, never no fence: [] drops
+    attributed chunks while unattributable rows still pass (#2978)."""
     retrieval = FakeRetrievalService()
     capability = make_capability(retrieval)
     asyncio.run(capability.search_knowledge(context(), prepared(), BUDGET))
-    assert retrieval.calls[0]["allowed_repos"] is None
+    assert retrieval.calls[0]["allowed_repos"] == []
 
 
 def test_the_callers_repository_rows_are_the_ceiling():

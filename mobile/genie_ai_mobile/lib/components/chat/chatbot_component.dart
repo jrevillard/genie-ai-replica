@@ -1251,10 +1251,9 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// re-asks a failed or interrupted turn's question through the
   /// existing send path. The failed pair — the question and its errored
   /// answer — is replaced, not stacked under a second attempt, so no
-  /// half of it leaks into the re-ask's context. The replacement is
-  /// LOCAL: the server copy of a SAVED interrupted pair stays until the
-  /// server-side follow-up exists, so a reload shows the old pair above
-  /// the retry attempt — the transcript never loses data over it.
+  /// half of it leaks into the re-ask's context. The saved halves of a
+  /// persisted pair are deleted from the server after the re-ask is out,
+  /// so a reload cannot show the old pair beside its replacement.
   ///
   /// The question is read off the turn's OWN user message, not a stamp
   /// on the answer: `actualContent` is the wire text a quick-help card
@@ -2589,9 +2588,10 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
 
   /// Installs a captured scope. A restore, not a user selection: the
   /// title-source flags and the dead-tags caption belong to whoever
-  /// selected the scope, so they stay with the composer's own state.
+  /// selected the scope, so they stay with the composer's own state —
+  /// and the scope epoch is left alone, or a retry would disown the
+  /// restored scope's outage recovery.
   void _installScopeFields(Map<String, dynamic> scope) {
-    _scopeEpoch++;
     _selectedCategoryId = scope['categoryId'] as String?;
     _selectedCategoryName = (scope['categoryName'] as String?) ?? '';
     _selectedCategoryNameEn = (scope['categoryNameEn'] as String?) ?? '';
@@ -3016,21 +3016,29 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
           if (res.statusCode != 200 && res.statusCode != 201) {
             throw Exception("Add message failed: ${res.statusCode}");
           }
+          // The stored message's key: a retry of this turn deletes the
+          // saved half through it (the client has no other way to name
+          // the server copy). Decoded BEFORE the flag is set: a 2xx body
+          // that is not JSON must not leave a half marked saved with no
+          // key, half-way through the update.
+          String? serverId;
+          try {
+            final saved = jsonDecode(res.body);
+            if (saved is Map) {
+              serverId =
+                  saved['_key']?.toString() ??
+                  saved['_id']?.toString().split('/').last;
+            }
+          } catch (_) {
+            // Saved, key unknown: nothing to delete it by later.
+          }
           setState(() {
             // The MAP reference, not _messages[i]: the awaited POST lets
             // the transcript mutate (the answer-level Retry removes a
             // failed pair), and an index read after the gap would mark a
             // shifted row — the map itself cannot shift.
             msg['isSaved'] = true;
-            // The stored message's key: a retry of this turn deletes the
-            // saved half through it (the client has no other way to name
-            // the server copy).
-            final saved = jsonDecode(res.body);
-            if (saved is Map) {
-              msg['serverId'] =
-                  saved['_key']?.toString() ??
-                  saved['_id']?.toString().split('/').last;
-            }
+            if (serverId != null) msg['serverId'] = serverId;
           });
         } catch (msgError) {
           debugPrint("[SAVE] Error saving message index $i: $msgError");
@@ -3077,7 +3085,14 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         if (res.statusCode != 200 && res.statusCode != 204) {
           throw Exception("Delete message failed: ${res.statusCode}");
         }
+        // The server no longer holds this half: the unsaved-changes count
+        // follows, or the re-ask's replacement reads as already saved and
+        // a navigation away discards it without the confirm dialog.
+        if (_lastSavedMessageCount > 0) _lastSavedMessageCount--;
       } catch (e) {
+        // Best effort, like the web twin: the pair is gone locally and the
+        // re-ask is out; a failed cleanup only leaves the server copy to
+        // reappear on the next reload.
         debugPrint('[RETRY] Could not delete saved message $serverId: $e');
       }
     }

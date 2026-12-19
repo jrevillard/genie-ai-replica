@@ -95,15 +95,23 @@ class _RestoredDeletingMockClient extends _RestoredRetryMockClient {
     required super.controllers,
     super.conversationMessages,
     this.failFirstDelete = 0,
+    this.holdFirstDelete,
   });
 
   final int failFirstDelete;
+
+  /// Holds the FIRST delete open until completed: a parallel delete chain
+  /// would issue the second one while it waits, a sequential one cannot.
+  final Completer<void>? holdFirstDelete;
   final List<String> deletedPaths = [];
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     if (request.method == 'DELETE' && request.url.path.contains('/messages/')) {
       deletedPaths.add(request.url.path);
+      if (deletedPaths.length == 1 && holdFirstDelete != null) {
+        await holdFirstDelete!.future;
+      }
       if (deletedPaths.length <= failFirstDelete) {
         return httpResponseJson(<String, dynamic>{'message': 'boom'}, 500);
       }
@@ -515,9 +523,11 @@ void main() {
   ) async {
     final c1 = StreamController<Uint8List>();
     final c2 = StreamController<Uint8List>();
+    final hold = Completer<void>();
     final mock = _RestoredDeletingMockClient(
       tree,
       controllers: [c1, c2],
+      holdFirstDelete: hold,
       conversationMessages: const [
         {'_key': 'u-1', 'sender': 'user', 'content': 'permit question'},
         {
@@ -533,10 +543,13 @@ void main() {
     await tester.pumpAndSettle();
 
     await tapRetry(tester);
+    // The first delete is held open: a second one issued now would be the
+    // concurrent pair the backend aborts.
+    expect(mock.deletedPaths, hasLength(1));
+    hold.complete();
     await tester.pumpAndSettle();
 
-    // One at a time, question first: two concurrent deletes on the same
-    // conversation abort each other's transaction.
+    // One at a time, question first.
     expect(mock.deletedPaths, hasLength(2));
     expect(mock.deletedPaths[0], endsWith('/messages/u-1'));
     expect(mock.deletedPaths[1], endsWith('/messages/a-1'));

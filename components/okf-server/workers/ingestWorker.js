@@ -645,8 +645,11 @@ async function _probeLegacyClaim(db, repoId, conceptId, fallbackWording) {
  *   not run (the cause is unknown — #2949), 'legacy' when
  *   the CAS matched no row but the row's claim predates the lease-token
  *   scheme (a LEGACY pre-lease claim — no replica took the row; it re-arms
- *   at the stale cutoff), 'no_token' when the release was never attempted
- *   at all (no lease token: nothing was written and nothing was lost)
+ *   at the stale cutoff), 'no_match' when the CAS carried the index-status
+ *   filter and matched no row (the cause is UNATTRIBUTABLE — the lease was
+ *   lost, the row was re-ingested with its claim still ours, or the row is
+ *   gone), 'no_token' when the release was never attempted at all (no lease
+ *   token: nothing was written and nothing was lost)
  */
 async function _releaseClaim(db, repoId, conceptId, owner, patch = {}, opts = {}) {
   const nonce = owner && owner.nonce;
@@ -680,11 +683,24 @@ async function _releaseClaim(db, repoId, conceptId, owner, patch = {}, opts = {}
     // the row, and it re-arms at the stale cutoff (#2932). The row is NOT
     // released: the pre-lease claimer may still be draining it, and only
     // the stale cutoff knows the claimer is gone.
-    const legacy = await _probeLegacyClaim(db, repoId, conceptId, 'the refusal is answered with an unknown cause');
-    if (legacy === null) {
+    // The fallback wording names the answer the CALLER falls back to: the
+    // filtered release (#2945) answers no_match — never a lost lease — so
+    // its hedge says so, and the nonce-only release answers an unknown
+    // cause (#2949).
+    const legacy = await _probeLegacyClaim(
+      db,
+      repoId,
+      conceptId,
+      requiredStatus != null
+        ? 'the miss is answered as unattributable'
+        : 'the refusal is answered with an unknown cause'
+    );
+    if (legacy === null && requiredStatus == null) {
       // The probe could not run: its hedge warn is already logged. The
       // definite miss wording needs evidence this path does not have — the
-      // refusal keeps NO cause here, least of all a takeover (#2949).
+      // refusal keeps NO cause here, least of all a takeover (#2949). The
+      // filtered release keeps #2945's own answer below: no_match is
+      // unattributable by design, and the probe adds nothing it needs.
       return 'probe_failed';
     }
     if (legacy) {
@@ -696,6 +712,20 @@ async function _releaseClaim(db, repoId, conceptId, owner, patch = {}, opts = {}
         }
       );
       return 'legacy';
+    }
+    if (requiredStatus != null) {
+      // The CAS carries the index-status filter, so the miss is
+      // UNATTRIBUTABLE: the lease was lost, the row was re-ingested (its
+      // claim is still OURS — the re-index retry must not demote it), or
+      // the row is gone (a bundle retract deletes meta rows). Name the
+      // miss and those causes; never a replica takeover (#2945). The
+      // causes are the table's own — the warn derives from it, so the
+      // surfaces cannot drift.
+      logger.warn(`Ingest worker: claim release refused — ${RELEASE_STATES.no_match.reason}`, {
+        repo_id: repoId,
+        concept_id: conceptId
+      });
+      return 'no_match';
     }
     logger.warn(`Ingest worker: claim release refused — ${RELEASE_STATES.refused.reason}`, {
       repo_id: repoId,
@@ -710,7 +740,7 @@ async function _releaseClaim(db, repoId, conceptId, owner, patch = {}, opts = {}
  * The release-state union, named once: every JSDoc below reads this typedef,
  * so a new state is one edit here instead of one per signature.
  *
- * @typedef {'landed'|'refused'|'probe_failed'|'legacy'|'unknown'|'no_token'} ReleaseState
+ * @typedef {'landed'|'refused'|'probe_failed'|'no_match'|'legacy'|'unknown'|'no_token'} ReleaseState
  */
 
 /**
@@ -722,15 +752,18 @@ async function _releaseClaim(db, repoId, conceptId, owner, patch = {}, opts = {}
  * lease was lost to another replica, the claim was cleared (a stale-cutoff
  * re-arm), the row was re-ingested, or the row is gone (a bundle retract
  * deletes the meta row outright). The REFUSED wording names the miss and
- * those causes — never a takeover as fact (#2950). A PROBE-FAILED release
- * could not gather even the legacy-claim evidence: the probe could not run,
- * so the cause is unknown (#2949). A release with NO TOKEN was never
- * attempted: nothing was written and nothing was lost (#2632). An
- * UNEXECUTABLE release (the query threw) leaves the write state unknown; the
- * dataprep failure that triggered the cycle is NOT the cause of a failed
- * release, and the log must not blame it for one. The LEGACY answer is the
- * probe's finding AS OF ITS READ: between the CAS miss and the probe a
- * new-lease replica may have taken the row, so the persisted outcome words
+ * those causes — never a takeover as fact (#2950). A NO-MATCH release also
+ * matched no row, but its CAS carries the index-status filter — the miss may
+ * be a re-ingested row whose claim is still ours, or a row a bundle retract
+ * deleted — so it names the miss instead of attributing a cause (#2945). A
+ * PROBE-FAILED release could not gather even the legacy-claim evidence: the
+ * probe could not run, so the cause is unknown (#2949). A release with NO
+ * TOKEN was never attempted: nothing was written and nothing was lost
+ * (#2632). An UNEXECUTABLE release (the query threw) leaves the write state
+ * unknown; the dataprep failure that triggered the cycle is NOT the cause of
+ * a failed release, and the log must not blame it for one. The LEGACY answer
+ * is the probe's finding AS OF ITS READ: between the CAS miss and the probe
+ * a new-lease replica may have taken the row, so the persisted outcome words
  * it as of the probe, never as a fact about who drains the row now.
  */
 const RELEASE_STATES = {
@@ -749,6 +782,11 @@ const RELEASE_STATES = {
     outcome:
       'the release was refused (a legacy pre-lease claim held the row at the probe — it re-arms at the stale cutoff)',
     reason: 'a legacy pre-lease claim holds the row, it re-arms at the stale cutoff'
+  },
+  no_match: {
+    outcome:
+      'the release was refused (the CAS matched no row — the lease was lost, the row was re-ingested, or the row is gone)',
+    reason: 'the CAS matched no row — the lease was lost, the row was re-ingested, or the row is gone'
   },
   unknown: {
     outcome: 'the claim release could not be executed (the write state is unknown)',
@@ -812,7 +850,9 @@ const RELEASE_LOSS_BUCKETS = {
  *
  * An UNEXECUTABLE release (the query threw) still counts as a loss here:
  * that site's outcome shape is #2598's, still open. A PROBE-FAILED release
- * counts the same way — the miss is a fact, the cause is not (#2949).
+ * counts the same way — the miss is a fact, the cause is not (#2949). A
+ * NO-MATCH release never reaches this table: only the re-index reset's
+ * release carries the index-status filter, and no deferral site does.
  *
  * @param {ReleaseState} release
  * @param {string} ownBucket the site's own bucket ('deferred' / 'deferred_live')
@@ -1913,12 +1953,13 @@ async function _processOneJob() {
           { index_status: 'parsed', reindex_retry: true },
           { requireIndexStatus: 'failed' }
         );
-        // The log states what HAPPENED: a refused release (the lease was
-        // lost, or the row was re-ingested meanwhile) did NOT reset the
-        // concept — and saying it did would hide a self-heal that never
-        // ran behind a concept that still carries no chunks. A release with
-        // NO lease token was never attempted: nothing was written and
-        // nothing was lost (#2632).
+        // The log states what HAPPENED: a no-match release (this release's
+        // CAS carries the status filter, so the miss cannot attribute its
+        // cause — the lease was lost, the row was re-ingested, or the row
+        // is gone) did NOT reset the concept — and saying it did would hide
+        // a self-heal that never ran behind a concept that still carries no
+        // chunks. A release with NO lease token was never attempted:
+        // nothing was written and nothing was lost (#2632).
         if (reset === 'landed') {
           logger.warn('Ingest worker: re-index failed after retract — reset to parsed for ONE retry', {
             concept_id: conceptId,

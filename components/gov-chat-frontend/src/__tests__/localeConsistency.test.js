@@ -457,13 +457,33 @@ describe('Locale consistency', () => {
   });
 
   test('the walker descends list-valued keys (parity with the Dart twin)', () => {
-    // man.js has no array-valued key today, so the ratchet above cannot
-    // prove the list branch runs. The Dart twin walks lists with index
-    // paths; a synthetic tree proves this side does the same, and that an
-    // offender inside a list is classified instead of skipped.
+    // No list element in man.js currently classifies as foreign, so the
+    // ratchet above cannot prove the list branch runs. The Dart twin walks
+    // lists with index paths; a synthetic tree proves this side does the
+    // same, and that an offender inside a list is classified, not skipped.
     const sample = { a: ['plain', { b: 'ejjelok jerbal' }] };
     expect(walkLeaves(sample).map(([p]) => p)).toEqual(['a.0', 'a.1.b']);
     const seen = scan(sample, { a: ['plain', { b: 'en' }] }, manMarkers);
     expect(seen.marshallese).toEqual(['a.1.b']);
+  });
+
+  test('the budget ceiling and a missing budget fail the ratchet', () => {
+    // The ceiling is the remedy for pin growth; at the current values it can
+    // never fire, so its failure path needs its own proof or the check could
+    // be deleted with both suites staying green.
+    const pinned = { orthography: [], marshallese: ['x'], manx: [], rawEnglish: [] };
+    const seen = { orthography: [], marshallese: ['x'], manx: [], rawEnglish: [] };
+    const zeroed = {
+      ...manMarkers,
+      protectedSubtrees: [],
+      budget: { web: { orthography: 0, marshallese: 0, manx: 0, rawEnglish: 0 } }
+    };
+    expect(debtDiff(seen, pinned, zeroed)).toEqual(
+      expect.arrayContaining([expect.stringContaining('pin grew to 1 past its ceiling 0')])
+    );
+    const malformed = { ...zeroed, budget: { web: { orthography: 0, manx: 0, rawEnglish: 0 } } };
+    expect(debtDiff(seen, pinned, malformed)).toEqual(
+      expect.arrayContaining([expect.stringContaining('no budget declared for web')])
+    );
   });
 });

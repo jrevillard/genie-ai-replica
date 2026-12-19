@@ -214,6 +214,53 @@ Map<String, List<String>> scanManLeaves(
   return out;
 }
 
+/// The drift between what the locale carries now and what the pin allows.
+/// Any entry fails the suite. Protected subtrees may never appear at all,
+/// pinned or not (they are the surfaces a previous wave already recovered).
+/// The pin is also held under the per-class budget, which the generator
+/// never rewrites: growing the debt takes a second, deliberate edit.
+List<String> manDebtDiff(
+  Map<String, List<String>> seen,
+  Map<String, dynamic> pinned,
+  Map<String, dynamic> markers,
+  String platform,
+) {
+  final diff = <String>[];
+  final budget =
+      (markers['budget'] as Map<String, dynamic>)[platform]
+          as Map<String, dynamic>;
+  for (final cls in _markerClasses) {
+    final pin = ((pinned[cls] as List?) ?? []).cast<String>().toSet();
+    final now = (seen[cls] ?? <String>[]).toSet();
+    for (final key in now.difference(pin)) {
+      diff.add('$cls: NEW offender $key');
+    }
+    for (final key in pin.difference(now)) {
+      diff.add('$cls: pinned but clean now $key — remove it from the pin');
+    }
+    final ceiling = budget[cls];
+    if (ceiling is! int) {
+      diff.add('$cls: no budget declared for $platform');
+    } else if (pin.length > ceiling) {
+      diff.add(
+        '$cls: pin grew to ${pin.length} past its ceiling $ceiling — raise the budget deliberately or repair leaves',
+      );
+    }
+  }
+  for (final subtree in (markers['protectedSubtrees'] as List?) ?? []) {
+    for (final cls in _markerClasses) {
+      for (final key in seen[cls] ?? <String>[]) {
+        if (key == subtree || key.startsWith('$subtree.')) {
+          diff.add(
+            '$cls: protected subtree offender $key ($subtree may not carry foreign leaves)',
+          );
+        }
+      }
+    }
+  }
+  return diff;
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -429,47 +476,57 @@ void main() {
         final debt =
             (markers['debt'] as Map<String, dynamic>)['mobile']
                 as Map<String, dynamic>;
-        final diff = <String>[];
-        final budget =
-            (markers['budget'] as Map<String, dynamic>)['mobile']
-                as Map<String, dynamic>;
-        for (final cls in _markerClasses) {
-          final pin = (debt[cls] as List).cast<String>().toSet();
-          final now = seen[cls]!.toSet();
-          for (final key in now.difference(pin)) {
-            diff.add('$cls: NEW offender $key');
-          }
-          for (final key in pin.difference(now)) {
-            diff.add(
-              '$cls: pinned but clean now $key — remove it from the pin',
-            );
-          }
-          // The generator never rewrites the budget: growth needs a second,
-          // deliberate edit.
-          if (pin.length > (budget[cls] as int)) {
-            diff.add(
-              '$cls: pin grew to ${pin.length} past its ceiling ${budget[cls]} — raise the budget deliberately or repair leaves',
-            );
-          }
-        }
-        // Protected subtrees may never carry a foreign leaf, pinned or not:
-        // they are the surfaces a previous wave already recovered.
         // okf.validation is web-shaped (man.dart has no okf node), so on
-        // mobile only the chatbot.* entries can ever fire.
-        for (final subtree in (markers['protectedSubtrees'] as List?) ?? []) {
-          for (final cls in _markerClasses) {
-            for (final key in seen[cls]!) {
-              if (key == subtree || key.startsWith('$subtree.')) {
-                diff.add(
-                  '$cls: protected subtree offender $key ($subtree may not carry foreign leaves)',
-                );
-              }
-            }
-          }
-        }
+        // mobile only the chatbot.* protected subtrees can ever fire.
+        final diff = manDebtDiff(seen, debt, markers, 'mobile');
         expect(diff, isEmpty, reason: 'man locale debt drift');
       },
     );
+
+    test('the budget ceiling and a missing budget fail the ratchet', () {
+      // The ceiling is the remedy for pin growth; at the current values it
+      // can never fire, so its failure path needs its own proof or the check
+      // could be deleted with the suite staying green.
+      final markers = loadManMarkers();
+      final pinned = <String, dynamic>{
+        'orthography': <String>[],
+        'marshallese': <String>['x'],
+        'manx': <String>[],
+        'rawEnglish': <String>[],
+      };
+      final seen = <String, List<String>>{
+        'orthography': <String>[],
+        'marshallese': <String>['x'],
+        'manx': <String>[],
+        'rawEnglish': <String>[],
+      };
+      final zeroed = <String, dynamic>{
+        ...markers,
+        'protectedSubtrees': <String>[],
+        'budget': {
+          'mobile': {
+            'orthography': 0,
+            'marshallese': 0,
+            'manx': 0,
+            'rawEnglish': 0,
+          },
+        },
+      };
+      expect(
+        manDebtDiff(seen, pinned, zeroed, 'mobile'),
+        contains(contains('pin grew to 1 past its ceiling 0')),
+      );
+      final malformed = <String, dynamic>{
+        ...zeroed,
+        'budget': {
+          'mobile': {'orthography': 0, 'manx': 0, 'rawEnglish': 0},
+        },
+      };
+      expect(
+        manDebtDiff(seen, pinned, malformed, 'mobile'),
+        contains(contains('no budget declared for mobile')),
+      );
+    });
 
     test(
       'the man locale okfBrowser block and recovered singles are translated (no raw English)',

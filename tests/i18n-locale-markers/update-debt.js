@@ -49,8 +49,11 @@ markers.debt.mobile = scan(
   markers
 );
 // Keep short arrays on one line (prettier does), so a regeneration's diff
-// carries only the debt itself.
-const json = JSON.stringify(markers, null, 2).replace(
+// carries only the debt itself. The rewrite is regex-based, so it is applied
+// only when it round-trips: an entry containing a comma or a bracket falls
+// back to the plain output instead of being silently mangled.
+const plain = JSON.stringify(markers, null, 2);
+const collapsed = plain.replace(
   /("protectedSubtrees": )\[([^\]]*)\]/s,
   (_, head, body) =>
     `${head}[${body
@@ -59,6 +62,7 @@ const json = JSON.stringify(markers, null, 2).replace(
       .filter(Boolean)
       .join(', ')}]`
 );
+const json = JSON.stringify(JSON.parse(collapsed)) === JSON.stringify(markers) ? collapsed : plain;
 fs.writeFileSync(MARKERS_PATH, `${json}\n`);
 for (const platform of ['web', 'mobile']) {
   const counts = Object.fromEntries(Object.entries(markers.debt[platform]).map(([k, v]) => [k, v.length]));

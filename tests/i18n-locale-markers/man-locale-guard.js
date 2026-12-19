@@ -100,7 +100,9 @@ function debtDiff(seen, pinned, markers, platform = 'web') {
     for (const key of pinned[cls] || []) {
       if (!now.has(key)) diff.push(`${cls}: pinned but clean now ${key} — remove it from the pin`);
     }
-    if (typeof budget[cls] === 'number' && pin.size > budget[cls]) {
+    if (typeof budget[cls] !== 'number') {
+      diff.push(`${cls}: no budget declared for ${platform}`);
+    } else if (pin.size > budget[cls]) {
       diff.push(
         `${cls}: pin grew to ${pin.size} past its ceiling ${budget[cls]} — raise the budget deliberately or repair leaves`
       );

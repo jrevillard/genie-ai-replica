@@ -1041,6 +1041,8 @@ const Map<String, dynamic> frLocale = {
     "fileReceived": "Fichier reçu avec succès.",
     "fileUploadError": "Erreur lors du téléchargement du fichier.",
     "processingError": "Erreur lors du traitement de votre demande.",
+    "answerInterrupted":
+        "Cette réponse a été interrompue et peut être incomplète.",
     "unsupportedLanguage":
         "Cette langue n'est pas disponible pour ce déploiement.",
     "noResponse": "Aucune réponse reçue.",

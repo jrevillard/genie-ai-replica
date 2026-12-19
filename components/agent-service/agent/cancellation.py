@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """The cancellation hook — the agent-side end of the cancellation chain.
 
-Two primitives, one discipline:
+Three primitives, one discipline:
 
 * :meth:`CancellationToken.raise_if_cancelled` is the pre-dispatch check the
   loop runs before every dispatch — a cancelled run stops dispatching.
@@ -10,15 +10,25 @@ Two primitives, one discipline:
   the token, and when the token wins it CANCELS the work — the cancellation
   reaches into the in-flight model call (or tool call), not just the loop's
   dispatch sites.
+* :func:`await_through_cancellations` is the shielded-store-write pattern:
+  a store write that must outlive the caller's death storm is awaited
+  through it — every repeated caller ``CancelledError`` re-awaits the SAME
+  task, so the write's outcome is observed however many times the caller's
+  death is delivered.
 
 ``asyncio.CancelledError`` is never mapped to a result, a failure or an
 insufficiency: it is a ``BaseException`` and a cancelled run's outcome is
-"stopped". The one sanctioned swallow is the reap in :func:`cancel_and_join`
-— a cancelled task is joined there and its OWN death absorbed, so a caller
-that ends on a cancellation path ends only when its in-flight work has truly
-stopped; the CALLER's own cancellation propagates untouched. The terminal
-event is withheld on the cancelled path too — there is no honest terminal
-state to emit for a run whose outcome is "stopped".
+"stopped". The sanctioned swallows are two, and they absorb only a TASK's
+death, never the CALLER's: the reap in :func:`cancel_and_join` (a cancelled
+task is joined there and its OWN death absorbed, so a caller that ends on a
+cancellation path ends only when its in-flight work has truly stopped) and
+the repeated-cancellation absorption in :func:`await_through_cancellations`
+(a repeated caller cancellation re-awaits the task instead of aborting the
+wait; the caller's own cancellation still propagates once the outcome is
+in hand). A bare ``asyncio.shield`` anywhere else is unsanctioned — it
+survives ONE cancellation only, and the second one aborts the wait mid-
+write. The terminal event is withheld on the cancelled path too — there is
+no honest terminal state to emit for a run whose outcome is "stopped".
 """
 
 import asyncio
@@ -77,6 +87,32 @@ async def cancel_and_join(task: asyncio.Task) -> None:
     task.cancel()
     with suppress(asyncio.CancelledError):
         await task
+
+
+async def await_through_cancellations(task: "asyncio.Task[bool]") -> tuple[bool | None, Exception | None]:
+    """Await a task shielded, surviving repeated cancellations of THIS
+    coroutine: every new ``CancelledError`` re-awaits the SAME task, so a
+    caller's death storm cannot abort the wait the way a single one would
+    (#2926). The task's OWN cancellation ends the wait — a cancelled task
+    never completes, and the next shield cannot resurrect it — and so does
+    the task's own failure. Returns ``(value, failure)``: the task's result
+    when it completed, ``None`` (with ``failure`` carrying the exception,
+    or ``None`` for a cancelled task) when it did not.
+
+    This is the sanctioned shape for a shielded store write whose outcome
+    must be observed even when the caller is being torn down: a bare
+    ``asyncio.shield`` absorbs the FIRST cancellation only, and the second
+    one abandons the wait before the write's outcome is in hand."""
+    while True:
+        try:
+            value = await asyncio.shield(task)
+            return value, None
+        except asyncio.CancelledError:
+            if task.cancelled():
+                return None, None
+            continue
+        except Exception as failure:  # noqa: BLE001 — the caller decides what a failed task means
+            return None, failure
 
 
 async def run_cancellable(token: CancellationToken, work: Coroutine[Any, Any, T]) -> T:

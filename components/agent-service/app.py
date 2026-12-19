@@ -930,10 +930,11 @@ async def _run_stream(
         # handler never executed — re-arms the pause here, under the
         # segment's nonce. CONDITIONAL (#2855): a LANDED handler re-arm
         # already made the record decidable, and a second unconsume here
-        # could flip a FRESH consume a retry decision made in the gap —
-        # the flag's contract (what stands the net down, and what leaves
-        # it trying) is RearmNote's. A run that DELIVERED a terminal
-        # stands consumed (the decision produced its outcome).
+        # could flip a FRESH consume a retry decision made in the gap
+        # between the handler's re-arm and this write — the flag's
+        # contract (what stands the net down, and what leaves it trying)
+        # is RearmNote's. A run that DELIVERED a terminal stands consumed
+        # (the decision produced its outcome).
         if resumed is not None and not saw_terminal and not rearm_note.handler_rearmed:
             try:
                 await orchestrator.rearm_pause(resumed)

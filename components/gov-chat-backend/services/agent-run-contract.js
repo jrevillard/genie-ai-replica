@@ -527,7 +527,8 @@ function createAgentRunAttribution({ queryService, queryId, logPrefix, gate }) {
  * The upstream JSON body to forward to the client — only a real object passes
  * through; anything else (a string body, an array, garbage) falls back to the
  * documented error name at the caller.
- * @param {Object|null} parsed - The parsed upstream body.
+ * @param {Object|Array|string|number|boolean|null} parsed - The parsed upstream body
+ *   (any shape JSON.parse can return).
  * @returns {Object|null}
  */
 const passthroughBody = (parsed) => (parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null);

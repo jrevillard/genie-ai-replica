@@ -44,19 +44,22 @@ function unboundValuePlaceholders(queryText, bindVars) {
 
 /**
  * Install a capturing query implementation on a mock db: every query the
- * adapter issues is recorded as { text, bindVars } and answered with no
- * rows (a suite that needs rows programs its own reply per op). Returns
- * the capture array.
+ * adapter issues is recorded as { text, bindVars } and answered from the
+ * OPTIONAL replies queue (a rows array per call, popped FIFO; a call past
+ * the queue's end answers no rows). A suite never stacks a second
+ * mockImplementation on top of the capture — the capture stays the ONE
+ * owner of db.query for the test.
  * @param {object} mockDb - a createMockDb() instance
+ * @param {Array<Array<object>>} [replies] - per-call row batches, FIFO
  * @returns {{issued: Array<{text: string, bindVars: object}>}}
  */
-function captureQueries(mockDb) {
+function captureQueries(mockDb, replies = []) {
   const issued = [];
   mockDb.query.mockImplementation(async (q, bindVars) => {
     const text = typeof q === 'string' ? q : q && q.query ? String(q.query) : '';
     const vars = q && q.query ? q.bindVars : bindVars;
     issued.push({ text, bindVars: vars });
-    return { all: async () => [] };
+    return { all: async () => (replies.length ? replies.shift() : []) };
   });
   return { issued };
 }

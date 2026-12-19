@@ -583,13 +583,7 @@ export default {
           );
         }
         this.resolutions = Array.isArray(out.resolutions) ? out.resolutions : [];
-        // #2527 — the response NAMES the durable void reason: a scan-free
-        // action clears it server-side (deriveStateAfterResolution), a
-        // replace's fresh verdict recomputes it. Read the server's word —
-        // never re-derive the clearing rule client-side (that mirror was
-        // already wrong for redact/remove with findings remaining, and it
-        // ignored the replace verdict's own field).
-        this.acceptVoid = (out && out.pii_state) === 'hit' ? (out && out.accept_void) || null : null;
+        this.adoptVoidFromResponse(out);
         // The editor recomposes its text from the updated document — the fix
         // is visible in the editor pane immediately (David, 2026-09-09).
         this.$emit('applied', out);
@@ -649,12 +643,24 @@ export default {
         this.confirmFileAction = null;
         this.occurrences = Array.isArray(out.occurrences) ? out.occurrences : [];
         this.resolutions = Array.isArray(out.resolutions) ? out.resolutions : [];
+        // #2527 — the whole-file action cleared (or, for accept-with-hits,
+        // recomputed) the void server-side; the response names the truth.
+        this.adoptVoidFromResponse(out);
         this.$emit('applied', out);
       } catch (e) {
         this.error = this.errorMessage(e);
       } finally {
         this.busy = null;
       }
+    },
+    // #2527 — the durable void reason, read from the ACTION RESPONSE's own
+    // verdict fields (one read for every action path): a scan-free action
+    // clears it server-side, a replace's fresh verdict recomputes it. The
+    // panel never re-derives the clearing rule client-side — that mirror
+    // was already wrong for redact/remove with findings remaining, and it
+    // ignored the replace verdict's own field.
+    adoptVoidFromResponse(out) {
+      this.acceptVoid = (out && out.pii_state) === 'hit' ? (out && out.accept_void) || null : null;
     },
     // The server's message, whichever rejection shape carries it (the app
     // envelope `.data.message` or raw axios `.response.data.message`) — read

@@ -28,7 +28,8 @@ jest.mock('@/services/repoOkfService', () => ({
     getConcept: jest.fn(),
     scanConceptPii: jest.fn(),
     acceptPii: jest.fn(),
-    remediatePii: jest.fn()
+    remediatePii: jest.fn(),
+    fileActionPii: jest.fn()
   }
 }));
 
@@ -61,6 +62,7 @@ describe('OkfPiiOccurrences — Re-scan PERSISTS (2026-10-12)', () => {
     repoOkfService.scanConceptPii.mockReset();
     repoOkfService.acceptPii.mockReset();
     repoOkfService.remediatePii.mockReset();
+    repoOkfService.fileActionPii.mockReset();
     repoOkfService.inspectPii.mockResolvedValue({ ok: true, state: 'clean', occurrences: [], resolutions: [] });
     repoOkfService.getConcept.mockResolvedValue(CONCEPT);
     repoOkfService.scanConceptPii.mockResolvedValue(SCAN_CLEAN);
@@ -464,6 +466,54 @@ describe('OkfPiiOccurrences — Re-scan PERSISTS (2026-10-12)', () => {
       await settle(w);
 
       await w.vm.apply('accept', OCC);
+      await settle(w);
+
+      expect(w.vm.acceptVoid).toBeNull();
+      expect(w.find('.okf-pii__void').exists()).toBe(false);
+    });
+
+    it('a redact WITH findings remaining drops the notice on the server word alone', async () => {
+      // THE DISCRIMINATING CASE: the old client-side heuristic kept the
+      // notice here (not an accept action, occurrences still non-empty),
+      // while the server durably cleared the reason — the lie the fix
+      // removes. Only the response field decides.
+      repoOkfService.remediatePii.mockResolvedValue({
+        ok: true,
+        pii_state: 'hit',
+        counts_by_type: { EMAIL_ADDRESS: 1 },
+        occurrences: [{ where: 'body', type: 'EMAIL_ADDRESS', start: 6, end: 21, score: 0.9 }],
+        resolutions: [],
+        accept_void: null
+      });
+      const w = mountPanel();
+      await settle(w);
+      w.vm.acceptVoid = 'edited';
+      await settle(w);
+
+      await w.vm.apply('redact', OCC);
+      await settle(w);
+
+      expect(w.vm.acceptVoid).toBeNull();
+      expect(w.find('.okf-pii__void').exists()).toBe(false);
+    });
+
+    it('a whole-file action reads the same response field', async () => {
+      // applyFileAction is a second action path with its own response — the
+      // whole-file accept cleared the void server-side, so the notice drops.
+      repoOkfService.fileActionPii.mockResolvedValue({
+        ok: true,
+        pii_state: 'clean',
+        counts_by_type: {},
+        occurrences: [],
+        resolutions: [],
+        accept_void: null
+      });
+      const w = mountPanel();
+      await settle(w);
+      w.vm.acceptVoid = 'legacy';
+      await settle(w);
+
+      await w.vm.applyFileAction('accept');
       await settle(w);
 
       expect(w.vm.acceptVoid).toBeNull();

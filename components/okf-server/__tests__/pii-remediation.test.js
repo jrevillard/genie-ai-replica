@@ -489,7 +489,9 @@ describe('#2527 — the action responses name the durable void reason', () => {
     await seedConcept({ title: 'T' }, 'Email ada@lovelace.io now', {
       pii_state: 'hit',
       pii_hits_summary: { EMAIL_ADDRESS: 1 },
-      accept_void: 'legacy',
+      // The LEDGER ENTRY is the sole source of the asserted reason — the
+      // response derives it from the fresh verdict (operativeVoidedWildcard),
+      // never by echoing a stored field, so no accept_void is seeded here.
       pii_resolutions: [{ id: 'r1', action: 'accept_all_findings', at: '2026-11-18T00:00:00.000Z', actor: ACTOR.sub }]
     });
     mockSidecarPost.mockResolvedValueOnce(

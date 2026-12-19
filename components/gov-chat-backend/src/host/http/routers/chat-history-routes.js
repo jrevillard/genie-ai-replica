@@ -575,6 +575,60 @@ module.exports = (chatHistoryService) => {
 
   /**
    * @swagger
+   * "/api/chat/conversations/{conversationId}/messages/{messageId}":
+   *   delete:
+   *     summary: Delete one saved message
+   *     description: >
+   *       Removes one saved message of the conversation (and the rows that hang
+   *       off it). Idempotent: an already-gone message answers deleted=false.
+   *       The caller must hold an edge on the conversation.
+   *     tags: [Chat History]
+   *     parameters:
+   *       - in: path
+   *         name: conversationId
+   *         required: true
+   *         schema:
+   *           type: string
+   *         description: ID of the conversation
+   *       - in: path
+   *         name: messageId
+   *         required: true
+   *         schema:
+   *           type: string
+   *         description: ID (key) of the message
+   *     responses:
+   *       200:
+   *         description: Deletion result (deleted is false when the message was already gone)
+   *       401:
+   *         description: Unauthorized
+   *       404:
+   *         description: Conversation not found, or the caller has no access to it
+   *       500:
+   *         description: Server error
+   */
+  router.delete('/conversations/:conversationId/messages/:messageId', async (req, res, next) => {
+    try {
+      const { conversationId, messageId } = req.params;
+
+      const userId = callerIdOr401(req, res);
+
+      if (userId === null) return;
+
+      logger.info(`Deleting message ${messageId} of conversation ${conversationId} for user ${userId}`);
+
+      const result = await chatHistoryService.deleteMessage(conversationId, messageId, req.user._key);
+      res.json(result);
+    } catch (error) {
+      logger.error(
+        `Error deleting message ${req.params.messageId} of conversation ${req.params.conversationId}:`,
+        error
+      );
+      next(error);
+    }
+  });
+
+  /**
+   * @swagger
    * "/api/chat/conversations/{conversationId}/messages/read":
    *   post:
    *     summary: Mark messages as read

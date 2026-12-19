@@ -688,6 +688,69 @@ describe('ChatHistoryService', () => {
     });
   });
 
+  describe('deleteMessage', () => {
+    function commitTrx() {
+      const trx = {
+        step: jest.fn().mockImplementation(async (fn) => fn()),
+        commit: jest.fn().mockResolvedValue(undefined),
+        abort: jest.fn().mockResolvedValue(undefined)
+      };
+      mockDb.beginTransaction.mockResolvedValue(trx);
+      return trx;
+    }
+
+    it('removes the saved message in one committed transaction', async () => {
+      mockDb.query
+        .mockResolvedValueOnce(createMockCursor([{ _key: 'edge-1' }])) // access edge
+        .mockResolvedValue(createMockCursor([])); // the graph deletion's queries
+      const trx = commitTrx();
+      mockMessages.document.mockResolvedValueOnce({ _key: 'm-1', _id: 'messages/m-1', conversationId: 'conv-1' });
+      mockMessages.remove.mockResolvedValueOnce({ _key: 'm-1' });
+
+      const result = await chatHistoryService.deleteMessage('conv-1', 'm-1', 'user-1');
+
+      expect(mockMessages.remove).toHaveBeenCalledWith('m-1');
+      expect(trx.commit).toHaveBeenCalled();
+      expect(result).toEqual({ conversationId: 'conv-1', messageId: 'm-1', deleted: true });
+    });
+
+    it('deletes nothing when the message belongs to another conversation', async () => {
+      mockDb.query
+        .mockResolvedValueOnce(createMockCursor([{ _key: 'edge-1' }]))
+        .mockResolvedValue(createMockCursor([]));
+      const trx = commitTrx();
+      mockMessages.document.mockResolvedValueOnce({ _key: 'm-1', _id: 'messages/m-1', conversationId: 'conv-2' });
+
+      const result = await chatHistoryService.deleteMessage('conv-1', 'm-1', 'user-1');
+
+      expect(mockMessages.remove).not.toHaveBeenCalled();
+      expect(trx.commit).toHaveBeenCalled();
+      expect(result.deleted).toBe(false);
+    });
+
+    it('is idempotent: an already-gone message reports deleted=false', async () => {
+      mockDb.query
+        .mockResolvedValueOnce(createMockCursor([{ _key: 'edge-1' }]))
+        .mockResolvedValue(createMockCursor([]));
+      commitTrx();
+      const absent = Object.assign(new Error('document not found'), { errorNum: 1202 });
+      mockMessages.document.mockRejectedValueOnce(absent);
+
+      const result = await chatHistoryService.deleteMessage('conv-1', 'm-gone', 'user-1');
+
+      expect(mockMessages.remove).not.toHaveBeenCalled();
+      expect(result.deleted).toBe(false);
+    });
+
+    it('refuses without an edge on the conversation, before any deletion', async () => {
+      mockDb.query.mockResolvedValue(createMockCursor([]));
+
+      await expect(chatHistoryService.deleteMessage('conv-1', 'm-1', 'stranger')).rejects.toThrow();
+
+      expect(mockDb.beginTransaction).not.toHaveBeenCalled();
+    });
+  });
+
   describe('folder CRUD', () => {
     describe('createFolder', () => {
       it('should create folder and user edge', async () => {

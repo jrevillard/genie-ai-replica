@@ -46,6 +46,7 @@ jest.mock('../../services/chatHistoryService', () => ({
   getConversation: jest.fn().mockResolvedValue({ messages: [] }),
   createConversation: jest.fn().mockResolvedValue({ _key: 'new-conv' }),
   addMessage: jest.fn().mockResolvedValue({}),
+  deleteMessage: jest.fn().mockResolvedValue({}),
   updateConversation: jest.fn().mockResolvedValue({}),
   deleteConversation: jest.fn().mockResolvedValue({})
 }));
@@ -762,6 +763,21 @@ describe('ChatBotComponent', () => {
       expect(msg.confidenceScore).toBe(0.87);
       expect(msg.isGrounded).toBe(true);
       expect(msg.userFeedback).toBe('up');
+    });
+
+    it('a restored message carries its stored key, so a retry can reach the server copy', async () => {
+      const chatHistoryService = require('../../services/chatHistoryService');
+      chatHistoryService.getConversation.mockResolvedValueOnce({
+        messages: [{ _key: 'm-9', sender: 'user', content: 'restored q' }]
+      });
+      const wrapper = createChatBotWrapper();
+      await flushPromises();
+      await wrapper.vm.loadExistingConversation('conv-1');
+      await flushPromises();
+
+      const restored = wrapper.vm.openMessages.find((m) => m.content === 'restored q');
+      expect(restored.isSaved).toBe(true);
+      expect(restored.serverId).toBe('m-9');
     });
 
     it('derives the interrupted state from the persisted answer_interrupted marker (#2830)', async () => {
@@ -2190,6 +2206,146 @@ describe('ChatBotComponent', () => {
       const payload = mockSubmitQueryStream.mock.calls[0][0];
       expect(payload.context.categoryLabel).toBe('Crops');
       expect(payload.context.serviceLabels).toEqual(['Tomato']);
+    });
+
+    it("a retry re-asks with the FAILED turn's scope, not the composer's current one (#2982)", async () => {
+      const wrapper = await createChatBotWrapperAsync([
+        { catKey: '1', name: 'Alpha local', nameEN: 'Alpha' },
+        { catKey: '2', name: 'Beta local', nameEN: 'Beta' }
+      ]);
+      const vm = wrapper.vm;
+
+      // The failed turn was asked in scope 1.
+      vm.currentCategoryId = '1';
+      vm.$store.commit('conversation/setContextItems', [{ service: 'S1', serviceKey: 'Label1', category: '1' }]);
+      vm.newMessage = 'the question';
+      await vm.sendMessage();
+      capturedCallbacks.onError(new Error('boom'));
+      await vm.$nextTick();
+
+      // The composer moved on since: scope 2 is selected now.
+      vm.currentCategoryId = '2';
+      vm.$store.commit('conversation/setContextItems', [{ service: 'S2', serviceKey: 'Label2', category: '2' }]);
+
+      expect(vm.currentCategoryId).toBe('2');
+      expect(vm.getCategoryEnLabel('2')).toBe('Beta');
+      const failedIndex = vm.openMessages.findIndex((m) => m.sender === 'bot' && m.isError);
+      expect(failedIndex).toBeGreaterThan(0);
+      vm.retryAnswer(failedIndex);
+
+      const payload = mockSubmitQueryStream.mock.calls.at(-1)[0];
+      expect(payload.context.categoryLabel).toBe('Alpha');
+      expect(payload.context.serviceLabels).toEqual(['Label1']);
+
+      // The retry borrows the scope, it does not steal it: the composer's
+      // own selection is back afterwards.
+      expect(vm.currentCategoryId).toBe('2');
+      expect(vm.selectedContextItems.map((i) => i.serviceKey)).toEqual(['Label2']);
+    });
+
+    it("a retry of a turn with no stamped scope keeps the composer's scope", async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      vm.serviceCategories = [{ catKey: '2', name: 'Beta local', nameEN: 'Beta' }];
+
+      // A restored transcript (no stamp on its messages).
+      vm.$store.commit('conversation/setMessages', [
+        { sender: 'user', content: 'restored question' },
+        { sender: 'bot', content: '', _query: 'restored question', isError: true }
+      ]);
+      vm.currentCategoryId = '2';
+      vm.$store.commit('conversation/setContextItems', [{ service: 'S2', serviceKey: 'Label2', category: '2' }]);
+
+      vm.retryAnswer(1);
+
+      const payload = mockSubmitQueryStream.mock.calls.at(-1)[0];
+      expect(payload.context.categoryLabel).toBe('Beta');
+      expect(payload.context.serviceLabels).toEqual(['Label2']);
+    });
+
+    it('a retry deletes the saved halves of the failed turn from the server (#2983)', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      const chatHistoryService = require('../../services/chatHistoryService');
+      chatHistoryService.deleteMessage.mockClear().mockResolvedValue({ deleted: true });
+
+      vm.$store.commit('conversation/setConversationId', 'conv-1');
+      vm.$store.commit('conversation/setMessages', [
+        { sender: 'user', content: 'saved question', isSaved: true, serverId: 'm-u' },
+        { sender: 'bot', content: '', _query: 'saved question', isError: true, isSaved: true, serverId: 'm-b' }
+      ]);
+
+      vm.retryAnswer(1);
+
+      // Both saved halves are stale after the retry: a reload would
+      // otherwise bring the dead pair back beside the new answer.
+      expect(chatHistoryService.deleteMessage).toHaveBeenCalledWith('conv-1', 'm-u');
+      expect(chatHistoryService.deleteMessage).toHaveBeenCalledWith('conv-1', 'm-b');
+    });
+
+    it('a retry whose borrowed scope can no longer be sent keeps the failed pair', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      const chatHistoryService = require('../../services/chatHistoryService');
+      chatHistoryService.deleteMessage.mockClear();
+      vm.serviceCategories = [];
+
+      const user = {
+        sender: 'user',
+        content: 'saved q',
+        isSaved: true,
+        serverId: 'm-u',
+        // The scope the question rode is gone from the hierarchy.
+        _scope: { categoryId: 'gone', contextItems: [{ service: 'X', source: 'sidebar', category: 'gone' }] }
+      };
+      const bot = { sender: 'bot', content: '', _query: 'saved q', isError: true, isSaved: true, serverId: 'm-b' };
+      vm.$store.commit('conversation/setMessages', [user, bot]);
+
+      vm.retryAnswer(1);
+
+      // Nothing left the transcript and nothing saved was deleted: a
+      // refused send must not take the failed question with it.
+      expect(vm.openMessages).toHaveLength(2);
+      expect(vm.openMessages[0].content).toBe('saved q');
+      expect(chatHistoryService.deleteMessage).not.toHaveBeenCalled();
+    });
+
+    it('a retry of unsaved halves deletes nothing from the server (#2983)', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      const chatHistoryService = require('../../services/chatHistoryService');
+      chatHistoryService.deleteMessage.mockClear();
+
+      vm.$store.commit('conversation/setConversationId', 'conv-1');
+      vm.$store.commit('conversation/setMessages', [
+        { sender: 'user', content: 'live question', isSaved: false },
+        { sender: 'bot', content: '', _query: 'live question', isError: true, isSaved: false }
+      ]);
+
+      vm.retryAnswer(1);
+
+      expect(chatHistoryService.deleteMessage).not.toHaveBeenCalled();
+      expect(mockSubmitQueryStream).toHaveBeenCalled();
+    });
+
+    it('a failed server deletion never blocks the re-ask (#2983)', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      const chatHistoryService = require('../../services/chatHistoryService');
+      chatHistoryService.deleteMessage.mockClear().mockRejectedValue(new Error('offline'));
+
+      vm.$store.commit('conversation/setConversationId', 'conv-1');
+      vm.$store.commit('conversation/setMessages', [
+        { sender: 'user', content: 'saved question', isSaved: true, serverId: 'm-u' },
+        { sender: 'bot', content: '', _query: 'saved question', isError: true, isSaved: true, serverId: 'm-b' }
+      ]);
+      mockSubmitQueryStream.mockClear();
+
+      vm.retryAnswer(1);
+      await flushPromises();
+
+      // The stale pair is the honest fallback: the question still goes out.
+      expect(mockSubmitQueryStream).toHaveBeenCalledTimes(1);
     });
 
     it('marks a Quick Help button broken when a declared label left the hierarchy', () => {
@@ -4476,6 +4632,28 @@ describe('ChatBotComponent', () => {
   // Saving stores every turn exactly once
   // -----------------------------------------------------------------------
   describe('Conversation saving', () => {
+    it('records the server key of every saved message', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      const chatHistoryService = require('../../services/chatHistoryService');
+      chatHistoryService.createConversation.mockResolvedValue({ _key: 'conv-ids' });
+      chatHistoryService.addMessage.mockClear().mockResolvedValueOnce({ _key: 'm-7' });
+
+      vm.$store.commit('conversation/appendUserMessage', { sender: 'user', content: 'hello', isSaved: false });
+      vm.$store.commit('conversation/appendBotMessage', {
+        sender: 'bot',
+        content: 'Hi there',
+        queryId: 'q1',
+        isSaved: false
+      });
+      vm.saveChatDialog = { visible: true, title: 'Ids', folderId: 'default' };
+      await vm.handleSaveChat();
+
+      const bot = vm.openMessages.find((m) => m.sender === 'bot' && m.content === 'Hi there');
+      expect(bot.isSaved).toBe(true);
+      expect(bot.serverId).toBe('m-7');
+    });
+
     it('stores a repeated user message; only the first question rides as initialMessage', async () => {
       const wrapper = createChatBotWrapper();
       const vm = wrapper.vm;

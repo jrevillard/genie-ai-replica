@@ -3023,7 +3023,11 @@ export default {
         sender: 'user',
         content: messageForDisplay,
         timestamp: new Date().toISOString(),
-        isSaved: false
+        isSaved: false,
+        // The scope this question was asked in, stamped on the question
+        // itself: a retry re-asks with the failed turn's scope, not with
+        // whatever the composer carries when the user clicks Retry.
+        _scope: this.captureScope()
       });
 
       this.newMessage = '';
@@ -3157,13 +3161,73 @@ export default {
       const before = this.openMessages[index - 1];
       const dropUser = before && before.sender === 'user';
       const display = dropUser ? before.content : q;
-      this.$store.commit('conversation/spliceMessages', [dropUser ? index - 1 : index, dropUser ? 2 : 1]);
-      this.sendMessageFromText(q);
+      // The question's own scope, stamped at send time, is what the re-ask
+      // must ride: the composer may have moved on since the failure (a
+      // sidebar selection, a restored transcript), and a retry answered
+      // over a different corpus is invisible. A turn with no stamp (a
+      // restored transcript) keeps the composer's scope. The send reads the
+      // scope synchronously, so the composer's own state is restored right
+      // after the call returns.
+      const scope = dropUser ? before._scope : null;
+      const start = dropUser ? index - 1 : index;
+      const removed = dropUser ? [before, msg] : [msg];
+      const previous = this.captureScope();
+      this.$store.commit('conversation/spliceMessages', [start, removed.length]);
+      const afterSplice = this.openMessages.length;
+      if (scope) this.installScope(scope);
+      try {
+        this.sendMessageFromText(q);
+      } finally {
+        this.installScope(previous);
+      }
+      // A refused send (the borrowed scope no longer nameable, a decision in
+      // flight) appended nothing: the failed turn goes back, and nothing
+      // saved was deleted. Same contract as the mobile twin's retry.
+      if (this.openMessages.length === afterSplice) {
+        const restored = [...this.openMessages];
+        restored.splice(start, 0, ...removed);
+        this.$store.commit('conversation/setMessages', restored);
+        return;
+      }
+      this.deleteSavedHalves(removed);
       if (display !== q) {
         // The retry re-runs the hidden-prompt query, but shows what the user
         // saw — the display text rides the same mechanism the composer uses.
         this.$store.commit('conversation/setMessageProperty', [this.openMessages.length - 2, 'content', display]);
       }
+    },
+
+    // The saved halves of a retried turn are stale on the server: left
+    // alone, a reload brings the dead pair back beside the retry's answer
+    // (and its own Retry button). Best effort BY DESIGN: a failed deletion
+    // must not block the re-ask — the stale pair is the current, honest
+    // fallback. Unsaved halves exist only locally and are skipped.
+    deleteSavedHalves(halves) {
+      if (!this.conversationId) return;
+      for (const half of halves) {
+        if (!half || !half.isSaved || !half.serverId) continue;
+        this.chatHistoryService
+          .deleteMessage(this.conversationId, half.serverId)
+          .catch((error) => console.warn('[ChatBotComponent] Stale saved turn not deleted:', error));
+      }
+    },
+
+    // The composer's scope, as a plain snapshot: the category key plus the
+    // selected items. Cloned because both sides mutate their own copy
+    // (the chips are reactive objects).
+    captureScope() {
+      return {
+        categoryId: this.currentCategoryId,
+        contextItems: JSON.parse(JSON.stringify(this.selectedContextItems))
+      };
+    },
+
+    // Put a captured scope back on the composer. The one writer of both
+    // halves, so a retry can borrow a turn's scope and hand the composer's
+    // own back without either drifting.
+    installScope(scope) {
+      this.currentCategoryId = scope.categoryId ?? null;
+      this.$store.commit('conversation/setContextItems', JSON.parse(JSON.stringify(scope.contextItems || [])));
     },
 
     // The pause decision: one call_index today (the core mints one pending
@@ -3286,6 +3350,9 @@ export default {
           translationFailed: msg.metadata?.translation_status === 'failed',
           userFeedback: msg.metadata?.userFeedback || null,
           isSaved: true,
+          // The stored document's key: a retry on a restored turn deletes
+          // the server copy through it.
+          serverId: msg._key || null,
           sources:
             Array.isArray(msg.metadata?.source_documents) && msg.metadata.source_documents.length
               ? translateSources(msg.metadata.source_documents)
@@ -3632,8 +3699,13 @@ export default {
               queryId: message.queryId || null,
               metadata: this.storableMetadata(message)
             };
-            await this.chatHistoryService.addMessage(messageData);
+            const saved = await this.chatHistoryService.addMessage(messageData);
             this.$store.commit('conversation/setMessageProperty', [messageIndex, 'isSaved', true]);
+            // The server copy's key, so a retry can delete the stale half
+            // instead of leaving it to reappear on the next reload.
+            if (saved && saved._key) {
+              this.$store.commit('conversation/setMessageProperty', [messageIndex, 'serverId', saved._key]);
+            }
           }
         }
 
@@ -3711,8 +3783,13 @@ export default {
               queryId: message.queryId || null,
               metadata: this.storableMetadata(message)
             };
-            await this.chatHistoryService.addMessage(messageData);
+            const saved = await this.chatHistoryService.addMessage(messageData);
             this.$store.commit('conversation/setMessageProperty', [messageIndex, 'isSaved', true]);
+            // The server copy's key, so a retry can delete the stale half
+            // instead of leaving it to reappear on the next reload.
+            if (saved && saved._key) {
+              this.$store.commit('conversation/setMessageProperty', [messageIndex, 'serverId', saved._key]);
+            }
           }
         }
 

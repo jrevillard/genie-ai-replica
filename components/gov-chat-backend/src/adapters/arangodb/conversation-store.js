@@ -1254,6 +1254,63 @@ function createConversationStore({ getDb }) {
           return messagesDeleted;
         }
       );
+    },
+
+    // ONE saved message leaves its conversation: the edges and rows that
+    // hang off it go with it, in the same transaction. The (conversation,
+    // message) pair is the guard — a message of another conversation is
+    // answered 0, never deleted.
+    async deleteMessageGraph(conversationId, messageId) {
+      const db = getDb();
+      const convKey = documentKey(conversationId);
+      const msgKey = documentKey(messageId);
+      const msgFullId = `messages/${msgKey}`;
+      return inTransaction(
+        db,
+        [COLLECTIONS.MESSAGES, COLLECTIONS.QUERY_MESSAGES, COLLECTIONS.CONVERSATION_FILES, COLLECTIONS.CONVERSATIONS],
+        async (trx) => {
+          const message = await trx.step(() =>
+            db
+              .collection(COLLECTIONS.MESSAGES)
+              .document(msgKey)
+              .catch((err) => {
+                if (isExpectedAbsence(err)) return null;
+                throw err;
+              })
+          );
+          if (!message || message.conversationId !== convKey) return 0;
+
+          await trx.step(() =>
+            db.query(aql`
+              FOR edge IN queryMessages
+                FILTER edge._to == ${msgFullId}
+                REMOVE edge IN queryMessages
+            `)
+          );
+          // The snapshot rows carry the message id as the service stored it
+          // (the bare key today); the full id stays accepted for a legacy row.
+          await trx.step(() =>
+            db.query(aql`
+              FOR doc IN conversationFiles
+                FILTER doc.messageId IN ${[msgKey, msgFullId]}
+                REMOVE doc IN conversationFiles
+            `)
+          );
+          await trx.step(() => db.collection(COLLECTIONS.MESSAGES).remove(msgKey));
+          // The stats projection follows the append: it incremented the
+          // count, so the delete decrements it. lastMessage keeps the
+          // deleted snippet until the next append rewrites it (the re-ask
+          // that follows a retry does).
+          await trx.step(() =>
+            db.query(aql`
+              FOR doc IN conversations
+                FILTER doc._key == ${convKey}
+                UPDATE doc WITH { messageCount: doc.messageCount > 0 ? doc.messageCount - 1 : 0 } IN conversations
+            `)
+          );
+          return 1;
+        }
+      );
     }
   };
 }

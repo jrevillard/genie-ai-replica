@@ -1,0 +1,108 @@
+'use strict';
+// Copyright (C) 2026 International Telecommunication Union (ITU)
+// SPDX-License-Identifier: Apache-2.0
+// Direct suite for the Keycloak Admin transport (#2899). The contract the
+// domain rides: the bearer injection on every call, the ONE refresh-retry
+// on a 401 (the minter invalidated so the replay mints fresh), the {ok,
+// status, text} envelope (HTTP status errors DO NOT reject — reading them
+// is the domain's policy), the 502 on a failed mint, and invalidateTokenCache
+// reaching the lazily-built minter.
+const { createKeycloakAdmin } = require('../../src/adapters/http/keycloak-admin');
+
+const CONSTS = { keycloakUrl: 'https://kc.example', keycloakRealm: 'genie', clientId: 'cid', clientSecret: 'sec' };
+
+function makeDeps() {
+  const logger = { info: jest.fn(), error: jest.fn(), warn: jest.fn(), debug: jest.fn() };
+  const minter = { getToken: jest.fn(async () => 'tok-1'), invalidate: jest.fn() };
+  const createMinter = jest.fn(() => minter);
+  const fetchImpl = jest.fn();
+  return {
+    logger,
+    minter,
+    createMinter,
+    fetchImpl,
+    deps: { fetchImpl, createMinter, logger, consts: CONSTS }
+  };
+}
+
+function responseOf(status, bodyText) {
+  return { ok: status < 400, status, text: async () => bodyText };
+}
+
+describe('adapters/http keycloak-admin', () => {
+  test('call injects the bearer + JSON headers and answers the {ok, status, text} envelope', async () => {
+    const { fetchImpl, deps } = makeDeps();
+    fetchImpl.mockResolvedValue(responseOf(200, '{"ok":true}'));
+    const port = createKeycloakAdmin(deps);
+    const out = await port.call('get', '/users?first=0');
+    expect(fetchImpl).toHaveBeenCalledWith(
+      'https://kc.example/admin/realms/genie/users?first=0',
+      expect.objectContaining({
+        method: 'get',
+        headers: { Authorization: 'Bearer tok-1', 'Content-Type': 'application/json' }
+      })
+    );
+    expect(out.ok).toBe(true);
+    expect(out.status).toBe(200);
+    expect(await out.text()).toBe('{"ok":true}');
+  });
+
+  test('a body is JSON-serialized onto the request', async () => {
+    const { fetchImpl, deps } = makeDeps();
+    fetchImpl.mockResolvedValue(responseOf(204, ''));
+    const port = createKeycloakAdmin(deps);
+    await port.call('put', '/users/abc', { firstName: 'A' });
+    const [, options] = fetchImpl.mock.calls[0];
+    expect(options.body).toBe(JSON.stringify({ firstName: 'A' }));
+    expect(options.method).toBe('put');
+  });
+
+  test('a 401 invalidates the minter and retries ONCE with a fresh token', async () => {
+    const { fetchImpl, minter, deps } = makeDeps();
+    minter.getToken
+      .mockResolvedValueOnce('stale')
+      .mockResolvedValueOnce('fresh');
+    fetchImpl
+      .mockResolvedValueOnce(responseOf(401, 'expired'))
+      .mockResolvedValueOnce(responseOf(200, '{"fine":1}'));
+    const port = createKeycloakAdmin(deps);
+    const out = await port.call('get', '/groups');
+    expect(minter.invalidate).toHaveBeenCalledTimes(1);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    const [, retryOptions] = fetchImpl.mock.calls[1];
+    expect(retryOptions.headers.Authorization).toBe('Bearer fresh');
+    expect(out.status).toBe(200);
+  });
+
+  test('a 401 on the RETRY is answered as-is (no infinite loop)', async () => {
+    const { fetchImpl, minter, deps } = makeDeps();
+    minter.getToken.mockResolvedValue('always-stale');
+    fetchImpl.mockResolvedValue(responseOf(401, 'expired'));
+    const port = createKeycloakAdmin(deps);
+    const out = await port.call('get', '/groups');
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(out.status).toBe(401);
+  });
+
+  test('a failed mint surfaces as the historical 502', async () => {
+    const { minter, deps } = makeDeps();
+    minter.getToken.mockRejectedValue(new Error('all endpoints failed: ECONNREFUSED'));
+    const port = createKeycloakAdmin(deps);
+    await expect(port.call('get', '/users')).rejects.toMatchObject({
+      statusCode: 502,
+      message: expect.stringContaining('service account token failed')
+    });
+  });
+
+  test('invalidateTokenCache reaches the lazily-built minter (no-op before first use)', async () => {
+    const { fetchImpl, minter, deps } = makeDeps();
+    fetchImpl.mockResolvedValue(responseOf(200, '{}'));
+    const port = createKeycloakAdmin(deps);
+    port.invalidateTokenCache(); // no minter yet — must not throw or build one
+    expect(minter.invalidate).not.toHaveBeenCalled();
+    expect(deps.createMinter).not.toHaveBeenCalled();
+    await port.call('get', '/x');
+    port.invalidateTokenCache();
+    expect(minter.invalidate).toHaveBeenCalledTimes(1);
+  });
+});

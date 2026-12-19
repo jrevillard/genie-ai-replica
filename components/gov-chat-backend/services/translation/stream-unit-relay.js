@@ -74,23 +74,19 @@ function createStreamUnitRelay({ res, translator, targetLanguage, queryId, signa
   const scheduleUnitTranslation = (content, separator) => {
     translationChain = translationChain.then(async () => {
       if (res.writableEnded) return;
-      if (signal?.aborted) {
-        // The leg aborted after the unit was scheduled (a deadline terminal
-        // that flushes with the response still open, a stream that broke
-        // between commits): the unit goes out in English rather than being
-        // dropped — the answer keeps its tail. The translator is not asked
-        // (#2940), and on a broken stream writeChunk no-ops on the ended
-        // response. The failure latch is untouched: an abort is not a
-        // translation failure.
-        writeChunk(`${content}${separator}`);
-        return;
-      }
-      if (failed) {
-        // The translation failed for an earlier unit: the answer stays in
-        // English for the remainder, so the unit goes out as it is. The
-        // translator is not asked again — from here on the answer is the
-        // English stream, and a unit that came back translated would
-        // disagree with the ones around it.
+      if (signal?.aborted || failed) {
+        // The unit goes out in English rather than being dropped or
+        // translated. Two reasons share the same answer:
+        //   - the leg aborted after the unit was scheduled (a deadline
+        //     terminal that flushes with the response still open, a stream
+        //     that broke between commits): the answer keeps its tail, and
+        //     the translator is not asked (#2940); the failure latch is
+        //     untouched — an abort is not a translation failure;
+        //   - the translation failed for an earlier unit: the answer stays
+        //     in English for the remainder — the translator is not asked
+        //     again, and a unit that came back translated would disagree
+        //     with the ones around it.
+        // writeChunk no-ops once the response has ended.
         writeChunk(`${content}${separator}`);
         return;
       }

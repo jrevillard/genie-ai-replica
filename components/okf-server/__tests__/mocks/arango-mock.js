@@ -286,9 +286,10 @@ function missingCollectionBindParams(text, bindVars) {
 
 /**
  * The VALUE-bind counterpart (#2899): the `@name` placeholders a query text
- * declares (single sigil, NOT inside a string literal) that the binds do not
- * cover. String literals are stripped first — the engine does not read binds
- * inside `'a@b.c'`, so an email literal must not read as a placeholder.
+ * declares (single sigil, NOT inside a string literal or a // comment) that
+ * the binds do not cover. Literals (single- AND double-quoted) and `//`
+ * comments are stripped first — the engine does not read binds inside
+ * `'a@b.c'`, `"a@b.c"` or a trailing note, so none may read as a placeholder.
  * Exported once here so the bind-coverage helper and this refusal cannot
  * drift apart (the same principle as missingCollectionBindParams).
  *
@@ -298,7 +299,9 @@ function missingCollectionBindParams(text, bindVars) {
  */
 function missingValueBindParams(text, bindVars) {
   const vars = bindVars || {};
-  const stripped = String(text || '').replace(/'(?:[^'\\]|\\.)*'/g, "''");
+  const stripped = String(text || '')
+    .replace(/(['"])(?:\\.|(?!\1)[^\\])*?\1/g, "''")
+    .replace(/(^|\s)\/\/[^\n]*/g, '$1');
   const missing = [];
   for (const m of stripped.matchAll(/(?<!@)@([A-Za-z_][A-Za-z0-9_]*)/g)) {
     if (!Object.prototype.hasOwnProperty.call(vars, m[1]) && !missing.includes(m[1])) missing.push(m[1]);

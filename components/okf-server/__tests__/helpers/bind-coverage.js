@@ -19,21 +19,11 @@
 const { missingValueBindParams } = require('../mocks/arango-mock');
 
 /**
- * The VALUE placeholders a query text declares, deduplicated, in first-seen
- * order. String literals are stripped first (the engine does not read binds
- * inside `'a@b.c'`).
- * @param {string} queryText
- * @returns {string[]} placeholder names, without the sigil
- */
-function valuePlaceholders(queryText) {
-  const stripped = String(queryText || '').replace(/'(?:[^'\\]|\\.)*'/g, "''");
-  return [...new Set([...stripped.matchAll(/(?<!@)@([A-Za-z_][A-Za-z0-9_]*)/g)].map((m) => m[1]))];
-}
-
-/**
  * The declared placeholders the given bindVars do NOT cover — the set the
  * engine would refuse the query over. Suites assert `toEqual([])`; the same
- * check runs for every mock-ridden suite inside defaultQuery itself.
+ * check runs for every mock-ridden suite inside defaultQuery itself. The
+ * placeholder EXTRACTION (literals and // comments stripped first) lives in
+ * the mock, once.
  * @param {string} queryText
  * @param {object} bindVars
  * @returns {string[]}
@@ -81,4 +71,4 @@ function queryShapeOf(q, bindVars) {
   };
 }
 
-module.exports = { valuePlaceholders, unboundValuePlaceholders, captureQueries, queryShapeOf };
+module.exports = { unboundValuePlaceholders, captureQueries, queryShapeOf };

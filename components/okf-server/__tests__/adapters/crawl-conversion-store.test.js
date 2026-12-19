@@ -14,6 +14,7 @@ const { createCrawlConversionStore } = require('../../src/adapters/arangodb/craw
 const runLease = require('../../lib/run-lease');
 
 const TERMINAL = ['failed', 'served', 'cancelled'];
+const FIELD = runLease.LEASE_FIELD.CONVERSION;
 
 // the REAL clauses (lib/run-lease's) — the same objects production passes
 // (src/domain/crawl-conversion/service.js), so the bind pins validate against
@@ -61,14 +62,20 @@ describe('adapters/arangodb crawl-conversion-store', () => {
   test('sweepInterrupted: the terminal enumeration + the caller lease rule ride every variant', async () => {
     const { issued, store } = make();
     const staleBefore = '2026-12-18T00:00:00Z';
-    // the REAPER variant (sweepStrands): the real reap predicate binds only staleBefore
+    // FIELD = production's lease field (module scope)
+    // the REAPER variant (sweepStrands, service.js:536): the real reap predicate
+    // binds only staleBefore
     await store.sweepInterrupted(TERMINAL, {
-      leaseClauses: [`FILTER ${runLease.leaseReapPredicate('r', 'conversion_lease')}`],
+      leaseClauses: [`FILTER ${runLease.leaseReapPredicate('r', FIELD)}`],
       bindVars: { staleBefore }
     });
-    // the HEAL variant (healStrandedConversions): the stale predicate + the held set
+    // the HEAL variant (healStrandedConversions, service.js:558): the stale
+    // predicate AND the started_at conjunct + the held set
     await store.sweepInterrupted(TERMINAL, {
-      leaseClauses: ['FILTER r._key NOT IN @held', `FILTER ${runLease.leaseStalePredicate('r', 'conversion_lease')}`],
+      leaseClauses: [
+        'FILTER r._key NOT IN @held',
+        `FILTER ${runLease.leaseStalePredicate('r', FIELD)} && r.${FIELD}.at >= r.conversion.started_at`
+      ],
       bindVars: { staleBefore, held: ['r1'] },
       failure: { error: 'boom' }
     });
@@ -105,9 +112,9 @@ describe('adapters/arangodb crawl-conversion-store', () => {
     const claim = clauseStub(runLease.leaseClaimAql);
     const release = clauseStub(runLease.leaseDocReleaseAql);
     const renew = clauseStub(runLease.leaseRenewAql);
-    await store.leaseClaim('r1', 'conversion_lease', claim);
-    await store.leaseRelease('r1', 'conversion_lease', release);
-    await store.leaseRenew(['r1', 'r2'], 'conversion_lease', renew);
+    await store.leaseClaim('r1', FIELD, claim);
+    await store.leaseRelease('r1', FIELD, release);
+    await store.leaseRenew(['r1', 'r2'], FIELD, renew);
     expect(issued).toHaveLength(3);
     expect(issued[0].bindVars).toEqual({
       repo_id: 'r1',

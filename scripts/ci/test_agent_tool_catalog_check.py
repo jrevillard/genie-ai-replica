@@ -12,8 +12,8 @@ script as the pipeline does — a subprocess over a fixture tree — and
 assert its exit code and its own words.
 """
 
+import importlib.util
 import json
-import re
 import subprocess
 import sys
 from pathlib import Path
@@ -21,6 +21,14 @@ from pathlib import Path
 SCRIPT = Path(__file__).with_name("agent-tool-catalog-check.py")
 REPO_ROOT = Path(__file__).parents[2]
 KIND_SOURCE = REPO_ROOT / "components/agent-service/agent/kernel_contracts.py"
+
+
+def _load_gate():
+    """The gate module itself, for assertions over its own readers."""
+    spec = importlib.util.spec_from_file_location("agent_tool_catalog_check", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def _fixture(tmp_path, catalog_kinds, kind_source_override=None, template_text=None):
@@ -77,23 +85,39 @@ def test_a_kind_outside_the_vocabulary_fails(tmp_path):
 def test_the_vocabulary_follows_kernel_contracts_not_a_hand_copy(tmp_path):
     # The SAME catalog against the unmutated source refuses the probe
     # kind. The probe is invented (not a real kind) and read back through
-    # the SAME parse the gate uses, so the test survives unrelated
-    # vocabulary growth or reformatting of the Literal.
+    # the gate's OWN reader (the same parse the gate runs), so the test
+    # survives unrelated vocabulary growth or reformatting of the Literal.
+    gate = _load_gate()
     probe = "ci_probe_kind"
     source = KIND_SOURCE.read_text()
-    literal = re.search(r"ToolKind\s*=\s*Literal\[(.*?)\]", source, re.S)
-    assert literal, "the ToolKind literal vanished from kernel_contracts.py"
-    assert probe not in re.findall(r"['\"]([^'\"]+)['\"]", literal.group(1))
+    assert probe not in gate.read_kind_vocabulary(source)
     result = _run(tmp_path, [probe])
     assert result.returncode != 0
 
     # ...and the gate accepts it the moment the DEFINITION declares it —
     # proof the gate reads the file, not a copied tuple. The mutated
-    # source appends INSIDE the literal, whatever its formatting.
-    mutated = source[: literal.end(1)] + f', "{probe}"' + source[literal.end(1) :]
-    assert mutated != source
+    # source appends INSIDE the literal (just before its closing bracket,
+    # found by index — formatting-independent), and the acceptance is
+    # asserted through the gate's own reader.
+    insert_at = source.index("]", source.index("ToolKind"))
+    mutated = source[:insert_at] + f', "{probe}"' + source[insert_at:]
+    assert probe in gate.read_kind_vocabulary(mutated)
     result = _run(tmp_path, [probe], kind_source_override=mutated)
     assert result.returncode == 0
+
+
+def test_an_unreadable_egress_vocabulary_is_refused(tmp_path):
+    # The egress classes ride the SAME one-reading-cannot-drift rule as
+    # the kinds: a source without its EGRESS_* constants cannot hold the
+    # catalog to the loader's vocabulary, so the gate refuses loudly.
+    gate = _load_gate()
+    source = KIND_SOURCE.read_text()
+    assert gate.read_egress_vocabulary(source)  # the real source parses
+    stripped = "\n".join(line for line in source.split("\n") if "EGRESS_" not in line)
+    assert gate.read_egress_vocabulary(stripped) is None
+    result = _run(tmp_path, ["retrieval"], kind_source_override=stripped)
+    assert result.returncode != 0
+    assert "egress vocabulary" in result.stderr
 
 
 def test_a_web_search_merge_that_declares_kind_is_refused(tmp_path):

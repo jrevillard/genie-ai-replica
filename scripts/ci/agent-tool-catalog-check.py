@@ -21,11 +21,12 @@ render merges; THIS gate holds the shipped file
 (charts/genieai-assets/files/agent-tool-catalog.json) and the sub-tier's
 web entry to the same rule, so the drift dies in CI before any render.
 
-The kind vocabulary is READ from the loader's own type, never copied: a
-kind added to or removed from ToolKind would otherwise leave this gate
-green while the loader refuses the catalog WHOLE (every run 503s). A
-copy that can drift is the one defect a second declaration exists to
-prevent — the definition file is the one reading that cannot.
+The kind vocabulary and the egress classes are READ from the loader's
+own source, never copied: a kind added to or removed from ToolKind, or
+an egress class renamed in the EGRESS_* constants, would otherwise leave
+this gate green while the loader refuses the catalog WHOLE (every run
+503s). A copy that can drift is the one defect a second declaration
+exists to prevent — the definition file is the one reading that cannot.
 
 Usage:
     agent-tool-catalog-check.py [KIND_SOURCE CATALOG AGENT_TEMPLATE]
@@ -47,7 +48,18 @@ KIND_SOURCE = Path("components/agent-service/agent/kernel_contracts.py")
 CATALOG = Path("charts/genieai-assets/files/agent-tool-catalog.json")
 AGENT_TEMPLATE = Path("charts/genieai-umbrella/templates/services/agent-service.yaml")
 
-EGRESS_CLASSES = ("internal", "open_web", "external")
+def read_egress_vocabulary(source: str) -> tuple:
+    """The egress classes, from the EGRESS_* constants in the loader's source.
+
+    kernel_contracts.py is the vocabulary's ONE home (the loader
+    components/agent-service/agent/sources.py imports these constants), so
+    the gate reads them the same way it reads ToolKind. None when no
+    constant can be read — same loud refusal.
+    """
+    egress_match = re.findall(r'EGRESS_\w+\s*=\s*["\']([^"\']+)["\']', source)
+    if not egress_match:
+        return None
+    return tuple(egress_match)
 
 
 def read_kind_vocabulary(source: str) -> tuple:
@@ -62,7 +74,7 @@ def read_kind_vocabulary(source: str) -> tuple:
     return tuple(re.findall(r"['\"]([^'\"]+)['\"]", kinds_match.group(1)))
 
 
-def catalog_violations(catalog: dict, tool_kinds: tuple) -> list:
+def catalog_violations(catalog: dict, tool_kinds: tuple, egress_classes: tuple) -> list:
     """Every declaration-discipline violation the catalog carries."""
     bad = []
     if catalog.get("version") != 2:
@@ -122,7 +134,7 @@ def catalog_violations(catalog: dict, tool_kinds: tuple) -> list:
         egress = entry.get("egress")
         if egress is None:
             bad.append(f"entry {name!r} declares no egress class")
-        elif egress not in EGRESS_CLASSES:
+        elif egress not in egress_classes:
             bad.append(f"entry {name!r} declares the unknown egress class {egress!r}")
         elif egress == "external":
             bad.append(f"entry {name!r} declares the external egress class: no pack declares it yet")
@@ -150,22 +162,32 @@ def main(argv) -> int:
     else:
         kinds_path, catalog_path, template_path = KIND_SOURCE, CATALOG, AGENT_TEMPLATE
 
-    # The kind vocabulary is READ from the loader's own type, never copied:
-    # a kind added to or removed from ToolKind would otherwise leave this
-    # gate green while the loader refuses the catalog WHOLE (every run 503s).
-    kinds = read_kind_vocabulary(kinds_path.read_text())
+    kind_source = kinds_path.read_text()
+    kinds = read_kind_vocabulary(kind_source)
     if kinds is None:
-        sys.exit(
+        print(
             f"cannot read the ToolKind vocabulary from {kinds_path} — the gate "
-            "cannot hold the catalog to a vocabulary it cannot see"
+            "cannot hold the catalog to a vocabulary it cannot see",
+            file=sys.stderr,
         )
+        return 1
+    egress_classes = read_egress_vocabulary(kind_source)
+    if egress_classes is None:
+        print(
+            f"cannot read the egress vocabulary (EGRESS_* constants) from {kinds_path} — the gate "
+            "cannot hold the catalog to a vocabulary it cannot see",
+            file=sys.stderr,
+        )
+        return 1
     catalog = json.loads(catalog_path.read_text())
-    bad = catalog_violations(catalog, kinds)
+    bad = catalog_violations(catalog, kinds, egress_classes)
     if bad:
-        sys.exit("tool-catalog declaration discipline violated: " + "; ".join(bad))
+        print("tool-catalog declaration discipline violated: " + "; ".join(bad), file=sys.stderr)
+        return 1
     violation = web_search_merge_violation(template_path.read_text())
     if violation:
-        sys.exit(violation)
+        print(violation, file=sys.stderr)
+        return 1
     print(
         "tool-catalog declaration discipline:",
         len(catalog.get("tools", [])),

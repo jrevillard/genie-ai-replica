@@ -4612,11 +4612,16 @@ describe('the jest worker-memory cap contract (#1419)', () => {
 // renamed invocation would otherwise leave chart:lint green with no
 // declaration-discipline audit at all.
 describe('chart:lint runs the tool-catalog gate and its pytest sibling (#2854)', () => {
-  test('the chart:lint job invokes the gate and its pytest sibling', () => {
+  // The real CI file through the same extractor the shell gates use.
+  const ciBlocks = () => {
     const content = fs.readFileSync(path.join(ROOT, '.gitlab-ci.yml'), 'utf-8');
     const { blocks, errors } = extractCiShellBlocks(content);
     expect(errors).toEqual([]);
-    const scriptCmds = blocks
+    return blocks;
+  };
+
+  test('the chart:lint job invokes the gate and its pytest sibling', () => {
+    const scriptCmds = ciBlocks()
       .filter((b) => b.owner === 'chart:lint')
       .flatMap((b) => b.text.split('\n').map((line) => line.trim()));
     expect(scriptCmds).toContain('python3 scripts/ci/agent-tool-catalog-check.py');

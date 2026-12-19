@@ -203,9 +203,12 @@ beforeEach(() => {
     queryService.setConversationStore(
       require('../../src/adapters/arangodb/conversation-store').createConversationStore({ getDb: () => mockDb })
     );
+<<<<<<< HEAD
     // The SAME isolated registry: the client instance query-service holds
     // is the one a test can spy on (the producer side of the posture).
     retrievalConfigClient = require('../../src/host/chat/retrieval-config-client');
+=======
+>>>>>>> origin/main
   });
 
   queryService.initialized = false;
@@ -220,9 +223,17 @@ describe('QueryService', () => {
   describe('init', () => {
     it('should wire the ports on first call', async () => {
       // The collections the service used to open now belong to their
+<<<<<<< HEAD
       // connectors (scope-catalog, query-store): init wires the ports and
       // touches no collection (the sticky-lookup index is the migrate
       // tier's, #2457).
+=======
+      // connectors (scope-catalog, query-store): init wires the ports. Its
+      // ONE collection touch is the sticky-lookup index ensure (#2434), an
+      // idempotent boot step no adapter can own (it must run before the
+      // first read).
+      expect(mockDb.collection.mock.calls.map((c) => c[0])).toEqual(['queries']);
+>>>>>>> origin/main
       for (const method of ['saveQuery', 'updateQuery', 'findQuery', 'removeQuery']) {
         expect(queryService.queryStore[method]).toEqual(expect.any(Function));
       }
@@ -253,8 +264,31 @@ describe('QueryService', () => {
       expect(mockQueriesCollection.ensureIndex).not.toHaveBeenCalled();
     });
 
+<<<<<<< HEAD
     it('the migrate-tier DDL and the 002 migration declare the SAME index — ensureIndex-by-name silently keeps a mismatch', async () => {
       const ddl = require('../../scripts/provision/ddl/backend');
+=======
+    it('a failed index ensure degrades to a warn — a boot never crashes for an index', async () => {
+      // Re-run THIS instance's boot: a fresh module (isolateModules) would
+      // carry no injected connectors, and init() rightly refuses that.
+      queryService.initialized = false;
+      mockQueriesCollection.ensureIndex.mockRejectedValueOnce(new Error('arango down'));
+      await expect(queryService.init()).resolves.toBeUndefined();
+      expect(queryService.initialized).toBe(true);
+      const { logger } = require('../../shared-lib');
+      expect(logger.warn).toHaveBeenCalledWith(
+        'QueryService.sticky_index_ensure_failed — sticky lookups full-scan until next boot (a server-side build may still be completing; the next boot confirms)',
+        expect.objectContaining({ error: 'arango down' })
+      );
+    });
+
+    it('the boot ensure and the 002 migration declare the SAME index — ensureIndex-by-name silently keeps a mismatch', async () => {
+      const bootCall = mockQueriesCollection.ensureIndex.mock.calls
+        .map((c) => c[0])
+        .find((d) => d && d.name === 'idx_queries_sessionId_userId_timestamp');
+      expect(bootCall).toBeTruthy();
+      const migration = require('../../scripts/migrations/002-create-indexes');
+>>>>>>> origin/main
       const captured = [];
       const fakeDb = {
         collection: (name) => ({
@@ -315,6 +349,25 @@ describe('QueryService', () => {
       queryService.setChatHistoryService(mockSvc);
       expect(queryService.chatHistoryService).toBe(mockSvc);
     });
+<<<<<<< HEAD
+=======
+
+    it.each(['createConversationFromQuery', 'linkQueryToConversation', 'findMessagesForQuery'])(
+      'should refuse a chat history service missing %s',
+      (missing) => {
+        const port = {
+          createConversationFromQuery: jest.fn(),
+          linkQueryToConversation: jest.fn(),
+          findMessagesForQuery: jest.fn()
+        };
+        delete port[missing];
+        expect(() => queryService.setChatHistoryService(port)).toThrow(
+          new RegExp(`chat-history does not implement the port \\(${missing}\\)`)
+        );
+      }
+    );
+  });
+>>>>>>> origin/main
 
     it.each(['createConversationFromQuery', 'linkQueryToConversation', 'findMessagesForQuery'])(
       'should refuse a chat history service missing %s',
@@ -381,6 +434,7 @@ describe('QueryService', () => {
       expect(result).toBeDefined();
     });
 
+<<<<<<< HEAD
     it('maps the driver 1202 to a typed NotFoundError (#2446)', async () => {
       // The route's ownership gate read the doc; the write re-fetches it.
       // A doc purged in between surfaces as the driver's 1202 — the missing
@@ -403,6 +457,8 @@ describe('QueryService', () => {
     });
   });
 
+=======
+>>>>>>> origin/main
   describe('updateQueryResponseTime', () => {
     it('should update response time', async () => {
       mockQueriesCollection.update.mockResolvedValueOnce({
@@ -1895,10 +1951,15 @@ describe('QueryService', () => {
       expect(result._key).toBe('link-1');
     });
 
+<<<<<<< HEAD
     it('should use default options when not provided', async () => {
       mockDb.query
         .mockResolvedValueOnce(createMockCursor([{ _key: 'msg-1', conversationId: 'conv-1' }]))
         .mockResolvedValueOnce(createMockCursor([1]));
+=======
+    it('forwards the caller options untouched (the callee owns the defaults)', async () => {
+      mockDb.query.mockResolvedValueOnce(createMockCursor([{ _key: 'msg-1', conversationId: 'conv-1' }]));
+>>>>>>> origin/main
       await queryService.linkQueryToMessage('query-1', 'msg-1');
       // The defaults belong to the callee (linkQueryToConversation): the BFF
       // forwards the options bag untouched, so a confidence of 0 survives.
@@ -2258,6 +2319,7 @@ describe('QueryService', () => {
       expect(result).toEqual([]);
     });
   });
+<<<<<<< HEAD
 
   describe('pickUserText', () => {
     const logger = require('../../shared-lib').logger;
@@ -2935,4 +2997,6 @@ describe('the posture resolution → the agent scope (the producer seam)', () =>
     expect(posture.available).toBe(false);
     expect(queryService.buildAgentCallerContext({ context: {} }, posture).requested_graph_names).toEqual([]);
   });
+=======
+>>>>>>> origin/main
 });

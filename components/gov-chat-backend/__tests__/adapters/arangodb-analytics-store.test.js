@@ -177,11 +177,16 @@ describe('adapters/arangodb analytics-store — dashboard aggregate', () => {
     await createAnalyticsStore({ getDb: () => db }).summarizeDashboard('a', 'b');
 
     const [query] = db.query.mock.calls[0];
+<<<<<<< HEAD
     // Without the window filter the aggregate averages the whole history.
     // The one-pass COLLECT (#2678) scans the collection once, so the window
     // filter sits on that scan, before the grouping.
     const topQueries = query.slice(query.indexOf('LET topQueriesData'), query.indexOf('topQueries: topQueriesData'));
     expect(topQueries).toContain('FILTER a.timestamp >= @startDate AND a.timestamp <= @endDate');
+=======
+    // Without the window filters the inner loop averages the whole history.
+    expect(query).toContain('FILTER q.timestamp >= @startDate AND q.timestamp <= @endDate');
+>>>>>>> origin/main
   });
 
   it('passes the aggregate row through unchanged', async () => {
@@ -214,6 +219,7 @@ describe('adapters/arangodb analytics-store — activity series', () => {
     expect(bindVars).toEqual({ startDate: 's', endDate: 'e', dateFormat });
     expect(query).toContain('FOR q IN queries');
     expect(query).toContain('DATE_FORMAT(q.timestamp, @dateFormat)');
+<<<<<<< HEAD
     expect(query).toContain('FOR u IN groups[*].q');
     expect(query).toContain('u.userId != null AND u.userId != ""');
     expect(query).toContain('RETURN DISTINCT u.userId');
@@ -242,6 +248,9 @@ describe('adapters/arangodb analytics-store — activity series', () => {
       'FOR u IN groups[*].q\n          FILTER u.userId != null AND u.userId != ""\n          RETURN DISTINCT'
     );
     expect(query).toContain('totalQueries = LENGTH(groups)');
+=======
+    expect(query).toContain('UNIQUE(groups[*].q.userId)');
+>>>>>>> origin/main
   });
 });
 

@@ -97,7 +97,14 @@ function createCatalogStore({ getDb }) {
       // A probe: no cause, there is no race to name.
       throw notFoundOr(error, `${label} ${key} not found`);
     }
+<<<<<<< HEAD
     // A missing row reads back as undefined (arangojs).
+=======
+    // Belt-and-braces: the arangojs driver raises an absence error, which the
+    // catch above turns into this same NotFoundError. The guard stays because a
+    // driver that resolved an absence silently would report it as an existing
+    // record.
+>>>>>>> origin/main
     if (!document) throw new NotFoundError(`${label} ${key} not found`);
     return document;
   };
@@ -394,7 +401,12 @@ function createCatalogStore({ getDb }) {
       return documentOr404(COLLECTIONS.SERVICES, strictKey(serviceKey, COLLECTIONS.SERVICES, 'Service'), 'Service');
     },
 
+<<<<<<< HEAD
     // The collection and the field are literal on purpose: no dynamic AQL.
+=======
+    // The collection and the field are literal on purpose: an interpolated
+    // name becomes a bind value, and a bind value is not a collection name.
+>>>>>>> origin/main
     async findCategoryTranslations(categoryKey) {
       return all(aql`
         FOR trans IN serviceCategoryTranslations
@@ -415,7 +427,11 @@ function createCatalogStore({ getDb }) {
       const categoryKey = strictKey(categoryId, COLLECTIONS.SERVICE_CATEGORIES, 'Category');
       const { replace = false } = options || {};
       return upsertTranslations(
+<<<<<<< HEAD
         COLLECTIONS.SERVICE_CATEGORY_TRANSLATIONS,
+=======
+        'serviceCategoryTranslations',
+>>>>>>> origin/main
         'serviceCategoryId',
         categoryKey,
         translations,
@@ -517,8 +533,13 @@ function createCatalogStore({ getDb }) {
           COLLECTIONS.SERVICE_TRANSLATIONS_EDGE,
           COLLECTIONS.CATEGORY_SERVICES,
           COLLECTIONS.SERVICES,
+<<<<<<< HEAD
           COLLECTIONS.SERVICE_CATEGORY_TRANSLATIONS,
           COLLECTIONS.SERVICE_CATEGORY_TRANSLATIONS_EDGE,
+=======
+          'serviceCategoryTranslations',
+          'serviceCategoryTranslationsEdge',
+>>>>>>> origin/main
           COLLECTIONS.SERVICE_CATEGORIES
         ],
         async (trx) => {

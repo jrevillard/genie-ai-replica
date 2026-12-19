@@ -13,39 +13,36 @@ jest.mock('../shared-lib/db-connection-service', () => {
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
 jest.mock('../services/audit-service', () => ({ writeAudit: jest.fn().mockResolvedValue(null) }));
-jest.mock('../services/producer-service', () => ({
-  // D4: only the propagation surface is touched by this controller; mocking
-  // keeps the suite off producer-service's heavy require chain.
-  propagateRestrictedToSources: jest.fn(async (repo_id, restricted) => ({
-    repo_id,
-    restricted,
-    patched: [],
-    failed: [],
-    gone: [],
-    total: 0
-  }))
-}));
-jest.mock('../services/keycloak-access-service', () => ({
-  isConfigured: jest.fn(() => true),
-  usersWithAttribute: jest.fn(async () => []),
-  roleMembers: jest.fn(async () => ({ users: [], groups: [] })),
-  searchUsers: jest.fn(async () => []),
-  countUsers: jest.fn(async () => 0),
-  findUserByUsername: jest.fn(),
-  usersMatching: jest.fn(async () => []),
-  userScopes: jest.fn(() => []),
-  setUserScopes: jest.fn(),
-  ensureRole: jest.fn(),
-  ensureGroup: jest.fn(),
-  findGroupByName: jest.fn(),
-  setGroupRole: jest.fn()
+jest.mock('../src/domain/keycloak-access/service', () => ({
+  createKeycloakAccess: () => ({
+    isConfigured: jest.fn(() => true),
+    usersWithAttribute: jest.fn(async () => []),
+    roleMembers: jest.fn(async () => ({ users: [], groups: [] })),
+    searchUsers: jest.fn(async () => []),
+    countUsers: jest.fn(async () => 0),
+    findUserByUsername: jest.fn(),
+    usersMatching: jest.fn(async () => []),
+    userScopes: jest.fn(() => []),
+    setUserScopes: jest.fn(),
+    ensureRole: jest.fn(),
+    ensureGroup: jest.fn(),
+    findGroupByName: jest.fn(),
+    setGroupRole: jest.fn()
+  })
 }));
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
+<<<<<<< HEAD
 const { createDriver } = require('./helpers/controller-driver');
 const kc = require('../services/keycloak-access-service');
 const holdersService = require('../services/access-holders-service');
 const controller = require('../controllers/access-controller');
+=======
+const kc = require('../src/host/composition').keycloakAccess;
+const composition = require('../src/host/composition');
+const holdersService = composition.holdersService;
+const controller = composition.createAccessController();
+>>>>>>> origin/main
 
 const REPO = 'acc-0000-0000-0000-000000000001';
 const notFound = () => {
@@ -147,7 +144,15 @@ describe('access-controller.getAccessUsers — the grant picker directory', () =
 });
 
 describe('access-controller.putAccess — the restriction toggle (6-1c)', () => {
-  const producerService = require('../services/producer-service');
+  const producerService = require('../src/host/composition').producerService;
+  jest.spyOn(producerService, 'propagateRestrictedToSources').mockImplementation(async (repo_id, restricted) => ({
+    repo_id,
+    restricted,
+    patched: [],
+    failed: [],
+    gone: [],
+    total: 0
+  }));
   const { writeAudit } = require('../services/audit-service');
 
   test('merges restricted into the existing ACL and audits', async () => {

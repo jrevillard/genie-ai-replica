@@ -56,6 +56,7 @@ class RepoError extends Error {
 }
 
 /** Strip Arango internals; repo_id already carries identity (it IS _key). */
+<<<<<<< HEAD
 function toResponse(doc, stripLease) {
   if (!doc) return null;
   // #2625 - the CONVERSION lease is stripped by the SHARED vocabulary (the
@@ -64,6 +65,11 @@ function toResponse(doc, stripLease) {
   // instance id has no business leaving the host. The vocabulary arrives by
   // injection (the domain imports no legacy helper).
   const out = stripLease ? stripLease({ ...doc }) : { ...doc };
+=======
+function toResponse(doc) {
+  if (!doc) return null;
+  const out = { ...doc };
+>>>>>>> origin/main
   delete out._id;
   delete out._rev;
   delete out._key;
@@ -79,9 +85,12 @@ function toResponse(doc, stripLease) {
   // run (the container id). It is the service's own liveness signal, not the
   // caller's business, and the instance id has no business leaving the host.
   delete out.topic_links_heartbeat;
+<<<<<<< HEAD
   // #2482 - so is the ACCESS VERSION: the server-side cache stamp that tells
   // the replicas the access state moved. Not the caller's business.
   delete out.access_version;
+=======
+>>>>>>> origin/main
   return out;
 }
 
@@ -137,16 +146,23 @@ const SUMMARY_FIELDS = [
  * context-specific and the summary is context-free; the server applies it on
  * the bound paths.
  */
+<<<<<<< HEAD
 function toSummary(doc, assessAvailability, stripLease) {
+=======
+function toSummary(doc, assessAvailability) {
+>>>>>>> origin/main
   if (!doc) return null;
   const out = {};
   for (const k of SUMMARY_FIELDS) {
     if (doc[k] !== undefined) out[k] = doc[k];
   }
+<<<<<<< HEAD
   // The CONVERSION lease is internal and never leaves the server (the same
   // rule toResponse applies to the full document). The projection does not
   // carry it; the strip is the belt to that braces.
   if (stripLease) stripLease(out);
+=======
+>>>>>>> origin/main
   if (out.head) {
     // #2191 (live-measured on the first deploy): `head` carried the whole
     // computed head — per_field alone is ~143 KB and the embedding vector

@@ -25,11 +25,16 @@
 // THROWS — the keep-soft (non-fatal) semantics are carried HERE.
 
 const { assertPort } = require('../port-check');
+<<<<<<< HEAD
 const { PORT_MEMBERS } = require('../../ports/crawl-conversion-store');
 const { PORT_MEMBERS: STREAM_PORT_MEMBERS } = require('../../ports/crawl-source-stream');
 
 // The cross-replica lease vocabulary (#2482): the shared primitives name every
 // rule once, so the shim's writer and the sweep's reader cannot drift.
+=======
+
+const PORT_MEMBERS = ['patchConversionRecord', 'stampSourceRow', 'sweepInterrupted', 'fetchRepoDoc'];
+>>>>>>> origin/main
 
 /** Serialized-bytes budget per import flush (mirrors the old client logic). */
 const BATCH_BYTES = 4 * 1024 * 1024;
@@ -226,8 +231,12 @@ function failedConversionRecord(err, extra = {}) {
  *   identity: object, logger: object, withSpan: Function, dlog: Function,
  *   reserveConversion: Function, releaseConversion: Function,
  *   acquireSlot: Function, releaseSlot: Function, slotStats: Function,
+<<<<<<< HEAD
  *   claimSweep: Function, releaseSweep: Function, heldRuns: Function,
  *   maxSourceBytes: Function, config: object}} deps
+=======
+ *   claimSweep: Function, maxSourceBytes: Function, config: object}} deps
+>>>>>>> origin/main
  */
 function createCrawlConversionService(deps) {
   const {
@@ -245,6 +254,7 @@ function createCrawlConversionService(deps) {
     releaseSlot,
     slotStats,
     claimSweep,
+<<<<<<< HEAD
     releaseSweep,
     heldRuns,
     // The lease vocabulary (#2482): the shared AQL/predicate helpers of
@@ -625,6 +635,33 @@ function createCrawlConversionService(deps) {
       // The RE-SWEEP is armed whatever the boot sweep did: it is the only
       // mechanism that closes a strand whose holder died LATER.
       scheduleStrandResweep();
+=======
+    maxSourceBytes,
+    config
+  } = deps;
+  assertPort(store, 'crawl-conversion-store', PORT_MEMBERS);
+  assertPort(stream, 'crawl-source-stream', ['open', 'downloadToTempFile', 'iteratePages', 'readFile', 'unlinkQuiet']);
+
+  /**
+   * One-time sweep: jobs interrupted by a server restart are marked failed.
+   * Called at startup or lazily on the first startConversion call. In-process
+   * live runners are never touched (a restarted process has an empty
+   * registry by definition). The once-per-process latch is the shim's
+   * (claimSweep — claimed BEFORE the await, the legacy shape).
+   *
+   * The record it writes is the ONE failed-record vocabulary
+   * (failedConversionRecord): status, stage, error, code and summary: null —
+   * a failed record carries no result, so the previous run's counts must not
+   * survive beside the failure. The sweep is ONE AQL statement and cannot call
+   * the helper, so its fields are spelled out in the adapter's query.
+   */
+  async function sweepInterruptedOnce() {
+    if (!claimSweep()) return;
+    try {
+      await store.sweepInterrupted(TERMINAL_STATES);
+    } catch (err) {
+      logger.warn('Conversion sweep failed (non-fatal)', { error: err.message });
+>>>>>>> origin/main
     }
   }
 
@@ -654,6 +691,7 @@ function createCrawlConversionService(deps) {
       // {file}} to id-only stamping (issue #1686: one fetch, one unwrap, shared
       // with the importer and the SOURCES-BUSY gate).
       const f = await docRepo.fetchDocMeta(file_id);
+<<<<<<< HEAD
       // One SHARED coercion for both consumers (#1743): the stamp's fields
       // AND the size this returns (the cap/mode-A guard + progress total for
       // the run - job.source_size) must agree with the importer's. Deriving
@@ -664,11 +702,23 @@ function createCrawlConversionService(deps) {
         repo_id: repoId,
         file_id,
         ...fields,
+=======
+      // The metadata size doubles as the cap/mode-A guard + progress total
+      // (/download streams chunked with no content-length).
+      await store.stampSourceRow(repoId, {
+        file_id,
+        ...docRepo.docRepoFileFields(f),
+>>>>>>> origin/main
         url: safeSourceUrl(url),
         crawl_job_id: crawl_job_id || null,
         generated_at: new Date().toISOString()
       });
+<<<<<<< HEAD
       return { file_name: fields.file_name, size_bytes: fields.size_bytes };
+=======
+      const size = Number.isFinite(f.size) ? f.size : Number.isFinite(f.size_bytes) ? f.size_bytes : null;
+      return { file_name: f.file_name || null, size_bytes: size };
+>>>>>>> origin/main
     } catch (err) {
       logger.warn('Source-document stamp failed (non-fatal)', { repo_id: repoId, file_id, error: err.message });
       return null;
@@ -680,6 +730,7 @@ function createCrawlConversionService(deps) {
     dlog(
       `job start repo=${repo_id} file=${file_id} url=${url || '-'} mode=${split_mode} name=${requested_name || '-'}`
     );
+<<<<<<< HEAD
     // The token the start minted - the run must not mint a second one (a
     // changed token makes the record look like another run's).
     const startedAt = job.started_at || new Date().toISOString();
@@ -692,6 +743,10 @@ function createCrawlConversionService(deps) {
     // token exists to prevent).
     const patch = (fields) => patchConversion(repo_id, { ...fields, started_at: startedAt });
     await patch({
+=======
+    const startedAt = new Date().toISOString();
+    await patchConversion(repo_id, {
+>>>>>>> origin/main
       status: 'downloading',
       stage: 'downloading',
       requested_name,
@@ -707,6 +762,10 @@ function createCrawlConversionService(deps) {
       // here hands the record over to the crawl cleanly.
       concepts_total: null,
       error: null,
+<<<<<<< HEAD
+=======
+      started_at: startedAt,
+>>>>>>> origin/main
       finished_at: null
     });
 
@@ -763,7 +822,11 @@ function createCrawlConversionService(deps) {
         });
       batchesDone += 1;
       dlog(`flush done repo=${repo_id} batch=${batchesDone} concepts=${concepts.length} ms=${Date.now() - t0}`);
+<<<<<<< HEAD
       await patch({
+=======
+      await patchConversion(repo_id, {
+>>>>>>> origin/main
         status: 'adding',
         stage: 'adding',
         bytes_done: bytesDone,
@@ -820,7 +883,11 @@ function createCrawlConversionService(deps) {
       const dl = await stream.downloadToTempFile(repo_id, res, effectiveCap, (b) => {
         if (b >= nextProgressBytes) {
           nextProgressBytes += PROGRESS_BYTES;
+<<<<<<< HEAD
           patch({
+=======
+          patchConversion(repo_id, {
+>>>>>>> origin/main
             status: 'downloading',
             bytes_done: b,
             bytes_total: bytesTotal,
@@ -835,7 +902,11 @@ function createCrawlConversionService(deps) {
 
       // SPLIT + ADD phases read from the local temp file — no upstream socket.
       if (split_mode === 'A') {
+<<<<<<< HEAD
         await patch({ status: 'splitting', bytes_done: bytesDone, bytes_total: bytesTotal });
+=======
+        await patchConversion(repo_id, { status: 'splitting', bytes_done: bytesDone, bytes_total: bytesTotal });
+>>>>>>> origin/main
         const raw = await stream.readFile(tmpPath);
         const mega = ingest.buildMegaConcept(raw, file_id);
         if (mega.length > 0) {
@@ -854,7 +925,11 @@ function createCrawlConversionService(deps) {
         // PASS 1 splits and collects the map (bodies discarded), PASS 2 splits
         // identically, rewrites links and ingests. ONE shared iterator keeps
         // the two passes bit-identical — no split divergence, ever.
+<<<<<<< HEAD
         await patch({ status: 'splitting', bytes_done: bytesDone, bytes_total: bytesTotal });
+=======
+        await patchConversion(repo_id, { status: 'splitting', bytes_done: bytesDone, bytes_total: bytesTotal });
+>>>>>>> origin/main
 
         const pageMap = new Map(); // normalized crawl url -> concept path
         let mapIndex = 0;
@@ -885,7 +960,11 @@ function createCrawlConversionService(deps) {
           pagePaths.push({ path: conceptPath, title });
           if (pagesDone >= nextProgressPages) {
             nextProgressPages += PROGRESS_PAGES;
+<<<<<<< HEAD
             await patch({
+=======
+            await patchConversion(repo_id, {
+>>>>>>> origin/main
               status: 'splitting',
               bytes_done: bytesDone,
               bytes_total: bytesTotal,
@@ -955,7 +1034,11 @@ function createCrawlConversionService(deps) {
       // conversion completes even when the pass fails; repo.curation carries
       // the honest counters.
       if (classification) {
+<<<<<<< HEAD
         await patch({ status: 'adding', stage: 'curating' });
+=======
+        await patchConversion(repo_id, { status: 'adding', stage: 'curating' });
+>>>>>>> origin/main
         try {
           const cRepo = await store.fetchRepoDoc(repo_id);
           await ingest.runImportCuration(repo_id, cRepo, classification);
@@ -964,10 +1047,14 @@ function createCrawlConversionService(deps) {
         }
       }
 
+<<<<<<< HEAD
       // The terminal close is DURABLE and OWNERSHIP-scoped: it lands only on
       // THIS run's record (the token every write of the run carries), and a
       // write that fails twice arms the strand instead of losing it (#2524).
       const closed = await closeConversionDurably(repo_id, startedAt, {
+=======
+      await patchConversion(repo_id, {
+>>>>>>> origin/main
         status: 'done',
         stage: 'done',
         bytes_done: bytesDone,
@@ -977,6 +1064,7 @@ function createCrawlConversionService(deps) {
         // B1: per-source merge accounting (created vs exact-slug auto-merged) —
         // the wizard's Produce step renders this instead of a bare count delta.
         summary: { ...ingestSummary },
+<<<<<<< HEAD
         // A stale failure from a foreign flip must not survive a completed
         // run - the same clearing the run's start write does.
         error: null,
@@ -985,6 +1073,10 @@ function createCrawlConversionService(deps) {
       if (!closed.written && !closed.armed) {
         warnForeignClose(repo_id, 'Crawl', "the run's outcome");
       }
+=======
+        finished_at: new Date().toISOString()
+      });
+>>>>>>> origin/main
       logger.info(
         `Crawl conversion DONE repo=${repo_id} pages=${pagesDone} batches=${batchesDone} bytes=${bytesDone} (values in message — winston strips metadata)`
       );
@@ -992,6 +1084,7 @@ function createCrawlConversionService(deps) {
       logger.error(
         `Crawl conversion FAILED repo=${repo_id} code=${err.code || '-'} at_bytes=${bytesDone} pages=${pagesDone} error=${err.message}`
       );
+<<<<<<< HEAD
       // A failed run must RECORD the failure: a keep-soft write left the
       // repository reading 'running' with no worker - the exact strand #1770
       // eliminates. The durable close retries once and, if the database is
@@ -999,15 +1092,22 @@ function createCrawlConversionService(deps) {
       const closed = await closeConversionDurably(
         repo_id,
         startedAt,
+=======
+      await patchConversion(
+        repo_id,
+>>>>>>> origin/main
         failedConversionRecord(err, {
           bytes_done: bytesDone,
           pages_done: pagesDone,
           batches_done: batchesDone
         })
       );
+<<<<<<< HEAD
       if (!closed.written && !closed.armed) {
         warnForeignClose(repo_id, 'Crawl', 'the failure');
       }
+=======
+>>>>>>> origin/main
       throw err;
     } finally {
       if (tmpPath) {
@@ -1064,11 +1164,14 @@ function createCrawlConversionService(deps) {
     // the awaited window below (issue #1684).
     const settleInFlight = reserveConversion(repo_id);
 
+<<<<<<< HEAD
     // ONE token per run: the `started_at` every write of this run carries. It
     // identifies the run that owns the conversion slot, which is what the
     // terminal close is scoped to (#2524) and what the armed sweep matches
     // (#2523). The run must not mint a second one when the runner starts.
     const startedAt = new Date().toISOString();
+=======
+>>>>>>> origin/main
     const queued = {
       status: 'queued',
       stage: 'queued',
@@ -1077,7 +1180,11 @@ function createCrawlConversionService(deps) {
       split_mode,
       classification: classification || null, // TYPE INFERENCE provenance
       error: null,
+<<<<<<< HEAD
       started_at: startedAt
+=======
+      started_at: new Date().toISOString()
+>>>>>>> origin/main
     };
     // Both stages below are fail-soft in this service (the progress patch only
     // warns, the provenance stamp returns null) — neither can throw, so the
@@ -1100,9 +1207,12 @@ function createCrawlConversionService(deps) {
       // inference, zero curation, zero LLM calls; the queued record showed
       // the mode while the import never saw it).
       classification,
+<<<<<<< HEAD
       // The run's token - the runner stamps it on every write, so the record
       // keeps naming the run that owns it.
       started_at: startedAt,
+=======
+>>>>>>> origin/main
       source_size: sourceMeta && Number.isFinite(sourceMeta.size_bytes) ? sourceMeta.size_bytes : null,
       actor: actor || null
     };
@@ -1142,6 +1252,7 @@ function createCrawlConversionService(deps) {
   return {
     startConversion,
     sweepInterruptedOnce,
+<<<<<<< HEAD
     // The read-path self-heal (#2554): the repository read path closes the
     // conversion records whose holder is gone, on the read that finds them.
     healStrandedConversions,
@@ -1159,6 +1270,8 @@ function createCrawlConversionService(deps) {
     stampConversionLease,
     releaseConversionLease,
     stopLeaseHeartbeatIfIdle,
+=======
+>>>>>>> origin/main
     isTerminal,
     failedConversionRecord,
     sanitizeCrawlBody,

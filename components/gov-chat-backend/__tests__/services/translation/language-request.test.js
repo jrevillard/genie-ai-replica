@@ -1,9 +1,13 @@
 'use strict';
 
+<<<<<<< HEAD
 const {
   normalizeRequestedLanguage,
   streamingTranslationEnabled
 } = require('../../../src/domain/translation/language-request');
+=======
+const { normalizeRequestedLanguage } = require('../../../src/domain/translation/language-request');
+>>>>>>> origin/main
 
 /**
  * The canonical form of a caller-supplied language.

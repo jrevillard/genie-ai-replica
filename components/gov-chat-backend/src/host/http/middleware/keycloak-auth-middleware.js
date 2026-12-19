@@ -3,11 +3,14 @@
 const { assertPort } = require('../../../domain/port-check');
 const userProvisioningService = require('../../identity/user-provisioning-service');
 const { logger } = require('../../../../shared-lib');
+<<<<<<< HEAD
 // The marker's key is the verifier's OWN export (shared vocabulary): a bare
 // string here left both suites green while a rename silently stopped the
 // expiry probe (#1766). Read LAZILY from the LIGHT markers module inside the
 // expiry branch - requiring the auth SERVICE would pull the ESM-only jose
 // into every suite that loads the middleware.
+=======
+>>>>>>> origin/main
 
 // The token-verifier port's members. A connector that misses one is a wiring
 // defect and must surface at construction, never at the first request.
@@ -200,6 +203,7 @@ const keycloakAuthMiddleware = {
           // (or a caller bypass verifyToken), the probe still refuses to GET
           // `${issuer}/protocol/openid-connect/userinfo` for a non-configured
           // issuer.
+<<<<<<< HEAD
           const { SIGNATURE_VERIFIED_DETAIL } = require('../../../../shared-lib/keycloak-auth-markers');
           if (
             token &&
@@ -208,6 +212,9 @@ const keycloakAuthMiddleware = {
             err.details?.[SIGNATURE_VERIFIED_DETAIL] === true &&
             tokenVerifier.acceptedIssuers().includes(tokenIssuer)
           ) {
+=======
+          if (token && tokenIssuer && tokenPayload && tokenVerifier.acceptedIssuers().includes(tokenIssuer)) {
+>>>>>>> origin/main
             const statusResult = await tokenVerifier.checkAccountStatus(token, tokenIssuer);
             if (statusResult && statusResult.disabled) {
               // Update ArangoDB user to reflect disabled status

@@ -33,7 +33,7 @@ const { returnMembers } = require('./helpers/return-members');
 const db = require('../shared-lib/db-connection-service').__mockDb;
 const conceptMeta = require('../services/concept-meta-service');
 const ingestService = require('../services/ingest-service');
-const validationService = require('../services/validation-service');
+const validationService = require('../src/host/composition').validationService;
 
 function row(over = {}) {
   return {

@@ -1,42 +1,35 @@
-// Copyright (C) 2026 International Telecommunication Union (ITU)
-// SPDX-License-Identifier: Apache-2.0
-// PII service — the orchestrator-facing API (ADR-okf-021 write-path step 4d).
-// scanConcept calls the Presidio sidecar (fail-closed), UPSERTs pii_state onto
-// okf_concepts_meta (the SEED of Story 2.9.2's writer — G9/G28), and returns
-// redacted_text for the caller to persist (2.9.1 stores bodies). Also owns:
-// the publish gate (assertPiiClean, D22/ADR-okf-030), the FR-3 ingest version
-// record (sha256-derived, NOT bundle_version — 2.9.7 boundary), and the FR-28
-// document-reference shape. NFR-P2: raw PII NEVER persisted or logged — only
-// type/count summaries. MELT on every method.
+'use strict';
 
-const { aql } = require('arangojs');
-const nodeCrypto = require('node:crypto');
-const { createJobRegistry } = require('./job-registry');
-const dbService = require('../shared-lib/db-connection-service');
-const { logger } = require('../shared-lib/logger');
-const { withSpan } = require('../shared-lib/tracing');
-const { getMeter } = require('../shared-lib/metrics');
-const piiClient = require('./pii/pii-client');
-const ackCurrency = require('./pii-ack-currency');
-const auditService = require('./audit-service');
-const conceptMetaService = require('./concept-meta-service');
+// Lazy Proxy shim at the LEGACY path (MR 4pi, #2711) — the 16th slice of the
+// hexagonal carry-over. The PII hexagon lives in src/domain/pii +
+// src/adapters/arangodb/pii-store; this file is the composition root the
+// legacy consumers keep requiring. Doctrine (15 prior slices): lazy
+// then-guard, write-through MUTABLE STATIC_VALUES, ownKeys dedupe, gOPD
+// VALUE descriptors, NO bind in the get trap.
 
-const META = 'okf_concepts_meta';
-const REPOS = 'okf_repositories';
-const FILES = 'files';
+const STATIC_VALUES = {};
+let cached = null;
+const promote = (name) =>
+  function () {
+    const { svc } = build();
+    return svc[name].apply(svc, arguments);
+  };
 
-const meter = getMeter();
-const opsCounter = meter.createCounter('okf_pii_operations_total', {
-  description: 'OKF PII scan/gate/version operations'
-});
-function recordOp(operation, status) {
-  try {
-    opsCounter.add(1, { operation, status });
-  } catch {
-    /* meter no-op when observability off */
-  }
-}
+function build() {
+  if (cached) return cached;
+  const dbService = require('../shared-lib/db-connection-service');
+  const { logger } = require('../shared-lib/logger');
+  const { withSpan } = require('../shared-lib/tracing');
+  const { getMeter } = require('../shared-lib/metrics');
+  const { aql } = require('arangojs');
+  const piiClient = require('./pii/pii-client');
+  const ackCurrency = require('../src/adapters/arangodb/pii-ack-currency');
+  const auditService = require('./audit-service');
+  const { createJobRegistry } = require('../src/domain/import/job-registry');
+  const { createPiiStore } = require('../src/adapters/arangodb/pii-store');
+  const domain = require('../src/domain/pii/service');
 
+<<<<<<< HEAD
 let _db = null;
 async function getDb() {
   if (_db) return _db;
@@ -273,126 +266,21 @@ async function scanConcept(repo_id, concept_id, frontmatter = {}, body = '') {
     }
     span.setAttribute('okf.pii_state', result.pii_state);
     return result;
+=======
+  // NFR-P2: the ops counter — the recorder rides the meter no-op when
+  // observability is off (the try/catch is INSIDE the injected fn).
+  const meter = getMeter();
+  const opsCounter = meter.createCounter('okf_pii_operations_total', {
+    description: 'OKF PII scan/gate/version operations'
+>>>>>>> origin/main
   });
-}
-
-/**
- * PII INSPECT (David, 2026-09-09: every issue must be flagged, categorized
- * and described in clear language) with FINDINGS REUSE (David, 2026-09-13:
- * "the repo has been scanned already and it was scanned again — this should
- * not have scanned again; we MUST minimize the scanning").
- *
- * The occurrences are PERSISTED on the concept meta doc — SPANS ONLY
- * ({where,type,start,end,score}); the flagged VALUES themselves are never at
- * rest (NFR-P2 preserved: the excerpts are re-sliced server-side from the
- * concept's own stored content on every serve, exactly as the live path does).
- * The cache key is the content signature (sha1 of the flattened frontmatter +
- * body): unchanged content → ZERO Presidio work; edited content → one fresh
- * scan that refreshes the cache; explicit `opts.rescan` bypasses the cache
- * (the panel's Re-scan button).
- */
-function findingsSignature(fmText, body) {
-  return nodeCrypto
-    .createHash('sha1')
-    .update(fmText + ' ' + String(body || ''))
-    .digest('hex');
-}
-
-async function inspectConcept(repo_id, concept_id, frontmatter = {}, body = '', opts = {}) {
-  return withSpan('okf.pii.inspect', async (span) => {
-    span.setAttribute('okf.repo_id', repo_id);
-    span.setAttribute('okf.concept_id', concept_id);
-    const fmText = flattenFrontmatter(frontmatter).join('\n');
-    const bodyText = String(body || '');
-    const texts = { frontmatter: fmText, body: bodyText };
-    // FINDINGS CACHE HIT: spans persisted from a previous scan of THIS
-    // content — re-slice excerpts from our own text (microseconds) and
-    // re-apply Accept suppressions recorded since. No sidecar call at all.
-    if (!opts.rescan) {
-      try {
-        const db = await getDb();
-        const meta = await findPiiDoc(db.collection(META), repo_id, concept_id);
-        const f = meta && meta.pii_findings;
-        if (f && f.content_sig === findingsSignature(fmText, bodyText) && Array.isArray(f.occurrences)) {
-          const withExcerpts = f.occurrences.map((o) => {
-            const text = texts[o.where] !== undefined ? texts[o.where] : '';
-            return {
-              ...o,
-              excerpt: {
-                before: text.slice(Math.max(0, o.start - 48), o.start),
-                hit: text.slice(o.start, o.end),
-                after: text.slice(o.end, o.end + 48)
-              }
-            };
-          });
-          const accepted = (await listResolutions(repo_id, concept_id)).filter(isSuppressingAccept);
-          const unresolved = subtractAccepted(withExcerpts, accepted, f.content_sig);
-          recordOp('inspect', 'cache');
-          span.setAttribute('okf.pii_cached', true);
-          return { state: 'ok', occurrences: unresolved, counts_by_type: f.counts_by_type || countByType(unresolved) };
-        }
-      } catch {
-        /* cache read failure must never block a scan — fall through to live */
-      }
-    }
-    const out = await piiClient.scan([
-      { id: 'frontmatter', text: fmText },
-      { id: 'body', text: bodyText }
-    ]);
-    if (out.state === 'error') {
-      recordOp('inspect', 'error');
-      return { state: 'error', error: out.error, occurrences: [] };
-    }
-    const occurrences = [];
-    for (const r of out.results) {
-      // Slice OUR OWN scanned text — the live Presidio sidecar does NOT echo
-      // the request text back (r.text is undefined in production), which
-      // emptied every excerpt in the panel (David, 2026-09-09 issue 1+4).
-      // r.text remains the fallback for sidecars that do echo it.
-      const text = texts[r.id] !== undefined ? texts[r.id] : String(r.text || '');
-      for (const h of r.hits || []) {
-        occurrences.push({
-          where: r.id,
-          type: h.type,
-          start: h.start,
-          end: h.end,
-          score: h.score,
-          // EXCERPT (server-computed, exact against the scanned region): the
-          // editor renders this directly — no client-side text reconstruction.
-          excerpt: {
-            before: text.slice(Math.max(0, h.start - 48), h.start),
-            hit: text.slice(h.start, h.end),
-            after: text.slice(h.end, h.end + 48)
-          }
-        });
-      }
-    }
-    occurrences.sort((a, b) => (a.where === b.where ? a.start - b.start : a.where < b.where ? -1 : 1));
-    recordOp('inspect', occurrences.length > 0 ? 'hit' : 'clean');
-    const counts_by_type = occurrences.reduce((m, o) => {
-      m[o.type] = (m[o.type] || 0) + 1;
-      return m;
-    }, {});
-    // PERSIST THE FINDINGS (spans only — no values at rest, NFR-P2). Any
-    // content edit changes the signature and the next inspect re-scans.
+  const recordOp = (operation, status) => {
     try {
-      await upsertPiiState(repo_id, concept_id, {
-        pii_findings: {
-          content_sig: findingsSignature(fmText, bodyText),
-          occurrences: occurrences.map((o) => ({
-            where: o.where,
-            type: o.type,
-            start: o.start,
-            end: o.end,
-            score: o.score
-          })),
-          counts_by_type,
-          scanned_at: new Date().toISOString()
-        }
-      });
+      opsCounter.add(1, { operation, status });
     } catch {
-      /* persistence failure degrades to scan-every-time — never blocks */
+      /* meter no-op when observability off */
     }
+<<<<<<< HEAD
     return { state: 'ok', occurrences, counts_by_type };
   });
 }
@@ -2190,14 +2078,104 @@ async function getRepoConceptScan(repo_id, scan_key) {
       error: {
         code: 'PII_SCAN_INTERRUPTED',
         message: 'the rescan was interrupted (worker died or the server restarted) — start a new one'
+=======
+  };
+
+  const store = createPiiStore({ getDb: () => dbService.getConnection('default'), aql });
+  const svc = domain.createPiiService({
+    store,
+    createHash: require('node:crypto').createHash,
+    randomUUID: () => require('node:crypto').randomUUID(),
+    recordOp,
+    isArangoNotFound: require('./arango-errors').isArangoNotFound,
+    piiClient,
+    ackCurrency,
+    auditService,
+    conceptMeta: () => require('./concept-meta-service'),
+    bulkPiiJobs: createJobRegistry({ prefix: 'bp', mintSuffix: () => require('node:crypto').randomUUID().slice(0, 6) }),
+    // Bracket access is deliberate: the #1358 egress sweep harvests dotted
+    // call sites and pins their base expression, and this forwarder has no
+    // base of its own (the URL comes from the caller). The DOMAIN call site
+    // it forwards - src/domain/pii/service.js, the /view GET - IS swept and
+    // pinned to the docRepoUrl() thunk wired two lines below.
+    authedAxiosGet: (url, opts) => require('./service-token').authedAxios['get'](url, opts),
+    docRepoUrl: () => require('../src/host/config').documentRepository.url,
+    withSpan,
+    logger,
+    env: process.env
+  });
+
+  // The legacy export surface — every name the module exported before the
+  // slice. Module pures are static; the rest resolve through the service.
+  Object.assign(STATIC_VALUES, {
+    isRepoPiiAckCurrent: promote('isRepoPiiAckCurrent'),
+    isRepoPiiAckCurrentForRepo: promote('isRepoPiiAckCurrentForRepo'),
+    countRepoPiiHits: promote('countRepoPiiHits'),
+    listRepoConceptIds: promote('listRepoConceptIds'),
+    scanRepoConcepts: promote('scanRepoConcepts'),
+    beginRepoConceptScan: promote('beginRepoConceptScan'),
+    getRepoConceptScan: promote('getRepoConceptScan'),
+    sweepInterruptedScans: promote('sweepInterruptedScans'),
+    scanConcept: promote('scanConcept'),
+    inspectConcept: promote('inspectConcept'),
+    remediatePii: promote('remediatePii'),
+    acceptPii: promote('acceptPii'),
+    fileActionPii: promote('fileActionPii'),
+    repoBulkAction: promote('repoBulkAction'),
+    startRepoBulkPiiJob: promote('startRepoBulkPiiJob'),
+    getRepoBulkPiiJob: promote('getRepoBulkPiiJob'),
+    redactWholeFile: promote('redactWholeFile'),
+    listResolutions: promote('listResolutions'),
+    subtractAccepted: domain.subtractAccepted,
+    findingsSignature: promote('findingsSignature'),
+    upsertPiiState: promote('upsertPiiState'),
+    assertPiiClean: promote('assertPiiClean'),
+    markRepoPiiScanned: promote('markRepoPiiScanned'),
+    recordIngestVersion: promote('recordIngestVersion'),
+    getDocumentReference: domain.getDocumentReference,
+    getRepoDocumentReferences: promote('getRepoDocumentReferences'),
+    discoverRepoFiles: promote('discoverRepoFiles'),
+    fetchFileBytes: promote('fetchFileBytes'),
+    flattenFrontmatter: domain.flattenFrontmatter,
+    acknowledgePii: promote('acknowledgePii')
+  });
+  cached = { svc };
+  return cached;
+}
+
+const proxy = new Proxy(
+  {},
+  {
+    get(target, prop) {
+      if (prop === 'util.inspect.custom' || prop === '__esModule') return undefined;
+      build();
+      if (prop in STATIC_VALUES) return STATIC_VALUES[prop];
+      const { svc } = cached;
+      if (prop in svc) return svc[prop];
+      return undefined;
+    },
+    has(target, prop) {
+      build();
+      if (prop in STATIC_VALUES) return true;
+      return prop in cached.svc;
+    },
+    ownKeys() {
+      build();
+      return [...new Set([...Reflect.ownKeys(STATIC_VALUES), ...Reflect.ownKeys(cached.svc)])];
+    },
+    getOwnPropertyDescriptor(target, prop) {
+      build();
+      if (prop in STATIC_VALUES) {
+        return { value: STATIC_VALUES[prop], writable: true, enumerable: true, configurable: true };
+>>>>>>> origin/main
       }
-    };
-    await db
-      .collection(PII_SCAN_RUNS_COLLECTION)
-      .replace(doc._key, failDoc)
-      .catch(() => {});
-    return { repo_id, scan_key, status: 'failed', error: failDoc.error };
+      if (cached && prop in cached.svc) {
+        return { value: cached.svc[prop], writable: true, enumerable: true, configurable: true };
+      }
+      return undefined;
+    }
   }
+<<<<<<< HEAD
   // #2482 — the lease stamp never leaves the host.
   return runLease.stripLease(doc);
 }
@@ -2269,3 +2247,7 @@ module.exports = {
   flattenFrontmatter,
   acknowledgePii
 };
+=======
+);
+module.exports = proxy;
+>>>>>>> origin/main

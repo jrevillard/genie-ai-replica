@@ -2009,6 +2009,10 @@ export default {
 
       userStats: {
         totalUsers: 0,
+<<<<<<< HEAD
+=======
+        activeUsers: 0,
+>>>>>>> origin/main
         monthlyActiveUsers: 0,
         newUsers: 0,
         users: []
@@ -3236,6 +3240,10 @@ export default {
           const statsResponse = await adminDashboardService.getUserStats();
           if (statsResponse) {
             this.userStats.totalUsers = statsResponse.totalUsers;
+<<<<<<< HEAD
+=======
+            this.userStats.activeUsers = statsResponse.activeUsers;
+>>>>>>> origin/main
             this.userStats.monthlyActiveUsers = statsResponse.monthlyActiveUsers;
             this.userStats.newUsers = statsResponse.newUsers;
           }

@@ -14,6 +14,7 @@
 
 const AdmZip = require('adm-zip');
 
+<<<<<<< HEAD
 // The duplicate-entry ambiguity signal is THIS layer's fact (it owns
 // adm-zip): extract it once, structurally, so the domain maps the D-V3
 // contract without scraping the parser's wording. The parser may throw a
@@ -28,19 +29,43 @@ function throwWithDupNames(err) {
   throw err;
 }
 
+=======
+>>>>>>> origin/main
 function createZipIntake() {
   function parseZipEntries(zipBase64) {
     let zip;
     try {
       zip = new AdmZip(Buffer.from(String(zipBase64), 'base64'));
     } catch (err) {
+<<<<<<< HEAD
       throwWithDupNames(err);
+=======
+      // The duplicate-entry ambiguity signal is THIS layer's fact (it owns
+      // adm-zip): extract it once, structurally, so the domain maps the D-V3
+      // contract without scraping the parser's wording. The parser may throw
+      // a bare array of errors — the message extraction accepts both shapes.
+      const msg = Array.isArray(err) ? err.map((e) => e && e.message).join('; ') : err && err.message;
+      err.dupNames = (String(msg).match(/Duplicate entry name "([^"]+)"/g) || []).map((s) =>
+        s.replace(/Duplicate entry name "|"/g, '')
+      );
+      throw err;
+>>>>>>> origin/main
     }
     let entries;
     try {
       entries = zip.getEntries();
     } catch (err) {
+<<<<<<< HEAD
       throwWithDupNames(err);
+=======
+      // adm-zip rejects duplicate entry names AT getEntries (the central-
+      // directory scan), not at construction — the same extraction applies.
+      const msg = Array.isArray(err) ? err.map((e) => e && e.message).join('; ') : err && err.message;
+      err.dupNames = (String(msg).match(/Duplicate entry name "([^"]+)"/g) || []).map((s) =>
+        s.replace(/Duplicate entry name "|"/g, '')
+      );
+      throw err;
+>>>>>>> origin/main
     }
     return entries.map((e) => ({
       entryName: e.entryName,

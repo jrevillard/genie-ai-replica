@@ -167,7 +167,16 @@
              headless mount gets the dedicated variant paragraph instead,
              which already names the Editor handoff. -->
         <span v-if="readOnly && head" class="okf-headtest__ro-hint">
+<<<<<<< HEAD
           {{ readOnlyHintText }}
+=======
+          {{
+            translate(
+              'okf.testingLab.readOnlyHint',
+              'Read-only — this control is an edit affordance; launch the Testing Lab from the Editor view to use it.'
+            )
+          }}
+>>>>>>> origin/main
         </span>
         <div v-if="!readOnly" class="okf-headtest__pane-actions">
           <DsButton variant="secondary" small :disabled="busy" @click="onRebuild">
@@ -1128,7 +1137,16 @@
                tags suppress the repo's own subject). Hidden in the wizard
                (readOnly — the fix writes tags). -->
           <span v-if="readOnly && hasExplainableFailures" class="okf-headtest__ro-hint">
+<<<<<<< HEAD
             {{ readOnlyHintText }}
+=======
+            {{
+              translate(
+                'okf.testingLab.readOnlyHint',
+                'Read-only — this control is an edit affordance; launch the Testing Lab from the Editor view to use it.'
+              )
+            }}
+>>>>>>> origin/main
           </span>
           <div v-if="!readOnly && hasExplainableFailures" class="okf-headtest__pane-actions">
             <DsButton
@@ -1160,7 +1178,16 @@
                recent runs, simulated against the gate before anything is
                recommended. Independent of the per-run batch advice. -->
           <span v-if="readOnly" class="okf-headtest__ro-hint">
+<<<<<<< HEAD
             {{ readOnlyHintText }}
+=======
+            {{
+              translate(
+                'okf.testingLab.readOnlyHint',
+                'Read-only — this control is an edit affordance; launch the Testing Lab from the Editor view to use it.'
+              )
+            }}
+>>>>>>> origin/main
           </span>
           <div v-if="!readOnly" class="okf-headtest__pane-actions">
             <DsButton variant="secondary" small :disabled="busy !== null || advisorLoading" @click="onRecommend">

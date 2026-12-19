@@ -65,7 +65,7 @@ describe('#2343 — garbage env degrades to the default (never NaN fail-open)', 
   function freshSvc(env) {
     jest.resetModules();
     Object.assign(process.env, env);
-    return require('../services/head-test-service');
+    return require('../src/host/composition').headTestService;
   }
   function freshGuardWiring() {
     const repositoryService = require('../services/repository-service');
@@ -123,7 +123,12 @@ describe('#2343 — garbage env degrades to the default (never NaN fail-open)', 
   });
 
   test('SIBLING_LIMIT parses via intEnv (the source contract — the mock has no knob surface)', () => {
-    const src = require('fs').readFileSync(require('path').join(__dirname, '../services/head-test-service.js'), 'utf8');
-    expect(src).toContain('const SIBLING_LIMIT = intEnv(process.env.OKF_HEAD_TEST_SIBLING_LIMIT, 20)');
+    // L17: the const rides the DOMAIN closure over the injected live env —
+    // the parse expression is still the contract, now spelled env.
+    const src = require('fs').readFileSync(
+      require('path').join(__dirname, '../src/domain/head-test/service.js'),
+      'utf8'
+    );
+    expect(src).toContain('const SIBLING_LIMIT = intEnv(env.OKF_HEAD_TEST_SIBLING_LIMIT, 20)');
   });
 });

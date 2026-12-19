@@ -27,9 +27,12 @@ describe('adapters/arangodb active-users', () => {
       'FOR s IN sessions',
       'FILTER s.startTime >= @startDate',
       'FILTER @endDate == null OR s.startTime < @endDate',
+<<<<<<< HEAD
       // An anonymous session is not a user (#2661, #2920): the shared
       // predicate guards the COLLECT.
       'FILTER s.userId != null AND s.userId != ""',
+=======
+>>>>>>> origin/main
       'COLLECT userId = s.userId',
       'COLLECT WITH COUNT INTO total',
       'RETURN total'
@@ -48,9 +51,12 @@ describe('adapters/arangodb active-users', () => {
     // explicit logout, so an `OR s.active` arm counts abandoned sessions.
     expect(query).toContain('s.startTime >= oneDayAgo');
     expect(query).not.toContain('s.active');
+<<<<<<< HEAD
     // An anonymous session is not a user (#2920): the same shared predicate
     // the other adapters apply guards this COLLECT too.
     expect(query).toContain('FILTER s.userId != null AND s.userId != ""');
+=======
+>>>>>>> origin/main
     expect(query).toContain('FOR s IN sessions');
   });
 

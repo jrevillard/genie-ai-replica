@@ -20,6 +20,7 @@
 //   code: those are server-side defects, never "unknown language".
 // @property {() => Object} getSupportedLanguages
 //   The languages this backend can serve.
+<<<<<<< HEAD
 // @property {() => Object} getBackendInfo
 //   The connector's identity and, when it has one, its supervisor state:
 //   `model` is the cache-relevant model id (the cache key is one consumer);
@@ -27,6 +28,11 @@
 //   read by /api/health (a second production consumer) and are OPTIONAL —
 //   a backend without a worker supervisor leaves them undefined, reported
 //   as null.
+=======
+// @property {() => {model?: string}} getBackendInfo
+//   The cache-relevant identity of the connector: its model id. The cache
+//   key is the only production consumer.
+>>>>>>> origin/main
 //
 // Two connectors exist (adapters/vllm and adapters/cpu-translation); the
 // translation service selects one at startup. Host injection is the

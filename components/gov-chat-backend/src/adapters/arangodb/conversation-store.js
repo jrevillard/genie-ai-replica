@@ -2,6 +2,7 @@
 // collection names and the document-id format; the chat-history service keeps
 // its logging and error policy.
 const { aql } = require('arangojs');
+<<<<<<< HEAD
 const { literal } = require('arangojs/aql');
 const { documentKey } = require('./document-key');
 const { COLLECTIONS } = require('./collections');
@@ -27,6 +28,16 @@ function folderVisibilityPredicate(includeArchived, folderVar, parentFolderId) {
   return aql`${archived} && (${parentFolderId} != null ? ${v}.parentFolderId == ${parentFolderId} : (${v}.parentFolderId == null || ${v}.parentFolderId == "" || !HAS(${v}, "parentFolderId")))`;
 }
 
+=======
+const { documentKey } = require('./document-key');
+const { COLLECTIONS, QUERIES_COLLECTION } = require('./collections');
+const { drain } = require('./cursor');
+const { inTransaction } = require('./transaction');
+const { NotFoundError } = require('../../domain/errors');
+const { notFoundOr } = require('./absence');
+const { isExpectedAbsence } = require('../../../shared-lib/arango-absence');
+
+>>>>>>> origin/main
 // The last message of a conversation, used by both list readers.
 // `convRef` is an AQL fragment naming the conversation key.
 const lastMessageOf = (convRef) => aql`
@@ -59,6 +70,20 @@ function createConversationStore({ getDb }) {
   const userDocId = (userKey) => (userKey == null ? null : `users/${documentKey(userKey)}`);
   const conversationDocId = (conversationId) => `conversations/${documentKey(conversationId)}`;
   const categoryDocId = (categoryId) => `serviceCategories/${documentKey(categoryId)}`;
+<<<<<<< HEAD
+=======
+  // Only the queries/ prefix names the queries collection; a foreign prefix
+  // is a miss, never a lookup of another collection's key.
+  const queryDocKey = (queryId) => {
+    const key = documentKey(queryId);
+    // A prefixed id must name exactly this collection and one key: a copied
+    // edge id (queries/q1/messages/m2) must not resolve to m2.
+    if (typeof queryId === 'string' && queryId.includes('/') && queryId !== `queries/${key}`) {
+      throw new NotFoundError(`Query ${queryId} not found`);
+    }
+    return key;
+  };
+>>>>>>> origin/main
   const all = (query) => drain(getDb(), query);
   // One existence idiom for every edge collection. The AQL must answer one
   // batch (LIMIT 1): inside a transaction step only the first arangojs call
@@ -130,6 +155,7 @@ function createConversationStore({ getDb }) {
               categoryLabel: doc.categoryLabel,
               score: doc.confidenceScore,
               createdAt: doc.createdAt,
+<<<<<<< HEAD
               // The okf-concept stable ids ride the read path too: the
               // snapshot rows carry them (addMessage), and without this
               // projection a restored conversation's sidebar could not tell a
@@ -142,6 +168,8 @@ function createConversationStore({ getDb }) {
               // Null-safe, mirroring the write side: only "absent" becomes
               // null - a pinned bundle_version 0 must survive the read.
               bundle_version: doc.bundle_version == null ? null : doc.bundle_version,
+=======
+>>>>>>> origin/main
               documentName: doc.documentName || fileDoc.file_name || fileDoc.name || "Unknown Document",
               fileName: doc.fileName || fileDoc.file_name || fileDoc.name || "Unknown File",
               url: doc.url || fileDoc.source_url || fileDoc.url || null
@@ -345,7 +373,11 @@ function createConversationStore({ getDb }) {
             FILTER childEdge._from == ${userIdWithPrefix}
             LET childFolder = DOCUMENT(childEdge._to)
             FILTER childFolder != null
+<<<<<<< HEAD
             FILTER ${folderVisibilityPredicate(includeArchived, 'childFolder')}
+=======
+            FILTER ${includeArchived} ? true : (childFolder.isArchived == false || childFolder.isArchived == null)
+>>>>>>> origin/main
             COLLECT parentFolderId = childFolder.parentFolderId WITH COUNT INTO count
             RETURN { parentFolderId, count }
         )
@@ -358,7 +390,12 @@ function createConversationStore({ getDb }) {
           // a phantom all-null row.
           FILTER folder != null
 
+<<<<<<< HEAD
           FILTER ${folderVisibilityPredicate(includeArchived, 'folder', parentFolderId)}
+=======
+          FILTER ${includeArchived} ? true : (folder.isArchived == false || folder.isArchived == null)
+          FILTER ${parentFolderId} != null ? folder.parentFolderId == ${parentFolderId} : (folder.parentFolderId == null || folder.parentFolderId == "" || !HAS(folder, "parentFolderId"))
+>>>>>>> origin/main
 
           LET conversationCount = LENGTH(
             FOR convEdge IN folderConversations
@@ -402,9 +439,14 @@ function createConversationStore({ getDb }) {
 
     async countUserFolders(userKey, { includeArchived = false, parentFolderId = null } = {}) {
       const userIdWithPrefix = userDocId(userKey);
+<<<<<<< HEAD
       // The same visibility filters as findUserFolders (the shared fragment
       // below), without the projection: the create route only needs the
       // sibling count for the next order.
+=======
+      // The same visibility filters as findUserFolders, without the projection:
+      // the create route only needs the sibling count for the next order.
+>>>>>>> origin/main
       const [count] = await all(aql`
         LET n = LENGTH(
           FOR edge IN userFolders
@@ -413,7 +455,12 @@ function createConversationStore({ getDb }) {
             LET folder = DOCUMENT(edge._to)
             FILTER folder != null
 
+<<<<<<< HEAD
             FILTER ${folderVisibilityPredicate(includeArchived, 'folder', parentFolderId)}
+=======
+            FILTER ${includeArchived} ? true : (folder.isArchived == false || folder.isArchived == null)
+            FILTER ${parentFolderId} != null ? folder.parentFolderId == ${parentFolderId} : (folder.parentFolderId == null || folder.parentFolderId == "" || !HAS(folder, "parentFolderId"))
+>>>>>>> origin/main
             RETURN 1
         )
         RETURN n
@@ -463,6 +510,7 @@ function createConversationStore({ getDb }) {
       return path;
     },
 
+<<<<<<< HEAD
     async findMessageQueryOwner(messageId) {
       // The owner gate: every candidate query's userId, never the full
       // document. Deliberately unbounded (no LIMIT): the gate must see every
@@ -481,6 +529,12 @@ function createConversationStore({ getDb }) {
         ${queryLinkTraversal('messages/' + documentKey(messageId))}
         FILTER q.userId == ${userId}
         LIMIT 1
+=======
+    async findOriginatingQuery(messageId) {
+      const cursor = await getDb().query(aql`
+        ${queryLinkTraversal('messages/' + documentKey(messageId))}
+
+>>>>>>> origin/main
         RETURN {
           query: q,
           relationship: {
@@ -680,10 +734,22 @@ function createConversationStore({ getDb }) {
     },
 
     async findQuery(queryId) {
+<<<<<<< HEAD
       // The id rule and the absence grading are the shared query-document
       // helper's (document-key.js + query-document.js): one copy in the tool
       // dir, this adapter included.
       return findQueryDocument(getDb(), queryId);
+=======
+      const key = queryDocKey(queryId);
+      try {
+        return await getDb().collection(QUERIES_COLLECTION).document(key);
+      } catch (error) {
+        // A missing document is the domain 404; a 404 for a missing collection
+        // or database is an infrastructure fault and stays a 500 (the shared
+        // predicate keeps 1203 out).
+        throw notFoundOr(error, `Query ${key} not found`);
+      }
+>>>>>>> origin/main
     },
 
     async touchConversationStats(conversationId, snippet) {
@@ -803,7 +869,11 @@ function createConversationStore({ getDb }) {
             LET childFolderCount = LENGTH(
               FOR childFolder IN folders
                 FILTER childFolder.parentFolderId == folder._key
+<<<<<<< HEAD
                 FILTER ${folderVisibilityPredicate(includeArchived, 'childFolder')}
+=======
+                FILTER ${includeArchived} ? true : (childFolder.isArchived == false || childFolder.isArchived == null)
+>>>>>>> origin/main
                 RETURN 1
             )
 
@@ -874,6 +944,7 @@ function createConversationStore({ getDb }) {
       `);
     },
 
+<<<<<<< HEAD
     async hasConversationOwnership(conversationId, userKey) {
       // Owner-only (the #2441 rule): a shared (viewer/editor) edge gives
       // ACCESS but not ownership, and the link route must not write a query
@@ -886,6 +957,8 @@ function createConversationStore({ getDb }) {
       `);
     },
 
+=======
+>>>>>>> origin/main
     async findMembershipEdgeByConversation(conversationId) {
       const cursor = await getDb().query(aql`
         FOR edge IN folderConversations
@@ -1259,7 +1332,11 @@ function createConversationStore({ getDb }) {
 }
 
 // The port owns the member list (src/ports/conversation-store.js); this
+<<<<<<< HEAD
 // connector imports it and guards against drift. A RENAME on either side
+=======
+// connector re-exports it and guards against drift. A RENAME on either side
+>>>>>>> origin/main
 // alone fails the guard below instead of passing with a shrunken list.
 const { CONVERSATION_STORE_METHODS } = require('../../ports/conversation-store');
 const _implementedMethods = Object.keys(createConversationStore({ getDb: () => null }));
@@ -1270,4 +1347,8 @@ if (
   throw new Error('conversation-store: the port method list drifted from the connector');
 }
 
+<<<<<<< HEAD
 module.exports = { createConversationStore };
+=======
+module.exports = { createConversationStore, CONVERSATION_STORE_METHODS };
+>>>>>>> origin/main

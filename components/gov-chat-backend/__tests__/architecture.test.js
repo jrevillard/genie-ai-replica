@@ -9,11 +9,16 @@ const path = require('path');
 const ROOT = path.resolve(__dirname, '..');
 
 // Legacy areas not yet migrated into src/. One line per area; each line is
+<<<<<<< HEAD
 // removed by the MR that migrates it. Empty is the final state. The flat
 // services/ tree is what src/host still reaches today (the agentic runtime
 // files and the translation shims); the ratchet below pins each edge until
 // its file moves.
 const LEGACY_ALLOWLIST = ['services'];
+=======
+// removed by the MR that migrates it. Empty is the final state.
+const LEGACY_ALLOWLIST = [];
+>>>>>>> origin/main
 
 // C3 ratchet: adapter -> legacy helper edges that exist today, one per line,
 // each removed by the MR that migrates the helper. The test asserts SET
@@ -24,6 +29,7 @@ const LEGACY_ALLOWLIST = ['services'];
 const KNOWN_ADAPTER_IMPORTERS = [];
 // C4 ratchet: host -> legacy edges that exist today, one per line, each
 // removed by the MR that migrates the target. Equality-pinned like C3.
+<<<<<<< HEAD
 // The agentic runtime (query service, routes) still consumes the flat
 // services/ files; these edges are the migration's remaining debt, visible
 // and shrink-only.
@@ -40,6 +46,9 @@ const KNOWN_HOST_LEGACY_IMPORTS = [
   'src/host/http/routers/query-routes.js -> services/translation/stream-unit-relay',
   'src/host/http/routers/query-routes.js -> services/translation/whole-answer'
 ];
+=======
+const KNOWN_HOST_LEGACY_IMPORTS = [];
+>>>>>>> origin/main
 // Non-literal requires (deliberate plugin-style loading of routes and
 // services by name) that exist under src today, one file per line. Shrinks
 // only: convert a loader to a static map and remove its line.

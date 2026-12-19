@@ -12,7 +12,11 @@
 const { logger } = require('../shared-lib/logger');
 const { withSpan } = require('../shared-lib/tracing');
 const dbService = require('../shared-lib/db-connection-service');
+<<<<<<< HEAD
 const { slugFor } = require('./slug');
+=======
+const { slugFor } = require('../src/domain/repository/slug');
+>>>>>>> origin/main
 // ONE class identity: the domain module owns GraphLifecycleError (the factory
 // throws it); the shim re-exports the SAME object so instanceof holds across
 // the shim boundary.

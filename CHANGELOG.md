@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A capability can now ship outside the kernel, and the pilot pack is the redaction service (#2458, ADR agentic-018 T3).** A pack is a self-contained capability: it carries its own port, its own adapter, its own tool source and its own catalog entries, and it imports the kernel through ONE module - the new seam (`components/agent-service/agent/kernel_contracts.py`), where the types a tool source exchanges with the kernel live. The architecture test refuses a pack that reaches any other kernel module, and refuses a kernel module that reaches a pack. A deployment declares a pack with a single row in `app.py`; nothing else outside the pack changes. The pilot pack ships the redaction service as the tool `redact_text` (redact the personal data in a text; the service analyses English only). **What to do**: nothing is required on any surface. The tool is offered where the deployment runs the redaction sidecar (the OKF pillar or the agent's web search) AND names it to the agent (`PII_SERVICE_URL` - the variable the web-search sub-tier already read); the two conditions travel together, because the Ansible path renders that variable for the OKF pillar on every deployment - clearing it there breaks the OKF corpus's own PII scan rather than removing a tool. On Compose the agent's `PII_SERVICE_URL` defaults empty and the sidecar runs with `PII_SERVICE_ENABLED` (the fallbacks are `OKF_ENABLED`, then the agent's web search): set the URL AND enable the sidecar - an explicit `PII_SERVICE_ENABLED=0` parks the sidecar and the tool with it. On Kubernetes the agent's `PII_SERVICE_URL` row and its NetworkPolicy halves still ride the web-search sub-tier: the tool is offered there when the agent's web search is on, and an OKF-only Kubernetes deployment gets it once #2772 lands. A deployment that must not offer the tool declares it off in its own tool catalog - a full entry for `redact_text` (source `pii`, egress `internal`) with `allow: false`; the deployment's entry decides a name both it and the pack declare. The deployment's shared tool catalog is untouched: the pack's entries travel with the pack. Two host-side shapes moved with the contract: the three facts the tool catalog reads per source (the egress classes a source implements, whether it declares server-scoped discovery, whether it carries the approval fact) are now declared by the source's own class instead of being hardcoded host sets, and the plan -> pipeline mapping is now the host's declaration (`components/agent-service/pipeline_registry.py`) instead of the core's.
 - **The approximate-search flip is measurable, and nothing flips until its recall delta is accepted (#2459, ADR-018 T16).** `tests/rag-benchmarks/eval/measure_dense_recall_delta.py` compares the dense leg's exact top-k against the approximate (IVF) top-k over the same corpus, on the retrieval path the platform serves, and reports per-probe recall (mean, p5, min) against declared thresholds with a JSON report. **What to do**: nothing yet. `RETRIEVER_ARANGO_USE_APPROX_SEARCH` and `RETRIEVER_ARANGO_NUM_CENTROIDS` stay waived, and the index is unchanged, until the operator accepts a measured delta. Note for whoever runs it: the deployed vector index is trained with one list (`nLists: 1`), where the approximate scan IS the exact scan and the delta is zero by construction - a meaningful measurement needs an index with many lists and a probe below them.
 
+<<<<<<< HEAD
 - **The agent's admission lane moves into the agent's own database, and the tier serves two replicas (#2406, ADR-017 D7+D8, ADR-018 R1).** The flock-over-/tmp slot pool was a PER-POD bound: a second replica would silently double the global concurrency cap, so the chart forbade scaling past one pod. The pool now lives in the agent's ArangoDB store (`agentLaneSlots`, provisioned by the store migrations — run them before starting the new agent image): a run claims a slot by conditional write, renews it on a heartbeat, and a run whose lease was lost aborts instead of continuing on a stolen slot; an expired claim is reclaimed lazily at claim time (no reaper); release happens at run end, by owner only. The 429 semantics become honest across replicas. The chart floors `agent.server.replicas` at 2 with a PodDisruptionBudget (`minAvailable = replicas - 1`), carries a 90-second stop grace so a rollout lets the current turn finish (compose: `stop_grace_period`; the same number on both surfaces), and the sizing guidance is `agent.laneSlots` = the GLOBAL bound (`per-replica fairness = laneSlots / replicas`; every replica can carry the whole bound alone; HPA deferred). New knobs `AGENT_LANE_HEARTBEAT_MS` (10000) / `AGENT_LANE_LEASE_FRESH_MS` (60000); **`AGENT_LANE_LOCK_PATH` is GONE — remove it from your env.** Accepted residual, named: a store-credential-holding attacker can claim every slot (subsumed by owning the data).
 - **The retrieval service exists: `components/retrieval-service/`, the in-house retrieval stages behind a versioned contract (#2411).** The dense and BM25 legs, the weighted RRF fusion, the query embedding, the TEI reranking with the recorded selection strategies, and the corpus enrichment (the `file_id` join plus the CAP-1 identity join through okf-server's batched `resolve-repos` endpoint) are PORTED out of the legacy retriever into a hexagonal service of its own — FastAPI on `:7010`, `POST /v1/retrieve` and `POST /v1/read`, no `comps` and no OPEA protocol. The service deploys with the agent tier (the Compose `agent` profile, the chart's `agent.enabled`; chart 0.2.238) and its NetworkPolicy carries the egress rows of its two legs, the corpus store and the okf-server identity join — but **nothing is switched**: no caller is wired, the agent keeps its own adapters and the legacy retriever keeps serving the legacy line until #2464 moves the reads behind the service. The corpus credential is a deployment service credential of its own (`ARANGO_URL`/`ARANGO_USERNAME`/`ARANGO_PASSWORD`; the least-privilege per-service user lands with #2457 — Compose carries `RETRIEVAL_SERVICE_ARANGO_USERNAME`/`_PASSWORD` overrides over the shared corpus credential until then), the identity join rides a client-credentials service account (`OKF_IDENTITY_*`, unset = the enrichment skips with one warn), and every `RETRIEVER_*`/`RERANKING_*` knob the ported stages read keeps the legacy name and default. The graph traversal, the fan-out routing, the summarizer and the approximate-search flip are NOT carried — they stay the legacy lane's own; the knob family's parity manifest stays where it is (#2403) and becomes the service's with #2464. A deployment that never switches the agent tier renders nothing new; the port is proven against the legacy retriever on a fixed corpus (same result shape, same ranking) — see the MR.
 - **The mobile chat answers a failed or interrupted turn with the web's one-tap Retry (#2961).** A bot answer that settled errored or interrupted now carries a Retry button beside its caption: the failed pair (question + answer) is replaced and the turn's question is re-asked through the existing send path — a quick-help card's failed turn re-asks its hidden prompt on the wire while the new bubble shows the visible text again, and a restored interrupted answer re-asks the question it was saved with. Previously the mobile caption named the failure and the user re-typed the question by hand. **What to do**: nothing — no deployment action.
@@ -325,6 +326,117 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The chart refuses to install the agent tier without the two backend translation knobs (#2353).** `AGENT_TRANSLATION_MAX_TOKENS` and `AGENT_TRANSLATION_MAX_CALLS` are REQUIRED, fail-closed knobs: with the agent tier enabled and either left unset, the render stops with an error naming `services.backend.env` instead of installing a deployment that silently answers every agent conversation in English (the previous behaviour — the only signal was an ERROR line in the backend log). Operators upgrading with `agent.enabled: true` set the two values in `services.backend.env`; sizing guidance is in `docs/agent-budget-deadline-pairs.md`.
 - **Agent answers say when they carry no evidence-based content (#2363).** A dedicated caption — "No evidence-based answer was drafted — verification not applicable." — replaces the generic "verification could not be completed" note on every agent answer that carries no served evidence (the mechanical insufficiency, and the no-evidence turns above), in all 14 locales on web and mobile.
 - **"Related sources" on agent answers now lists the answer's basis, not everything the searches happened to serve (#2366).** The panel reads as "what this answer rests on": an insufficiency answer (which cites nothing) carries an EMPTY sources list even when the run's diagnostics hold served passages (those stay on the verdict's `citations` diagnostic field), and an ungrounded answer keeps its rows collapsed by default behind the "AI-generated" warning — the rows stay one click away as diagnostics (web; the mobile bar already collapsed by default). The client metadata contract documents the verdict fields additively: `grounding_status`, `insufficient_evidence`, the agentic `confidence_score: null` and the `source_documents` basis semantics (`site/content/en/docs/reference/api-contracts.md`).
+=======
+- **The mobile OKF browser translates to the selected UI locale** (#2595). The Flutter
+  concept browser mirrors the web parity (!1437): tree titles and concept card title/body
+  translate through the EXISTING translation endpoints via the generated client, the
+  English original kept on any failure and the sticky notice saying so; a locale switch
+  mid-session re-opens the repository fresh. When the UI locale is English the browser is
+  byte-identical to before.
+- **The OKF browser translates to the selected UI locale** (#2594). The web concept
+  browser (Vue 3) translates repository concept titles and bodies through the EXISTING
+  translation endpoints — the same call shape the FAQ surface ships, with the English
+  original kept on any failure and a notice saying so (the `translationFailed` flag);
+  reading a concept never blocks on the translator. A per-session memo (backed by the
+  service's permanent Redis cache) keeps back/forward navigation and revisited pages
+  free of round trips. When the UI locale is English the browser is byte-identical to
+  before.
+- **Added** the identity-join credential wiring to the Kubernetes surface (#2435): the
+  genieai-umbrella chart's retriever now carries OKF_IDENTITY_JOIN_URL / OKF_IDENTITY_CLIENT_ID /
+  OKF_KEYCLOAK_TOKEN_URL (values, unset by default) and OKF_IDENTITY_CLIENT_SECRET through the
+  optional `okf-identity-secret` Secret — the fail-soft opt-in compose had since !1314. A K8s
+  deployment without the values runs exactly as before (enrichment skipped, one warn). Overlays
+  that enable the enrichment set the three values and materialize the Secret as a SealedSecret.
+  Chart 0.2.191; every overlay's version label re-pointed to it (the old 0.2.205 labels named
+  versions that never existed on the chart's main — the label is informational for a
+  GitRepository source, the branch tip is what installs).
+
+- **Pseudonymous handles are screened for personal data** (#2253). The PII scanner gained an
+  `ONLINE_HANDLE` recognizer: `@name` mentions and the `user:` / `username:` / `login:` colon
+  forms are flagged as online identifiers — but only under identity context. A bare @mention in
+  prose (credits, citations) deliberately stays silent: flagging every mention was the
+  false-positive flood that teaches a reviewer to stop reading findings. The residual — a handle
+  with no identity context around it — stays a documented steward-review duty.
+- **Jurisdiction PII recognizers can be activated by name** (#2252). A new
+  `OKF_PII_EXTRA_ENTITIES` setting turns on presidio's built-in jurisdiction recognizers
+  (`US_SSN`, `ES_NIF`, ...) for a deployment, without a code change. Malformed names are dropped
+  loudly; a well-formed name presidio does not know alarms at model load — a silently ignored
+  entity would be a coverage hole. The per-deployment activation procedure (confirm the official
+  ID format, validate against the corpus harness, override, verify live) now has a page:
+  `site/content/en/docs/knowledge-base/pii-national-id-activation.md`.
+- **The Testing Lab finds the thieves: a carrier-wide Steal Matrix** (#2332).
+  Explain Failures is per-repository; with dozens of siblings nobody finds which rival won
+  the stolen positives. One endpoint — `GET /okf/repos/:id/routing-steal-matrix?run_key=`
+  (read scope) — aggregates one run's lost positives by winner: rival identity + stolen
+  counts + the victim's own stolen queries + the MEASURED narrowest margin + the carrier
+  state (rows outside the bound carrier carry the fix-access note — tune heads only for
+  rivals you can reach). `total_stolen` obeys the drift law: it always equals the sum of
+  the run's own `summary.steals[]` counts. The Lab gains a **Steal matrix** tab (rows in
+  the server's sort; row click opens a drawer with the stolen queries and both scopes —
+  the rival's scope fetched through the rival's own read-scoped path, so a fenced rival
+  shows an honest "outside your access" note instead of bundled content). Also landed
+  from the security baseline: the family pre-flight (soft-deleted repos now 404 on the
+  run readers) and read-time redaction of rival-authored detail in explain payloads for
+  callers who do not traverse the rival. i18n in all 14 locales.
+- **The Testing Lab detects forbidden-tag self-sabotage before it eats queries** (#2334).
+  A repository's own `not about` list can collide — token/lemma level — with the very query
+  vocabulary the repo should win (shape: forbidden cosine ~0.58 on queries that should pass),
+  and until now the advisor only saw the veto AFTER the kill. A deterministic, no-LLM detector
+  now mints one card per colliding forbidden tag — `{forbidden_tag, colliding_queries[],
+max_cosine, proposal}` — where `max_cosine` is always MEASURED (the run's recorded
+  `forbidden_cosine`) and `proposal` is a fixed-dictionary reword (noun-variant swap) or an
+  explicit flag-for-human. The cards ride every Explain Failures payload (computed before the
+  empty-run early return, so a clean run with a latent collision still warns) and are served
+  standalone at `GET /okf/repos/:id/routing-forbidden-collisions?run_key=` (read scope; a
+  foreign run key is the family's anti-enumeration 404; no run answers an honest empty list).
+  Token matching is token-to-token after normalization — never substring ("art" does not match
+  "start") — and stopword-only tags can never mint a card.
+- **Both Testing Lab tabs can import and export test suites as Excel workbooks, and both offer a fill-in template** (#2322).
+  The RAGAS Benchmarks tab already exchanged suites as xlsx; the Suites & analytics tab could not, and the two
+  formats were unrelated. Both tabs now share ONE layout — the RAGAS "Test Dataset" sheet with three new routing
+  columns (`class`, `expected_repo`, `reason`) after the original six, so existing RAGAS files and external
+  tooling import unchanged. On the Suites tab a class column turns a row into a negative probe (forbidden,
+  confusable, off-domain, meta, near-miss or abstention — the abstention probe names the excluded repository it
+  came from); a blank class stays a plain benchmark entry. Importing always creates a NEW suite, enforces the
+  generation's per-class ceilings (never truncates), refuses unknown classes and abstention rows without a
+  repository with the row number named, and reports duplicates dropped — an imported suite is unbound (runs are
+  diagnostic) until a superadmin binds it, and the response says so. A class-bearing file offered to the RAGAS
+  import is refused with guidance instead of silently re-labelling negative probes as benchmark questions. The
+  template download (either tab) carries a Read me sheet explaining every column and the class vocabulary beside
+  one clearly-marked example row, and every exported cell is guarded against spreadsheet formula injection. UI
+  strings in all 14 locales.
+- **The PII scanner now screens URLs — the online-identifier category GDPR Article 4(1) names** (#2247).
+  The detector set covered email, IP address, name, location, phone, financial IDs and dates, but a
+  person-identifying URL (a profile path, a user page — crawl corpora are full of them) passed the
+  authoritative gate as clean; presidio's URL recognizer ships in the image and is now active, and the
+  whole detector set is documented against the Article 4 definitions in a new PII Review page
+  (`site/content/en/docs/knowledge-base/pii-review.md`).
+- **Duplicate concepts can be found and pruned in bulk, before publish** (#2232). Large repositories accumulate duplicates — the same content under different slugs, near-identical pages. The Studio editor gains a Find-duplicates action: the server scans the repository (exact body-hash duplicates, always complete, plus the near-duplicate machinery the Validate step already uses) and answers GROUPS with a suggested keeper — the concept others link to, then the longest body. The scan runs as a job (the event loop breathes between pages) and says honestly when the near-duplicate comparison cap made it partial. The curator reviews each group — side-by-side bodies, per-group skip, the keeper never prunes — and a confirmed prune removes the selection through the SAME cascade as single-concept deletion, with one audit row per group. Results cache per repository and invalidate on any concept change. UI strings in all 14 locales.
+- **A concept can be RENAMED in the Studio, and every reference follows the id** (#2231). A concept's id is derived from its file name and is the identity every link, graph key and log row keys on — so fixing a name meant delete-and-recreate, losing the concept in the meantime. The editor rail's row actions now carry a rename glyph beside delete (pre-publish repositories only — a serving repo refuses): the curator types the new file name, the dialog previews the derived concept id live (the client mirrors the server's slugify), and a confirmed rename moves the concept — its meta row and path, the other concepts' links that name it, the indexed chunks' file ids, the knowledge-graph vertex and its edges, the ingestion-log rows and the audit trail. A name that collides with an existing concept is refused up front (`409 CONCEPT_ID_COLLISION`) before anything moves, and the refusal renders in the dialog. UI strings in all 14 locales.
+- **The RAGAS picker follows the evaluation context's carrier — the selection and the measurement now agree** (#2201). Choosing an Evaluation Context bound the suite to a principal, but it did NOT change which repositories were pre-selected: the operator hand-picked, and could mint a suite whose `repo_ids` disagree with the context's carrier — the exact mismatch the context-native machinery exists to prevent. With a context bound the server MEASURES the carrier (the caller's list never widens it), so the panel's checkboxes now show the carrier: the context's repositories, intersected with what can be measured, plus the repository under test (the suite's attribution anchor). The catalogue carries the carrier's repository IDs (not only the count the reach facts expose), so the surface has one contract to answer "which repositories does this context measure". A manual override survives a background load and is dropped only at the next explicit context change — and the panel says so, rather than re-deriving silently. Three refusals are now stated BEFORE the click instead of arriving as a 409: the repository under test is not in the carrier (`UNDER_TEST_OUT_OF_CARRIER`), the carrier names a repository that cannot be measured (the corpus IS the carrier, so it refuses the whole generation), and the carrier has no measurable repository at all. UI strings in all 14 locales.
+- **A sizing guide for large OKF repositories** (#2197). Curation against a 10k-concept repository measured a 1–3 h whole-corpus topic-link pass and a multi-megabyte editor-graph fetch, and the levers that remove them are pure deployment configuration — nothing documented them together. The guide ships twice: a human page (`site/content/en/docs/operate/okf-large-repositories.md` — the measured corpus, the measured waits, the parameter table, and a worked wall-clock table for the topic-link pass) and its AI twin (`.claude/rules/OKF-SIZING.md`), cross-linked from `CLAUDE.md` and `ENVIRONMENT.md`. The wave also WIRES the knobs the guide names: `OKF_TOPIC_LINK_MAX_TOKENS` / `_SNIPPET_CHARS` / `_NEIGHBORS` / `_CATALOG_CAP` and the gateway's `KONG_NGINX_HTTP_PROXY_BUFFER_SIZE` / `_BUFFERS` / `_PROXY_MAX_TEMP_FILE_SIZE` were read by the code (or needed by the operator) but were neither documented nor settable on either deployment path — they are now in the `env` file, the compose blocks and the Ansible template, so a fresh large-capacity deployment can follow the guide without a code change.
+- **A whole-corpus topic-link pass can now be RESUMED, and a pass that skipped batches says so** (#2196). A run over a large repository costs 1–3 hours of assistant time (measured: 1,002 calls over an 8,014-concept repository, 4 lanes at 15–30 s each), and the run was fail-soft by design — a batch the assistant could not answer was SKIPPED, so those concepts ended the run with no link and no word about it: the panel showed the same one-line success either way. Two changes. A run interrupted mid-pass is **resumed** instead of restarted — the batches already done are not asked again, and a run left running by a process that died (or ended in an error) keeps its position and its start time. The completion now **says what happened**: "3 batch(es) failed — 24 concept(s) carry no link from this run", silent when the pass was clean, and a resumed run says it resumed so the operator sees the counter continuing. The resume cursor is **content-addressed per batch** (a batch's identity is a hash of the concepts it covers, not its position), so a corpus that moved under the run invalidates exactly the affected batches and they are asked again — never a batch nobody asked about; a batch that FAILED, or whose links did not reach the database, is retried on the restart, never skipped. The links are now written **per batch** instead of once at the end, which is what makes the resume lossless: the cursor only certifies a batch whose links are on disk. Three consequences of that change, all of them the prompt's own contract made enforceable: a link's source must be one of the documents being linked (a proposal naming a catalogue entry as its source is dropped, which keeps one writer per concept), a live run is now refused by a **lease** on the repository that names the instance holding it (a run alive in another replica is not "dead" and must not be resumed into a second writer — and a run left behind by a service that was restarted is resumable at once), and the resume cursor is never published — it stays inside the server. A new `repo.topic_links.complete` audit row carries the outcome — the existing `start` row is written before the run does any work and cannot. A preview (the dry run) publishes NO state at all: it used to overwrite the interrupted real run's state — cursor included — so the next real run found a finished run, started fresh and re-asked every batch the operator had already paid for. The import's pass now runs under the same guards as the editor's start (the in-process slot, the lease and the completion row), so an editor start and an import can no longer write the same concepts at once; a pass whose lease was taken over by another instance STOPS instead of writing over the new holder's run; the poll reports a run that is alive in another instance as running rather than interrupted; and the completion row carries the failure (the error and its code), so a run that died no longer leaves a row that reads like a clean success. Two corrections the cleanup round made to the same feature: the run's "batches asked" counter now counts the batches this attempt actually paid for (it counted the ones the cursor spared, so a resumed pass read like a full one), and the two lease knobs can no longer be configured into a state where the cross-process guard is off — a freshness window shorter than the renewal interval is floored at two beats, and the log says which value is in force. UI strings in all 14 locales.
+- **Each release now carries an SBOM bundle** (`genie-ai-sbom-<tag>.tar.gz`, linked from the GitLab Release): the CycloneDX SBOM and the container-scanning report of every image the tag promotes, with checksums.
+- **The Studio's long operations now surface app-level wait state** (#2195). During a curation session on a 10k-concept repository the UI repeatedly locked with no in-app affordance — the browser's native busy state did work the app should do, and the only progress bar that existed needed the very main thread the work saturated, so it rendered late or never. A new operation-wait registry (`operationWaitService`) plus an overlay mounted in the AdminDashboard (the OKF Studio is a dashboard tab) now carries every long Studio operation: the 10k-row concept-list crawl (with live `{done}/{total}` progress), the repos-list load, the 1.6 MB editor-graph links fetch, RAGAS benchmark generation (cancellable — the overlay's Cancel drives the real server cancel path, not a fake affordance), topic-link run starts, and dashboard-list loads. The registry is deliberately Vue-free: the overlay renders off the reactive data path the operation feeds, so a saturated main thread cannot wedge the wait UI through the operation's own reactivity. Operations that lack a real abort path are registered non-cancellable — a Cancel button that does not cancel the work would be the fake affordance this exists to kill (the concept-list abort lands with #2188's parallel page fetch). Store-level registrations carry i18n keys the overlay translates (the store has no translate context). UI strings in all 14 locales.
+
+### Changed
+
+- **Translation preserves non-source text: quoted statutes, foreign-language names and
+  terms of art in a document pass through verbatim instead of being translated** (#2593,
+  requirement: text that is not in the predominant document language is there on purpose).
+  The GPU translation prompt now instructs the model to translate ONLY the source language
+  and copy every other passage through unchanged, in its original script; the CPU NLLB
+  fallback (a seq2seq model with no instruction surface) is documented best-effort; the
+  TranslateGemma model format has no instruction slot either (a base translation model — it
+  keeps translating whole-text). The chatqna Python translation prompts (the streamed
+  chat-answer path) carry the same preserve sentence too (#2627), mirroring the canonical
+  wording this MR established.
+  `TRANSLATION_LOGIC_VERSION` bumps 3 → 4 — cached translations from the old whole-text
+  prompt are never served again (the backend's permanent translation cache keys on it — the
+  streamed chat path keeps no such cache; version-3 entries are
+  orphaned, not deleted, per the cache policy).
+
+>>>>>>> origin/main
 - **The CAP-1 identity join reads through okf-server** (#2412, ADR-017 D12). The
   retriever's raw `okf_concepts_meta` AQL join — which ran on the database ROOT
   credential by default — is replaced by the new batched cross-repo identity
@@ -334,14 +446,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   restricted fence, the publication gate). A pair the caller cannot read
   contributes no row and no distinguishable signal. The retriever lane
   authenticates with a dedicated Keycloak service client (`OKF_IDENTITY_JOIN_URL`
-  + `OKF_IDENTITY_CLIENT_ID`/`OKF_IDENTITY_CLIENT_SECRET`/`OKF_KEYCLOAK_TOKEN_URL`;
-  all four unset = the enrichment skips with one warn, retrieval itself
-  unaffected) whose service account carries the okf read scope — never issuable
-  to a user. okf-server is now the only reader of its control plane in the
-  system; the unitary #1817 resolver and the batch endpoint share one
-  candidate-loop implementation. Chunk-citation behavior is unchanged once the
-  credential is wired. Kubernetes chart wiring follows in a separate change;
-  compose and ansible ship the knobs.
+  - `OKF_IDENTITY_CLIENT_ID`/`OKF_IDENTITY_CLIENT_SECRET`/`OKF_KEYCLOAK_TOKEN_URL`;
+    all four unset = the enrichment skips with one warn, retrieval itself
+    unaffected) whose service account carries the okf read scope — never issuable
+    to a user. okf-server is now the only reader of its control plane in the
+    system; the unitary #1817 resolver and the batch endpoint share one
+    candidate-loop implementation. Chunk-citation behavior is unchanged once the
+    credential is wired. Kubernetes chart wiring follows in a separate change;
+    compose and ansible ship the knobs.
 - **The PII concept rescan refuses a pathological tally instead of attesting compliance** (#2430): a completed repo-wide rescan that flags more than half the scanned concepts (`PII_SCAN_HIT_RATIO_CLAMP`, default 0.5, applied past a 20-concept floor `PII_SCAN_CLAMP_MIN_SCANNED` — wired into compose, the env template and the Ansible env template, both unset = the code defaults) fails the pass with `PII_SCAN_FAILED` — the run doc lands `failed` carrying the tally (the poll surface shows the code and counts), the repository is NOT stamped `pii_scan_status: complete`, and the publish gate stays on its prior marker. The per-concept verdicts stay on the rows; the guard questions the pass, not the scanner. A normal mixed-verdict pass and a small repository (below the floor) are never refused.
 - **The OKF fan-out carrier is hardened at three layers** (#2081). The sticky
   conversation-continuity set is scoped to the session AND the user (a session id is
@@ -598,7 +710,211 @@ max_cosine, proposal}` — where `max_cosine` is always MEASURED (the run's reco
 - **PyMuPDF (AGPL-3.0) no longer ships in the dataprep or retriever images** — the PDF extraction path runs on pypdf (BSD-3-Clause). Ingestion behaviour is preserved; a scanned PDF whose embedded images cannot be decoded (CCITT/JBIG2 raw streams, which PyMuPDF used to re-encode transparently) now skips that image's OCR with a warning instead of failing the whole document.
 - **THIRD_PARTY.md states the real licence posture**: ArangoDB's BSL 1.1 + Community License terms, the Redis re-licence, the previously undocumented Grafana (AGPL-3.0, unmodified upstream container), VictoriaMetrics stack and OTel collector (Apache-2.0), busybox (GPL-2.0-only) and certbot (MPL-2.0) containers, the fat-lock-only html2text (GPL-3.0), gensim (LGPL-2.1-only) and NVIDIA CUDA wheels (proprietary), and the PyMuPDF removal; the stale MongoDB and Konga entries are gone.
 
+### Removed
+
+- **The undocumented `DB_TYPE=arcade` database mode is gone** (ADR okf-045). The
+  transparent-driver experiment — an AQL→SQL translator behind the connection service, so
+  the same queries could run on ArangoDB or ArcadeDB — is reverted. `DB_TYPE` is no
+  longer read; the connection service talks to ArangoDB and nothing else, and the
+  translator, the ArcadeDB adapter, the AQL parser prototype and their suites are
+  deleted. **No action is required for any deployment**: the mode was never wired into
+  the compose file, the chart, the Ansible env or CI, and no ArcadeDB image was ever
+  referenced. A deployment that had set `DB_TYPE` (or `ARCADE_URL` / `ARCADE_DB` /
+  `ARCADE_USER` / `ARCADE_PASSWORD`) locally against a manually started container will
+  now start against ArangoDB — remove those variables. **If a second persistence backend
+  is ever needed**, it is built as a hexagonal adapter (one file per port, each writing
+  that backend's own query language), never as a runtime query translator: the
+  translator silently dropped the AQL clauses it could not express, so a partially
+  translated statement read as a valid one and returned the wrong rows.
+
 ### Fixed
+- **The Kubernetes chart no longer names the deployment's model to the RAGAS judge** (#2709).
+  The chart venue still flowed `opea.models.llm.modelId` into the sidecar's `RAGAS_JUDGE_MODEL`,
+  so a judge base serving a different model received that NAME and 404ed every judge call — the
+  foreign-base failure #1217 removed on Compose. The chart now follows the same explicit-only
+  contract: `RAGAS_JUDGE_MODEL` is left unset and the sidecar discovers the model the judge base
+  actually serves (`RAGAS_MODEL_DISCOVERY_TTL`, 60s by default) — so the judge base must expose a
+  listable `/models` endpoint, and a base that does not needs an explicit pin. The OKF server's own
+  judge rows follow the same contract. A deliberate pin belongs in the env map of BOTH containers
+  (`okf.ragas.env` and `okf.server.env`): the two read different maps, and a pin in one leaves
+  them disagreeing about the judge model. Chart 0.2.203.
+- **The Testing Lab names the judge model that actually scored** (#2710).
+  With the judge model discovered on the judge base, the OKF server's fidelity block kept
+  recording the model's name as the SERVER's own env stated it (its `RAGAS_JUDGE_MODEL` pin,
+  else the deployment's VLLM id) — the model that judged only when the judge base is the
+  deployment endpoint and both agree. The suite, run and re-score records now carry the judge's
+  own answer from the sidecar, so the panel's judge line, the history rows and the exported
+  figures name the model that produced the scores. Records written before this change keep the
+  name their server's env stated.
+- **The ragas sidecar discovers the served judge model instead of failing "not configured"** (#1217).
+  The compose default inherited `VLLM_LLM_MODEL_ID` into `RAGAS_JUDGE_MODEL` — a judge base
+  serving a different model than the deployment pins received the deployment's model NAME,
+  404ing every judge call. The default is now explicit-only (the !640 policy mirrored to
+  Python): unset, `build_llm` lists the judge base (`GET {base}/models` — OpenAI shape or a
+  bare JSON list, the same scoped bearer the judge calls use, TTL-cached per base for 60s via
+  `RAGAS_MODEL_DISCOVERY_TTL`) and judges with the first served id; a base that cannot be
+  listed is NAMED by the benchmark leg's error instead of a bare "not configured". The
+  readiness gate (`judge_configured`) now asks for a BASE only — demanding a model name
+  would 503 every default deployment before discovery ever ran — and the discovered id
+  threads into the disk-cache tag (the 8-7 judge-identity rule: a repoint that changes
+  the served model cannot replay the old model's answers; an explicit pin keys exactly
+  as before). `RAGAS_MODEL_DISCOVERY_TTL` is a real deployment surface (compose,
+  Ansible, env template; 60s default).
+- **Re-splitting a legacy crawl file now yields the SAME concept identities the original
+  conversion produced** (#1172). The dataprep re-ingest path (mode B) split "## Source:" blocks
+  with its own private path/title derivations that had drifted from the crawl-to-OKF author side:
+  no-URL pages fell back to `crawl-<fileId>-N.md` instead of `crawl-page-N.md`, and titles were
+  the raw markdown heading or the raw URL instead of the cleaned, link-unwrapped, unslugified
+  names — so a re-split deduped against nothing and minted duplicate concepts. The reader now
+  derives identity with the author service's own helpers (one grammar, one export), and a
+  marker-regex bug that swallowed the next line into the URL whenever a source marker carried no
+  URL is fixed alongside. **Identity note for existing content**: legacy crawl documents
+  re-ingested through mode B after this change get NEW concept ids/titles (converging with the
+  author side). A mode-B re-split WIPES the repo’s concepts first (`clearRepoConceptsAndGraph`),
+  so the old-identity rows are deleted — not left to dedupe — and the rebuilt set carries the
+  author-side identities. The
+  modern crawl-to-OKF import path never re-splits and is unaffected.
+- **The admin debug-yesterday view sees the whole fleet again** (#1151). The debug query listed only
+  the OTel-SDK service names (backend, document-repository, genieai-*, reranker) — under
+  `ENABLE_OBSERVABILITY=0` no SDK runs, the fluentd label forwards the COMPOSE block name instead
+  (chatqna-xeon-backend-server, dataprep-arango-service, retriever-arango-service, ...), and the
+  Python services' debug/error rows were invisible exactly when diagnosing an OPEA-side failure.
+  The query now shares ONE fleet list with the error-rate tile — the roster verified against the
+  docker-compose service block names (embedding and textgen are bare block names; the compose redis
+  block is redis-cache), so both surfaces see the same services. The debug view also reports
+  `truncated: true` when its 1000-row page cap is hit — VL returns newest-first, so a full page
+  means older rows were cut and `total` alone no longer reads as a complete quiet day.
+- **A batch ingest no longer reports failures just because dataprep was busy** (#1019). Submitting
+  several files at once while an ingest was running used to fail every file after the first with a
+  dataprep 429 — the files were healthy, the machine was busy. The batch handler now retries a busy
+  submission with exponential backoff (2s doubling, 30s cap, 5 attempts by default — tunable via
+  `DOC_REPO_INGEST_BUSY_RETRIES` / `DOC_REPO_INGEST_BUSY_BASE_MS`, under a whole-batch 45s busy-wait
+  budget — `DOC_REPO_INGEST_BUSY_BUDGET_MS` — that keeps the request inside the gateway's read
+  timeout), logs each retry to the
+  ingestion log, and reports the retry count per row (`busyRetries`). A row still busy after the
+  last attempt reports the 429 with its count; the file stays Pending (a degraded file whose clear
+  already retracted it ends Retracted, as before). Single-file
+  ingest keeps its immediate-429 contract.
+- **The sidebar folders panel's conversation rows can no longer inherit a retired row's state** (#382).
+  The rows rendered with no key at all, so when the filtered list changed composition (a search
+  narrowing, a delete) Flutter could reuse the previous row's Element for a DIFFERENT conversation
+  — the row's internal state (an open popup menu, a mid-ripple) landing on the wrong conversation.
+  Every row now carries a ValueKey derived from its own
+  conversation id (position fallback when the server served no id), the same contract the chat
+  message bubbles already carried. The row's surface color moved onto the ListTile itself: a
+  colored DecoratedBox between the tile and its Material hid the ink splash and tripped the
+  framework's invisible-ink assertion in debug builds — the panel's rows were unmountable by any
+  widget test because of it.
+- **The mobile app can no longer hang forever on an unresponsive backend** (#380). Every
+  HTTP call through the authenticated API chain — the generated client's calls and the
+  chat SSE send alike — and every Keycloak-transport call (token refresh, session
+  logout, endpoint discovery) now carries a 30-second bound on time-to-response-headers,
+  wired once per transport instead of per call site (the generated client carries no
+  timeout of its own). A streamed body is never cut by the bound: an SSE chat response
+  that streams for minutes is safe under a 30-second header bound. A timeout surfaces
+  as `TimeoutException` on raw sends; the generated client re-wraps it as an
+  `ApiException` (400 code, inner error) as it does any exception.
+
+- **The admin Users tab shows a true Monthly Active Users count** (#146). The tile was labelled MAU but the number behind it counted a 1-DAY window with an `OR s.active == true` arm — and sessions only flip inactive on an explicit logout, so every session abandoned in a closed tab counted forever and the number grew with no relation to any month. The Users tab now carries the same 30-day distinct-user contract the dashboard MAU card uses (`monthlyActiveUsers`), and the currently-active count keeps its day window WITHOUT the stale-session arm — a session abandoned in a closed tab is not a currently-active user.
+
+- **The wizard step-10 read-only notice renders as a readable red warning, not a clipped
+  sliver** (#2663, follow-up to #2628). The handoff sentence shipped INLINE in the
+  head-badge flex row with `flex: 1; min-width: 0` — in the wizard's narrow step panel
+  that was one word per line, clipped behind the panel edge, with a horizontal scrollbar,
+  in muted gray. The notice is now its own full-width block row ABOVE the Testing Lab
+  CTA in `var(--danger)` with a short visible lead ("Read-only in the wizard — head
+  adjustments live in the Testing Lab launched from the Editor view.", new
+  `labReadOnlyLead` key ×14 locales), and the 250-character enumeration moved into the
+  CTA's `DsInfoTip`. The dialog's read-only hints (`okf-headtest__ro-hint`,
+  `okf-headtest__ro-handoff`) get the same treatment — warning red, block, wrapping
+  inside the pane with `overflow-wrap: anywhere`. The head-card row's own overflow
+  floor is fixed too: the status text span can now shrink and wrap
+  (`min-width: 0; overflow-wrap: anywhere`) instead of pushing the no-wrap row wider
+  than the narrow wizard panel — the horizontal scrollbar the issue reported is gone at
+  1024/1280/1440. Editor-view Labs unchanged (the hints only render on
+  read-only mounts).
+- **The Testing Lab's sibling LLM parses salvage a truncated call instead of losing it**
+  (#2620, follow-up to #2619). The suite generation loop had the repair parse (a
+  `finish_reason: "length"` cut is salvaged back to the last complete string literal and
+  closed — nothing is invented), but six sibling legs still parsed with the raw greedy
+  regex and never inspected `finish_reason`: the explain scope suggestion, the rival
+  forbidden suggestion, the removal proposals, the scope-tightening proposal, the claim
+  terms, and the advisor's add leg. A truncated call there lost the entire response
+  silently. All six now share one helper over the same two-step (normal parse first;
+  repair only when the parse failed AND the call was cut), the salvage logs loudly, and
+  the dead raw helper is gone.
+- **The wizard's Testing Lab says it is read-only** (#2628, seen live 2026-12-13: a curator
+  ran suites from wizard step 10, both legs failed, and the fix affordances — Explain
+  failures, Advisor — were silently absent with no hint why). Step 10's launch point now
+  carries a read-only badge and a handoff sentence (fix affordances live in the Testing Lab
+  launched from the Editor view), the dialog wears the badge and repeats the handoff in its
+  Suites & analytics pane, and every control `readOnly` suppresses (head rebuild, Explain
+  failures, Advisor recommendations, forbidden-tag edits) renders a muted hint line instead
+  of vanishing — the `suiteForbiddenStale` "say it, don't hide it" pattern. Suite
+  generation is NOT suppressed — the wizard generates and runs suites freely. Editable-surface Labs unchanged.
+  Copy ships in all 14 locales.
+
+- **The Testing Lab suite generation recovers truncated rows instead of discarding them**
+  (#2619, follow-up to #2589). The token-budget formula undercounted (~34 tokens/row measured
+  ~44-50 on the served model), so every large generation call came back cut mid-JSON and the
+  whole response was thrown away — suites kept returning zero positives. The generation loop
+  now parses through the shared salvage path (`extractJson` with `repair` on
+  `finish_reason: length` — the same one the tag-suggest and validate callers already use,
+  which cuts back to the last complete string literal and closes the brackets; nothing is
+  invented), the per-row estimate rises to 50 tokens, and `rows_discarded` counts only rows
+  the salvage could NOT recover. Recovered truncations log `truncation_repaired` per call.
+
+- **The Testing Lab says why a suite came back empty (#2589, #2590, live 2026-12-12 — suite
+  s1797076871213-ffaa8d minted 0 positives, silently)**: a generation whose every LLM call was
+  cut at the token budget (`finish_reason: "length"`) discarded each response whole — no log,
+  no tally entry, the stall warn read like the model echoing duplicates — and the zero-positive
+  suite persisted without a failed marker, offered by the Saved-suites list like any other suite.
+  Now: every rejected call logs `finish_reason`, content length and the outcome at generation
+  time (`head-suite.generate.call_rejected`); the generation tally carries `truncated_calls` /
+  `parse_failures` / `rows_discarded`; the stall warning names the budget cut ("response
+  truncated at the token budget; up to N rows were written and discarded"); and the hollow-suite
+  gate widens to the stall path — `generation.status: "failed"` whenever ZERO positives were
+  kept and the ask wanted positives, abort OR stall (the #2476 gate fired on abort only).
+  `error`/`guidance` stay abort-only; a negatives-only ask (`n_positive: 0`) is untouched — and no longer
+  badges FAILED on an LLM abort either (the #2476 stamp narrowed with the gate: the ask was met from
+  deterministic fillers, and the tally still records `aborted` + `error` + `guidance` for the outage).
+- **The #2536 residuals are closed — nothing deferred (#2537)**: (1) the direct version-mint endpoint (`POST /api/okf/repos/:repo_id/versions`, trigger manual/crawl) now runs under the SAME per-repo transition gate as publish/retract — a mint racing a publish serializes behind it instead of double-versioning through the self-heal (the wrap lives in the repository controller, never inside `mintVersion`: publish calls it while holding the gate); (2) a structural **hold bound** on repo transitions: past `OKF_TRANSITION_HOLD_BOUND_MS` (default 600000 ms; `0` disables) a wedged transition's CALLER is answered **503 `TRANSITION_HOLD_BOUND`** while the in-flight work continues and the gate stays held until the work actually settles — a timed-out hold can never let a second transition overlap a running one, and a late completion is logged; (3) the ingest worker's private claim mutex consolidated onto the one keyed gate (`services/keyed-gate.js`) — the idiom's last private copy (the backend `query-routes` translation chain was examined and is NOT a keyed-gate candidate: it is a per-request-local sequencer inside one SSE response).
+- **Fixed** the double-publish race: two concurrent publishes of one repository both minted a version and the loser
+  answered a raw 500 (#2536, live 2026-12-11 on a 4,342-concept repo — one steward action produced `okf:v1` AND
+  `okf:v2`, an orphaned version row and bundle zip, then an unhandled `ArangoError: timeout waiting to lock key`).
+  The lifecycle transition now serializes per repository (a keyed in-process mutex acquired before any state is
+  read): the loser WAITS, re-reads the registry, and answers through the existing gates — a completed first publish
+  refuses the second with the existing 409 `PUBLISH_NO_CHANGES` fingerprint guard (no second mint, no 500), and a
+  first publish that failed mid-flow leaves the interrupted-publish retry path intact. Defense in depth: the
+  ArangoDB document-lock-timeout class now answers 409 `TRANSITION_CONFLICT` with a retry hint instead of the raw 500. Single-process by design (one container per deployment); a multi-replica topology would additionally need
+  a DB-level claim, deliberately not built. The direct version-mint endpoint (trigger `manual`/`crawl`) is not
+  under this gate — a mint racing a publish can still double-version through the self-heal (bounded: the second
+  collision answers 409 `MINT_RACE`); pre-existing.
+
+- **Fixed** the head-suite generation stalling at roughly half the requested positives
+  (#2478, seen live: ask 50 → kept 20). The per-call diversity seed fed only the off_domain
+  class — the positive ask was byte-identical across calls, so on a narrow-topic head the
+  model echoed its own earlier output, the dedup dropped every echo, and the FIRST
+  no-progress call ended generation. The positive section now carries per-call FACET ANCHORS
+  — a rotating slice of the repository's own topics/entities, growing with the keywords
+  earlier calls produced — and a no-progress call spends a bounded grace (2 freshly-seeded
+  retries) before the stall is declared; the kept-vs-requested tally stays honest — and an interleaved pattern that exhausts the
+  call cap with the ask unmet is flagged stalled too (`call_cap_unmet`), so a cap exit cannot
+  read as a clean success.
+- **Fixed** the repo-wide PII rescan refusing every repository whose whole-concept accepts predate
+  #2245 (#2516): the tally guard read the rescan as an implausible tally and refused the pass
+  (`PII_SCAN_FAILED`) — and its clamp-tuning advice could not unblock the repository, since a
+  completed pass leaves the rows `hit` and the publish gate closed. A pre-pin accept (no
+  `accepted_sig`) suppresses nothing by construction, so the rescan re-flagging its concepts is a
+  deterministic ledger transition, not a degraded scanner: `scanConcept` now names the reason on
+  each hit row (`accept_void: legacy` vs `edited` — content moved under a reviewed pin), the
+  tally carries the breakdown (`legacy_voided` / `edited_voided` — the run doc and the poll
+  response get it verbatim), and the guard clamps only the hits no legacy accept explains. The
+  pre-pin case then completes as before the guard existed: pass stamped, the publish gate stays
+  blocked on the rows, the steward re-accepts (one click, now durable). The void log line for a
+  pre-pin entry says it suppresses nothing — not "content changed since acceptance". Edited
+  voids still count toward the clamp.
+
 - **The Kubernetes chart no longer names the deployment's model to the RAGAS judge** (#2709).
   The chart venue still flowed `opea.models.llm.modelId` into the sidecar's `RAGAS_JUDGE_MODEL`,
   so a judge base serving a different model received that NAME and 404ed every judge call — the

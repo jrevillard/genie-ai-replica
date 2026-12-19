@@ -5,9 +5,15 @@
 // client (src/adapters/doc-repo/client) with the service-token hexagon's
 // authedAxios (MR3c) and forwards member access. ZERO policy and zero HTTP
 // live here.
+<<<<<<< HEAD
 
 const config = require('../config');
 
+=======
+
+const config = require('../src/host/config');
+
+>>>>>>> origin/main
 let _svc = null;
 function build() {
   if (_svc) return _svc;

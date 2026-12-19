@@ -2,10 +2,10 @@
   "name": "genie-okf-server",
   "version": "0.1.0",
   "description": "GENIE.AI OKF Server — Open Knowledge Format governed serving layer",
-  "main": "index.js",
+  "main": "src/host/main.js",
   "scripts": {
-    "start": "node index.js",
-    "dev": "nodemon index.js",
+    "start": "node src/host/main.js",
+    "dev": "nodemon src/host/main.js",
     "test": "jest",
     "lint": "eslint .",
     "format": "prettier --write \"**/*.js\"",

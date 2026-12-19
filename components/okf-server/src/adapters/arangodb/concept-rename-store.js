@@ -10,7 +10,10 @@
 // _SOURCE/_ENTITY/_LINKS_TO suffixed collections.
 
 const { assertPort } = require('../../domain/port-check');
+<<<<<<< HEAD
 const { PORT_MEMBERS } = require('../../ports/concept-rename-store');
+=======
+>>>>>>> origin/main
 
 function createConceptRenameStore({ getDb }) {
   const store = {
@@ -56,7 +59,11 @@ function createConceptRenameStore({ getDb }) {
         query:
           'FOR m IN okf_concepts_meta FILTER m.repo_id == @repo_id AND m.concept_id != @new_id ' +
           'FILTER m.links != null AND LENGTH(FOR l IN m.links FILTER l.to_concept_id == @old RETURN 1) > 0 ' +
+<<<<<<< HEAD
           'UPDATE m WITH { links: (FOR l IN m.links RETURN { to_concept_id: (l.to_concept_id == @old ? @new_id : l.to_concept_id), label: l.label }) } ' +
+=======
+          'UPDATE m WITH { links: (FOR l IN m.links RETURN (l.to_concept_id == @old ? MERGE(l, { to_concept_id: @new_id }) : l)) } ' +
+>>>>>>> origin/main
           'IN okf_concepts_meta RETURN m._key',
         bindVars: { repo_id: repoId, new_id: newId, old: oldId }
       });
@@ -136,7 +143,23 @@ function createConceptRenameStore({ getDb }) {
       return ((await r.all()) || []).length;
     }
   };
+<<<<<<< HEAD
   assertPort(store, 'concept-rename-store', PORT_MEMBERS);
+=======
+  assertPort(store, 'concept-rename-store', [
+    'fetchRow',
+    'countCollisions',
+    'moveRow',
+    'followReverseLinks',
+    'findChunkIds',
+    'moveChunks',
+    'findVertex',
+    'rewireLinksToEdges',
+    'insertEntity',
+    'removeEntity',
+    'followIngestionLog'
+  ]);
+>>>>>>> origin/main
   return store;
 }
 

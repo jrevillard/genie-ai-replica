@@ -598,8 +598,13 @@ describe('ServiceCategoryService', () => {
     });
 
     it('should return false when the adapter resolves a missing row as undefined', async () => {
+<<<<<<< HEAD
       // The driver may resolve absence instead of raising — the same shape
       // _documentOr404 defends against in this file.
+=======
+      // The driver may resolve absence instead of raising — the same
+      // shape _documentOr404 defends against in this file.
+>>>>>>> origin/main
       mockServiceCategories.document.mockResolvedValue(undefined);
 
       const result = await service.categoryExists('phantom');

@@ -382,11 +382,15 @@ const repoOkfService = {
       // silent: a fresh repo's bundle is NOT settled until the indexing worker
       // finishes — the 404 is an expected, handled outcome (the graph view
       // renders nodes without edges). No toast, no console noise.
+<<<<<<< HEAD
       const res = await apiClient.read(
         `/okf/repos/${encodeURIComponent(repoId)}/manifest`,
         {},
         { silentStatuses: [404, 501] }
       );
+=======
+      const res = await apiClient.read(`/okf/repos/${encodeURIComponent(repoId)}/manifest`, {}, { silent: true });
+>>>>>>> origin/main
       return res && res.data ? res.data : null;
     } catch (err) {
       if (err && (err.status === 404 || err.status === 501)) throw notReady('okf.repos.manifest.notReady');
@@ -486,11 +490,15 @@ const repoOkfService = {
     // legacy backends without the route return 404 and the graph view falls
     // back to the settled manifest.
     try {
+<<<<<<< HEAD
       const res = await apiClient.read(
         `/okf/repos/${encodeURIComponent(repoId)}/links`,
         {},
         { silentStatuses: [404, 501] }
       );
+=======
+      const res = await apiClient.read(`/okf/repos/${encodeURIComponent(repoId)}/links`, {}, { silent: true });
+>>>>>>> origin/main
       return res && res.data ? res.data : null;
     } catch (err) {
       if (err && (err.status === 404 || err.status === 501)) return null;
@@ -667,7 +675,11 @@ const repoOkfService = {
     const res = await apiClient.read(
       `/okf/repos/${encodeURIComponent(repoId)}/concepts/dedup/analyze/${encodeURIComponent(jobId)}`,
       {},
+<<<<<<< HEAD
       { silentStatuses: [404] }
+=======
+      { silent: true }
+>>>>>>> origin/main
     );
     return res && res.data ? res.data : null;
   },

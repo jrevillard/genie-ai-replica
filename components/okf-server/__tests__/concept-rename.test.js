@@ -39,15 +39,18 @@ const RENAME_ROW = {
 let mockDb;
 let service;
 let queryTexts;
+let bindVarsOf;
 
 beforeEach(() => {
   jest.clearAllMocks();
   queryTexts = [];
+  bindVarsOf = [];
   const dbService = require('../shared-lib/db-connection-service');
   mockDb = {
     query: jest.fn(async (q) => {
       const t = String((q && q.query) || '');
       queryTexts.push(t);
+      bindVarsOf.push({ query: t, bindVars: (q && q.bindVars) || {} });
       if (t.includes('okf_concepts_meta') && t.includes('COLLECT') === false && t.includes('RETURN m')) {
         // the row lookup — one row, then none (collision probe reuses this branch safely)
         return createMockCursor([RENAME_ROW]);
@@ -58,7 +61,7 @@ beforeEach(() => {
     collection: jest.fn(() => ({ name: 'x' }))
   };
   dbService.getConnection.mockResolvedValue(mockDb);
-  service = require('../services/concept-rename-service');
+  service = require('../src/host/composition').renameService;
 });
 
 describe('renameConcept (#2231 — the id follows the filename, references follow the id)', () => {
@@ -72,6 +75,21 @@ describe('renameConcept (#2231 — the id follows the filename, references follo
     // A reverse-links follow query ran (other rows' links[] old → new).
     const follow = queryTexts.find((t) => t.includes('to_concept_id') && t.includes('UPDATE'));
     expect(follow).toBeDefined();
+    // ...and every @placeholder it reads is actually bound: ArangoDB rejects
+    // an unreferenced bind AND an unbound placeholder, so a query that names
+    // @new without passing `new` always throws (swallowed by the rename's
+    // try/catch, reverse links silently never follow).
+    const binds = bindVarsOf.find((b) => b.query === follow);
+    const placeholders = new Set(follow.match(/@\w+/g));
+    for (const p of placeholders) {
+      expect(Object.keys(binds.bindVars)).toContain(p.slice(1));
+    }
+    // Lossless projection: a matching row's EVERY link field survives the
+    // rewrite (legacy entries carry {target, label}, topic-link entries
+    // {to_concept_id, label, type}) - a rebuild from selected fields would
+    // silently drop the rest.
+    expect(follow).toMatch(/MERGE\(l,\s*\{\s*to_concept_id:\s*@new_id\s*\}\)/);
+    expect(follow).not.toMatch(/\{\s*to_concept_id:[^}]*label:[^}]*\}/);
   });
 
   test('the FIFO order survives: no query writes updated_at', async () => {
@@ -119,7 +137,11 @@ describe('renameConcept (#2231 — the id follows the filename, references follo
   });
 });
 
+<<<<<<< HEAD
 describe('the graph wiring (the shim → the repository facet)', () => {
+=======
+describe('the graph wiring (the composed rename service → the repository facet)', () => {
+>>>>>>> origin/main
   test('the graph follow targets the WORKING graph name (MR4a wiring-watch lesson)', async () => {
     const binds = [];
     const orig = mockDb.query;
@@ -135,8 +157,13 @@ describe('the graph wiring (the shim → the repository facet)', () => {
   });
 });
 
+<<<<<<< HEAD
 describe('the shim enumeration surface (HIGH-2, MR4b review)', () => {
   test('Object.keys of the shim lists the members exactly once', () => {
+=======
+describe('the composed rename service enumeration surface (HIGH-2, MR4b review)', () => {
+  test('Object.keys of the composed rename service lists the members exactly once', () => {
+>>>>>>> origin/main
     expect(Object.keys(service).sort()).toEqual(['deriveConceptId', 'renameConcept']);
   });
 });

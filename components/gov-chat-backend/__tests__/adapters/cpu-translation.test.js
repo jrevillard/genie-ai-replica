@@ -1,6 +1,7 @@
 // Unit test of the CPU translation backend's request bookkeeping, with the
 // worker thread mocked: it pins that an unanswered request fails on the 1h
 // timeout instead of hanging, and that each timeout addresses its OWN entry.
+<<<<<<< HEAD
 // The worker-supervisor describe pins the bounded re-spawn policy's death
 // paths (#2851: a failed init must not strand a live-but-unusable worker)
 // and the give-up surface (#2842: the state the crawl supervisor reports in
@@ -37,11 +38,17 @@ function makeWorkerMock() {
 
 jest.mock('worker_threads', () => ({ Worker: jest.fn() }));
 const { Worker: mockWorkerCtor } = require('worker_threads');
+=======
+const mockWorker = { postMessage: jest.fn(), on: jest.fn(), terminate: jest.fn() };
+
+jest.mock('worker_threads', () => ({ Worker: jest.fn(() => mockWorker) }));
+>>>>>>> origin/main
 
 // The adapter pulls shared-lib through the runtime path; under Jest it is a
 // virtual module (same pattern as the translation-service suite).
 jest.mock(
   '../../shared-lib',
+<<<<<<< HEAD
   () => ({
     // The real helpers, not copies: the timeout knob's parser is the thing
     // under test (its clamping and fallback are pinned by its own suite).
@@ -54,6 +61,12 @@ jest.mock(
 );
 
 const { logger } = require('../../shared-lib');
+=======
+  () => ({ logger: { info: jest.fn(), error: jest.fn(), warn: jest.fn(), debug: jest.fn() } }),
+  { virtual: true }
+);
+
+>>>>>>> origin/main
 const CpuTranslateBackend = require('../../src/adapters/cpu-translation/translation');
 
 // Settle the pending microtask chain a `translate` call produces without
@@ -64,6 +77,7 @@ async function flushMicrotasks() {
 
 describe('adapters/cpu-translation translation backend', () => {
   let backend;
+<<<<<<< HEAD
   let workerMock;
 
   beforeEach(() => {
@@ -75,6 +89,16 @@ describe('adapters/cpu-translation translation backend', () => {
     backend.initialized = true;
     backend.workerReady = true;
     backend.worker = workerMock;
+=======
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    mockWorker.postMessage.mockClear();
+    backend = new CpuTranslateBackend();
+    backend.initialized = true;
+    backend.workerReady = true;
+    backend.worker = mockWorker;
+>>>>>>> origin/main
   });
 
   afterEach(() => {
@@ -127,6 +151,7 @@ describe('adapters/cpu-translation translation backend', () => {
     expect(backend.messageQueue.size).toBe(0);
   });
 });
+<<<<<<< HEAD
 
 describe('adapters/cpu-translation worker supervisor (#2851, #2842)', () => {
   let backend;
@@ -293,3 +318,5 @@ describe('adapters/cpu-translation worker supervisor (#2851, #2842)', () => {
     expect(info.respawnAttempts).toBe(1);
   });
 });
+=======
+>>>>>>> origin/main

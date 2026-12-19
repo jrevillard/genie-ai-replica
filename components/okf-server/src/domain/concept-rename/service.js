@@ -38,7 +38,10 @@
  */
 
 const { assertPort } = require('../port-check');
+<<<<<<< HEAD
 const { PORT_MEMBERS } = require('../../ports/concept-rename-store');
+=======
+>>>>>>> origin/main
 
 /**
  * The slug grammar the importer applies — the same validation a fresh
@@ -50,6 +53,23 @@ function deriveConceptId(slugify, newName) {
   return slug || null;
 }
 
+<<<<<<< HEAD
+=======
+const PORT_MEMBERS = [
+  'fetchRow',
+  'countCollisions',
+  'moveRow',
+  'followReverseLinks',
+  'findChunkIds',
+  'moveChunks',
+  'findVertex',
+  'rewireLinksToEdges',
+  'insertEntity',
+  'removeEntity',
+  'followIngestionLog'
+];
+
+>>>>>>> origin/main
 function createConceptRename(deps) {
   const { store, repoFacet, audit, logger, withSpan, slugify, workingGraphName } = deps;
   assertPort(store, 'concept-rename-store', PORT_MEMBERS);

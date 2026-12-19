@@ -13,11 +13,19 @@ const { DateTime } = require('luxon');
 const dbService = require('../shared-lib/db-connection-service');
 const { logger } = require('../shared-lib/logger');
 const { withSpan } = require('../shared-lib/tracing');
+<<<<<<< HEAD
 const config = require('../config');
 const { workingGraphName } = require('./graph-lifecycle-service');
 const { deriveReadAuthz, baseWithinMode } = require('./scope-authz-service');
 const { filterServingByAcl } = require('./access-control-service');
 const validatorModule = require('../validators/retrieval-config-validator');
+=======
+const config = require('../src/host/config');
+const { workingGraphName } = require('./graph-lifecycle-service');
+const { deriveReadAuthz, baseWithinMode } = require('./scope-authz-service');
+const { filterServingByAcl } = require('./access-control-service');
+const validatorModule = require('../src/host/http/validators/retrieval-config-validator');
+>>>>>>> origin/main
 
 const { createRetrievalConfig } = require('../src/domain/retrieval-config/service');
 const STATICS = new Set();

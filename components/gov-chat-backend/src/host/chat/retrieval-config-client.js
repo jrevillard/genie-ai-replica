@@ -597,6 +597,7 @@ module.exports = {
   isPostureUnknown,
   setConnector,
   OKF_SERVER_URL,
+<<<<<<< HEAD
   REQUEST_TIMEOUT_MS,
   isLastKnownGood,
   // Exposed for the tests that pin them — production code reads nothing here.
@@ -606,4 +607,7 @@ module.exports = {
     REQUEST_TIMEOUT_MS,
     LKG_MAX_AGE_MS
   }
+=======
+  REQUEST_TIMEOUT_MS
+>>>>>>> origin/main
 };

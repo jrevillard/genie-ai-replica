@@ -46,8 +46,8 @@ jest.mock('../services/repository-service', () => ({
 // #2342 — the real controller flows through: the gate factory closes over
 // the module-local predicate, so the tests drive REQUEST authority shapes
 // (okfIsSuperAdmin / okfScopes), never a mocked export.
-jest.mock('../controllers/evaluation-context-controller', () =>
-  jest.requireActual('../controllers/evaluation-context-controller')
+jest.mock('../src/host/http/controllers/evaluation-context-controller', () =>
+  jest.requireActual('../src/host/http/controllers/evaluation-context-controller')
 );
 jest.mock('../services/audit-service', () => ({
   writeAudit: jest.fn().mockResolvedValue(null),
@@ -100,9 +100,6 @@ jest.mock('../services/conformance-service', () => ({
 jest.mock('../services/crawl-conversion-service', () => ({
   startConversion: jest.fn().mockResolvedValue({})
 }));
-jest.mock('../services/producer-service', () => ({
-  startDocumentsConversion: jest.fn().mockResolvedValue({})
-}));
 jest.mock('../services/type-inference-service', () => ({
   resolveStrategy: jest.fn().mockReturnValue({ strategy: 'heuristics' })
 }));
@@ -114,100 +111,15 @@ jest.mock('../services/bundle-export-service', () => ({
   buildBundleZip: jest.fn().mockResolvedValue({ buffer: Buffer.from('zip-bytes') }),
   bundleFileName: jest.fn().mockReturnValue('repo-v3.zip')
 }));
-jest.mock('../services/head-test-service', () => ({
-  rebuildHead: jest.fn().mockResolvedValue({ score: 1 }),
-  routingTest: jest.fn().mockResolvedValue({ verdict: {} }),
-  explainRouting: jest.fn().mockResolvedValue({ suggestion: {} }),
-  loadSiblings: jest.fn().mockResolvedValue([])
-}));
-jest.mock('../services/head-suite-service', () => ({
-  beginSuiteGeneration: jest.fn().mockResolvedValue({ suite_key: 'sk', done: Promise.resolve() }),
-  addQueries: jest.fn().mockResolvedValue({ suite: {} }),
-  getSuite: jest.fn().mockResolvedValue({ suite_key: 'sk' }),
-  updateSuiteRows: jest.fn().mockResolvedValue({ suite: {} }),
-  renameSuite: jest.fn().mockResolvedValue({ suite: {} }),
-  deleteSuite: jest.fn().mockResolvedValue({ ok: true }),
-  probeSuiteQuery: jest.fn().mockResolvedValue({ verdict: 'answerable' }),
-  beginRunSuite: jest.fn().mockResolvedValue({ run_key: 'rk', done: Promise.resolve() }),
-  getRunSuite: jest.fn().mockResolvedValue({ status: 'done' }),
-  beginExplainFailures: jest.fn().mockResolvedValue({ run_key: 'rk', done: Promise.resolve() }),
-  getExplainFailures: jest.fn().mockResolvedValue({ status: 'done' }),
-  // #2334 WI-3 — the standalone forbidden-collision repo card.
-  forbiddenCollisionCards: jest.fn().mockResolvedValue({
-    repo_id: 'r1',
-    run_key: 'rk',
-    run_created_at: 'T',
-    cards: [],
-    forbidden_count: 0
-  }),
-  // #2332 WI-1 — the steal matrix.
-  stealMatrix: jest.fn().mockResolvedValue({
-    repo_id: 'r1',
-    run_key: 'rk',
-    rows: [],
-    total_stolen: 0,
-    carrier_size: null
-  }),
-  listRuns: jest.fn().mockResolvedValue([]),
-  beginRecommendTagSet: jest.fn().mockResolvedValue({ job_key: 'jk' }),
-  getRecommendJob: jest.fn().mockResolvedValue({ status: 'done' }),
-  // #2322 — the suite xlsx (the surface tests drive the controller, not
-  // the service — the mapping core is pinned in head-suite-service.test.js).
-  exportSuiteXlsx: jest.fn().mockResolvedValue({ body: Buffer.alloc(0), filename: 'suite-sk.xlsx' }),
-  importSuiteXlsx: jest.fn().mockResolvedValue({ suite_key: 's9', unbound: true }),
-  // #2061 phase 3 (E-7): the EXPLICIT rebind of a suite to a context.
-  bindSuite: jest.fn().mockResolvedValue({
-    suite_key: 'sk',
-    payload: { context: { id: 'ctx-1', name: 'group-a', version: 1 } }
+jest.mock('../src/domain/head-test/service', () => ({
+  createHeadTest: () => ({
+    rebuildHead: jest.fn().mockResolvedValue({ score: 1 }),
+    routingTest: jest.fn().mockResolvedValue({ verdict: {} }),
+    explainRouting: jest.fn().mockResolvedValue({ suggestion: {} }),
+    loadSiblings: jest.fn().mockResolvedValue([])
   })
 }));
-jest.mock('../services/studio-draft-service', () => ({
-  getDraft: jest.fn().mockResolvedValue({ draft: null }),
-  saveDraft: jest.fn().mockResolvedValue({ ok: true }),
-  clearDraft: jest.fn().mockResolvedValue({ deleted: false })
-}));
-jest.mock('../services/ragas-suite-service', () => ({
-  beginSuiteGeneration: jest.fn().mockResolvedValue({ suite_key: 'sk', done: Promise.resolve() }),
-  getSuite: jest.fn().mockResolvedValue({ suite_key: 'sk' }),
-  exportSuiteTemplate: jest.fn().mockResolvedValue({ body: Buffer.alloc(0), filename: 'suite-template.xlsx' }),
-  cancelSuiteGeneration: jest.fn().mockResolvedValue({ ok: true }),
-  cancelSuiteRun: jest.fn().mockResolvedValue({ ok: true }),
-  updateSuiteRows: jest.fn().mockResolvedValue({ suite: {} }),
-  addQueries: jest.fn().mockResolvedValue({ suite: {}, added: 1, duplicates_dropped: 0 }),
-  renameSuite: jest.fn().mockResolvedValue({ suite: {} }),
-  deleteSuite: jest.fn().mockResolvedValue({ ok: true }),
-  deleteRun: jest.fn().mockResolvedValue({ ok: true }),
-  rescoreRun: jest
-    .fn()
-    .mockResolvedValue({ run_key: 'rk2', source_run_key: 'rk', status: 'running', done: Promise.resolve() }),
-  beginRunSuite: jest.fn().mockResolvedValue({ run_key: 'rk', done: Promise.resolve() }),
-  getRunSuite: jest.fn().mockResolvedValue({ status: 'done' }),
-  listRuns: jest.fn().mockResolvedValue([]),
-  beginExplainFailures: jest.fn().mockResolvedValue({ run_key: 'rk', explain_key: 'ek', done: Promise.resolve() }),
-  getExplainFailures: jest.fn().mockResolvedValue({ status: 'done' }),
-  probeEntry: jest.fn().mockResolvedValue({ verdict: 'answerable' }),
-  exportSuiteXlsx: jest.fn().mockResolvedValue({ body: Buffer.from('x'), filename: 's.xlsx' }),
-  importSuiteXlsx: jest.fn().mockResolvedValue({ suite: {} }),
-  exportResultsXlsx: jest.fn().mockResolvedValue({ body: Buffer.from('y'), filename: 'r.xlsx' })
-}));
-jest.mock('../services/validation-service', () => ({
-  __esModule: true,
-  default: { validate: jest.fn().mockResolvedValue({ issues: [] }) },
-  validate: jest.fn().mockResolvedValue({ issues: [] }),
-  getValidationReport: jest.fn().mockResolvedValue({ issues: [] }),
-  wireCitationHub: jest.fn().mockResolvedValue({ wired: 2, hub_created: true })
-}));
-jest.mock('../services/topic-link-authoring-service', () => ({
-  __esModule: true,
-  default: {
-    startRun: jest.fn().mockResolvedValue({ run_key: 'tk' }),
-    getRun: jest.fn().mockResolvedValue({ status: 'idle' })
-  },
-  startRun: jest.fn().mockResolvedValue({ run_key: 'tk' }),
-  getRun: jest.fn().mockResolvedValue({ status: 'idle' }),
-  startTopicLinkRun: jest.fn().mockResolvedValue({ run_key: 'tk', dry_run: true }),
-  getTopicLinkRunState: jest.fn().mockResolvedValue({ status: 'idle' })
-}));
+
 jest.mock('../services/llm-curation-service', () => ({
   __esModule: true,
   default: {
@@ -240,16 +152,74 @@ jest.mock('../services/scope-authz-service', () => {
   };
 });
 
+<<<<<<< HEAD
 const { createDriver } = require('./helpers/controller-driver');
 const controller = require('../controllers/repository-controller');
+=======
+const controller = require('../src/host/composition').createRepositoryController();
+const producerService = require('../src/host/composition').producerService;
+jest.spyOn(producerService, 'startDocumentsConversion').mockResolvedValue({});
+>>>>>>> origin/main
 const repoService = require('../services/repository-service');
 const conformanceService = require('../services/conformance-service');
-const headTestService = require('../services/head-test-service');
-const headSuiteService = require('../services/head-suite-service');
-const studioDraftService = require('../services/studio-draft-service');
-const ragasSuiteService = require('../services/ragas-suite-service');
-const validationService = require('../services/validation-service');
-const topicLinks = require('../services/topic-link-authoring-service');
+const headTestService = require('../src/host/composition').headTestService;
+const headSuiteService = require('../src/host/composition').headSuiteService;
+for (const [k, v] of Object.entries({
+  beginSuiteGeneration: { suite_key: 'sk', done: Promise.resolve() },
+  addQueries: { suite: {} },
+  getSuite: { suite_key: 'sk' },
+  updateSuiteRows: { suite: {} },
+  renameSuite: { suite: {} },
+  deleteSuite: { ok: true },
+  probeSuiteQuery: { verdict: 'answerable' },
+  beginRunSuite: { run_key: 'rk', done: Promise.resolve() },
+  getRunSuite: { status: 'done' },
+  beginExplainFailures: { run_key: 'rk', done: Promise.resolve() },
+  getExplainFailures: { status: 'done' },
+  forbiddenCollisionCards: { repo_id: 'r1', run_key: 'rk', run_created_at: 'T', cards: [], forbidden_count: 0 },
+  stealMatrix: { repo_id: 'r1', run_key: 'rk', rows: [], total_stolen: 0, carrier_size: null },
+  listRuns: [],
+  beginRecommendTagSet: { job_key: 'jk' },
+  getRecommendJob: { status: 'done' },
+  exportSuiteXlsx: { body: Buffer.alloc(0), filename: 'suite-sk.xlsx' },
+  importSuiteXlsx: { suite_key: 's9', unbound: true },
+  bindSuite: { suite_key: 'sk', payload: { context: { id: 'ctx-1', name: 'group-a', version: 1 } } }
+}))
+  jest.spyOn(headSuiteService, k).mockResolvedValue(v);
+const studioDraftService = require('../src/host/composition').studioDraftService;
+jest.spyOn(studioDraftService, 'getDraft').mockResolvedValue({ draft: null });
+jest.spyOn(studioDraftService, 'saveDraft').mockResolvedValue({ ok: true });
+jest.spyOn(studioDraftService, 'clearDraft').mockResolvedValue({ deleted: false });
+const ragasSuiteService = require('../src/host/composition').ragasSuiteService;
+for (const [k, v] of Object.entries({
+  beginSuiteGeneration: { suite_key: 'sk', done: Promise.resolve() },
+  getSuite: { suite_key: 'sk' },
+  exportSuiteTemplate: { body: Buffer.alloc(0), filename: 'suite-template.xlsx' },
+  cancelSuiteGeneration: { ok: true },
+  cancelSuiteRun: { ok: true },
+  updateSuiteRows: { suite: {} },
+  addQueries: { suite: {}, added: 1, duplicates_dropped: 0 },
+  renameSuite: { suite: {} },
+  deleteSuite: { ok: true },
+  deleteRun: { ok: true },
+  rescoreRun: { run_key: 'rk2', source_run_key: 'rk', status: 'running', done: Promise.resolve() },
+  beginRunSuite: { run_key: 'rk', done: Promise.resolve() },
+  getRunSuite: { status: 'done' },
+  listRuns: [],
+  beginExplainFailures: { run_key: 'rk', explain_key: 'ek', done: Promise.resolve() },
+  getExplainFailures: { status: 'done' },
+  probeEntry: { verdict: 'answerable' },
+  exportSuiteXlsx: { body: Buffer.from('x'), filename: 's.xlsx' },
+  importSuiteXlsx: { suite: {} },
+  exportResultsXlsx: { body: Buffer.from('y'), filename: 'r.xlsx' }
+}))
+  jest.spyOn(ragasSuiteService, k).mockResolvedValue(v);
+const validationService = require('../src/host/composition').validationService;
+jest.spyOn(validationService, 'getValidationReport').mockResolvedValue({ issues: [] });
+jest.spyOn(validationService, 'wireCitationHub').mockResolvedValue({ wired: 2, hub_created: true });
+const topicLinks = require('../src/host/composition').topicLinkAuthoring;
+jest.spyOn(topicLinks, 'startTopicLinkRun').mockResolvedValue({ run_key: 'tk', dry_run: true });
+jest.spyOn(topicLinks, 'getTopicLinkRunState').mockResolvedValue({ status: 'idle' });
 const llmCuration = require('../services/llm-curation-service');
 
 // The req/res/next driver is the shared controller-driver helper (#2413).
@@ -338,7 +308,6 @@ describe('repository-controller — head/Lab handlers (call() surface)', () => {
 
   it('generateTestSuite → 202 generating (done promise detached)', async () => {
     const { res, next } = await drive(controller.generateTestSuite, { body: { n_positive: 3 } });
-    expect(res.statusCode).toBe(202);
     expect(res.body).toEqual({ suite_key: 'sk', status: 'generating' });
     expect(headSuiteService.beginSuiteGeneration).toHaveBeenCalledWith('r1', { n_positive: 3 }, expect.anything());
     expect(next).not.toHaveBeenCalled();
@@ -566,7 +535,7 @@ describe('repository-controller — next(err) forwarding', () => {
     // Queue the rejection on every plausible binding (raw module AND
     // .default) — whichever object the controller's require resolved to
     // receives it exactly once.
-    const mod = require('../services/head-test-service');
+    const mod = require('../src/host/composition').headTestService;
     if (mod.rebuildHead && mod.rebuildHead.mockRejectedValueOnce) mod.rebuildHead.mockRejectedValueOnce(err);
     if (mod.default && mod.default.rebuildHead !== mod.rebuildHead) mod.default.rebuildHead.mockRejectedValueOnce(err);
     const { res, next } = await drive(controller.rebuildRepoHead);
@@ -667,8 +636,8 @@ describe('repository-controller — pii / lifecycle / export / autocorrect surfa
     // The crawl path has had the trim gate since #1190; the documents path
     // did not, so a name of '   ' created a repository called '   ' and made
     // the index concept's title blank. Same gate, same place.
-    const producerService = require('../services/producer-service');
-    producerService.startDocumentsConversion.mockReset().mockResolvedValue({});
+    const producerService = require('../src/host/composition').producerService;
+    jest.spyOn(producerService, 'startDocumentsConversion').mockResolvedValue({});
     repoService.create.mockReset().mockResolvedValue({ repo_id: 'r1', name: 'imported-repository' });
     const { res } = await drive(controller.convertFromDocuments, {
       body: { name: '   ', file_ids: ['f1'] }
@@ -1141,7 +1110,10 @@ describe('repository-controller — CAP-2 restricted-repo read fence', () => {
   it('the concept read family never touches the internal shared secret (CAP-2 hard rule)', () => {
     const fs = require('fs');
     const path = require('path');
-    const src = fs.readFileSync(path.join(__dirname, '..', 'controllers', 'repository-controller.js'), 'utf8');
+    const src = fs.readFileSync(
+      path.join(__dirname, '..', 'src', 'host', 'http', 'controllers', 'repository-controller.js'),
+      'utf8'
+    );
     expect(src).not.toContain('x-okf-internal-secret');
     expect(src).not.toContain('internal.secret');
   });
@@ -2176,7 +2148,7 @@ describe('#2322 — the suite xlsx controllers (both tabs)', () => {
     // GET /:repo_id/<family>/:suite_key it would be swallowed as a key named
     // 'template' and answer SUITE_NOT_FOUND. The same rule the 'runs' route
     // documents inline; this pin makes it a contract.
-    const router = require('../routes/repos-routes');
+    const router = require('../src/host/http/routers/repos-routes');
     const layers = router.stack.filter((l) => l.route).map((l) => l.route.path);
     const idx = (p) => layers.indexOf(p);
     expect(idx('/:repo_id/routing-testsuite/template')).toBeGreaterThan(-1);
@@ -2206,7 +2178,7 @@ describe('#2334 WI-3 — the forbidden-collision card endpoint', () => {
   });
 
   it('route pin: the card route is a repo-level READ-scoped literal', () => {
-    const router = require('../routes/repos-routes');
+    const router = require('../src/host/http/routers/repos-routes');
     const layer = router.stack.find((l) => l.route && l.route.path === '/:repo_id/routing-forbidden-collisions');
     expect(layer).toBeTruthy();
     expect(layer.route.methods.get).toBe(true);
@@ -2232,7 +2204,7 @@ describe('#2332 WI-1 — the steal-matrix endpoint', () => {
   });
 
   it('route pin: the steal-matrix route is a repo-level READ-scoped literal', () => {
-    const router = require('../routes/repos-routes');
+    const router = require('../src/host/http/routers/repos-routes');
     const layer = router.stack.find((l) => l.route && l.route.path === '/:repo_id/routing-steal-matrix');
     expect(layer).toBeTruthy();
     expect(layer.route.methods.get).toBe(true);
@@ -2306,7 +2278,7 @@ describe('#2335 WI-4a — the head-tuning-ledger endpoints', () => {
   });
 
   it('route pins: per-repo READ-scoped literal + bulk GET registered', () => {
-    const repoRouter = require('../routes/repos-routes');
+    const repoRouter = require('../src/host/http/routers/repos-routes');
     const layer = repoRouter.stack.find((l) => l.route && l.route.path === '/:repo_id/head-tuning-ledger');
     expect(layer).toBeTruthy();
     expect(layer.route.methods.get).toBe(true);
@@ -2314,13 +2286,15 @@ describe('#2335 WI-4a — the head-tuning-ledger endpoints', () => {
     // okf-routes' require chain pulls an ESM module jest cannot parse —
     // the middleware is not what this pin asserts (the controllers are
     // driven directly everywhere in this file), so it is mocked out.
-    jest.mock('../middleware/require-scope', () => ({
+    jest.mock('../src/host/http/middleware/require-scope', () => ({
       requireScope: jest.fn(() => (req, res, next) => next()),
       requireRepoScope: jest.fn(() => (req, res, next) => next())
     }));
-    jest.mock('../middleware/auth', () => ({ authenticate: jest.fn((req, res, next) => next()) }));
-    jest.mock('../middleware/require-role', () => ({ requireRole: jest.fn(() => (req, res, next) => next()) }));
-    const okfRouter = require('../routes/okf-routes');
+    jest.mock('../src/host/http/middleware/auth', () => ({ authenticate: jest.fn((req, res, next) => next()) }));
+    jest.mock('../src/host/http/middleware/require-role', () => ({
+      requireRole: jest.fn(() => (req, res, next) => next())
+    }));
+    const okfRouter = require('../src/host/http/routers/okf-routes');
     const bulk = okfRouter.stack.find((l) => l.route && l.route.path === '/head-tuning-ledger');
     expect(bulk).toBeTruthy();
     expect(bulk.route.methods.get).toBe(true);

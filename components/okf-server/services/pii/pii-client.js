@@ -6,7 +6,7 @@
 // hole). Raw text is never logged (NFR-P2) — only ids/counts/error classes.
 
 const axios = require('axios');
-const config = require('../../config');
+const config = require('../../src/host/config');
 const { logger } = require('../../shared-lib/logger');
 
 const client = axios.create({

@@ -1,3 +1,11 @@
+'use strict';
+
+// Lazy Proxy shim at the LEGACY path (leaf wave L13, #2711) — the
+// classifier family's DOMAIN factory lives in
+// src/domain/arango-errors.js; the full design commentary (the measured
+// errorNum semantics and the masking history) follows, verbatim from the
+// pre-move module.
+//
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
 // Shared ArangoDB error classifiers (Story 2.9.2 review fix — was duplicated
@@ -52,16 +60,40 @@
 // stays a fault). repository-service.js ARANGO_NOT_FOUND / notFoundAsNull
 // remains the OLDER, LAXER control-flow twin (bare 404 and /not found/i
 // count), kept deliberately for the registry CRUD paths.
-const { isRetriableUpstreamError, RETRIABLE_STATUS } = require('./llm-transient-errors');
-const { isExpectedAbsence, hasNotFoundStatus } = require('../shared-lib/arango-absence');
+//
+// Doctrine (24 prior slices): lazy then-guard, write-through MUTABLE
+// STATIC_VALUES (none here — every legacy export is a function), ownKeys
+// dedupe, gOPD VALUE descriptors, NO bind in the get trap — and ONE
+// composed instance per process. The deps inject at first touch: the
+// canonical absence pair from shared-lib/arango-absence (the ONE owner
+// of the errorNum semantics — the deep import the header mandates).
 
-function isArangoNotFound(err) {
-  if (!err) return false;
-  if (err.errorNum != null) return isExpectedAbsence(err);
-  // No errorNum (raw HTTP, or a driver-level error): fall back to the status.
-  return hasNotFoundStatus(err);
+const STATIC_VALUES = {};
+let cached = null;
+const promote = (name) =>
+  function () {
+    const { svc } = build();
+    return svc[name].apply(svc, arguments);
+  };
+
+function build() {
+  if (cached) return cached;
+  const { isExpectedAbsence, hasNotFoundStatus } = require('../shared-lib/arango-absence');
+  const { createArangoErrors } = require('../src/domain/arango-errors');
+  const svc = createArangoErrors({ isExpectedAbsence, hasNotFoundStatus });
+  Object.assign(STATIC_VALUES, {
+    isArangoNotFound: promote('isArangoNotFound'),
+    isArangoCollectionNotFound: promote('isArangoCollectionNotFound'),
+    isArangoUniqueViolation: promote('isArangoUniqueViolation'),
+    isArangoConflict: promote('isArangoConflict'),
+    isArangoLockTimeout: promote('isArangoLockTimeout'),
+    isConnectionError: promote('isConnectionError')
+  });
+  cached = { svc };
+  return cached;
 }
 
+<<<<<<< HEAD
 /** COLLECTION-level absence (errorNum 1203 — arangojs COLLECTION_NOT_FOUND,
  * also VIEW_NOT_FOUND): the named collection or view does not exist.
  * Deliberately NOT part of isArangoNotFound: for the document-absent call
@@ -140,3 +172,45 @@ module.exports = {
   isArangoLockTimeout,
   isConnectionError
 };
+=======
+const proxy = new Proxy(
+  {},
+  {
+    get(target, prop) {
+      if (prop === 'util.inspect.custom' || prop === '__esModule') return undefined;
+      build();
+      if (prop in STATIC_VALUES) return STATIC_VALUES[prop];
+      const { svc } = cached;
+      if (prop in svc) return svc[prop];
+      return undefined;
+    },
+    set(target, prop, value) {
+      // write-through: jest.spyOn / manual rewrites land in STATIC_VALUES so
+      // later reads see them.
+      build();
+      STATIC_VALUES[prop] = value;
+      return true;
+    },
+    has(target, prop) {
+      build();
+      if (prop in STATIC_VALUES) return true;
+      return prop in cached.svc;
+    },
+    ownKeys() {
+      build();
+      return [...new Set([...Reflect.ownKeys(STATIC_VALUES), ...Reflect.ownKeys(cached.svc)])];
+    },
+    getOwnPropertyDescriptor(target, prop) {
+      build();
+      if (prop in STATIC_VALUES) {
+        return { value: STATIC_VALUES[prop], writable: true, enumerable: true, configurable: true };
+      }
+      if (cached && prop in cached.svc) {
+        return { value: cached.svc[prop], writable: true, enumerable: true, configurable: true };
+      }
+      return undefined;
+    }
+  }
+);
+module.exports = proxy;
+>>>>>>> origin/main

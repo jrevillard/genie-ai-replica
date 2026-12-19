@@ -682,8 +682,33 @@ describe('Configuration Validation Suite', () => {
       const repo = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
       const dockerfile = repo('components/pii-service/Dockerfile');
       const appPy = repo('components/pii-service/app.py');
-      const okfConfig = repo('components/okf-server/config.js');
-      const okfPii = repo('components/okf-server/services/pii-service.js');
+      // The host move (MR 4cleanup, #2711) relocated config.js into
+      // src/host/ — read whichever layout this tree carries (the same
+      // convergence doctrine the okfPii probe below applies).
+      const okfConfig =
+        ['components/okf-server/src/host/config.js', 'components/okf-server/config.js']
+          .map((p) => {
+            try {
+              return fs.readFileSync(path.join(ROOT, p), 'utf8');
+            } catch {
+              return '';
+            }
+          })
+          .find((probe) => /PII_SERVICE_URL\s*\|\|\s*'[^']+'/.test(probe)) || '';
+      // The PII default moved into the hexagon (MR 4pi, #2711): the legacy
+      // path is a lazy Proxy shim and carries no default. Read whichever file
+      // holds it — the convergence of the two trees is still open, so either
+      // layout has to answer.
+      const okfPii =
+        ['components/okf-server/src/domain/pii/service.js', 'components/okf-server/services/pii-service.js']
+          .map((p) => {
+            try {
+              return fs.readFileSync(path.join(ROOT, p), 'utf8');
+            } catch {
+              return '';
+            }
+          })
+          .find((src) => /PII_CONCEPT_RETRY_PAUSE_MS\)\s*\|\|\s*\d+/.test(src)) || '';
       const out = {};
 
       // ${PII_WEB_CONCURRENCY:-4} in the Dockerfile CMD (uvicorn --workers)
@@ -701,7 +726,7 @@ describe('Configuration Validation Suite', () => {
       if (!pause) throw new Error('PII_CONCEPT_RETRY_PAUSE_MS default not found in okf-server pii-service.js');
       out.PII_CONCEPT_RETRY_PAUSE_MS = pause[1];
 
-      // okf-server/config.js: url || '...', parseInt(env || '...', 10)
+      // okf-server config.js (src/host or legacy root): url || '...', parseInt(env || '...', 10)
       const url = okfConfig.match(/PII_SERVICE_URL\s*\|\|\s*'([^']+)'/);
       const timeout = okfConfig.match(/PII_TIMEOUT_MS\s*\|\|\s*'(\d+)'/);
       const retries = okfConfig.match(/PII_RETRIES\s*\|\|\s*'(\d+)'/);
@@ -866,7 +891,10 @@ describe('Configuration Validation Suite', () => {
 
     test('the code reads every topic-link sizing knob with the documented default', () => {
       const service = fs.readFileSync(
-        path.resolve(__dirname, '../../../components/okf-server/services/topic-link-authoring-service.js'),
+        // D5b: the topic-link wire dissolved onto the composition barrel —
+        // the sizing-knob reads (same parseInt(env.X, 10) || default shape)
+        // live in src/host/composition.js now.
+        path.resolve(__dirname, '../../../components/okf-server/src/host/composition.js'),
         'utf8'
       );
       for (const [name, def] of Object.entries(TOPIC_LINK_KNOBS)) {
@@ -4474,7 +4502,8 @@ describe('the jest worker-memory cap contract (#1419)', () => {
       'test:doc-repo',
       'test:docrepo-dataprep',
       'test:frontend',
-      'test:okf-server'
+      'test:okf-server',
+      'test:okf-server-integration'
     ]);
   });
 
@@ -4553,7 +4582,7 @@ describe('the jest worker-memory cap contract (#1419)', () => {
   // command matches TEST_RUNNER_LOOKING but not this predicate, so it
   // fails the accounting below. The node -e token may carry a prefix
   // (`timeout 300 node -e ...`), so the match is position-independent.
-  const isJestReportReader = (cmd) => /(^|\s)node -e\b/.test(cmd) && cmd.includes('reports/jest-integration');
+  const isJestReportReader = (cmd) => /(^|\s)node -e\b/.test(cmd) && cmd.includes('reports/jest-');
   // Every command of the given shell blocks — no JEST_INVOCATION filter.
   const commandsOf = (blocks) => blocks.flatMap((b) => splitCommands(b.text));
 
@@ -4570,10 +4599,16 @@ describe('the jest worker-memory cap contract (#1419)', () => {
     expect(looking.length).toBeGreaterThanOrEqual(5);
     // Nothing outside the matcher's vocabulary except the pinned readers.
     expect(looking.filter((cmd) => !JEST_INVOCATION.test(cmd) && !isJestReportReader(cmd))).toEqual([]);
+<<<<<<< HEAD
     // The pin is not vacuous: exactly the report readers ride the
     // exemption today — test:backend-arango's and test:docrepo-dataprep's,
     // the two single-file jest jobs carrying the same numPassedTests
     // anti-skip guard.
+=======
+    // The pin is not vacuous: exactly the two report readers - the
+    // BFF's test:backend-arango and OKF's full-stack integration gate -
+    // ride the exemption today.
+>>>>>>> origin/main
     expect(looking.filter((cmd) => isJestReportReader(cmd))).toHaveLength(2);
   });
 
@@ -4742,6 +4777,50 @@ describe('the test:e2e name exclusion stays root-only (#1674)', () => {
   });
 });
 
+// --- One version per backing service -------------------------------------
+// The compose stack, the chart and the CI service containers must run the
+// SAME engine versions: an integration gate that proves the AQL against a
+// different build than production is the drift it exists to catch.
+describe('the backing-service images are version-aligned across compose, chart and CI', () => {
+  const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf-8');
+  // The chart TEMPLATES carry hardcoded fallbacks too (the arango image is
+  // not even a value): every place an image can be pinned is scanned.
+  const templateFiles = fs
+    .readdirSync(path.join(ROOT, 'charts/genieai-umbrella/templates'), { recursive: true })
+    .filter((f) => /\.ya?ml$/.test(f))
+    .map((f) => path.join('charts/genieai-umbrella/templates', f));
+
+  // Every occurrence is pinned, per file: a pin rewritten to `latest` (or
+  // deleted) is red, not merely absent from an equality set.
+  const pinsOf = (pattern) => {
+    const rows = [];
+    for (const rel of [
+      'docker-compose.yaml',
+      'charts/genieai-umbrella/values.yaml',
+      '.gitlab-ci.yml',
+      ...templateFiles
+    ]) {
+      for (const m of read(rel).matchAll(pattern)) rows.push([rel, m[1]]);
+    }
+    return rows;
+  };
+
+  test('keycloak', () => {
+    const pins = pinsOf(/keycloak\/keycloak:([\w.-]+)/g);
+    expect(pins.length).toBeGreaterThanOrEqual(3); // compose, chart value and/or template, CI
+    for (const [rel, version] of pins) expect(`${rel}=${version}`).toMatch(/=26\.8\.2$/);
+  });
+
+  test('arangodb', () => {
+    // a version triple only - `arangodb:8529` is a port, not an image
+    const pins = pinsOf(/arangodb:(\d+\.\d+\.\d+)/g);
+    expect(pins.length).toBeGreaterThanOrEqual(4); // root compose, component compose, chart template(s), CI
+    for (const [rel, version] of pins) expect(`${rel}=${version}`).toMatch(/=3\.12\.14$/);
+    // the component compose is a pinned file too (its image line, not a comment)
+    expect(read('components/arangodb/compose.yaml')).toMatch(/^\s*image:\s*library\/arangodb:3\.12\.14/m);
+  });
+});
+
 // --- The ArangoDB integration directory's self-skip gate ---
 describe('every integration suite gates itself on ARANGO_TEST_URL', () => {
   // The test:backend-arango anti-skip gate counts numPassedTests across
@@ -4757,17 +4836,28 @@ describe('every integration suite gates itself on ARANGO_TEST_URL', () => {
   // carrying the line plus a top-level test would still need the CI
   // gate itself to catch.
   test('every test file in __tests__/integration carries the URL gate', () => {
-    const dir = path.join(ROOT, 'components/gov-chat-backend/__tests__/integration');
-    const files = fs
-      .readdirSync(dir, { recursive: true })
-      .filter((f) => f.endsWith('.test.js'))
-      .sort();
-    expect(files.length).toBeGreaterThanOrEqual(2);
+    // One entry per component carrying an integration directory, with the
+    // floor that proves the scan is not vacuous.
+    const dirs = [
+      ['components/gov-chat-backend/__tests__/integration', 2],
+      ['components/okf-server/__tests__/integration', 1]
+    ];
 
-    for (const file of files) {
-      const source = fs.readFileSync(path.join(dir, file), 'utf-8');
-      if (!/TEST_URL\s*\?\s*describe\s*:\s*describe\.skip/.test(source)) {
-        throw new Error(`${file} must gate itself: const describeWithDatabase = TEST_URL ? describe : describe.skip`);
+    for (const [rel, floor] of dirs) {
+      const dir = path.join(ROOT, rel);
+      const files = fs
+        .readdirSync(dir, { recursive: true })
+        .filter((f) => f.endsWith('.test.js'))
+        .sort();
+      expect(files.length).toBeGreaterThanOrEqual(floor);
+
+      for (const file of files) {
+        const source = fs.readFileSync(path.join(dir, file), 'utf-8');
+        if (!/TEST_URL\s*\?\s*describe\s*:\s*describe\.skip/.test(source)) {
+          throw new Error(
+            `${rel}/${file} must gate itself: const describeWithDatabase = TEST_URL ? describe : describe.skip`
+          );
+        }
       }
     }
   });
@@ -5222,6 +5312,7 @@ describe('the root Playwright config has a lint home (#1716)', () => {
   });
 });
 
+<<<<<<< HEAD
 // --- Slim build lane cache contract ---
 // The slim lane (jobs declaring SLIM_REQUIREMENTS_FILE: dataprep, retriever,
 // reranker) builds the SAME Dockerfiles as the fat lane — Dockerfiles the
@@ -5740,3 +5831,134 @@ describe("the runner forwards the mock scheduler's reset door", () => {
     expect(noForwarderWithin(token)).toBe(true);
   });
 });
+=======
+// The gate's own triggers: every file it READS must be covered by one of
+// the job's trigger globs. A read that no trigger covers is a hole: the MR
+// that changes that file never runs the gate, and the break surfaces only
+// as a red default-branch pipeline — after the merge, where nobody is
+// watching the MR anymore. The okf-server hexagon is the proof of the
+// cost: the gate was triggered by ONE unrelated file under okf-server, so
+// the MRs that moved that tree never ran it, and the break surfaced only
+// as a red main pipeline — three merges deep, undetected.
+//
+// The read set is DERIVED from the suite's own reads, so a new read is
+// picked up without touching a list here: the coverage has to follow the
+// code, not a hand-maintained inventory of it.
+describe('the config:validate job triggers on every file the gate reads', () => {
+  const ciFile = path.join(ROOT, '.gitlab-ci.yml');
+  const suiteDir = path.join(ROOT, 'tests/config-validator');
+  let validateChanges;
+  let gateReads;
+
+  beforeAll(() => {
+    validateChanges = parseGitlabCiJobChanges(ciFile, ['config:validate']).get('config:validate');
+    gateReads = collectGateReads(suiteDir);
+  });
+
+  test('every file the gate reads is covered by a trigger', () => {
+    const uncovered = gateReads.filter((read) => !coveredByTrigger(read, validateChanges));
+    expect(uncovered).toEqual([]);
+  });
+
+  test('every trigger is a tree or a gate-owning file', () => {
+    // A trigger that names ONE file inside a component rots the moment that
+    // file moves — and it is the shape that produced the okf-server hole
+    // (one file under okf-server stood for the whole tree). A trigger is
+    // a TREE, or it is a root-level entry point, or it is one of the files
+    // that ARE the gate: the rules that can silence it, the hook that
+    // runs it, the schema validator it invokes. Naming those exactly is
+    // the point — they are what the gate is made of.
+    const oneOff = validateChanges.filter(
+      (trigger) => !trigger.includes('**') && trigger.includes('/') && !GATE_OWNING_FILES.includes(trigger)
+    );
+    expect(oneOff).toEqual([]);
+  });
+
+  test('the okf-server tree is covered — the hexagon witness', () => {
+    // The witness of the hole: the MRs that MOVED the okf-server tree
+    // never ran this gate. Its trigger is the whole tree, not the one
+    // unrelated file that used to stand for it.
+    expect(validateChanges).toContain('components/okf-server/**/*');
+  });
+});
+
+// The files that ARE the gate: the shared rules that can silence it, the
+// hook that runs the lint-staged gate, and the schema validator this job
+// invokes. They are named exactly on purpose — a tree would be vaguer
+// than the thing itself.
+const GATE_OWNING_FILES = [
+  'components/shared/eslint-rules-base.js',
+  'components/gov-chat-frontend/scripts/validate-config-schema.js',
+  '.husky/pre-commit'
+];
+
+// The gate's reads, taken from the suite's own source: `repo('...')` and
+// `path.join(ROOT|REPO, '...')` are the two shapes that read a file. A glob
+// literal is not a read.
+const READ_CALL_SHAPES = [/repo\('([^']+)'\)/g, /path\.join\((?:ROOT|REPO), '([^']+)'\)/g];
+
+const collectGateReads = (suiteDir) => {
+  const found = new Set();
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.name === 'node_modules') continue;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+        continue;
+      }
+      if (!entry.name.endsWith('.js')) continue;
+      const src = fs.readFileSync(full, 'utf8');
+      for (const shape of READ_CALL_SHAPES) {
+        for (const match of src.matchAll(shape)) found.add(match[1]);
+      }
+    }
+  };
+  walk(suiteDir);
+  // A glob literal is not a read, and a placeholder ('...') names nothing.
+  return [...found].filter((p) => !p.includes('*') && !/^\.+$/.test(p)).sort();
+};
+
+// GitLab matches the triggers with File.fnmatch(FNM_PATHNAME): `*` stops
+// at a slash, `**` crosses them, `**/` opens zero-or-more directories, `?`
+// is one non-slash character.
+const globToRegExp = (glob) => {
+  let re = '';
+  for (let i = 0; i < glob.length; i++) {
+    const c = glob[i];
+    if (c === '*' && glob[i + 1] === '*' && glob[i + 2] === '/') {
+      re += '(?:.*/)?';
+      i += 2;
+      continue;
+    }
+    if (c === '*') {
+      if (glob[i + 1] === '*') {
+        re += '.*';
+        i++;
+        continue;
+      }
+      re += '[^/]*';
+      continue;
+    }
+    if (c === '?') {
+      re += '[^/]';
+      continue;
+    }
+    re += c.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+  }
+  return new RegExp('^' + re + '$');
+};
+
+// A file read is covered when a trigger matches it exactly. A DIRECTORY
+// read — a scan root — is covered when a trigger names something inside
+// it: the gate reads files under that root, and the trigger reaches them.
+const coveredByTrigger = (readPath, triggers) => {
+  const abs = path.join(ROOT, readPath);
+  const readIsDir = fs.existsSync(abs) && fs.statSync(abs).isDirectory();
+  return triggers.some((trigger) => {
+    const re = globToRegExp(trigger);
+    if (re.test(readPath)) return true;
+    return readIsDir && triggers.some((t) => t.startsWith(readPath + '/'));
+  });
+};
+>>>>>>> origin/main

@@ -25,6 +25,10 @@
  * patch, `restore=true` replaces the conversion object (mergeObjects).
  * True when the record was written, false when another writer owns it.
  * Throws on a real fault. */
+<<<<<<< HEAD
+=======
+// closeConversionIfOwned(repoId, startedAt, patch, restore, now)
+>>>>>>> origin/main
 
 /** The plain progress patch (the MERGE-write of the shared conversion
  * slot). Throws on a real fault. */
@@ -50,6 +54,7 @@
  * LIMIT 1, verbatim) — null when no live repository holds the content. */
 // fetchDuplicateContentRow(repoId, hashes)
 
+<<<<<<< HEAD
 // #2903 — the port-member convention: ONE home (this file) for the member list
 // assertPort checks; the domain and the adapter both import it.
 const PORT_MEMBERS = [
@@ -62,3 +67,6 @@ const PORT_MEMBERS = [
 ];
 
 module.exports = { PORT_MEMBERS };
+=======
+module.exports = {};
+>>>>>>> origin/main

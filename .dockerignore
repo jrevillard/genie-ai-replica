@@ -37,8 +37,11 @@ docker-compose*.yaml
 components/
 !components/gov-chat-backend/Dockerfile.migrations
 !components/gov-chat-backend/scripts/migrations/
+<<<<<<< HEAD
 !components/gov-chat-backend/scripts/run-store/
 !components/gov-chat-backend/scripts/provision/
+=======
+>>>>>>> origin/main
 !components/gov-chat-backend/src/domain/translation/language-maps/language-registry.json
 api-gateway-solution/
 

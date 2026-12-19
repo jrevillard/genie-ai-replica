@@ -65,6 +65,7 @@ retriever and the Lab together — exactly as one .env line does in Compose. */ 
     (dict "name" "ENABLE_OBSERVABILITY" "value" (include "genieai-umbrella.observabilityEnabledFlag" .))
     (dict "name" "OTEL_EXPORTER_OTLP_ENDPOINT" "value" (include "genieai-umbrella.otlpEndpoint" .))
 -}}
+<<<<<<< HEAD
 {{- /* RERANKING_STRATEGY follows the retrieval tier's key
 (opea.retriever.rerankingStrategy) — the same key the retriever, agent
 and chatqna templates read, so one values override moves every lane
@@ -76,6 +77,8 @@ retriever block and RERANKER_TOP_N / RERANKING_THRESHOLD the chatqna
 block (their only home), the same keys and defaults their sibling
 lanes read (#2474) — the Testing Lab replays the routing gate and
 rerank under the values the deployment actually runs. */ -}}
+=======
+>>>>>>> origin/main
 {{- /* RAGAS_JUDGE_MODEL is not pinned here either (#1217, mirrored in the
 chart by #2709): the sidecar judges with the model it DISCOVERS on the
 judge base, and pinning the deployment's declared model id here named a

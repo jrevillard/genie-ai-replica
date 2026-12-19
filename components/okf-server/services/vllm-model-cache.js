@@ -1,6 +1,12 @@
+'use strict';
+
+// Lazy Proxy shim at the LEGACY path (leaf wave L14, #2711) — the
+// discovery cache's DOMAIN factory lives in
+// src/domain/model-config/vllm-model-cache.js; the full design
+// commentary follows, verbatim from the pre-move module.
+//
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
-'use strict';
 
 /** TTL-cached vLLM model-id discovery for the OKF Node services — the
  * semantic mirror of genie-ai-overlay/core/model_cache.py (!631 policy).
@@ -61,7 +67,18 @@
  * Knobs (same names and defaults as the Python side, so one .env line tunes
  * both worlds): MODEL_DETECT_TTL (seconds, default 60),
  * MODEL_PROBE_TIMEOUT_SECONDS (default 10). */
+//
+// Doctrine (24 prior slices): lazy then-guard, write-through MUTABLE
+// STATIC_VALUES (the two module-level exports, read from the domain
+// module), ownKeys dedupe, gOPD VALUE descriptors, NO bind in the get
+// trap — and ONE composed instance per process: the five bounded maps
+// live in that instance's closure. The world injects at first touch:
+// axios (jest.mock('axios') binds — the thunk re-resolves per call),
+// node:crypto (the sha256 hasher; the truncation stays in the domain),
+// the logger (shared-lib), process.env PASSED LIVE, and live clock and
+// jitter thunks (a Date.now spy applies per call, as it always did).
 
+<<<<<<< HEAD
 const nodeCrypto = require('node:crypto');
 const axios = require('axios');
 // Deep import: the shared barrel pulls the security middleware (express
@@ -950,4 +967,113 @@ module.exports = {
   resolveVllmModelId,
   sameOrigin,
   clearModelCache
+=======
+const domain = require('../src/domain/model-config/vllm-model-cache');
+const STATIC_VALUES = {
+  MAX_SANE_MODEL_WINDOW_TOKENS: domain.MAX_SANE_MODEL_WINDOW_TOKENS,
+  coerceWindow: domain.coerceWindow
+>>>>>>> origin/main
 };
+let cached = null;
+const promote = (name) =>
+  function () {
+    const { svc } = build();
+    return svc[name].apply(svc, arguments);
+  };
+
+function build() {
+  if (cached) return cached;
+  const nodeCrypto = require('node:crypto');
+  const { logger } = require('../shared-lib/logger');
+  const { createVllmModelCache } = require('../src/domain/model-config/vllm-model-cache');
+  // A LIVE VIEW over process.env, never the object itself: suites (and a
+  // config reload) can REPLACE process.env wholesale — a captured reference
+  // would read the stale snapshot forever, while the legacy module's
+  // process.env.X reads re-evaluated the global on every read. The view
+  // re-resolves per access, which is exactly that legacy semantics.
+  const LIVE_ENV = new Proxy(
+    {},
+    {
+      get(_, key) {
+        return process.env[key];
+      },
+      has(_, key) {
+        return key in process.env;
+      }
+    }
+  );
+  const svc = createVllmModelCache({
+    get: (...args) => require('axios').get(...args),
+    sha256Hex: (key) => nodeCrypto.createHash('sha256').update(key).digest('hex'),
+    logger,
+    env: LIVE_ENV,
+    now: () => Date.now(),
+    random: () => Math.random()
+  });
+  Object.assign(STATIC_VALUES, {
+    getServedModelId: promote('getServedModelId'),
+    getServedWindow: promote('getServedWindow'),
+    servedModelId: promote('servedModelId'),
+    deploymentServedModelId: promote('deploymentServedModelId'),
+    deploymentVllmBase: promote('deploymentVllmBase'),
+    optedInVllmBase: promote('optedInVllmBase'),
+    llmNotConfiguredError: promote('llmNotConfiguredError'),
+    requireOptedInBase: promote('requireOptedInBase'),
+    requireServedModelId: promote('requireServedModelId'),
+    resolveCallModel: promote('resolveCallModel'),
+    resolveDeploymentModel: promote('resolveDeploymentModel'),
+    resolveVllmModelId: promote('resolveVllmModelId'),
+    sameOrigin: promote('sameOrigin'),
+    clearModelCache: promote('clearModelCache'),
+    credentialForBase: promote('credentialForBase'),
+    deploymentKey: promote('deploymentKey'),
+    envPin: promote('envPin'),
+    envPinLLMSpelling: promote('envPinLLMSpelling'),
+    ttlSeconds: promote('ttlSeconds'),
+    callBudget: promote('callBudget'),
+    defaultCallBudget: promote('defaultCallBudget')
+  });
+  cached = { svc };
+  return cached;
+}
+
+const proxy = new Proxy(
+  {},
+  {
+    get(target, prop) {
+      if (prop === 'util.inspect.custom' || prop === '__esModule') return undefined;
+      build();
+      if (prop in STATIC_VALUES) return STATIC_VALUES[prop];
+      const { svc } = cached;
+      if (prop in svc) return svc[prop];
+      return undefined;
+    },
+    set(target, prop, value) {
+      // write-through: jest.spyOn / manual rewrites land in STATIC_VALUES so
+      // later reads see them.
+      build();
+      STATIC_VALUES[prop] = value;
+      return true;
+    },
+    has(target, prop) {
+      build();
+      if (prop in STATIC_VALUES) return true;
+      return prop in cached.svc;
+    },
+    ownKeys() {
+      build();
+      return [...new Set([...Reflect.ownKeys(STATIC_VALUES), ...Reflect.ownKeys(cached.svc)])];
+    },
+    getOwnPropertyDescriptor(target, prop) {
+      build();
+      if (prop in STATIC_VALUES) {
+        return { value: STATIC_VALUES[prop], writable: true, enumerable: true, configurable: true };
+      }
+      if (cached && prop in cached.svc) {
+        return { value: cached.svc[prop], writable: true, enumerable: true, configurable: true };
+      }
+      return undefined;
+    }
+  }
+);
+module.exports = proxy;

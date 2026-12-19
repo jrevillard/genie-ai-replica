@@ -106,6 +106,7 @@ function getDb() {
 }
 
 /**
+<<<<<<< HEAD
  * The per-handle connector cache both store ports share: ONE WeakMap per
  * port (a fresh handle in a test or a reconnect gets its own), the factory
  * called once per handle, the port shape checked when it is wired (the
@@ -117,10 +118,32 @@ function storeFor(db, cache, factory, portName, methods) {
     store = factory({ getDb: () => db });
     assertPort(store, portName, methods);
     cache.set(db, store);
+=======
+ * The user-deletion-store port's connector, one per resolved Arango handle
+ * (a WeakMap, so a fresh handle in a test or a reconnect gets its own) and
+ * shape-checked when it is wired (the sibling services' lifecycle).
+ */
+const USER_DELETION_STORE_METHODS = [
+  'findErasedTombstone',
+  'isSoftDeleted',
+  'findSoftDeletedUser',
+  'removeUser',
+  'markDeleted'
+];
+let _deletionStores = new WeakMap();
+
+function deletionStoreFor(db) {
+  let store = _deletionStores.get(db);
+  if (!store) {
+    store = adapterFactories().createUserDeletionStore({ getDb: () => db });
+    assertPort(store, 'user-deletion-store', USER_DELETION_STORE_METHODS);
+    _deletionStores.set(db, store);
+>>>>>>> origin/main
   }
   return store;
 }
 
+<<<<<<< HEAD
 /** The user-deletion-store port's connector, one per resolved Arango handle. */
 const USER_DELETION_STORE_METHODS = ['findErasedTombstone', 'isSoftDeleted', 'removeUser', 'markDeleted'];
 let _deletionStores = new WeakMap();
@@ -156,6 +179,27 @@ function provisioningStoreFor(db) {
 
 /**
  * Profile fields the write derives from the JWT claims.
+=======
+/**
+ * The user-provisioning-store port's connector, one per resolved Arango handle
+ * (a WeakMap, like the deletion store's) and shape-checked when it is wired.
+ */
+const USER_PROVISIONING_STORE_METHODS = ['findLegacyUserByEmail', 'adoptLegacyUser', 'saveProvisionedUser'];
+let _provisioningStores = new WeakMap();
+
+function provisioningStoreFor(db) {
+  let store = _provisioningStores.get(db);
+  if (!store) {
+    store = adapterFactories().createUserProvisioningStore({ getDb: () => db });
+    assertPort(store, 'user-provisioning-store', USER_PROVISIONING_STORE_METHODS);
+    _provisioningStores.set(db, store);
+  }
+  return store;
+}
+
+/**
+ * Profile fields the UPSERT derives from the JWT claims.
+>>>>>>> origin/main
  */
 function profileFromToken(decodedToken) {
   return {
@@ -375,6 +419,34 @@ const userProvisioningService = {
    */
   async initialize() {
     if (_initialized) return;
+<<<<<<< HEAD
+=======
+    // Erasure tombstone lookup index. NOT sparse: the optimizer cannot prove
+    // a bound equality value is non-null, so a sparse index may be skipped and
+    // the lookup degrade to a full scan. (A non-sparse persistent index does
+    // index documents lacking the field as null — sparse is the variant that
+    // excludes them — which is why the explicit choice matters here.) Ensured
+    // here (idempotent, boot-time) rather than only in the migration script so
+    // existing deployments pick it up without an ops step.
+    try {
+      const db = await dbService.getConnection('default');
+      await db.collection('users').ensureIndex({
+        type: 'persistent',
+        fields: ['erased_key'],
+        unique: false,
+        name: 'idx_users_erased_key'
+      });
+    } catch (indexError) {
+      // A missing users collection (fresh, not-yet-migrated database), an
+      // unreachable ArangoDB or any other boot-time hiccup must not crash the
+      // boot — initialize() never rejected before this index existed. The
+      // tombstone protection is unaffected; only the lookup speed degrades
+      // until the next successful boot.
+      logger.warn('[UserProvisioning] Failed to ensure erased_key index — tombstone lookups scan until next boot', {
+        error: indexError.message
+      });
+    }
+>>>>>>> origin/main
     // The shape check is static (the factories only close over getDb at
     // construction, they never call it), so it runs every boot whatever the
     // database's state, on an inert handle: a connector missing a port member
@@ -628,6 +700,7 @@ const userProvisioningService = {
     let raceReactivation = false;
 
     // Migrate legacy user: if a user without iss_sub shares the same email,
+<<<<<<< HEAD
     // update it with iss_sub so the write below updates it instead of
     // inserting a duplicate.
     //
@@ -638,6 +711,11 @@ const userProvisioningService = {
     // the sign-in with it. The behaviour is explicit: the legacy document
     // stays a legacy document; the provisioned document takes the update.
     if (profile.email && !targetUser) {
+=======
+    // update it with iss_sub so the UPSERT below finds and updates it
+    // instead of inserting a duplicate.
+    if (profile.email) {
+>>>>>>> origin/main
       const legacyUser = await provisioningStoreFor(db).findLegacyUserByEmail(profile.email);
       if (legacyUser) {
         if (legacyUser.deleted === true) {
@@ -650,6 +728,7 @@ const userProvisioningService = {
           }
         }
         logger.info(`[UserProvisioning] Migrating legacy user ${legacyUser._key} → iss_sub: ${issSub}`);
+<<<<<<< HEAD
         try {
           // The write below updates the MIGRATED document — the migration
           // changed who carries the iss_sub, so the read above is stale.
@@ -697,6 +776,17 @@ const userProvisioningService = {
           }
         }
         // Evict this iss_sub's cache line so the write's own cache write
+=======
+        await provisioningStoreFor(db).adoptLegacyUser(legacyUser._key, {
+          issSub,
+          issuer: decodedToken.iss,
+          subject: decodedToken.sub,
+          ...profile,
+          name: profile.name || legacyUser.name || null,
+          at: now
+        });
+        // Evict this iss_sub's cache line so the UPSERT's own cache write
+>>>>>>> origin/main
         // reflects the migrated profile. Plain delete: this is the provision's
         // own eviction — no epoch bump, or the wrapper would treat its own
         // result as stale and re-provision needlessly.
@@ -704,6 +794,20 @@ const userProvisioningService = {
       }
     }
 
+<<<<<<< HEAD
+=======
+    // Check if user exists and is soft-deleted before upserting
+    const deletedUser = await deletionStoreFor(db).findSoftDeletedUser(issSub);
+    const isReactivation = !!deletedUser;
+    if (isReactivation) {
+      const refused = await gateReactivation(authContext, issSub, deletedUser, epochAtStart, 'Reactivation');
+      if (refused) {
+        return refused;
+      }
+      logger.info(`[UserProvisioning] User re-activated: ${issSub}`);
+    }
+
+>>>>>>> origin/main
     const newDoc = {
       iss_sub: issSub,
       iss: decodedToken.iss,
@@ -722,6 +826,7 @@ const userProvisioningService = {
       ...(isReactivation || raceReactivation ? REACTIVATION_FIELDS : {})
     };
 
+<<<<<<< HEAD
     // The read and the write race other replicas (the in-flight lock is
     // per-process): a concurrent provision of the same NEW identity wins the
     // unique index (errorNum 1210), and a concurrent erasure cleanup can
@@ -780,6 +885,9 @@ const userProvisioningService = {
       }
       result = await write();
     }
+=======
+    const result = await provisioningStoreFor(db).saveProvisionedUser(issSub, newDoc, updateDoc);
+>>>>>>> origin/main
 
     if (!result || !result.user) {
       throw new Error('User provisioning returned no result');
@@ -817,6 +925,7 @@ const userProvisioningService = {
       _cache.set(issSub, { user, expiresAt: Date.now() + CACHE_TTL_MS });
     }
 
+<<<<<<< HEAD
     // Log differentiated events — the reactivation claim fires ONLY here,
     // after a write landed: either a recovery arm reactivated a rediscovered
     // document (raceReactivation) or the first read named a soft-deleted
@@ -825,6 +934,10 @@ const userProvisioningService = {
     if (raceReactivation || isReactivation) {
       logger.info(`[UserProvisioning] User re-activated: ${issSub}`);
     } else if (result.created) {
+=======
+    // Log differentiated events
+    if (!isReactivation && result.created) {
+>>>>>>> origin/main
       logger.info(`[UserProvisioning] User provisioned: ${issSub}`);
     } else {
       logger.info(`[UserProvisioning] User profile updated: ${issSub}`);

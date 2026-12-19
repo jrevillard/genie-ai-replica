@@ -42,19 +42,35 @@ const piiService = require('../services/pii-service');
 const { retractRepoGraph } = require('../services/graph-retract-service');
 const backingFileService = require('../services/backing-file-service');
 const graphLifecycleService = require('../services/graph-lifecycle-service');
+<<<<<<< HEAD
 const availabilityService = require('../services/ragas-availability-service');
 const conceptMetaService = require('../services/concept-meta-service');
 const frontmatterService = require('../services/frontmatter-service');
 const { intentName } = require('../services/slug');
+=======
+const availabilityService = require('../src/domain/ragas/availability-service');
+const conceptMetaService = require('../services/concept-meta-service');
+const frontmatterService = require('../services/frontmatter-service');
+const { intentName } = require('../src/domain/repository/slug');
+>>>>>>> origin/main
 const { v4: uuidv4 } = require('uuid');
 const nodeCrypto = require('node:crypto');
 
 const ACTOR = { sub: 'steward-1', name: 'Steward', source_ip: '127.0.0.1' };
 const FIXED = new Date('2026-12-14T12:00:00.000Z');
 
+<<<<<<< HEAD
 function makeService() {
   return createRepositoryService({
     store: createRepositoryStore(),
+=======
+function makeService(graceHours) {
+  return createRepositoryService({
+    ...(graceHours ? { deleteGraceHours: graceHours } : {}),
+    store: createRepositoryStore({
+      ensureTreeIndex: (d, collection, fields) => conceptMetaService.ensureTreeIndex(d, collection, fields)
+    }),
+>>>>>>> origin/main
     logger: require('../shared-lib/logger').logger,
     withSpan: require('../shared-lib/tracing').withSpan,
     meter: require('../shared-lib/metrics').getMeter(),
@@ -127,3 +143,16 @@ describe('frontmatter history keys (saved_at uniqueness)', () => {
     expect(stored.frontmatter.topic).toEqual(['screening']);
   });
 });
+<<<<<<< HEAD
+=======
+describe('the delete grace window', () => {
+  beforeEach(() => db._reset());
+
+  test('the injected deleteGraceHours is honoured (not just the 168h default)', async () => {
+    const svc = makeService('2');
+    const repo = await svc.create({ name: 'Grace', domain: 'g', acl: { required_scopes: ['okf:t:g:admin'] } }, ACTOR);
+    const res = await svc.remove(repo.repo_id, ACTOR);
+    expect(Date.parse(res.delete_after) - Date.parse(res.deleted_at)).toBe(2 * 3600 * 1000);
+  });
+});
+>>>>>>> origin/main

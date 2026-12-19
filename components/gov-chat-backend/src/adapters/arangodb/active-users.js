@@ -3,16 +3,24 @@
 // trend policy and logging.
 const { SESSIONS_COLLECTION } = require('./collections');
 const { drain } = require('./cursor');
+<<<<<<< HEAD
 const { activeUserPredicate } = require('./active-user-predicate');
 
 // The count is computed server-side: only the number crosses the wire.
 // An anonymous session carries no identity: the shared predicate (#2661)
 // excludes a null or empty userId before it can form its own user group.
+=======
+
+// The count is computed server-side: only the number crosses the wire.
+>>>>>>> origin/main
 const COUNT_UNIQUE_ACTIVE_USERS_AQL = `
   FOR s IN ${SESSIONS_COLLECTION}
     FILTER s.startTime >= @startDate
     FILTER @endDate == null OR s.startTime < @endDate
+<<<<<<< HEAD
     FILTER ${activeUserPredicate('s')}
+=======
+>>>>>>> origin/main
     COLLECT userId = s.userId
     COLLECT WITH COUNT INTO total
     RETURN total
@@ -35,7 +43,10 @@ function createActiveUsers({ getDb }) {
         RETURN LENGTH(
           FOR s IN ${SESSIONS_COLLECTION}
             FILTER s.startTime >= oneDayAgo
+<<<<<<< HEAD
             FILTER ${activeUserPredicate('s')}
+=======
+>>>>>>> origin/main
             COLLECT userId = s.userId
             RETURN 1
         )

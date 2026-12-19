@@ -7,7 +7,10 @@
 
 import { assertApiClient } from '../ports/api-client';
 import httpApiClient from '../adapters/http';
+<<<<<<< HEAD
 import { httpErrorStatus } from '../adapters/http/axios-instance';
+=======
+>>>>>>> origin/main
 
 const apiClient = assertApiClient(httpApiClient, ['amend', 'read']);
 
@@ -60,8 +63,13 @@ const conceptService = {
     try {
       const res = await apiClient.read(
         `/okf/repos/${encodeURIComponent(repoId)}/concepts/${encodeURIComponent(conceptId)}`,
+<<<<<<< HEAD
         { params },
         { silentStatuses: [403, 404, 501] }
+=======
+        {},
+        { silent: true }
+>>>>>>> origin/main
       );
       return res && res.data ? res.data : null;
     } catch (err) {
@@ -96,8 +104,12 @@ const conceptService = {
         `/okf/repos/${encodeURIComponent(repoId)}/concept-tree${qs}`,
         {},
         {
+<<<<<<< HEAD
           // #2728: scoped to the 404/501 refusal this caller handles.
           silentStatuses: [404, 501]
+=======
+          silent: true
+>>>>>>> origin/main
         }
       );
       return res && res.data ? res.data : { total: 0, offset: 0, limit: 200, concepts: [] };
@@ -136,6 +148,7 @@ const conceptService = {
   async resolveRepo(conceptId) {
     if (!conceptId) return null;
     try {
+<<<<<<< HEAD
       // #2795 — silenced statuses = the refusals the catch handles; a 5xx
       // on the probe stays visible to the interceptor.
       const res = await apiClient.read(
@@ -143,6 +156,14 @@ const conceptService = {
         { params: { concept_id: conceptId } },
         { silentStatuses: [404, 501] }
       );
+=======
+      // silent: true — the 404 refusal is an expected, handled outcome (the
+      // restored row renders "unavailable"), never a global error toast.
+      const res = await apiClient.read('/okf/concepts/resolve-repo', {
+        params: { concept_id: conceptId },
+        silent: true
+      });
+>>>>>>> origin/main
       return res && res.data ? res.data : null;
     } catch (err) {
       // #2794 — dual-shape read, same rule as get()'s catch above.

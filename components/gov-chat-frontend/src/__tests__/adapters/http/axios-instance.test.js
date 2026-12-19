@@ -45,7 +45,11 @@ jest.mock('axios', () => ({
   default: { create: jest.fn(() => mockAxiosInstance) }
 }));
 
+<<<<<<< HEAD
 import { createAxiosInstance, httpErrorStatus, httpErrorBody } from '@/adapters/http/axios-instance';
+=======
+import { createAxiosInstance } from '@/adapters/http/axios-instance';
+>>>>>>> origin/main
 import notificationService from '@/services/notificationService';
 
 function createErrorResponse(status, data = {}, config = { headers: {} }) {
@@ -283,6 +287,7 @@ describe('createAxiosInstance', () => {
     });
   });
 });
+<<<<<<< HEAD
 
 describe('the scoped silence (#2728)', () => {
   let handleResponseError;
@@ -345,3 +350,5 @@ describe('httpErrorStatus / httpErrorBody', () => {
     expect(httpErrorBody({ status: 404 })).toBeNull();
   });
 });
+=======
+>>>>>>> origin/main

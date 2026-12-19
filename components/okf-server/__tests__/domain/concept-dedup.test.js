@@ -10,7 +10,11 @@
 // the nearCap opt pass-through to the injected finder.
 
 const { createConceptDedup } = require('../../src/domain/concept-dedup/service');
+<<<<<<< HEAD
 const { createJobRegistry } = require('../../services/job-registry');
+=======
+const { createJobRegistry } = require('../../src/domain/import/job-registry');
+>>>>>>> origin/main
 
 const ROW = (id) => ({
   concept_id: id,
@@ -24,6 +28,7 @@ const PAGE = 400;
 function makeDeps(overrides = {}) {
   const store = {
     repoVersionStamp: jest.fn(async () => ({ count: 2, stamp: '2026-11-01T00:00:00.000Z' })),
+<<<<<<< HEAD
     // Keyset cursor: the first page asks with lastId '', the short page ends
     // the walk. Keying on the cursor (not an offset) keeps the default mock
     // exercising real rows instead of a vacuous empty analysis.
@@ -46,6 +51,14 @@ function makeDeps(overrides = {}) {
         missed: missed.length
       };
     }),
+=======
+    loadDedupPage: jest.fn(async (_repo, offset, _page) => (offset === 0 ? [ROW('a'), ROW('b')] : []))
+  };
+  const deps = {
+    store,
+    jobs: createJobRegistry({ prefix: 'dd', mintSuffix: () => 't0' }),
+    nearDupFinder: jest.fn((rows) => ({ groups: [], complete: true, comparisons: rows.length, cap: null })),
+>>>>>>> origin/main
     deleteConcept: jest.fn(async () => ({ meta: 1, chunks: 1, has_source: 1, links_to: 1, entity: 1 })),
     audit: { writeAudit: jest.fn(async () => ({})) },
     logger: { info: jest.fn(), error: jest.fn(), warn: jest.fn(), debug: jest.fn() },
@@ -58,11 +71,18 @@ function makeDeps(overrides = {}) {
 }
 
 async function settle(svc, job) {
+<<<<<<< HEAD
   // getAnalysisJob is async (the registry may answer from a mirrored doc).
   let snap = await svc.getAnalysisJob(job.job_id);
   for (let i = 0; i < 200 && snap && snap.status === 'running'; i += 1) {
     await new Promise((r) => setTimeout(r, 5));
     snap = await svc.getAnalysisJob(job.job_id);
+=======
+  let snap = svc.getAnalysisJob(job.job_id);
+  for (let i = 0; i < 200 && snap && snap.status === 'running'; i += 1) {
+    await new Promise((r) => setTimeout(r, 5));
+    snap = svc.getAnalysisJob(job.job_id);
+>>>>>>> origin/main
   }
   return snap;
 }
@@ -105,6 +125,7 @@ describe('concept-dedup factory — the results cache', () => {
 });
 
 describe('concept-dedup factory — the paged load loop', () => {
+<<<<<<< HEAD
   test('pages march by the concept_id keyset until a short page; the envelope counts every row', async () => {
     const deps = makeDeps();
     // #2579 - the second page starts AFTER the last id of the first: the
@@ -127,10 +148,23 @@ describe('concept-dedup factory — the paged load loop', () => {
     // forward from it); the short third page is the last ask.
     expect(cursors).toEqual(['', rows[PAGE - 1].concept_id, 'tail']);
     // 800 walked rows plus the tail row the short page carried.
+=======
+  test('pages march by 400 until a short page; the envelope counts every row', async () => {
+    const deps = makeDeps();
+    deps._store.loadDedupPage.mockImplementation(async (_repo, offset) => {
+      if (offset < PAGE * 2) return Array.from({ length: PAGE }, (_, i) => ROW('r' + offset + '_' + i));
+      return [ROW('tail')]; // 801 rows total — the short page ends the loop
+    });
+    const svc = createConceptDedup(deps);
+    const snap = await settle(svc, svc.startAnalysis('r-1'));
+    const offsets = deps._store.loadDedupPage.mock.calls.map((c) => c[1]);
+    expect(offsets).toEqual([0, PAGE, PAGE * 2]);
+>>>>>>> origin/main
     expect(snap.result.concept_count).toBe(PAGE * 2 + 1);
   });
 });
 
+<<<<<<< HEAD
 describe('concept-dedup factory — the terminal mirror', () => {
   test('a finished analysis AWAITS the registry settle and warns when the mirror did not land (#2481)', async () => {
     // A settle that answers false (the write did not land): the worker must
@@ -171,6 +205,8 @@ describe('concept-dedup factory — the terminal mirror', () => {
   });
 });
 
+=======
+>>>>>>> origin/main
 describe('concept-dedup factory — the nearCap pass-through', () => {
   test('opts.nearCap reaches the injected finder as {cap}; bare opts stay {}', () => {
     const deps = makeDeps();
@@ -181,6 +217,7 @@ describe('concept-dedup factory — the nearCap pass-through', () => {
     expect(deps.nearDupFinder).toHaveBeenLastCalledWith(expect.anything(), {});
   });
 });
+<<<<<<< HEAD
 
 describe('concept-dedup factory — a duplicate-id corpus is REFUSED (#2805)', () => {
   // Two meta rows sharing one id (a corrupt corpus: the unique index on
@@ -227,3 +264,5 @@ describe('concept-dedup factory — a duplicate-id corpus is REFUSED (#2805)', (
     expect(caught.message.length).toBeLessThan(500);
   });
 });
+=======
+>>>>>>> origin/main

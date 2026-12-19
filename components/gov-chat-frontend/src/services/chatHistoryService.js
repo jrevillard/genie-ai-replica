@@ -296,6 +296,7 @@ class ChatHistoryService {
   }
 
   /**
+  /**
    * Move a conversation between folders
    * @param {String} conversationId - Conversation ID
    * @param {String} sourceFolderId - Source folder ID (null for root)

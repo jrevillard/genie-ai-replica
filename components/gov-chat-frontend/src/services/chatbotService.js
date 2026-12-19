@@ -251,6 +251,10 @@ export default {
   submitQueryStream(queryData, callbacks) {
     const controller = new AbortController();
     const baseUrl = apiClient.urlFor('');
+<<<<<<< HEAD
+=======
+    const token = keycloakAuthService.getAccessToken();
+>>>>>>> origin/main
     const url = `${baseUrl}/queries/stream`;
 
     // A silent stream never recovers on its own: when the assistant is
@@ -267,6 +271,7 @@ export default {
       timestamp: new Date().toISOString()
     };
 
+<<<<<<< HEAD
     openSsePost({ url, payload, controller })
       // openSsePost resolves only on an ok response — every refusal (and
       // the 401 recovery round's terminal 401) throws into the .catch below.
@@ -275,6 +280,46 @@ export default {
         idle.clear();
         if (error.name === 'AbortError') return;
         callbacks.onError?.(error);
+=======
+    // #1820 (dead SSO session on the chat surface): the stream rides native
+    // fetch, not the axios instance — its 401s never reach the http adapter's
+    // 401→refresh→escalate interceptor, so a session past its wall surfaced
+    // as endless processing errors with no login bounce. The same contract,
+    // applied here: ONE silent refresh on a 401, one retried stream, then
+    // the same escalation arm on the terminal 401 — only a user the stored
+    // state reports gone/expired goes to login (one transient failure must
+    // never discard a good session — the 2026-10-11 ruling).
+    const escalateDeadSession = async () => {
+      try {
+        const user = await keycloakAuthService.getUser();
+        if ((!user || user.expired) && typeof window !== 'undefined') {
+          await keycloakAuthService.login();
+        }
+      } catch (escalationError) {
+        console.error('[ChatbotService] Session escalation failed:', escalationError.message);
+      }
+    };
+
+    const recoverDeadSession = async () => {
+      try {
+        const refreshed = await keycloakAuthService.signinSilent();
+        if (refreshed && refreshed.access_token) return refreshed.access_token;
+      } catch (refreshError) {
+        console.error('[ChatbotService] Token refresh failed:', refreshError.message);
+      }
+      return null;
+    };
+
+    const doFetch = (authToken) =>
+      fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${authToken}`
+        },
+        body: JSON.stringify(payload),
+        signal: controller.signal
+>>>>>>> origin/main
       });
 
     return controller;

@@ -40,8 +40,12 @@ jest.mock(
       debug: jest.fn()
     },
     // Re-export the real one (pure, no deps): the service reads its env
+<<<<<<< HEAD
     // policy at load time. The knob's parse is a deep real import — it
     // re-reads env at each isolated registry, which the #2666 suite pins.
+=======
+    // policy at load time.
+>>>>>>> origin/main
     parsePositiveInt: require('../../../shared/lib/validation-utils').parsePositiveInt
   }),
   { virtual: true }
@@ -464,6 +468,7 @@ describe('TranslationService', () => {
     });
   });
 
+<<<<<<< HEAD
   describe('auto mode GPU readiness window', () => {
     // With the strict health gate a vLLM that is still loading answers its
     // boot probe non-2xx. The `auto` branch therefore retries the probe with
@@ -487,11 +492,48 @@ describe('TranslationService', () => {
       ...overrides
     });
 
+=======
+>>>>>>> origin/main
     it('never constructs the GPU backend on the CPU branch', async () => {
       // The constructor loads the GPU model's language map: constructing it
       // for a decision that resolves to CPU can refuse to start a deployment
       // that would never use it.
       const svc = serviceWithEnv({ backend: 'cpu', gpuNodeHost: '' });
+<<<<<<< HEAD
+=======
+
+      await svc.selectBackend();
+
+      expect(svc.backendType).toBe('cpu');
+      expect(GpuTranslateBackend).not.toHaveBeenCalled();
+    });
+
+    it('propagates a backend that does not implement the port instead of falling back to CPU', async () => {
+      // A missing port member is a wiring defect, not "the GPU did not
+      // answer": the auto probe must not swallow it.
+      const svc = serviceWithEnv({ backend: 'auto', gpuNodeHost: '' });
+      GpuTranslateBackend.mockImplementationOnce(() => ({
+        endpointExplicit: false,
+        init: jest.fn().mockResolvedValue(undefined),
+        getLanguageCode: (l) => l,
+        getSupportedLanguages: jest.fn(() => ({})),
+        // getBackendInfo is deliberately missing.
+        translate: mockGpuTranslate
+      }));
+
+      await expect(svc.selectBackend()).rejects.toThrow('does not implement the port');
+      expect(CpuTranslateBackend).not.toHaveBeenCalled();
+      expect(svc.backend).toBeNull();
+    });
+
+    it('still falls back to CPU in auto mode when no GPU API is configured', async () => {
+      // The one branch where CPU is a legitimate outcome rather than a silent
+      // substitution: nothing was configured to be mandatory.
+      const svc = serviceWithEnv({ backend: 'auto', gpuNodeHost: '' });
+      GpuTranslateBackend.mockImplementationOnce(() =>
+        gpuApi({ endpointExplicit: false, init: jest.fn().mockRejectedValue(new Error('ECONNREFUSED')) })
+      );
+>>>>>>> origin/main
 
       await svc.selectBackend();
 

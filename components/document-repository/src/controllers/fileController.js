@@ -1486,6 +1486,7 @@ class FileController {
     return !!(err && err.response && err.response.status === 429);
   }
 
+<<<<<<< HEAD
   // The shared parse of the three busy-wait knobs: a non-integer or a value
   // outside [0, max] (null = uncapped) falls back to the default — bounded
   // BOTH ways where a bound exists, so a typo'd 999999 in .env cannot turn
@@ -1504,6 +1505,21 @@ class FileController {
 
   _ingestBusyBaseMs() {
     return this._boundedIntEnv('DOC_REPO_INGEST_BUSY_BASE_MS', null, 2000);
+=======
+  _ingestBusyAttempts() {
+    // Bounded BOTH ways: outside 0..20 (a typo'd 999999 in .env, say) the
+    // value is REJECTED to the default 5 — an unbounded retry count would
+    // turn the batch handler into an unbounded retry stream (the 30s delay
+    // cap bounds each wait, not the count). 20 retries ≈ 8.5 min worst case
+    // per file.
+    const n = parseInt(process.env.DOC_REPO_INGEST_BUSY_RETRIES, 10);
+    return Number.isInteger(n) && n >= 0 && n <= 20 ? n : 5;
+  }
+
+  _ingestBusyBaseMs() {
+    const n = parseInt(process.env.DOC_REPO_INGEST_BUSY_BASE_MS, 10);
+    return Number.isInteger(n) && n >= 0 ? n : 2000;
+>>>>>>> origin/main
   }
 
   _ingestBusyBudgetMs() {
@@ -1512,7 +1528,12 @@ class FileController {
     // whole batch resolves — so the budget (45s default) is what keeps the
     // worst-case batch inside the gateway window instead of surfacing a Kong
     // 504 that erases every row's result (#1944's okf-import lesson).
+<<<<<<< HEAD
     return this._boundedIntEnv('DOC_REPO_INGEST_BUSY_BUDGET_MS', null, 45000);
+=======
+    const n = parseInt(process.env.DOC_REPO_INGEST_BUSY_BUDGET_MS, 10);
+    return Number.isInteger(n) && n >= 0 ? n : 45000;
+>>>>>>> origin/main
   }
 
   /** Injectable sleep — tests stub this; production waits the real delay. */

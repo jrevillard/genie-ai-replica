@@ -26,6 +26,7 @@
  */
 // stampSourceRow(repoId, fields)
 
+<<<<<<< HEAD
 /** The boot sweep and the read-path self-heal — non-terminal conversions
  * reaped to the ONE failed-record vocabulary (status/stage/error/code/
  * summary:null/finished_at), binds {terminal} plus the caller's lease rule.
@@ -54,11 +55,18 @@
 // saveArm(key, arm)
 // readArms()
 // removeArm(key)
+=======
+/** The boot sweep — non-terminal conversions reaped to the ONE failed-record
+ * vocabulary (status/stage/error/code/summary:null/finished_at), binds
+ * {terminal}. Throws (the domain warns — the sweep is best-effort). */
+// sweepInterrupted()
+>>>>>>> origin/main
 
 /** The repo doc (okf_repositories) — null when absent (strict: a real fault
  * still throws). Feeds the REPO-GONE guard and the curation read. */
 // fetchRepoDoc(repoId)
 
+<<<<<<< HEAD
 // #2903 — the port-member convention: ONE home (this file) for the member list
 // assertPort checks; the domain and the adapter both import it.
 const PORT_MEMBERS = [
@@ -76,3 +84,6 @@ const PORT_MEMBERS = [
 ];
 
 module.exports = { PORT_MEMBERS };
+=======
+module.exports = {};
+>>>>>>> origin/main

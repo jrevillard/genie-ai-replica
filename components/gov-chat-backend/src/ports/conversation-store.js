@@ -44,6 +44,7 @@
 //   The folder and its ancestors, root first. Rejects when the folder does
 //   not exist, and when the stored hierarchy is cyclic (the message names
 //   the cycle).
+<<<<<<< HEAD
 // @property {(messageId: string) => Promise<Array<string>>} findMessageQueryOwner
 //   The userId of every query linked to the message (one per queryMessages
 //   edge) - the owner gate's read, never the full documents.
@@ -51,6 +52,11 @@
 //   The CALLER-OWNED query a message answers, with the relationship that
 //   links them (bounded to one row), null when the message answers none of
 //   the caller's.
+=======
+// @property {(messageId: string) => Promise<Object|null>} findOriginatingQuery
+//   The query a message answers, with the relationship that links them,
+//   null when the message answers none.
+>>>>>>> origin/main
 // @property {(userKey: string) => Promise<{total: number, active: number, archived: number, starred: number, messageCount: number, avgMessagesPerConversation: number, categoryDistribution: Array<{category: string, count: number}>, timeDistribution: Array<{hour: number, count: number}>, lastUpdated: string}|null>} getConversationStats
 //   Totals, per-category and per-hour distributions of a user's
 //   conversations. `lastUpdated` is stamped at read time by the store.
@@ -92,9 +98,12 @@
 // @property {(folderId: string, userKey: string) => Promise<boolean>} hasFolderAccess
 // @property {(conversationId: string, userKey: string) => Promise<boolean>} hasConversationAccess
 //   Whether the user holds the edge to that folder / conversation.
+<<<<<<< HEAD
 // @property {(conversationId: string, userKey: string) => Promise<boolean>} hasConversationOwnership
 //   Whether the user's conversation edge carries the OWNER role (a shared
 //   viewer/editor edge is access, not ownership - #2441).
+=======
+>>>>>>> origin/main
 // @property {(folderId: string, conversationId: string) => Promise<Object|null>} findFolderConversation
 //   The membership edge of that conversation in that folder, or null.
 // @property {(membership: {folderId: string, conversationId: string, addedBy: string}) => Promise<Object>} saveFolderConversation
@@ -159,7 +168,10 @@ const CONVERSATION_STORE_METHODS = Object.freeze([
   'countUserFolders',
   'findConversationFolder',
   'findFolderPath',
+<<<<<<< HEAD
   'findMessageQueryOwner',
+=======
+>>>>>>> origin/main
   'findOriginatingQuery',
   'getConversationStats',
   'findRecentConversations',
@@ -176,7 +188,10 @@ const CONVERSATION_STORE_METHODS = Object.freeze([
   'updateFolder',
   'hasFolderAccess',
   'hasConversationAccess',
+<<<<<<< HEAD
   'hasConversationOwnership',
+=======
+>>>>>>> origin/main
   'findMembershipEdgeByConversation',
   'findMembershipEdgeInFolder',
   'saveFolderConversation',

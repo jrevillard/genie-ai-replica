@@ -26,37 +26,39 @@ jest.mock('../shared-lib/db-connection-service', () => {
 });
 jest.mock('../services/audit-service', () => ({ writeAudit: jest.fn().mockResolvedValue(null) }));
 
-jest.mock('../services/keycloak-access-service', () => ({
-  isConfigured: jest.fn(() => true),
-  searchGroups: jest.fn(async () => [
-    { id: 'g-a', name: 'group-a' },
-    { id: 'g-b', name: 'group-b' },
-    { id: 'g-c', name: 'group-c' }
-  ]),
-  findGroupByName: jest.fn(async (name) => {
-    const known = { 'group-a': 'g-a', 'group-b': 'g-b', 'group-c': 'g-c', 'group-ghost': 'g-ghost' };
-    return known[name] ? { id: known[name], name } : null;
-  }),
-  groupRealmRoles: jest.fn(async (groupId) => {
-    const roles = {
-      'g-a': [{ name: 'okf:t:r-a:read' }],
-      'g-b': [{ name: 'okf:t:r-b:read' }],
-      'g-c': [{ name: 'okf:t:r-c:read' }],
-      // The ghost group EXISTS in the realm directory but its roles read
-      // fails — the unreadable-membership shape.
-      'g-ghost': null
-    };
-    if (groupId === 'g-ghost') throw new Error('realm read failed');
-    return roles[groupId] || [];
-  }),
-  groupMembers: jest.fn(async () => ({ members: [], truncated: false }))
+jest.mock('../src/domain/keycloak-access/service', () => ({
+  createKeycloakAccess: () => ({
+    isConfigured: jest.fn(() => true),
+    searchGroups: jest.fn(async () => [
+      { id: 'g-a', name: 'group-a' },
+      { id: 'g-b', name: 'group-b' },
+      { id: 'g-c', name: 'group-c' }
+    ]),
+    findGroupByName: jest.fn(async (name) => {
+      const known = { 'group-a': 'g-a', 'group-b': 'g-b', 'group-c': 'g-c', 'group-ghost': 'g-ghost' };
+      return known[name] ? { id: known[name], name } : null;
+    }),
+    groupRealmRoles: jest.fn(async (groupId) => {
+      const roles = {
+        'g-a': [{ name: 'okf:t:r-a:read' }],
+        'g-b': [{ name: 'okf:t:r-b:read' }],
+        'g-c': [{ name: 'okf:t:r-c:read' }],
+        // The ghost group EXISTS in the realm directory but its roles read
+        // fails — the unreadable-membership shape.
+        'g-ghost': null
+      };
+      if (groupId === 'g-ghost') throw new Error('realm read failed');
+      return roles[groupId] || [];
+    }),
+    groupMembers: jest.fn(async () => ({ members: [], truncated: false }))
+  })
 }));
 
 const { __mockDb } = require('../shared-lib/db-connection-service');
 const retrievalConfigService = require('../services/retrieval-config-service');
 const { writeAudit } = require('../services/audit-service');
-const keycloakAccess = require('../services/keycloak-access-service');
-const evalCtx = require('../services/evaluation-context-service');
+const keycloakAccess = require('../src/host/composition').keycloakAccess;
+const evalCtx = require('../src/host/composition').evaluationContextService;
 
 function servingRow(repo_id) {
   return {
@@ -206,7 +208,7 @@ describe('#2061 phase-4 amendment: managing an evaluation context', () => {
   // path (what a supertest against the app would pin — this component's
   // tests reach the controller directly).
   describe('the manage endpoints answer through the controller', () => {
-    const controller = require('../controllers/evaluation-context-controller');
+    const controller = require('../src/host/composition').createEvaluationContextController();
     const res = () => ({ status: jest.fn().mockReturnThis(), json: jest.fn() });
 
     test('a successful update answers 200 with the updated doc', async () => {
@@ -346,7 +348,7 @@ describe('#2061 phase-4 amendment: managing an evaluation context', () => {
   });
 
   describe('#2342 — ONE superadmin-gate factory (the four authority-rule copies collapse)', () => {
-    const controller = require('../controllers/evaluation-context-controller');
+    const controller = require('../src/host/composition').createEvaluationContextController();
     const superReq = { okfIsSuperAdmin: true, okfScopes: [] };
     const wildcardReq = { okfIsSuperAdmin: false, okfScopes: ['okf:*:*:admin'] };
     const scopedReq = { okfIsSuperAdmin: false, okfScopes: ['okf:t:r:admin'] };
@@ -400,10 +402,13 @@ describe('#2061 phase-4 amendment: managing an evaluation context', () => {
       const fs2 = require('fs');
       const path2 = require('path');
       const evalSrc = fs2.readFileSync(
-        path2.join(__dirname, '../controllers/evaluation-context-controller.js'),
+        path2.join(__dirname, '../src/host/http/controllers/evaluation-context-controller.js'),
         'utf8'
       );
-      const repoSrc = fs2.readFileSync(path2.join(__dirname, '../controllers/repository-controller.js'), 'utf8');
+      const repoSrc = fs2.readFileSync(
+        path2.join(__dirname, '../src/host/http/controllers/repository-controller.js'),
+        'utf8'
+      );
       // the two middlewares are factory calls with per-surface messages
       // (whitespace-normalized: the calls are prettier-formatted multiline)
       const flat = (x) => x.replace(/\s+/g, ' ');
@@ -420,7 +425,7 @@ describe('#2061 phase-4 amendment: managing an evaluation context', () => {
   });
 
   test('the manage routes carry the superadmin gate', () => {
-    const router = require('../routes/okf-routes');
+    const router = require('../src/host/http/routers/okf-routes');
     const layers = router.stack
       .filter((l) => l.route)
       .map((l) => ({ path: l.route.path, methods: l.route.methods, handlers: l.route.stack.map((h) => h.name) }));

@@ -22,7 +22,7 @@ jest.mock('../shared-lib/metrics', () => ({
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
 const conceptMeta = require('../services/concept-meta-service');
-const config = require('../config');
+const config = require('../src/host/config');
 
 const ISSUE = {
   code: 'SOURCE_MISSING_RESOURCE',

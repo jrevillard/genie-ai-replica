@@ -32,47 +32,49 @@ jest.mock('../shared-lib/db-connection-service', () => {
 });
 jest.mock('../services/audit-service', () => ({ writeAudit: jest.fn().mockResolvedValue(null) }));
 
-jest.mock('../services/keycloak-access-service', () => ({
-  isConfigured: jest.fn(() => true),
-  searchGroups: jest.fn(async (term) => {
-    const all = [
-      { id: 'g-a', name: 'group-a' },
-      { id: 'g-b', name: 'group-b' },
-      { id: 'g-none', name: 'group-none' },
-      { id: 'g-admin', name: 'group-admin' }
-    ];
-    const q = String(term || '').trim();
-    return q ? all.filter((g) => g.name.includes(q)) : all;
-  }),
-  findGroupByName: jest.fn(async (name) => {
-    const known = { 'group-a': 'g-a', 'group-b': 'g-b', 'group-none': 'g-none' };
-    return known[name] ? { id: known[name], name } : null;
-  }),
-  groupRealmRoles: jest.fn(async (groupId) => {
-    const groups = {
-      'g-a': [{ id: 'r1', name: 'okf:t:r-a:read' }],
-      'g-b': [{ id: 'r2', name: 'okf:t:r-b:read' }],
-      'g-none': [],
-      'g-admin': [{ id: 'r4', name: 'tools-admin' }]
-    };
-    return groups[groupId] || [];
-  }),
-  groupMembers: jest.fn(async (groupId) => {
-    const members = {
-      'g-a': [{ id: 'u1', username: 'alice' }],
-      'g-b': [{ id: 'u2', username: 'bob' }],
-      'g-none': [],
-      'g-admin': [{ id: 'u3', username: 'root' }]
-    };
-    return { members: members[groupId] || [], truncated: false };
+jest.mock('../src/domain/keycloak-access/service', () => ({
+  createKeycloakAccess: () => ({
+    isConfigured: jest.fn(() => true),
+    searchGroups: jest.fn(async (term) => {
+      const all = [
+        { id: 'g-a', name: 'group-a' },
+        { id: 'g-b', name: 'group-b' },
+        { id: 'g-none', name: 'group-none' },
+        { id: 'g-admin', name: 'group-admin' }
+      ];
+      const q = String(term || '').trim();
+      return q ? all.filter((g) => g.name.includes(q)) : all;
+    }),
+    findGroupByName: jest.fn(async (name) => {
+      const known = { 'group-a': 'g-a', 'group-b': 'g-b', 'group-none': 'g-none' };
+      return known[name] ? { id: known[name], name } : null;
+    }),
+    groupRealmRoles: jest.fn(async (groupId) => {
+      const groups = {
+        'g-a': [{ id: 'r1', name: 'okf:t:r-a:read' }],
+        'g-b': [{ id: 'r2', name: 'okf:t:r-b:read' }],
+        'g-none': [],
+        'g-admin': [{ id: 'r4', name: 'tools-admin' }]
+      };
+      return groups[groupId] || [];
+    }),
+    groupMembers: jest.fn(async (groupId) => {
+      const members = {
+        'g-a': [{ id: 'u1', username: 'alice' }],
+        'g-b': [{ id: 'u2', username: 'bob' }],
+        'g-none': [],
+        'g-admin': [{ id: 'u3', username: 'root' }]
+      };
+      return { members: members[groupId] || [], truncated: false };
+    })
   })
 }));
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
 const retrievalConfigService = require('../services/retrieval-config-service');
-const keycloakAccess = require('../services/keycloak-access-service');
-const evalCtx = require('../services/evaluation-context-service');
-const evalCtxController = require('../controllers/evaluation-context-controller');
+const keycloakAccess = require('../src/host/composition').keycloakAccess;
+const evalCtx = require('../src/host/composition').evaluationContextService;
+const evalCtxController = require('../src/host/composition').createEvaluationContextController();
 
 function servingRow(overrides = {}) {
   const row = Object.assign(
@@ -248,7 +250,7 @@ describe("#2061 E-5: the composer's reads are deployment-wide powers", () => {
     // The ORDER is the contract: `/eval-contexts/groups` parsed by
     // `/eval-contexts/:id` would answer "context not found" for the
     // deployment\'s group list, and the composer would show nothing.
-    const router = require('../routes/okf-routes');
+    const router = require('../src/host/http/routers/okf-routes');
     const layers = router.stack
       .filter((l) => l.route)
       .map((l) => ({

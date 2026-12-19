@@ -1,166 +1,51 @@
-// Copyright (C) 2026 International Telecommunication Union (ITU)
-// SPDX-License-Identifier: Apache-2.0
-// OKF conformance validation + quality metrics. validateConcept is a PURE
-// function (no DB); persistConformanceIssues delegates to the canonical
-// okf_concepts_meta UPSERT writer (concept-meta-service, Story 2.9.2 G9);
-// getRepoMetrics reads the collection. Hard errors (MISSING_TYPE, BAD_ACTOR_PREFIX)
-// BLOCK ingestion; the rest are advisory WARNINGS (recorded + gated at publish).
-// MELT: withSpan + shared logger + okf_conformance_operations_total counter.
+'use strict';
 
-const { DateTime } = require('luxon');
-const { aql } = require('arangojs');
-const dbService = require('../shared-lib/db-connection-service');
-const { logger } = require('../shared-lib/logger');
-const { withSpan } = require('../shared-lib/tracing');
-const { getMeter } = require('../shared-lib/metrics');
-const conceptMetaService = require('./concept-meta-service');
+// Lazy Proxy shim at the LEGACY path (MR 4conf, #2711) — the 17th slice of
+// the hexagonal carry-over. Doctrine (16 prior slices): lazy then-guard,
+// write-through MUTABLE STATIC_VALUES, ownKeys dedupe, gOPD VALUE
+// descriptors, NO bind in the get trap.
 
-const COLLECTION = 'okf_concepts_meta';
-const VALID_ACTOR_PREFIXES = ['agent/', 'agent:', 'human:', 'process:'];
-// Shared vocabulary (okf-vocabulary). This list already read
-// ['draft','stable','deprecated'], which the tests and the live corpus agree
-// is correct; concept-meta-service's autocorrect read ['active','draft',
-// 'retired'] for the SAME field, which is what BUG-11 / !1077 fixed. The list
-// itself is unchanged here — it is now imported rather than restated, so the
-// next edit cannot fork a second copy.
-const VALID_STATUS_ENUMS = require('./okf-vocabulary').STATUS_VALUES;
-const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-
-// Story 4.8-amend (2026-08-19): structural HARD errors block ingestion (a concept
-// carrying one is rejected at ingest — never chunked). The rest are advisory
-// WARNINGS (recorded + gated at publish). `type` is required (MISSING_TYPE) and a
-// provenance actor must carry a recognized prefix (BAD_ACTOR_PREFIX) — both are
-// integrity violations, not style nits.
-const HARD_ERROR_CODES = new Set(['MISSING_TYPE', 'BAD_ACTOR_PREFIX']);
-
-const meter = getMeter();
-const opsCounter = meter.createCounter('okf_conformance_operations_total', {
-  description: 'OKF conformance validation + metrics operations'
-});
-function recordOp(operation, status) {
-  try {
-    opsCounter.add(1, { operation, status });
-  } catch {
-    /* no-op when observability off */
-  }
-}
-
-let _db = null;
-async function getDb() {
-  if (_db) return _db;
-  _db = await dbService.getConnection('default');
-  return _db;
-}
-
-// ─── PURE VALIDATION (no DB) ──────────────────────────────────────────────
-
-/**
- * Validate a parsed concept (from parser-service.parseConcept output) against
- * OKF §11 + v0.2 family rules. Returns { issues, hardErrors, valid }. hardErrors
- * are the structural violations that BLOCK ingestion (MISSING_TYPE, BAD_ACTOR_PREFIX);
- * the remaining issues are advisory WARNINGS (recorded + gated at publish).
- * @param {object} parsed — the parseConcept() output
- * @returns {{ issues: Array<{code:string,severity:string,message:string,field_path:string|null}>, hardErrors: Array, valid: boolean }}
- */
-function validateConcept(parsed) {
-  const p = parsed || {}; // guard against null/undefined input
-  const fm = p.frontmatter || {};
-  const issues = [];
-  // severity is derived from the code via HARD_ERROR_CODES (single source of truth).
-  const push = (code, message, fieldPath) => {
-    issues.push({
-      code,
-      severity: HARD_ERROR_CODES.has(code) ? 'error' : 'warning',
-      message,
-      field_path: fieldPath
-    });
+const STATIC_VALUES = {};
+let cached = null;
+const promote = (name) =>
+  function () {
+    const { svc } = build();
+    return svc[name].apply(svc, arguments);
   };
 
-  // B2: MISSING_TYPE (hard)
-  if (!fm.type || !String(fm.type).trim()) {
-    push('MISSING_TYPE', 'Concept is missing a non-empty "type" field', 'frontmatter.type');
-  }
+function build() {
+  if (cached) return cached;
+  const dbService = require('../shared-lib/db-connection-service');
+  const { logger } = require('../shared-lib/logger');
+  const { withSpan } = require('../shared-lib/tracing');
+  const { getMeter } = require('../shared-lib/metrics');
+  const { aql } = require('arangojs');
+  const { createConformanceStore } = require('../src/adapters/arangodb/conformance-store');
+  const domain = require('../src/domain/conformance/service');
 
-  // V2: INVALID_STATUS_ENUM (warning)
-  if (p.status !== undefined && !VALID_STATUS_ENUMS.includes(p.status)) {
-    push(
-      'INVALID_STATUS_ENUM',
-      `Status "${p.status}" is not one of: ${VALID_STATUS_ENUMS.join(', ')}`,
-      'frontmatter.status'
-    );
-  }
-
-  // V1: BAD_ACTOR_PREFIX (hard; check generated.by + each verified[].by)
-  const checkActor = (by, fieldPath) => {
-    if (by && typeof by === 'string' && !VALID_ACTOR_PREFIXES.some((p) => by.startsWith(p))) {
-      push(
-        'BAD_ACTOR_PREFIX',
-        `Actor "${by}" does not start with a recognized prefix (${VALID_ACTOR_PREFIXES.join(', ')})`,
-        fieldPath
-      );
+  const meter = getMeter();
+  const opsCounter = meter.createCounter('okf_conformance_operations_total', {
+    description: 'OKF conformance validation + metrics operations'
+  });
+  const recordOp = (operation, status) => {
+    try {
+      opsCounter.add(1, { operation, status });
+    } catch {
+      /* no-op when observability off */
     }
   };
-  if (p.generated && p.generated.by) checkActor(p.generated.by, 'frontmatter.generated.by');
-  if (Array.isArray(p.verified)) {
-    p.verified.forEach((v, i) => {
-      if (v && v.by) checkActor(v.by, `frontmatter.verified[${i}].by`);
-    });
-  }
 
-  // V3: UNPARSEABLE_STALE_AFTER (warning)
-  if (p.stale_after !== undefined && !DATE_RE.test(String(p.stale_after))) {
-    push(
-      'UNPARSEABLE_STALE_AFTER',
-      `stale_after "${p.stale_after}" is not a valid YYYY-MM-DD date`,
-      'frontmatter.stale_after'
-    );
-  }
-
-  // V4: SOURCE_MISSING_RESOURCE (warning)
-  if (Array.isArray(p.sources)) {
-    p.sources.forEach((s, i) => {
-      if (!s || !s.resource || !String(s.resource).trim()) {
-        push(
-          'SOURCE_MISSING_RESOURCE',
-          `Source entry ${i} is missing a non-empty "resource" field`,
-          `frontmatter.sources[${i}].resource`
-        );
-      }
-    });
-  }
-
-  const hardErrors = issues.filter((i) => i.severity === 'error');
-  return { issues, hardErrors, valid: issues.length === 0 };
-}
-
-// ─── DB OPERATIONS (shared db-connection-service) ──────────────────────────
-
-/**
- * Persist conformance issues onto a concept's okf_concepts_meta doc.
- * Story 2.9.2 (G9): uses the canonical UPSERT writer (concept-meta-service) —
- * the previous filter-and-UPDATE wrote ZERO rows when no doc existed (silent
- * no-op: nothing ever created okf_concepts_meta docs). The writer creates the
- * doc if absent and merges conformance_issues.
- * @param {string} repo_id
- * @param {string} concept_id
- * @param {Array} issues
- */
-async function persistConformanceIssues(repo_id, concept_id, issues) {
-  return withSpan('okf.conformance.persist', async (span) => {
-    span.setAttribute('okf.repo_id', repo_id);
-    span.setAttribute('okf.concept_id', concept_id);
-    // Defensive default: an undefined issues array would be JSON-dropped by
-    // real arangojs (silent no-op — the exact G9 failure class) and then crash
-    // the log line below AFTER the write. (2026-08-15 review fix.)
-    const safeIssues = Array.isArray(issues) ? issues : [];
-    await conceptMetaService.upsertConceptMeta(
-      repo_id,
-      { concept_id, repo_id }, // minimal — the writer creates the doc if absent and patches ONLY these fields
-      { patch: { conformance_issues: safeIssues } }
-    );
-    logger.info('Conformance issues persisted', { repo_id, concept_id, issue_count: safeIssues.length });
-    recordOp('persist', 'success');
+  const store = createConformanceStore({ getDb: () => dbService.getConnection('default'), aql });
+  const svc = domain.createConformanceService({
+    store,
+    conceptMeta: () => require('./concept-meta-service'),
+    statusValues: require('../src/domain/repository/okf-vocabulary').STATUS_VALUES,
+    utcToday: () => require('luxon').DateTime.now().toUTC().toISODate(),
+    recordOp,
+    withSpan,
+    logger
   });
+<<<<<<< HEAD
 }
 
 /**
@@ -230,9 +115,20 @@ async function getRepoMetrics(repo_id) {
     recordOp('metrics', 'success');
     logger.info('Repo metrics computed', { repo_id, ...metrics });
     return metrics;
+=======
+  Object.assign(STATIC_VALUES, {
+    HARD_ERROR_CODES: domain.HARD_ERROR_CODES,
+    validateConcept: promote('validateConcept'),
+    persistConformanceIssues: promote('persistConformanceIssues'),
+    getRepoMetrics: promote('getRepoMetrics'),
+    getDebtByRepos: promote('getDebtByRepos')
+>>>>>>> origin/main
   });
+  cached = { svc };
+  return cached;
 }
 
+<<<<<<< HEAD
 /** Cross-repo conformance debt (#948, David's 2026-11-05 disposition — the
  * narrowed Story 10.4): ONE read-only aggregation over the CALLER'S readable
  * repos. The row shape mirrors the per-repo getRepoMetrics exactly (same
@@ -267,27 +163,38 @@ async function getDebtByRepos(repoIds) {
         stale: (d.stale_after != null && d.stale_after <= ${today}) ? 1 : 0,
         pii: (LENGTH(d.pii_findings.occurrences || []) > 0 && LENGTH(d.pii_resolutions || []) == 0) ? 1 : 0,
         isIndex: (d.concept_id == 'index') ? 1 : 0
+=======
+const proxy = new Proxy(
+  {},
+  {
+    get(target, prop) {
+      if (prop === 'util.inspect.custom' || prop === '__esModule') return undefined;
+      build();
+      if (prop in STATIC_VALUES) return STATIC_VALUES[prop];
+      const { svc } = cached;
+      if (prop in svc) return svc[prop];
+      return undefined;
+    },
+    has(target, prop) {
+      build();
+      if (prop in STATIC_VALUES) return true;
+      return prop in cached.svc;
+    },
+    ownKeys() {
+      build();
+      return [...new Set([...Reflect.ownKeys(STATIC_VALUES), ...Reflect.ownKeys(cached.svc)])];
+    },
+    getOwnPropertyDescriptor(target, prop) {
+      build();
+      if (prop in STATIC_VALUES) {
+        return { value: STATIC_VALUES[prop], writable: true, enumerable: true, configurable: true };
+>>>>>>> origin/main
       }
-      RETURN {
-        repo_id: repo,
-        concept_count: LENGTH(g),
-        conformance_issue_count: SUM(g[*].ci),
-        stale_concept_count: SUM(g[*].stale),
-        pii_hit_count: SUM(g[*].pii),
-        has_reserved_index: LENGTH(g[* FILTER CURRENT.isIndex == 1]) > 0
+      if (cached && prop in cached.svc) {
+        return { value: cached.svc[prop], writable: true, enumerable: true, configurable: true };
       }
-    `);
-    const rows = await cursor.all();
-    recordOp('debt', 'success');
-    logger.info('Conformance debt aggregated', { repos: rows.length });
-    return rows || [];
-  });
-}
-
-module.exports = {
-  validateConcept,
-  persistConformanceIssues,
-  getRepoMetrics,
-  getDebtByRepos,
-  HARD_ERROR_CODES
-};
+      return undefined;
+    }
+  }
+);
+module.exports = proxy;

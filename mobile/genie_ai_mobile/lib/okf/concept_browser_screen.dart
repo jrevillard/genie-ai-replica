@@ -255,10 +255,14 @@ class _ConceptBrowserScreenState extends ConsumerState<ConceptBrowserScreen> {
       return;
     }
     _deepOpened = true;
+<<<<<<< HEAD
     await controller.select(
       initial,
       bundleVersion: widget.initialBundleVersion,
     );
+=======
+    await controller.select(initial);
+>>>>>>> origin/main
     await openFuture;
   }
 
@@ -736,6 +740,7 @@ class _ConceptBrowserScreenState extends ConsumerState<ConceptBrowserScreen> {
     // /simplify review: _cardView runs on every rebuild — a 250k re-walk
     // per filter keystroke was the exact UI-thread work the chunking
     // exists to protect).
+<<<<<<< HEAD
     //
     // The chunking is the RENDER strategy; the preview bound is the
     // CONTENT bound (#2169): the pane shows a bounded preview of the
@@ -743,6 +748,9 @@ class _ConceptBrowserScreenState extends ConsumerState<ConceptBrowserScreen> {
     // learns the document continues instead of believing it ended.
     //
     // The memo key carries the LOCALE too: a locale switch mid-session
+=======
+    // The memo key carries the locale: a locale switch mid-session
+>>>>>>> origin/main
     // re-opens the repository fresh (#2595) and the SAME conceptId now
     // carries a different body — keying on the id alone would render the
     // old locale's cached chunks under the new locale's title.
@@ -750,9 +758,13 @@ class _ConceptBrowserScreenState extends ConsumerState<ConceptBrowserScreen> {
         '${card.conceptId}:${I18nService().currentLocale.languageCode}';
     if (_chunksFor != chunkKey) {
       _chunksFor = chunkKey;
+<<<<<<< HEAD
       final preview = _boundedPreview(card.body ?? '');
       _truncated = preview.truncated;
       _chunks = chunkMarkdownBody(preview.text);
+=======
+      _chunks = chunkMarkdownBody(card.body ?? '');
+>>>>>>> origin/main
     }
     final chunks = _chunks;
     final truncated = _truncated;

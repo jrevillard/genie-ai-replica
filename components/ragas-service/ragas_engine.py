@@ -1054,7 +1054,11 @@ def build_llm(
         api_key = _scoped_judge_key(base)  # #1209 — the injected bearer stays bound to the deployment endpoint
         if not base or not model:
             detail = (
+<<<<<<< HEAD
                 f"GET {_with_version_segment(base)}/models listed no model — set RAGAS_JUDGE_MODEL explicitly"
+=======
+                f"GET {base}/models listed no model — set RAGAS_JUDGE_MODEL explicitly"
+>>>>>>> origin/main
                 if base
                 else "RAGAS_JUDGE_BASE_URL is unset"
             )

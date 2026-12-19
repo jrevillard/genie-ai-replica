@@ -127,7 +127,11 @@ frontmatterAt. Pure data in/out; errors classified by the adapter into {notFound
       restructured to construction (the BFF precedent: its query-service migration
       restructured its suites the same way; the old "suites unchanged" promise assumed a
       module-level surface the deps-injected factory cannot keep). Each suite builds
+<<<<<<< HEAD
       `createRepositoryStore({ getDb: async () => arangoMockDb })` +
+=======
+      `createRepositoryStore({ getDb: async () => arangoMockDb, ensureTreeIndex: jest.fn() })` +
+>>>>>>> origin/main
       `createRepositoryService({ store, logger, tracer, metrics, ...sibling fakes })` from
       its existing arango-mock; every `repoService.X(...)` call site renames to
       `svc.X(...)`. A changed ASSERTION needs a written justification (design §

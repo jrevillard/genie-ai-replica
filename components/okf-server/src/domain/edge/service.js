@@ -30,7 +30,24 @@
 // the wiring shim at the same path (require paths stable).
 
 const { assertPort } = require('../port-check');
+<<<<<<< HEAD
 const { PORT_MEMBERS } = require('../../ports/edge-store');
+=======
+
+const PORT_MEMBERS = [
+  'fetchRepoDoc',
+  'fetchAuthorRows',
+  'fetchConceptIds',
+  'fetchMetaRow',
+  'probeRepoConceptIds',
+  'fetchParserEdgeKeys',
+  'removeEdgeByKey',
+  'saveEntity',
+  'saveAuthorEdge',
+  'fetchEdgeCreatedAt',
+  'saveEdge'
+];
+>>>>>>> origin/main
 
 /** REVIEW FIX (P1, 2026-08-17): canonical concept_id — a `concepts/` prefix is
  * a LEGACY artifact (pre-2026-08-30 subdirectory bundles; the writers have
@@ -38,8 +55,12 @@ const { PORT_MEMBERS } = require('../../ports/edge-store');
  * of stored meta docs — old bundles' persisted links may still carry it —
  * but NOT as a query shape: the stored-id dual-form query arms were removed
  * (#1667, measured 0 prefixed rows in 9,515); a legacy prefixed ROW is the
+<<<<<<< HEAD
  * operator migration's job — that one-shot migration ran when #1667 landed
  * (the script lives in git history). */
+=======
+ * operator migration's job (scripts/okf-testing-lab/normalize-concept-ids.js). */
+>>>>>>> origin/main
 function normalizeConceptId(id) {
   const s = String(id || '');
   return s.replace(/^concepts\//, '');
@@ -167,8 +188,13 @@ function createEdge(deps) {
       // #1667 measured the live corpus (9,515 rows, zero prefixed; the
       // 2026-08-30 zip-intake basename rule killed the prefix at the source),
       // so the read is the normalized id alone — a legacy prefixed row is the
+<<<<<<< HEAD
       // operator migration's job (that one-shot migration ran with #1667; the
       // script lives in git history), not a query arm every reader must remember.
+=======
+      // operator migration's job (scripts/okf-testing-lab/normalize-concept-ids.js),
+      // not a query arm every reader must remember.
+>>>>>>> origin/main
       let meta;
       try {
         const rows = await store.fetchMetaRow(repo_id, cid);

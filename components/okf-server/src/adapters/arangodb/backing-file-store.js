@@ -9,8 +9,12 @@
 // services/arango-errors, same body, see the twin rule there).
 
 const { assertPort } = require('../../domain/port-check');
+<<<<<<< HEAD
 const { PORT_MEMBERS } = require('../../ports/backing-file-store');
 const { repoDocOrNull } = require('./repo-doc');
+=======
+const { fetchDocOrNull } = require('./absence');
+>>>>>>> origin/main
 
 const COLLECTION = 'okf_repositories';
 
@@ -39,7 +43,12 @@ function createBackingFileStore({ getDb }) {
     },
 
     async fetchRepoDoc(repoId) {
+<<<<<<< HEAD
       return repoDocOrNull(getDb, COLLECTION, repoId);
+=======
+      const db = await getDb();
+      return fetchDocOrNull(db, COLLECTION, repoId);
+>>>>>>> origin/main
     },
 
     async findFileById(fileId) {
@@ -65,7 +74,12 @@ function createBackingFileStore({ getDb }) {
         { repo_id: repoId, file_id: fileId }
       );
       const rows = await cursor.all();
+<<<<<<< HEAD
       return rows.length ? rows[0].repo_id : null;
+=======
+      // the AQL returns the repo_id string itself, not a row object
+      return rows.length ? rows[0] : null;
+>>>>>>> origin/main
     },
 
     async clearOkfRepoStamp(repoId, fileId) {
@@ -82,7 +96,18 @@ function createBackingFileStore({ getDb }) {
       return updated ? updated.length : 0;
     }
   };
+<<<<<<< HEAD
   assertPort(store, 'backing-file-store', PORT_MEMBERS);
+=======
+  assertPort(store, 'backing-file-store', [
+    'listFilesByRepoId',
+    'listFilesByOkfRepoId',
+    'fetchRepoDoc',
+    'findFileById',
+    'otherLiveRepo',
+    'clearOkfRepoStamp'
+  ]);
+>>>>>>> origin/main
   return store;
 }
 

@@ -1,0 +1,194 @@
+/**
+ * src/domain/conformance/service.js — OKF conformance validation + quality
+ * metrics (MR 4conf of the hexagonal carry-over, #2711).
+ *
+ * Carried VERBATIM from services/conformance-service.js: validateConcept is
+ * PURE (no DB); persistConformanceIssues delegates to the canonical
+ * okf_concepts_meta UPSERT writer (the concept-meta thunk, Story 2.9.2 G9);
+ * the two metric aggregations ride the 2-op store port. Hard errors
+ * (MISSING_TYPE, BAD_ACTOR_PREFIX) BLOCK ingestion; the rest are advisory
+ * WARNINGS (recorded + gated at publish).
+ *
+ * Injected: the shared status vocabulary (the legacy services/okf-vocabulary
+ * require is C1-banned in the domain), the UTC-today clock (luxon stays in
+ * the composition root), the concept-meta thunk, the metrics recorder, the
+ * span wrapper and the logger.
+ */
+'use strict';
+
+const { assertPort } = require('../port-check');
+const { PORT_MEMBERS } = require('../../ports/conformance-store');
+
+const VALID_ACTOR_PREFIXES = ['agent/', 'agent:', 'human:', 'process:'];
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+// Story 4.8-amend (2026-08-19): structural HARD errors block ingestion (a concept
+// carrying one is rejected at ingest — never chunked). The rest are advisory
+// WARNINGS (recorded + gated at publish). `type` is required (MISSING_TYPE) and a
+// provenance actor must carry a recognized prefix (BAD_ACTOR_PREFIX) — both are
+// integrity violations, not style nits.
+const HARD_ERROR_CODES = new Set(['MISSING_TYPE', 'BAD_ACTOR_PREFIX']);
+
+function createConformanceService(deps) {
+  const { store, conceptMeta, statusValues, utcToday, recordOp, withSpan, logger } = deps;
+  assertPort(store, 'conformance-store', PORT_MEMBERS);
+
+  function validateConcept(parsed) {
+    const p = parsed || {}; // guard against null/undefined input
+    const fm = p.frontmatter || {};
+    const issues = [];
+    // severity is derived from the code via HARD_ERROR_CODES (single source of truth).
+    const push = (code, message, fieldPath) => {
+      issues.push({
+        code,
+        severity: HARD_ERROR_CODES.has(code) ? 'error' : 'warning',
+        message,
+        field_path: fieldPath
+      });
+    };
+
+    // B2: MISSING_TYPE (hard)
+    if (!fm.type || !String(fm.type).trim()) {
+      push('MISSING_TYPE', 'Concept is missing a non-empty "type" field', 'frontmatter.type');
+    }
+
+    // V2: INVALID_STATUS_ENUM (warning)
+    if (p.status !== undefined && !statusValues.includes(p.status)) {
+      push(
+        'INVALID_STATUS_ENUM',
+        `Status "${p.status}" is not one of: ${statusValues.join(', ')}`,
+        'frontmatter.status'
+      );
+    }
+
+    // V1: BAD_ACTOR_PREFIX (hard; check generated.by + each verified[].by)
+    const checkActor = (by, fieldPath) => {
+      if (by && typeof by === 'string' && !VALID_ACTOR_PREFIXES.some((p) => by.startsWith(p))) {
+        push(
+          'BAD_ACTOR_PREFIX',
+          `Actor "${by}" does not start with a recognized prefix (${VALID_ACTOR_PREFIXES.join(', ')})`,
+          fieldPath
+        );
+      }
+    };
+    if (p.generated && p.generated.by) checkActor(p.generated.by, 'frontmatter.generated.by');
+    if (Array.isArray(p.verified)) {
+      p.verified.forEach((v, i) => {
+        if (v && v.by) checkActor(v.by, `frontmatter.verified[${i}].by`);
+      });
+    }
+
+    // V3: UNPARSEABLE_STALE_AFTER (warning)
+    if (p.stale_after !== undefined && !DATE_RE.test(String(p.stale_after))) {
+      push(
+        'UNPARSEABLE_STALE_AFTER',
+        `stale_after "${p.stale_after}" is not a valid YYYY-MM-DD date`,
+        'frontmatter.stale_after'
+      );
+    }
+
+    // V4: SOURCE_MISSING_RESOURCE (warning)
+    if (Array.isArray(p.sources)) {
+      p.sources.forEach((s, i) => {
+        if (!s || !s.resource || !String(s.resource).trim()) {
+          push(
+            'SOURCE_MISSING_RESOURCE',
+            `Source entry ${i} is missing a non-empty "resource" field`,
+            `frontmatter.sources[${i}].resource`
+          );
+        }
+      });
+    }
+
+    const hardErrors = issues.filter((i) => i.severity === 'error');
+    return { issues, hardErrors, valid: issues.length === 0 };
+  }
+  async function persistConformanceIssues(repo_id, concept_id, issues) {
+    return withSpan('okf.conformance.persist', async (span) => {
+      span.setAttribute('okf.repo_id', repo_id);
+      span.setAttribute('okf.concept_id', concept_id);
+      // Defensive default: an undefined issues array would be JSON-dropped by
+      // real arangojs (silent no-op — the exact G9 failure class) and then crash
+      // the log line below AFTER the write. (2026-08-15 review fix.)
+      const safeIssues = Array.isArray(issues) ? issues : [];
+      await conceptMeta().upsertConceptMeta(
+        repo_id,
+        { concept_id, repo_id }, // minimal — the writer creates the doc if absent and patches ONLY these fields
+        { patch: { conformance_issues: safeIssues } }
+      );
+      logger.info('Conformance issues persisted', { repo_id, concept_id, issue_count: safeIssues.length });
+      recordOp('persist', 'success');
+    });
+  }
+  async function getRepoMetrics(repo_id) {
+    return withSpan('okf.conformance.metrics', async (span) => {
+      span.setAttribute('okf.repo_id', repo_id);
+      span.setAttribute('okf.operation', 'metrics');
+      const today = utcToday();
+      // #1647 ride-along: the FILTER d.repo_id read below is index-served on
+      // large repos (the W9 lazy index, reused; cached per process, non-fatal).
+      // Without it this endpoint measured 0.43-4.3 s on Bali (1112 concepts).
+      await conceptMeta().ensureTreeIndex(null, 'okf_concepts_meta', ['repo_id']);
+
+      // pii_hit_count counts concepts that are SCANNED, CARRY findings, and have
+      // NO resolution recorded — i.e. work a curator still has to action. It was
+      // previously a hardcoded literal 0, so the metric read a healthy zero on
+      // repos where every concept had findings (measured on Bali: 1113/1113
+      // concepts carrying hits while the metric reported 0). `pii_state` alone
+      // cannot express this: it reads 'clean' both before and after a bulk
+      // accept, because accepting RESOLVES the findings rather than removing
+      // them, so the discriminator has to be the presence of pii_resolutions.
+      // The findings discriminator reads the OCCURRENCES array, not the
+      // pii_findings OBJECT (#948 review, found live): pii-service persists
+      // `pii_findings = {content_sig, occurrences, ...}` for EVERY scan — clean
+      // scans included — and ArangoDB's LENGTH of an OBJECT counts its keys,
+      // so LENGTH(pii_findings) was 2+ for every scanned-clean concept and the
+      // metric counted scanned-clean rows as debt.
+      //
+      // broken_link_count was removed rather than implemented. The product has no
+      // broken-link concept anywhere: validation-service's issue types are
+      // conformance / orphan / near_duplicate / citation, and no route, component
+      // or service read this field. A fabricated zero is worse than an absent
+      // field, so the field is gone until something defines it.
+      // #1648: the scan-time COLLECT AGGREGATE projection — the doc is never
+      // materialized into a `docs` array (the old shape built the full row
+      // list, then computed five aggregates over it: ~380 ms on Bali; the
+      // same lesson getDebtByRepos below applies first-class). Same field
+      // names, same discriminators — the shape is the contract.
+      const result = await store.repoMetrics(repo_id, today);
+      const metrics = (result && result[0]) || {
+        concept_count: 0,
+        conformance_issue_count: 0,
+        stale_concept_count: 0,
+        has_reserved_index: false,
+        pii_hit_count: 0
+      };
+      recordOp('metrics', 'success');
+      logger.info('Repo metrics computed', { repo_id, ...metrics });
+      return metrics;
+    });
+  }
+  async function getDebtByRepos(repoIds) {
+    if (!Array.isArray(repoIds) || repoIds.length === 0) return [];
+    return withSpan('okf.conformance.debt', async (span) => {
+      span.setAttribute('okf.operation', 'debt-aggregation');
+      span.setAttribute('okf.repo_count', repoIds.length);
+      const today = utcToday();
+      // Index health first — same lazy ensure the tree/metrics reads use;
+      // non-fatal by design (the scan still serves without the index).
+      await conceptMeta().ensureTreeIndex(null, 'okf_concepts_meta', ['repo_id']);
+      const rows = await store.debtByRepos(repoIds, today);
+      recordOp('debt', 'success');
+      logger.info('Conformance debt aggregated', { repos: rows.length });
+      return rows || [];
+    });
+  }
+  return {
+    validateConcept,
+    persistConformanceIssues,
+    getRepoMetrics,
+    getDebtByRepos
+  };
+}
+
+module.exports = { HARD_ERROR_CODES, createConformanceService };

@@ -2,7 +2,11 @@
 // run-pool / async-job-gate / job-registry). Same-key callers serialize,
 // distinct keys run independently, and a rejection never poisons the
 // chain for the next caller.
+<<<<<<< HEAD
 const { withKeyedGate } = require('../services/keyed-gate');
+=======
+const { withKeyedGate } = require('../src/domain/import/keyed-gate');
+>>>>>>> origin/main
 
 describe('keyed-gate (withKeyedGate — the one-home promise-chain mutex)', () => {
   test('same key: the second caller runs only after the first settles', async () => {

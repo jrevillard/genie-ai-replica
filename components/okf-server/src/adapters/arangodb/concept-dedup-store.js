@@ -10,6 +10,7 @@
 const { assertPort } = require('../../domain/port-check');
 const { PORT_MEMBERS } = require('../../ports/concept-dedup-store');
 
+<<<<<<< HEAD
 function createConceptDedupStore({ getDb, eligibleRow }) {
   // The eligible-row fragment is injected by the host (it belongs to
   // lib/eligible-row.js; an adapter reaches no legacy helper, gate C3) and
@@ -23,6 +24,16 @@ function createConceptDedupStore({ getDb, eligibleRow }) {
         await db.query(
           `LET n = (FOR m IN okf_concepts_meta FILTER ${eligibleRow} COLLECT WITH COUNT INTO n RETURN n) ` +
             `LET t = (FOR m IN okf_concepts_meta FILTER ${eligibleRow} SORT m.updated_at DESC LIMIT 1 RETURN m.updated_at) ` +
+=======
+function createConceptDedupStore({ getDb }) {
+  const store = {
+    async repoVersionStamp(repoId) {
+      const db = await getDb();
+      const rows = await (
+        await db.query(
+          'LET n = (FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" COLLECT WITH COUNT INTO n RETURN n) ' +
+            'LET t = (FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" SORT m.updated_at DESC LIMIT 1 RETURN m.updated_at) ' +
+>>>>>>> origin/main
             'RETURN { count: n[0], stamp: t[0] }',
           { r: repoId }
         )
@@ -30,6 +41,7 @@ function createConceptDedupStore({ getDb, eligibleRow }) {
       return rows[0] || {};
     },
 
+<<<<<<< HEAD
     async loadDedupPage(repoId, lastId, page) {
       const db = await getDb();
       // #2579 - the concept_id KEYSET (the same walk lib/concept-meta-loader
@@ -42,6 +54,15 @@ function createConceptDedupStore({ getDb, eligibleRow }) {
             'AND m.concept_id > @last SORT m.concept_id LIMIT @page ' +
             'RETURN { concept_id: m.concept_id, title: m.title, links: m.links, body: m.body, updated_at: m.updated_at }',
           { r: repoId, last: lastId, page }
+=======
+    async loadDedupPage(repoId, offset, page) {
+      const db = await getDb();
+      return await (
+        await db.query(
+          'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" SORT m.concept_id LIMIT @offset, @page ' +
+            'RETURN { concept_id: m.concept_id, title: m.title, links: m.links, body: m.body, updated_at: m.updated_at }',
+          { r: repoId, offset, page }
+>>>>>>> origin/main
         )
       ).all();
     }

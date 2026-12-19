@@ -8,13 +8,17 @@
 // load cycles — the historical lazy require preserved).
 
 const AdmZip = require('adm-zip');
-const { stringify } = require('./safe-frontmatter');
+const { stringify } = require('../src/adapters/frontmatter/safe-frontmatter');
 const dbService = require('../shared-lib/db-connection-service');
 const { logger } = require('../shared-lib/logger');
 const { withSpan } = require('../shared-lib/tracing');
+<<<<<<< HEAD
 const config = require('../config');
+=======
+const config = require('../src/host/config');
+>>>>>>> origin/main
 const { versionedGraphName } = require('./graph-lifecycle-service');
-const { slugFor } = require('./slug');
+const { slugFor } = require('../src/domain/repository/slug');
 
 const { ExportError } = require('../src/domain/bundle-export/service');
 const STATICS = new Set(['ExportError']);

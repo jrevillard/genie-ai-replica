@@ -14,27 +14,49 @@
 // wiring. The llm-curation and crawl-conversion lookups stay LAZY (both
 // require THIS module — the dependency stays one-way).
 
+<<<<<<< HEAD
 const config = require('../config');
+=======
+const config = require('../src/host/config');
+>>>>>>> origin/main
 const dbService = require('../shared-lib/db-connection-service');
 const { logger } = require('../shared-lib/logger');
 const { withSpan } = require('../shared-lib/tracing');
 const { getMeter } = require('../shared-lib/metrics');
 const { aql } = require('arangojs');
+<<<<<<< HEAD
 const { stringify } = require('./safe-frontmatter');
+=======
+const { stringify } = require('../src/adapters/frontmatter/safe-frontmatter');
+>>>>>>> origin/main
 const typeInference = require('./type-inference-service');
 // #1172: ONE identity grammar. The crawl re-split (splitBySourceMarkers) is
 // the READER side of what crawl-conversion-service authors — deriving paths
 // and titles with the same helpers keeps re-ingested legacy content's
 // concept ids/titles convergent with the original conversion instead of
 // drifting (dedup misses, duplicate concepts).
+<<<<<<< HEAD
 const { conceptPathForUrl, deriveTitleFromUrl, deriveTitleFromBody, cleanTitle } = require('./crawl-identity');
 const { slugify: slugSSOT } = require('./slug');
+=======
+const {
+  conceptPathForUrl,
+  deriveTitleFromUrl,
+  deriveTitleFromBody,
+  cleanTitle
+} = require('../src/domain/repository/crawl-identity');
+const { slugify: slugSSOT } = require('../src/domain/repository/slug');
+>>>>>>> origin/main
 const parserService = require('./parser-service');
 const conformanceService = require('./conformance-service');
 const conceptMetaService = require('./concept-meta-service');
 const piiService = require('./pii-service');
 const repositoryService = require('./repository-service');
+<<<<<<< HEAD
 const { splitConceptBody, partPath } = require('./concept-splitter');
+=======
+const { splitConceptBody, partPath } = require('../src/domain/concept-split/concept-splitter');
+>>>>>>> origin/main
 const { maxConceptDocChars, conceptTooLargeError } = require('./concept-ceiling');
 
 const { workingGraphName } = require('./graph-lifecycle-service');
@@ -177,12 +199,17 @@ function build() {
     maxConceptDocChars,
     conceptTooLargeError,
     stringify,
+<<<<<<< HEAD
     runPool: require('./run-pool').runPool,
+=======
+    runPool: require('../src/domain/run-pool').runPool,
+>>>>>>> origin/main
     recordOp,
     withSpan,
     logger,
     config,
     crawlHelpers: {
+<<<<<<< HEAD
       // The whole conversion vocabulary the domain reaches: the durable close
       // (with its arm), the foreign-close warning, and the zip-run registry.
       failedConversionRecord: (...a) => require('./crawl-conversion-service').failedConversionRecord(...a),
@@ -190,6 +217,9 @@ function build() {
       warnForeignClose: (...a) => require('./crawl-conversion-service').warnForeignClose(...a),
       beginZipRun: (repoId) => require('./crawl-conversion-service').beginZipRun(repoId),
       endZipRun: (run) => require('./crawl-conversion-service').endZipRun(run)
+=======
+      failedConversionRecord: (...a) => require('./crawl-conversion-service').failedConversionRecord(...a)
+>>>>>>> origin/main
     },
     maxConceptsFromEnv,
     maxZipBytesFromEnv,

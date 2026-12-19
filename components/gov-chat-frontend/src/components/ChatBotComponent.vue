@@ -767,9 +767,9 @@ import {
 import {
   isOkfConceptSource,
   okfConceptBadge,
-  isWebSource,
   webSourceBadge,
-  canBrowseSource
+  canBrowseSource,
+  sourceKind
 } from '../utils/okfCitation.js';
 import { eventBus } from '../eventBus.js';
 import notificationService from '../services/notificationService';
@@ -1501,24 +1501,25 @@ export default {
     // The source KIND in the card's test id (answer-source-card-<kind>-<i>):
     // a suite addresses a card by its type, never by the rendered badge
     // copy — the badge label is design text, not a declared handle (#2826).
-    sourceKind(d) {
-      if (isOkfConceptSource(d)) return 'okf';
-      if (isWebSource(d)) return 'web';
-      return 'file';
-    },
+    // The classification lives in okfCitation.js beside the predicates and
+    // badges it is built from (one definition for every surface).
+    sourceKind,
 
     // The badge of a source card, from the file's own extension — the
     // repository type label when the fetch landed, the name otherwise.
+    // It reads the SAME classification as the card's handle (sourceKind):
+    // a kind added there can never disagree with the badge it names.
     fileBadge(doc) {
+      const kind = this.sourceKind(doc);
       // An OKF concept is not a file: it has no extension and no size, so
       // the extension fallback would render the first four characters of
       // its name ("HADI" for "hadith nawawi 36"). The badge names the
       // family the citation actually is.
-      if (isOkfConceptSource(doc)) return okfConceptBadge();
+      if (kind === 'okf') return okfConceptBadge();
       // A web citation is not a file either: its url has no extension, so
       // the fallback would render the url path's first characters. The
       // badge names the variant — the mirror of the OKF branch above.
-      if (isWebSource(doc)) return webSourceBadge();
+      if (kind === 'web') return webSourceBadge();
       return fileTypeBadge(doc.fileName || doc.title || doc._type || doc.type);
     },
 

@@ -56,6 +56,24 @@ export function okfConceptBadge() {
 }
 
 /**
+ * The KIND of a citation row: `'okf'`, `'web'` or `'file'`.
+ *
+ * The one classification the source card's handle
+ * (`answer-source-card-<kind>-<i>`) and its badge both read, so a kind can
+ * never be named by one and not the other. The handle is what a suite
+ * addresses (#2826): the badge label is design copy, the kind is the
+ * declared name.
+ *
+ * @param {Object} doc a raw citation or a mapped source
+ * @returns {'okf'|'web'|'file'}
+ */
+export function sourceKind(doc) {
+  if (isOkfConceptSource(doc)) return 'okf';
+  if (isWebSource(doc)) return 'web';
+  return 'file';
+}
+
+/**
  * Whether a citation is a web result rather than a repository document.
  *
  * A projected web row (S3-plan-3) is SELF-CONTAINED: the marker

@@ -19,18 +19,18 @@
 // 'indexed'|'failed' on okf_concepts_meta (2.9.1 writes 'parsed' only).
 
 const { aql, literal } = require('arangojs/aql');
-const { stringify } = require('../../../services/safe-frontmatter');
+const { stringify } = require('../composition').safeFrontmatter;
 const { parsePositiveInt } = require('../../../shared-lib/validation-utils');
 const dbService = require('../../../shared-lib/db-connection-service');
 const { logger } = require('../../../shared-lib/logger');
 const { withSpan } = require('../../../shared-lib/tracing');
 const { getMeter } = require('../../../shared-lib/metrics');
-const auditService = require('../../../services/audit-service');
-const { authedAxios } = require('../../../services/service-token');
-const conceptMetaService = require('../../../services/concept-meta-service');
+const auditService = require('../composition').auditService;
+const { authedAxios } = require('../composition').serviceToken;
+const conceptMetaService = require('../composition').conceptMetaService;
 const config = require('../config');
-const graphLifecycle = require('../../../services/graph-lifecycle-service');
-const { isArangoConflict, isConnectionError } = require('../../../services/arango-errors');
+const graphLifecycle = require('../composition').graphLifecycleService;
+const { isArangoConflict, isConnectionError } = require('../composition').arangoErrors;
 const { withKeyedGate } = require('../../domain/import/keyed-gate'); // #2537 — the claim mutex rides the one keyed gate
 
 const DEFAULT_INTERVAL_MS = 15000;
@@ -795,7 +795,7 @@ async function _refreshRagIngestion(db, repoId) {
       return;
     }
     if (!repo || !repo.rag_drain_active) return; // disarmed / already settled
-    const lifecycleService = require('../../../services/lifecycle-service');
+    const lifecycleService = require('../composition').lifecycleService;
     await lifecycleService._settleIngest(db, repo, { sub: 'okf-worker' });
     // _settleIngest OWNS the terminal rag_ingestion record (status, finished_at,
     // failed_concepts, error — written from live counts). The legacy failed-only

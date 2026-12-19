@@ -30,7 +30,7 @@ function loadDbService() {
 }
 
 const dbService = loadDbService();
-const frontmatterService = require('../services/frontmatter-service');
+const frontmatterService = require('../src/host/composition').frontmatterService;
 const { logger } = require('../shared-lib/logger');
 
 const argv = process.argv.slice(2);

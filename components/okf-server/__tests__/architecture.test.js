@@ -62,23 +62,10 @@ const KNOWN_HOST_LEGACY_IMPORTS = [
   'src/host/composition.js -> services/adaptive-llm-call',
   'src/host/composition.js -> services/converters/xlsxSheetConverter',
   'src/host/composition.js -> services/converters/csvSheetConverter',
-  'src/host/http/controllers/internal-controller.js -> services/concept-meta-service',
-  'src/host/http/controllers/internal-controller.js -> services/edge-service',
-  'src/host/http/controllers/internal-controller.js -> services/service-token',
-  'src/host/http/controllers/model-config-controller.js -> services/model-config-service',
-  'src/host/http/controllers/retrieval-config-controller.js -> services/retrieval-config-service',
-  'src/host/http/middleware/require-scope.js -> services/audit-service',
-  'src/host/http/middleware/require-scope.js -> services/scope-authz-service',
-  'src/host/http/routers/okf-routes.js -> services/frontmatter-service',
   'src/host/main.js -> services/crawl-conversion-service',
   'src/host/main.js -> services/pii-service',
-  'src/host/workers/ingestWorker.js -> services/arango-errors',
-  'src/host/workers/ingestWorker.js -> services/audit-service',
-  'src/host/workers/ingestWorker.js -> services/safe-frontmatter',
-  'src/host/workers/ingestWorker.js -> services/concept-meta-service',
-  'src/host/workers/ingestWorker.js -> services/graph-lifecycle-service',
-  'src/host/workers/ingestWorker.js -> services/lifecycle-service',
-  'src/host/workers/ingestWorker.js -> services/service-token'
+  'src/host/composition.js -> services/edge-service',
+  'src/host/composition.js -> services/safe-frontmatter'
 ];
 // Non-literal requires (deliberate plugin-style loading of routes and
 // services by name) that exist under src today, one file per line. Shrinks

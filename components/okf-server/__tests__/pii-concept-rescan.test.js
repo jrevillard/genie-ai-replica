@@ -418,10 +418,7 @@ describe('repo-wide CONCEPT PII rescan (the pii_state=error unblock)', () => {
      * The lease heartbeat's statements touch the same collection but state
      * no running-status filter.
      */
-    const SWEEP_LEG = runningLeaseLocator('d.liveness');
-    function isSweepStatement(text) {
-      return SWEEP_LEG.test(text);
-    }
+    const { test: isSweepStatement } = runningLeaseLocator('d.liveness');
 
     function programLeaseAwareSweep() {
       mockDb.query.mockImplementation(async (q, bind) => {

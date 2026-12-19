@@ -40,11 +40,9 @@ const runLease = require('../lib/run-lease');
 const {
   canonicalClauseSet,
   leasePredicate,
-  payloadValue,
   requireCandidateFilter,
   requireLeasePayload,
-  requireLeasePredicate,
-  statementUpdate
+  requireLeasePredicate
 } = require('./mocks/lease-predicate');
 
 /**
@@ -164,11 +162,7 @@ function programQuery(mockDb, faults) {
       // refuses a statement that stopped merging it. A mock that writes its
       // own 'failed' cannot see the production vocabulary change (mutation:
       // status 'cancelled' kept every test green).
-      if (
-        !/^MERGE\(\s*r\.conversion\s*,\s*@failure\s*\)$/.test(payloadValue(statementUpdate(text), 'conversion') || '')
-      ) {
-        throw new Error('mock: the boot sweep no longer merges @failure into the conversion record it models');
-      }
+      requireLeasePayload(text, 'conversion', 'MERGE(r.conversion, @failure)', 'boot sweep');
       if (!bind.failure || bind.failure.status !== 'failed') {
         throw new Error('mock: the boot sweep no longer writes a FAILED terminal conversion');
       }

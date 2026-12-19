@@ -677,9 +677,6 @@ function runningClauseFor(doc) {
   return new RegExp(`${escapeRegExp(doc)}\\.status\\s*==\\s*['"]running['"]`);
 }
 
-/** The clause the `d`-scoped sweeps state their running-status filter in. */
-const RUNNING_CLAUSE = runningClauseFor('d');
-
 /**
  * The locator of a statement identified by what its CLAUSES state: every
  * test must be satisfied by some clause. A mention that is not a clause at
@@ -722,7 +719,8 @@ function legLocator(kind) {
   // agree with, and it points the read at another leg's statement.
   const escapedKind = escapeRegExp(kind);
   const kindClause = new RegExp(`d\\.kind\\s*==\\s*['"]${escapedKind}['"]`);
-  return clauseLocator([(clause) => kindClause.test(clause), (clause) => RUNNING_CLAUSE.test(clause)]);
+  const runningClause = runningClauseFor('d');
+  return clauseLocator([(clause) => kindClause.test(clause), (clause) => runningClause.test(clause)]);
 }
 
 /**

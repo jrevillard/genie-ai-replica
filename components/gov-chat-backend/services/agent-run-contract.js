@@ -458,17 +458,24 @@ const AGENT_SERVICE_UNAVAILABLE_MESSAGE = 'Agent service unavailable';
 const AGENT_SERVICE_TIMEOUT_MESSAGE = 'Agent service unavailable or timed out';
 
 /**
- * The catch-all refusal's client sentence (#2917), ONE home beside the other
- * pinned wordings: the upstream body's message is NOT relayed at an
- * unrecognized status (its authorship is unverified — it can be a downstream
- * proxy's transport diagnostic naming an internal host and port), so the
- * STATUS is the client-visible fact and the body stays in the log
- * (loggableUpstreamBody bounds it). Both entries answer this; a reword
- * cannot drift the pair.
+ * The masked catch-all's client sentence (#2917, #2962), ONE home beside the
+ * other pinned wordings: at an unrecognized status the upstream body's
+ * message is NOT relayed (its authorship is unverified — it can be a
+ * downstream proxy's transport diagnostic naming an internal host and
+ * port), so the STATUS is the client-visible fact and the body stays in the
+ * log (loggableUpstreamBody bounds it). At a 200 the catch-all fires only
+ * because the stream body is missing (the callers' predicate is
+ * `status !== 200 || !response.data`), and the status sentence contradicts
+ * itself — "agent service answered 200" names the one status the run did
+ * NOT fail on — so the event-less shape answers the same pinned sentence
+ * the event-less gates do. Both entries (agent-json-result.js,
+ * agent-frame-writer.js) read the rule here, so a reword cannot drift the
+ * pair.
  * @param {number|string} status - The unrecognized upstream status.
  * @returns {string}
  */
-const agentServiceAnsweredMessage = (status) => `agent service answered ${status}`;
+const agentServiceCatchAllMessage = (status) =>
+  status === 200 ? SEAM_NO_ANSWER_MESSAGE : `agent service answered ${status}`;
 
 /**
  * WHO failed, for the client status (#2918): a genuine transport error is the
@@ -699,7 +706,7 @@ module.exports = {
   LEGACY_SPOKE_CUT_MESSAGE,
   AGENT_SERVICE_UNAVAILABLE_MESSAGE,
   AGENT_SERVICE_TIMEOUT_MESSAGE,
-  agentServiceAnsweredMessage,
+  agentServiceCatchAllMessage,
   upstreamFailureStatus,
   createAgentRunAttribution,
   passthroughBody,

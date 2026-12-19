@@ -398,13 +398,14 @@ describe('PATCH /:queryId/responsetime', () => {
     expect(queryService.updateQueryResponseTime).toHaveBeenCalledWith('q1', 0);
   });
 
-  it('should return 500 via next(error) on service failure', async () => {
+  it('answers the fixed 500 sentence on service failure (#2963)', async () => {
     queryService.getOwnedQuery.mockResolvedValue({ _key: 'q1', userId: CALLER_ID });
     queryService.updateQueryResponseTime.mockRejectedValue(new Error('DB error'));
 
     const response = await authPatch('/api/queries/q1/responsetime', { responseTime: 250 });
 
     expect(response.status).toBe(500);
+    expect(response.body.message).toBe('Internal server error');
   });
 
   it('answers 404, not 500, when the doc vanishes between the gate and the write (#2446)', async () => {
@@ -2399,13 +2400,14 @@ describe('POST /:queryId/feedback', () => {
     await expectOwnershipRefusal(() => authPost('/api/queries/q1/feedback', { rating: 5 }), queryService.addFeedback);
   });
 
-  it('should return 500 via next(error) on service failure', async () => {
+  it('answers the fixed 500 sentence on service failure (#2963)', async () => {
     queryService.getOwnedQuery.mockResolvedValue({ _key: 'q1', userId: CALLER_ID });
     queryService.addFeedback.mockRejectedValue(new Error('Feedback failed'));
 
     const response = await authPost('/api/queries/q1/feedback', { rating: 5 });
 
     expect(response.status).toBe(500);
+    expect(response.body.message).toBe('Internal server error');
   });
 
   it('answers 404, not 500, when the doc vanishes between the gate and the write (#2446)', async () => {
@@ -2456,6 +2458,16 @@ describe('PATCH /:queryId/answered', () => {
 
     expect(response.status).toBe(404);
     expect(response.body).toEqual({ message: 'Query not found' });
+  });
+
+  it('answers the fixed 500 sentence on service failure (#2963)', async () => {
+    queryService.getOwnedQuery.mockResolvedValue({ _key: 'q1', userId: CALLER_ID });
+    queryService.markQueryAsAnswered.mockRejectedValue(new Error('Mark answered failed'));
+
+    const response = await authPatch('/api/queries/q1/answered', { responseTime: 500 });
+
+    expect(response.status).toBe(500);
+    expect(response.body.message).toBe('Internal server error');
   });
 });
 
@@ -2556,12 +2568,13 @@ describe('GET /:queryId/conversations', () => {
     expect(queryService.getConversationsForQuery).not.toHaveBeenCalled();
   });
 
-  it('should return 500 via next(error) on service failure', async () => {
+  it('answers the fixed 500 sentence on service failure (#2963)', async () => {
     queryService.getConversationsForQuery.mockRejectedValue(new Error('DB error'));
 
     const response = await authGet('/api/queries/q1/conversations');
 
     expect(response.status).toBe(500);
+    expect(response.body.message).toBe('Internal server error');
   });
 });
 
@@ -2611,12 +2624,13 @@ describe('POST /:queryId/conversation', () => {
     expect(queryService.createConversationFromQuery).not.toHaveBeenCalled();
   });
 
-  it('should return 500 via next(error) on service failure', async () => {
+  it('answers the fixed 500 sentence on service failure (#2963)', async () => {
     queryService.createConversationFromQuery.mockRejectedValue(new Error('Create failed'));
 
     const response = await authPost('/api/queries/q1/conversation', {});
 
     expect(response.status).toBe(500);
+    expect(response.body.message).toBe('Internal server error');
   });
 });
 
@@ -2650,13 +2664,14 @@ describe('POST /:queryId/link/:messageId', () => {
     expect(queryService.linkQueryToMessage).not.toHaveBeenCalled();
   });
 
-  it('should return 500 via next(error) on service failure', async () => {
+  it('answers the fixed 500 sentence on service failure (#2963)', async () => {
     queryService.getOwnedQuery.mockResolvedValue({ _key: 'q1', userId: 'http://localhost:8080/realms/genie#user-123' });
     queryService.linkQueryToMessage.mockRejectedValue(new Error('Link failed'));
 
     const response = await authPost('/api/queries/q1/link/m1', {});
 
     expect(response.status).toBe(500);
+    expect(response.body.message).toBe('Internal server error');
   });
 });
 

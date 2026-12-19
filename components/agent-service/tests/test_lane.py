@@ -333,10 +333,11 @@ def test_the_claim_count_never_reads_the_cursor_length():
     asyncio.run(scenario())
 
 
-def test_a_cursorless_answer_at_the_claim_is_an_empty_match():
+def test_a_cursorless_answer_at_the_claim_is_the_store_outage():
     """A driver that answers None instead of a cursor (a future driver, a
-    double) is an EMPTY match: the claim falls through to the INSERT and the
-    admission answers, never a TypeError outside the caller's classifier."""
+    double) is the store's outage: the admission answers LaneConfigError,
+    never an empty match (the heartbeat reads zero as a lost lease) and
+    never a bare TypeError outside the classifier."""
 
     async def scenario():
         db = FakeStoreDb(collection_exists=True)
@@ -349,8 +350,9 @@ def test_a_cursorless_answer_at_the_claim_is_an_empty_match():
 
         db.execute = execute
         lane = _lane(slots=1, db=db, replica_id="replica-a")
-        async with lane.acquire():
-            pass
+        with pytest.raises(LaneConfigError):
+            async with lane.acquire():
+                pass
 
     asyncio.run(scenario())
 

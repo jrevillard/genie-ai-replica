@@ -238,12 +238,10 @@ class ArangoPauseStore:
                 query,
                 bind_vars={"pause_id": pause_id, "nonce": nonce, "now": self._now()},
             )
+            # Iteration, never len: a count-less Cursor raises from __len__.
+            # Inside the classifier on purpose: a page fetch can fail too,
+            # and a driver answering no cursor at all (None) must not escape
+            # as a bare TypeError.
+            return any(True for _ in rows)
         except Exception as failure:  # noqa: BLE001 - classified to the outage
             raise PauseUnavailable(f"the pause store {verb} failed: {type(failure).__name__}: {failure}") from failure
-        # A driver that answers no cursor at all is an EMPTY answer, never a
-        # TypeError outside the classifier (the old `rows or []` tolerated
-        # None, but its truthiness read the cursor's __len__).
-        if rows is None:
-            rows = ()
-        # Iteration, never len: a count-less Cursor raises from __len__.
-        return any(True for _ in rows)

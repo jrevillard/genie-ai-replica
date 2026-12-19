@@ -197,13 +197,18 @@ class ArangoAdmissionLane:
             query=_CLAIM_RENEW_AQL.format(collection=_COLLECTION),
             bind_vars={"key": key, "owner": owner, "now": now, "expires": now + self._fresh_s},
         )
-        # A driver that answers no cursor at all is an EMPTY answer, never a
-        # TypeError outside the caller's classifier (the old `rows or []`
-        # tolerated None, but its truthiness read the cursor's __len__).
-        if rows is None:
-            rows = ()
-        # Iteration, never len: a count-less Cursor raises from __len__.
-        return sum(1 for _ in rows)
+        try:
+            # Iteration, never len: a count-less Cursor raises from __len__.
+            # Classified here: a page fetch can fail, and a driver answering
+            # no cursor at all (None) is never an empty MATCH - the heartbeat
+            # reads a zero as a definitively lost lease and aborts the run.
+            return sum(1 for _ in rows)
+        except Exception as exc:  # noqa: BLE001 - classified to the typed answer
+            raise LaneConfigError(
+                f"the admission lane store read failed: {type(exc).__name__}: {exc}",
+                None,
+                f"{type(exc).__name__}",
+            ) from exc
 
     async def _insert_claim(self, key: str, owner: str, settled: threading.Event | None = None) -> bool:
         """The never-claimed slot's INSERT; False = the slot is held (the

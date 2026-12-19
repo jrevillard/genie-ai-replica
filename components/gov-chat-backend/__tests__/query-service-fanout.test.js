@@ -722,12 +722,33 @@ describe('QueryService carrier hardening (#2081 F3/F5/F6)', () => {
 
     const posture = await queryService.resolveFanoutPosture(BEARER, {
       queryId: 'query-1',
-      sessionId: 'session-1',
-      userId: null
+      queryData: { sessionId: 'session-1', userId: null }
     });
 
     expect(posture.stickyGraphs).toEqual([]);
     expect(mockDb.query).not.toHaveBeenCalled();
+  });
+
+  it('STICKY_USER_BOUND: the same session WITH a userId does run the lookup (#2973)', async () => {
+    // The mirror of STICKY_NO_USER: without it, a gate that always skipped
+    // would keep the suite green.
+    process.env.ARANGO_GRAPH_NAME = 'GRAPH';
+    const mockDb = stickyDb([['OKF_agro_v1']]);
+    retrievalConfigClient.getRetrievalConfig.mockResolvedValue(
+      okfConfig({ config: { mode: 'hybrid' }, engaged: true, serving_graph_count: 2 })
+    );
+    retrievalConfigClient.getAuthorizedGraphs.mockResolvedValue({ graph_names: ['OKF_agro_v1'] });
+
+    const posture = await queryService.resolveFanoutPosture(BEARER, {
+      queryId: 'query-1',
+      queryData: { sessionId: 'session-1', userId: 'user-1' }
+    });
+
+    expect(posture.stickyGraphs).toEqual(['OKF_agro_v1']);
+    expect(mockDb.query).toHaveBeenCalledWith(expect.stringContaining('q.userId == @userId'), {
+      sessionId: 'session-1',
+      userId: 'user-1'
+    });
   });
 
   // F5a — the carrier-length cap (BFF side). Crawl-scale deployments can be

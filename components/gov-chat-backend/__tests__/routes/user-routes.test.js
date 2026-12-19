@@ -467,6 +467,8 @@ describe('PUT /api/me', () => {
 
     expect(response.status).toBe(500);
     expect(response.body.success).toBe(false);
+    // The raw message stays in the catch's log line, never in the body.
+    expect(response.body.message).toBe('Internal server error');
   });
 
   it('should return 404 when user not found', async () => {

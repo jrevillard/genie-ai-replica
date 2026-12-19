@@ -315,6 +315,21 @@ def is_b_limit_hit(row) -> bool:
     return row.get("abstention_reason") == LIMIT_MARKER_B
 
 
+def b_abstention_tallies(rows: list) -> dict:
+    """The config-B leg's abstention tallies — ONE home, read by BOTH
+    reports' M-3 B surface (e01 and e02) so the two same-named dimensions
+    cannot drift (#2753): the counter-metrics layer's own abstention fact
+    (the flag True, or an abstention reason with no flag), over the rows
+    the limit marker has not claimed (the census's precedence: the marker
+    outranks the abstention fact)."""
+    clean = [row for row in rows if not is_b_limit_hit(row)]
+    return {
+        "n_abstained": sum(1 for row in clean if abstention_fact(row) is True),
+        "n_with_abstention_reason": sum(1 for row in clean if row.get("abstention_reason")),
+        "n_not_abstained": sum(1 for row in clean if abstention_fact(row) is False),
+    }
+
+
 # The terminal states that are neither a limit hit nor a cancellation but
 # still did not answer — the failure family, named from the drivers' outcome
 # vocabulary (the same spelling the config-C rows carry) plus the config-B
@@ -377,7 +392,7 @@ def _terminal_state(row) -> TerminalState:
     # fallback (``_resource_record``) — a config-B metadata usage record
     # carries cost counters, never a terminal outcome, and a B row carrying
     # only one is an ANSWERED row on every reader of the state (#2755).
-    record = row.get("usage_record") if isinstance(row.get("usage_record"), dict) else None
+    record = row.get("usage_record")
     usage_outcome = record.get("outcome") if isinstance(record, dict) else None
     if usage_outcome == LIMIT_MARKER_C:
         return TerminalState(LIMIT_MARKER_C, "usage_record.outcome=budget_exhausted", True, "limit", False)

@@ -57,7 +57,7 @@ from datetime import UTC, datetime
 
 from . import PROTOCOL_VERSION
 from . import pairs as pairs_mod
-from .counter_metrics import abstention_fact, is_b_limit_hit, is_driver_refusal
+from .counter_metrics import b_abstention_tallies, is_driver_refusal
 from .evalset import as_label_list, base_case_id
 from .manifest import manifest_digest, sha256_json
 from .redaction import (
@@ -514,12 +514,6 @@ def _build_m2(captured_rows: dict, b_rows: dict) -> tuple[dict, dict]:
 def _build_m3(captured_rows: dict, b_rows: dict) -> tuple[dict, dict]:
     a_ok = _ok_rows(captured_rows)
     b_ok = _ok_rows(b_rows)
-    # The limit-marker rows are named n_limit_hit on the E02 surface, outside
-    # its abstention tallies — the census's precedence (the marker outranks
-    # the abstention fact). The same carve here keeps the two reports'
-    # same-named tallies on one membership: one home
-    # (counter_metrics.is_b_limit_hit), no duplicated predicate (#2753).
-    b_clean = [row for row in b_ok if not is_b_limit_hit(row)]
     a = _surface_record(
         surface=A_M3_SURFACE,
         available=True,
@@ -545,15 +539,11 @@ def _build_m3(captured_rows: dict, b_rows: dict) -> tuple[dict, dict]:
         available=True,
         values={
             "n_ok_rows": len(b_ok),
-            # The abstention tallies read the counter-metrics layer's own
-            # abstention fact (the flag True, or an abstention reason with no
-            # flag), over the rows the limit marker has not claimed — the
-            # same vocabulary and the same carve as the E02 report's
-            # same-named dimension: the same name never carries two
-            # memberships across the two reports (#2753).
-            "n_abstained": sum(1 for row in b_clean if abstention_fact(row) is True),
-            "n_with_abstention_reason": sum(1 for row in b_clean if row.get("abstention_reason")),
-            "n_not_abstained": sum(1 for row in b_clean if abstention_fact(row) is False),
+            # Same abstention vocabulary and limit-marker carve as the E02
+            # report's same-named dimension — one home
+            # (counter_metrics.b_abstention_tallies), so the two reports'
+            # abstention tallies cannot drift (#2753).
+            **b_abstention_tallies(b_ok),
             # The driver's OWN refusal (the typed flag) counts beside the
             # failures — a refusal to measure is neither an abstention nor a
             # measured failure, and reading it as error prose alone hid it

@@ -897,15 +897,9 @@ def test_e01_m3_b_reads_the_abstention_fact_the_counter_metrics_layer_names():
     ``n_not_abstained`` even when a reason rides beside it (#2753)."""
     b_rows = _b_rows()
     # The reason-only shape: no ``abstained`` flag at all.
-    b_rows["c1"] = {
-        "case_id": "c1",
-        "status": "ok",
-        "answer": "the answer",
-        "abstention_reason": "no_documents_retrieved",
-        "source_documents": [{"document_id": "d1"}],
-        "metadata": {"filter_labels": []},
-        "wall_ms": 100.0,
-    }
+    b_rows["c1"] = dict(_b_rows()["c1"])
+    del b_rows["c1"]["abstained"]
+    b_rows["c1"]["abstention_reason"] = "no_documents_retrieved"
     # The flag-False shape with a reason riding beside it: the flag wins.
     b_rows["c3"] = dict(
         b_rows["c3"],

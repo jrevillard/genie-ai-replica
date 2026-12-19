@@ -51,6 +51,7 @@ from .counter_metrics import (
     LIMIT_MARKER_C,
     CounterMetricsRefusal,
     abstention_fact,
+    b_abstention_tallies,
     build_counter_metrics_report,
     is_b_limit_hit,
     is_driver_refusal,
@@ -458,18 +459,15 @@ def _b_m3(b_rows: dict, entries: list[dict] | None = None) -> dict:
     ok_clean = [row for row in ok if not is_b_limit_hit(row)]
     values = {
         "n_ok_rows": len(ok),
-        # The abstention tallies read the counter-metrics layer's own
-        # abstention fact (the flag True, or an abstention reason with no
-        # flag) — the ONE abstention vocabulary the report speaks: the same
-        # name never carries two memberships in one report (#2654).
-        "n_abstained": sum(1 for row in ok_clean if abstention_fact(row) is True),
-        "n_with_abstention_reason": sum(1 for row in ok_clean if row.get("abstention_reason")),
-        "n_not_abstained": sum(1 for row in ok_clean if abstention_fact(row) is False),
+        # The abstention tallies are the counter-metrics layer's own home
+        # (b_abstention_tallies) — the ONE abstention vocabulary the report
+        # speaks: the same name never carries two memberships in one report
+        # (#2654).
+        **b_abstention_tallies(ok),
         "n_limit_hit": sum(
             1
             for row in b_rows.values()
-            if isinstance(row, dict)
-            and is_b_limit_hit(row)
+            if is_b_limit_hit(row)
             # The census names a driver refusal first, never as a limit hit —
             # the surface's tallies carry the census's names (one name per
             # row, the exclusions n_failure_rows carries too).

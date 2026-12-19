@@ -49,6 +49,20 @@ function vueFiles(dir, out = []) {
   return out;
 }
 
+// One walk and one read per component: several scans below share them.
+const COMPONENT_ROOT = path.resolve(SRC, 'components');
+const COMPONENT_FILES = vueFiles(COMPONENT_ROOT);
+const SOURCES = new Map();
+function sourceOf(file) {
+  if (!SOURCES.has(file)) SOURCES.set(file, fs.readFileSync(file, 'utf8'));
+  return SOURCES.get(file);
+}
+
+/** The <style> blocks of one component source. */
+function styleBlocks(src) {
+  return Array.from(src.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g), (m) => m[1]);
+}
+
 // --- DS conformance (#2977) ------------------------------------------------
 //
 // Rules 1/2/4 of this component's CLAUDE.md (DS primitives, DS tokens, legacy
@@ -71,10 +85,11 @@ const SPACING_DECL =
 
 /** The value with every var(...) reference removed (balanced parentheses). */
 function withoutVar(value) {
+  const lower = value.toLowerCase();
   let out = '';
   for (let i = 0; i < value.length;) {
     // CSS function names are ASCII case-insensitive: VAR() is var().
-    if (/^var\(/i.test(value.slice(i, i + 4))) {
+    if (lower.startsWith('var(', i)) {
       let depth = 0;
       let j = i + 3;
       for (; j < value.length; j += 1) {
@@ -104,8 +119,8 @@ function scanComponent(rel, src) {
     const template = noScript.replace(/<!--[\s\S]*?-->/g, '');
     found.push(...Array.from(template.matchAll(/<button\b/g), () => `${rel} :: native-button`));
   }
-  for (const block of noScript.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)) {
-    const css = block[1].replace(/\/\*[\s\S]*?\*\//g, '');
+  for (const block of styleBlocks(noScript)) {
+    const css = block.replace(/\/\*[\s\S]*?\*\//g, '');
     for (const m of css.matchAll(SPACING_DECL)) {
       const value = m[2].trim();
       // A token reference is conformant even when it carries a px fallback;
@@ -120,9 +135,8 @@ function scanComponent(rel, src) {
 /** Violation key -> occurrence count across the component tree. */
 function conformanceCounts() {
   const counts = new Map();
-  const root = path.resolve(SRC, 'components');
-  for (const file of vueFiles(root)) {
-    for (const key of scanComponent(path.relative(SRC, file), fs.readFileSync(file, 'utf8'))) {
+  for (const file of COMPONENT_FILES) {
+    for (const key of scanComponent(path.relative(SRC, file), sourceOf(file))) {
       counts.set(key, (counts.get(key) || 0) + 1);
     }
   }
@@ -156,19 +170,18 @@ describe('design tokens', () => {
     // instances of this class, filed separately as they each need a per-token
     // decision about the intended value, and none of them render invisibly the
     // way the frontmatter panel did.
-    const tree = path.resolve(SRC, 'components');
-    const files = vueFiles(path.join(tree, 'okf'));
+    const files = COMPONENT_FILES.filter((f) => f.startsWith(path.join(COMPONENT_ROOT, 'okf') + path.sep));
     expect(files.length).toBeGreaterThan(5);
 
     const scoped = new Set();
-    for (const file of vueFiles(tree)) {
-      const src = fs.readFileSync(file, 'utf8');
+    for (const file of COMPONENT_FILES) {
+      const src = sourceOf(file);
       for (const m of src.matchAll(/(--[a-zA-Z0-9-]+)\s*:/g)) scoped.add(m[1]);
     }
 
     const offenders = [];
     for (const file of files) {
-      const src = fs.readFileSync(file, 'utf8');
+      const src = sourceOf(file);
       for (const m of src.matchAll(/var\(\s*(--[a-zA-Z0-9-]+)/g)) {
         if (!tokens.has(m[1]) && !scoped.has(m[1])) {
           offenders.push(`${path.relative(SRC, file)} -> ${m[1]}`);
@@ -179,11 +192,10 @@ describe('design tokens', () => {
   });
 
   test('the specific !1069 phantoms are gone', () => {
-    const files = vueFiles(path.resolve(SRC, 'components'));
     const phantom = /^--(color-(surface|text|border|danger|success|focus))/;
     const found = [];
-    for (const file of files) {
-      const src = fs.readFileSync(file, 'utf8');
+    for (const file of COMPONENT_FILES) {
+      const src = sourceOf(file);
       for (const m of src.matchAll(/(--[a-zA-Z0-9-]+)/g)) {
         if (phantom.test(m[1])) found.push(`${path.relative(SRC, file)} -> ${m[1]}`);
       }
@@ -208,9 +220,9 @@ describe('design tokens', () => {
     ];
     const offenders = [];
     for (const file of files) {
-      const src = fs.readFileSync(file, 'utf8');
-      for (const block of src.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)) {
-        for (const m of block[1].matchAll(/var\(\s*--[a-zA-Z0-9-]+\s*,\s*#[0-9a-fA-F]{3,8}\s*\)/g)) {
+      const src = sourceOf(file);
+      for (const block of styleBlocks(src)) {
+        for (const m of block.matchAll(/var\(\s*--[a-zA-Z0-9-]+\s*,\s*#[0-9a-fA-F]{3,8}\s*\)/g)) {
           offenders.push(`${path.basename(file)} -> ${m[0]}`);
         }
       }
@@ -221,37 +233,36 @@ describe('design tokens', () => {
   test('the DS-conformance scan detects both bypass classes', () => {
     // Self-check: the ratchet below passes on an empty scan too, so the
     // regexes are proven on synthetic sources, not on today's tree.
-    expect(scanComponent('components/Widget.vue', '<button class="x">')).toEqual([
-      'components/Widget.vue :: native-button'
-    ]);
-    // DS primitives are where buttons belong.
+    const cases = [
+      // A native button is the bypass; DS primitives are where buttons belong.
+      ['<button class="x">', ['components/Widget.vue :: native-button']],
+      ['<style>.x { gap: 6px; }</style>', ['components/Widget.vue :: spacing-px :: gap: 6px']],
+      // A token with a px fallback is conformant; a non-spacing px is not a hit.
+      ['<style>.x { gap: var(--space-xs, 4px); }</style>', []],
+      ['<style>.x { width: 6px; }</style>', []],
+      // Not the bypass: a comment or a script-built HTML string.
+      ['<!-- <button> -->', []],
+      ['<script>const s = "<button>";</script>', []],
+      // Still the bypass: a logical longhand, no trailing semicolon, an
+      // uppercase unit, a grid longhand, and a px literal beside a token.
+      [
+        '<style>.x { padding-block-start: 6px }</style>',
+        ['components/Widget.vue :: spacing-px :: padding-block-start: 6px']
+      ],
+      ['<style>.x { gap: 4PX; }</style>', ['components/Widget.vue :: spacing-px :: gap: 4PX']],
+      ['<style>.x { grid-column-gap: 6px; }</style>', ['components/Widget.vue :: spacing-px :: grid-column-gap: 6px']],
+      [
+        '<style>.x { margin: var(--space-md) 6px; }</style>',
+        ['components/Widget.vue :: spacing-px :: margin: var(--space-md) 6px']
+      ],
+      // A commented-out declaration and a case-insensitive VAR() are not bypasses.
+      ['<style>/* gap: 6px; */</style>', []],
+      ['<style>.x { gap: VAR(--space-xs, 4px); }</style>', []]
+    ];
+    for (const [src, expected] of cases) {
+      expect(scanComponent('components/Widget.vue', src)).toEqual(expected);
+    }
     expect(scanComponent('components/ds/Button.vue', '<button>')).toEqual([]);
-    expect(scanComponent('components/Widget.vue', '<style>.x { gap: 6px; }</style>')).toEqual([
-      'components/Widget.vue :: spacing-px :: gap: 6px'
-    ]);
-    // A token with a px fallback is conformant; a non-spacing px is not a hit.
-    expect(scanComponent('components/Widget.vue', '<style>.x { gap: var(--space-xs, 4px); }</style>')).toEqual([]);
-    expect(scanComponent('components/Widget.vue', '<style>.x { width: 6px; }</style>')).toEqual([]);
-    // Not the bypass: a comment or a script-built HTML string.
-    expect(scanComponent('components/Widget.vue', '<!-- <button> -->')).toEqual([]);
-    expect(scanComponent('components/Widget.vue', '<script>const s = "<button>";</script>')).toEqual([]);
-    // Still the bypass: a logical longhand, no trailing semicolon, an
-    // uppercase unit, and a px literal beside a token.
-    expect(scanComponent('components/Widget.vue', '<style>.x { padding-block-start: 6px }</style>')).toEqual([
-      'components/Widget.vue :: spacing-px :: padding-block-start: 6px'
-    ]);
-    expect(scanComponent('components/Widget.vue', '<style>.x { gap: 4PX; }</style>')).toEqual([
-      'components/Widget.vue :: spacing-px :: gap: 4PX'
-    ]);
-    expect(scanComponent('components/Widget.vue', '<style>.x { grid-column-gap: 6px; }</style>')).toEqual([
-      'components/Widget.vue :: spacing-px :: grid-column-gap: 6px'
-    ]);
-    // A commented-out declaration and a case-insensitive VAR() are not bypasses.
-    expect(scanComponent('components/Widget.vue', '<style>/* gap: 6px; */</style>')).toEqual([]);
-    expect(scanComponent('components/Widget.vue', '<style>.x { gap: VAR(--space-xs, 4px); }</style>')).toEqual([]);
-    expect(scanComponent('components/Widget.vue', '<style>.x { margin: var(--space-md) 6px; }</style>')).toEqual([
-      'components/Widget.vue :: spacing-px :: margin: var(--space-md) 6px'
-    ]);
   });
 
   test('DS conformance: no new native <button> outside ds/ and no new bare px spacing', () => {

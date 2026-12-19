@@ -49,7 +49,7 @@ def pytest_runtest_teardown(item, nextitem):
     """Restore the stubs as soon as the contracts subtree is done."""
     if not _POPPED:
         return
-    if nextitem is None or not Path(str(nextitem.path)).resolve().is_relative_to(_CONTRACTS_DIR):
+    if nextitem is None or not nextitem.path.resolve().is_relative_to(_CONTRACTS_DIR):
         sys.modules.update(_POPPED)
         _POPPED.clear()
 

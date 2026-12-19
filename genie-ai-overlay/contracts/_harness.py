@@ -74,14 +74,18 @@ def unstub_mocked_modules():
     import importlib.util
     from unittest.mock import MagicMock
 
-    stubs = {name: mod for name, mod in list(sys.modules.items()) if isinstance(mod, MagicMock)}
+    # One pass over sys.modules, grouped by top-level package: find_spec
+    # consults sys.modules first, so a child cannot be judged while its
+    # parent stub is in place.
+    by_root = {}
+    for name, mod in list(sys.modules.items()):
+        if isinstance(mod, MagicMock):
+            by_root.setdefault(name.split(".")[0], []).append(name)
+
     popped = {}
-    # Judge one top-level package at a time: find_spec consults sys.modules
-    # first, so a child cannot be judged while its parent stub is in place.
-    for root in sorted({name.split(".")[0] for name in stubs}):
-        names = [name for name in stubs if name.split(".")[0] == root]
-        for name in names:
-            popped[name] = sys.modules.pop(name)
+    for root in sorted(by_root):
+        names = by_root[root]
+        saved = {name: sys.modules.pop(name) for name in names}
         # Deepest first: find_spec imports the parent chain for real, so an
         # absent parent is discovered before a shallow sibling could be
         # declared available off a restored stub.
@@ -90,8 +94,10 @@ def unstub_mocked_modules():
                 available = importlib.util.find_spec(name) is not None
             except Exception:  # noqa: BLE001 - a broken optional package must degrade to its stub, not abort the suite
                 available = False
-            if not available:
-                sys.modules[name] = popped.pop(name)
+            if available:
+                popped[name] = saved[name]
+            else:
+                sys.modules[name] = saved[name]
     return popped
 
 

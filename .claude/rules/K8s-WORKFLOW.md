@@ -27,9 +27,8 @@ the contracts that matter when editing `charts/genieai-umbrella/**` or the
 - **Chart publishing**: pushes to the `charts/genieai-umbrella/**` branch
   publish **instantly** via the GitRepository source-ref of the OVERLAY's
   branch (HEAD, no SHA pin) — each overlay tracks its own branch (the
-  laptop overlay `main`, the forge overlay `feat/agentic-foundations/prd`
-  since the venue rewired), so a push to a tracked branch reaches that
-  overlay's cluster. HelmRelease `chart.spec.chart` rewrites to that
+  per-overlay table is under *Chart version bump* below), so a push to a
+  tracked branch reaches that overlay's cluster. HelmRelease `chart.spec.chart` rewrites to that
   branch HEAD — **no CI wait** between commit and Flux picking it up.
   The overlays tracked the campaign branch `feat/k8s-migration` until it was
   merged: a branch that is merged stops receiving the commits made after it,

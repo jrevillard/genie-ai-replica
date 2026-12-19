@@ -144,14 +144,15 @@ class RearmNote:
     """The per-run channel between the run's own cancellation handler and
     the stream's teardown net (#2855): both re-arm the same
     ``(pause_id, nonce)``, and the net must not re-arm what the handler
-    already settled. The handler sets the flag ONLY on a definitive store
-    answer — ``rearm_pause`` returned, whether it flipped the record
-    (``True``) or matched nothing (``False``: already decidable or
-    unmatchable); a raised (failed) handler re-arm leaves it unset, and
-    the net still tries. The host constructs the note and hands it to
-    :meth:`RequestOrchestrator.run` alongside the segment; ``None`` (a
-    direct caller that does not track the net) leaves the net
-    unconditional."""
+    already settled. The handler sets the flag ONLY when its re-arm
+    LANDED — ``rearm_pause`` returned ``True``, the flip is committed and
+    the record is decidable. Every other outcome leaves it unset and the
+    net still tries: a raised (failed) handler re-arm, and ``False`` —
+    which covers both "matched nothing" and "the write's outcome was
+    unobserved", where the record's state is not settled and the net is
+    the designated fallback. The host constructs the note and hands it to
+    :meth:`RequestOrchestrator.run` alongside the segment; ``None`` is a
+    direct caller that runs no net."""
 
     handler_rearmed: bool = False
 
@@ -1088,9 +1089,11 @@ class RequestOrchestrator:
 
         ``rearm_note`` is the host's channel to the stream's teardown net
         (:class:`RearmNote` — #2855): the run's own cancellation handler
-        marks its re-arm outcome on it, and the net stands down when the
-        handler settled the record. The serving surface hands one on
-        EVERY stream; ``None`` is a direct caller that runs no net.
+        marks a LANDED re-arm on it, and the net stands down when the
+        handler's flip committed — every unsettled outcome (a failed
+        re-arm, a matched-nothing) leaves the net trying. The serving
+        surface hands one on EVERY stream; ``None`` is a direct caller
+        that runs no net.
 
         The monitor, token and emitter are built HERE, so a cancellation
         leaves the monitor's partial counts readable: the ``CancelledError``
@@ -1396,12 +1399,15 @@ class RequestOrchestrator:
                 # the honest 409).
                 try:
                     rearmed = await self.rearm_pause(resumed)
-                    if rearm_note is not None:
-                        # The handler settled the record (a definitive store
-                        # answer, flipped or matched-nothing): the stream's
-                        # teardown net must stand down (#2855) — its second
-                        # unconsume could otherwise flip a FRESH consume a
-                        # retry decision made in the unwind's gap.
+                    if rearm_note is not None and rearmed:
+                        # The handler's re-arm LANDED (the flip is committed,
+                        # the record is decidable): the stream's teardown net
+                        # must stand down (#2855) — its second unconsume
+                        # could otherwise flip a FRESH consume a retry
+                        # decision made in the unwind's gap. Every unsettled
+                        # outcome (a raised failure, a False: matched nothing
+                        # or the write's outcome unobserved) leaves the note
+                        # unset — the net is the designated fallback.
                         rearm_note.handler_rearmed = True
                     if rearmed:
                         logger.info("the cancelled resumed run re-armed its pause (the decision stays decidable)")

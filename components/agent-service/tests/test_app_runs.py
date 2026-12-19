@@ -1100,6 +1100,58 @@ def test_the_net_stands_down_when_the_runs_own_handler_re_armed(tmp_path, monkey
     assert rearm_calls["count"] == 1  # the handler re-armed; the net stood down
 
 
+def test_the_net_still_tries_when_the_handler_re_arm_landed_nothing(tmp_path, monkeypatch):
+    """The corrected contract (#2855 review): the note's flag marks a
+    LANDED re-arm — a handler re-arm that answered False (matched nothing,
+    or the write's outcome unobserved) leaves the record's state unsettled,
+    and the net is the designated fallback: it still re-arms. A flag set on
+    any store answer would stand the net down against a record that may
+    still be consumed — stranding the decision at 409 until the TTL."""
+    model = HangingLoopModel({})
+    store = FakePauseStore()
+    orchestrator = _mcp_runtime(model, tmp_path, RecordingSchedulerAdapter(), pause_store=store)
+    pause_id = stored_pause(store, user_id=CALLER_IDENTITY)
+    request = app_module.AgentRunRequest(
+        question="q",
+        deadline_ms=5000,
+        context=DERIVED_CONTEXT,
+        caller_identity=CALLER_IDENTITY,
+        bearer=None,
+        resume=ResumeBody.model_validate({"pause_id": pause_id, "decisions": [{"call_index": 0, "approve": True}]}),
+    )
+    real_rearm = orchestrator.rearm_pause
+    rearm_calls = {"count": 0}
+
+    async def handler_false_then_net_real(segment):
+        rearm_calls["count"] += 1
+        if rearm_calls["count"] == 1:
+            return False  # the handler's re-arm matched nothing (or was unobserved)
+        return await real_rearm(segment)
+
+    monkeypatch.setattr(orchestrator, "rearm_pause", handler_false_then_net_real)
+
+    async def scenario():
+        resumed = await orchestrator.resume_segment(request)
+        assert pause_id in store.consumed  # the gate consumed, as always
+
+        admit_ctx = orchestrator.admit()
+        await admit_ctx.__aenter__()
+        gen = app_module._run_stream(orchestrator, request, admit_ctx, resumed=resumed)
+        task = asyncio.ensure_future(drain(gen, []))
+        await asyncio.sleep(0.05)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        await asyncio.sleep(0.05)
+        async with orchestrator.admit():
+            pass  # the slot was released too
+
+    asyncio.run(scenario())
+
+    assert rearm_calls["count"] == 2  # the handler answered False; the net tried anyway
+    assert pause_id not in store.consumed  # the net's re-arm landed — the decision stays decidable
+
+
 def test_a_terminal_yielded_to_the_transport_stands_consumed(tmp_path, monkeypatch):
     """The delivered-terminal invariant at the exact yield: a disconnect
     processed while the generator is SUSPENDED AT THE TERMINAL's yield

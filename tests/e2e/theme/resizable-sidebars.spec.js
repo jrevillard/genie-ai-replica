@@ -168,8 +168,8 @@ async function seedAndReload(page, widths) {
   // needs itself (the grid item, then the panels at rest).
   await page.reload({ waitUntil: 'load', timeout: 30000 });
   await page.waitForSelector(QUICK_HELP_GRID_ITEM, { timeout: 15000 });
-  // The restore path renders the seeded widths through the 0.3 s
-  // transition; the caller measures the layout, so it must wait out.
+  // The restore is a first-render state (read in data(), no transition);
+  // the wait is only for the panels to settle before the caller measures.
   await waitForWidthSettled(page, [LEFT, RIGHT]);
 }
 

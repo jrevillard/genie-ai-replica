@@ -1858,6 +1858,7 @@ opea:
     okfLlmRound2DelayS: "45"              # OKF_LLM_ROUND2_DELAY_S
     okfLlmStormCooldownS: "20"            # OKF_LLM_STORM_COOLDOWN_S
     okfLlmStormCooldownMaxS: "120"        # OKF_LLM_STORM_COOLDOWN_MAX_S
+    okfLlmBlackholeLadders: "2"           # OKF_LLM_BLACKHOLE_LADDERS (#2867)
     dataprepLlmLabelBatchSize: "4"        # DATAPREP_LLM_LABEL_BATCH_SIZE
     dataprepChunkSize: "500"              # DATAPREP_CHUNK_SIZE
     dataprepChunkSizePdf: "500"           # DATAPREP_CHUNK_SIZE_PDF

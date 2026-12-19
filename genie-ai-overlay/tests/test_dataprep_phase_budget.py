@@ -2624,7 +2624,9 @@ class TestBlackholeLadderAbort:
         import httpx
 
         self._abort_env(monkeypatch, ladders=2, attempts=2)
-        monkeypatch.setattr(dataprep, "_LLM_ROUND2_DELAY_S", 0)
+        # A small positive delay OPENS the r2 gate (0 would skip r2 entirely):
+        # the round runs, and its every ladder entry must fail fast too.
+        monkeypatch.setattr(dataprep, "_LLM_ROUND2_DELAY_S", 0.05)
 
         dp = _stub_dataprep()
         dp.llm_transformer.convert_to_graph_documents = MagicMock(side_effect=httpx.ReadTimeout("blackholed"))
@@ -2649,6 +2651,50 @@ class TestBlackholeLadderAbort:
         assert dp.llm_transformer.convert_to_graph_documents.call_count == 4, (
             "the batch re-burned the envelope per document: "
             f"{dp.llm_transformer.convert_to_graph_documents.call_count} calls"
+        )
+
+    def test_a_new_graph_phase_starts_from_zero_after_an_armed_abort(self, monkeypatch):
+        """The latch is per-endpoint-episode, not per-process (review of !1651).
+
+        An armed entry raises before any attempt, so no success inside the
+        ladder can ever reset the count — without a reset at the phase
+        start, one arming wedged the PROCESS: every later ingest failed at
+        its first graph call without touching the endpoint, even hours after
+        the operator fixed it, until a container restart. The phase start
+        resets the count: a re-kicked ingest re-prices its own ladders, and
+        only a still-black-holed endpoint arms the abort again.
+        """
+        from unittest.mock import AsyncMock
+
+        import httpx
+        from fastapi import HTTPException
+
+        self._abort_env(monkeypatch, ladders=2, attempts=2)
+        monkeypatch.setattr(dataprep, "_LLM_ROUND2_DELAY_S", 0)
+        monkeypatch.setattr(dataprep, "DATAPREP_GRAPH_PHASE_TIMEOUT_SECONDS", 60.0)
+        monkeypatch.setattr(dataprep, "DATAPREP_LLM_PROGRESS_INTERVAL_SECONDS", 60.0)
+        monkeypatch.setattr(dataprep, "_PHASE_CANCEL_GRACE_SECONDS", 0.2)
+        monkeypatch.setattr(dataprep, "_GRAPH_WRITER_SETTLE_SECONDS", 0.05)
+        monkeypatch.setattr(dataprep, "_global_batch_gate", lambda: asyncio.Semaphore(4))
+
+        async def scenario():
+            dp = _stub_dataprep()
+            _stub_graph_phase_ingest(dp)
+            dp.retract_file = AsyncMock()
+            dp.llm_transformer.convert_to_graph_documents = MagicMock(side_effect=httpx.ReadTimeout("blackholed"))
+            inp = _graph_ingest_input()
+            with _patched_graph_ingest(), pytest.raises(HTTPException):
+                await dp.ingest_file_with_guardrail(inp, lock_file=None)
+            calls_first = dp.llm_transformer.convert_to_graph_documents.call_count
+            assert calls_first == 4, f"the first ingest burned {calls_first} calls, expected forward(2)+r1-doc1(2)"
+            with _patched_graph_ingest(), pytest.raises(HTTPException):
+                await dp.ingest_file_with_guardrail(inp, lock_file=None)
+            return calls_first, dp.llm_transformer.convert_to_graph_documents.call_count - calls_first
+
+        calls_first, calls_second = _run(scenario())
+        assert calls_second == calls_first, (
+            f"the re-kicked ingest burned {calls_second} calls against the first's {calls_first} — "
+            "the armed abort survived the phase boundary and the re-kick never touched the endpoint"
         )
 
 

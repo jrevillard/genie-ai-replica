@@ -2178,8 +2178,8 @@ async def _call_llm_resilient(afn, *, what: str):
                 f"{what}: black-holed endpoint abort after {_LLM_BLACKHOLE_STRIKES} consecutive "
                 "timeout-only resilient ladders (OKF_LLM_BLACKHOLE_LADDERS; 0 = off) — failing "
                 "fast instead of burning another envelope; the phase fails through its "
-                "empty-graph refusal."
-            )
+                f"empty-graph refusal. Last ladder error: {type(last).__name__}: {str(last)[:160]}"
+            ) from last
     raise last
 
 
@@ -5707,6 +5707,17 @@ class GenieArangoDataprep(OpeaArangoDataprep):
                     # int() here died on a hand-set 0 or typo mid-drain (#2813).
                     BATCH_SIZE = _graph_batch_size()
                     total_batches = (len(documents_to_process) + BATCH_SIZE - 1) // BATCH_SIZE
+
+                    # A fresh phase starts from a zero black-hole count (#2867):
+                    # the strikes are the consecutive silence of ONE endpoint
+                    # episode, and an armed entry raises before any attempt — so
+                    # no success inside the ladder could ever reset it, and
+                    # without this reset one arming wedged the PROCESS (every
+                    # later ingest failed at its first graph call without
+                    # touching the endpoint until a container restart, even
+                    # hours after the operator fixed it).
+                    global _LLM_BLACKHOLE_STRIKES
+                    _LLM_BLACKHOLE_STRIKES = 0
 
                     self.graph = ArangoGraph(db=self.db, generate_schema_on_init=False)
                     semaphore = _global_batch_gate()

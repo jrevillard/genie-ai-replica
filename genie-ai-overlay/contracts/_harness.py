@@ -89,21 +89,27 @@ def unstub_mocked_modules():
     popped = {}
     # Deepest first: an absent parent is discovered before a shallow sibling
     # could be declared available off a restored stub.
-    for name in sorted(saved, key=lambda n: n.count("."), reverse=True):
-        try:
-            available = importlib.util.find_spec(name) is not None
-        except ModuleNotFoundError as exc:
-            # A genuinely absent package keeps its stub so the suite skips
-            # (dev venv). A missing DEPENDENCY of a present package is a
-            # broken package, not an absent one: let it surface.
-            missing = exc.name or ""
-            if name != missing and not name.startswith(missing + "."):
-                raise
-            available = False
-        if available:
-            popped[name] = saved[name]
-        else:
-            sys.modules[name] = saved[name]
+    try:
+        for name in sorted(saved, key=lambda n: n.count("."), reverse=True):
+            try:
+                available = importlib.util.find_spec(name) is not None
+            except ModuleNotFoundError as exc:
+                # A genuinely absent package keeps its stub so the suite skips
+                # (dev venv). A missing DEPENDENCY of a present package is a
+                # broken package, not an absent one: let it surface.
+                missing = exc.name or ""
+                if name != missing and not name.startswith(missing + "."):
+                    raise
+                available = False
+            if available:
+                popped[name] = saved[name]
+            else:
+                sys.modules[name] = saved[name]
+    except BaseException:
+        # A probe aborted the run: leave the process as it was found rather
+        # than half-unstubbed.
+        sys.modules.update(saved)
+        raise
     return popped
 
 
@@ -120,7 +126,12 @@ def in_image_comps_importable() -> bool:
         import comps  # noqa: F401
     except Exception:
         return False
-    pkg_file = getattr(sys.modules.get("comps"), "__file__", "") or ""
+    pkg_file = getattr(sys.modules.get("comps"), "__file__", "")
+    # A MagicMock's __file__ is a mock: truthy, and `.endswith()` on it returns
+    # another truthy mock. Only a real string path can prove the real package.
+    if not isinstance(pkg_file, str):
+        return False
+    pkg_file = pkg_file or ""
     # The real vendored comps lives in the image; the mocked one has no real
     # file path pointing into the image tree. Accept the known image mounts AND
     # any path whose final package is `comps` (a future vendor move must not

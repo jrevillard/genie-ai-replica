@@ -40,6 +40,8 @@ def unstub_mocked_suite_for_this_suite():
     real packages. Verify the ordering by hand with both directories in one
     process (``pytest contracts/<one file> tests/<one file>``) and check that
     a stub popped by the contracts is a MagicMock again in the mocked test.
+    One contiguous contracts block per session is supported: the stubs are
+    popped once and restored at the first boundary.
     """
     global _POPPED, _BEFORE
     _BEFORE = set(sys.modules)
@@ -47,6 +49,7 @@ def unstub_mocked_suite_for_this_suite():
     yield
 
 
+@pytest.hookimpl(trylast=True)  # after the boundary item's own finalizers
 def pytest_runtest_teardown(item, nextitem):
     """Restore the stubs as soon as the contracts subtree is done."""
     global _POPPED

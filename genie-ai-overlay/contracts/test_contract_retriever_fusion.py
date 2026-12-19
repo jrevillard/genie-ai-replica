@@ -372,7 +372,7 @@ def test_the_conftest_unstub_clears_every_importable_mocked_stub(monkeypatch, re
     # LIFO finalizers: this runs before monkeypatch's undo (registered
     # earlier), so the restore is itself undone and the stubs do not leak
     # into the session.
-    request.addfinalizer(lambda: sys.modules.update(popped))
+    request.addfinalizer(lambda d=popped: sys.modules.update(d))
 
     assert "colorsys" in popped
     assert "no_such_package_2966" not in popped
@@ -388,8 +388,8 @@ def test_the_conftest_unstub_clears_every_importable_mocked_stub(monkeypatch, re
     monkeypatch.setitem(sys.modules, "json", MagicMock())
     monkeypatch.setitem(sys.modules, "json.decoder", real_decoder)
     popped = _harness.unstub_mocked_modules()
-    request.addfinalizer(lambda: sys.modules.update(popped))
-    assert "json.decoder" in popped
+    request.addfinalizer(lambda d=popped: sys.modules.update(d))
+    assert popped.get("json.decoder") is real_decoder
 
 
 def test_the_conftest_unstub_surfaces_a_broken_package(monkeypatch, tmp_path):
@@ -404,8 +404,9 @@ def test_the_conftest_unstub_surfaces_a_broken_package(monkeypatch, tmp_path):
     try:
         monkeypatch.setitem(sys.modules, "broken_pkg_2966", MagicMock())
         monkeypatch.setitem(sys.modules, "broken_pkg_2966.child", MagicMock())
-        with pytest.raises(ModuleNotFoundError):
+        with pytest.raises(ModuleNotFoundError) as exc:
             _harness.unstub_mocked_modules()
+        assert exc.value.name == "definitely_missing_dep_xyz"
     finally:
         sys.modules.clear()
         sys.modules.update(saved)

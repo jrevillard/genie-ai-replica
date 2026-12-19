@@ -75,10 +75,14 @@ function styleBlocks(src) {
 //   2. a bare px literal in gap/padding/margin inside a <style> block,
 //      bypassing the --space-* scale (4/8/16/24/32/48).
 //
+// Scope: src/components/ (the tree the token guard walks) and, for rule 2,
+// the spacing properties only (gap/padding/margin) — colour, radius, shadow
+// and typography literals are not gated.
+//
 // The baseline below is the existing debt (a ratchet): a violation already
-// listed may not grow, a new one fails. Shrink it by migrating a surface;
-// regenerate it deliberately with DS_BASELINE_UPDATE=1 when a change
-// legitimately moves a count.
+// listed may not grow, a new one fails, and a stale entry fails too. Shrink
+// it by migrating a surface; regenerate it deliberately with
+// DS_BASELINE_UPDATE=1 when a change legitimately moves a count.
 const DS_DIR = path.join('components', 'ds');
 const CONFORMANCE_BASELINE = path.resolve(__dirname, 'designTokens.baseline.json');
 const SPACING_DECL =
@@ -116,7 +120,12 @@ function scanComponent(rel, src) {
   // Comments and script strings are not markup (nor styles): a template
   // comment, a raw-HTML print view or a CSS snippet built in script must not
   // count as a bypass.
-  const noScript = src.replace(/<script[^>]*>[\s\S]*?<\/script>/g, '');
+  // A line-anchored close first: a `</script>` inside a JS string must not
+  // end the block early and leave its text scanned as template. The fallback
+  // covers one-line script blocks, which have no anchored close.
+  const noScript = src
+    .replace(/<script[^>]*>[\s\S]*?^[ \t]*<\/script>/gm, '')
+    .replace(/<script[^>]*>[\s\S]*?<\/script>/g, '');
   if (!rel.startsWith(DS_DIR + path.sep)) {
     const template = noScript.replace(/<!--[\s\S]*?-->/g, '');
     found.push(...Array.from(template.matchAll(/<button\b/g), () => `${rel} :: native-button`));
@@ -245,6 +254,11 @@ describe('design tokens', () => {
       // Not the bypass: a comment or a script-built HTML string.
       ['<!-- <button> -->', []],
       ['<script>const s = "<button>";</script>', []],
+      // A `</script>` inside a string does not end the block.
+      [
+        '<script>\nconst s = "</script><button>";\n</script>\n<button class="real">',
+        ['components/Widget.vue :: native-button']
+      ],
       // Still the bypass: a logical longhand, no trailing semicolon, an
       // uppercase unit, a grid longhand, and a px literal beside a token.
       [

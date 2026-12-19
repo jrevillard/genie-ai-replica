@@ -72,8 +72,47 @@ async function waitForWidthSettled(page, selectors, timeout = 15000) {
     .toBe(true);
 }
 
+// Hard bound for the fonts gate below. A gate that expires is a failure,
+// never a reason to measure text in a font that has not resolved.
+const FONTS_TIMEOUT_MS = 15000;
+
+/**
+ * Have the document's fonts resolved?
+ *
+ * The page-side half of the fonts gate, passed to the page as source
+ * (the bannerIsSettled precedent in helpers/welcome.js).
+ *
+ * `document.fonts.status` reads 'loaded' while NO font load is pending.
+ * A font is requested when text is laid out in it, so the status reads
+ * 'loaded' before that text exists — for a font nobody has asked for
+ * yet. Run the gate AFTER the element whose text is measured is in the
+ * page.
+ *
+ * @param {Document} doc
+ * @returns {boolean}
+ */
+function fontsAreLoaded(doc) {
+  return doc.fonts.status === 'loaded';
+}
+
+/**
+ * Wait for the document's fonts to resolve — the gate a text-width read
+ * needs (a title's width, a tooltip's reach): text laid out in a font
+ * still loading measures the fallback's metrics, and swaps when the font
+ * lands. One recipe, so the specs that measure text wait on the same
+ * observable with the same budget. See fontsAreLoaded for when to call it.
+ *
+ * @param {import('@playwright/test').Page} page
+ */
+async function waitForFontsLoaded(page) {
+  await page.waitForFunction(`(${fontsAreLoaded.toString()})(document)`, undefined, {
+    timeout: FONTS_TIMEOUT_MS
+  });
+}
+
 module.exports = {
   waitForWidthSettled,
+  waitForFontsLoaded,
   SIDEBAR_LEFT,
   SIDEBAR_RIGHT,
   SIDEBAR_HANDLE_LEFT,

@@ -33,6 +33,7 @@ const { readVisualLayerState } = require('../helpers/welcome');
 // definition in helpers/layout.js, re-used by every sidebar spec.
 const {
   waitForWidthSettled,
+  waitForFontsLoaded,
   SIDEBAR_LEFT: LEFT,
   SIDEBAR_RIGHT: RIGHT,
   SIDEBAR_HANDLE_LEFT: LEFT_HANDLE,
@@ -512,7 +513,11 @@ test.describe('Resizable sidebars behind one handle', () => {
       })
       .toBe('false');
 
-    await page.reload({ waitUntil: 'networkidle' });
+    // The document's own load event, not `networkidle`: this test reads
+    // the panels' geometry and the stored keys, never a late request, and
+    // both reloads below wait for exactly those — the handles, then the
+    // panels at rest.
+    await page.reload({ waitUntil: 'load', timeout: 30000 });
     await page.waitForSelector('[data-testid="sidebar-handle-left"]', { timeout: 15000 });
     await waitForWidthSettled(page, [LEFT, RIGHT]);
     const collapsed = await measure(page);
@@ -531,7 +536,7 @@ test.describe('Resizable sidebars behind one handle', () => {
         right: 'true'
       });
 
-    await page.reload({ waitUntil: 'networkidle' });
+    await page.reload({ waitUntil: 'load', timeout: 30000 });
     await page.waitForSelector('[data-testid="sidebar-handle-left"]', { timeout: 15000 });
     await waitForWidthSettled(page, [LEFT, RIGHT]);
     s = await openState();
@@ -552,7 +557,13 @@ test.describe('Resizable sidebars behind one handle', () => {
       localStorage.setItem('sidebarOpen', 'false');
       localStorage.setItem('sidebarOpenRight', 'true');
     });
-    await page.reload({ waitUntil: 'networkidle' });
+    // The document's own load event, not `networkidle`: on a non-English
+    // locale the right sidebar's FAQ translation can stay pending long
+    // after the navbar and the panels are up (measured 16–25 s on the
+    // venue for a locale it does not answer from cache), and this test
+    // reads neither it nor any other late request. Each thing it reads
+    // waits for itself below.
+    await page.reload({ waitUntil: 'load', timeout: 30000 });
     // The adoption pin (#1891): a deployment whose VUE_APP_AVAILABLE_LOCALES
     // whitelist drops 'fr' silently falls back to 'en', whose shorter
     // tooltips render — the overflow assert below would then measure
@@ -560,6 +571,9 @@ test.describe('Resizable sidebars behind one handle', () => {
     // welcome-banner. Prove the seed landed before measuring against it.
     await assertAdoptedLocale(page, 'french tooltip overflow', 'fr');
     await page.waitForSelector('[data-test-id="nav-right"] [data-test-id^="nav-icon-btn-"]', { timeout: 15000 });
+    // The tooltip labels are laid out by now, so the reach measured below
+    // is the label's own — the overflow claim is about its width.
+    await waitForFontsLoaded(page);
     await waitForWidthSettled(page, [LEFT, RIGHT]);
 
     const buttons = page.locator('[data-test-id="nav-right"] [data-test-id^="nav-icon-btn-"]');

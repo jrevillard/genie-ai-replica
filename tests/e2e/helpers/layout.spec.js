@@ -1,7 +1,7 @@
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
 const { test, expect } = require('@playwright/test');
-const { waitForWidthSettled, SIDEBAR_LEFT, SIDEBAR_RIGHT } = require('./layout');
+const { waitForWidthSettled, waitForFontsLoaded, SIDEBAR_LEFT, SIDEBAR_RIGHT } = require('./layout');
 
 /**
  * Unit spec for the layout settle gates, OFFLINE: the browser and the
@@ -24,19 +24,21 @@ const at = (width, running, iterations = 1) => ({ width, running, iterations });
 
 /**
  * A fake page whose panels answer [series]: an array of entries keyed by
- * selector, one entry consumed per read.
+ * selector, one entry consumed per read. `fonts` is what the document
+ * reports for its font loading.
  *
  * `reads()` counts the reads, which is how a test says WHEN a wait ended
  * without reaching for a clock.
  */
-function fakePage(series) {
+function fakePage(series = [{}], fonts = 'loaded') {
   const panels = new Map();
   let reads = 0;
   const doc = {
     querySelectorAll: (selector) => {
       if (!panels.has(selector)) throw new Error(`the fake document holds no panel for "${selector}"`);
       return [panels.get(selector)];
-    }
+    },
+    fonts: { status: fonts }
   };
   const page = {
     async evaluate(fn, arg) {
@@ -50,6 +52,13 @@ function fakePage(series) {
         });
       }
       return new Function('document', 'arg', `return (${fn.toString()})(arg)`)(doc, arg);
+    },
+    async waitForFunction(expression, _arg, options) {
+      // The gate's condition, as the page runs it: the wait resolves only
+      // when it comes true, and expires otherwise.
+      const satisfied = new Function('document', `return ${expression}`)(doc);
+      if (!satisfied) throw new Error(`page.waitForFunction: Timeout ${options.timeout}ms exceeded.`);
+      return satisfied;
     }
   };
   return { page, reads: () => reads };
@@ -101,5 +110,19 @@ test.describe('waitForWidthSettled', () => {
     await waitForWidthSettled(page, [SIDEBAR_RIGHT], 5000);
 
     expect(reads()).toBe(2);
+  });
+});
+
+test.describe('waitForFontsLoaded', () => {
+  test('resolves once the document reports its fonts loaded', async () => {
+    const { page } = fakePage([{}], 'loaded');
+
+    await waitForFontsLoaded(page);
+  });
+
+  test('expires while a font load is still pending', async () => {
+    const { page } = fakePage([{}], 'loading');
+
+    await expect(waitForFontsLoaded(page)).rejects.toThrow(/page.waitForFunction: Timeout/);
   });
 });

@@ -51,6 +51,34 @@ WIRE_GENIE_PARAMS = {
 WIRE_KWARGS = {"genie_params": WIRE_GENIE_PARAMS}
 
 
+# The mocked suite's arango stub set (``tests/conftest.py``) — the names the
+# un-stub guard covers (#2730).
+ARANGO_STUB_NAMES = ("arango", "arango.database", "arango.exceptions")
+
+
+def unstub_mocked_arango():
+    """Drop the mocked suite's ``arango`` stubs so the REAL package imports (#2730).
+
+    ``tests/conftest.py`` stubs ``arango`` (plus ``arango.database`` and
+    ``arango.exceptions``) as MagicMocks so the mocked retriever imports
+    without python-arango installed. When both suites run in ONE pytest
+    process, a stub poisons this suite: ``from arango.request import
+    Request`` fails with ``'arango' is not a package``.
+    ``contracts/conftest.py`` calls this from a session-autouse fixture,
+    after all collection-time stubs are in place. Returns the names it
+    popped, in ``ARANGO_STUB_NAMES`` order. Only a MagicMock-stubbed name
+    is popped: a real module (either order, in-image) is left alone.
+    """
+    from unittest.mock import MagicMock
+
+    popped = []
+    for name in ARANGO_STUB_NAMES:
+        if isinstance(sys.modules.get(name), MagicMock):
+            del sys.modules[name]
+            popped.append(name)
+    return popped
+
+
 def in_image_comps_importable() -> bool:
     """True when the REAL vendored ``comps`` is importable in this process.
 

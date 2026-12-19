@@ -349,3 +349,45 @@ def test_viewget_error_carries_the_response_status_path():
     # The exact attribute path the retriever's 404 branch reads — verbatim,
     # so a rename anywhere along it fails this assertion instead of the branch.
     assert getattr(getattr(err, "response", None), "status_code", None) == 404
+
+
+# --- contract: the mocked suite's arango stubs must not poison this one (#2730) ---
+
+
+def test_the_conftest_unstub_clears_the_mocked_suites_arango_stubs():
+    """#2730 — the mocked and contract suites in ONE pytest process used to
+    die at this file's ``from arango.request import Request``: the mocked
+    suite's conftest stubs ``arango`` (plus ``arango.database`` and
+    ``arango.exceptions``) as MagicMocks, and a MagicMock is not a package,
+    so the real submodule import fails with ``'arango' is not a package``.
+    The contract conftest un-stubs before any contract test imports the real
+    package; this pins the guard against the mocked suite's exact stub set
+    and the exact import that died. Skips where python-arango is absent (the
+    dev env) — the guard has nothing real to restore there.
+    """
+    import sys
+    from unittest.mock import MagicMock
+
+    pytest.importorskip("arango")
+
+    import _harness
+
+    stub_names = ("arango", "arango.database", "arango.exceptions")
+    saved = {name: sys.modules.get(name) for name in stub_names}
+    try:
+        # The mocked-suite state: all three names stubbed.
+        for name in stub_names:
+            sys.modules[name] = MagicMock()
+        popped = _harness.unstub_mocked_arango()
+        assert popped == ["arango", "arango.database", "arango.exceptions"]
+        # The import that died in the collision — beside the two names the
+        # ViewGetError contract above needs.
+        import arango.database  # noqa: F401
+        import arango.exceptions  # noqa: F401
+        import arango.request  # noqa: F401
+    finally:
+        for name, mod in saved.items():
+            if mod is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = mod

@@ -391,4 +391,61 @@ describe('Locale consistency', () => {
     expect(checkedCount).toBeGreaterThan(300);
     expect(offenders).toEqual([]);
   });
+
+  // BELOW-FLOOR PINS: the untranslated-leaf guard above exempts leaves
+  // shorter than UNTRANSLATED_MIN_LEN because technical terms and one-word
+  // labels legitimately coincide across languages. The okf validation panel's
+  // two loading captions are full sentences that sit under that floor
+  // ('Checking the repository…' is 24 characters, 'Loading page contents…'
+  // is 22), so a locale that kept the raw English copy there passed every
+  // gate. No translation legitimately reproduces an English sentence
+  // verbatim, so these two leaves are pinned explicitly, per locale.
+  test('the okf validation loading captions are translated in every locale', () => {
+    const get = (o, d) => d.split('.').reduce((a, k) => (a && a[k] != null ? a[k] : undefined), o);
+    const en = getLocaleData('en');
+    const pinnedKeys = ['okf.validation.loading', 'okf.validation.preview.loading'];
+    const offenders = [];
+    for (const locale of localeFiles) {
+      if (locale === 'en') continue;
+      const data = getLocaleData(locale);
+      for (const key of pinnedKeys) {
+        const v = get(data, key);
+        if (v === get(en, key)) offenders.push(`${locale}:${key} is the raw English string: ${v}`);
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  // THE MAN LOCALE IS MANDINKA — that is the identity decision, and it is
+  // not open: the picker label (languageConfig), the backend translation
+  // registry and the mobile twin all name Mandinka, the engine serves the
+  // locale through the Dyula pivot (Marshallese is absent from the registry,
+  // so a Marshallese locale could not translate chat answers at all), and
+  // the file's original commit is Mandinka throughout. Earlier waves wrote
+  // parts of the file in Marshallese (a wrong-identity repair), Twi, Soninke
+  // and Manx; re-translating that bulk is a separate campaign. The pins here
+  // hold the ground this change recovered: the validation panel's leaves
+  // must carry Mandinka-compatible orthography — no Marshallese macron
+  // vowels or combining diacritics, no Twi open vowels — and none of the
+  // ASCII-only Marshallese vocabulary the panel historically carried
+  // (macron-free words the character classes above cannot see).
+  const FOREIGN_ORTHOGRAPHY = /[\u0101\u014D\u016B\u0157\u013C\u0146\u1E37\u1E47\u1E43\u025B\u0254]|\p{M}/u;
+  const MARSHALLESE_PANEL_VOCABULARY = /\b(bwebwenato|jerbal|jikin|aolep|riiti|kobban)\b/i;
+
+  test("the man locale's validation panel carries no foreign-language orthography", () => {
+    const offenders = [];
+    (function flat(node, prefix) {
+      for (const k of Object.keys(node || {})) {
+        const p = prefix ? `${prefix}.${k}` : k;
+        if (typeof node[k] === 'string') {
+          if (FOREIGN_ORTHOGRAPHY.test(node[k])) {
+            offenders.push(`okf.validation.${p}: foreign orthography: ${node[k].slice(0, 50)}`);
+          } else if (MARSHALLESE_PANEL_VOCABULARY.test(node[k])) {
+            offenders.push(`okf.validation.${p}: Marshallese vocabulary: ${node[k].slice(0, 50)}`);
+          }
+        } else if (node[k] && typeof node[k] === 'object') flat(node[k], p);
+      }
+    })(getLocaleData('man').okf.validation, '');
+    expect(offenders).toEqual([]);
+  });
 });

@@ -265,6 +265,88 @@ void main() {
       },
     );
 
+    test('the man locale carries no foreign-language orthography', () {
+      // The man locale is MANDINKA — the I18nService picker, the backend
+      // translation registry and the web twin all name Mandinka, and the
+      // engine serves the locale through the Dyula pivot (Marshallese is
+      // absent from the registry, so a Marshallese locale could not
+      // translate chat answers at all). Earlier waves left man.dart leaves
+      // in Twi (the auth block's open vowels), Marshallese (the okfBrowser
+      // fallback line) and Manx ('Cha nel…'). The markers below are
+      // unambiguous: Mandinka Latin orthography uses plain vowels, so an
+      // open e-o (ɛ/ɔ), a Marshallese macron vowel or combining diacritic,
+      // or a known Manx vocabulary word means a foreign-language leaf came
+      // back. The Manx words are class samples of the vocabulary the old
+      // leaves carried, not an exhaustive Manx classifier.
+      final markers = RegExp('[āōūŗļņḷṇṃɛɔ\\u0300-\\u036F]');
+      final manxWords = RegExp(
+        '(Cha nel|ry-akin|dooarsh|Ersooylt|Tagh|Jeeagh|fockley|chionyallagh|lhieggan)',
+        caseSensitive: false,
+      );
+      final bad = <String>[];
+      void walk(dynamic node, String path) {
+        if (node is Map) {
+          node.forEach((key, value) {
+            walk(value, path.isEmpty ? '$key' : '$path.$key');
+          });
+        } else if (node is String) {
+          if (markers.hasMatch(node) || manxWords.hasMatch(node)) {
+            final shown = node.length > 50 ? node.substring(0, 50) : node;
+            bad.add('$path: $shown');
+          }
+        }
+      }
+
+      walk(manLocale, '');
+      expect(bad, isEmpty, reason: 'foreign-language leaves found in man.dart');
+    });
+
+    test(
+      'the man locale okfBrowser captions are translated (no raw English)',
+      () {
+        // The okfBrowser block on man.dart shipped a mix of Manx and RAW
+        // ENGLISH leaves ('Download', 'Close', 'Files'…). Mandinka never
+        // legitimately reproduces an English sentence verbatim, so every
+        // block leaf is pinned against the en value.
+        final bad = <String>[];
+        final en = shippedLocales['en']!;
+        final man = manLocale['okfBrowser'] as Map<String, dynamic>;
+        final enBlock = en['okfBrowser'] as Map<String, dynamic>;
+        enBlock.forEach((key, enValue) {
+          if (enValue is! String) return;
+          // One-word technical labels legitimately stay the loanword in
+          // Mandinka ('Download', 'Close', 'index') — only sentences are
+          // pinned against the raw English copy.
+          if (!enValue.trim().contains(' ')) return;
+          final value = man[key];
+          if (value is! String) {
+            bad.add('okfBrowser.$key: missing in man');
+          } else if (value == enValue) {
+            bad.add('okfBrowser.$key: is the raw English string: $value');
+          }
+        });
+        final pinnedSingles = <String, String>{
+          'welcomeMessage': 'welcomeMessage',
+          'chatbot.okfConceptTruncated': 'okfConceptTruncated',
+          'chatbot.okfSourceUnavailable': 'okfSourceUnavailable',
+          'chatbot.sourceUnavailable': 'sourceUnavailable',
+          'chatbot.documentOpenError': 'documentOpenError',
+          'chatbot.streamTimeout': 'streamTimeout',
+        };
+        pinnedSingles.forEach((dotted, key) {
+          final enValue = resolveDottedKey(en, dotted);
+          if (enValue is! String) return;
+          final value = resolveDottedKey(manLocale, dotted);
+          if (value is! String) {
+            bad.add('$dotted: missing in man');
+          } else if (value == enValue) {
+            bad.add('$dotted: is the raw English string: $value');
+          }
+        });
+        expect(bad, isEmpty, reason: 'raw English leaves found in man.dart');
+      },
+    );
+
     test(
       'the named frames consume the {operation} placeholder in every locale',
       () {

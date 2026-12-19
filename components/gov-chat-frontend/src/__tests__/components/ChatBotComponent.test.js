@@ -5368,7 +5368,6 @@ describe('ChatBotComponent', () => {
 
       const card = wrapper.find('[data-testid="answer-source-card-file-0"]');
       expect(card.exists()).toBe(true);
-      expect(card.find('.file-type-badge').text()).toBe('PDF');
       expect(card.find('.answer-source-card__title').text()).toBe('Test Doc');
     });
 

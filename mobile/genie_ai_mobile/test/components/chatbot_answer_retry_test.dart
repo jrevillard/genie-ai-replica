@@ -51,8 +51,17 @@ class _RetryStreamMockClient extends QuickHelpTreeMockClient {
 
 /// The restore-and-retry mock: one saved conversation whose assistant
 /// answer carries the interrupted marker, plus the turn-stream capture.
+/// [conversationTags] arms the restored-scope resolution — a tag naming
+/// a card whose declared label has left the tree marks the scope broken
+/// at restore (the scope-refusal scenario's input).
 class _RestoredRetryMockClient extends _RetryStreamMockClient {
-  _RestoredRetryMockClient(super.tree, super.controllers);
+  _RestoredRetryMockClient(
+    super.tree,
+    super.controllers, {
+    this.conversationTags = const <dynamic>[],
+  });
+
+  final List<dynamic> conversationTags;
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
@@ -62,7 +71,7 @@ class _RestoredRetryMockClient extends _RetryStreamMockClient {
         '_key': 'conv-1',
         'title': 'Saved conversation',
         'categoryId': '2',
-        'tags': <dynamic>[],
+        'tags': conversationTags,
         'messages': const [
           {'sender': 'user', 'content': 'permit question'},
           {
@@ -82,12 +91,24 @@ void main() {
 
   late Uint8List config;
   late Uint8List autoSendConfig;
+  late Uint8List brokenScopeConfig;
   setUpAll(() async {
     config = await chatbotConfigBytesWithButtons(const [
       {
         'title': {'en': 'Births Card'},
         'category': '2',
         'serviceLabels': ['Births'],
+      },
+    ]);
+    // The card the broken-scope scenario tags: its declared label has
+    // left the tree (the fixture carries only 'Births'), so a restored
+    // conversation tagged with it resolves to a broken scope.
+    brokenScopeConfig = await chatbotConfigBytesWithButtons(const [
+      {
+        'id': 'births-card',
+        'title': {'en': 'Births Card'},
+        'category': '2',
+        'serviceLabels': ['Marriages'],
       },
     ]);
     autoSendConfig = await chatbotConfigBytesWithButtons(const [
@@ -135,9 +156,13 @@ void main() {
   /// by default and sits over the composer, so it is dismissed with the
   /// card tap first — the same preamble the non-streaming context test
   /// uses (the plain config card installs the scope, it never auto-sends).
+  /// After a first turn the overlay is already closed and the tap is
+  /// skipped.
   Future<void> sendQuestion(WidgetTester tester, String text) async {
-    await tester.tap(find.text('Births Card'));
-    await tester.pumpAndSettle();
+    if (tester.any(find.text('Births Card'))) {
+      await tester.tap(find.text('Births Card'));
+      await tester.pumpAndSettle();
+    }
     await tester.enterText(find.byType(TextField).first, text);
     await tester.tap(find.byIcon(Icons.send));
     await tester.pump();
@@ -292,6 +317,52 @@ void main() {
       expect(messages.last['content'], 'the hidden births prompt');
       expect(find.text('Ask about births'), findsOneWidget);
       expect(find.text('the hidden births prompt'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'a retry whose wire scope is broken refuses like a send and keeps the pair',
+    (tester) async {
+      // The transcript carries an interrupted pair AND the restored
+      // Quick Help scope is broken (its declared label has left the
+      // hierarchy). The composer would refuse a fresh send here; the
+      // re-ask must be refused the same way — BEFORE the pair leaves
+      // the transcript, or the bounced send takes the question with it.
+      // (While a newer turn streams the list is pointer-blocked, so the
+      // streaming leg of the guard has no reachable tap — this scenario
+      // is the reachable one.)
+      final c1 = StreamController<Uint8List>();
+      final mock = _RestoredRetryMockClient(
+        tree,
+        [c1],
+        conversationTags: ['births-card'],
+      );
+      final chatKey = GlobalKey<ChatBotComponentState>();
+      usePhoneSurface(tester);
+      mockChatbotConfigAsset(tester, brokenScopeConfig);
+      await pumpChatBot(
+        tester,
+        mock,
+        chatKey: chatKey,
+        httpClient: mock,
+        streamBaseUrl: 'http://mock',
+      );
+      await chatKey.currentState!.loadConversation('conv-1');
+      await tester.pumpAndSettle();
+
+      expect(find.text('Retry'), findsOneWidget);
+      await tester.tap(find.text('Retry'));
+      await tester.pump();
+      await tester.pump();
+
+      // The pair is intact — the question and the partial answer stay —
+      // and no re-ask reached the wire.
+      expect(mock.streamBodies, isEmpty);
+      expect(find.text('permit question'), findsOneWidget);
+      expect(
+        find.text('The partial answer the stream delivered.'),
+        findsOneWidget,
+      );
     },
   );
 

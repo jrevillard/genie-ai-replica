@@ -1248,17 +1248,35 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// re-asks a failed or interrupted turn's question through the
   /// existing send path. The failed pair — the question and its errored
   /// answer — is replaced, not stacked under a second attempt, so no
-  /// half of it leaks into the re-ask's context.
+  /// half of it leaks into the re-ask's context. The replacement is
+  /// LOCAL: the server copy of a SAVED interrupted pair stays until the
+  /// server-side follow-up exists, so a reload shows the old pair above
+  /// the retry attempt — the transcript never loses data over it.
   ///
   /// The question is read off the turn's OWN user message, not a stamp
   /// on the answer: `actualContent` is the wire text a quick-help card
   /// rode and `content` the visible text, so the re-ask sends the wire
   /// question while the new bubble shows what the user saw — and a
   /// restored interrupted answer (whose persisted record carries no
-  /// wire-query stamp) re-asks exactly like a live one.
+  /// wire-query stamp) re-asks exactly like a live one. The re-ask rides
+  /// the CURRENT composer scope — the web's sendMessageFromText reads
+  /// the same current state, so a card-scoped question whose scope left
+  /// the composer answers over the changed scope on BOTH arms (the
+  /// turn-scoped stamp is a shared follow-up, not a mobile divergence).
+  ///
+  /// The send path's refusals run BEFORE the pair leaves the transcript
+  /// (review round 1): the state guards and the same scope predicate the
+  /// composer reads — a bounced send must not take the failed question
+  /// with it.
   void _retryAnswer(int index) {
     if (index < 0 || index >= _messages.length) return;
     if (_messages[index]['isError'] != true) return;
+    if (_isLoading || _isStreaming || _agentPauseDeciding) return;
+    final String? scopeRefusal = _scopeRefusalCaption();
+    if (scopeRefusal != null) {
+      NotificationService.error(scopeRefusal);
+      return;
+    }
     int? userIdx;
     for (int i = index - 1; i >= 0; i--) {
       if (_messages[i]['role'] == 'user') {
@@ -1362,6 +1380,36 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     );
   }
 
+  /// The send path's scope refusal caption, or null when the wire scope
+  /// is sendable. ONE home for the two gates — the composer and the
+  /// answer-level Retry read the same predicate, so a re-ask is refused
+  /// exactly like a fresh send (review round 1: a bounced send must not
+  /// take the failed question with it). The composer's own refusal
+  /// happens BEFORE the turn is committed, so the question stays in the
+  /// composer; a broken restored Quick Help scope names what is gone
+  /// rather than the generic unnameable message.
+  String? _scopeRefusalCaption() {
+    final quickHelpBroken =
+        (_activeQuickHelpScope?['broken'] as bool?) ?? false;
+    if (quickHelpBroken) {
+      return _quickHelpErrorCaption(_activeQuickHelpScope!);
+    }
+    if (!scopeCanGoOnTheWire(
+      categoryId: _selectedCategoryId,
+      categoryNameEn: _selectedCategoryNameEn,
+      serviceLabels: _activeServiceLabels,
+      sidebarServiceLabels: _sidebarServiceLabelsEn,
+      sidebarServiceCount: _sidebarServiceCount,
+    )) {
+      // A hierarchy that could not be loaded is not a configuration
+      // problem: naming it as one points the operator at the wrong thing.
+      return _treeUnavailable
+          ? tr('chatbot.quickHelpScopeUnavailable')
+          : tr('chatbot.scopeNotNameable');
+    }
+    return null;
+  }
+
   void _sendMessage(String text, {String? hiddenPrompt}) async {
     // The deciding window refuses sends, the web twin's composer guard:
     // a question sent while the decision POST is in flight would
@@ -1380,31 +1428,10 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     // translation, a label the hierarchy no longer carries — would leave
     // the query with NO filter at all: the corpus would answer from
     // outside the scope the selection declared. The send is refused, and
-    // the user is told why (the refusal happens BEFORE the turn is
-    // committed, so the question stays in the composer).
-    // A restored Quick Help scope whose button is broken refuses with
-    // the caption that NAMES what is gone — before the nameable guard,
-    // whose generic message would point at the wrong thing.
-    final quickHelpBroken =
-        (_activeQuickHelpScope?['broken'] as bool?) ?? false;
-    if (quickHelpBroken) {
-      NotificationService.error(_quickHelpErrorCaption(_activeQuickHelpScope!));
-      return;
-    }
-    if (!scopeCanGoOnTheWire(
-      categoryId: _selectedCategoryId,
-      categoryNameEn: _selectedCategoryNameEn,
-      serviceLabels: _activeServiceLabels,
-      sidebarServiceLabels: _sidebarServiceLabelsEn,
-      sidebarServiceCount: _sidebarServiceCount,
-    )) {
-      // A hierarchy that could not be loaded is not a configuration
-      // problem: naming it as one points the operator at the wrong thing.
-      NotificationService.error(
-        _treeUnavailable
-            ? tr('chatbot.quickHelpScopeUnavailable')
-            : tr('chatbot.scopeNotNameable'),
-      );
+    // the user is told why.
+    final String? scopeRefusal = _scopeRefusalCaption();
+    if (scopeRefusal != null) {
+      NotificationService.error(scopeRefusal);
       return;
     }
 
@@ -2921,7 +2948,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
             throw Exception("Add message failed: ${res.statusCode}");
           }
           setState(() {
-            _messages[i]['isSaved'] = true;
+            // The MAP reference, not _messages[i]: the awaited POST lets
+            // the transcript mutate (the answer-level Retry removes a
+            // failed pair), and an index read after the gap would mark a
+            // shifted row — the map itself cannot shift.
+            msg['isSaved'] = true;
           });
         } catch (msgError) {
           debugPrint("[SAVE] Error saving message index $i: $msgError");

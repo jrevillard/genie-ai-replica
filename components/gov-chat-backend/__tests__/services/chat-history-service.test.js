@@ -713,10 +713,16 @@ describe('ChatHistoryService', () => {
       // delete a message of another.
       const removal = mockDb.query.mock.calls[1][0];
       expect(removal.values).toEqual(['m-1', 'conv-1']);
-      expect(removal.strings.join('')).toContain('msg._key ==');
-      expect(removal.strings.join('')).toContain('msg.conversationId ==');
+      // ANDed, not merely both present: an OR would delete every message of
+      // the conversation.
+      expect(removal.strings.join('')).toMatch(/msg\._key ==\s+AND msg\.conversationId ==/);
       // access + removal + query edges + file rows + stats
       expect(mockDb.query).toHaveBeenCalledTimes(5);
+      // The stats write keeps both halves of the projection.
+      const stats = mockDb.query.mock.calls[4][0].strings.join('');
+      expect(stats).toContain('messageCount: doc.messageCount');
+      expect(stats).toContain('lastMessage:');
+      expect(stats).toContain('SORT msg.sequence DESC');
       expect(trx.commit).toHaveBeenCalled();
       expect(result).toEqual({ conversationId: 'conv-1', messageId: 'm-1', deleted: true });
     });

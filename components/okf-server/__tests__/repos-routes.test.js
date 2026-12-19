@@ -16,7 +16,6 @@ jest.mock('../shared-lib/db-connection-service', () => ({ getConnection: jest.fn
 jest.mock('../services/crawl-conversion-service');
 // Story 10.5 — the wizard draft handlers are a thin HTTP pass-through;
 // the service itself is unit-tested in studio-draft-service.test.js.
-jest.mock('../services/studio-draft-service');
 // Auto-mock (no factory) so all exports become jest.fn() and tests can stub.
 jest.mock('../services/concept-meta-service');
 jest.mock('../services/llm-curation-service');
@@ -2236,7 +2235,9 @@ describe('POST / born-right ACL slug — server authority (coordinator ruling, 2
 // nested /:repo_id/studio_drafts shape was called by no client at all.
 // ---------------------------------------------------------------------------
 describe('studio draft routes (Story 10.5)', () => {
-  const draftService = require('../services/studio-draft-service');
+  const draftService = require('../src/host/composition').studioDraftService;
+  for (const m of ['getDraft', 'saveDraft', 'clearDraft', 'sweepStaleDrafts', 'maybeSweepStaleDrafts'])
+    jest.spyOn(draftService, m);
 
   const body = { repo_id: 'r1', studio_step: 3, name: 'WIP', domain: 'agri' };
 

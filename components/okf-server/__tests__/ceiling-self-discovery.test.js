@@ -20,7 +20,7 @@ const {
   conceptTooLargeError,
   CEILING_SOURCES
 } = require('../services/concept-ceiling');
-const llmWindow = require('../services/llm-window');
+const llmWindow = require('../src/host/composition').llmWindow;
 const mirror = require('../src/host/composition').budgetMirror;
 
 /** The deployment shape: a 65 536-token window with a batch of 16 chunks

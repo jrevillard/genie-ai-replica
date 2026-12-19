@@ -156,11 +156,6 @@ jest.mock('../services/head-suite-service', () => ({
     payload: { context: { id: 'ctx-1', name: 'group-a', version: 1 } }
   })
 }));
-jest.mock('../services/studio-draft-service', () => ({
-  getDraft: jest.fn().mockResolvedValue({ draft: null }),
-  saveDraft: jest.fn().mockResolvedValue({ ok: true }),
-  clearDraft: jest.fn().mockResolvedValue({ deleted: false })
-}));
 jest.mock('../services/ragas-suite-service', () => ({
   beginSuiteGeneration: jest.fn().mockResolvedValue({ suite_key: 'sk', done: Promise.resolve() }),
   getSuite: jest.fn().mockResolvedValue({ suite_key: 'sk' }),
@@ -184,13 +179,6 @@ jest.mock('../services/ragas-suite-service', () => ({
   exportSuiteXlsx: jest.fn().mockResolvedValue({ body: Buffer.from('x'), filename: 's.xlsx' }),
   importSuiteXlsx: jest.fn().mockResolvedValue({ suite: {} }),
   exportResultsXlsx: jest.fn().mockResolvedValue({ body: Buffer.from('y'), filename: 'r.xlsx' })
-}));
-jest.mock('../services/validation-service', () => ({
-  __esModule: true,
-  default: { validate: jest.fn().mockResolvedValue({ issues: [] }) },
-  validate: jest.fn().mockResolvedValue({ issues: [] }),
-  getValidationReport: jest.fn().mockResolvedValue({ issues: [] }),
-  wireCitationHub: jest.fn().mockResolvedValue({ wired: 2, hub_created: true })
 }));
 jest.mock('../services/topic-link-authoring-service', () => ({
   __esModule: true,
@@ -240,9 +228,14 @@ const repoService = require('../services/repository-service');
 const conformanceService = require('../services/conformance-service');
 const headTestService = require('../services/head-test-service');
 const headSuiteService = require('../services/head-suite-service');
-const studioDraftService = require('../services/studio-draft-service');
+const studioDraftService = require('../src/host/composition').studioDraftService;
+jest.spyOn(studioDraftService, 'getDraft').mockResolvedValue({ draft: null });
+jest.spyOn(studioDraftService, 'saveDraft').mockResolvedValue({ ok: true });
+jest.spyOn(studioDraftService, 'clearDraft').mockResolvedValue({ deleted: false });
 const ragasSuiteService = require('../services/ragas-suite-service');
-const validationService = require('../services/validation-service');
+const validationService = require('../src/host/composition').validationService;
+jest.spyOn(validationService, 'getValidationReport').mockResolvedValue({ issues: [] });
+jest.spyOn(validationService, 'wireCitationHub').mockResolvedValue({ wired: 2, hub_created: true });
 const topicLinks = require('../services/topic-link-authoring-service');
 const llmCuration = require('../services/llm-curation-service');
 

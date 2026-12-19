@@ -333,6 +333,28 @@ def test_the_claim_count_never_reads_the_cursor_length():
     asyncio.run(scenario())
 
 
+def test_a_cursorless_answer_at_the_claim_is_an_empty_match():
+    """A driver that answers None instead of a cursor (a future driver, a
+    double) is an EMPTY match: the claim falls through to the INSERT and the
+    admission answers, never a TypeError outside the caller's classifier."""
+
+    async def scenario():
+        db = FakeStoreDb(collection_exists=True)
+        original = db.execute
+
+        def execute(query, count=None, batch_size=None, ttl=None, bind_vars=None):
+            if "UPDATE" in query:
+                return None
+            return original(query, count, batch_size, ttl, bind_vars)
+
+        db.execute = execute
+        lane = _lane(slots=1, db=db, replica_id="replica-a")
+        async with lane.acquire():
+            pass
+
+    asyncio.run(scenario())
+
+
 def _breaking_store(db, *, failures: int | None = 0):
     """A store whose REMOVE (the release write) fails.
 

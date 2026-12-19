@@ -311,6 +311,11 @@ class ArangoRunStore:
             rows = await asyncio.to_thread(self._db.aql.execute, query, bind_vars=bind_vars)
         except Exception as failure:  # noqa: BLE001 - classified to the outage
             raise RunStoreUnavailable(f"the store {verb} failed: {type(failure).__name__}: {failure}") from failure
+        # A driver that answers no cursor at all is an EMPTY answer, never a
+        # TypeError outside the classifier (the old `rows or []` tolerated
+        # None, but its truthiness read the cursor's __len__).
+        if rows is None:
+            rows = ()
         # Iteration, never len: a count-less Cursor raises from __len__.
         if not any(True for _ in rows):
             raise RunStoreUnavailable(f"the store {verb} matched nothing (the run record is absent)")

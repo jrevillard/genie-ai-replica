@@ -291,6 +291,15 @@ def test_recall_materializes_the_cursor_off_the_event_loop():
     assert all(ident != threading.get_ident() for ident in lazy.read_threads)
 
 
+def test_a_cursorless_answer_at_recall_is_an_empty_recall():
+    # A driver that answers None instead of a cursor (a future driver, a
+    # double) is an EMPTY answer: recall returns nothing, never a TypeError.
+    db = FakeDb(rows=[_row()])
+    db.aql.rows = None
+    store = ArangoMemoryStore(db, ttl_s=604800, max_per_scope=100, now=lambda: 1000.0)
+    assert asyncio.run(store.recall("u-1", 10, _BUDGET)) == ()
+
+
 def test_recall_skips_a_drifted_doc():
     """One rule, two drift causes: a doc whose fields no longer validate
     skips. The pre-rename scope shape (a single ``repos`` tuple mixing

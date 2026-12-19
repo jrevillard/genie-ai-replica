@@ -106,8 +106,8 @@ def unstub_mocked_modules():
             else:
                 sys.modules[name] = saved[name]
     except BaseException:
-        # A probe aborted the run: leave the process as it was found rather
-        # than half-unstubbed.
+        # A probe aborted the run: put every popped module back rather than
+        # leave the process half-unstubbed.
         sys.modules.update(saved)
         raise
     return popped

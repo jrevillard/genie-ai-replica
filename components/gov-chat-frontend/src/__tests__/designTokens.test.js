@@ -75,9 +75,10 @@ function styleBlocks(src) {
 //   2. a bare px literal in gap/padding/margin inside a <style> block,
 //      bypassing the --space-* scale (4/8/16/24/32/48).
 //
-// Scope: src/components/ (the tree the token guard walks) and, for rule 2,
-// the spacing properties only (gap/padding/margin) — colour, radius, shadow
-// and typography literals are not gated.
+// Scope: src/components/ (the tree the token guard walks; rule 1 skips
+// components/ds/, the primitives themselves) and, for rule 2, the spacing
+// properties only (gap/padding/margin) — colour, radius, shadow and
+// typography literals are not gated.
 //
 // The baseline below is the existing debt (a ratchet): a violation already
 // listed may not grow, a new one fails, and a stale entry fails too. Shrink
@@ -114,18 +115,47 @@ function withoutVar(value) {
   return out;
 }
 
+/** One source with every <script> block removed, block by block. */
+function stripScripts(src) {
+  const CLOSE = '</script>';
+  let out = '';
+  let i = 0;
+  while (i < src.length) {
+    const open = src.indexOf('<script', i);
+    if (open === -1) {
+      out += src.slice(i);
+      break;
+    }
+    out += src.slice(i, open);
+    // A one-line block closes on its opener's own line; anything else closes
+    // at the first line-anchored </script>, so a `</script>` inside a JS
+    // string does not end the block early. No anchored close: keep the text
+    // (a false positive beats a swallowed template).
+    const lineEnd = src.indexOf('\n', open);
+    const sameLine = src.indexOf(CLOSE, open);
+    let close = -1;
+    if (sameLine !== -1 && (lineEnd === -1 || sameLine < lineEnd)) {
+      close = sameLine + CLOSE.length;
+    } else {
+      const anchored = /^[ \t]*<\/script>/m.exec(src.slice(open));
+      if (anchored) close = open + anchored.index + anchored[0].length;
+    }
+    if (close === -1) {
+      out += src.slice(open);
+      break;
+    }
+    i = close;
+  }
+  return out;
+}
+
 /** Violation keys (with duplicates) for one component source. */
 function scanComponent(rel, src) {
   const found = [];
   // Comments and script strings are not markup (nor styles): a template
   // comment, a raw-HTML print view or a CSS snippet built in script must not
   // count as a bypass.
-  // A line-anchored close first: a `</script>` inside a JS string must not
-  // end the block early and leave its text scanned as template. The fallback
-  // covers one-line script blocks, which have no anchored close.
-  const noScript = src
-    .replace(/<script[^>]*>[\s\S]*?^[ \t]*<\/script>/gm, '')
-    .replace(/<script[^>]*>[\s\S]*?<\/script>/g, '');
+  const noScript = stripScripts(src);
   if (!rel.startsWith(DS_DIR + path.sep)) {
     const template = noScript.replace(/<!--[\s\S]*?-->/g, '');
     found.push(...Array.from(template.matchAll(/<button\b/g), () => `${rel} :: native-button`));
@@ -257,6 +287,11 @@ describe('design tokens', () => {
       // A `</script>` inside a string does not end the block.
       [
         '<script>\nconst s = "</script><button>";\n</script>\n<button class="real">',
+        ['components/Widget.vue :: native-button']
+      ],
+      // A one-line block does not swallow the template up to a later block.
+      [
+        '<script>const a = 1;</script>\n<button class="real">\n<script>\nx\n</script>\n',
         ['components/Widget.vue :: native-button']
       ],
       // Still the bypass: a logical longhand, no trailing semicolon, an

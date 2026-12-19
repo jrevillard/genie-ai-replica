@@ -247,6 +247,43 @@ describe('adapters/cpu-translation worker supervisor (#2851, #2842)', () => {
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('Worker terminate failed: thread already gone'));
   });
 
+  it('a completed translation clears the give-up latch (#2842)', () => {
+    backend.initialized = true;
+    // A re-spawn whose postMessage throws: the worker IS assigned before the
+    // throw, so the give-up latch can coexist with a live worker.
+    mockWorkerCtor.mockImplementationOnce(() => {
+      const worker = makeWorkerMock();
+      worker.postMessage.mockImplementationOnce(() => {
+        throw new Error('post failed');
+      });
+      spawnedWorkers.push(worker);
+      return worker;
+    });
+    currentWorker().emit('exit', 1);
+    expect(backend.respawnGaveUp).toBe(true);
+
+    // That worker turns out to serve: the give-up state must stop lying.
+    let resolved;
+    backend.messageQueue.set(1, { resolve: (value) => (resolved = value), reject: jest.fn() });
+    backend.handleWorkerMessage({ type: 'translate', success: true, data: { messageId: 1, translations: ['bonjour'] } });
+
+    expect(resolved).toEqual(['bonjour']);
+    expect(backend.respawnGaveUp).toBe(false);
+    expect(backend.getBackendInfo().gaveUp).toBe(false);
+  });
+
+  it('a rejected terminate during the shutdown timeout does not become an unhandled rejection (#2851)', async () => {
+    backend.workerReady = true;
+    backend.worker.terminate.mockImplementationOnce(() => Promise.reject(new Error('gone at shutdown')));
+
+    const done = backend.terminate(5000);
+    jest.advanceTimersByTime(5000);
+    await done;
+    await flushMicrotasks();
+
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('Worker terminate failed: gone at shutdown'));
+  });
+
   it('reports no give-up while the supervisor still has budget', () => {
     backend.initialized = true;
     currentWorker().emit('exit', 1);

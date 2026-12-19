@@ -209,8 +209,9 @@ class CpuTranslateBackend {
   /**
    * Replace a worker that died after initialization. A re-spawn that throws
    * (the thread limit, a resource error) leaves the backend un-spawned: the
-   * error is logged, the give-up state is latched (nothing will re-spawn
-   * again), and the next request fails fast on `workerReady`.
+   * error is logged, the backend is reported as given up until a worker
+   * serves again (a completed translation clears the latch), and the next
+   * request fails fast on `workerReady`.
    */
   respawn() {
     try {

@@ -95,21 +95,25 @@ describe('services/agent-seam-stream', () => {
     expect(consumer.spoke()).toBe(false);
   });
 
-  it('drops the unread remainder on stop, and flushRemainder honours the latch', () => {
+  it('drops the unread remainder on stop so a later push never splices dead and live bytes', () => {
     let stopped = false;
     const { consumer, seen } = makeConsumer({ shouldStop: () => stopped });
-
-    // A complete line plus a partial tail held in the buffer.
-    consumer.push('data: {"run_id":"r","seq":0,"kind":"run_started","payload":{}}\ndata: {"run_id":"r","seq":1,"kind":"verdict"');
-    expect(seen.events).toHaveLength(1);
-
     stopped = true;
-    // The tail completes the held line, but the latch is permanent: nothing
-    // dead is spliced onto it and dispatched.
-    consumer.push('"payload":{}}\n');
-    consumer.flushRemainder();
+    // The stop lands on the first line: a pump that kept the trailing partial
+    // line would splice the next chunk onto it and dispatch a mangled event.
+    consumer.push('junk\ndata: {"run_id":"r","seq":1,"kind":"verdict"');
+    stopped = false;
+    consumer.push(',"payload":{}}\n');
+    expect(seen.events).toHaveLength(0);
+  });
 
-    expect(seen.events).toHaveLength(1);
+  it('flushRemainder honours the stop latch', () => {
+    let stopped = false;
+    const { consumer, seen } = makeConsumer({ shouldStop: () => stopped });
+    consumer.push('data: {"run_id":"r","seq":1,"kind":"verdict","payload":{}}');
+    stopped = true;
+    consumer.flushRemainder();
+    expect(seen.events).toHaveLength(0);
   });
 
   it('stops mid-chunk once shouldStop turns truthy — lines behind it are dead input', () => {

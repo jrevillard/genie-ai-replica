@@ -16,7 +16,7 @@ const {
   SEAM_SPOKE_CUT_MESSAGE,
   AGENT_SERVICE_UNAVAILABLE_MESSAGE,
   AGENT_SERVICE_TIMEOUT_MESSAGE,
-  agentServiceAnsweredMessage,
+  agentServiceCatchAllMessage,
   createAgentRunAttribution,
   readUpstreamBody,
   passthroughBody,
@@ -562,16 +562,16 @@ async function proxyAgentRun({
     if (left) {
       return;
     }
-    // The masked catch-all: the masking rule lives on agentServiceAnsweredMessage
-    // (agent-run-contract.js) — the status is the client-visible fact, the
-    // body stays in this log line.
+    // The masked catch-all: the client-sentence rule lives on
+    // agentServiceCatchAllMessage (agent-run-contract.js) — the body stays
+    // in this log line.
     logger.error('AgentFrameWriter.upstream_status_error', {
       queryId,
       status,
       ...loggableUpstreamBody(parsed, text)
     });
     streamFinished = true;
-    return res.status(502).json({ error: 'AGENT_SERVICE_UNAVAILABLE', message: agentServiceAnsweredMessage(status) });
+    return res.status(502).json({ error: 'AGENT_SERVICE_UNAVAILABLE', message: agentServiceCatchAllMessage(status) });
   }
 
   const stream = response.data;

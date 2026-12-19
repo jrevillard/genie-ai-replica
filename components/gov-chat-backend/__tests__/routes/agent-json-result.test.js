@@ -1063,7 +1063,7 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
   });
 
   it('any other upstream status answers 502 AGENT_SERVICE_UNAVAILABLE with the masked status sentence', async () => {
-    // The masked catch-all (the rule lives on agentServiceAnsweredMessage):
+    // The masked catch-all (the rule lives on agentServiceCatchAllMessage):
     // the status is the client-visible fact, the body stays in the log.
     axios.post.mockResolvedValue({ status: 500, headers: {}, data: dataStream('{"message":"kaboom"}') });
 
@@ -1095,6 +1095,27 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
     expect(logger.error).toHaveBeenCalledWith(
       'AgentJsonResult.upstream_status_error',
       expect.objectContaining({ status: 500, body_text: html.slice(0, 2000) })
+    );
+  });
+
+  it('a 200 response whose stream is missing answers the no-answer sentence, never "agent service answered 200" (#2962)', async () => {
+    // The status sentence contradicts itself at 200: the run failed on the
+    // ONE status the sentence claims was answered. The event-less shape
+    // (the catch-all only fires at 200 with the stream body missing) is
+    // the event-less gates' own wording (SEAM_NO_ANSWER_MESSAGE).
+    axios.post.mockResolvedValue({ status: 200, headers: {}, data: null });
+
+    const response = await postQuery();
+
+    expect(response.status).toBe(502);
+    expect(response.body).toEqual({
+      error: 'AGENT_SERVICE_UNAVAILABLE',
+      message: 'the upstream stream ended without an answer'
+    });
+    const { logger } = require('../mocks/shared-lib');
+    expect(logger.error).toHaveBeenCalledWith(
+      'AgentJsonResult.upstream_status_error',
+      expect.objectContaining({ status: 200 })
     );
   });
 

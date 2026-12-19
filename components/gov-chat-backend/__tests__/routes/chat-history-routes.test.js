@@ -1146,3 +1146,51 @@ describe('Ownership gate (#2466)', () => {
     });
   });
 });
+
+// ============================================================
+// The global error middleware's typed arms (#2964) — reached through a
+// route that delegates to next(error) after its own logging.
+// ============================================================
+describe('global error middleware: statusCode-carrying faults', () => {
+  it('a fault wrapped with a 5xx statusCode answers the fixed sentence, never its raw text (#2964)', async () => {
+    const fault = new Error('connect ECONNREFUSED arango-internal.db.svc.cluster.local:8529');
+    fault.statusCode = 502;
+    chatHistoryService.getConversation.mockRejectedValue(fault);
+
+    const response = await authGet('/api/chat/conversations/conv-1');
+
+    expect(response.status).toBe(502);
+    expect(response.body.message).toBe('An unexpected error occurred');
+    expect(JSON.stringify(response.body)).not.toContain('ECONNREFUSED');
+    expect(JSON.stringify(response.body)).not.toContain('arango-internal');
+  });
+
+  it('a 4xx-carrying error keeps its own message (the client contract)', async () => {
+    const fault = new Error('quota exhausted for this key');
+    fault.statusCode = 429;
+    chatHistoryService.getConversation.mockRejectedValue(fault);
+
+    const response = await authGet('/api/chat/conversations/conv-1');
+
+    expect(response.status).toBe(429);
+    expect(response.body.message).toBe('quota exhausted for this key');
+  });
+
+  it('a 5xx error carrying a vouched body keeps the body contract verbatim', async () => {
+    // The body arm is the error author's own client-facing contract (the
+    // VlUnavailableError envelope): it flows verbatim — the guard masks
+    // the UNvouched `{message: err.message}` arm only.
+    const fault = new Error('VictoriaLogs is currently unreachable');
+    fault.statusCode = 503;
+    fault.body = { error: 'vl_unreachable', message: 'VictoriaLogs is currently unreachable' };
+    chatHistoryService.getConversation.mockRejectedValue(fault);
+
+    const response = await authGet('/api/chat/conversations/conv-1');
+
+    expect(response.status).toBe(503);
+    expect(response.body).toEqual({
+      error: 'vl_unreachable',
+      message: 'VictoriaLogs is currently unreachable'
+    });
+  });
+});

@@ -134,7 +134,11 @@ async def run_fanout_step(
     # the pause itself caused. Re-raising that cancellation would end the run
     # cancelled with no pause minted and no approval prompt shown. A
     # request-level cancellation (the caller cancelling this task) cancels
-    # the gather itself, the await, so it still propagates untouched.
+    # the gather itself, the await, so it still propagates untouched. A
+    # token-based abort (lease loss) racing the pause is indistinguishable
+    # from the pause's own cancellation — the token carries no reason — and
+    # the pause is preferred as the recoverable outcome (the abort is
+    # already logged by its watcher).
     for result in results:
         if isinstance(result, ApprovalRequired):
             raise result

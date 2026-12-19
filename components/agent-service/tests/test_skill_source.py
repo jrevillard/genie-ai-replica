@@ -181,6 +181,21 @@ def test_a_multibyte_resource_truncates_on_the_byte_boundary(tmp_path):
     assert result["truncated"] is True
 
 
+def test_a_three_byte_code_point_split_by_the_cap_is_not_refused(tmp_path):
+    """The cap can leave one or two bytes of a 3-byte code point in the
+    head: the file is valid and merely cut, so the incremental decoder
+    tolerates the incomplete tail instead of refusing the resource."""
+    # 304 UTF-8 bytes; cap 5 -> head 6 bytes = "abcd" + the first byte of '€'.
+    skill = _skill(tmp_path, resources=(("euro.md", "abcd" + "€" * 100),))
+    tiny = OperationBudget(timeout_ms=20000, max_results=5, max_result_bytes=5)
+    source = SkillToolSource(skills=(skill,), catalogue_text=CATALOGUE, operation_budget=tiny)
+    pairs = {definition.name: executor for definition, executor in source.tools(CONTEXT, None)}
+    asyncio.run(pairs["activate_skill"]({"name": "triage-checklist"}))
+    result = asyncio.run(pairs["read_skill_resource"]({"skill": "triage-checklist", "path": "euro.md"}))
+    assert result["content"] == "abcd"
+    assert result["truncated"] is True
+
+
 def test_an_invalid_utf8_resource_is_refused_not_served_with_bytes_dropped(tmp_path):
     """A file whose invalid byte sits INSIDE the served window is invalid,
     not merely cut at the cap: the bounded read refuses it exactly as the

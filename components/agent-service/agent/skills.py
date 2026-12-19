@@ -244,21 +244,27 @@ class SkillToolSource:
                 # thread finishing in the background, exactly as the
                 # contract's bound note records.
                 head = await run_within_deadline(lambda: asyncio.to_thread(_read_head, candidate, limit), budget)
-            except TimeoutError:
+            except TimeoutError as failed:
+                if failed.errno is not None:
+                    # A filesystem-level ETIMEDOUT is an unreadable resource,
+                    # not this operation's deadline.
+                    return {"error": f"unreadable resource {path!r}: {type(failed).__name__}"}
                 return {"error": f"resource {path!r} exceeded the {budget.timeout_ms}ms read deadline"}
             except OSError as failed:
                 return {"error": f"unreadable resource {path!r}: {type(failed).__name__}"}
             try:
                 raw = head.decode("utf-8")
-            except UnicodeDecodeError:
-                # Only the cap's own split is tolerated: the first `limit`
-                # bytes must decode strictly, otherwise the file is invalid
-                # (not merely cut mid-code-point) and is refused exactly as
+            except UnicodeDecodeError as failed:
+                # The head may end mid-code-point: the cap is a BYTE count,
+                # not a character one. Only that cut is tolerated — the head
+                # was cut (len > limit) and the decoder ran out of data
+                # inside a valid sequence ("unexpected end of data"), so the
+                # bytes before it decode strictly. Any other failure is
+                # invalid bytes inside the served window, refused exactly as
                 # the unbounded read refused it.
-                try:
-                    raw = head[:limit].decode("utf-8")
-                except UnicodeDecodeError:
+                if len(head) <= limit or failed.reason != "unexpected end of data":
                     return {"error": f"unreadable resource {path!r}: UnicodeDecodeError"}
+                raw = head[: failed.start].decode("utf-8")
             # read_text's universal-newline translation is part of the old
             # contract; the binary read serves CRLF/CR verbatim, so restore it.
             raw = raw.replace("\r\n", "\n").replace("\r", "\n")

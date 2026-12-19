@@ -418,14 +418,18 @@ def test_a_cancelled_branch_propagates_cancellederror_never_an_error_terminal():
     asyncio.run(_scenario())
 
 
-def test_a_paused_branch_propagates_approvalrequired_never_a_survivor():
+@pytest.mark.parametrize("branches", [("p-pause", "p-ok"), ("p-ok", "p-pause")])
+def test_a_paused_branch_propagates_approvalrequired_never_a_survivor(branches):
     """The pause is a run outcome, never a skippable branch failure: a
     branch whose dispatch raised ApprovalRequired re-raises the SAME
     trigger out of the fan-out. The survivor filter must never bury it
     behind a sibling's answer, and the pause's OWN cancellation of the
     shared token (``loop._paused``) must not bury it either: the sibling
     still in flight arrives as a CancelledError the pause caused, and the
-    pause is the specific, recoverable outcome the operator must see."""
+    pause is the specific, recoverable outcome the operator must see.
+    Both branch orders are pinned: gather's result order follows the
+    branch order, and the precedence is a two-pass scan, not a scan of
+    the first result."""
 
     class PausingBranchModel(ScriptedModel):
         async def complete(self, messages, tools, *, max_output_tokens=None, response_format=None, on_delta=None):
@@ -454,7 +458,7 @@ def test_a_paused_branch_propagates_approvalrequired_never_a_survivor():
                 _registry_with_two_tools(),
                 model,
                 None,
-                branches=("p-pause", "p-ok"),
+                branches=branches,
                 branch_instruction="SEARCH",
             )
 

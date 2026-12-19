@@ -1522,10 +1522,19 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// fields verbatim — the envelope keys camelCase, the items the core's
   /// snake_case rows. ONE builder for both arms that receive the frame
   /// (the live event loop and the end-of-stream flush), so the next
-  /// envelope field is edited once.
-  Map<String, dynamic> _pauseStateOf(SseAgentPauseEvent e) {
+  /// envelope field is edited once. Null on an id-less frame: every
+  /// decision endpoint is keyed by the pause id, so such a pause is
+  /// undecidable from this client no matter what the UI renders — the
+  /// card would be a permanently-dead surface (#2933). The callers fail
+  /// the turn when this returns null, so the stream's `done` never
+  /// settles it as a silent partial answer (#2944). Blank-after-trim
+  /// counts: a whitespace id strings through the endpoints as %20 and
+  /// serves nothing.
+  Map<String, dynamic>? _pauseStateOf(SseAgentPauseEvent e) {
+    final pauseId = e.pauseId;
+    if (pauseId == null || pauseId.trim().isEmpty) return null;
     return {
-      'pauseId': e.pauseId,
+      'pauseId': pauseId,
       'kind': e.kind,
       'items': e.items,
       'options': ?e.options,
@@ -1815,8 +1824,17 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                     // card stamps the turn's message at the terminal
                     // finalize, where the bubble renders it from. The
                     // envelope keys are camelCase, the items stay the
-                    // core's snake_case verbatim.
+                    // core's snake_case verbatim. An id-less frame is the
+                    // turn's failure instead (#2944): the pause is
+                    // undecidable forever, so the turn ends errored here —
+                    // the generic caption of any turn that ended without
+                    // an answer — never a silent partial answer when the
+                    // stream's done lands.
                     turnPause = _pauseStateOf(pauseEvent);
+                    if (turnPause == null) {
+                      failTurn(errorKey: 'chatbot.processingError');
+                      return;
+                    }
                   case SseAgentVerdictEvent(translationMode: final mode):
                     // The verdict is an answer-level statement, never a
                     // line state: the answer warning renders from the
@@ -1951,8 +1969,14 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                   case SseAgentPauseEvent pauseEvent:
                     // A buffered pause is the turn's OUTCOME, not a
                     // post-chunk frame to drop: the finalize below stamps
-                    // it on the message either way.
+                    // it on the message either way. An id-less one fails
+                    // the turn instead (#2944, the live arm's rule): no
+                    // card can ever be decided from it.
                     turnPause = _pauseStateOf(pauseEvent);
+                    if (turnPause == null) {
+                      failTurn(errorKey: 'chatbot.processingError');
+                      return;
+                    }
                   case SseAgentVerdictEvent(translationMode: final mode):
                     translationMode = mode;
                 }

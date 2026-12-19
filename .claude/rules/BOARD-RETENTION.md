@@ -40,9 +40,9 @@ target, then deleted from the board) only when ALL of these hold:
      verify by eye, not a verdict. Today, for the record: 18
      `landings[].go_note` in `genie-ai-orchestration.json` and
      `board_note` in `triage/<date>/go-<MR>.json`;
-   - it is not inside the gate's page, the newest 100 notes by note id
-     (order by id, not `created_at`; the page precedes the system-note
-     filter, see below).
+   - (the list once carried a fourth exclusion here — notes inside the
+     gate's newest-100 page — which died with that page: #2807, see
+     *The gates' read path* below).
 
 State is part of the audit trail: a note a state record points at stays.
 
@@ -88,23 +88,33 @@ notes/day over the last 30 days, ~940 of them one author's machine markers):
 
 ## The gates' read path (verified)
 
-- `gate_go.py` reads **one page** of the board,
-  `notes?sort=desc&order_by=created_at&per_page=100`, and looks for
+- `gate_go.py` paginates the board **fully**
+  (`notes?sort=desc&order_by=created_at&per_page=100`, every page until a
+  short one — #2807 replaced the single-page read), then looks for
   `merge-go-revoke` markers and for notes naming its MR/issue with an id
   above its anchor. The anchor is a fixed literal id
   (`4412242398`), not the note id of the current dispatch: for a dispatch
   posted after that literal, the gate is over-inclusive (it also flags
   notes older than the dispatch), never under-inclusive.
-- The API pages in **descending note id** while the gate filters by
-  `created_at`: ids and dates disagree in 104 places on the legacy region.
-  Measured 2026-12-16: no note younger than the window's oldest entry was
-  hidden by that inversion, but it is a property nobody checks.
-- The page spans ~5 days at today's traffic, so the 30-day retention keeps
-  six times the machine window out of reach.
-- **The bound**: the single-page window is sound only while fewer than 100
-  notes arrive between a dispatch and its merge check. Traffic growth eats
-  that margin silently. Pagination in the gate is tracked separately
-  (#2807, filed from #2723).
+- **The bound is gone, not widened**: the single-page read this replaced
+  was sound only while fewer than 100 notes arrived between a dispatch
+  and its merge check — measured 2026-12-19 the post-anchor region
+  already held 249 notes (100 in window), so a slow merge hid revokes and
+  naming notes below the page's oldest entry. The full fetch has no
+  window at all; the retention rule above bounds the board's size, and a
+  full pass costs ~4 API calls at today's traffic.
+- The gate **asserts id/date monotonicity** of the fetched window and
+  stops for a human read when it fires: the API pages by `created_at`
+  while every filter is by note id, so an inversion (created_at strictly
+  descends, id ascends) would reorder which notes the anchor filter
+  sees. #2723 measured 104 inversions on the then-live board's legacy
+  region (2026-12-16); with that region archived the board measured 0
+  (2026-12-19). Notes sharing one `created_at` second may sit in any id
+  order — the tie order is unspecified — and do not fire the assert.
+- A revoke is never archived (never-touch list above), so the unfiltered
+  revoke scan sees every revoke ever posted: any of them stops the gate
+  for a read before a GO. That is the read-demand working, not a defect —
+  the scan is a hard stop requiring a human read, not a verdict.
 
 ## The write side (context, not this rule)
 

@@ -338,6 +338,70 @@ class _NoQueryIdPauseMockClient extends _PauseMockClient {
   }
 }
 
+/// The mock whose question stream carries an ID-LESS pause frame: the
+/// malformed-agent shape the decision endpoints can never serve (they are
+/// keyed by the pause id). #2944's mobile twin: no card mounts (#2933)
+/// and the turn ends errored with the generic caption — never a silent
+/// partial answer.
+class _IdlessPauseMockClient extends _PauseMockClient {
+  _IdlessPauseMockClient(super.tree);
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.url.path.endsWith('/api/queries/stream')) {
+      return _sse(
+        _frames([
+          {...approvalPauseFrame, 'pauseId': null},
+          {'type': 'done', 'queryId': 'q-pause-1'},
+        ]),
+      );
+    }
+    return super.send(request);
+  }
+}
+
+/// The mock whose question stream carries a WHITESPACE-only pause id: the
+/// mangled id that still passes a bare string check but names no pause any
+/// endpoint can serve (the web twin's whitespace case).
+class _WhitespacePauseMockClient extends _PauseMockClient {
+  _WhitespacePauseMockClient(super.tree);
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.url.path.endsWith('/api/queries/stream')) {
+      return _sse(
+        _frames([
+          {...approvalPauseFrame, 'pauseId': '   '},
+          {'type': 'done', 'queryId': 'q-pause-1'},
+        ]),
+      );
+    }
+    return super.send(request);
+  }
+}
+
+/// The mock whose question stream carries a DECIDABLE pause frame and
+/// then an id-less one: the second frame fails the turn before the
+/// terminal, so the earlier frame's card never stamps (an interrupted
+/// turn keeps no decidable surface — the web twin's second test).
+class _DecidableThenIdlessMockClient extends _PauseMockClient {
+  _DecidableThenIdlessMockClient(super.tree);
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.url.path.endsWith('/api/queries/stream')) {
+      return _sse(
+        _frames([
+          approvalPauseFrame,
+          {...approvalPauseFrame, 'pauseId': null},
+          {'type': 'done', 'queryId': 'q-pause-1'},
+        ]),
+      );
+    }
+    return super.send(request);
+  }
+}
+
 /// The ElevatedButton a DsButton renders, read through the declared
 /// handles: the card's button handle wraps the DS handle.
 ElevatedButton pauseButtonOf(WidgetTester tester, String handle) =>
@@ -367,8 +431,13 @@ void main() {
 
   /// Mounts the chatbot on the [mock]'s paused stream: the question is
   /// sent, the pause lands, the turn finalizes. Returns nothing — the
-  /// card is on screen.
-  Future<void> mountPaused(WidgetTester tester, _PauseMockClient mock) async {
+  /// card is on screen. [chatKey] captures the component state for the
+  /// tests that assert on the settled message records.
+  Future<void> mountPaused(
+    WidgetTester tester,
+    _PauseMockClient mock, {
+    GlobalKey<ChatBotComponentState>? chatKey,
+  }) async {
     // The phone surface: the composer's send control is tappable at the
     // phone-sized viewport (the activity suite's pattern).
     usePhoneSurface(tester);
@@ -376,6 +445,7 @@ void main() {
     await pumpChatBot(
       tester,
       mock,
+      chatKey: chatKey,
       httpClient: mock,
       streamBaseUrl: 'http://mock',
     );
@@ -424,6 +494,75 @@ void main() {
       expect(find.text('Wed 14:00'), findsOneWidget);
       expect(find.byKey(const ValueKey('agent_pause_approve')), findsNothing);
       expect(find.byKey(const ValueKey('agent_pause_decline')), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'an id-less pause frame mounts no card and ends the turn errored (#2944)',
+    (tester) async {
+      // Production behavior flipped red: the id-less frame used to stamp
+      // a card whose every control is permanently dead (#2933) while the
+      // stream's done finalized the turn as a normal completion — a
+      // truncated partial answer with no error anywhere (#2944).
+      final chatKey = GlobalKey<ChatBotComponentState>();
+      final mock = _IdlessPauseMockClient(tree);
+      await mountPaused(tester, mock, chatKey: chatKey);
+
+      // No card: the pause is undecidable from this client forever.
+      expect(find.byKey(const ValueKey('agent_pause_card')), findsNothing);
+      // The turn settled as errored, with the generic caption — the same
+      // vocabulary a transport failure renders — and no decidable pause
+      // record on the message.
+      final answer = chatKey.currentState!.messages
+          .where((m) => m['role'] == 'assistant')
+          .last;
+      expect(answer['isError'], isTrue);
+      expect(answer['errorKey'], 'chatbot.processingError');
+      expect(answer['agentPause'], isNull);
+      expect(
+        find.textContaining('Error processing your request'),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
+    'a whitespace-only pause id is undecidable too: no card, errored turn',
+    (tester) async {
+      // " " strings through the decision endpoints as %20 and serves
+      // nothing: the same dead surface a missing id would mount (the web
+      // twin's whitespace case).
+      final chatKey = GlobalKey<ChatBotComponentState>();
+      final mock = _WhitespacePauseMockClient(tree);
+      await mountPaused(tester, mock, chatKey: chatKey);
+
+      expect(find.byKey(const ValueKey('agent_pause_card')), findsNothing);
+      final answer = chatKey.currentState!.messages
+          .where((m) => m['role'] == 'assistant')
+          .last;
+      expect(answer['isError'], isTrue);
+      expect(answer['errorKey'], 'chatbot.processingError');
+      expect(answer['agentPause'], isNull);
+    },
+  );
+
+  testWidgets(
+    'a decidable pause frame followed by an id-less one ends the turn errored with no card',
+    (tester) async {
+      // The web twin's second shape: the id-less frame fails the turn
+      // (the finalize never runs), so the decidable card an earlier frame
+      // captured must never stamp beside the error state.
+      final chatKey = GlobalKey<ChatBotComponentState>();
+      final mock = _DecidableThenIdlessMockClient(tree);
+      await mountPaused(tester, mock, chatKey: chatKey);
+
+      expect(find.byKey(const ValueKey('agent_pause_card')), findsNothing);
+      final answer = chatKey.currentState!.messages
+          .where((m) => m['role'] == 'assistant')
+          .last;
+      expect(answer['isError'], isTrue);
+      expect(answer['errorKey'], 'chatbot.processingError');
+      expect(answer['agentPause'], isNull);
     },
   );
 

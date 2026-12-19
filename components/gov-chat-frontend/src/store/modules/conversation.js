@@ -74,6 +74,16 @@ function pauseHolder(messages, pauseId) {
   return null;
 }
 
+// ONE definition of the undecidable pause frame — no usable pause id, so
+// no decision endpoint can ever serve it. Blank-after-trim counts: a
+// whitespace id strings through the endpoints as %20 and serves nothing.
+// The intake mutation (no card + interrupted marking) and the stream
+// handler (the terminal's abort) read the same predicate, so the two can
+// never disagree about which frame ended the turn.
+function isUndecidablePauseFrame(frame) {
+  return typeof frame?.pauseId !== 'string' || !frame.pauseId.trim();
+}
+
 // Closes the streaming turn and surfaces the retry affordance through
 // isError.
 function markEntryInterrupted(entry) {
@@ -324,8 +334,21 @@ const mutations = {
     const entry = st.conversations[st.openId];
     const last = entry.messages.at(-1);
     if (!last || last.sender !== 'bot') return;
+    // An id-less frame mounts no card and marks the turn interrupted
+    // (#2944): every decision endpoint is keyed by the pause id, so such
+    // a pause is undecidable from this client no matter what the UI
+    // renders — the card would be a permanently-dead surface (#2933) —
+    // while server-side the run stays paused until its lifetime expires.
+    // The interrupted marker (the abort's own path) replaces the silent
+    // partial answer with the error row and the Retry affordance; the
+    // stream's later `done` frame clears nothing of it.
+    if (isUndecidablePauseFrame(frame)) {
+      delete last.agentPause;
+      markEntryInterrupted(entry);
+      return;
+    }
     last.agentPause = {
-      pauseId: typeof frame?.pauseId === 'string' ? frame.pauseId : null,
+      pauseId: frame.pauseId,
       kind: frame?.kind || null,
       items: Array.isArray(frame?.items) ? frame.items : [],
       options: Array.isArray(frame?.options) ? frame.options : [],
@@ -601,7 +624,15 @@ function streamHandlers({ commit, state, dispatch }) {
     // streaming message (the mutation above); the card is the only
     // consumer.
     onAgentActivity: (frame) => commit('agentActivityFrame', frame),
-    onAgentPause: (frame) => commit('agentPauseFrame', frame),
+    onAgentPause: (frame) => {
+      commit('agentPauseFrame', frame);
+      // An undecidable frame interrupted the turn: kill the stream the way
+      // the abort does, so its terminal (`done` follows the pause on the
+      // wire) can never commit onto a turn the user starts in the gap the
+      // interruption opened (#2944's review — the release of the send guard
+      // before the stream's own terminal).
+      if (isUndecidablePauseFrame(frame)) dispatch('abortStream');
+    },
     onAgentVerdict: (verdict) => {
       if (verdict && typeof verdict.translation_mode === 'string') {
         commit('setLastBotProperty', ['translationMode', verdict.translation_mode]);
@@ -748,6 +779,14 @@ const actions = {
     // A pending pause the user abandoned by stopping the turn is not a
     // surface worth keeping on a dead stream.
     commit('abandonAgentPause');
+    // An abort initiated here is one the service cannot report: its catch
+    // swallows the AbortError before any callback, so the decision stream's
+    // onAccepted and onError both stay silent. The deciding window armed by
+    // decideAgentPause must clear here, or a decision POST aborted mid-flight
+    // (switched chat, started a new one, saved settings) sticks the flag —
+    // the composer's send guard refuses every later send and the card's
+    // controls stay disabled until a full page reload.
+    commit('setAgentPauseDeciding', false);
     commit('setStreaming', { isStreaming: false, streamingQueryId: null });
   },
 

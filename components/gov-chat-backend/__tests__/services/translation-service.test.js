@@ -963,18 +963,7 @@ describe('TranslationService', () => {
       translationService.initialized = true;
       translationService.backend = backend;
       translationService.backendType = 'stub';
-      // The markdown pipeline is injected: the service loads unified and
-      // remark through a dynamic import, which Jest cannot intercept.
-      translationService.unified = () => ({
-        use: () => ({
-          parse: () => ({ type: 'root' }),
-          stringify: () => 'TRANSLATED'
-        })
-      });
-      translationService.remarkParse = {};
-      translationService.remarkStringify = {};
-      translationService.visit = (tree, type, callback) => callback({ value: 'hello' });
-      return translationService;
+      return withInjectedMarkdownPipeline(translationService);
     };
 
     // A backend whose map sends two languages to the same model code — the

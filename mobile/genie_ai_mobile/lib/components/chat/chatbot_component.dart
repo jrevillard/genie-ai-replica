@@ -1292,11 +1292,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     final String displayText = user['content']?.toString() ?? '';
     final String wireText = user['actualContent']?.toString() ?? displayText;
     // An unwireable question refuses HERE, before the pair leaves the
-    // transcript: the composer refuses an empty display text and the
-    // quick-help press refuses an empty prompt, but neither check lives
-    // in _sendMessage itself (an empty wire text with visible text would
-    // go OUT as actualContent '') — no producer creates one today, and
-    // this guard is the direct defense if one ever does.
+    // transcript: the send path refuses an empty display text and the
+    // quick-help press refuses an empty prompt, but _sendMessage never
+    // checks the HIDDEN prompt — an empty wire text with visible text
+    // would go OUT as actualContent ''. No producer creates one today,
+    // and this guard is the direct defense if one ever does.
     if (displayText.trim().isEmpty || wireText.isEmpty) return;
     setState(() {
       _messages.removeRange(start, index + 1);

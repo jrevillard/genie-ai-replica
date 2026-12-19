@@ -1030,6 +1030,7 @@ const Map<String, dynamic> ruLocale = {
     "fileReceived": "Файл успешно получен.",
     "fileUploadError": "Ошибка загрузки файла.",
     "processingError": "Ошибка обработки вашего запроса.",
+    "retry": "Повторить",
     "answerInterrupted": "Этот ответ был прерван и может быть неполным.",
     "unsupportedLanguage": 'Этот язык недоступен в текущем развёртывании.',
     "noResponse": "Ответ не получен.",

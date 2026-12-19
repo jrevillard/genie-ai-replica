@@ -1019,6 +1019,7 @@ const Map<String, dynamic> manLocale = {
     "fileReceived": "Kaito sotota a benta.",
     "fileUploadError": "Kaito wulu manta.",
     "processingError": "I la nyininka sabang manta.",
+    "retry": "A ka songo dan",
     "answerInterrupted": "Nyininkoo damandinta le; a mankha bato.",
     "unsupportedLanguage":
         'This language is not available for this deployment.',

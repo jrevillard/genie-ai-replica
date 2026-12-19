@@ -16,9 +16,10 @@ import '../helpers/chatbot_harness.dart';
 // final bubble on mobile. Both arms that receive the marker stamp the
 // existing errored render — the live finalize (the metadata frame rides
 // the stream) and the conversation load (the persisted metadata verbatim).
-// Mark-only posture: the web arm (!1565) reuses a retry card mobile never
-// built, so the marker shows the interrupted state without a retry
-// affordance; the caption deliberately carries no "try again".
+// Mark-plus-retry posture (#2961): the marker shows the interrupted state,
+// and the answer-level Retry affordance rides it — its own behavior lives
+// in chatbot_answer_retry_test.dart; this file stays on the marker's
+// stamping itself.
 const interruptedCaption =
     'This response was interrupted and may be incomplete.';
 const partialAnswer = 'The partial answer the stream delivered.';

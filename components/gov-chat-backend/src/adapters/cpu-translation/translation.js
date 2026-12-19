@@ -334,9 +334,7 @@ class CpuTranslateBackend {
       // bounded re-spawn would never run (#2979): terminate it here and its
       // exit rides the same death path as any other (the queue is already
       // drained; the re-spawn is bounded by respawnAttempts).
-      this.worker.terminate().catch((terminateError) => {
-        logger.warn(`[CPU-BACKEND] Failed to terminate the broken worker: ${terminateError.message}`);
-      });
+      this.terminateWorkerQuietly();
       return;
     }
 

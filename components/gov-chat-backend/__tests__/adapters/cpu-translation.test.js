@@ -89,4 +89,23 @@ describe('adapters/cpu-translation translation backend', () => {
     expect(outcomes).toEqual(['rejected', 'rejected']);
     expect(backend.messageQueue.size).toBe(0);
   });
+
+  it('terminates the worker after a fatal worker error so the bounded re-spawn can run', async () => {
+    // The worker's uncaughtException handler keeps the thread alive after
+    // posting {type:'error'}: without the terminate no 'exit' event arrives
+    // and the bounded re-spawn never runs, leaving CPU translation
+    // unusable for the rest of the process (#2979).
+    mockWorker.terminate.mockClear();
+    const pending = backend.translate(['hello'], 'en', 'fr');
+    backend.handleWorkerMessage({ type: 'error', error: 'boom' });
+
+    expect(mockWorker.terminate).toHaveBeenCalledTimes(1);
+    expect(backend.workerReady).toBe(false);
+    // translate() wraps the drained cause; the cause is the worker's error.
+    await expect(pending).rejects.toMatchObject({
+      message: '[CPU-BACKEND] Failed to perform translation.',
+      cause: expect.objectContaining({ message: 'boom' })
+    });
+    expect(backend.messageQueue.size).toBe(0);
+  });
 });

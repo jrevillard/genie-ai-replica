@@ -75,6 +75,16 @@ class AgentJsonTurnError extends Error {
 const unavailable = (message, statusCode = 504) =>
   new AgentJsonTurnError(statusCode, { error: 'AGENT_SERVICE_UNAVAILABLE', message });
 
+// The error shapes the BFF's OWN abort produces on the response stream:
+// axios's CanceledError (the http adapter emits it when the signal fires)
+// or a native AbortError. Anything else is the transport's own failure,
+// whatever the abort flag says (#2970).
+const isOwnAbort = (error) =>
+  error?.name === 'AbortError' ||
+  error?.name === 'CanceledError' ||
+  error?.code === 'ABORT_ERR' ||
+  error?.code === 'ERR_CANCELED';
+
 /**
  * The V05-derived abstention overlay — a small pure function over the
  * verdict, so a later change that surfaces abstention on the streaming path
@@ -537,8 +547,13 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     // caused (the deadline teardown of an answered run) is NOT one — the
     // flush still runs there, like the sibling's destroyed-stream ending.
     // Set BEFORE the answer-in-hand branch below, which returns without
-    // touching the failure slot.
-    if (!controller.signal.aborted) {
+    // touching the failure slot. Attributed by the ERROR's identity, not by
+    // the abort flag alone (#2970): the BFF's own teardown carries the
+    // abort shape (isOwnAbort), while a genuine transport death keeps its
+    // own code (ECONNRESET, EPIPE, ...) even when it lands in the same tick
+    // as the abort — keying on the flag alone answered it as the
+    // caller-attributed 504.
+    if (!controller.signal.aborted || !isOwnAbort(error)) {
       transportFailed = true;
     }
     if (failure) {

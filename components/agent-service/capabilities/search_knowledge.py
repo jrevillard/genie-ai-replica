@@ -145,11 +145,13 @@ class SearchKnowledgeCapability:
         abstention_sink: "Callable[[str], None] | None" = None,
     ) -> SearchKnowledgeResult:
         labels = list(context.requested_labels)
-        # The caller's repository ceiling: the derived scope's repo ids, or
-        # None when the caller holds no repository rows (the legacy corpus) -
-        # an empty list would narrow the legacy corpus away, so it is never
-        # sent. The service may narrow this set, never widen it.
-        allowed = sorted(context.authorized_identities.repo_ids) or None
+        # The caller's repository ceiling: the derived scope's repo ids, the
+        # EMPTY set included. [] fences out every attributed chunk (the caller
+        # holds no repository) while unattributable rows still pass, so the
+        # legacy corpus is never narrowed away; None would name no fence at
+        # all and serve attributed chunks the caller has no repository for
+        # (#2978). The service may narrow this set, never widen it.
+        allowed = sorted(context.authorized_identities.repo_ids)
         try:
             answer = await self._retrieval.retrieve(
                 query=request.query.text,

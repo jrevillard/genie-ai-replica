@@ -144,6 +144,30 @@ async def drain(gen, sink=None):
             sink.append(json.loads(frame[len("data: ") :]).get("kind"))
 
 
+async def cancel_resumed_stream(orchestrator, request, store, pause_id):
+    """The shared cancel-scenario scaffold of the teardown-net tests: run
+    the pre-stream gate (asserting its consume), open the stream, step the
+    generator once (Starlette always steps the generator at least once
+    before any disconnect can close it), then cancel mid-iteration — before
+    any terminal — and check the admission slot was released. Where the
+    cancellation LANDS is each test's own subject: the monkeypatch that
+    intercepts the run or the store goes in the test, before this runs."""
+    resumed = await orchestrator.resume_segment(request)
+    assert pause_id in store.consumed  # the gate consumed, as always
+
+    admit_ctx = orchestrator.admit()
+    await admit_ctx.__aenter__()
+    gen = app_module._run_stream(orchestrator, request, admit_ctx, resumed=resumed)
+    task = asyncio.ensure_future(drain(gen, []))
+    await asyncio.sleep(0.05)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await asyncio.sleep(0.05)
+    async with orchestrator.admit():
+        pass  # the slot was released too
+
+
 # ---------------------------------------------------------------------
 # Admission: 429 before any stream byte; 503 for unconfigured knobs
 # ---------------------------------------------------------------------
@@ -316,11 +340,11 @@ def test_a_malformed_request_answers_422(monkeypatch, broken_body):
 
 
 # ---------------------------------------------------------------------
-# The pre-stream resume gate (ADR-017 D3b): a resumed run's validation
-# runs BEFORE the stream opens — a refusal is a 4xx JSON answer, never a
-# 200 whose SSE body refuses. The BFF maps the 4xx to its pause-decision
-# revert; a refusal inside the stream (the expiry race) rides the
-# distinguishable `resume_refused` marker event instead.
+# The pre-stream resume gate (ADR-017 D3): a resumed run's validation
+# runs BEFORE the stream opens — a refusal is a 4xx JSON answer (relayed
+# verbatim by the BFF), never a 200 whose SSE body refuses. The gate
+# CONSUMED the record it validated, so the run that follows never
+# re-validates: no refusal can happen inside the stream.
 # ---------------------------------------------------------------------
 
 
@@ -822,7 +846,7 @@ class _FailingOrchestrator:
     def __init__(self, record: RunUsageRecord) -> None:
         self._records: dict[str, RunUsageRecord] = {record.run_id: record}
 
-    async def run(self, request, sink=None, lease=None, resumed=None):
+    async def run(self, request, sink=None, lease=None, resumed=None, rearm_note=None):
         from agent.events import AgentEvent
 
         if sink is not None:
@@ -1004,35 +1028,103 @@ def test_a_stream_closed_before_any_terminal_re_arms_the_pause(tmp_path, monkeyp
         resume=ResumeBody.model_validate({"pause_id": pause_id, "decisions": [{"call_index": 0, "approve": True}]}),
     )
 
-    async def scenario():
-        resumed = await orchestrator.resume_segment(request)
-        assert pause_id in store.consumed  # the gate consumed, as always
+    # The run itself never gets to execute: stuck at its first step, with
+    # no handler of its own to re-arm. (A coroutine replaced on the
+    # instance isolates exactly the generator-level net.)
+    async def stuck(*args, **kwargs):
+        await asyncio.Event().wait()
 
-        # The run itself never gets to execute: stuck at its first step,
-        # with no handler of its own to re-arm. (A coroutine replaced on
-        # the instance isolates exactly the generator-level net.)
-        async def stuck(*args, **kwargs):
-            await asyncio.Event().wait()
+    monkeypatch.setattr(orchestrator, "run", stuck)
 
-        monkeypatch.setattr(orchestrator, "run", stuck)
-        admit_ctx = orchestrator.admit()
-        await admit_ctx.__aenter__()
-        gen = app_module._run_stream(orchestrator, request, admit_ctx, resumed=resumed)
-        task = asyncio.ensure_future(drain(gen, []))
-        # Starlette always steps the generator at least once before any
-        # disconnect can close it: step once (the run task is created and
-        # stuck), THEN cancel — the close lands mid-iteration, before any
-        # terminal.
-        await asyncio.sleep(0.05)
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-        await asyncio.sleep(0.05)
-        async with orchestrator.admit():
-            pass  # the slot was released too
-
-    asyncio.run(scenario())
+    asyncio.run(cancel_resumed_stream(orchestrator, request, store, pause_id))
     assert pause_id not in store.consumed  # the net re-armed it
+
+
+def test_the_net_stands_down_when_the_runs_own_handler_re_armed(tmp_path, monkeypatch):
+    """#2855: the cancelled run's own CancelledError handler re-arms the
+    pause, and in the gap before the generator's teardown a retry decision
+    can pass the gate and consume the record AGAIN. The net's second
+    unconsume must not flip THAT fresh consume — the decision is the
+    retry's run's now. The note the handler set on its LANDED re-arm
+    stands the net down; a record consumed by the retry stays consumed."""
+    model = HangingLoopModel({})
+    store = FakePauseStore()
+    # The MCP runtime: book_slot is genuinely declared, so the resumed
+    # segment's pre-step dispatches (the plain catalog refuses the entry)
+    # and the run hangs at its first model call.
+    orchestrator = _mcp_runtime(model, tmp_path, RecordingSchedulerAdapter(), pause_store=store)
+    pause_id = stored_pause(store, user_id=CALLER_IDENTITY)
+    request = app_module.AgentRunRequest(
+        question="q",
+        deadline_ms=5000,
+        context=DERIVED_CONTEXT,
+        caller_identity=CALLER_IDENTITY,
+        bearer=None,
+        resume=ResumeBody.model_validate({"pause_id": pause_id, "decisions": [{"call_index": 0, "approve": True}]}),
+    )
+    # The retry decision's gate consume lands in the gap between the
+    # handler's re-arm and the generator's teardown: the wrapper injects
+    # it the moment the handler's own re-arm lands, so the record is
+    # consumed again — by a NEW decision — before the net can look.
+    real_unconsume = store.unconsume
+    rearm_calls = 0
+    injected = False
+
+    async def handler_rearm_then_retry_consumes(unconsume_pause_id, unconsume_nonce):
+        nonlocal rearm_calls, injected
+        rearm_calls += 1
+        re_armed = await real_unconsume(unconsume_pause_id, unconsume_nonce)
+        if re_armed and rearm_calls == 1:
+            injected = await store.consume(unconsume_pause_id, unconsume_nonce)
+        return re_armed
+
+    monkeypatch.setattr(store, "unconsume", handler_rearm_then_retry_consumes)
+
+    # The run reaches its first model call and hangs there; the
+    # cancellation lands INSIDE the governed run, so the run's own
+    # handler executes (this is the path the plain-net test excludes).
+    asyncio.run(cancel_resumed_stream(orchestrator, request, store, pause_id))
+
+    assert injected  # the retry's consume landed in the gap
+    assert pause_id in store.consumed  # the fresh consume STANDS — the net never flipped it
+    assert rearm_calls == 1  # the handler re-armed; the net stood down
+
+
+def test_the_net_still_tries_when_the_handler_re_arm_landed_nothing(tmp_path, monkeypatch):
+    """The corrected contract (#2855 review): the note's flag marks a
+    LANDED re-arm — a handler re-arm that answered False (matched nothing,
+    or the write's outcome unobserved) leaves the record's state unsettled,
+    and the net is the designated fallback: it still re-arms. A flag set on
+    any store answer would stand the net down against a record that may
+    still be consumed — stranding the decision at 409 until the TTL."""
+    model = HangingLoopModel({})
+    store = FakePauseStore()
+    orchestrator = _mcp_runtime(model, tmp_path, RecordingSchedulerAdapter(), pause_store=store)
+    pause_id = stored_pause(store, user_id=CALLER_IDENTITY)
+    request = app_module.AgentRunRequest(
+        question="q",
+        deadline_ms=5000,
+        context=DERIVED_CONTEXT,
+        caller_identity=CALLER_IDENTITY,
+        bearer=None,
+        resume=ResumeBody.model_validate({"pause_id": pause_id, "decisions": [{"call_index": 0, "approve": True}]}),
+    )
+    real_rearm = orchestrator.rearm_pause
+    rearm_calls = 0
+
+    async def handler_false_then_net_real(segment):
+        nonlocal rearm_calls
+        rearm_calls += 1
+        if rearm_calls == 1:
+            return False  # the handler's re-arm matched nothing (or was unobserved)
+        return await real_rearm(segment)
+
+    monkeypatch.setattr(orchestrator, "rearm_pause", handler_false_then_net_real)
+
+    asyncio.run(cancel_resumed_stream(orchestrator, request, store, pause_id))
+
+    assert rearm_calls == 2  # the handler answered False; the net tried anyway
+    assert pause_id not in store.consumed  # the net's re-arm landed — the decision stays decidable
 
 
 def test_a_terminal_yielded_to_the_transport_stands_consumed(tmp_path, monkeypatch):

@@ -4647,9 +4647,6 @@ test:okf-server-integration:
         KC_BOOTSTRAP_ADMIN_USERNAME: admin
         KC_BOOTSTRAP_ADMIN_PASSWORD: ci-keycloak-placeholder
         KC_SERVER_ASYNC_BOOTSTRAP: "false"
-        # probe: /metrics on the management port answers only if this variable
-        # reached the container (the bootstrap script reports the status)
-        KC_METRICS_ENABLED: "true"
     - name: $DOCREPO_IMAGE_DIGEST
       alias: doc-repo
       # The runner allows only if-not-present; the name is a digest (resolved

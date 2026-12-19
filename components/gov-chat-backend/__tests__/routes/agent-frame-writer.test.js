@@ -934,6 +934,14 @@ describe('POST /api/queries/stream — pre-stream refusals (JSON, before any SSE
 
     expect(response.status).toBe(422);
     expect(response.body).toEqual({ error: 'invalid_run_request', message: 'deadline_ms must be positive' });
+    // The logged body rides the same bounded home as every other refusal
+    // branch — the spread wiring is what this pins (a site reverted to
+    // `body:` would nest the fragment and every body query would miss it).
+    const { logger } = require('../mocks/shared-lib');
+    expect(logger.warn).toHaveBeenCalledWith(
+      'AgentFrameWriter.run_request_invalid',
+      expect.objectContaining({ body: expect.objectContaining({ error: 'invalid_run_request' }) })
+    );
     expect(queryService.finalizeStreamQuery).not.toHaveBeenCalled();
   });
 
@@ -990,14 +998,14 @@ describe('POST /api/queries/stream — pre-stream refusals (JSON, before any SSE
     const { logger } = require('../mocks/shared-lib');
     expect(logger.error).toHaveBeenCalledWith(
       'AgentFrameWriter.upstream_status_error',
-      expect.objectContaining({ status: 500, body: html.slice(0, 2000) })
+      expect.objectContaining({ status: 500, body_text: html.slice(0, 2000) })
     );
   });
 
   it('a non-JSON body at a typed status rides the log as text, never null', async () => {
     // The typed branches log through the same bounded home as the catch-all:
     // an HTML proxy page at a typed status keeps its diagnostic in the log
-    // (`body: null` would erase the only trace of the fault).
+    // (an absent `body_text` would erase the only trace of the fault).
     setupAgentQuery();
     const html = '<html>service unavailable at 10.0.0.5:8000</html>';
     axios.post.mockResolvedValue({ status: 503, headers: {}, data: dataStream(html) });
@@ -1012,7 +1020,7 @@ describe('POST /api/queries/stream — pre-stream refusals (JSON, before any SSE
     const { logger } = require('../mocks/shared-lib');
     expect(logger.warn).toHaveBeenCalledWith(
       'AgentFrameWriter.run_surface_unconfigured',
-      expect.objectContaining({ body: html })
+      expect.objectContaining({ body_text: html })
     );
   });
 
@@ -2877,6 +2885,16 @@ describe('proxyAgentRun — client disconnect mid-run (res.on close)', () => {
 
       expect(res.jsonBody).toEqual(body);
       expect(res.statusCode).toBe(status);
+      // Same spread-wiring pin as the run_request_invalid test above.
+      const { logger } = require('../mocks/shared-lib');
+      expect(logger.warn).toHaveBeenCalledWith(
+        'AgentFrameWriter.pause_gate_refused',
+        expect.objectContaining({
+          queryId: expect.any(String),
+          status,
+          body: expect.objectContaining({ error: body.error })
+        })
+      );
     }
   });
 });

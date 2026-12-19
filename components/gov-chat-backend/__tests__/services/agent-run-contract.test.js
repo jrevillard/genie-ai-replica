@@ -60,48 +60,55 @@ describe('clientFacingMetadata', () => {
   });
 });
 
-// The logged upstream body: structured parses survive whole, everything else
-// degrades to the bounded raw text (the operator's diagnostic).
+// The logged upstream body: exactly one key on every refusal line — `body`
+// carries a structured parse (ALWAYS an object), `body_text` a bounded cut
+// string (the raw text, or the stringified prefix of an oversized parse).
+// A field's type never depends on the body's size or parsability (#2967,
+// #2969).
 describe('loggableUpstreamBody', () => {
-  it('logs a structured parsed body whole', () => {
-    expect(loggableUpstreamBody({ message: 'kaboom' }, '{"message":"kaboom"}')).toEqual({ message: 'kaboom' });
+  it('logs a structured parsed body whole under body', () => {
+    expect(loggableUpstreamBody({ message: 'kaboom' }, '{"message":"kaboom"}')).toEqual({
+      body: { message: 'kaboom' }
+    });
   });
 
-  it('falls back to the raw text when the body did not parse, or parsed to a non-object value', () => {
+  it('falls back to body_text when the body did not parse, or parsed to a non-object value', () => {
     const html = '<html>upstream at 10.0.0.5:8000</html>';
-    expect(loggableUpstreamBody(null, html)).toBe(html);
+    expect(loggableUpstreamBody(null, html)).toEqual({ body_text: html });
     // '' is what a JSON empty string parses to: the text is the diagnostic.
-    expect(loggableUpstreamBody('', '""')).toBe('""');
+    expect(loggableUpstreamBody('', '""')).toEqual({ body_text: '""' });
     // A TRUTHY scalar takes the same path — the shape test is the passthrough's
     // object test, not a truthiness check.
-    expect(loggableUpstreamBody('error', '"error"')).toBe('"error"');
-    expect(loggableUpstreamBody(123, '123')).toBe('123');
+    expect(loggableUpstreamBody('error', '"error"')).toEqual({ body_text: '"error"' });
+    expect(loggableUpstreamBody(123, '123')).toEqual({ body_text: '123' });
   });
 
   it('treats a parsed array as garbage, not a structured answer', () => {
     // The passthrough's shape test rejects arrays; the logged body degrades
     // the same way, to the raw text's bounded head.
     const text = '[1,2,3]';
-    expect(loggableUpstreamBody([1, 2, 3], text)).toBe(text);
+    expect(loggableUpstreamBody([1, 2, 3], text)).toEqual({ body_text: text });
   });
 
   it('bounds the text and never splits a surrogate pair at the cut', () => {
-    expect(loggableUpstreamBody(null, 'a'.repeat(3000))).toHaveLength(2000);
+    expect(loggableUpstreamBody(null, 'a'.repeat(3000)).body_text).toHaveLength(2000);
     // The pair's high half would be the 2000th code unit: dropped, not logged.
     const straddling = 'a'.repeat(1999) + '\u{1F600}' + 'b'.repeat(100);
-    const logged = loggableUpstreamBody(null, straddling);
+    const logged = loggableUpstreamBody(null, straddling).body_text;
     expect(logged).toHaveLength(1999);
     expect(/[\uD800-\uDBFF]$/.test(logged)).toBe(false);
   });
 
-  it('bounds a structured body that stringifies past the limit', () => {
+  it('logs a structured body that stringifies past the limit as body_text — body never flips type', () => {
     // An unverified upstream cannot push its whole 64 KiB parse into the log:
-    // past the bound the stringified form is logged, cut surrogate-safe.
+    // past the bound the stringified form rides body_text (marked as a cut
+    // string), so the oversized diagnostic stays findable while `body` stays
+    // object-typed on every line (#2967, #2969).
     const parsed = { message: 'x'.repeat(3000) };
     const logged = loggableUpstreamBody(parsed, JSON.stringify(parsed));
-    expect(typeof logged).toBe('string');
-    expect(logged).toHaveLength(2000);
-    expect(logged.startsWith('{"message":"xxx')).toBe(true);
+    expect(Object.keys(logged)).toEqual(['body_text']);
+    expect(logged.body_text).toHaveLength(2000);
+    expect(logged.body_text.startsWith('{"message":"xxx')).toBe(true);
   });
 });
 

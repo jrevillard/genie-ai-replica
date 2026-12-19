@@ -183,9 +183,12 @@ describe('GpuTranslateBackend translation', () => {
       });
 
       await expect(
-        backend.callVllmService({ model: 'm', messages: [{ role: 'user', content: 'hi' }] }, {
-          signal: controller.signal
-        })
+        backend.callVllmService(
+          { model: 'm', messages: [{ role: 'user', content: 'hi' }] },
+          {
+            signal: controller.signal
+          }
+        )
       ).rejects.toThrow(/socket hang up/);
 
       expect(getEventListeners(controller.signal, 'abort')).toHaveLength(0);

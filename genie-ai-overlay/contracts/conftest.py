@@ -10,9 +10,13 @@ vendored ``comps`` from the built image and skips the test when it is absent
 """
 
 import sys
+from pathlib import Path
 
 import _harness
 import pytest
+
+_CONTRACTS_DIR = Path(__file__).resolve().parent
+_POPPED = {}
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -27,16 +31,25 @@ def unstub_mocked_suite_for_this_suite():
     import-time: pytest loads BOTH conftests at collection in command-line
     order, so with the mocked directory listed first the stubs land only
     after this module has run. A session-autouse fixture fires at the FIRST
-    contract test's setup — after every collection-time stub is in place —
-    and its teardown restores exactly what it popped, so a mocked suite
-    running later in the same process finds its stubs again.
+    contract test's setup — after every collection-time stub is in place.
+
+    The restore is in ``pytest_runtest_teardown`` below, not in this
+    fixture's teardown: a session fixture would restore only at session end,
+    so a mocked suite collected AFTER the contracts would run against the
+    real packages.
     """
-    popped = _harness.unstub_mocked_modules()
+    global _POPPED
+    _POPPED = _harness.unstub_mocked_modules()
     yield
-    # Restore exactly what the helper popped — the stub-detection criterion
-    # lives in the helper alone, so the restore set can never drift from the
-    # pop set.
-    sys.modules.update(popped)
+
+
+def pytest_runtest_teardown(item, nextitem):
+    """Restore the stubs as soon as the contracts subtree is done."""
+    if not _POPPED:
+        return
+    if nextitem is None or not Path(str(nextitem.path)).resolve().is_relative_to(_CONTRACTS_DIR):
+        sys.modules.update(_POPPED)
+        _POPPED.clear()
 
 
 @pytest.fixture(scope="session")

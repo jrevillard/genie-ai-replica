@@ -25,10 +25,12 @@ the contracts that matter when editing `charts/genieai-umbrella/**` or the
   exists).
 - **Flux namespace**: `flux-system` (GitLab Agent + HelmRelease live here).
 - **Chart publishing**: pushes to the `charts/genieai-umbrella/**` branch
-  publish **instantly** via the GitRepository source-ref
-  `branch: main` (HEAD, no SHA pin) — the overlays track `main`, so a push
-  to `main` reaches the cluster. HelmRelease `chart.spec.chart` rewrites to
-  that branch HEAD — **no CI wait** between commit and Flux picking it up.
+  publish **instantly** via the GitRepository source-ref of the OVERLAY's
+  branch (HEAD, no SHA pin) — each overlay tracks its own branch (the
+  laptop overlay `main`, the forge overlay `feat/agentic-foundations/prd`
+  since the venue rewired), so a push to a tracked branch reaches that
+  overlay's cluster. HelmRelease `chart.spec.chart` rewrites to that
+  branch HEAD — **no CI wait** between commit and Flux picking it up.
   The overlays tracked the campaign branch `feat/k8s-migration` until it was
   merged: a branch that is merged stops receiving the commits made after it,
   so the cluster would have reconciled a frozen snapshot of it.
@@ -178,8 +180,8 @@ Two consequences to keep in mind:
 
 ```bash
 # 1. In the CHART repo: bump Chart.yaml, commit, push.
-#    The chart publishes on push — the overlay must never name a version
-#    that does not exist yet.
+#    The chart publishes on push; each overlay's label follows its own
+#    branch tip and is informational, not the reconcile key.
 git add charts/genieai-umbrella/Chart.yaml
 git commit -m "chore(charts): <what changed> (0.2.N+1)"
 git push
@@ -216,11 +218,11 @@ source tip disagreeing.
 
 ### Rollback
 
-Revert **both** commits (chart first or overlay first, in the same order
-as the install — the overlay must never name a version that does not
-exist), push, and reconcile. A chart rollback after the overlay has
-already moved on is the case that breaks: the overlay's version names a
-chart that no longer exists at that number.
+Revert the chart commit and push, then reconcile: the install follows the
+source branch tip, so the reverted chart is what installs. The overlay's
+label is bookkeeping and cannot break the rollback even when it still
+names the newer number — update it in the deploy repo for tidiness, but a
+chart rollback with a stale label is cosmetic, not broken.
 
 ### Relation to the release workflow
 

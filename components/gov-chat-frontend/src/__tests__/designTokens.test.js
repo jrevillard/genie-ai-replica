@@ -66,20 +66,48 @@ function vueFiles(dir, out = []) {
 // legitimately moves a count.
 const DS_DIR = path.join('components', 'ds');
 const CONFORMANCE_BASELINE = path.resolve(__dirname, 'designTokens.baseline.json');
-const SPACING_DECL = /(?<![\w-])(gap|row-gap|column-gap|padding|padding-[a-z]+|margin|margin-[a-z]+)\s*:\s*([^;{}]+);/g;
+const SPACING_DECL =
+  /(?<![\w-])(gap|grid-gap|row-gap|column-gap|padding|padding-[a-z-]+|margin|margin-[a-z-]+)\s*:\s*([^;{}]+)(?=;|})/g;
+
+/** The value with every var(...) reference removed (balanced parentheses). */
+function withoutVar(value) {
+  let out = '';
+  for (let i = 0; i < value.length;) {
+    if (value.startsWith('var(', i)) {
+      let depth = 0;
+      let j = i + 3;
+      for (; j < value.length; j += 1) {
+        if (value[j] === '(') depth += 1;
+        else if (value[j] === ')' && (depth -= 1) === 0) {
+          j += 1;
+          break;
+        }
+      }
+      i = j;
+    } else {
+      out += value[i];
+      i += 1;
+    }
+  }
+  return out;
+}
 
 /** Violation keys (with duplicates) for one component source. */
 function scanComponent(rel, src) {
   const found = [];
   if (!rel.startsWith(DS_DIR + path.sep)) {
-    found.push(...Array.from(src.matchAll(/<button\b/g), () => `${rel} :: native-button`));
+    // Comments and script strings are not markup: a template comment or a
+    // raw-HTML print view built in script must not count as a bypass.
+    const template = src.replace(/<script[^>]*>[\s\S]*?<\/script>/g, '').replace(/<!--[\s\S]*?-->/g, '');
+    found.push(...Array.from(template.matchAll(/<button\b/g), () => `${rel} :: native-button`));
   }
   for (const block of src.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)) {
-    for (const m of block[1].matchAll(SPACING_DECL)) {
+    const css = block[1].replace(/\/\*[\s\S]*?\*\//g, '');
+    for (const m of css.matchAll(SPACING_DECL)) {
       const value = m[2].trim();
       // A token reference is conformant even when it carries a px fallback;
-      // a value with no var() and a px literal is the bypass.
-      if (value.includes('var(') || !/\d+px/.test(value)) continue;
+      // any px literal left OUTSIDE a var() is the bypass.
+      if (!/\d+px/i.test(withoutVar(value))) continue;
       found.push(`${rel} :: spacing-px :: ${m[1]}: ${value}`);
     }
   }
@@ -201,6 +229,20 @@ describe('design tokens', () => {
     // A token with a px fallback is conformant; a non-spacing px is not a hit.
     expect(scanComponent('components/Widget.vue', '<style>.x { gap: var(--space-xs, 4px); }</style>')).toEqual([]);
     expect(scanComponent('components/Widget.vue', '<style>.x { width: 6px; }</style>')).toEqual([]);
+    // Not the bypass: a comment or a script-built HTML string.
+    expect(scanComponent('components/Widget.vue', '<!-- <button> -->')).toEqual([]);
+    expect(scanComponent('components/Widget.vue', '<script>const s = "<button>";</script>')).toEqual([]);
+    // Still the bypass: a logical longhand, no trailing semicolon, an
+    // uppercase unit, and a px literal beside a token.
+    expect(scanComponent('components/Widget.vue', '<style>.x { padding-block-start: 6px }</style>')).toEqual([
+      'components/Widget.vue :: spacing-px :: padding-block-start: 6px'
+    ]);
+    expect(scanComponent('components/Widget.vue', '<style>.x { gap: 4PX; }</style>')).toEqual([
+      'components/Widget.vue :: spacing-px :: gap: 4PX'
+    ]);
+    expect(scanComponent('components/Widget.vue', '<style>.x { margin: var(--space-md) 6px; }</style>')).toEqual([
+      'components/Widget.vue :: spacing-px :: margin: var(--space-md) 6px'
+    ]);
   });
 
   test('DS conformance: no new native <button> outside ds/ and no new bare px spacing', () => {

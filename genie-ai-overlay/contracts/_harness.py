@@ -88,7 +88,7 @@ def unstub_mocked_modules():
         for name in sorted(names, key=lambda n: n.count("."), reverse=True):
             try:
                 available = importlib.util.find_spec(name) is not None
-            except (ImportError, ValueError, AttributeError):
+            except Exception:  # noqa: BLE001 - a broken optional package must degrade to its stub, not abort the suite
                 available = False
             if not available:
                 sys.modules[name] = popped.pop(name)

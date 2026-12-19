@@ -600,9 +600,11 @@ class GpuTranslateBackend {
 
         // An error on the response (reset mid-body, or the timeout
         // destroying the request after headers) is unhandled otherwise and
-        // takes the process down (#2782).
+        // takes the process down (#2782). It settles through the settle
+        // wrapper: this is a settlement path like any other — the abort
+        // listener must not outlive it.
         res.on('error', (error) => {
-          reject(new Error(`vLLM service response failed: ${error.message}`));
+          rejectSettled(new Error(`vLLM service response failed: ${error.message}`));
         });
 
         res.on('end', () => {

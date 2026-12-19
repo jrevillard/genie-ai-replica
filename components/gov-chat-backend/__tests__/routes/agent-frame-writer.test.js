@@ -180,6 +180,10 @@ afterEach(() => {
   // The timeout tests set the knob inline; one cleanup owns the removal so a
   // test that forgets the tail delete cannot leak it into its neighbors.
   delete process.env.AGENT_UPSTREAM_TIMEOUT_MS;
+  // The translation-mode tests set STREAMING_TRANSLATION_ENABLED inline; the
+  // same one-cleanup rule keeps a failed assertion from leaking the flag
+  // into its neighbors (the #2939/#2972 leak class, file-wide here too).
+  delete process.env.STREAMING_TRANSLATION_ENABLED;
 });
 
 beforeEach(() => {

@@ -61,7 +61,7 @@ jest.mock('../services/head-test-service', () => ({
 // The same module OBJECT the service draws from — the spy has to land on
 // the live binding, not on a copy taken at import time.
 const nodeCrypto = require('node:crypto');
-const svc = require('../services/head-suite-service');
+const svc = require('../src/host/composition').headSuiteService;
 const frontmatterService = require('../services/frontmatter-service');
 const repositoryService = require('../services/repository-service');
 const headTestService = require('../services/head-test-service');

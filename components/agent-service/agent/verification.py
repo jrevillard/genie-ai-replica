@@ -202,10 +202,14 @@ class RetrievalLedger:
     The ledger also records what KIND of retrieval ran, which is what the
     finalize insufficiency decision reads mechanically:
 
-    * ``dispatch_count`` — every dispatched tool result, whatever its
-      outcome. The ``no_successful_retrieval`` reason never fires on a
-      zero-dispatch turn (see insufficiency_decision) — the reason is for
-      the run that DID dispatch and got nothing citable back;
+    * ``dispatch_count`` — every dispatched tool result that could produce
+      evidence: a scratch-kind tool's result is NOT counted (its
+      declaration settles nothing and cites nothing — the ledger ignores a
+      scratch tool by construction, so a turn answered through one never
+      claimed corpus evidence). The ``no_successful_retrieval`` reason
+      never fires on a zero-dispatch turn (see insufficiency_decision) —
+      the reason is for the run that DID dispatch and got nothing citable
+      back;
     * ``successful_retrievals`` — the dispatches that actually grew the
       citable entries (a success whose hits were all duplicates, or whose
       content was blank, contributed nothing and counts as none);
@@ -265,9 +269,10 @@ class RetrievalLedger:
 
     @property
     def dispatch_count(self) -> int:
-        """How many tool results were recorded — every dispatch, whatever
-        its outcome. Zero means the turn never dispatched a tool: it never
-        claimed corpus evidence."""
+        """How many evidence-capable dispatches were recorded — every
+        dispatch but a scratch-kind tool's (its declaration settles nothing
+        and cites nothing). Zero means the turn never dispatched an
+        evidence-capable tool: it never claimed corpus evidence."""
         return self._dispatch_count
 
     @property
@@ -320,7 +325,13 @@ class RetrievalLedger:
         result = payload.get("result")
         fields = self._text_fields_of(name)
         triples = retrieved_texts(fields, payload)
-        self._dispatch_count += 1
+        if self._kind_of(name) != "scratch":
+            # A scratch-kind tool settles nothing and cites nothing BY
+            # DECLARATION — its dispatch claims no corpus evidence, so it is
+            # not the dispatch the ``no_successful_retrieval`` reason keys
+            # on: a turn answered through a scratch tool must not be
+            # replaced by the insufficiency response.
+            self._dispatch_count += 1
         before = len(self._entries)
         for text, provenance, score in triples:
             if text.strip():

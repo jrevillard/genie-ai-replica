@@ -84,15 +84,21 @@ async function main() {
   await waitFor(`${KC}/realms/master`, 'Keycloak');
   await waitFor(`${DOCREPO}/health`, 'doc-repo');
 
-  // Diagnostic (temporary): the Keycloak-looking variables this container
-  // sees - names, lengths and whether the password matches the expected one
-  // (never the values: a project-level variable could hold a secret).
-  for (const key of Object.keys(process.env)
-    .filter((k) => /^(KC_|KEYCLOAK)/i.test(k))
-    .sort()) {
-    const value = process.env[key];
-    const match = key === 'KC_BOOTSTRAP_ADMIN_PASSWORD' ? ` matches=${value === ADMIN_PASSWORD}` : '';
-    console.error(`env ${key}: len=${value.length}${match}`);
+  // Diagnostic (temporary): the discovery document doc-repo consumes,
+  // fetched from the same network - which leg answers, and with what.
+  const discoveryUrl = `${KC}/realms/${REALM}/.well-known/openid-configuration`;
+  const discoveryRes = await fetch(discoveryUrl, { signal: AbortSignal.timeout(30000) }).catch((e) => e);
+  if (discoveryRes instanceof Response) {
+    const doc = await discoveryRes.json().catch(() => ({}));
+    console.error(`probe discovery: HTTP ${discoveryRes.status} issuer=${doc.issuer} jwks=${doc.jwks_uri}`);
+    if (doc.jwks_uri) {
+      const jwksRes = await fetch(doc.jwks_uri)
+        .then((r) => r.status)
+        .catch((e) => e.cause?.code || e.message);
+      console.error(`probe jwks: ${jwksRes}`);
+    }
+  } else {
+    console.error(`probe discovery: ${discoveryRes.cause?.code || discoveryRes.message}`);
   }
 
   const tok = await adminToken();

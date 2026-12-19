@@ -12,16 +12,11 @@ const { createMockDb } = require('../mocks/arango-mock');
 const { unboundValuePlaceholders, captureQueries } = require('../helpers/bind-coverage');
 const { createEvaluationContextStore } = require('../../src/adapters/arangodb/evaluation-context-store');
 
-function arangoErr(shape) {
-  const e = new Error(shape.message || 'arango');
-  Object.assign(e, shape);
-  return e;
-}
-
+const { arangoErr } = require('../helpers/arango-errors');
 describe('adapters/arangodb evaluation-context-store', () => {
-  function make() {
+  function make(replies) {
     const db = createMockDb();
-    const { issued } = captureQueries(db);
+    const { issued } = captureQueries(db, replies);
     const store = createEvaluationContextStore({ getDb: async () => db });
     return { db, issued, store };
   }
@@ -66,29 +61,25 @@ describe('adapters/arangodb evaluation-context-store', () => {
       { repo_id: 'r1', head_version: 'v3' },
       { repo_id: 'r2', head_version: null }
     ];
-    const db2 = createMockDb();
-    const cap2 = captureQueries(db2, [rows]);
-    const store2 = createEvaluationContextStore({ getDb: async () => db2 });
+    const { issued: issued2, store: store2 } = make([rows]);
     const out = await store2.headVersions(['r1', 'r2']);
     expect(out.get('r1')).toBe('v3');
     expect(out.get('r2')).toBeNull();
-    expect(unboundValuePlaceholders(cap2.issued[0].text, cap2.issued[0].bindVars)).toEqual([]);
-    expect(cap2.issued[0].bindVars).toEqual({ ids: ['r1', 'r2'] });
+    expect(unboundValuePlaceholders(issued2[0].text, issued2[0].bindVars)).toEqual([]);
+    expect(issued2[0].bindVars).toEqual({ ids: ['r1', 'r2'] });
   });
 
   test('fetchRepoDocs and fetchBoundSuites stay bind-covered and passthrough', async () => {
     const repoRows = [{ repo_id: 'r1', name: 'N' }];
     const boundRows = [{ _key: 'run1', kind: 'carrier' }];
     // two calls, two reply batches (FIFO)
-    const db2 = createMockDb();
-    const cap2 = captureQueries(db2, [repoRows, boundRows]);
-    const store2 = createEvaluationContextStore({ getDb: async () => db2 });
+    const { issued, store: store2 } = make([repoRows, boundRows]);
     await expect(store2.fetchRepoDocs()).resolves.toBe(repoRows);
     await expect(store2.fetchBoundSuites('ctx-1', ['carrier', 'experiment'])).resolves.toBe(boundRows);
-    for (const q of cap2.issued) {
+    for (const q of issued) {
       expect(unboundValuePlaceholders(q.text, q.bindVars)).toEqual([]);
     }
-    expect(cap2.issued[1].bindVars).toEqual({ id: 'ctx-1', kinds: ['carrier', 'experiment'] });
+    expect(issued[1].bindVars).toEqual({ id: 'ctx-1', kinds: ['carrier', 'experiment'] });
   });
 
   test('removeDoc deletes by id', async () => {

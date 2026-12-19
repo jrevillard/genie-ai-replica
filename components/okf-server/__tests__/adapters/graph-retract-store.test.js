@@ -11,11 +11,7 @@ const { createMockDb } = require('../mocks/arango-mock');
 const { unboundValuePlaceholders, captureQueries } = require('../helpers/bind-coverage');
 const { createGraphRetractStore } = require('../../src/adapters/arangodb/graph-retract-store');
 
-function arangoErr(errorNum) {
-  const e = new Error('arango ' + errorNum);
-  e.errorNum = errorNum;
-  return e;
-}
+const { arangoErr } = require('../helpers/arango-errors');
 
 describe('adapters/arangodb graph-retract-store', () => {
   function make() {
@@ -35,9 +31,7 @@ describe('adapters/arangodb graph-retract-store', () => {
     // absence without an errorNum (a driver-level 404): the strict
     // classifier's status fallback answers it
     db.route.mockImplementationOnce(() => {
-      const e = new Error('request failed with status code 404');
-      e.statusCode = 404;
-      throw e;
+      throw arangoErr({ statusCode: 404, message: 'request failed with status code 404' });
     });
     await expect(store.dropGraphCascade('gone')).resolves.toBe(false);
   });
@@ -46,9 +40,7 @@ describe('adapters/arangodb graph-retract-store', () => {
     const { db, store } = make();
     // the strict classifier needs the server's 'no match' message on a 404
     db.route.mockImplementationOnce(() => {
-      const e = arangoErr(404);
-      e.message = 'not found';
-      throw e;
+      throw arangoErr({ errorNum: 404, message: 'not found' });
     });
     await expect(store.dropGraphCascade('g2')).rejects.toMatchObject({ errorNum: 404 });
   });
@@ -73,10 +65,6 @@ describe('adapters/arangodb graph-retract-store', () => {
     for (const q of issued) {
       expect(unboundValuePlaceholders(q.text, q.bindVars)).toEqual([]);
       expect(q.text).toMatch(/REMOVE/);
-    }
-    // the aql templates ride positional binds: every declared value has a key
-    for (const q of issued) {
-      expect(Object.keys(q.bindVars).length).toBeGreaterThanOrEqual(1);
     }
   });
 

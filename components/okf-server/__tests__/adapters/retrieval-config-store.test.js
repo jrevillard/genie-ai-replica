@@ -11,14 +11,10 @@ const { createMockDb } = require('../mocks/arango-mock');
 const { unboundValuePlaceholders, captureQueries } = require('../helpers/bind-coverage');
 const { createRetrievalConfigStore } = require('../../src/adapters/arangodb/retrieval-config-store');
 
+const { arangoErr } = require('../helpers/arango-errors');
+
 const CONFLICT = { errorNum: 1210, statusCode: 409 };
 const REAL_FAULT = { errorNum: 400, message: 'bad request internals' };
-
-function arangoErr(shape) {
-  const e = new Error(shape.message || 'arango');
-  Object.assign(e, shape);
-  return e;
-}
 
 describe('adapters/arangodb retrieval-config-store', () => {
   test('fetchConfigDoc: the miss is null, the hit is the row, a real fault rethrows', async () => {

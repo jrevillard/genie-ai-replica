@@ -11,27 +11,26 @@
 const { createMockDb } = require('../mocks/arango-mock');
 const { unboundValuePlaceholders, captureQueries } = require('../helpers/bind-coverage');
 const { createCrawlConversionStore } = require('../../src/adapters/arangodb/crawl-conversion-store');
+const runLease = require('../../lib/run-lease');
 
 const TERMINAL = ['failed', 'served', 'cancelled'];
 
-// the real clauses' vocabulary (lib/run-lease's), stubbed to text
-function clauseStub() {
+// the REAL clauses (lib/run-lease's) — the same objects production passes
+// (src/domain/crawl-conversion/service.js), so the bind pins validate against
+// the exact AQL the store sees in production, not a hand-spelled twin
+function clauseStub(aqlFn) {
   return {
     instance: 'inst-1',
     at: '2026-12-19T00:00:00Z',
     staleBefore: '2026-12-18T00:00:00Z',
-    aql: (col, field) =>
-      `FILTER r.conversion.${field} == null OR r.conversion.${field}.instance != @instance ` +
-      'OR r.conversion.' +
-      field +
-      '.heartbeat < @staleBefore'
+    aql: aqlFn
   };
 }
 
 describe('adapters/arangodb crawl-conversion-store', () => {
-  function make() {
+  function make(replies) {
     const db = createMockDb();
-    const { issued } = captureQueries(db);
+    const { issued } = captureQueries(db, replies);
     const store = createCrawlConversionStore({ getDb: async () => db });
     return { db, issued, store };
   }
@@ -61,17 +60,24 @@ describe('adapters/arangodb crawl-conversion-store', () => {
 
   test('sweepInterrupted: the terminal enumeration + the caller lease rule ride every variant', async () => {
     const { issued, store } = make();
-    const claim = clauseStub();
-    const leaseBinds = { instance: 'inst-1', staleBefore: '2026-12-18T00:00:00Z' };
+    const staleBefore = '2026-12-18T00:00:00Z';
+    // the REAPER variant (sweepStrands): the real reap predicate binds only staleBefore
     await store.sweepInterrupted(TERMINAL, {
-      leaseClauses: [claim.aql('okf_repositories', 'lease')],
-      bindVars: leaseBinds
+      leaseClauses: [`FILTER ${runLease.leaseReapPredicate('r', 'conversion_lease')}`],
+      bindVars: { staleBefore }
     });
-    await store.sweepInterrupted(TERMINAL, { leaseClauses: [], failure: { error: 'boom' } });
+    // the HEAL variant (healStrandedConversions): the stale predicate + the held set
+    await store.sweepInterrupted(TERMINAL, {
+      leaseClauses: ['FILTER r._key NOT IN @held', `FILTER ${runLease.leaseStalePredicate('r', 'conversion_lease')}`],
+      bindVars: { staleBefore, held: ['r1'] },
+      failure: { error: 'boom' }
+    });
     expect(issued).toHaveLength(2);
     expect(issued[0].bindVars.terminal).toEqual(TERMINAL);
-    expect(issued[0].bindVars.instance).toBe('inst-1'); // the caller's lease binds merged in
+    expect(issued[0].bindVars.staleBefore).toBe(staleBefore); // the caller's lease binds merged in
+    expect(issued[0].bindVars.held).toBeUndefined();
     expect(issued[1].bindVars.failure).toEqual({ error: 'boom' });
+    expect(issued[1].bindVars.held).toEqual(['r1']);
     expect(issued[1].text).toContain('@failure'); // the caller's payload, not the canned one
     expect(issued[0].text).not.toContain('@failure');
     for (const q of issued) {
@@ -87,25 +93,21 @@ describe('adapters/arangodb crawl-conversion-store', () => {
     expect(issued[0].text).toContain('@startedAt');
     expect(unboundValuePlaceholders(issued[0].text, issued[0].bindVars)).toEqual([]);
     // a row written (RETURN 1 answered): the ownership close reports true
-    const db2 = createMockDb();
-    const cap2 = captureQueries(db2, [[1]]);
-    const store2 = createCrawlConversionStore({ getDb: async () => db2 });
+    const { issued: issued2, store: store2 } = make([[1]]);
     const replaceMode = await store2.closeConversionOwned('r1', 't0', { status: 'served' }, true);
     expect(replaceMode).toBe(true);
-    expect(cap2.issued[0].bindVars).toMatchObject({ mergeObjects: false });
+    expect(issued2[0].bindVars).toMatchObject({ mergeObjects: false });
   });
 
-  test('the lease ops bind the claim/release/renew vocabulary over the clause text', async () => {
+  test('the lease ops bind the vocabulary over the REAL run-lease clauses', async () => {
     const { issued, store } = make();
-    const claim = clauseStub();
-    const release = {
-      instance: 'inst-1',
-      aql: (col, field) => `FILTER r.repo_id == @repo_id AND r.conversion.${field}.instance == @instance`
-    };
-    const renew = clauseStub();
-    await store.leaseClaim('r1', 'lease', claim);
-    await store.leaseRelease('r1', 'lease', release);
-    await store.leaseRenew(['r1', 'r2'], 'lease', renew);
+    // the exact clause objects production passes (service.js's queueLeaseWrite)
+    const claim = clauseStub(runLease.leaseClaimAql);
+    const release = clauseStub(runLease.leaseDocReleaseAql);
+    const renew = clauseStub(runLease.leaseRenewAql);
+    await store.leaseClaim('r1', 'conversion_lease', claim);
+    await store.leaseRelease('r1', 'conversion_lease', release);
+    await store.leaseRenew(['r1', 'r2'], 'conversion_lease', renew);
     expect(issued).toHaveLength(3);
     expect(issued[0].bindVars).toEqual({
       repo_id: 'r1',
@@ -116,8 +118,13 @@ describe('adapters/arangodb crawl-conversion-store', () => {
     expect(issued[1].bindVars).toEqual({ repo_id: 'r1', instance: 'inst-1' });
     expect(issued[2].bindVars.repos).toEqual(['r1', 'r2']);
     for (const q of issued) {
+      // the real clauses' declared placeholders are exactly what the store binds
       expect(unboundValuePlaceholders(q.text, q.bindVars)).toEqual([]);
     }
+    // the claim targets the leased doc by key (the production shape)
+    expect(issued[0].text).toContain('@repo_id');
+    expect(issued[0].text).toContain('@instance');
+    expect(issued[2].text).toContain('@repos');
   });
 
   test('the arm registry round-trips through okf_conversion_arms; a missing arm removes quietly', async () => {

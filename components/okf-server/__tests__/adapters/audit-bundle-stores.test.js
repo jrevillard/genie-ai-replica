@@ -12,24 +12,25 @@ const { createAuditStore, COLLECTION } = require('../../src/adapters/arangodb/au
 const { createBundleRows, META } = require('../../src/adapters/arangodb/bundle-rows');
 
 describe('adapters/arangodb audit-store', () => {
-  test('append saves onto okf_audit_logs (the rename contract)', async () => {
+  test('append saves onto the renamed audit collection (the 2026-08-31 rename contract)', async () => {
     const db = createMockDb();
     const store = createAuditStore({ getDb: async () => db });
     const row = { ts: '2026-12-19T00:00:00Z', actor: 'sub-1', action: 'repo.create', repo_id: 'r1' };
     await store.append(row);
+    // the exported constant IS the collection the write landed in — one fact
     expect(COLLECTION).toBe('okf_audit_logs');
-    const stored = Object.values(db._stores['okf_audit_logs']);
+    const stored = Object.values(db._stores[COLLECTION]);
     expect(stored).toHaveLength(1);
     expect(stored[0]).toMatchObject(row);
   });
 
-  test('listByRepo queries okf_audit_logs with repo + limit bound', async () => {
+  test('listByRepo queries the audit collection with repo + limit bound', async () => {
     const db = createMockDb();
     const { issued } = captureQueries(db);
     const store = createAuditStore({ getDb: async () => db });
     await store.listByRepo({ repoId: 'r1', limit: 25 });
     expect(issued).toHaveLength(1);
-    expect(issued[0].text).toContain('okf_audit_logs');
+    expect(issued[0].text).toContain(COLLECTION);
     expect(unboundValuePlaceholders(issued[0].text, issued[0].bindVars)).toEqual([]);
     expect(issued[0].bindVars).toEqual({ rid: 'r1', limit: 25 });
   });
@@ -60,7 +61,7 @@ describe('adapters/arangodb bundle-rows', () => {
     await expect(store.fetchConceptRows('repo-9')).resolves.toBe(rows);
     expect(META).toBe('okf_concepts_meta');
     expect(issued).toHaveLength(1);
-    expect(issued[0].text).toContain('okf_concepts_meta');
+    expect(issued[0].text).toContain(META);
     expect(unboundValuePlaceholders(issued[0].text, issued[0].bindVars)).toEqual([]);
     expect(issued[0].bindVars).toEqual({ repo_id: 'repo-9' });
   });

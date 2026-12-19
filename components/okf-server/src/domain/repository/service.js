@@ -845,7 +845,7 @@ function createRepositoryService(deps) {
         // OKF_DELETE_GRACE_HOURS lazily (a value staged after the shim
         // builds still applies — the service-token env convention); the
         // domain only parses it.
-        const graceHoursParsed = parseInt(deps.deleteGraceHours ? deps.deleteGraceHours() : '168', 10);
+        const graceHoursParsed = parseInt(deps.deleteGraceHours && deps.deleteGraceHours(), 10);
         const graceHours = Number.isFinite(graceHoursParsed) && graceHoursParsed >= 0 ? graceHoursParsed : 168;
         const now = deps.clock ? deps.clock() : new Date();
         const ts = isoUtc(now);

@@ -3,37 +3,43 @@
 // SPDX-License-Identifier: Apache-2.0
 // The adapter call-shape pin (#2899): every VALUE placeholder a query text
 // declares (`@name`, single sigil) must have a bindVars entry under `name` —
-// the engine refuses the query otherwise ("no value specified for declared
-// bind parameter"), and until the direct suites existed nothing read the
-// binds: the through-shim mocks routed by statement text, so an unbound
-// placeholder passed green and threw only in production (the concept-rename
-// `@new` bug is exactly this class).
+// the engine refuses the query otherwise, and until the direct suites existed
+// nothing read the binds: the through-shim mocks routed by statement text, so
+// an unbound placeholder passed green and threw only in production (the
+// concept-rename `@new` bug is exactly this class).
 //
-// The COLLECTION placeholders (`@@col` → key `@col`) have their own checker
-// living in the mock (missingCollectionBindParams) — the engine refuses
-// those with a different message and the mock already reproduces it.
+// The EXTRACTION lives once, in the mock (`missingValueBindParams` — beside
+// its `@@collection` sibling, per the mock header's own principle); the mock's
+// defaultQuery refuses uncovered binds for EVERY suite that rides it, and the
+// functions here keep the per-op capture+assert form for the direct suites
+// (which replace db.query with the capture and bypass defaultQuery). The
+// COLLECTION placeholders (`@@col` → key `@col`) have their own checker in
+// the mock — a collection placeholder is not a value placeholder.
+
+const { missingValueBindParams } = require('../mocks/arango-mock');
 
 /**
  * The VALUE placeholders a query text declares, deduplicated, in first-seen
- * order. `@@col` is skipped (the lookbehind): a collection placeholder is
- * not a value placeholder.
+ * order. String literals are stripped first (the engine does not read binds
+ * inside `'a@b.c'`).
  * @param {string} queryText
  * @returns {string[]} placeholder names, without the sigil
  */
 function valuePlaceholders(queryText) {
-  return [...new Set([...String(queryText || '').matchAll(/(?<!@)@([A-Za-z_][A-Za-z0-9_]*)/g)].map((m) => m[1]))];
+  const stripped = String(queryText || '').replace(/'(?:[^'\\]|\\.)*'/g, "''");
+  return [...new Set([...stripped.matchAll(/(?<!@)@([A-Za-z_][A-Za-z0-9_]*)/g)].map((m) => m[1]))];
 }
 
 /**
  * The declared placeholders the given bindVars do NOT cover — the set the
- * engine would refuse the query over. Suites assert `toEqual([])`.
+ * engine would refuse the query over. Suites assert `toEqual([])`; the same
+ * check runs for every mock-ridden suite inside defaultQuery itself.
  * @param {string} queryText
  * @param {object} bindVars
  * @returns {string[]}
  */
 function unboundValuePlaceholders(queryText, bindVars) {
-  const vars = bindVars || {};
-  return valuePlaceholders(queryText).filter((name) => !Object.prototype.hasOwnProperty.call(vars, name));
+  return missingValueBindParams(queryText, bindVars);
 }
 
 /**
@@ -51,12 +57,28 @@ function unboundValuePlaceholders(queryText, bindVars) {
 function captureQueries(mockDb, replies = []) {
   const issued = [];
   mockDb.query.mockImplementation(async (q, bindVars) => {
-    const text = typeof q === 'string' ? q : q && q.query ? String(q.query) : '';
-    const vars = q && q.query ? q.bindVars : bindVars;
-    issued.push({ text, bindVars: vars });
+    const shape = queryShapeOf(q, bindVars);
+    issued.push(shape);
     return { all: async () => (replies.length ? replies.shift() : []) };
   });
   return { issued };
 }
 
-module.exports = { valuePlaceholders, unboundValuePlaceholders, captureQueries };
+/**
+ * The ONE two-form unwrap (a raw text + binds pair vs the `{query, bindVars}`
+ * object form arangojs templates carry) — the same reading defaultQuery does;
+ * shared here so a suite pinning the raw call shape need not re-spell it.
+ * @param {string|object} q - the first db.query argument
+ * @param {object} [bindVars] - the second db.query argument (two-arg form)
+ * @returns {{text: string, bindVars: object, firstArgIsString: boolean}}
+ */
+function queryShapeOf(q, bindVars) {
+  const firstArgIsString = typeof q === 'string';
+  return {
+    text: firstArgIsString ? q : q && q.query ? String(q.query) : '',
+    bindVars: firstArgIsString ? bindVars : q && q.bindVars,
+    firstArgIsString
+  };
+}
+
+module.exports = { valuePlaceholders, unboundValuePlaceholders, captureQueries, queryShapeOf };

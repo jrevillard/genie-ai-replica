@@ -10,7 +10,7 @@
 // AQL declared @new while binding new_id — the unbound-placeholder bug this
 // suite exists to catch (#2899's motivating class).
 const { createMockDb } = require('../mocks/arango-mock');
-const { unboundValuePlaceholders, captureQueries } = require('../helpers/bind-coverage');
+const { unboundValuePlaceholders, captureQueries, queryShapeOf } = require('../helpers/bind-coverage');
 const { createConceptDedupStore } = require('../../src/adapters/arangodb/concept-dedup-store');
 const { createConceptRenameStore } = require('../../src/adapters/arangodb/concept-rename-store');
 
@@ -21,12 +21,13 @@ describe('adapters/arangodb concept-dedup-store', () => {
     const db = createMockDb();
     const { issued } = captureQueries(db);
     const rawCalls = [];
+    // The sanctioned wrapper (helpers/bind-coverage.js jsdoc): the capture
+    // stays the owner; this layer only records the RAW call shapes — the
+    // two-argument vs object form the dedup store carries deliberately.
+    const base = db.query.getMockImplementation();
     db.query.mockImplementation(async (q, bindVars) => {
-      rawCalls.push({ firstArgIsString: typeof q === 'string', bindVars });
-      const text = typeof q === 'string' ? q : q && q.query;
-      const vars = typeof q === 'string' ? bindVars : q && q.bindVars;
-      issued.push({ text, bindVars: vars });
-      return { all: async () => [] };
+      rawCalls.push(queryShapeOf(q, bindVars));
+      return base(q, bindVars);
     });
     const store = createConceptDedupStore({ getDb: async () => db, eligibleRow: ELIGIBLE });
     return { db, issued, rawCalls, store };

@@ -175,6 +175,16 @@ function createMockDb() {
     if (missing.length) {
       return Promise.reject(new Error(`no value specified for declared bind parameter '${missing[0]}'`));
     }
+    // The VALUE bind parameter gets the same treatment (#2899, W-A153 review):
+    // a query text declaring `@name` with no `name` key in the binds is
+    // REFUSED, the way the engine refuses it — the concept-rename `@new` bug
+    // rode exactly this class through every suite green because nothing read
+    // the binds. Both refusals live HERE, once, so the mock and the suites
+    // that pin the contract cannot drift apart (the header's own principle).
+    const missingValues = missingValueBindParams(text, vars);
+    if (missingValues.length) {
+      return Promise.reject(new Error(`no value specified for declared bind parameter '${missingValues[0]}'`));
+    }
     // A BARE `FOR x IN @@coll ... RETURN x` scan really scans the store, so
     // a LIST endpoint's rows are the ones it saved. `SORT ... created_at DESC`
     // really sorts. A query with a FILTER is NOT executed here — the mock
@@ -274,4 +284,26 @@ function missingCollectionBindParams(text, bindVars) {
   return missing;
 }
 
-module.exports = { createMockDb, missingCollectionBindParams };
+/**
+ * The VALUE-bind counterpart (#2899): the `@name` placeholders a query text
+ * declares (single sigil, NOT inside a string literal) that the binds do not
+ * cover. String literals are stripped first — the engine does not read binds
+ * inside `'a@b.c'`, so an email literal must not read as a placeholder.
+ * Exported once here so the bind-coverage helper and this refusal cannot
+ * drift apart (the same principle as missingCollectionBindParams).
+ *
+ * @param {string} text - the AQL
+ * @param {object} bindVars - the bind variables as the caller passed them
+ * @returns {string[]} the uncovered placeholder names, without the sigil
+ */
+function missingValueBindParams(text, bindVars) {
+  const vars = bindVars || {};
+  const stripped = String(text || '').replace(/'(?:[^'\\]|\\.)*'/g, "''");
+  const missing = [];
+  for (const m of stripped.matchAll(/(?<!@)@([A-Za-z_][A-Za-z0-9_]*)/g)) {
+    if (!Object.prototype.hasOwnProperty.call(vars, m[1]) && !missing.includes(m[1])) missing.push(m[1]);
+  }
+  return missing;
+}
+
+module.exports = { createMockDb, missingCollectionBindParams, missingValueBindParams };

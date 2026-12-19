@@ -1885,6 +1885,131 @@ def test_a_cancelled_resumed_run_leaves_the_pause_decidable(tmp_path):
     assert pause_id not in store.consumed  # re-armed: the pause is decidable again
 
 
+def test_a_second_cancellation_during_the_outcome_wait_still_re_arms(tmp_path):
+    """#2926: the gate's interrupted-consume guard waits (shielded) for the
+    in-flight consume outcome before re-arming. A SECOND cancellation while
+    that wait is parked must not skip the re-arm — the guard re-awaits the
+    same consume task, so a consume that commits afterwards is undone and
+    the pause stays decidable. MUTATION GATE: collapsing the outcome wait
+    back to a single shielded await reds THIS pin — the second cancellation
+    lands inside that await, the guard answers outcome=False, and the
+    record strands consumed until the TTL erasure."""
+    consume_started = asyncio.Event()
+    release_consume = asyncio.Event()
+
+    class HangingConsumeStore(FakePauseStore):
+        async def consume(self, pause_id, nonce):
+            consume_started.set()
+            await release_consume.wait()
+            return await super().consume(pause_id, nonce)
+
+    model = ScriptedLoopModel((ModelTurn(content="never reached"),))
+    store = HangingConsumeStore()
+    orchestrator, _ = _resume_orchestrator(model, tmp_path, pause_store=store)
+    pause_id = stored_pause(store)
+    request = _resume(pause_id, [{"call_index": 0, "approve": True}])
+
+    async def scenario():
+        task = asyncio.ensure_future(orchestrator.resume_segment(request))
+        await consume_started.wait()
+        task.cancel()  # the first cancellation: the caller's death mid-consume
+        await asyncio.sleep(0.05)  # the guard parks on the shielded outcome wait
+        task.cancel()  # the SECOND cancellation: the razor window
+        await asyncio.sleep(0.05)
+        release_consume.set()  # the consume commits after both cancellations
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(scenario())
+
+    assert pause_id not in store.consumed  # re-armed: the pause is decidable again
+
+
+def test_a_lost_consume_race_after_cancellation_is_never_unconsumed(tmp_path):
+    """The gate's consume can legitimately complete FALSE: this call lost
+    the racing pair, the racing winner consumed the record and its resume
+    is executing. A cancelled handler whose outcome wait observes that
+    False must NOT re-arm — an unconsume would un-arm a single-use record
+    the winner owns. MUTATION GATE: a helper that reports the outcome as a
+    constant truthy value (dropping the store's False) reds THIS pin — the
+    guard would unconsume the racing winner's record."""
+    consume_started = asyncio.Event()
+    release_consume = asyncio.Event()
+
+    class LosingConsumeStore(FakePauseStore):
+        async def consume(self, pause_id, nonce):
+            consume_started.set()
+            await release_consume.wait()
+            # The racing winner's write lands while OURS hangs on the
+            # to_thread worker; our conditional write then matches nothing.
+            self.consumed.add(pause_id)
+            return False
+
+    model = ScriptedLoopModel((ModelTurn(content="never reached"),))
+    store = LosingConsumeStore()
+    orchestrator, _ = _resume_orchestrator(model, tmp_path, pause_store=store)
+    pause_id = stored_pause(store)
+    request = _resume(pause_id, [{"call_index": 0, "approve": True}])
+
+    async def scenario():
+        task = asyncio.ensure_future(orchestrator.resume_segment(request))
+        await consume_started.wait()
+        task.cancel()  # the caller's death mid-consume
+        await asyncio.sleep(0.05)  # the guard parks on the shielded outcome wait
+        release_consume.set()  # the consume resolves: this call lost the race
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(scenario())
+
+    assert pause_id in store.consumed  # the winner's consumption stands; no re-arm touched it
+
+
+def test_rearm_pause_survives_a_cancellation_storm(tmp_path):
+    """The cancelled-run handler and the stream teardown net call
+    ``rearm_pause`` while an unwind is in flight, and both catch only
+    ``Exception`` — a cancellation DELIVERED during the unconsume wait
+    must not escape ``rearm_pause`` the way a bare shield would, leaving
+    the re-arm unobserved with the write possibly dropped at loop close.
+    MUTATION GATE: routing the unconsume back through a bare
+    ``asyncio.shield`` reds THIS pin — the first delivered cancellation
+    raises out of ``rearm_pause`` while the unconsume is still in flight,
+    and the pause strands consumed until the TTL erasure."""
+    unconsume_started = asyncio.Event()
+    release_unconsume = asyncio.Event()
+
+    class HangingUnconsumeStore(FakePauseStore):
+        async def unconsume(self, pause_id, nonce):
+            unconsume_started.set()
+            await release_unconsume.wait()
+            return await super().unconsume(pause_id, nonce)
+
+    model = ScriptedLoopModel((ModelTurn(content="never reached"),))
+    store = HangingUnconsumeStore()
+    orchestrator, _ = _resume_orchestrator(model, tmp_path, pause_store=store)
+    pause_id = stored_pause(store)
+    request = _resume(pause_id, [{"call_index": 0, "approve": True}])
+
+    async def scenario():
+        # The gate consumed the record and handed back the VALIDATED
+        # segment: the unwind's re-arm rides exactly what a real resumed
+        # run carries.
+        resumed = await orchestrator.resume_segment(request)
+        assert pause_id in store.consumed
+        rearm = asyncio.ensure_future(orchestrator.rearm_pause(resumed))
+        await unconsume_started.wait()
+        rearm.cancel()  # the unwind's first cancellation delivery
+        await asyncio.sleep(0.05)  # the re-arm parks on the shielded wait
+        rearm.cancel()  # the storm's second delivery
+        await asyncio.sleep(0.05)
+        release_unconsume.set()
+        return await rearm
+
+    assert asyncio.run(scenario()) is True
+
+    assert pause_id not in store.consumed  # re-armed through the storm: the pause is decidable again
+
+
 def test_a_gate_bypassing_run_call_is_the_loud_miswire(tmp_path):
     """A caller that passes a resume body WITHOUT the gate's segment (the
     second run surface, a future test) is a mis-wire: the run REFUSES

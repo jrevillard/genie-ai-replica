@@ -1058,6 +1058,8 @@ module.exports = (queryService) => {
         return;
       }
       if (error.statusCode === 401) {
+        // A typed auth refusal (the bearer is invalid or expired): its own
+        // message is the client's to read.
         res.status(401).json({ error: 'UNAUTHENTICATED', message: error.message });
       } else if (error.statusCode && error.code) {
         res.status(error.statusCode).json({ error: error.code, message: error.message });
@@ -1386,7 +1388,13 @@ module.exports = (queryService) => {
       const query = await queryService.createQuery(queryData, { authorization: req.headers.authorization }, options);
       res.status(201).json(query);
     } catch (error) {
-      logger.error(`Error creating query: ${error.message}`, { stack: error.stack });
+      // A caller error is an expected outcome, not a fault: the admin
+      // error-rate tile counts ERROR lines.
+      if (isClientError(error)) {
+        logger.warn(`Error creating query: ${error.message}`);
+      } else {
+        logger.error(`Error creating query: ${error.message}`, { stack: error.stack });
+      }
       // Review 2026-10-29 round 3: a bearer failure caught while resolving the
       // OKF fan-out posture (OkfAuthzUnauthorizedError, statusCode 401)
       // propagates — the same error already maps to 401 on the streaming path;
@@ -1416,6 +1424,12 @@ module.exports = (queryService) => {
       // carries `body`, never `code`).
       if (error.statusCode && error.code) {
         return res.status(error.statusCode).json({ error: error.code, message: error.message });
+      }
+      // A CALLER error without a machine code (a ValidationError): it names
+      // what the caller must fix, so it keeps its own status and message.
+      // No query id exists yet: the failure precedes the query's creation.
+      if (respondTypedError(res, error, 'QueryService.create_query_client_error')) {
+        return;
       }
       respondInternalError(res);
     }

@@ -207,6 +207,24 @@ class TestEmbedFailureClassification:
         assert cap == 4096
         assert measured == 5000
 
+    def test_multi_line_body_classifies(self):
+        # The aggregated exception body may wrap the markers across lines: a
+        # newline can land between any two words of the endpoint's message.
+        # The classifier must still answer the class, the cap and the
+        # measured length — a raw-dump fallback here is the silent loss the
+        # classification exists to prevent.
+        tei = (
+            "HfHubHTTPError: 422 Client Error: Unprocessable Entity for url: .../embed\n"
+            "Input validation error: `inputs` must have less than\n512 tokens.\nGiven: 516"
+        )
+        assert dp_module.classify_embed_failure(tei) == ("embed_input_too_long", 512, 516)
+        vllm = (
+            "BadRequestError: Error code: 400\n"
+            "This model's maximum context length is 4096 tokens.\n"
+            "However, you requested 5000 tokens in the input."
+        )
+        assert dp_module.classify_embed_failure(vllm) == ("embed_input_too_long", 4096, 5000)
+
     def test_unrelated_failure_answers_none(self):
         assert dp_module.classify_embed_failure("connection reset by peer") == (None, None, None)
 

@@ -602,22 +602,29 @@ const userProvisioningService = {
     // iss_sub, so the read and the keyed write agree on which document.
     let targetUser = await provisioningStoreFor(db).findByIdentity(issSub);
 
-    const isReactivation = !!targetUser && targetUser.deleted === true;
+    let isReactivation = !!targetUser && targetUser.deleted === true;
     if (isReactivation) {
       const refused = await gateReactivation(authContext, issSub, targetUser, epochAtStart, 'Reactivation');
       if (refused) {
         return refused;
       }
-      // No reactivation log here: the one 'User re-activated' line lives in
-      // the end-of-run classification, after the write commits — a gate-time
-      // line would claim a reactivation the write below may never commit.
+      // No audit line HERE: the claim must wait for the write outcome — a
+      // stacked 1210 race can end this run on an ACTIVE target whose
+      // re-targeted write reactivates nothing, and a gate-time line would
+      // over-claim exactly like the stale-flag bug #2935 fixed. The
+      // end-of-run classification logs the reactivation when the run
+      // completes with a landed write; a #1440 erasure inside the window
+      // returns at the tombstone instead, where the removal line is the
+      // audit of record.
     }
 
     // Whether a recovery arm rediscovered a soft-deleted document and its
     // reactivation gate PASSED (#2889): the updateDoc below must then carry
     // the reactivation fields though the FIRST read named nothing, and the
-    // end-of-run classification must log the reactivation — the one
-    // 'User re-activated' line, first-read and recovery arms alike.
+    // end-of-run classification must log the reactivation. It is tracked
+    // SEPARATELY from isReactivation because the recovery gate below skips
+    // only on FIRST-read provenance — a claim from a migration arm does not
+    // suppress a later recovery gate on a newly-deleted target.
     let raceReactivation = false;
 
     // Migrate legacy user: if a user without iss_sub shares the same email,
@@ -757,6 +764,19 @@ const userProvisioningService = {
         }
         Object.assign(updateDoc, REACTIVATION_FIELDS);
         raceReactivation = true;
+      } else if ((raceReactivation || isReactivation) && !(targetUser && targetUser.deleted === true)) {
+        // The stacked second race (#2935 + the first-read sibling): a stale
+        // reactivation prediction — the raceReactivation flag an EARLIER arm
+        // set on a soft-deleted target, or the first-read gate's
+        // isReactivation — and THIS recovery's re-read names an ACTIVE
+        // document or nothing at all, so the re-targeted write reactivates
+        // nothing. Clear the stale flag so the end-of-run audit log claims
+        // only reactivations that happened. The reactivation fields already
+        // merged into updateDoc are idempotent no-ops on a never-deleted
+        // document (and unused on the INSERT fall-through), so only the
+        // audit trail needs the correction.
+        raceReactivation = false;
+        isReactivation = false;
       }
       result = await write();
     }
@@ -797,13 +817,12 @@ const userProvisioningService = {
       _cache.set(issSub, { user, expiresAt: Date.now() + CACHE_TTL_MS });
     }
 
-    // Log differentiated events. The reactivation line rides the committed
-    // write — it fires only once the result stands (the write succeeded and
-    // the tombstone re-check did not remove it), never at the gates. A
-    // created flag means the write INSERTed a fresh document — a removed
-    // identity re-provisioned, not a reactivation — so 'User provisioned'
-    // is the honest line there.
-    if ((isReactivation || raceReactivation) && !result.created) {
+    // Log differentiated events — the reactivation claim fires ONLY here,
+    // after a write landed: either a recovery arm reactivated a rediscovered
+    // document (raceReactivation) or the first read named a soft-deleted
+    // document and the run's writes carried it to active (isReactivation —
+    // cleared above when a stacked race's re-read names a live target).
+    if (raceReactivation || isReactivation) {
       logger.info(`[UserProvisioning] User re-activated: ${issSub}`);
     } else if (result.created) {
       logger.info(`[UserProvisioning] User provisioned: ${issSub}`);

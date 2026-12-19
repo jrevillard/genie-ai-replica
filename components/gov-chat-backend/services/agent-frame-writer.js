@@ -429,14 +429,18 @@ async function proxyAgentRun({
     // client disconnect (a phantom one: the client is reading the refusal)
     // and logs it as such.
     streamFinished = true;
+    // ONE log line for every upstream-request failure, whatever branch
+    // answers the client: the transport text (it can name the agent
+    // service's internal host and port) stays here for the operator, masked
+    // from the client bodies below, and a time-to-headers outage — a storm
+    // of 504s with no response body — stays correlatable in the log. The
+    // code tells the timeout abort apart from a connect failure or a
+    // cancelled wait.
+    logger.error('AgentFrameWriter.upstream_request_failed', { queryId, error: error?.message, code: error?.code });
     if (error?.code === 'ECONNABORTED' || error?.code === 'ERR_CANCELED') {
       res.status(504).json({ error: 'AGENT_SERVICE_UNAVAILABLE', message: AGENT_SERVICE_TIMEOUT_MESSAGE });
       return;
     }
-    logger.error('AgentFrameWriter.upstream_request_failed', { queryId, error: error?.message });
-    // The transport text is the BFF's own upstream diagnostic (it can name
-    // the agent service's internal host and port): masked here, kept in the
-    // log line above.
     res.status(502).json({ error: 'AGENT_SERVICE_UNAVAILABLE', message: AGENT_SERVICE_UNAVAILABLE_MESSAGE });
     return;
   }

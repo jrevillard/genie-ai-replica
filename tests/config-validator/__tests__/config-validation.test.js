@@ -4470,6 +4470,7 @@ describe('the jest worker-memory cap contract (#1419)', () => {
       'test:backend',
       'test:backend-arango',
       'test:doc-repo',
+      'test:docrepo-dataprep',
       'test:frontend',
       'test:okf-server'
     ]);
@@ -4557,17 +4558,21 @@ describe('the jest worker-memory cap contract (#1419)', () => {
   test('every test-runner-looking CI command is matched or pinned (#1676)', () => {
     const looking = commandsOf(ciBlocks()).filter((cmd) => TEST_RUNNER_LOOKING.test(cmd));
     // The guard must SEE the class it protects: today's population is the
-    // four materialized template lines, the arango npx jest line,
-    // config:validate's two lines, and the pinned reader (~8 commands).
+    // four materialized template lines, the two hand-rolled single-file
+    // npx jest lines (test:backend-arango and test:docrepo-dataprep),
+    // config:validate's two lines, and the two pinned report readers
+    // (10 commands).
     // The floor guards catastrophic extraction breakage, not per-line
     // drift — individual lines are pinned by the owner-set and exempt-jobs
     // inventories above.
     expect(looking.length).toBeGreaterThanOrEqual(5);
-    // Nothing outside the matcher's vocabulary except the pinned reader.
+    // Nothing outside the matcher's vocabulary except the pinned readers.
     expect(looking.filter((cmd) => !JEST_INVOCATION.test(cmd) && !isJestReportReader(cmd))).toEqual([]);
-    // The pin is not vacuous: exactly the report reader of
-    // test:backend-arango rides the exemption today.
-    expect(looking.filter((cmd) => isJestReportReader(cmd))).toHaveLength(1);
+    // The pin is not vacuous: exactly the report readers ride the
+    // exemption today — test:backend-arango's and test:docrepo-dataprep's,
+    // the two single-file jest jobs carrying the same numPassedTests
+    // anti-skip guard.
+    expect(looking.filter((cmd) => isJestReportReader(cmd))).toHaveLength(2);
   });
 
   test('an exotic runner spelling is looking-but-unmatched (#1676)', () => {
@@ -4593,6 +4598,34 @@ describe('the jest worker-memory cap contract (#1419)', () => {
     // alternative would otherwise pass every suite silently.
     expect(TEST_RUNNER_LOOKING.test('npm run test')).toBe(true);
     expect(JEST_INVOCATION.test('npm run test')).toBe(true);
+  });
+});
+
+// --- chart:lint runs the tool-catalog gate and its pytest sibling (#2854) ---
+// The gate's body lives in scripts/ci/agent-tool-catalog-check.py, and its
+// proof is the pytest sibling chart:lint runs right after it (the
+// arango-credential-check pattern). Before #2854 the block lived inline in
+// the job and a config-validator test pinned its presence by block
+// extraction; the promotion moved the body out of .gitlab-ci.yml, so the
+// pin moves to the INVOCATION: the gate's local pytest drives the script
+// directly and cannot see whether chart:lint still calls it. A dropped or
+// renamed invocation would otherwise leave chart:lint green with no
+// declaration-discipline audit at all.
+describe('chart:lint runs the tool-catalog gate and its pytest sibling (#2854)', () => {
+  // The real CI file through the same extractor the shell gates use.
+  const ciBlocks = () => {
+    const content = fs.readFileSync(path.join(ROOT, '.gitlab-ci.yml'), 'utf-8');
+    const { blocks, errors } = extractCiShellBlocks(content);
+    expect(errors).toEqual([]);
+    return blocks;
+  };
+
+  test('the chart:lint job invokes the gate and its pytest sibling', () => {
+    const scriptCmds = ciBlocks()
+      .filter((b) => b.owner === 'chart:lint')
+      .flatMap((b) => b.text.split('\n').map((line) => line.trim()));
+    expect(scriptCmds).toContain('python3 scripts/ci/agent-tool-catalog-check.py');
+    expect(scriptCmds).toContain('python3 -m pytest scripts/ci/test_agent_tool_catalog_check.py -q');
   });
 });
 

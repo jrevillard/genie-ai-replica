@@ -120,6 +120,70 @@ describe('conversation store — agent pause', () => {
       expect(() => store.commit('conversation/agentPauseFrame', PAUSE_FRAME)).not.toThrow();
       expect(lastMessage(store).agentPause).toBeUndefined();
     });
+
+    it('an id-less frame mounts no card and marks the turn interrupted (#2944)', async () => {
+      // Production mutation flipped red: an id-less frame can never be
+      // decided (every decision endpoint is keyed by the pause id), so
+      // mounting the card is a permanently-dead surface (#2933) — and
+      // letting the stream settle it as a normal completion leaves a
+      // truncated partial answer with no error row and no Retry (#2944).
+      const store = createStoreWithConversation();
+      const callbacks = await startStream(store);
+      store.commit('conversation/appendChunk', 'partial ');
+      callbacks.onAgentPause({ ...PAUSE_FRAME, pauseId: undefined });
+      const msg = lastMessage(store);
+      expect(msg.agentPause).toBeUndefined();
+      // The interrupted marker, live: the message reads as errored (the
+      // error row + Retry affordance render from it) and the partial
+      // answer the user was reading stays.
+      expect(msg.isError).toBe(true);
+      expect(msg.isStreaming).toBe(false);
+      expect(msg.content).toBe('partial ');
+      expect(store.state.conversation.conversations[store.state.conversation.openId].isStreaming).toBe(false);
+      // The stream's own terminal still lands after the pause: the turn
+      // must stay interrupted through it, never flip back to a
+      // completion.
+      callbacks.onDone({ queryId: 'q-turn-1' });
+      expect(lastMessage(store).isError).toBe(true);
+    });
+
+    it('an id-less frame drops a previously mounted card — an interrupted turn keeps no decidable surface', async () => {
+      // The malformed-frame twin of the abort posture (markInterrupted +
+      // abandonAgentPause): a second, id-less frame in the same turn ends
+      // the turn interrupted; the card an earlier frame mounted must not
+      // stay decidable beside the error row.
+      const store = createStoreWithConversation();
+      const callbacks = await startStream(store);
+      callbacks.onAgentPause(PAUSE_FRAME);
+      expect(lastMessage(store).agentPause).toBeDefined();
+      callbacks.onAgentPause({ ...PAUSE_FRAME, pauseId: undefined });
+      expect(lastMessage(store).agentPause).toBeUndefined();
+      expect(lastMessage(store).isError).toBe(true);
+    });
+
+    it('an id-less frame aborts the live stream, the way the abort does', async () => {
+      // The interruption releases the send guard (entry.isStreaming=false)
+      // before the stream's own terminal lands: were the stream left
+      // alive, its `done` could commit onto a turn the user starts in
+      // that gap (the old queryId stamped on the new placeholder). The
+      // undecidable frame kills the controller, exactly like abortStream.
+      const store = createStoreWithConversation();
+      const callbacks = await startStream(store);
+      callbacks.onAgentPause({ ...PAUSE_FRAME, pauseId: undefined });
+      const controller = mockSubmitQueryStream.mock.results.at(-1).value;
+      expect(controller.abort).toHaveBeenCalledTimes(1);
+    });
+
+    it('a whitespace-only pause id is undecidable too', async () => {
+      // " " strings through the decision endpoints as %20 and serves
+      // nothing: the same dead surface a missing id would mount.
+      const store = createStoreWithConversation();
+      const callbacks = await startStream(store);
+      callbacks.onAgentPause({ ...PAUSE_FRAME, pauseId: '   ' });
+      const msg = lastMessage(store);
+      expect(msg.agentPause).toBeUndefined();
+      expect(msg.isError).toBe(true);
+    });
   });
 
   describe('the decision action', () => {
@@ -280,6 +344,26 @@ describe('conversation store — agent pause', () => {
           code: 'PAUSE_EXPIRED'
         })
       );
+      expect(store.state.conversation.agentPauseDeciding).toBe(false);
+    });
+
+    it('abortStream during the deciding window clears the flag — the aborted POST settles silently', async () => {
+      // Production bug flipped red: abortStream also kills the decision
+      // POST inside the deciding window, and the service's catch swallows
+      // the AbortError before any callback — the flag has no other
+      // terminal. Full invariant: the abortStream comment in
+      // store/modules/conversation.js.
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      store.dispatch('conversation/decideAgentPause', {
+        queryId: 'q-turn-1',
+        pauseId: 'pause-1',
+        decision: { call_index: 0, approve: true }
+      });
+      expect(store.state.conversation.agentPauseDeciding).toBe(true);
+
+      store.dispatch('conversation/abortStream');
+
       expect(store.state.conversation.agentPauseDeciding).toBe(false);
     });
 

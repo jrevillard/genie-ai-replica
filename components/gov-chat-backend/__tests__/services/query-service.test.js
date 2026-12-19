@@ -848,6 +848,12 @@ describe('QueryService', () => {
       const data = createMockQueryData();
       delete data.userId;
       await expect(queryService.createQuery(data)).rejects.toThrow('Missing required query data');
+      // TYPED (a caller error): the route renders it by class, so the type
+      // and its 400 are the contract, not just the message.
+      await expect(queryService.createQuery(data)).rejects.toMatchObject({
+        name: 'ValidationError',
+        statusCode: 400
+      });
     });
 
     it('should throw when sessionId is missing', async () => {

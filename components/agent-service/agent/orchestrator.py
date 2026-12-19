@@ -1400,14 +1400,8 @@ class RequestOrchestrator:
                 try:
                     rearmed = await self.rearm_pause(resumed)
                     if rearm_note is not None and rearmed:
-                        # The handler's re-arm LANDED (the flip is committed,
-                        # the record is decidable): the stream's teardown net
-                        # must stand down (#2855) — its second unconsume
-                        # could otherwise flip a FRESH consume a retry
-                        # decision made in the unwind's gap. Every unsettled
-                        # outcome (a raised failure, a False: matched nothing
-                        # or the write's outcome unobserved) leaves the note
-                        # unset — the net is the designated fallback.
+                        # LANDED: the net stands down (#2855 — the flag's
+                        # contract and the unsettled outcomes live on RearmNote).
                         rearm_note.handler_rearmed = True
                     if rearmed:
                         logger.info("the cancelled resumed run re-armed its pause (the decision stays decidable)")

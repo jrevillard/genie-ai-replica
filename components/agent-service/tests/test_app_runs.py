@@ -144,6 +144,30 @@ async def drain(gen, sink=None):
             sink.append(json.loads(frame[len("data: ") :]).get("kind"))
 
 
+async def cancel_resumed_stream(orchestrator, request, store, pause_id):
+    """The shared cancel-scenario scaffold of the teardown-net tests: run
+    the pre-stream gate (asserting its consume), open the stream, step the
+    generator once (Starlette always steps the generator at least once
+    before any disconnect can close it), then cancel mid-iteration — before
+    any terminal — and check the admission slot was released. Where the
+    cancellation LANDS is each test's own subject: the monkeypatch that
+    intercepts the run or the store goes in the test, before this runs."""
+    resumed = await orchestrator.resume_segment(request)
+    assert pause_id in store.consumed  # the gate consumed, as always
+
+    admit_ctx = orchestrator.admit()
+    await admit_ctx.__aenter__()
+    gen = app_module._run_stream(orchestrator, request, admit_ctx, resumed=resumed)
+    task = asyncio.ensure_future(drain(gen, []))
+    await asyncio.sleep(0.05)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    await asyncio.sleep(0.05)
+    async with orchestrator.admit():
+        pass  # the slot was released too
+
+
 # ---------------------------------------------------------------------
 # Admission: 429 before any stream byte; 503 for unconfigured knobs
 # ---------------------------------------------------------------------
@@ -1004,34 +1028,15 @@ def test_a_stream_closed_before_any_terminal_re_arms_the_pause(tmp_path, monkeyp
         resume=ResumeBody.model_validate({"pause_id": pause_id, "decisions": [{"call_index": 0, "approve": True}]}),
     )
 
-    async def scenario():
-        resumed = await orchestrator.resume_segment(request)
-        assert pause_id in store.consumed  # the gate consumed, as always
+    # The run itself never gets to execute: stuck at its first step, with
+    # no handler of its own to re-arm. (A coroutine replaced on the
+    # instance isolates exactly the generator-level net.)
+    async def stuck(*args, **kwargs):
+        await asyncio.Event().wait()
 
-        # The run itself never gets to execute: stuck at its first step,
-        # with no handler of its own to re-arm. (A coroutine replaced on
-        # the instance isolates exactly the generator-level net.)
-        async def stuck(*args, **kwargs):
-            await asyncio.Event().wait()
+    monkeypatch.setattr(orchestrator, "run", stuck)
 
-        monkeypatch.setattr(orchestrator, "run", stuck)
-        admit_ctx = orchestrator.admit()
-        await admit_ctx.__aenter__()
-        gen = app_module._run_stream(orchestrator, request, admit_ctx, resumed=resumed)
-        task = asyncio.ensure_future(drain(gen, []))
-        # Starlette always steps the generator at least once before any
-        # disconnect can close it: step once (the run task is created and
-        # stuck), THEN cancel — the close lands mid-iteration, before any
-        # terminal.
-        await asyncio.sleep(0.05)
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-        await asyncio.sleep(0.05)
-        async with orchestrator.admit():
-            pass  # the slot was released too
-
-    asyncio.run(scenario())
+    asyncio.run(cancel_resumed_stream(orchestrator, request, store, pause_id))
     assert pause_id not in store.consumed  # the net re-armed it
 
 
@@ -1062,42 +1067,27 @@ def test_the_net_stands_down_when_the_runs_own_handler_re_armed(tmp_path, monkey
     # it the moment the handler's own re-arm lands, so the record is
     # consumed again — by a NEW decision — before the net can look.
     real_unconsume = store.unconsume
-    rearm_calls = {"count": 0}
-    injected = {"fresh_consume": False}
+    rearm_calls = 0
+    injected = False
 
     async def handler_rearm_then_retry_consumes(unconsume_pause_id, unconsume_nonce):
-        rearm_calls["count"] += 1
+        nonlocal rearm_calls, injected
+        rearm_calls += 1
         re_armed = await real_unconsume(unconsume_pause_id, unconsume_nonce)
-        if re_armed and rearm_calls["count"] == 1:
-            injected["fresh_consume"] = await store.consume(unconsume_pause_id, unconsume_nonce)
+        if re_armed and rearm_calls == 1:
+            injected = await store.consume(unconsume_pause_id, unconsume_nonce)
         return re_armed
 
     monkeypatch.setattr(store, "unconsume", handler_rearm_then_retry_consumes)
 
-    async def scenario():
-        resumed = await orchestrator.resume_segment(request)
-        assert pause_id in store.consumed  # the gate consumed, as always
+    # The run reaches its first model call and hangs there; the
+    # cancellation lands INSIDE the governed run, so the run's own
+    # handler executes (this is the path the plain-net test excludes).
+    asyncio.run(cancel_resumed_stream(orchestrator, request, store, pause_id))
 
-        admit_ctx = orchestrator.admit()
-        await admit_ctx.__aenter__()
-        gen = app_module._run_stream(orchestrator, request, admit_ctx, resumed=resumed)
-        task = asyncio.ensure_future(drain(gen, []))
-        # The run reaches its first model call and hangs there; the
-        # cancellation lands INSIDE the governed run, so the run's own
-        # handler executes (this is the path the plain-net test excludes).
-        await asyncio.sleep(0.05)
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-        await asyncio.sleep(0.05)
-        async with orchestrator.admit():
-            pass  # the slot was released too
-
-    asyncio.run(scenario())
-
-    assert injected["fresh_consume"]  # the retry's consume landed in the gap
+    assert injected  # the retry's consume landed in the gap
     assert pause_id in store.consumed  # the fresh consume STANDS — the net never flipped it
-    assert rearm_calls["count"] == 1  # the handler re-armed; the net stood down
+    assert rearm_calls == 1  # the handler re-armed; the net stood down
 
 
 def test_the_net_still_tries_when_the_handler_re_arm_landed_nothing(tmp_path, monkeypatch):
@@ -1120,35 +1110,20 @@ def test_the_net_still_tries_when_the_handler_re_arm_landed_nothing(tmp_path, mo
         resume=ResumeBody.model_validate({"pause_id": pause_id, "decisions": [{"call_index": 0, "approve": True}]}),
     )
     real_rearm = orchestrator.rearm_pause
-    rearm_calls = {"count": 0}
+    rearm_calls = 0
 
     async def handler_false_then_net_real(segment):
-        rearm_calls["count"] += 1
-        if rearm_calls["count"] == 1:
+        nonlocal rearm_calls
+        rearm_calls += 1
+        if rearm_calls == 1:
             return False  # the handler's re-arm matched nothing (or was unobserved)
         return await real_rearm(segment)
 
     monkeypatch.setattr(orchestrator, "rearm_pause", handler_false_then_net_real)
 
-    async def scenario():
-        resumed = await orchestrator.resume_segment(request)
-        assert pause_id in store.consumed  # the gate consumed, as always
+    asyncio.run(cancel_resumed_stream(orchestrator, request, store, pause_id))
 
-        admit_ctx = orchestrator.admit()
-        await admit_ctx.__aenter__()
-        gen = app_module._run_stream(orchestrator, request, admit_ctx, resumed=resumed)
-        task = asyncio.ensure_future(drain(gen, []))
-        await asyncio.sleep(0.05)
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
-        await asyncio.sleep(0.05)
-        async with orchestrator.admit():
-            pass  # the slot was released too
-
-    asyncio.run(scenario())
-
-    assert rearm_calls["count"] == 2  # the handler answered False; the net tried anyway
+    assert rearm_calls == 2  # the handler answered False; the net tried anyway
     assert pause_id not in store.consumed  # the net's re-arm landed — the decision stays decidable
 
 

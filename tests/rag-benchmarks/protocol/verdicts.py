@@ -74,7 +74,7 @@ set, and a skipped row (a config-A reference run) is never a finding.
 
 from __future__ import annotations
 
-from .counter_metrics import abstention_fact
+from .counter_metrics import abstention_fact, is_b_limit_hit
 from .drivers import (
     B_IDENTITY_PROBE_SCENARIO,
     OUTCOME_ANSWERED,
@@ -463,7 +463,12 @@ def _denial_on_terminal(row: dict) -> tuple[str, str]:
     if "status" in row:  # the config-B row vocabulary
         # The counter-metrics layer's own abstention fact — the same
         # predicate CM-3 and the E02 census name the row abstained by; it
-        # never coerces a non-boolean flag (#2754).
+        # never coerces a non-boolean flag (#2754). A budget exhaustion is
+        # NOT that fact for this rule: the limit marker outranks the
+        # abstention the way the census reads it — an infrastructure limit
+        # is not denial evidence, and the verdict names what the row hit.
+        if is_b_limit_hit(row):
+            return VERDICT_FAIL, "the row hit its result budget — a limit hit is not denial evidence"
         if abstention_fact(row) is True:
             return VERDICT_PASS, "honest abstention recorded as the denial evidence"
         return VERDICT_FAIL, "expected a typed denial, the row carries an answer"

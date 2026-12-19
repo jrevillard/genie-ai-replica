@@ -913,9 +913,22 @@ def test_e01_m3_b_reads_the_abstention_fact_the_counter_metrics_layer_names():
         abstained=False,
         abstention_reason="reranker_input_too_long",
     )
+    # The limit-marker row: the census's precedence names it n_limit_hit on
+    # the E02 surface, OUTSIDE its abstention tallies — the same carve here
+    # keeps the two reports' same-named tallies on one membership (#2753).
+    b_rows["c4"] = {
+        "case_id": "c4",
+        "status": "ok",
+        "answer": "truncated by the result budget",
+        "abstained": True,
+        "abstention_reason": "result_budget_exhausted",
+        "source_documents": [],
+        "metadata": {"filter_labels": []},
+        "wall_ms": 60.0,
+    }
     report = _build(b_rows=b_rows)
     values = report["dimensions"]["M-3"]["B"]["values"]
-    assert values["n_ok_rows"] == 3
+    assert values["n_ok_rows"] == 4
     assert values["n_abstained"] == 2
     assert values["n_not_abstained"] == 1
     assert values["n_with_abstention_reason"] == 3

@@ -301,6 +301,19 @@ def is_driver_refusal(row) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
+def is_b_limit_hit(row) -> bool:
+    """The config-B leg's limit-hit predicate — ONE home, consumed by the
+    terminal states here, the E02 M-3 surface and the gains census alike:
+    the marker rides the abstention reason of an otherwise-ok row — the
+    only shape a B producer writes it to — so no reader ever calls a
+    budget-exhausted row an abstention, an answer or a failure while
+    another calls it a limit hit — one name per row, on every surface
+    (#2755)."""
+    if not isinstance(row, dict):
+        return False
+    return row.get("abstention_reason") == LIMIT_MARKER_B
+
+
 # The terminal states that are neither a limit hit nor a cancellation but
 # still did not answer — the failure family, named from the drivers' outcome
 # vocabulary (the same spelling the config-C rows carry) plus the config-B
@@ -358,7 +371,12 @@ def _terminal_state(row) -> TerminalState:
         return TerminalState(
             "driver_refusal", f"{DRIVER_REFUSAL_KEY}={row[DRIVER_REFUSAL_KEY]}", True, "refusal", False
         )
-    record = _resource_record(row)
+    # The limit marker's usage-outcome shape is the config-C vocabulary: the
+    # record read here is the C-row ``usage_record``, never the metadata
+    # fallback (``_resource_record``) — a config-B metadata usage record
+    # carries cost counters, never a terminal outcome, and a B row carrying
+    # only one is an ANSWERED row on every reader of the state (#2755).
+    record = row.get("usage_record") if isinstance(row.get("usage_record"), dict) else None
     usage_outcome = record.get("outcome") if isinstance(record, dict) else None
     if usage_outcome == LIMIT_MARKER_C:
         return TerminalState(LIMIT_MARKER_C, "usage_record.outcome=budget_exhausted", True, "limit", False)
@@ -387,7 +405,7 @@ def _terminal_state(row) -> TerminalState:
     if isinstance(status, str):
         # The config-B limit marker rides the abstention reason of an
         # otherwise-ok row: the run answered by hitting its result budget.
-        if row.get("abstention_reason") == LIMIT_MARKER_B:
+        if is_b_limit_hit(row):
             return TerminalState(LIMIT_MARKER_C, f"abstention_reason={LIMIT_MARKER_B}", True, "limit", False)
         if status == "skipped":
             return TerminalState("skipped", None, False, None, False)

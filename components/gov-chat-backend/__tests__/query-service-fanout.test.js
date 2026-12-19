@@ -727,6 +727,11 @@ describe('QueryService carrier hardening (#2081 F3/F5/F6)', () => {
 
     expect(posture.stickyGraphs).toEqual([]);
     expect(mockDb.query).not.toHaveBeenCalled();
+    // The skip is named: an operator can tell it from an empty result.
+    expect(logger.debug).toHaveBeenCalledWith(
+      'QueryService.sticky_skipped_incomplete_binding',
+      expect.objectContaining({ queryId: 'query-1' })
+    );
   });
 
   it('STICKY_USER_BOUND: the same session WITH a userId does run the lookup (#2973)', async () => {

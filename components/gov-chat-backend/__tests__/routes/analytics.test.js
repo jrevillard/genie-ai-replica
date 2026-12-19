@@ -367,6 +367,16 @@ describe('POST /api/analytics/events (AC6)', () => {
     expect(analyticsService.trackEvent).toHaveBeenCalledWith(mockUser.iss_sub, 'pageView', {});
   });
 
+  it('should return 500 with a fixed sentence when tracking throws', async () => {
+    analyticsService.trackEvent.mockRejectedValue(new Error('insert failed: collection events'));
+
+    const response = await authPost('/api/analytics/events', { eventType: 'pageView' });
+
+    expect(response.status).toBe(500);
+    // The raw message stays in the catch's log line, never in the body.
+    expect(response.body).toEqual({ message: 'Internal server error' });
+  });
+
   it('should return 400 when eventType missing', async () => {
     const response = await authPost('/api/analytics/events', {});
 
@@ -452,6 +462,16 @@ describe('GET /api/analytics/records (AC7)', () => {
     const queryArg = analyticsService.db.query.mock.calls[0][0];
     expect(queryArg).toContain('LIMIT 0, 20');
   });
+
+  it('should return 500 with a fixed sentence when the query throws', async () => {
+    analyticsService.db.query.mockRejectedValue(new Error('AQL: FOR a IN analytics RETURN a'));
+
+    const response = await authGet('/api/analytics/records');
+
+    expect(response.status).toBe(500);
+    // The raw message stays in the catch's log line, never in the body.
+    expect(response.body).toEqual({ message: 'Internal server error' });
+  });
 });
 
 describe('GET /api/analytics/events (AC7)', () => {
@@ -465,6 +485,16 @@ describe('GET /api/analytics/events (AC7)', () => {
     expect(response.status).toBe(200);
     expect(response.body).toEqual(events);
     expect(analyticsService.db.query).toHaveBeenCalled();
+  });
+
+  it('should return 500 with a fixed sentence when the query throws', async () => {
+    analyticsService.db.query.mockRejectedValue(new Error('AQL: FOR e IN events RETURN e'));
+
+    const response = await authGet('/api/analytics/events');
+
+    expect(response.status).toBe(500);
+    // The raw message stays in the catch's log line, never in the body.
+    expect(response.body).toEqual({ message: 'Internal server error' });
   });
 });
 

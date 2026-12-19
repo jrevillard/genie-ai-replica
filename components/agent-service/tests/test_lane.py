@@ -175,17 +175,23 @@ def test_a_cursorless_renewal_does_not_lose_the_lease():
         async with lane.acquire() as lease:
             original_execute = db.execute
             loop = asyncio.get_running_loop()
-            renewed = asyncio.Event()
+            retried_twice = asyncio.Event()
+            renewals = 0
 
             def cursorless(query, count=None, batch_size=None, ttl=None, bind_vars=None):
+                nonlocal renewals
                 if "UPDATE" in query:
-                    # Set from the worker thread on the loop, never directly.
-                    loop.call_soon_threadsafe(renewed.set)
+                    renewals += 1
+                    if renewals >= 2:
+                        # Set from the worker thread on the loop, never directly.
+                        loop.call_soon_threadsafe(retried_twice.set)
                     return None
                 return original_execute(query, count, batch_size, ttl, bind_vars)
 
             db.execute = cursorless
-            await asyncio.wait_for(renewed.wait(), timeout=5)  # a renewal DID answer no cursor
+            # TWO renewals answered no cursor: the heartbeat RETRIED, it did
+            # not stop after the first failure.
+            await asyncio.wait_for(retried_twice.wait(), timeout=5)
             db.execute = original_execute
             try:
                 await asyncio.wait_for(lease.wait_lost(), timeout=0.05)

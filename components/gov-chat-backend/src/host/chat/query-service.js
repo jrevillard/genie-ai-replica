@@ -921,6 +921,13 @@ class QueryService {
             return [];
           })
         : null;
+    if (engaged && sessionId && !userId) {
+      // The lookup binds the userId, so an incomplete binding is skipped
+      // instead of run against a set it can never match. Named, so an
+      // operator debugging a lost sticky set can tell a skip from an empty
+      // result (#2973).
+      logger.debug('QueryService.sticky_skipped_incomplete_binding', { queryId, correlationId });
+    }
 
     let authorizedGraphs = [];
     let authz = null;

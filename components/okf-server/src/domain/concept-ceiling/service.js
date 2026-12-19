@@ -6,8 +6,9 @@
 // derive independently — two derivations are two things to drift") — the
 // DOMAIN factory (leaf wave L6, #2711). The full design commentary — the
 // derivation, the #1205 self-discovery ruling, the ladder's why, and why
-// this is a separate module — lives in services/concept-ceiling.js (the
-// shim header) and its origin there.
+// this is a separate module — moved here from the dissolved wiring shim
+// (services/concept-ceiling.js, deleted in D5f); the commentary below is
+// that header's content.
 //
 // THE LADDER (deliberately NOT dataprep's fail-closed guess):
 //   1. operator pin   — OKF_MAX_CONCEPT_DOC_CHARS, uncapped (a deliberate

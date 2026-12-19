@@ -25,7 +25,7 @@
 //                        CEILING (a guess-derived ceiling would refuse
 //                        nearly every import during an endpoint blip).
 //                        The ceiling's own ladder owns what an unknown
-//                        window means (services/concept-ceiling.js).
+//                        window means (the concept-ceiling domain service).
 //
 // NEVER ON THE WRITE PATH. The discovery probe is network I/O; the ceiling
 // is read on every import, editor save and publish gate. So the window is

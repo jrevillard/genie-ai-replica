@@ -12,7 +12,7 @@ let _svc = null;
 function build() {
   if (_svc) return _svc;
   const { createDocRepoClient } = require('../src/domain/doc-repo/client');
-  const { authedAxios } = require('./service-token');
+  const { authedAxios } = require('../src/host/composition').serviceToken;
   _svc = createDocRepoClient({ authedAxios, config });
   return _svc;
 }

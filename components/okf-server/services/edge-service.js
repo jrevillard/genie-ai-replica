@@ -14,7 +14,7 @@ const dbService = require('../shared-lib/db-connection-service');
 const { logger } = require('../shared-lib/logger');
 const { withSpan } = require('../shared-lib/tracing');
 const { getMeter } = require('../shared-lib/metrics');
-const { workingGraphName } = require('./graph-lifecycle-service');
+const { workingGraphName } = require('../src/host/composition').graphLifecycleService;
 
 const { createEdge, normalizeConceptId } = require('../src/domain/edge/service');
 const STATICS = new Set(['normalizeConceptId']);
@@ -40,7 +40,7 @@ function build() {
     store: createEdgeStore({ getDb: () => dbService.getConnection('default') }),
     logger,
     withSpan,
-    audit: require('./audit-service'),
+    audit: require('../src/host/composition').auditService,
     workingGraphName,
     recordEdges,
     nowIso: () => DateTime.now().toUTC().toISO(),

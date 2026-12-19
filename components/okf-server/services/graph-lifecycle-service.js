@@ -74,7 +74,7 @@ function build() {
     store: createGraphLifecycleStore({ getDb: () => dbService.getConnection('default') }),
     logger,
     withSpan,
-    audit: require('./audit-service'),
+    audit: require('../src/host/composition').auditService,
     versionedGraphName,
     workingGraphName,
     draftGraphName

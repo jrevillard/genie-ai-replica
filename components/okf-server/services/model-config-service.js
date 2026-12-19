@@ -21,9 +21,9 @@ function build() {
   const dbService = require('../shared-lib/db-connection-service');
   const { logger } = require('../shared-lib/logger');
   const { withSpan } = require('../shared-lib/tracing');
-  const { isArangoNotFound } = require('./arango-errors');
-  const auditService = require('./audit-service');
-  const modelCache = require('./vllm-model-cache');
+  const { isArangoNotFound } = require('../src/host/composition').arangoErrors;
+  const auditService = require('../src/host/composition').auditService;
+  const modelCache = require('../src/host/composition').vllmModelCache;
   const { createModelConfigStore } = require('../src/adapters/arangodb/model-config-store');
   const domain = require('../src/domain/model-config/service');
 
@@ -36,7 +36,7 @@ function build() {
     modelCache,
     openAiModelsUrl: (base) => require('../src/domain/model-config/llm-url').openAiModelsUrl(base),
     openAiChatUrl: (base) => require('../src/domain/model-config/llm-url').openAiChatUrl(base),
-    adaptiveChatCompletion: (...a) => require('./adaptive-llm-call').adaptiveChatCompletion(...a),
+    adaptiveChatCompletion: (...a) => require('../src/host/composition').adaptiveLlmCall.adaptiveChatCompletion(...a),
     withSpan,
     env: process.env
   });

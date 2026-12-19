@@ -65,7 +65,8 @@ const KNOWN_HOST_LEGACY_IMPORTS = [
   'src/host/main.js -> services/crawl-conversion-service',
   'src/host/main.js -> services/pii-service',
   'src/host/composition.js -> services/edge-service',
-  'src/host/composition.js -> services/safe-frontmatter'
+  'src/host/composition.js -> services/graph-retract-service',
+  'src/host/composition.js -> services/backing-file-service'
 ];
 // Non-literal requires (deliberate plugin-style loading of routes and
 // services by name) that exist under src today, one file per line. Shrinks

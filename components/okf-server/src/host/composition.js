@@ -530,7 +530,9 @@ function evaluationContextService() {
 const authzResolverSvc = () => require('../../services/authz-resolver-service');
 const retrievalConfigSvc = () => require('../../services/retrieval-config-service');
 const edgeSvc = () => require('../../services/edge-service');
-const safeFrontmatterSvc = () => require('../../services/safe-frontmatter');
+const safeFrontmatterSvc = () => require('../adapters/frontmatter/safe-frontmatter');
+const graphRetractSvc = () => require('../../services/graph-retract-service');
+const backingFileSvc = () => require('../../services/backing-file-service');
 
 const arangoErrors = () => require('../../services/arango-errors');
 // D5c (#2711): the wave-2 accessors — authz-resolver (#2629's dep surfaced)
@@ -624,6 +626,10 @@ function ceilingService() {
       currentWindow: () => llmWindow().currentWindow(),
       logger,
       env: process.env
+    });
+    Object.assign(_ceiling, {
+      CEILING_SOURCES: require('../domain/concept-ceiling/service').CEILING_SOURCES,
+      DEFAULT_MAX_CONCEPT_DOC_CHARS: require('../domain/concept-ceiling/service').DEFAULT_MAX_CONCEPT_DOC_CHARS
     });
   }
   return _ceiling;
@@ -859,6 +865,54 @@ module.exports = {
   },
   get safeFrontmatter() {
     return safeFrontmatterSvc();
+  },
+  get aclGate() {
+    return aclGate();
+  },
+  get docRepoClient() {
+    return docRepoClient();
+  },
+  get bundleExportService() {
+    return bundleExportService();
+  },
+  get typeInference() {
+    return typeInference();
+  },
+  get versionService() {
+    return versionService();
+  },
+  get ingestService() {
+    return ingestService();
+  },
+  get conformanceService() {
+    return conformanceService();
+  },
+  get parserService() {
+    return parserService();
+  },
+  get vllmModelCache() {
+    return vllmModelCacheSvc();
+  },
+  get adaptiveLlmCall() {
+    return adaptiveLlmCall();
+  },
+  get piiService() {
+    return piiService();
+  },
+  get repoService() {
+    return repoService();
+  },
+  get llmCuration() {
+    return llmCuration();
+  },
+  get crawlConversionService() {
+    return crawlConversionService();
+  },
+  get graphRetractService() {
+    return graphRetractSvc();
+  },
+  get backingFileService() {
+    return backingFileSvc();
   },
   createRepositoryController
 };

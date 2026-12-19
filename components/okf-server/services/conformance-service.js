@@ -38,7 +38,7 @@ function build() {
   const store = createConformanceStore({ getDb: () => dbService.getConnection('default'), aql });
   const svc = domain.createConformanceService({
     store,
-    conceptMeta: () => require('./concept-meta-service'),
+    conceptMeta: () => require('../src/host/composition').conceptMetaService,
     statusValues: require('../src/domain/repository/okf-vocabulary').STATUS_VALUES,
     utcToday: () => require('luxon').DateTime.now().toUTC().toISODate(),
     recordOp,

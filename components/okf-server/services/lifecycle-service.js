@@ -5,9 +5,9 @@
 // src/domain/lifecycle/service.js, which carries the full state-machine
 // header verbatim. The pre-move module's one prose block beyond that
 // header (the concept-document ceiling commentary) lives on at the gate
-// it documents (service.js, the publish branch) and in
-// services/concept-ceiling.js:7 — the require lines it introduced were
-// wiring, not commentary.
+// it documents (src/domain/concept-ceiling/service.js, the publish branch)
+// — the require lines the old wiring shim carried were wiring, not
+// commentary.
 //
 // Doctrine (26 prior slices): lazy then-guard, write-through MUTABLE
 // STATIC_VALUES (the state machine table, the action list and the error
@@ -36,7 +36,7 @@ function build() {
   const { withSpan } = require('../shared-lib/tracing');
   const { DateTime } = require('luxon');
   const { parsePositiveInt } = require('../shared-lib/validation-utils');
-  const arangoErrors = require('./arango-errors');
+  const arangoErrors = require('../src/host/composition').arangoErrors;
   const { createLifecycle } = require('../src/domain/lifecycle/service');
   const LIVE_ENV = new Proxy(
     {},
@@ -58,18 +58,18 @@ function build() {
     nowIso: () => DateTime.now().toUTC().toISO(),
     now: () => Date.now(),
     parsePositiveInt,
-    auditService: require('./audit-service'),
-    versionService: require('./version-service'),
+    auditService: require('../src/host/composition').auditService,
+    versionService: require('../src/host/composition').versionService,
     ackCurrency: require('../src/adapters/arangodb/pii-ack-currency'),
-    bundleExportService: require('./bundle-export-service'),
-    graphLifecycle: require('./graph-lifecycle-service'),
-    graphRetract: require('./graph-retract-service'),
-    backingFileService: require('./backing-file-service'),
-    conceptMetaService: require('./concept-meta-service'),
-    effectiveCeiling: require('./concept-ceiling').effectiveCeiling,
-    crawlConversion: () => require('./crawl-conversion-service'),
-    docRepoClient: () => require('./doc-repo-client'),
-    frontmatter: () => require('./frontmatter-service'),
+    bundleExportService: require('../src/host/composition').bundleExportService,
+    graphLifecycle: require('../src/host/composition').graphLifecycleService,
+    graphRetract: require('../src/host/composition').graphRetractService,
+    backingFileService: require('../src/host/composition').backingFileService,
+    conceptMetaService: require('../src/host/composition').conceptMetaService,
+    effectiveCeiling: require('../src/host/composition').ceiling.effectiveCeiling,
+    crawlConversion: () => require('../src/host/composition').crawlConversionService,
+    docRepoClient: () => require('../src/host/composition').docRepoClient,
+    frontmatter: () => require('../src/host/composition').frontmatterService,
     env: LIVE_ENV
   });
   cached = { svc };

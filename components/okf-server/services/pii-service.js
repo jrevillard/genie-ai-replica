@@ -24,7 +24,7 @@ function build() {
   const { aql } = require('arangojs');
   const piiClient = require('./pii/pii-client');
   const ackCurrency = require('../src/adapters/arangodb/pii-ack-currency');
-  const auditService = require('./audit-service');
+  const auditService = require('../src/host/composition').auditService;
   const { createJobRegistry } = require('../src/domain/import/job-registry');
   const { createPiiStore } = require('../src/adapters/arangodb/pii-store');
   const domain = require('../src/domain/pii/service');
@@ -49,17 +49,17 @@ function build() {
     createHash: require('node:crypto').createHash,
     randomUUID: () => require('node:crypto').randomUUID(),
     recordOp,
-    isArangoNotFound: require('./arango-errors').isArangoNotFound,
+    isArangoNotFound: require('../src/host/composition').arangoErrors.isArangoNotFound,
     piiClient,
     ackCurrency,
     auditService,
-    conceptMeta: () => require('./concept-meta-service'),
+    conceptMeta: () => require('../src/host/composition').conceptMetaService,
     bulkPiiJobs: createJobRegistry({ prefix: 'bp', mintSuffix: () => require('node:crypto').randomUUID().slice(0, 6) }),
     // Bracket access: the #1358 egress sweep regex-harvests every dotted
     // call site and pins its base expression — the BASE expression now
     // lives in the domain's injected thunk (docRepoUrl()), so this wiring
     // line must not present itself as an un-pinned call site.
-    authedAxiosGet: (url, opts) => require('./service-token').authedAxios['get'](url, opts),
+    authedAxiosGet: (url, opts) => require('../src/host/composition').serviceToken.authedAxios['get'](url, opts),
     docRepoUrl: () => require('../src/host/config').documentRepository.url,
     withSpan,
     logger,

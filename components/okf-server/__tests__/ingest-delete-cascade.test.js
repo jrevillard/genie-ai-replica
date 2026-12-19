@@ -24,7 +24,9 @@ jest.mock('../services/conformance-service', () => ({}));
 jest.mock('../services/type-inference-service', () => ({}));
 jest.mock('../src/domain/repository/slug', () => ({ slugify: (s) => s }));
 jest.mock('../src/domain/concept-split/concept-splitter', () => ({ splitConceptBody: jest.fn(), partPath: jest.fn() }));
-jest.mock('../services/concept-ceiling', () => ({ maxConceptDocChars: 250000, conceptTooLargeError: jest.fn() }));
+jest.mock('../src/domain/concept-ceiling/service', () => ({
+  createConceptCeiling: () => ({ maxConceptDocChars: 250000, conceptTooLargeError: jest.fn() })
+}));
 jest.mock('../src/adapters/frontmatter/safe-frontmatter', () => ({ stringify: (x) => JSON.stringify(x) }));
 jest.mock('../src/domain/run-pool', () => ({ runPool: {} }));
 jest.mock('adm-zip', () => jest.fn());

@@ -507,7 +507,7 @@ describe('ChatBotComponent', () => {
       await wrapper.vm.$nextTick();
 
       expect(vm.isStreaming).toBe(false);
-      expect(vm.streamingQueryId).toBe('q-1');
+      expect(vm.openConversation.streamingQueryId).toBe('q-1');
     });
   });
 

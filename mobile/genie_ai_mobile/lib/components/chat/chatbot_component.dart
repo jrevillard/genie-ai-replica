@@ -1547,6 +1547,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     }
   }
 
+  /// A pause id a card can be decided by: the decision POST is keyed by it
+  /// and its controls are enabled only when it carries non-blank text.
+  static bool _usablePauseId(Object? id) =>
+      id is String && id.trim().isNotEmpty;
+
   /// The turn-pause state a message carries (`agentPause`): the frame's
   /// fields verbatim — the envelope keys camelCase, the items the core's
   /// snake_case rows. ONE builder for both arms that receive the frame
@@ -1561,7 +1566,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// serves nothing.
   Map<String, dynamic>? _pauseStateOf(SseAgentPauseEvent e) {
     final pauseId = e.pauseId;
-    if (pauseId == null || pauseId.trim().isEmpty) return null;
+    if (!_usablePauseId(pauseId)) return null;
     return {
       'pauseId': pauseId,
       'kind': e.kind,
@@ -2098,8 +2103,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     return !_agentPauseDeciding &&
         !_isStreaming &&
         !_isLoading &&
-        pauseId is String &&
-        pauseId.isNotEmpty &&
+        _usablePauseId(pauseId) &&
         queryId is String &&
         queryId.isNotEmpty;
   }

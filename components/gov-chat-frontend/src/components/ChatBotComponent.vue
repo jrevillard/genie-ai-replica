@@ -1111,9 +1111,6 @@ export default {
     isStreaming() {
       return this.openConversation.isStreaming;
     },
-    streamingQueryId() {
-      return this.openConversation.streamingQueryId;
-    },
     // The per-operation handle exists only when the frame named an
     // operation; a null operation omits it (the container handle alone).
     agentActivityOpHandle() {

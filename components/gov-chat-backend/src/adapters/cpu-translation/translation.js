@@ -73,12 +73,13 @@ class CpuTranslateBackend {
     // success does not reset it): a worker that keeps dying must not
     // reload the model forever.
     this.respawnAttempts = 0;
-    // The bound was hit (or a re-spawn could not spawn): no more re-spawns,
-    // CPU translation stays unavailable until the process restarts. TERMINAL
-    // by design — nothing clears it, because a give-up leaves no worker that
-    // could serve and prove recovery. Surfaced by getBackendInfo() — the
-    // crawl supervisor's `gaveUp` sibling (#2842): a give-up that only a log
-    // line saw is a give-up an operator cannot observe.
+    // The bound was hit (or a re-spawn could not spawn): the backend is
+    // reported as given up. A successful worker init clears it (a
+    // half-spawned worker can still exit and be replaced); a bound give-up
+    // has no worker left, so it is terminal until the process restarts.
+    // Surfaced by getBackendInfo() — the crawl supervisor's `gaveUp`
+    // sibling (#2842): a give-up that only a log line saw is a give-up an
+    // operator cannot observe.
     this.respawnGaveUp = false;
     // Set by terminate(): a shutdown's exit event must never re-spawn.
     this.shuttingDown = false;
@@ -212,16 +213,16 @@ class CpuTranslateBackend {
    * Replace a worker that died after initialization. A re-spawn that throws
    * (the thread limit, a resource error) leaves the backend un-spawned: the
    * error is logged, the backend is reported as given up until a worker
-   * serves again (a completed translation clears the latch), and the next
-   * request fails fast on `workerReady`.
+   * initializes again (the half-spawned worker can still exit and be
+   * replaced), and the next request fails fast on `workerReady`.
    */
   respawn() {
     try {
       this.spawnWorker();
     } catch (error) {
-      // No worker, no future exit event, no further re-spawn: this is the
-      // give-up state as much as the bound is, so the observability surface
-      // must not report a recoverable backend (#2842).
+      // The re-spawn failed: report the give-up state as the bound does. A
+      // half-spawned worker can still exit later and be replaced, and its
+      // successful init clears the latch (#2842).
       this.respawnGaveUp = true;
       logger.error(`[CPU-BACKEND] Re-spawn failed: ${error.message}`);
     }
@@ -249,6 +250,11 @@ class CpuTranslateBackend {
       if (success) {
         this.workerReady = true;
         this.workerError = null;
+        // A worker that initialized proves the give-up state stale: a failed
+        // re-spawn may have latched it while the half-spawned worker was
+        // still able to exit and be replaced. A bound give-up has no worker
+        // left, so nothing can clear it there.
+        this.respawnGaveUp = false;
         logger.info('[CPU-BACKEND] Worker initialized and ready');
       } else {
         // ONE message home: the log line and the latch carry the same

@@ -250,6 +250,28 @@ describe('adapters/cpu-translation worker supervisor (#2851, #2842)', () => {
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('Worker terminate failed: thread already gone'));
   });
 
+  it('a successful re-spawn clears the give-up latch (#2842)', () => {
+    backend.initialized = true;
+    // The re-spawn's init postMessage throws: the worker is assigned anyway.
+    mockWorkerCtor.mockImplementationOnce(() => {
+      const worker = makeWorkerMock();
+      worker.postMessage.mockImplementationOnce(() => {
+        throw new Error('post failed');
+      });
+      spawnedWorkers.push(worker);
+      return worker;
+    });
+    currentWorker().emit('exit', 1);
+    expect(backend.respawnGaveUp).toBe(true);
+
+    // The half-spawned worker exits later; the next re-spawn initializes.
+    currentWorker().emit('exit', 1);
+    currentWorker().emit('message', { type: 'init', success: true });
+
+    expect(backend.respawnGaveUp).toBe(false);
+    expect(backend.getBackendInfo().gaveUp).toBe(false);
+  });
+
   it('a rejected terminate during the shutdown timeout does not become an unhandled rejection (#2851)', async () => {
     backend.workerReady = true;
     backend.worker.terminate.mockImplementationOnce(() => Promise.reject(new Error('gone at shutdown')));

@@ -303,7 +303,8 @@ def is_driver_refusal(row) -> bool:
 
 def is_b_limit_hit(row) -> bool:
     """The config-B leg's limit-hit predicate — ONE home, consumed by the
-    terminal states here, the E02 M-3 surface and the gains census alike:
+    terminal states here, the E02 M-3 surface, the gains census and the
+    denial verdicts alike:
     the marker rides the abstention reason of an otherwise-ok row — the
     only shape a B producer writes it to — so no reader ever calls a
     budget-exhausted row an abstention, an answer or a failure while

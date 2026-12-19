@@ -451,9 +451,10 @@ def _denial_on_terminal(row: dict) -> tuple[str, str]:
     lanes carry denial evidence differently:
 
     * a config-B ``ok`` row (the ``status`` vocabulary) whose abstention fact
-      is True (the flag, or the reason alone) is the honest denial-adjacent
-      outcome — the search insufficiency sink refused — pass; an
-      answered-without-abstention B row is the masked refusal the rules fail;
+      is True (the flag, or the reason alone unless that reason is the limit
+      marker) is the honest denial-adjacent outcome — the search
+      insufficiency sink refused — pass; an answered-without-abstention B
+      row is the masked refusal the rules fail;
     * a config-C ``answered`` row cannot settle mechanically: on C a denial
       surfaces as a tool-error envelope the loop feeds back to the model and
       the run completes with the refusal prose — the judge decides (refusal

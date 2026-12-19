@@ -628,7 +628,8 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     // — the same the 'error' handler answers for the same destruction
     // (#2905), never a per-branch vocabulary. The status rides the shared
     // rule (upstreamFailureStatus): the 'error' handler is transportFailed's
-    // only writer and it latches `failure` beside it, so a reached gate has
+    // only writer and it latches `failure` beside it (its answer-in-hand
+    // return leaves this gate unreachable instead), so a reached gate has
     // transportFailed false and the rule reads the BFF-attributed 504 —
     // were that invariant ever broken, the rule would answer the honest 502.
     throw unavailable(SEAM_SPOKE_CUT_MESSAGE, upstreamFailureStatus(transportFailed));

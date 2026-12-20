@@ -23,12 +23,28 @@ jest.mock('../shared-lib/db-connection-service', () => ({ getConnection: jest.fn
 jest.mock('../shared-lib/tracing', () => ({
   withSpan: jest.fn(async (name, fn) => fn({ setAttribute: jest.fn() }))
 }));
-jest.mock('../services/model-config-service');
+jest.mock('../src/domain/model-config/service', () => ({
+  createModelConfigService: () => ({
+    listConfigs: jest.fn(),
+    createConfig: jest.fn(),
+    updateConfig: jest.fn(),
+    copyConfig: jest.fn(),
+    activateConfig: jest.fn(),
+    deactivateConfig: jest.fn(),
+    deleteConfig: jest.fn(),
+    listModels: jest.fn(),
+    listModelsPreview: jest.fn(),
+    testConnection: jest.fn(),
+    resolveModelOverride: jest.fn(),
+    judgeFidelity: jest.fn(),
+    ensureCollection: jest.fn()
+  })
+}));
 
 const request = require('supertest');
 const { createApp } = require('../src/host/main');
 const keycloakAuthService = require('../shared-lib/keycloak-auth-service');
-const modelConfigService = require('../services/model-config-service');
+const modelConfigService = require('../src/host/composition').modelConfigService;
 
 const TOKEN = 'Bearer test-token';
 const ENV_JUDGE = {

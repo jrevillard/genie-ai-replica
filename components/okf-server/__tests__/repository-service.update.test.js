@@ -37,7 +37,7 @@ jest.mock('../services/graph-lifecycle-service', () => ({
 }));
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
-const repoService = require('../services/repository-service');
+const repoService = require('../src/host/composition').repoService;
 const { writeAudit } = require('../src/host/composition').auditService;
 const { renameForRepoNameChange } = require('../services/graph-lifecycle-service');
 

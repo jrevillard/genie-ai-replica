@@ -127,7 +127,7 @@ async function deriveTopics({ columns, fileName, opts = {} } = {}) {
   // opt-in semantics cannot drift this leg from the other three. Lazy
   // require for the same reason as the chat client below: the converter
   // stays pure for its unit tests.
-  const modelCache = require('../vllm-model-cache');
+  const modelCache = require('../../src/host/composition').vllmModelCache;
   try {
     modelCache.requireOptedInBase();
   } catch (err) {
@@ -145,7 +145,7 @@ async function deriveTopics({ columns, fileName, opts = {} } = {}) {
   // lazily, see producer-service.js's topic-link-authoring require).
   let chat;
   try {
-    chat = require('../frontmatter-service').vllmChatCompletions;
+    chat = require('../../src/host/composition').frontmatterService.vllmChatCompletions;
   } catch (err) {
     logger.warn('CSV topics: LLM client unavailable — using filename slug', { fileName, error: err.message });
     return fallbackTopics(fileName, 'fallback-client-unavailable');

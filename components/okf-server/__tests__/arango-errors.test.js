@@ -8,12 +8,8 @@
 // collection raised errorNum 1203 / 'collection or view not found', which the
 // document-level classifier must keep EXCLUDING.
 
-const {
-  isArangoNotFound,
-  isArangoCollectionNotFound,
-  isConnectionError,
-  isArangoLockTimeout
-} = require('../services/arango-errors');
+const { isArangoNotFound, isArangoCollectionNotFound, isConnectionError, isArangoLockTimeout } =
+  require('../src/host/composition').arangoErrors;
 
 describe('isArangoLockTimeout (#2536 — the document-lock contention class)', () => {
   test("classifies the server's own lock-wait message, case-insensitively", () => {

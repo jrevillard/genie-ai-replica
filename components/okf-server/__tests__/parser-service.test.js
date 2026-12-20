@@ -5,7 +5,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const parserSvc = require('../services/parser-service');
+const parserSvc = require('../src/host/composition').parserService;
 const { parseConcept, ParseError, deriveTrustTier, conceptIdFromPath } = parserSvc;
 const parser = { extractLinks: parserSvc.extractLinks, parseConcept: parserSvc.parseConcept };
 
@@ -215,7 +215,7 @@ describe('LINK RESOLUTION (David 2026-09-05): self-loops dropped, wiki-links + r
 
 describe('extractConceptLinks (#1856) — the ONE three-source composition, shared with the split', () => {
   it('composes body hyperlinks + wiki links + frontmatter links/relations exactly like parseConcept', async () => {
-    const { extractConceptLinks } = require('../services/parser-service');
+    const { extractConceptLinks } = require('../src/host/composition').parserService;
     const body = 'See [Funding](funding.md) and [[peers.md|Peers]].';
     const fm = { links: [{ target: './direct.md', label: 'Direct' }], relations: { related: '[[rel.md|Rel]]' } };
     const links = extractConceptLinks(body, fm, 'own');
@@ -228,7 +228,7 @@ describe('extractConceptLinks (#1856) — the ONE three-source composition, shar
   });
 
   it('tolerates an absent frontmatter and an empty body (the split per-part calls)', () => {
-    const { extractConceptLinks } = require('../services/parser-service');
+    const { extractConceptLinks } = require('../src/host/composition').parserService;
     expect(extractConceptLinks('', null, 'own')).toEqual([]);
     expect(extractConceptLinks('plain text', {}, 'own')).toEqual([]);
   });

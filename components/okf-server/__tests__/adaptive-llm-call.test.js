@@ -11,7 +11,7 @@ jest.mock('../shared-lib/logger', () => ({
 jest.mock('axios');
 
 const axios = require('axios');
-const { adaptiveChatCompletion, MAX_TOKENS_CEILING } = require('../services/adaptive-llm-call');
+const { adaptiveChatCompletion, MAX_TOKENS_CEILING } = require('../src/host/composition').adaptiveLlmCall;
 
 const HEADERS = { 'Content-Type': 'application/json' };
 const ENDPOINT = 'https://x/v1/chat/completions';

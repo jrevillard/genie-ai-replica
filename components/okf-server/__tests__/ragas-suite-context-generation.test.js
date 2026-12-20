@@ -29,8 +29,10 @@ jest.mock('../services/frontmatter-service', () => ({
   vllmChatCompletions: jest.fn(),
   teiEmbed: jest.fn()
 }));
-jest.mock('../services/repository-service', () => ({
-  getById: jest.fn()
+jest.mock('../src/domain/repository/service', () => ({
+  createRepositoryService: () => ({
+    getById: jest.fn()
+  })
 }));
 jest.mock('../src/domain/head-test/service', () => ({
   createHeadTest: () => ({
@@ -44,7 +46,7 @@ process.env.OKF_RAGAS_LONG_TIMEOUT_MS = '1';
 process.env.OKF_RAGAS_SUBMIT_RETRY_DELAYS_MS = '1,1,1';
 
 const svc = require('../src/host/composition').ragasSuiteService;
-const repositoryService = require('../services/repository-service');
+const repositoryService = require('../src/host/composition').repoService;
 const { __mockDb } = require('../shared-lib/db-connection-service');
 
 function okJson(payload) {

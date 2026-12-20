@@ -39,13 +39,15 @@ jest.mock('../services/frontmatter-service', () => {
     vllmChatCompletions: jest.fn()
   };
 });
-jest.mock('../services/repository-service', () => ({
-  getById: jest.fn()
+jest.mock('../src/domain/repository/service', () => ({
+  createRepositoryService: () => ({
+    getById: jest.fn()
+  })
 }));
 
 const svc = require('../src/host/composition').headTestService;
 const frontmatterService = require('../services/frontmatter-service');
-const repositoryService = require('../services/repository-service');
+const repositoryService = require('../src/host/composition').repoService;
 const { __mockDb } = require('../shared-lib/db-connection-service');
 
 // ---------- deterministic vector helpers ----------
@@ -869,7 +871,7 @@ describe('gate v2 knobs are env-tunable', () => {
     jest.resetModules();
     for (const [k, v] of Object.entries(envOverrides)) process.env[k] = v;
     const fm = require('../services/frontmatter-service');
-    const repository = require('../services/repository-service');
+    const repository = require('../src/host/composition').repoService;
     const db = require('../shared-lib/db-connection-service').__mockDb;
     return { svc: require('../src/host/composition').headTestService, fm, repository, db };
   }

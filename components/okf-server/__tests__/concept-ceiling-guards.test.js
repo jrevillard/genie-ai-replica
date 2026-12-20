@@ -92,9 +92,11 @@ describe('R11 — the editor save refuses an over-ceiling body', () => {
       })
     };
     jest.doMock('../services/concept-meta-service', () => conceptMeta);
-    jest.doMock('../services/parser-service', () => parser);
-    jest.doMock('../services/repository-service', () => ({
-      getById: jest.fn().mockResolvedValue({ repo_id: 'r1', lifecycle_state: 'draft' })
+    jest.doMock('../src/domain/repository/parser', () => ({ createOkfParser: () => parser }));
+    jest.doMock('../src/domain/repository/service', () => ({
+      createRepositoryService: () => ({
+        getById: jest.fn().mockResolvedValue({ repo_id: 'r1', lifecycle_state: 'draft' })
+      })
     }));
     jest.doMock('../services/pii-service', () => ({
       scanConcept: jest.fn().mockResolvedValue({ pii_state: 'clean', occurrences: [] })
@@ -110,7 +112,7 @@ describe('R11 — the editor save refuses an over-ceiling body', () => {
   afterEach(() => {
     delete process.env.OKF_MAX_CONCEPT_DOC_CHARS;
     jest.dontMock('../services/concept-meta-service');
-    jest.dontMock('../services/parser-service');
+    jest.dontMock('../src/domain/repository/parser');
   });
 
   /** Drive the handler the way the route does: a req, a res, and a next(). */

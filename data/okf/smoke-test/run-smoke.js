@@ -114,8 +114,8 @@
 
 const fs = require('fs');
 const path = require('path');
-const parserService = require('./services/parser-service');
-const conformanceService = require('./services/conformance-service');
+const parserService = require('./src/host/composition').parserService;
+const conformanceService = require('./src/host/composition').conformanceService;
 const conceptMetaService = require('./services/concept-meta-service');
 const piiService = require('./services/pii-service');
 const dbService = require('./shared-lib/db-connection-service');
@@ -241,7 +241,7 @@ async function cleanupOnly(db) {
   const ADMIN = process.env.OKF_SMOKE_TOKEN_ADMIN;
   const REPO_NAME = 'Kenya Government Services Knowledge Base (smoke)';
   const CLONE_NAME = REPO_NAME + ' (smoke clone)';
-  const repositoryService = require('./services/repository-service');
+  const repositoryService = require('./src/host/composition').repoService;
   const aqlAll = async (query) => await (await db.query(query)).all();
 
   let _svc = null;
@@ -702,7 +702,7 @@ async function ingestPhase(db) {
   //    repo-delete CRUD (the future Admin-UI "delete repository" path, which
   //    retracts the graph + removes meta + files + versions). With CLEANUP=none
   //    this is SKIPPED so the previous run stays visible. ──
-  const repositoryServiceCleanup = require('./services/repository-service');
+  const repositoryServiceCleanup = require('./src/host/composition').repoService;
   if (CLEANUP !== 'none') {
     // The pre-run orphan snapshot (the final assert is DELTA-scoped — see
     // assertZeroOkfArtifacts): dangling manifests that exist BEFORE this run
@@ -1105,7 +1105,7 @@ async function ingestPhase(db) {
   // mint v2 threading, edges, clone, retraction) run against the HAPPY repo —
   // it is the only one that can legally reach a drain, because it is the only
   // one that can publish (#1568).
-  const repositoryServiceLate = require('./services/repository-service');
+  const repositoryServiceLate = require('./src/host/composition').repoService;
   const ingestService = require('./services/ingest-service');
   const HAPPY_NAME = 'Kenya Government Services Knowledge Base (smoke happy)';
   const HAPPY_COUNT = 5; // the clean bundle's conforming concepts
@@ -1765,7 +1765,7 @@ async function ingestPhase(db) {
   // 'indexed' + the source version is 2 for cloned_from). The clone runs via the
   // in-container service module (the HTTP 201/404/409 matrix is unit-tested; the
   // live HTTP 403 admin-gate is asserted EARLY above, before the drain).
-  const repositoryService = require('./services/repository-service');
+  const repositoryService = require('./src/host/composition').repoService;
   const CLONE_NAME = REPO_NAME + ' (smoke clone)';
   console.log('  CLONE   : forking "' + REPO_NAME + '" (D-V5) — new repo + meta copy + cloned_from + isolation');
   // Re-run safety: remove any prior smoke clone (fixed clone name) + purge data.

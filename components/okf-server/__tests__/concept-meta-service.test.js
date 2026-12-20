@@ -25,7 +25,7 @@ jest.mock('../shared-lib/metrics', () => ({
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
 const conceptMeta = require('../services/concept-meta-service');
-const { persistConformanceIssues, getRepoMetrics } = require('../services/conformance-service');
+const { persistConformanceIssues, getRepoMetrics } = require('../src/host/composition').conformanceService;
 
 // A parseConcept-shaped input (parser-service.js:182+).
 // One manifest fixture for the ensureSummary tests (file scope).
@@ -1110,7 +1110,7 @@ describe('conceptIdsExist — batched existence', () => {
 // best-effort budget with the chat call. Best-effort semantics are
 // preserved — a resolution failure returns the manifest, summary null.
 describe('ensureSummary — model-id resolution (!631 policy)', () => {
-  const cache = require('../services/vllm-model-cache');
+  const cache = require('../src/host/composition').vllmModelCache;
   const axios = require('axios');
   const { isolateVllmEnv } = require('./vllm-env-helper');
   const ENV_KEYS = ['VLLM_MODEL_ID', 'VLLM_LLM_MODEL_ID', 'VLLM_ENDPOINT'];

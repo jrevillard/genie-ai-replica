@@ -9,14 +9,16 @@ jest.mock('../shared-lib/db-connection-service', () => ({ getConnection: jest.fn
 // one (HIGH-1, MR4b review) — the mock used to PROVIDE the missing
 // member and mask the dead call. The graph name comes from the REAL
 // graph-lifecycle function, on a version-0 draft repo → OKF_repo-1_v1.
-jest.mock('../services/repository-service', () => ({
-  getById: jest.fn(async () => ({
-    repo_id: 'repo-1',
-    name: 'repo-1',
-    version: 0,
-    lifecycle_state: 'review',
-    ingested_at: null
-  }))
+jest.mock('../src/domain/repository/service', () => ({
+  createRepositoryService: () => ({
+    getById: jest.fn(async () => ({
+      repo_id: 'repo-1',
+      name: 'repo-1',
+      version: 0,
+      lifecycle_state: 'review',
+      ingested_at: null
+    }))
+  })
 }));
 jest.mock('../src/domain/audit/service', () => ({
   createAuditService: () => ({ writeAudit: jest.fn().mockResolvedValue({}) })

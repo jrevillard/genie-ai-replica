@@ -35,7 +35,7 @@ jest.mock('../services/frontmatter-service', () => ({
   vllmChatCompletions: jest.fn(),
   teiEmbed: jest.fn()
 }));
-jest.mock('../services/repository-service', () => ({ getById: jest.fn() }));
+jest.mock('../src/domain/repository/service', () => ({ createRepositoryService: () => ({ getById: jest.fn() }) }));
 jest.mock('../src/domain/head-test/service', () => ({
   createHeadTest: () => ({
     routingTest: jest.fn(),
@@ -52,7 +52,7 @@ process.env.OKF_RAGAS_CANDIDATE_K = '64';
 
 const svc = require('../src/host/composition').ragasSuiteService;
 const frontmatterService = require('../services/frontmatter-service');
-const repositoryService = require('../services/repository-service');
+const repositoryService = require('../src/host/composition').repoService;
 const { __mockDb } = require('../shared-lib/db-connection-service');
 
 const POOL_SIZE = 30; // > 24 — the old hardcoded slice

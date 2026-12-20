@@ -16,27 +16,29 @@ jest.mock('../shared-lib/metrics', () => ({
   })
 }));
 jest.mock('../shared-lib/db-connection-service', () => ({ getConnection: jest.fn() }));
-jest.mock('../services/repository-service', () => ({
-  getById: jest.fn().mockResolvedValue({ repo_id: 'r1', name: 'R' }),
-  list: jest.fn().mockResolvedValue({ items: [], next_cursor: null }),
-  create: jest.fn().mockResolvedValue({ repo_id: 'r1' }),
-  update: jest.fn().mockResolvedValue({ repo_id: 'r1' }),
-  remove: jest.fn().mockResolvedValue({ repo_id: 'r1', status: 'deleted', deletion_reason: null }),
-  frontmatterHistory: jest.fn().mockResolvedValue({ entries: [] }),
-  revertFrontmatter: jest.fn().mockResolvedValue({ ok: true }),
-  // #2335 WI-4a — the head-tuning ledger endpoints
-  headTuningLedger: jest.fn(),
-  headTuningLedgerSince: jest.fn(),
-  headTuningLedgerTsv: jest.fn(),
-  // CAP-2 fence: the controller destructures RepoError from this module to
-  // mirror getById's denial byte-for-byte (real export: repository-service:1050).
-  RepoError: class RepoError extends Error {
-    constructor(code, message, status) {
-      super(message);
-      this.code = code;
-      this.status = status;
+jest.mock('../src/domain/repository/service', () => ({
+  createRepositoryService: () => ({
+    getById: jest.fn().mockResolvedValue({ repo_id: 'r1', name: 'R' }),
+    list: jest.fn().mockResolvedValue({ items: [], next_cursor: null }),
+    create: jest.fn().mockResolvedValue({ repo_id: 'r1' }),
+    update: jest.fn().mockResolvedValue({ repo_id: 'r1' }),
+    remove: jest.fn().mockResolvedValue({ repo_id: 'r1', status: 'deleted', deletion_reason: null }),
+    frontmatterHistory: jest.fn().mockResolvedValue({ entries: [] }),
+    revertFrontmatter: jest.fn().mockResolvedValue({ ok: true }),
+    // #2335 WI-4a — the head-tuning ledger endpoints
+    headTuningLedger: jest.fn(),
+    headTuningLedgerSince: jest.fn(),
+    headTuningLedgerTsv: jest.fn(),
+    // CAP-2 fence: the controller destructures RepoError from this module to
+    // mirror getById's denial byte-for-byte (real export: repository-service:1050).
+    RepoError: class RepoError extends Error {
+      constructor(code, message, status) {
+        super(message);
+        this.code = code;
+        this.status = status;
+      }
     }
-  }
+  })
 }));
 // #2342 — the real controller flows through: the gate factory closes over
 // the module-local predicate, so the tests drive REQUEST authority shapes
@@ -92,10 +94,16 @@ jest.mock('../services/concept-meta-service', () => {
   };
   return { __esModule: true, default: base, ...base };
 });
-jest.mock('../services/conformance-service', () => ({
-  getRepoMetrics: jest.fn().mockResolvedValue({}),
-  getDebtByRepos: jest.fn().mockResolvedValue([])
-}));
+jest.mock('../src/domain/conformance/service', () => {
+  const real = jest.requireActual('../src/domain/conformance/service');
+  return {
+    HARD_ERROR_CODES: real.HARD_ERROR_CODES,
+    createConformanceService: () => ({
+      getRepoMetrics: jest.fn().mockResolvedValue({}),
+      getDebtByRepos: jest.fn().mockResolvedValue([])
+    })
+  };
+});
 jest.mock('../services/crawl-conversion-service', () => ({
   startConversion: jest.fn().mockResolvedValue({})
 }));
@@ -165,8 +173,8 @@ jest.mock('../src/domain/access/scope-authz', () => ({
 const controller = require('../src/host/composition').createRepositoryController();
 const producerService = require('../src/host/composition').producerService;
 jest.spyOn(producerService, 'startDocumentsConversion').mockResolvedValue({});
-const repoService = require('../services/repository-service');
-const conformanceService = require('../services/conformance-service');
+const repoService = require('../src/host/composition').repoService;
+const conformanceService = require('../src/host/composition').conformanceService;
 const headTestService = require('../src/host/composition').headTestService;
 const headSuiteService = require('../src/host/composition').headSuiteService;
 for (const [k, v] of Object.entries({
@@ -1077,7 +1085,7 @@ describe('repository-controller — CAP-2 restricted-repo read fence', () => {
 // ===========================================================================
 describe('repository-controller — CAP-2 additive grants on the serving read', () => {
   const OPEN_REPO = { repo_id: 'r1', name: 'R', lifecycle_state: 'publish', ingested_at: '2026-11-04T00:00:00Z' };
-  const { RepoError } = require('../services/repository-service');
+  const { RepoError } = require('../src/host/composition').repoService;
 
   beforeEach(() => {
     // Mirror the real getById authz filter (repository-service: outsideAuthz
@@ -1394,7 +1402,7 @@ describe('repository-controller — W9 getConceptTree serving gates', () => {
     try {
       repoService.getById.mockImplementation(async (repoId, opts = {}) => {
         if (opts && opts.authz instanceof Set && !opts.authz.has(repoId)) {
-          const { RepoError: E } = require('../services/repository-service');
+          const { RepoError: E } = require('../src/host/composition').repoService;
           throw new E('REPO_NOT_FOUND', `Repository ${repoId} not found`, 404);
         }
         return servingRepo();
@@ -1414,7 +1422,7 @@ describe('repository-controller — W9 getConceptTree serving gates', () => {
   it('open mode: the additive verdict rides to getById as null (grants never strip open repos)', async () => {
     repoService.getById.mockImplementation(async (repoId, opts = {}) => {
       if (opts && opts.authz instanceof Set && !opts.authz.has(repoId)) {
-        const { RepoError: E } = require('../services/repository-service');
+        const { RepoError: E } = require('../src/host/composition').repoService;
         throw new E('REPO_NOT_FOUND', `Repository ${repoId} not found`, 404);
       }
       return servingRepo();
@@ -2361,7 +2369,7 @@ describe('repository-controller — #2412 resolveConceptReposBatch', () => {
 
 describe('repository-controller — #2412 security round (N-1 closed-mode candidates, N-2 dedupe keys)', () => {
   const conceptMetaService = require('../services/concept-meta-service');
-  const { RepoError } = require('../services/repository-service');
+  const { RepoError } = require('../src/host/composition').repoService;
 
   beforeEach(() => {
     conceptMetaService.listReposForConcept.mockReset().mockResolvedValue([]);

@@ -15,13 +15,15 @@ function loadService() {
   jest.doMock('../shared-lib/db-connection-service', () => ({
     getConnection: jest.fn(() => Promise.resolve(db))
   }));
-  jest.doMock('../services/repository-service', () => ({
-    getById: jest.fn(async (repo_id) => ({ repo_id }))
+  jest.doMock('../src/domain/repository/service', () => ({
+    createRepositoryService: () => ({
+      getById: jest.fn(async (repo_id) => ({ repo_id }))
+    })
   }));
   jest.doMock('../shared-lib/logger', () => ({
     logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }
   }));
-  const repoService = require('../services/repository-service');
+  const repoService = require('../src/host/composition').repoService;
   const logger = require('../shared-lib/logger').logger;
   const service = require('../src/host/composition').studioDraftService;
   return { db, service, repoService, logger };

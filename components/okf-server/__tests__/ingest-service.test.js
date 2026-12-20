@@ -18,22 +18,34 @@ jest.mock('../shared-lib/db-connection-service', () => {
   const mockDb = require('./mocks/arango-mock').createMockDb();
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
-jest.mock('../services/parser-service', () => ({
-  parseConcept: jest.fn(async (markdown, ctx) => ({
-    concept_id: ctx.path.replace(/.md$/, ''), // basename contract (2026-08-30)
-    repo_id: ctx.repo_id,
-    path: ctx.path,
-    frontmatter: { title: 'T', type: 'service' },
-    body: markdown,
-    status: 'stable',
-    sources: [],
-    links: []
-  }))
-}));
-jest.mock('../services/conformance-service', () => ({
-  validateConcept: jest.fn(() => ({ issues: [], hardErrors: [], valid: true })),
-  persistConformanceIssues: jest.fn(async () => undefined)
-}));
+jest.mock('../src/domain/repository/parser', () => {
+  const real = jest.requireActual('../src/domain/repository/parser');
+  return {
+    ParseError: real.ParseError,
+    createOkfParser: () => ({
+      parseConcept: jest.fn(async (markdown, ctx) => ({
+        concept_id: ctx.path.replace(/.md$/, ''), // basename contract (2026-08-30)
+        repo_id: ctx.repo_id,
+        path: ctx.path,
+        frontmatter: { title: 'T', type: 'service' },
+        body: markdown,
+        status: 'stable',
+        sources: [],
+        links: []
+      }))
+    })
+  };
+});
+jest.mock('../src/domain/conformance/service', () => {
+  const real = jest.requireActual('../src/domain/conformance/service');
+  return {
+    HARD_ERROR_CODES: real.HARD_ERROR_CODES,
+    createConformanceService: () => ({
+      validateConcept: jest.fn(() => ({ issues: [], hardErrors: [], valid: true })),
+      persistConformanceIssues: jest.fn(async () => undefined)
+    })
+  };
+});
 jest.mock('../services/concept-meta-service', () => ({
   // Real contentHash is exported by the 2.9.2 writer; the mock is
   // body-dependent so the slug-collision tests are deterministic.
@@ -63,15 +75,17 @@ jest.mock('../src/domain/service-token/client', () => ({
     authedAxios: { get: jest.fn(), post: jest.fn(async () => ({ status: 202, data: { file_id: 'file-x' } })) }
   })
 }));
-jest.mock('../services/repository-service', () => ({
-  getById: jest.fn(async (repo_id) => ({
-    repo_id,
-    domain: 'social',
-    graph_name: `OKF_${repo_id}`,
-    version: 3,
-    okf_tag: 'okf:v3',
-    lifecycle_state: 'register'
-  }))
+jest.mock('../src/domain/repository/service', () => ({
+  createRepositoryService: () => ({
+    getById: jest.fn(async (repo_id) => ({
+      repo_id,
+      domain: 'social',
+      graph_name: `OKF_${repo_id}`,
+      version: 3,
+      okf_tag: 'okf:v3',
+      lifecycle_state: 'register'
+    }))
+  })
 }));
 jest.mock('../src/domain/audit/service', () => ({
   createAuditService: () => ({
@@ -98,8 +112,8 @@ jest.mock('../services/llm-curation-service', () => ({
 
 const matter = require('gray-matter');
 const ingestService = require('../services/ingest-service');
-const parserService = require('../services/parser-service');
-const conformanceService = require('../services/conformance-service');
+const parserService = require('../src/host/composition').parserService;
+const conformanceService = require('../src/host/composition').conformanceService;
 const conceptMeta = require('../services/concept-meta-service');
 const piiService = require('../services/pii-service');
 const { logger } = require('../shared-lib/logger');
@@ -188,7 +202,7 @@ describe('ingestService.ingestRepoConcepts (ADR-021 4a–4f)', () => {
   });
 
   test('unminted repo (no version/okf_tag) → no tag in labels, bundle_version null (legacy shape)', async () => {
-    const repoService = require('../services/repository-service');
+    const repoService = require('../src/host/composition').repoService;
     repoService.getById.mockResolvedValueOnce({
       repo_id: REPO,
       domain: 'social',

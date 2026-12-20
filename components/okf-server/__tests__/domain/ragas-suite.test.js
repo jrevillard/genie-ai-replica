@@ -7,7 +7,7 @@
 // attribution trio, the ownership gates, and the Arango bind contract.
 
 const { createRagasSuite } = require('../../src/domain/ragas/suite');
-const { isArangoNotFound } = require('../../services/arango-errors');
+const { isArangoNotFound } = require('../../src/host/composition').arangoErrors;
 const { norm } = require('../../src/host/composition').ragasAttributionService;
 
 const COLLECTION = 'okf_head_test_runs';

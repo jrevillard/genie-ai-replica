@@ -16,17 +16,23 @@ jest.mock('../shared-lib/db-connection-service', () => {
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
 // the enrichment seams — SPIES: the whole point is whether lean calls them
-jest.mock('../services/conformance-service', () => ({
-  getRepoMetrics: jest.fn(() => Promise.resolve({ total: 3, conformance_issues: [] }))
-}));
+jest.mock('../src/domain/conformance/service', () => {
+  const real = jest.requireActual('../src/domain/conformance/service');
+  return {
+    HARD_ERROR_CODES: real.HARD_ERROR_CODES,
+    createConformanceService: () => ({
+      getRepoMetrics: jest.fn(() => Promise.resolve({ total: 3, conformance_issues: [] }))
+    })
+  };
+});
 jest.mock('../services/pii-service', () => ({
   getRepoDocumentReferences: jest.fn(() => Promise.resolve([{ doc_id: 'd1' }]))
 }));
 
 const dbService = require('../shared-lib/db-connection-service');
 const db = dbService.__mockDb;
-const repoService = require('../services/repository-service');
-const conformanceService = require('../services/conformance-service');
+const repoService = require('../src/host/composition').repoService;
+const conformanceService = require('../src/host/composition').conformanceService;
 const piiService = require('../services/pii-service');
 
 const ACTOR = { sub: 'steward-1', name: 'Steward', source_ip: '127.0.0.1' };

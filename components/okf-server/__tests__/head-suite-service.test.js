@@ -25,8 +25,10 @@ jest.mock('../services/frontmatter-service', () => ({
   vllmChatCompletions: jest.fn(),
   teiEmbed: jest.fn()
 }));
-jest.mock('../services/repository-service', () => ({
-  getById: jest.fn()
+jest.mock('../src/domain/repository/service', () => ({
+  createRepositoryService: () => ({
+    getById: jest.fn()
+  })
 }));
 jest.mock('../src/domain/head-test/service', () => ({
   createHeadTest: () => ({
@@ -65,7 +67,7 @@ jest.mock('../src/domain/head-test/service', () => ({
 const nodeCrypto = require('node:crypto');
 const svc = require('../src/host/composition').headSuiteService;
 const frontmatterService = require('../services/frontmatter-service');
-const repositoryService = require('../services/repository-service');
+const repositoryService = require('../src/host/composition').repoService;
 const headTestService = require('../src/host/composition').headTestService;
 const { actorFrom } = require('../src/host/http/controllers/actor-from');
 const { __mockDb } = require('../shared-lib/db-connection-service');
@@ -3151,7 +3153,7 @@ describe('1-8g-x — run progress reporting', () => {
 // the suite — the stamp from the generation calls, else the deployment
 // pin or the served model — never the never-injected placeholder 'vllm'.
 describe('suite generator — model-id provenance (!631 policy)', () => {
-  const cache = require('../services/vllm-model-cache');
+  const cache = require('../src/host/composition').vllmModelCache;
   const axios = require('axios');
   const { isolateVllmEnv } = require('./vllm-env-helper');
   const ENV_KEYS = ['VLLM_MODEL_ID', 'VLLM_LLM_MODEL_ID', 'VLLM_ENDPOINT'];

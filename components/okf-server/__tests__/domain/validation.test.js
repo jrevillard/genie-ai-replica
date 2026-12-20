@@ -17,7 +17,10 @@ function make({ rows, repo, patchCalls } = {}) {
         (calls.attrs = calls.attrs || {})[k] = v;
       }
     });
-  const db = { query: async () => ({ all: async () => rows || [] }) };
+  const store = {
+    metaRowsForValidation: async () => rows || [],
+    metaRowsForCitationWiring: async () => rows || []
+  };
   const svc = createValidation({
     repositoryService: {
       getById: async () => repo || { _key: 'r1' }
@@ -34,7 +37,7 @@ function make({ rows, repo, patchCalls } = {}) {
         return {};
       }
     },
-    getDb: async () => db,
+    store,
     logger,
     withSpan
   });

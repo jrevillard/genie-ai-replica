@@ -3802,11 +3802,11 @@ describe('the sibling-judge lookup actually runs (2026-10-25)', () => {
         results: []
       }
     };
-    const found = await svc.loadSecondJudgeRun(__mockDb, 'me', 'sk-1', 'rr-parent', store['rr-parent']);
+    const found = await svc.loadSecondJudgeRun('me', 'sk-1', 'rr-parent', store['rr-parent']);
     expect(found).toBeTruthy();
     expect(found._key).toBe('rr-child');
     // And from the other side: the parent's lineage points at the child.
-    const back = await svc.loadSecondJudgeRun(__mockDb, 'me', 'sk-1', 'rr-child', store['rr-child']);
+    const back = await svc.loadSecondJudgeRun('me', 'sk-1', 'rr-child', store['rr-child']);
     expect(back).toBeTruthy();
     expect(back._key).toBe('rr-parent');
   });

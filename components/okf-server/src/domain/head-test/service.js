@@ -66,6 +66,9 @@
 //
 'use strict';
 
+const { assertPort } = require('../port-check');
+const { PORT_MEMBERS } = require('../../ports/head-test-store');
+
 function cosine(a, b) {
   if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return null;
   let dot = 0;
@@ -202,7 +205,7 @@ function fmOf(repo) {
 }
 
 function createHeadTest({
-  getDb,
+  store,
   logger,
   withSpan,
   frontmatterService,
@@ -214,6 +217,7 @@ function createHeadTest({
   intEnv,
   env
 }) {
+  assertPort(store, 'head-test-store', PORT_MEMBERS);
   // Mirrors genie-ai-overlay/core/embedding_query_prefix.py (builtin
   // table; trailing space is part of the protocol). Unknown models get
   // NO prefix (the Python side behaves the same for unknown ids).
@@ -328,23 +332,16 @@ function createHeadTest({
    * the start of the run, so every probe in one run uses ONE consistent set.
    * The top-k comes from the knobs too — there is no second source for it.
    */
-  async function probeGraph(db, graphName, queryVec, knobs) {
-    const aql =
-      'FOR doc IN `' +
-      graphName +
-      '_SOURCE` ' +
-      'LET s = APPROX_NEAR_COSINE(doc.embedding, @emb) ' +
-      'SORT s DESC LIMIT @k RETURN s';
+  async function probeGraph(graphName, queryVec, knobs) {
     let lastErr = null;
     for (let attempt = 0; attempt <= knobs.ROUTE_RETRY; attempt += 1) {
       try {
-        const cursor = await Promise.race([
-          db.query(aql, { emb: queryVec, k: knobs.ROUTE_TOP_K }),
+        const topScores = await Promise.race([
+          store.probeGraphScores(graphName, queryVec, knobs.ROUTE_TOP_K),
           new Promise((_, rej) => setTimeout(() => rej(new Error('probe timeout')), knobs.ROUTE_PROBE_TIMEOUT_MS))
         ]);
-        const rows = await cursor.all();
         return {
-          top_scores: rows.map((r) => (typeof r === 'number' ? r : Number(r)) || 0),
+          top_scores: topScores,
           error: null
         };
       } catch (err) {
@@ -427,19 +424,14 @@ function createHeadTest({
    * what it does and the wrong answer to "does routing work for THIS group?".
    * A narrowed universe is a SUBSET: the carrier never widens the race.
    */
-  async function loadSiblings(db, underTestId, opts = {}) {
+  async function loadSiblings(underTestId, opts = {}) {
     // A carrier that is PRESENT narrows the universe — INCLUDING when it is
     // EMPTY. An empty carrier means the principal traverses NOTHING, and
     // falling back to the whole deployment would be the exact opposite of
     // what the carrier says (and the record would then claim a zero-repo
     // universe over a deployment-wide score).
     const scoped = Array.isArray(opts.repoIds) ? opts.repoIds : null;
-    const aql =
-      'FOR r IN okf_repositories FILTER r._key != @me FILTER r.head != null ' +
-      (scoped ? 'FILTER r._key IN @ids ' : '') +
-      'SORT r.name RETURN KEEP(r, ["_key", "name", "lifecycle_state", "ingested_at", "ingested_graph_name", "version"])';
-    const cursor = await db.query(aql, scoped ? { me: underTestId, ids: scoped } : { me: underTestId });
-    const rows = await cursor.all();
+    const rows = await store.siblingRows(underTestId, scoped);
     return rows.map((r) => ({
       repo_id: r._key,
       name: r.name,
@@ -524,7 +516,6 @@ function createHeadTest({
       span.setAttribute('okf.headtest.query_chars', query.length);
 
       // 3. Head leg (LEG A) — under test + every sibling with a head.
-      const db = await getDb();
       // #2061 phase 2 (E-2): a carrier NARROWS the universe to the repositories
       // the evaluated principal traverses. The run's own carrier (a resolved
       // Evaluation Context) arrives here; without one the Lab races every head
@@ -533,7 +524,7 @@ function createHeadTest({
       const carrier = opts.carrier || null;
       const siblings =
         prefetched.siblings ||
-        (await loadSiblings(db, repoId, {
+        (await loadSiblings(repoId, {
           repoIds: carrier && carrier.repo_ids
         }));
 
@@ -558,12 +549,8 @@ function createHeadTest({
       }
       // One AQL for every sibling head (cheaper than N document reads).
       if (siblings.length) {
-        const cursor = await db.query(
-          'FOR r IN okf_repositories FILTER r._key IN @ids RETURN {_key: r._key, head: r.head}',
-          { ids: siblings.map((s) => s.repo_id) }
-        );
         const headsById = {};
-        for (const row of await cursor.all()) headsById[row._key] = row.head;
+        for (const row of await store.siblingHeads(siblings.map((s) => s.repo_id))) headsById[row._key] = row.head;
         for (let i = 1; i < headRows.length; i += 1) {
           const sc = scoreHead(headsById[headRows[i].repo_id], emb.vector, formula);
           headRows[i].score = sc.score;
@@ -659,7 +646,7 @@ function createHeadTest({
       } else if (includeProbes && probeTargets.length) {
         const probed = await Promise.all(
           probeTargets.map(async (t) => {
-            const p = await probeGraph(db, t.graph, emb.vector, knobs);
+            const p = await probeGraph(t.graph, emb.vector, knobs);
             return {
               repo_id: t.repo_id,
               graph: t.graph,
@@ -904,8 +891,7 @@ object: {"tags": ["...", "..."]}`;
           let guardPositives = Array.isArray(opts.positiveQueries) ? opts.positiveQueries.filter(Boolean) : null;
           if (guardPositives === null) {
             try {
-              const db = await getDb();
-              guardPositives = await latestRunPositives(db, repoId);
+              guardPositives = await latestRunPositives(repoId);
             } catch (e) {
               logger.warn('head-test.explain.positives_load_failed', {
                 repo_id: repoId,
@@ -979,14 +965,9 @@ object: {"tags": ["...", "..."]}`;
    * service's pair leg uses (one AQL, one extraction rule). Throws — the
    * caller owns the failure posture (fail-soft [] in both surfaces).
    */
-  async function latestRunPositives(db, repoId) {
-    const cursor = await db.query(
-      'FOR d IN okf_head_test_runs FILTER d.repo_id == @rid AND d.kind == "run" ' +
-        'SORT d.created_at DESC LIMIT 1 RETURN d',
-      { rid: repoId }
-    );
-    const runs = await cursor.all();
-    return (((runs[0] && runs[0].payload) || {}).results || [])
+  async function latestRunPositives(repoId) {
+    const run = await store.latestRun(repoId);
+    return (((run && run.payload) || {}).results || [])
       .filter((q) => q && q.kind === 'positive' && typeof q.query === 'string' && q.query)
       .map((q) => q.query);
   }

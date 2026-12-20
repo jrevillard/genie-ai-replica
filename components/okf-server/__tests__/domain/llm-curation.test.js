@@ -11,6 +11,7 @@
 // at the factory boundary.
 
 const { createLlmCuration, TYPE_ENUM, NO_LABEL } = require('../../src/domain/llm-curation/service');
+const { createLlmCurationStore } = require('../../src/adapters/arangodb/llm-curation-store');
 
 // A query router: matches the AQL text each caller sends and answers
 // from a table of fixtures keyed by a recognizable fragment.
@@ -52,7 +53,7 @@ function make({ routes, chat, env } = {}) {
     }
   });
   const svc = createLlmCuration({
-    getDb: async () => db,
+    store: createLlmCurationStore({ getDb: async () => db }),
     logger,
     withSpan,
     modelCache: {

@@ -47,6 +47,8 @@ const { sanitizeForPrompt, boundSummary, scanInjections } = require('./injection
 const { openAiChatUrl } = require('../model-config/llm-url');
 const TYPE_ENUM = require('../repository/okf-vocabulary').CONTENT_TYPES;
 const { sameSlug } = require('../repository/slug');
+const { assertPort } = require('../port-check');
+const { PORT_MEMBERS } = require('../../ports/llm-curation-store');
 
 const NO_LABEL = 'no_label';
 const DEFAULT_LANES = 4;
@@ -228,23 +230,8 @@ function hasLabels(meta) {
   return Array.isArray(meta.labels) && meta.labels.length > 0;
 }
 
-/** ONE authoritative count of labelled CURATABLE concepts for a repo, computed
- * in the database (COLLECT WITH COUNT — no documents crossing the wire). Runs
- * once per pass, at the terminal write: the mid-pass numbers are seeded and
- * incremented from ground truth already in hand, so no tick needs a re-scan. */
-const LABELLED_COUNT_AQL =
-  'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" ' +
-  'FILTER !m.is_index && IS_ARRAY(m.labels) && LENGTH(m.labels) > 0 ' +
-  'COLLECT WITH COUNT INTO labelled RETURN labelled';
-
-async function countLabelledConcepts(db, repoId) {
-  const res = await (await db.query(LABELLED_COUNT_AQL, { r: repoId })).all();
-  const n = Array.isArray(res) && res[0] && res[0].labelled != null ? Number(res[0].labelled) : 0;
-  return Number.isFinite(n) ? n : 0;
-}
-
 function createLlmCuration({
-  getDb,
+  store,
   logger,
   withSpan,
   modelCache,
@@ -254,6 +241,7 @@ function createLlmCuration({
   env,
   now
 }) {
+  assertPort(store, 'llm-curation-store', PORT_MEMBERS);
   const CURATION_TIMEOUT_MS = parseInt(env.OKF_CURATION_TIMEOUT_MS, 10) || 30000;
 
   function debugEnabled() {
@@ -262,17 +250,12 @@ function createLlmCuration({
 
   /** Resolve the repo's Subject Area to its KH L1 + bounded L2 label list. */
   async function resolveAreaContext(domain) {
-    const db = await getDb('default');
-    const cats = await (await db.query('FOR c IN serviceCategories RETURN {key: c._key, name: c.nameEN}')).all();
+    const cats = await store.serviceCategories();
     // sameSlug owns the degenerate case: a domain that slugs to empty
     // matches nothing (#1190 — never a false Subject Area).
     const hit = cats.find((c) => sameSlug(domain, c.name));
     if (!hit) return null;
-    const svcs = await (
-      await db.query('FOR s IN services FILTER s.categoryId == @k SORT s.nameEN RETURN s.nameEN', {
-        k: hit.key
-      })
-    ).all();
+    const svcs = await store.servicesOfCategory(hit.key);
     return { key: hit.key, nameEN: hit.name, labels: svcs };
   }
 
@@ -376,13 +359,7 @@ function createLlmCuration({
       fallbacks: 0,
       injection_flagged: 0
     };
-    const db = await getDb('default');
-    const rows = await (
-      await db.query(
-        'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" SORT m.concept_id RETURN m',
-        { r: repo.repo_id }
-      )
-    ).all();
+    const rows = await store.conceptRows(repo.repo_id);
     // Denominator = the curatable population (the index root is excluded — see
     // the counter contract above). Numerator = seeded from ground truth, so the
     // FIRST tick already answers "how many of my concepts are labelled?" instead
@@ -405,7 +382,7 @@ function createLlmCuration({
      * and the Math.min keeps it inside the population the bar divides by. */
     const finish = async () => {
       try {
-        const labelled = await countLabelledConcepts(db, repo.repo_id);
+        const labelled = await store.countLabelled(repo.repo_id);
         stats.curated = Math.max(stats.curated, Math.min(stats.total, labelled));
       } catch (e) {
         logger.warn(
@@ -451,7 +428,6 @@ function createLlmCuration({
         if (label) {
           try {
             await applyDecision(
-              db,
               repo,
               meta,
               { label, summary: null, type: null, typeApplied: false, resolved_by: 'keyword-match' },
@@ -540,7 +516,7 @@ function createLlmCuration({
         }
         let applied = true;
         try {
-          await applyDecision(db, repo, meta, decision, mode);
+          await applyDecision(repo, meta, decision, mode);
         } catch (e) {
           applied = false;
           logger.warn('OKF curation: apply failed for ' + meta.concept_id + ': ' + e.message);
@@ -673,7 +649,7 @@ function createLlmCuration({
   /** Persist one decision. Recomposes ingest_labels through the single
    * authority so the drain sees the label (lazy require: ingest-service
    * requires this module for wiring — cycle broken at call time, house style). */
-  async function applyDecision(db, repo, meta, decision) {
+  async function applyDecision(repo, meta, decision) {
     const patch = {
       curation: { method: decision.method, resolved_by: decision.resolved_by, label_source: decision.label_source }
     };
@@ -686,7 +662,7 @@ function createLlmCuration({
       patch.labels = [decision.label];
       patch.ingest_labels = composeIngestLabels(repo, [decision.label]);
     }
-    await db.collection('okf_concepts_meta').update(meta._key, patch);
+    await store.patchConceptMeta(meta._key, patch);
   }
 
   /**
@@ -702,17 +678,12 @@ function createLlmCuration({
 
   async function proposeFrontmatter(repo, concept_id, { classification } = {}) {
     const mode = classification === 'llm' || classification === 'hybrid' ? classification : 'heuristics';
-    const db = await getDb('default');
     // Bind vars MUST match the query text: the repo-wide pass (concept_id null)
     // omits the @c filter, and ArangoDB rejects a query that declares binds the
     // text never uses ("bind parameter 'c' was not declared") — the repo-wide
     // autocorrect proposal 500'd on exactly that (live, 2026-09-12; the unit
     // mocks never execute AQL so they couldn't see it).
-    const query = concept_id
-      ? 'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.concept_id == @c SORT m.concept_id RETURN m'
-      : 'FOR m IN okf_concepts_meta FILTER m.repo_id == @r SORT m.concept_id RETURN m';
-    const bindVars = concept_id ? { r: repo.repo_id, c: concept_id } : { r: repo.repo_id };
-    const rows = await (await db.query(query, bindVars)).all();
+    const rows = await store.conceptRowsForPropose(repo.repo_id, concept_id);
     if (concept_id && rows.length === 0) return null;
     // BOUNDED CURATED PROPOSE (David, 2026-09-12: "WTF is going on?" — the
     // gov-uk crawl repo, 997 concepts, llm-classified): a repo-wide curated
@@ -777,24 +748,9 @@ function createLlmCuration({
   const LINK_SNIPPET_CHARS = 4000;
 
   async function proposeLinks(repo, concept_id) {
-    const db = await getDb('default');
-    const self = (
-      await (
-        await db.query(
-          'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.concept_id == @c RETURN { concept_id: m.concept_id, title: m.title, body: m.body, links: m.links }',
-          { r: repo.repo_id, c: concept_id }
-        )
-      ).all()
-    )[0];
+    const self = await store.conceptSelf(repo.repo_id, concept_id);
     if (!self) return { concept_id, proposals: [], error: 'concept not found' };
-    const peers = (
-      await (
-        await db.query(
-          'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.concept_id != @c SORT m.concept_id RETURN { id: m.concept_id, title: m.title }',
-          { r: repo.repo_id, c: concept_id }
-        )
-      ).all()
-    ).slice(0, 200);
+    const peers = await store.conceptPeers(repo.repo_id, concept_id);
     if (peers.length === 0) return { concept_id, proposals: [] };
 
     const alreadyLinked = new Set(

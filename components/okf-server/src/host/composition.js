@@ -61,13 +61,15 @@ function headSuiteService() {
       }
     );
     _headSuite = require('../domain/head-suite/service').createHeadSuite({
-      getDb: (
-        (d) => async () =>
-          d.getConnection()
-      )(dbs),
+      store: require('../adapters/arangodb/head-suite-store').createHeadSuiteStore({
+        getDb: (
+          (d) => async () =>
+            d.getConnection()
+        )(dbs),
+        logger
+      }),
       logger,
       withSpan,
-      isArangoNotFound: arangoErrors().isArangoNotFound,
       normText: norm,
       frontmatterService: frontmatterService(),
       modelCache: vllmModelCacheSvc(),
@@ -91,10 +93,25 @@ function headSuiteService() {
   return _headSuite;
 }
 // ragas-suite: same shape; getServiceToken rides the staying shim.
+// ONE ragas store instance for the suite and the attribution (the collection
+// ensure is per-instance, and both read the same collection family).
+let _ragasStore = null;
+function ragasStore() {
+  if (!_ragasStore) {
+    const dbs = require('../../shared-lib/db-connection-service');
+    _ragasStore = require('../adapters/arangodb/ragas-store').createRagasStore({
+      getDb: (
+        (d) => async () =>
+          d.getConnection()
+      )(dbs),
+      logger
+    });
+  }
+  return _ragasStore;
+}
 let _ragasSuite = null;
 function ragasSuiteService() {
   if (!_ragasSuite) {
-    const dbs = require('../../shared-lib/db-connection-service');
     const nodeCrypto = require('node:crypto');
     const { rerankTexts } = require('../adapters/http/rerank-client');
     const { sidecar } = require('../adapters/http/ragas-sidecar-client');
@@ -110,10 +127,7 @@ function ragasSuiteService() {
       }
     );
     _ragasSuite = require('../domain/ragas/suite').createRagasSuite({
-      getDb: (
-        (d) => async () =>
-          d.getConnection()
-      )(dbs),
+      store: ragasStore(),
       logger,
       withSpan,
       isArangoNotFound: arangoErrors().isArangoNotFound,
@@ -291,12 +305,14 @@ function producerService() {
 let _validation = null;
 function validationService() {
   if (!_validation) {
+    const dbService = require('../../shared-lib/db-connection-service');
+    const { createValidationStore } = require('../adapters/arangodb/validation-store');
     const { createValidation } = require('../domain/validation/service');
     _validation = createValidation({
       repositoryService: repoService(),
       ingestService: ingestService(),
       conceptMeta: conceptMetaService(),
-      getDb: (...args) => require('../../shared-lib/db-connection-service').getConnection(...args),
+      store: createValidationStore({ getDb: (...args) => dbService.getConnection(...args) }),
       logger,
       withSpan
     });
@@ -376,6 +392,7 @@ function ragasAttributionService() {
   if (!_attribution) {
     const domain = require('../domain/ragas/attribution');
     const svc = domain.createRagasAttribution({
+      store: ragasStore(),
       teiEmbed: (...args) => frontmatterService().teiEmbed(...args),
       logger
     });
@@ -456,10 +473,12 @@ function headTestService() {
       // dbService binds at BUILD time (the legacy module-load moment) — a
       // deferred require here resolves a POST-resetModules module in suites
       // that reset the registry mid-file, splitting the db mock identity.
-      getDb: (
-        (dbs) => async () =>
-          dbs.getConnection()
-      )(require('../../shared-lib/db-connection-service')),
+      store: require('../adapters/arangodb/head-test-store').createHeadTestStore({
+        getDb: (
+          (dbs) => async () =>
+            dbs.getConnection()
+        )(require('../../shared-lib/db-connection-service'))
+      }),
       logger,
       withSpan,
       frontmatterService: fm,
@@ -941,10 +960,11 @@ function lifecycleService() {
       }
     );
     const svc = domain.createLifecycle({
-      getDb: async () => require('../../shared-lib/db-connection-service').getConnection('default'),
+      store: require('../adapters/arangodb/lifecycle-store').createLifecycleStore({
+        getDb: async () => require('../../shared-lib/db-connection-service').getConnection('default')
+      }),
       logger,
       withSpan,
-      isArangoNotFound: arangoErrors().isArangoNotFound,
       isArangoLockTimeout: arangoErrors().isArangoLockTimeout,
       nowIso: () => require('luxon').DateTime.now().toUTC().toISO(),
       now: () => Date.now(),
@@ -1085,7 +1105,9 @@ function llmCuration() {
       }
     );
     const svc = domain.createLlmCuration({
-      getDb: (...args) => require('../../shared-lib/db-connection-service').getConnection(...args),
+      store: require('../adapters/arangodb/llm-curation-store').createLlmCurationStore({
+        getDb: (...args) => require('../../shared-lib/db-connection-service').getConnection(...args)
+      }),
       logger,
       withSpan,
       modelCache: vllmModelCacheSvc(),

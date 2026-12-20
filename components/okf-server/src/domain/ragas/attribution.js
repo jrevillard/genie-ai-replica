@@ -59,11 +59,14 @@
 // stays synchronous and side-effect free.
 // Leaf wave L11 (#2711): the ladder leaves services/ as a pure domain
 // factory. The tei-embed wire and the logger inject at first touch
-// (#2901 — the domain reads nothing of the world itself); `db` stays a
-// call parameter, exactly as the legacy ladder already took it. The
+// (#2901 — the domain reads nothing of the world itself); the DB access
+// runs behind the injected ragas store port (wave W-A177, #3009). The
 // measured constants above stay module-level literals.
 //
 'use strict';
+
+const { assertPort } = require('../port-check');
+const { PORT_MEMBERS } = require('../../ports/ragas-store');
 
 // ---------- config ---------------------------------------------------------
 
@@ -105,7 +108,8 @@ const STOP = new Set(
     .filter(Boolean)
 );
 
-function createRagasAttribution({ teiEmbed, logger }) {
+function createRagasAttribution({ store, teiEmbed, logger }) {
+  assertPort(store, 'ragas-store', PORT_MEMBERS);
   // ---------- text helpers ---------------------------------------------------
 
   function norm(s) {
@@ -178,7 +182,7 @@ function createRagasAttribution({ teiEmbed, logger }) {
    * @returns {{ byPassage: Map<string, Array<{key: string, coverage: number, tokens: Set}>>,
    *            truncated: boolean, matched: number }}
    */
-  async function probeCorpus(db, graphs, passages) {
+  async function probeCorpus(graphs, passages) {
     const byPassage = new Map();
     const index = new Map(); // passage id -> needles
     for (const p of passages) {
@@ -206,17 +210,7 @@ function createRagasAttribution({ teiEmbed, logger }) {
     for (const graph of graphs) {
       let rows;
       try {
-        rows = await (
-          await db.query(
-            `FOR c IN \`${graph}_SOURCE\` ` +
-              'LET lc = LOWER(c.text) ' +
-              'LET hits = (FOR x IN @probes FILTER CONTAINS(lc, x.needle) RETURN x.pid) ' +
-              'FILTER LENGTH(hits) > 0 ' +
-              'LIMIT @max ' +
-              'RETURN { key: c._key, text: c.text, hits: hits }',
-            { probes: flat, max: MAX_PROBE_HITS }
-          )
-        ).all();
+        rows = await store.containmentChunks(graph, flat, MAX_PROBE_HITS);
       } catch (e) {
         // A graph that cannot be read (missing collection, permissions) must
         // not sink the whole attribution — it degrades that graph's rows to
@@ -281,12 +275,11 @@ function createRagasAttribution({ teiEmbed, logger }) {
    *   candidate_keys/ context_keys - the run's own key sets (for the caller)
    *   truncated     - the corpus scan hit its guard (reported, never hidden)
    *
-   * @param {object} db
    * @param {object} params
    * @param {Array}  params.rows     failing rows: { id, query, passages: string[] }
    * @param {string[]} params.graphs  graphs the run retrieved from
    */
-  async function collectEvidence(db, { rows, graphs }) {
+  async function collectEvidence({ rows, graphs }) {
     const passages = [];
     for (const row of rows) {
       for (const text of row.passages || []) {
@@ -301,7 +294,7 @@ function createRagasAttribution({ teiEmbed, logger }) {
       }
     }
 
-    const probe = await probeCorpus(db, graphs || [], passages);
+    const probe = await probeCorpus(graphs || [], passages);
     const byPassage = probe.byPassage;
 
     const byRow = new Map();
@@ -359,7 +352,7 @@ function createRagasAttribution({ teiEmbed, logger }) {
    * Best-effort: if the embedding service or the search fails, the stage
    * still stands and only the rank is missing.
    */
-  async function probeCandidateRank(db, { graphs, query, carrierKey }) {
+  async function probeCandidateRank({ graphs, query, carrierKey }) {
     if (!query || !carrierKey || !graphs || !graphs.length) return null;
     let emb;
     try {
@@ -375,15 +368,7 @@ function createRagasAttribution({ teiEmbed, logger }) {
 
     for (const graph of graphs) {
       try {
-        const rows = await (
-          await db.query(
-            `FOR c IN \`${graph}_SOURCE\` ` +
-              'LET s = APPROX_NEAR_COSINE(c.embedding, @emb) ' +
-              'SORT s DESC LIMIT @lim ' +
-              'RETURN { key: c._key, score: s }',
-            { emb, lim: RANK_PROBE_LIMIT }
-          )
-        ).all();
+        const rows = await store.rankProbeRows(graph, emb, RANK_PROBE_LIMIT);
         const pos = rows.findIndex((r) => r.key === carrierKey);
         if (pos >= 0) {
           return { rank: pos + 1, searched: rows.length, graph, score: rows[pos].score, caveat: RANK_PROBE_CAVEAT };

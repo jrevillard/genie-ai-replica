@@ -13,6 +13,7 @@
 // boundary, over real 2-dim cosine arithmetic.
 
 const { createHeadTest } = require('../../src/domain/head-test/service');
+const { createHeadTestStore } = require('../../src/adapters/arangodb/head-test-store');
 
 // deterministic 2-dim vector for a text: 'a...' -> [1,0], 'b...' -> [0,1],
 // 'c...' -> [1,1]/sqrt2-ish (normalized inside the fake for cosine honesty)
@@ -49,7 +50,7 @@ const KNOBS = {
   ROUTE_HEADS_SUPERSEDE: true
 };
 
-function make({ routes, repo, env, embed, teiByQuery } = {}) {
+function make({ routes, repo, env, embed, teiByQuery, db: dbOverride } = {}) {
   const calls = { warns: [], infos: [], tei: [], chat: [], getById: [] };
   const logger = {
     warn: (...a) => calls.warns.push(a),
@@ -63,7 +64,7 @@ function make({ routes, repo, env, embed, teiByQuery } = {}) {
         calls[k] = v;
       }
     });
-  const db = fakeDb(routes || []);
+  const db = dbOverride || fakeDb(routes || []);
   const fmService = {
     teiEmbed: async (texts) => {
       calls.tei.push(texts);
@@ -93,7 +94,7 @@ function make({ routes, repo, env, embed, teiByQuery } = {}) {
     }
   };
   const svc = createHeadTest({
-    getDb: async () => db,
+    store: createHeadTestStore({ getDb: async () => db }),
     logger,
     withSpan,
     frontmatterService: fmService,
@@ -240,7 +241,6 @@ describe('head-test domain factory (L17)', () => {
         ]
       ]
     ];
-    const m = make({ routes });
     const captured = [];
     const db = {
       query: async (q, bind) => {
@@ -248,10 +248,11 @@ describe('head-test domain factory (L17)', () => {
         return { all: async () => [] };
       }
     };
-    await m.svc.loadSiblings(db, 'me', { repoIds: [] });
+    const m = make({ routes, db });
+    await m.svc.loadSiblings('me', { repoIds: [] });
     expect(captured[0][0]).toContain('FILTER r._key IN @ids');
     expect(captured[0][1]).toEqual({ me: 'me', ids: [] });
-    await m.svc.loadSiblings(db, 'me', {});
+    await m.svc.loadSiblings('me', {});
     expect(captured[1][0]).not.toContain('IN @ids');
   });
 
@@ -327,7 +328,7 @@ describe('head-test domain factory (L17)', () => {
     // a repo whose frontmatter read answers null
     const db = fakeDb([]);
     const svc2 = createHeadTest({
-      getDb: async () => db,
+      store: createHeadTestStore({ getDb: async () => db }),
       logger: {
         warn: () => {},
         info: () => {},

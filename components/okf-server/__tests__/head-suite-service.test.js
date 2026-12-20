@@ -647,7 +647,7 @@ describe('runSuite + summarizeRun', () => {
       measured_hash: 'measured9'
     };
     const run = await svc.runSuite('me', suite._key, { carrier });
-    expect(headTestService.loadSiblings).toHaveBeenCalledWith(expect.anything(), 'me', {
+    expect(headTestService.loadSiblings).toHaveBeenCalledWith('me', {
       repoIds: ['r-in', 'r-other']
     });
     expect(run.payload.carrier).toEqual({
@@ -665,7 +665,7 @@ describe('runSuite + summarizeRun', () => {
     headTestService.routingTest.mockResolvedValue(fakeResult(true, 0.7, 1));
     const run = await svc.runSuite('me', suite._key, {});
     expect(run.payload.carrier).toBeNull();
-    expect(headTestService.loadSiblings).toHaveBeenCalledWith(expect.anything(), 'me', { repoIds: null });
+    expect(headTestService.loadSiblings).toHaveBeenCalledWith('me', { repoIds: null });
   });
 
   it('reports negative metrics as null in a one-repo universe (never fake 100%)', async () => {

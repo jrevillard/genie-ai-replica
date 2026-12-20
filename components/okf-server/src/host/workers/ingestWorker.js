@@ -796,7 +796,7 @@ async function _refreshRagIngestion(db, repoId) {
     }
     if (!repo || !repo.rag_drain_active) return; // disarmed / already settled
     const lifecycleService = require('../composition').lifecycleService;
-    await lifecycleService._settleIngest(db, repo, { sub: 'okf-worker' });
+    await lifecycleService._settleIngest(repo, { sub: 'okf-worker' });
     // _settleIngest OWNS the terminal rag_ingestion record (status, finished_at,
     // failed_concepts, error — written from live counts). The legacy failed-only
     // annotation that used to run here re-patched the record from the STALE

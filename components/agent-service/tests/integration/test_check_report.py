@@ -1,17 +1,34 @@
 # Copyright (C) 2026 International Telecommunication Union (ITU)
 # SPDX-License-Identifier: Apache-2.0
-"""The anti-vacuous CI guard: an all-skipped integration run must be refused.
+"""The anti-vacuous CI guard (tests/integration-helpers/check_report.py) pins
+the shared integration job's contract: an empty report, a report with no
+passing test, or any skipped (pending) test fails the run.
 
 The suites self-skip without their service, so the guard is the only thing
-between a missing service and a green job that ran nothing. Its own
-mutation gate: each case is the exact report shape it must judge.
+between a missing service and a green job that ran nothing. Its own mutation
+gate: each case is the exact report shape it must judge.
 """
 
-from check_report import main
+import importlib.util
+from pathlib import Path
+
+import pytest
+
+from repo_layout import discover_repo_root
+
+REPO_ROOT = discover_repo_root(Path(__file__).resolve().parents[2])
+CHECK_REPORT = REPO_ROOT / "tests" / "integration-helpers" / "check_report.py" if REPO_ROOT is not None else None
+if CHECK_REPORT is None or not CHECK_REPORT.is_file():
+    pytest.skip("the shared integration-helpers guard is absent from this checkout", allow_module_level=True)
+
+_spec = importlib.util.spec_from_file_location("integration_helpers_check_report", CHECK_REPORT)
+_guard = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_guard)
+main = _guard.main
 
 JUNIT = """<?xml version="1.0" encoding="utf-8"?>
 <testsuites>
-  <testsuite name="pytest" tests="{tests}" failures="0" errors="0" skipped="{skipped}">
+  <testsuite name="pytest" tests="{tests}" failures="{failures}" errors="{errors}" skipped="{skipped}">
 {cases}
   </testsuite>
 </testsuites>
@@ -19,13 +36,23 @@ JUNIT = """<?xml version="1.0" encoding="utf-8"?>
 
 SKIPPED_CASE = '    <testcase classname="suite" name="{name}"><skipped message="no service" /></testcase>'
 PASSED_CASE = '    <testcase classname="suite" name="{name}" />'
+FAILED_CASE = '    <testcase classname="suite" name="{name}"><failure message="boom" /></testcase>'
 
 
-def _report(tmp_path, *, passed, skipped):
+def _report(tmp_path, *, passed, skipped, failed=0, errors=0):
     cases = [PASSED_CASE.format(name=f"p{index}") for index in range(passed)]
     cases += [SKIPPED_CASE.format(name=f"s{index}") for index in range(skipped)]
+    cases += [FAILED_CASE.format(name=f"f{index}") for index in range(failed)]
     path = tmp_path / "report.xml"
-    path.write_text(JUNIT.format(tests=passed + skipped, skipped=skipped, cases="\n".join(cases)))
+    path.write_text(
+        JUNIT.format(
+            tests=passed + skipped + failed + errors,
+            failures=failed,
+            errors=errors,
+            skipped=skipped,
+            cases="\n".join(cases),
+        )
+    )
     return str(path)
 
 
@@ -33,8 +60,10 @@ def test_a_run_with_a_real_test_passes(tmp_path):
     assert main(_report(tmp_path, passed=1, skipped=0)) == 0
 
 
-def test_a_mixed_run_passes(tmp_path):
-    assert main(_report(tmp_path, passed=2, skipped=3)) == 0
+def test_any_skipped_test_is_refused(tmp_path):
+    """The shared integration job's contract: a pending test fails the run,
+    even when the rest of the suite passed."""
+    assert main(_report(tmp_path, passed=2, skipped=1)) == 1
 
 
 def test_an_all_skipped_run_is_refused(tmp_path):
@@ -43,6 +72,10 @@ def test_an_all_skipped_run_is_refused(tmp_path):
 
 def test_an_empty_run_is_refused(tmp_path):
     assert main(_report(tmp_path, passed=0, skipped=0)) == 1
+
+
+def test_a_run_with_a_failure_is_refused(tmp_path):
+    assert main(_report(tmp_path, passed=1, skipped=0, failed=1)) == 1
 
 
 def test_a_missing_report_is_refused_with_a_named_answer(tmp_path, capsys):

@@ -40,6 +40,7 @@ VARIANT_DEPS = {
 NO_TARGET_PATHS = {
     "components/agent-service/requirements-test.txt",
     "components/agent-service/requirements-test.in",
+    "components/agent-service/requirements-integration.txt",
     "components/agent-service/uv.lock",
 }
 NO_TARGET_PREFIXES = ("components/agent-service/tests/",)

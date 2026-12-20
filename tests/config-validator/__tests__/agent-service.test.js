@@ -29,8 +29,8 @@ function jobBlock(ciText, job) {
   // The block of ONE job: the file up to the next top-level key. A regex
   // across the whole file would let another job's line satisfy the assertion.
   // The job key matches at a LINE boundary: `test:agent-service` is a prefix
-  // of `test:agent-service-arango`, and indexOf would slice the wrong job
-  // whenever the arango lane is written first.
+  // of any sibling job name (`test:agent-service-arango` once existed), and
+  // indexOf would slice the wrong job whenever such a job is written first.
   const start = ciText.search(new RegExp(`^${job}:$`, 'm'));
   if (start < 0) throw new Error(`job ${job} not found in .gitlab-ci.yml`);
   return ciText.slice(start).split(/\n(?=\S)/)[0];
@@ -318,6 +318,36 @@ describe('the CI lanes install the pinned trees, not a floating pin list', () =>
     // No dependency pinned outside the audited tree sneaks back into the lane.
     expect(lane).not.toMatch(/httpx==/);
     expect(lane).not.toMatch(/pytest==/);
+  });
+
+  test('the shared integration lane installs the pinned integration subset', () => {
+    // The Python suites run inside test:integration (node:22-alpine) with
+    // requirements-integration.txt (#3022): exact pins for the packages the
+    // integration collection actually imports. Every pin must also live in
+    // the audited trees (requirements.txt / requirements-test.txt): the
+    // subset can never carry a version the unit lane or the image does not
+    // ship.
+    const ci = fs.readFileSync(CI_PATH, 'utf-8');
+    const lane = jobBlock(ci, 'test:integration');
+    expect(lane).toMatch(/-r components\/agent-service\/requirements-integration\.txt/);
+
+    const audited = new Map();
+    for (const file of ['requirements.txt', 'requirements-test.txt']) {
+      for (const line of fs.readFileSync(path.join(AGENT_DIR, file), 'utf-8').split('\n')) {
+        const match = line.match(/^([A-Za-z0-9._-]+)==(\S+)$/);
+        if (match) audited.set(match[1].toLowerCase(), match[2]);
+      }
+    }
+    const pins = fs
+      .readFileSync(path.join(AGENT_DIR, 'requirements-integration.txt'), 'utf-8')
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => line && !line.startsWith('#'));
+    expect(pins.length).toBeGreaterThanOrEqual(15);
+    for (const line of pins) {
+      const [name, version] = line.split('==');
+      expect({ name, version }).toEqual({ name, version: audited.get(name.toLowerCase()) });
+    }
   });
 });
 

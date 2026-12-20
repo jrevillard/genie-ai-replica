@@ -145,3 +145,9 @@ Job `test:agent-service` runs `python -m pytest tests/ -q
 lane triggers on `components/agent-service/**/*` AND on the seam's consumer
 files (see `.agent_service_seam_changes` in `.gitlab-ci.yml`) — an MR that
 touches only the BFF seam still runs this lane, by design.
+
+The real-service suites (`tests/integration/arangodb` and the doc-repo HTTP
+contract) run in the shared `test:integration` job (ArangoDB + doc-repo
+containers), with the shared lifecycle/guard in `tests/integration-helpers/`.
+The OKF HTTP contract is explicitly excluded from that lane (no okf-server
+HTTP surface is served there; see `.gitlab-ci.yml`).

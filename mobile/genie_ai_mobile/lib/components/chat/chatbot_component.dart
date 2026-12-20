@@ -1069,6 +1069,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
             // The stored record's key: a retry of this turn deletes the
             // saved half through it.
             'serverId': m['_key'],
+            // The server's query id for this answer (the conversation GET
+            // joins it): the feedback POST's target, and what the footer
+            // gates on. Absent on a legacy record the join could not
+            // resolve.
+            'queryId': m['queryId'],
             'confidence': m['confidence'],
             'metadata': metadata,
             // Whatever the live path sets, the restore sets too — the
@@ -2954,7 +2959,14 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       builder: (context) => ChatResponseFeedbackDialog(
         message: message,
         onSubmit: (feedbackData) async {
-          final String? queryId = message['queryId'] ?? message['id'];
+          // The server query id, never the bubble id: a local-only bubble's
+          // id is not a query, and the footer does not offer the button on
+          // one. No caller may reintroduce that fallback.
+          final String? queryId =
+              message['queryId'] is String &&
+                  (message['queryId'] as String).isNotEmpty
+              ? message['queryId'] as String
+              : null;
 
           if (queryId == null) {
             NotificationService.error(tr('feedback.error'));
@@ -3734,6 +3746,14 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                     // server error frame): the answer reads as errored, not
                     // as a normal "No response" success.
                     final bool isErrored = !isUser && msg['isError'] == true;
+                    // The feedback POST's own predicate: a non-empty server
+                    // query id (the done frame's, or a restored record's).
+                    // A local-only bubble (the welcome greeting, the
+                    // in-flight placeholder) has none, and neither has an
+                    // errored turn that never reached a done frame.
+                    final bool hasQueryId =
+                        msg['queryId'] is String &&
+                        (msg['queryId'] as String).isNotEmpty;
 
                     return Align(
                       alignment: isUser
@@ -3954,15 +3974,13 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                               ),
 
                             // Footer: Confidence & Feedback
-                            // An errored turn with no queryId has nothing
+                            // An errored turn with no query id has nothing
                             // to report: its id is the synthetic
                             // stream_<ms>, it carries no confidence, and
                             // the feedback button below needs a query id
-                            // anyway. A restored answer is not errored and
-                            // keeps its confidence/verdict facts even
-                            // without a queryId.
-                            if (!isUser &&
-                                (!isErrored || msg['queryId'] != null))
+                            // anyway. A settled or restored answer keeps
+                            // its confidence/verdict facts.
+                            if (!isUser && (!isErrored || hasQueryId))
                               Padding(
                                 padding: const EdgeInsets.only(
                                   top: DsSpacing.md,
@@ -4037,7 +4055,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                                     // there is a query to attach it to
                                     // (the POST's own predicate, and the
                                     // web twin's gate).
-                                    if (msg['queryId'] != null)
+                                    if (hasQueryId)
                                       Tooltip(
                                         message: tr('feedback.title'),
                                         child: InkWell(

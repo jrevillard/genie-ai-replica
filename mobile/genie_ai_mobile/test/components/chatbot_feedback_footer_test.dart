@@ -4,6 +4,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:genie_ai_mobile/components/chat/chatbot_component.dart';
 import 'package:http/http.dart' as http;
 
 import '../helpers/chatbot_harness.dart';
@@ -176,4 +177,77 @@ void main() {
     expect(find.text('the answer'), findsOneWidget);
     expect(find.byIcon(Icons.thumb_up_alt_outlined), findsOneWidget);
   });
+
+  testWidgets('an interrupted answer carrying a queryId keeps the footer', (
+    tester,
+  ) async {
+    final controller = StreamController<Uint8List>();
+    final mock = _FooterStreamMockClient(tree, controller: controller);
+    await mount(tester, mock);
+    await sendQuestion(tester, 'permit question');
+
+    // The turn settles with the honesty marker: errored, but with the done
+    // frame's real query id. It is still rateable, so the footer stays.
+    controller.add(
+      frames([
+        {'type': 'chunk', 'content': 'partial answer'},
+        {
+          'type': 'metadata',
+          'source_documents': <dynamic>[],
+          'confidence_score': 0.5,
+          'answer_interrupted': true,
+        },
+        {'type': 'done', 'queryId': 'q-interrupted'},
+      ]),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Retry'), findsOneWidget);
+    expect(find.byIcon(Icons.thumb_up_alt_outlined), findsOneWidget);
+  });
+
+  /// Mounts a restored conversation carrying one assistant message built
+  /// from [message] and returns after the restore settled.
+  Future<void> restoreOne(
+    WidgetTester tester,
+    Map<String, dynamic> message,
+  ) async {
+    final mock = ChatbotMockClient(tree, conversationMessages: [message]);
+    final chatKey = GlobalKey<ChatBotComponentState>();
+    usePhoneSurface(tester);
+    mockChatbotConfigAsset(tester, config);
+    await pumpChatBot(tester, mock, chatKey: chatKey);
+    await chatKey.currentState!.loadConversation('conv-1');
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('a restored answer with a queryId offers the thumb', (
+    tester,
+  ) async {
+    await restoreOne(tester, {
+      'sender': 'assistant',
+      'content': 'Restored answer',
+      'queryId': 'q-restored',
+      'confidence': 0.9,
+    });
+
+    expect(find.text('Restored answer'), findsOneWidget);
+    expect(find.textContaining('90.0%'), findsOneWidget);
+    expect(find.byIcon(Icons.thumb_up_alt_outlined), findsOneWidget);
+  });
+
+  testWidgets(
+    'a legacy restored answer without a queryId keeps its facts, no thumb',
+    (tester) async {
+      await restoreOne(tester, {
+        'sender': 'assistant',
+        'content': 'Legacy restored answer',
+        'confidence': 0.9,
+      });
+
+      expect(find.text('Legacy restored answer'), findsOneWidget);
+      expect(find.textContaining('90.0%'), findsOneWidget);
+      expect(find.byIcon(Icons.thumb_up_alt_outlined), findsNothing);
+    },
+  );
 }

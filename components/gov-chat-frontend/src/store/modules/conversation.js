@@ -868,6 +868,18 @@ function streamHandlers({ commit, state, dispatch }, targetOf, ownsConversation 
       // only now (#3000). A paused run waits — its resumed run's done
       // completes the same target later.
       const resolvedTarget = turnMessage(state, target);
+      if (
+        resolvedTarget &&
+        resolvedTarget.sender === 'bot' &&
+        !resolvedTarget.isError &&
+        !resolvedTarget.agentPause &&
+        !data.queryId
+      ) {
+        // A done without a server query id is not an acknowledged answer:
+        // surface the failed state so Retry stays reachable.
+        commit('setLastBotProperty', ['isError', true, target]);
+        commit('setLastBotProperty', ['errorKey', 'chatbot.streamingError', target]);
+      }
       const resolvedTurnDone =
         Boolean(resolvedTarget && resolvedTarget.sender === 'bot' && !resolvedTarget.agentPause) &&
         Boolean(data.queryId);

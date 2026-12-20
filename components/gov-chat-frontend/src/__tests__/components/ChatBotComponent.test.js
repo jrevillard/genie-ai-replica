@@ -2460,6 +2460,8 @@ describe('ChatBotComponent', () => {
       const { isStorableTurn } = require('../../store/modules/conversation.js');
       expect(vm.openMessages[0]._staleHalves).toHaveLength(2);
       expect(vm.openMessages[1]._staleHalves).toHaveLength(2);
+      expect(vm.openMessages[1].isError).toBe(true);
+      expect(vm.openMessages[1].errorKey).toBe('chatbot.streamingError');
       expect(isStorableTurn(vm.openMessages[0])).toBe(false);
       expect(isStorableTurn(vm.openMessages[1])).toBe(false);
     });

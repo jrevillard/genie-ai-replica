@@ -13,6 +13,7 @@ import 'package:genie_ai_mobile/components/chat/answer_sources_bar.dart';
 import 'package:genie_ai_mobile/components/chat/chat_response_feedback_dialog.dart';
 import 'package:genie_ai_mobile/design_system/components/ds_button.dart';
 import 'package:genie_ai_mobile/design_system/components/ds_card.dart';
+import 'package:genie_ai_mobile/design_system/components/ds_spinner.dart';
 import 'package:genie_ai_mobile/design_system/tokens/app_tokens.dart';
 import 'package:genie_ai_mobile/design_system/tokens/color_utils.dart';
 import 'package:genie_ai_mobile/design_system/tokens/radii.dart';
@@ -719,7 +720,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       padding: const EdgeInsets.symmetric(vertical: DsSpacing.md),
       child: Row(
         children: [
-          const CircularProgressIndicator(strokeWidth: 2),
+          const DsSpinner(size: DsSpinnerSize.sm, strokeWidth: 2),
           const SizedBox(width: 12),
           // The label flexes: the row's full width is the list's, and the
           // localized strings clip on phone widths otherwise.
@@ -2104,6 +2105,16 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
 
       _releaseStreamingState();
 
+      // A stream that ends without a server query id is not an
+      // acknowledged answer: surface the failed state so Retry stays
+      // reachable and save never treats it as completed.
+      if (msg != null &&
+          msg['isError'] != true &&
+          turnPause == null &&
+          streamQueryId == null) {
+        msg['isError'] = true;
+        msg['errorKey'] = 'chatbot.streamingError';
+      }
       // A finished resumed turn releases its paused marker even when it
       // settles interrupted: the question and the interrupted answer then
       // save together (or both stay excluded when a retry carries stale
@@ -2718,6 +2729,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       // After insertion: the wire query belongs to this answer's own
       // preceding user, not the last user of the whole transcript.
       _stampWireQuery(assistantMessage);
+      if (assistantMessage['isError'] != true &&
+          assistantMessage['queryId'] == null) {
+        assistantMessage['isError'] = true;
+        assistantMessage['errorKey'] = 'chatbot.streamingError';
+      }
 
       if (assistantMessage['isError'] != true &&
           assistantMessage['queryId'] != null) {

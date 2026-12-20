@@ -145,7 +145,7 @@ class _RestoredDeletingMockClient extends _RestoredRetryMockClient {
     if (request.method == 'POST' &&
         decisionFrames != null &&
         RegExp(
-          r'/api/queries/[^/]+/agent-pause/[^/]+/decision$',
+          r'^/api/queries/[^/]+/agent-pause/[^/]+/decision$',
         ).hasMatch(request.url.path)) {
       return http.StreamedResponse(
         http.ByteStream.fromBytes(
@@ -1251,8 +1251,14 @@ void main() {
       await c1.close();
       await tester.pumpAndSettle();
 
-      // No done frame: the replacement is not a successful, storable answer.
+      // No done frame: the replacement is not a successful, storable answer,
+      // and Retry stays reachable.
       expect(mock.deletedPaths, isEmpty);
+      final errored = chatKey.currentState!.messages.firstWhere(
+        (m) => m['role'] == 'assistant',
+      );
+      expect(errored['isError'], isTrue);
+      expect(find.text('Retry'), findsWidgets);
 
       await chatKey.currentState!.saveConversation();
       await tester.pumpAndSettle();
@@ -1360,6 +1366,10 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('agent_pause_approve')));
       await tester.pumpAndSettle();
 
+      expect(
+        find.textContaining('The partial resumed answer.'),
+        findsOneWidget,
+      );
       expect(mock.deletedPaths, isEmpty);
       await chatKey.currentState!.saveConversation();
       await tester.pumpAndSettle();
@@ -1501,6 +1511,11 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(mock.deletedPaths, isEmpty);
+      final errored = chatKey.currentState!.messages.firstWhere(
+        (m) => m['role'] == 'assistant' && m['isError'] == true,
+      );
+      expect(errored['isError'], isTrue);
+      expect(find.text('Retry'), findsWidgets);
       await chatKey.currentState!.saveConversation();
       await tester.pumpAndSettle();
       expect(mock.messageBodies, isEmpty);

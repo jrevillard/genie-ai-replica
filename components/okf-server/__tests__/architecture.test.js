@@ -164,16 +164,25 @@ function walk(dir, ancestors = new Set()) {
 }
 
 // Symlinked entries under the audited trees: Node resolves a require inside a
-// linked file against its REAL path, so a link can smuggle an out-of-zone
-// edge past every lexical rule. The gate forbids them outright.
+// linked file against its REAL path, so a link to a directory or to a
+// source-extension file can smuggle an out-of-zone edge past every lexical
+// rule. The gate forbids those outright. A doc symlink (AGENTS.md →
+// CLAUDE.md) is inert for module resolution and is allowed.
 function findSymlinks(dir) {
   if (!fs.existsSync(dir)) return [];
   const out = [];
   for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
     if (SKIP.has(e.name)) continue;
     const full = path.join(dir, e.name);
-    if (e.isSymbolicLink()) out.push(full);
-    else if (e.isDirectory()) out.push(...findSymlinks(full));
+    if (e.isSymbolicLink()) {
+      let pointsToDir = false;
+      try {
+        pointsToDir = fs.statSync(full).isDirectory();
+      } catch {
+        // dangling link: still suspicious if it names a source file
+      }
+      if (pointsToDir || SOURCE_EXT.test(e.name)) out.push(full);
+    } else if (e.isDirectory()) out.push(...findSymlinks(full));
   }
   return out;
 }
@@ -1472,6 +1481,10 @@ describe('architecture: import boundaries', () => {
       } catch {
         return; // platform without symlink permission (Windows non-admin)
       }
+      expect(makeGate(dir).symlinks()).toEqual(['src/domain/link.js']);
+      // a doc symlink (AGENTS.md → CLAUDE.md) is inert and allowed
+      fs.writeFileSync(path.join(dir, 'src', 'domain', 'CLAUDE.md'), '# docs\n');
+      fs.symlinkSync('CLAUDE.md', path.join(dir, 'src', 'domain', 'AGENTS.md'));
       expect(makeGate(dir).symlinks()).toEqual(['src/domain/link.js']);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });

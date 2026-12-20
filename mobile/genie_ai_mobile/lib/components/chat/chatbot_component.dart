@@ -1496,12 +1496,13 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   }
 
   void _sendMessage(String text, {String? hiddenPrompt}) async {
+    final String trimmedText = text.trim();
     // The deciding window refuses sends, the web twin's composer guard:
     // a question sent while the decision POST is in flight would
     // interleave two answers into one transcript, and the resumed run's
     // response would rebind the one stream subscription over the
     // question's (uncancellable by Stop, which aborts only the newest).
-    if (text.trim().isEmpty ||
+    if (trimmedText.isEmpty ||
         _isLoading ||
         _isStreaming ||
         _agentPauseDeciding) {
@@ -1527,8 +1528,8 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       // manual one) from colliding on one sibling key.
       'id': 'user_${DateTime.now().millisecondsSinceEpoch}_${_sendSeq++}',
       'role': 'user',
-      'content': text.trim(),
-      'actualContent': hiddenPrompt ?? text.trim(),
+      'content': trimmedText,
+      'actualContent': hiddenPrompt ?? trimmedText,
       'timestamp': DateTime.now().toIso8601String(),
       // The scope this question is ASKED with: a retry of this turn
       // re-installs it instead of answering over whatever the composer
@@ -1557,11 +1558,10 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     // The visible text of the last user turn: the backend records it as the
     // query text (pickUserText prefers userQuestion over the messages tail,
     // which carries the hidden prompt for a Quick Help card).
-    final String userQuestion = text.trim();
     if (_canStream) {
-      _sendStreaming(sessionId, messagesForApi, userQuestion);
+      _sendStreaming(sessionId, messagesForApi, trimmedText);
     } else {
-      _sendNonStreaming(sessionId, messagesForApi, userQuestion);
+      _sendNonStreaming(sessionId, messagesForApi, trimmedText);
     }
   }
 

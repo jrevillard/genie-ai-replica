@@ -22,7 +22,7 @@ jest.mock('../shared-lib/metrics', () => ({
 }));
 jest.mock('../shared-lib/db-connection-service', () => ({ getConnection: jest.fn() }));
 
-const { maxConceptDocChars, conceptTooLargeError } = require('../services/concept-ceiling');
+const { maxConceptDocChars, conceptTooLargeError } = require('../src/host/composition').ceiling;
 
 describe('concept-ceiling — the single authority', () => {
   const ORIGINAL = process.env.OKF_MAX_CONCEPT_DOC_CHARS;

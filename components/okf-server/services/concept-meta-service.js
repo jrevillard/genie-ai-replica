@@ -21,10 +21,10 @@ const { createHash } = require('node:crypto');
 const { DateTime } = require('luxon');
 const { aql } = require('arangojs');
 const config = require('../src/host/config');
-const modelCache = require('./vllm-model-cache');
-const parserService = require('./parser-service');
+const modelCache = require('../src/host/composition').vllmModelCache;
+const parserService = require('../src/host/composition').parserService;
 const stringify = (...a) => require('../src/adapters/frontmatter/safe-frontmatter').stringify(...a);
-const { isArangoUniqueViolation, isArangoNotFound } = require('./arango-errors');
+const { isArangoUniqueViolation, isArangoNotFound } = require('../src/host/composition').arangoErrors;
 const LIFECYCLE_STATUSES = require('../src/domain/repository/okf-vocabulary').STATUS_VALUES;
 const { ALL_TYPES, CONTENT_TYPES, STATUS_VALUES } = require('../src/domain/repository/okf-vocabulary');
 
@@ -98,10 +98,13 @@ function build() {
     isArangoNotFound,
     recordOp,
     graphNameForRepo: (repoId) =>
-      dbService.getConnection('default').then((db) => require('./edge-service').graphNameForRepo(db, repoId)),
-    composeIngestLabels: (repoDoc, labels) => require('./ingest-service').composeIngestLabels(repoDoc, labels),
-    validateConcept: (parsed) => require('./conformance-service').validateConcept(parsed),
-    adaptiveChatCompletion: (arg) => require('./adaptive-llm-call').adaptiveChatCompletion(arg),
+      dbService
+        .getConnection('default')
+        .then((db) => require('../src/host/composition').edgeService.graphNameForRepo(db, repoId)),
+    composeIngestLabels: (repoDoc, labels) =>
+      require('../src/host/composition').ingestService.composeIngestLabels(repoDoc, labels),
+    validateConcept: (parsed) => require('../src/host/composition').conformanceService.validateConcept(parsed),
+    adaptiveChatCompletion: (arg) => require('../src/host/composition').adaptiveLlmCall.adaptiveChatCompletion(arg),
     openAiChatUrl: (host) => require('../src/domain/model-config/llm-url').openAiChatUrl(host)
   });
   return _svc;

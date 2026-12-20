@@ -79,10 +79,12 @@ function build() {
     getDb: (...args) => require('../shared-lib/db-connection-service').getConnection(...args),
     logger,
     withSpan,
-    modelCache: require('./vllm-model-cache'),
-    resolveModelOverride: (...args) => require('./model-config-service').resolveModelOverride(...args),
-    adaptiveChatCompletion: (...args) => require('./adaptive-llm-call').adaptiveChatCompletion(...args),
-    composeIngestLabels: (...args) => require('./ingest-service').composeIngestLabels(...args),
+    modelCache: require('../src/host/composition').vllmModelCache,
+    resolveModelOverride: (...args) =>
+      require('../src/host/composition').modelConfigService.resolveModelOverride(...args),
+    adaptiveChatCompletion: (...args) =>
+      require('../src/host/composition').adaptiveLlmCall.adaptiveChatCompletion(...args),
+    composeIngestLabels: (...args) => require('../src/host/composition').ingestService.composeIngestLabels(...args),
     env: LIVE_ENV,
     now: () => Date.now()
   });

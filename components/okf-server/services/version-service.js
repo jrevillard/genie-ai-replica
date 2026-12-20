@@ -88,9 +88,9 @@ function build() {
     store: createVersionStore({ getDb: () => dbService.getConnection('default') }),
     logger,
     withSpan,
-    audit: require('./audit-service'),
-    conceptMeta: require('./concept-meta-service'),
-    backingFiles: require('./backing-file-service'),
+    audit: require('../src/host/composition').auditService,
+    conceptMeta: require('../src/host/composition').conceptMetaService,
+    backingFiles: require('../src/host/composition').backingFileService,
     recordOp,
     nowIso,
     fingerprintOf

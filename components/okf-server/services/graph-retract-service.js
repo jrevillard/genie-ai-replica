@@ -11,7 +11,7 @@
 const dbService = require('../shared-lib/db-connection-service');
 const { logger } = require('../shared-lib/logger');
 const { withSpan } = require('../shared-lib/tracing');
-const { workingGraphName } = require('./graph-lifecycle-service');
+const { workingGraphName } = require('../src/host/composition').graphLifecycleService;
 const { slugFor } = require('../src/domain/repository/slug');
 
 const { createGraphRetract } = require('../src/domain/graph-retract/service');
@@ -23,7 +23,7 @@ function build() {
   const { createGraphRetractStore } = require('../src/adapters/arangodb/graph-retract-store');
   _svc = createGraphRetract({
     store: createGraphRetractStore({ getDb: () => dbService.getConnection('default') }),
-    audit: require('./audit-service'),
+    audit: require('../src/host/composition').auditService,
     logger,
     withSpan,
     workingGraphName,

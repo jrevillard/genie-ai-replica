@@ -620,6 +620,8 @@ function createFrontmatterService(deps) {
     inconsistencyThreshold
   } = deps;
   assertPort(store, 'frontmatter-store', PORT_MEMBERS);
+  // The TEI wire crosses as a bare member; assert the consumer side too
+  // (the adapter self-asserts; this is the other half of the contract).
   assertPort({ postEmbed }, 'tei-embed', TEI_EMBED_MEMBERS);
 
   // ---------- Retry (factory-scope: the logger and the transient-error

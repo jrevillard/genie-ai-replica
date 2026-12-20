@@ -1,7 +1,7 @@
 'use strict';
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
-// ArangoDB error-class twins for the adapter tool dir (MR 4c founded this
+// ArangoDB error-class helpers for the adapter tool dir (MR 4c founded this
 // file with the STRICT absence classifier; MR 4e adds the conflict class).
 // C3 forbids an adapter importing anything beyond ports/, domain/ and its
 // own tool directory — so the classifiers live here as the adapter tool

@@ -31,6 +31,7 @@ function makeDeps(over) {
       logger: fakeLogger(),
       withSpan,
       env: {},
+      clockNow: () => new Date(),
       stampSweep: jest.fn(),
       onDraftWritten: jest.fn()
     },
@@ -310,7 +311,8 @@ describe('the arangodb studio-draft adapter', () => {
         update: jest.fn(async () => 1),
         save: jest.fn(async () => 1),
         remove: jest.fn(async () => 1),
-        indexes: jest.fn(async () => [{ fields: ['updated_at'] }])
+        indexes: jest.fn(async () => [{ fields: ['updated_at'] }]),
+        ensureIndex: jest.fn(async () => ({}))
       });
     return {
       collection: (n) => col(n),
@@ -337,7 +339,7 @@ describe('the arangodb studio-draft adapter', () => {
       throw { errorNum: 1207, message: 'duplicate name' };
     });
     const store = createStudioDraftStore({ getDb: async () => race, logger });
-    await expect(store.ensureCollection(race)).resolves.toBeUndefined();
+    await expect(store.getDraftDoc('r1')).resolves.toEqual({ _key: 'r1' });
 
     const broken = fakeDb();
     broken.listCollections = async () => [];
@@ -345,15 +347,21 @@ describe('the arangodb studio-draft adapter', () => {
       throw { errorNum: 1205, message: 'locked' };
     });
     const store2 = createStudioDraftStore({ getDb: async () => broken, logger });
-    await expect(store2.ensureCollection(broken)).rejects.toMatchObject({ errorNum: 1205 });
+    await expect(store2.getDraftDoc('r1')).rejects.toMatchObject({ errorNum: 1205 });
   });
 
   test('ensureCollection is memoized; a fresh module graph re-ensures', async () => {
     const db = fakeDb();
+    db.collection('okf_studio_drafts').indexes = jest.fn(async () => []);
     const store = createStudioDraftStore({ getDb: async () => db, logger });
-    await store.ensureCollection(db);
-    await store.ensureCollection(db);
+    await store.getDraftDoc('r1');
+    await store.getDraftDoc('r1');
     expect(db.createCollection).not.toHaveBeenCalled(); // exists already
+    expect(db.collection('okf_studio_drafts').ensureIndex).toHaveBeenCalledWith({
+      type: 'persistent',
+      fields: ['updated_at']
+    });
+    expect(db.collection('okf_studio_drafts').ensureIndex).toHaveBeenCalledTimes(1); // exactly ONE index
     expect(db.collection('okf_studio_drafts').indexes).toHaveBeenCalledTimes(1); // memo
   });
 

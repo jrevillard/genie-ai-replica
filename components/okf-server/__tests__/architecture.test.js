@@ -79,47 +79,31 @@ const KNOWN_ADAPTER_PACKAGES = {
 // EQUALITY is asserted, so each list only shrinks as the debt is paid
 // (#3009 / #3010 move DB access behind ports and wire the clock/net seams).
 const KNOWN_DOMAIN_ENV = {};
-const KNOWN_DOMAIN_DB_ACCESS = {
-  'src/domain/head-suite/service.js': ['db.collection', 'db.query', 'getDb'],
-  'src/domain/head-test/service.js': ['db.query', 'getDb'],
-  'src/domain/lifecycle/service.js': ['db.collection', 'db.query', 'getDb'],
-  'src/domain/llm-curation/service.js': ['db.collection', 'db.query', 'getDb'],
-  'src/domain/producer-documents/service.js': ['getDb'],
-  'src/domain/ragas/attribution.js': ['db.query'],
-  'src/domain/ragas/suite.js': ['db.collection', 'db.query', 'getDb'],
-  'src/domain/validation/service.js': ['db.query', 'getDb']
-};
-const KNOWN_DOMAIN_NET = {
-  'src/domain/model-config/service.js': ['fetch'],
-  'src/domain/ragas/suite.js': ['fetch']
-};
+const KNOWN_DOMAIN_DB_ACCESS = {};
+const KNOWN_DOMAIN_NET = {};
 const KNOWN_DOMAIN_CLOCK = {
   'src/domain/backing-file/service.js': ['new Date()'],
   'src/domain/concept-dedup/service.js': ['new Date()'],
   'src/domain/crawl-conversion/service.js': ['Date.now', 'new Date()'],
-  'src/domain/edge/service.js': ['new Date()'],
   'src/domain/evaluation-context/service.js': ['new Date()'],
   'src/domain/frontmatter/service.js': ['Date.now', 'new Date()'],
   'src/domain/import/job-registry.js': ['Date.now', 'new Date()'],
   'src/domain/import/keyed-gate.js': ['Date.now'],
   'src/domain/ingest/service.js': ['Date.now', 'new Date()'],
-  'src/domain/lifecycle/service.js': ['new Date()'],
   'src/domain/model-config/adaptive-llm-call.js': ['Date.now'],
   'src/domain/model-config/service.js': ['Date.now', 'new Date()'],
   'src/domain/pii/service.js': ['Date.now', 'new Date()'],
   'src/domain/producer-documents/service.js': ['Date.now', 'new Date()'],
   'src/domain/repository/service.js': ['new Date()'],
   'src/domain/retrieval-config/service.js': ['Date.now'],
-  'src/domain/studio-draft/service.js': ['new Date()'],
   'src/domain/topic-link/service.js': ['Date.now', 'new Date()'],
-  'src/domain/validation/service.js': ['new Date()'],
-  'src/domain/version/service.js': ['Date.now', 'new Date()']
+  'src/domain/validation/service.js': ['new Date()']
 };
 const KNOWN_DOMAIN_RANDOM = {
   'src/domain/frontmatter/service.js': ['Math.random'],
   'src/domain/head-suite/service.js': ['randomUUID'],
   'src/domain/model-config/service.js': ['randomUUID'],
-  'src/domain/pii/service.js': ['Math.random', 'randomUUID'],
+  'src/domain/pii/service.js': ['randomUUID'],
   'src/domain/ragas/suite.js': ['randomUUID']
 };
 const KNOWN_DOMAIN_TIMERS = {

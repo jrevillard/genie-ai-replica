@@ -41,6 +41,9 @@
  */
 'use strict';
 
+const { assertPort } = require('../port-check');
+const { PORT_MEMBERS } = require('../../ports/validation-store');
+
 const norm = (id) => String(id || '').replace(/^concepts\//, '');
 
 /** Blocker codes (conformance-service vocabulary) — everything else warns. */
@@ -94,7 +97,8 @@ const DUP_MIN_BODY = 400; // too short to judge similarity meaningfully
 const DUP_SIM = 0.85; // measured (David, 2026-10-02): the NCD template sets sit at 0.896 — 0.9 missed them
 const DUP_MAX_COMPARISONS = 20000; // runaway guard for pathological repos
 
-function createValidation({ repositoryService, ingestService, conceptMeta, getDb, logger, withSpan }) {
+function createValidation({ repositoryService, ingestService, conceptMeta, store, logger, withSpan }) {
+  assertPort(store, 'validation-store', PORT_MEMBERS);
   /**
    * #2232 — the SAME scan, reporting its stats: whether the comparison cap
    * was hit (a silent partial result is the failure this exists to prevent)
@@ -289,16 +293,7 @@ function createValidation({ repositoryService, ingestService, conceptMeta, getDb
   /** One meta query feeds every check. Body is bounded to a 24K head — enough
    * for the shingle fingerprint, cheap even on big bundles. */
   async function loadRows(repo_id) {
-    const db = await getDb('default');
-    return (
-      await db.query(
-        'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" SORT m.concept_id ' +
-          'RETURN { concept_id: m.concept_id, title: m.title, is_index: m.is_index == true, links: m.links, ' +
-          'issues: m.conformance_issues, sources: m.frontmatter.sources, body_head: SUBSTRING(m.body, 0, 24000), ' +
-          'body_len: LENGTH(m.body) }',
-        { r: repo_id }
-      )
-    ).all();
+    return store.metaRowsForValidation(repo_id);
   }
 
   /** GET /repos/:repo_id/validation — the Step-7 issue list. */
@@ -340,15 +335,7 @@ function createValidation({ repositoryService, ingestService, conceptMeta, getDb
         throw err;
       }
 
-      const db = await getDb('default');
-      const rows = await (
-        await db.query(
-          'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.index_status != "rejected" SORT m.concept_id ' +
-            'RETURN { concept_id: m.concept_id, title: m.title, is_index: m.is_index, links: m.links, ' +
-            'sources: m.frontmatter.sources, fm_links: m.frontmatter.links }',
-          { r: repo_id }
-        )
-      ).all();
+      const rows = await store.metaRowsForCitationWiring(repo_id);
 
       const cit = citationState(rows);
       let hubId = hub_concept_id ? norm(hub_concept_id) : cit.hub_concept_id;

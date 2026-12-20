@@ -32,6 +32,8 @@ function makeDeps(over) {
   return Object.assign(
     {
       store: Object.assign({}, ...PORT_OPS.map((op) => ({ [op]: jest.fn(async () => []) }))),
+      // late-bound to the suite's global.fetch mock, like the composition root
+      fetchClient: { fetch: (...a) => fetch(...a) },
       randomUUID: () => 'abcd1234-0000',
       auditService: { writeAudit: jest.fn(async () => null) },
       modelCache: { optedInVllmBase: jest.fn(() => null), envPinLLMSpelling: jest.fn(() => null) },

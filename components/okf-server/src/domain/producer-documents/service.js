@@ -113,8 +113,7 @@ function resolveCrossFileLinks(drafts) {
  * @param {{store: object, docRepo: object, sourceHttp: object, extractors: object,
  *   converters: object, ingest: object, topicLinkAuthoring: object,
  *   crawlConversion: object, claims: object, safeMatter: Function, logger: object,
- *   withSpan: Function, config: object, maxSegmentsPerFile: number, maxFiles: number,
- *   getDb: Function}} deps —
+ *   withSpan: Function, config: object, maxSegmentsPerFile: number, maxFiles: number}} deps —
  *   docRepo is the MR 4a client hexagon (fetchDocMeta + docRepoFileFields);
  *   sourceHttp is the producer-source adapter (patchFileMeta/downloadBuffer/
  *   mirrorIngestionLog); crawlConversion is the composed crawl-conversion
@@ -138,8 +137,7 @@ function createProducerDocumentsService(deps) {
     withSpan,
     config,
     maxSegmentsPerFile,
-    maxFiles,
-    getDb
+    maxFiles
   } = deps;
   assertPort(store, 'producer-documents-store', PORT_MEMBERS);
 
@@ -220,7 +218,7 @@ function createProducerDocumentsService(deps) {
   async function recordSourceDocuments(repoId, fileIds, metaByKey = Object.create(null)) {
     // The connection is taken BEFORE the wrapper — the legacy shape: a CONNECTION
     // failure propagates RAW, only the QUERY failure is wrapped (SOURCE_STAMP_FAILED).
-    await getDb();
+    await store.probeConnection();
     const metas = [];
     for (const file_id of fileIds) {
       let meta = { file_id, file_name: null, file_type: null, size_bytes: null, uploaded_date: null };
@@ -295,7 +293,7 @@ function createProducerDocumentsService(deps) {
    * @param {object[]} metas the recorded source entries
    */
   async function stampSourceFiles(repoId, metas) {
-    await getDb(); // connection failure propagates RAW (the legacy shape)
+    await store.probeConnection(); // connection failure propagates RAW (the legacy shape)
     // D4 (W4 story 2, 2026-11-04): stamp the repo's 6-1c restriction beside the
     // repo id so doc-repo's serve paths can refuse locally (no okf-server
     // round-trip at download time). Read at stamp moment from the repo doc —
@@ -362,7 +360,7 @@ function createProducerDocumentsService(deps) {
    * @returns {Promise<{repo_id, restricted, patched: string[], failed: Array<{file_id, error}>, gone: string[], total: number}>}
    */
   async function propagateRestrictedToSources(repoId, restricted) {
-    await getDb(); // connection failure propagates RAW (the legacy shape)
+    await store.probeConnection(); // connection failure propagates RAW (the legacy shape)
     let fileIds; // the catch returns, so every fall-through use is assigned
     try {
       const repoDoc = await store.fetchRepoDoc(repoId);
@@ -964,7 +962,6 @@ function createProducerDocumentsService(deps) {
       // and the existence check stay inside). The ONE handle serves every
       // pre-flight read (the existence probes + the duplicate gate), exactly
       // as the legacy loop handle did.
-      const db = await getDb();
       const candidateHashes = []; // the content hashes — the gate matches on them
       // The stamped-repository existence check is MEMOIZED: every candidate
       // file carries the same stamp when a corpus moves from one repository to
@@ -996,7 +993,7 @@ function createProducerDocumentsService(deps) {
           let exists = stampedRepoExists.get(stamped);
           if (exists === undefined) {
             try {
-              exists = !!(await store.repoDocExists(stamped, db));
+              exists = !!(await store.repoDocExists(stamped));
             } catch {
               exists = false; // tombstoned/gone → stale stamp, import proceeds
             }
@@ -1020,7 +1017,7 @@ function createProducerDocumentsService(deps) {
       // query and the same content ends up in two live repositories.
       claimed = claimed.concat(claims.claimContent(repo_id, 'hash', candidateHashes));
       if (candidateHashes.length > 0) {
-        const dup = await store.fetchDuplicateContentRow(repo_id, candidateHashes, db);
+        const dup = await store.fetchDuplicateContentRow(repo_id, candidateHashes);
         if (dup) {
           const names = dup.dupFiles.map((d) => d.file_name || d.file_id).join(', ');
           throw Object.assign(

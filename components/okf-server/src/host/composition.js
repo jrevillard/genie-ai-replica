@@ -6,20 +6,18 @@
 // jest.mock lands. The dissolution waves D1-D5k moved the wiring here; the
 // only remaining services/ edge is the deferred authz-resolver shim (#2997).
 //
-// SINGLE-INSTANCE RULE: the per-process states live HERE, single-homed —
-// producer's content-claim registry (#1744; built once in producerService
-// from src/domain/producer-documents/content-claims.js) and keycloak's token
-// cache (one memoized composition, _keycloakAccess). A composer that builds
-// a second instance of either splits the state.
+// SINGLE-INSTANCE RULE: a per-process state is composed ONCE and shared by
+// identity. The stateful pieces live in their domain modules (the
+// content-claim registry, the conversion runtime); this file composes one
+// instance of each and hands it to every consumer. Keycloak's token cache is
+// the one memoized composition that stays local (_keycloakAccess). A
+// composer that builds a second instance of any of them splits the state.
 
 const { logger } = require('../../shared-lib/logger');
-const { withSpan } = require('../../shared-lib/tracing');
-const { createAccessHolders } = require('../domain/access/holders');
-const { parsePositiveInt } = require('../../shared-lib/validation-utils');
 
-// The LIVE env view the domain services read: a Proxy over process.env, read
-// per key on every access (a deployment retune takes effect on the next read,
-// no restart).
+// A LIVE VIEW over process.env, never the object itself: suites may replace
+// process.env wholesale, and a captured reference would read the stale
+// snapshot forever. The view re-resolves per access.
 function liveEnv() {
   return new Proxy(
     {},
@@ -33,6 +31,22 @@ function liveEnv() {
     }
   );
 }
+
+// The http-client port over the platform fetch, late-bound: a suite's global
+// fetch mock must stay visible, so the call resolves `fetch` at call time.
+let _fetchClient = null;
+function fetchClient() {
+  if (!_fetchClient) {
+    _fetchClient = require('../adapters/http/fetch-client').createFetchClient({
+      fetchImpl: (...a) => fetch(...a)
+    });
+  }
+  return _fetchClient;
+}
+const { withSpan } = require('../../shared-lib/tracing');
+const { createAccessHolders } = require('../domain/access/holders');
+const { parsePositiveInt } = require('../../shared-lib/validation-utils');
+
 const { createBudgetMirror } = require('../domain/concept-ceiling/budget-mirror');
 const { createConceptCeiling } = require('../domain/concept-ceiling/service');
 const { createLlmWindowService } = require('../domain/model-config/llm-window-service');
@@ -55,13 +69,15 @@ function headSuiteService() {
     const { sidecar } = require('../adapters/http/ragas-sidecar-client');
     const LIVE_ENV = liveEnv();
     _headSuite = require('../domain/head-suite/service').createHeadSuite({
-      getDb: (
-        (d) => async () =>
-          d.getConnection()
-      )(dbs),
+      store: require('../adapters/arangodb/head-suite-store').createHeadSuiteStore({
+        getDb: (
+          (d) => async () =>
+            d.getConnection()
+        )(dbs),
+        logger
+      }),
       logger,
       withSpan,
-      isArangoNotFound: arangoErrors().isArangoNotFound,
       normText: norm,
       frontmatterService: frontmatterService(),
       modelCache: vllmModelCacheSvc(),
@@ -85,23 +101,36 @@ function headSuiteService() {
   return _headSuite;
 }
 // ragas-suite: same shape; getServiceToken rides the staying shim.
+// ONE ragas store instance for the suite and the attribution (the collection
+// ensure is per-instance, and both read the same collection family).
+let _ragasStore = null;
+function ragasStore() {
+  if (!_ragasStore) {
+    const dbs = require('../../shared-lib/db-connection-service');
+    _ragasStore = require('../adapters/arangodb/ragas-store').createRagasStore({
+      getDb: (
+        (d) => async () =>
+          d.getConnection()
+      )(dbs),
+      logger
+    });
+  }
+  return _ragasStore;
+}
 let _ragasSuite = null;
 function ragasSuiteService() {
   if (!_ragasSuite) {
-    const dbs = require('../../shared-lib/db-connection-service');
     const nodeCrypto = require('node:crypto');
     const { rerankTexts } = require('../adapters/http/rerank-client');
     const { sidecar } = require('../adapters/http/ragas-sidecar-client');
     const LIVE_ENV = liveEnv();
     _ragasSuite = require('../domain/ragas/suite').createRagasSuite({
-      getDb: (
-        (d) => async () =>
-          d.getConnection()
-      )(dbs),
+      store: ragasStore(),
+      fetchClient: fetchClient(),
       logger,
       withSpan,
-      isArangoNotFound: arangoErrors().isArangoNotFound,
       createHash: nodeCrypto.createHash,
+      nodeCrypto,
       frontmatterService: frontmatterService(),
       modelCache: vllmModelCacheSvc(),
       repositoryService: repoService(),
@@ -239,17 +268,19 @@ function producerService() {
 // D5a (#2711): validation and studio-draft compose FRESH — their shims
 // dissolved. validation's legs are the staying accessors; studio-draft
 // carries the sweep-throttle process state (_lastSweepAt) from the deleted
-// shim INTACT, and its two proxy-only members (ensureCollection,
-// maybeSweepStaleDrafts) land on the composed object.
+// shim INTACT, and its proxy-only member (maybeSweepStaleDrafts) lands on
+// the composed object.
 let _validation = null;
 function validationService() {
   if (!_validation) {
+    const dbService = require('../../shared-lib/db-connection-service');
+    const { createValidationStore } = require('../adapters/arangodb/validation-store');
     const { createValidation } = require('../domain/validation/service');
     _validation = createValidation({
       repositoryService: repoService(),
       ingestService: ingestService(),
       conceptMeta: conceptMetaService(),
-      getDb: (...args) => require('../../shared-lib/db-connection-service').getConnection(...args),
+      store: createValidationStore({ getDb: (...args) => dbService.getConnection(...args) }),
       logger,
       withSpan
     });
@@ -289,12 +320,12 @@ function studioDraftService() {
       logger,
       withSpan,
       env: process.env,
+      clockNow: () => new Date(),
       stampSweep: () => {
         _lastSweepAt = Date.now();
       },
       onDraftWritten: () => maybeSweepStaleDrafts()
     });
-    _draft.ensureCollection = (...args) => store.ensureCollection(...args);
     _draft.maybeSweepStaleDrafts = maybeSweepStaleDrafts;
   }
   return _draft;
@@ -329,6 +360,7 @@ function ragasAttributionService() {
   if (!_attribution) {
     const domain = require('../domain/ragas/attribution');
     const svc = domain.createRagasAttribution({
+      store: ragasStore(),
       teiEmbed: (...args) => frontmatterService().teiEmbed(...args),
       logger
     });
@@ -380,7 +412,8 @@ function keycloakAccessService() {
         consts
       }),
       logger,
-      consts
+      consts,
+      clockNow: () => Date.now()
     });
   }
   return _keycloakAccess;
@@ -399,10 +432,12 @@ function headTestService() {
       // dbService binds at BUILD time (the legacy module-load moment) — a
       // deferred require here resolves a POST-resetModules module in suites
       // that reset the registry mid-file, splitting the db mock identity.
-      getDb: (
-        (dbs) => async () =>
-          dbs.getConnection()
-      )(require('../../shared-lib/db-connection-service')),
+      store: require('../adapters/arangodb/head-test-store').createHeadTestStore({
+        getDb: (
+          (dbs) => async () =>
+            dbs.getConnection()
+        )(require('../../shared-lib/db-connection-service'))
+      }),
       logger,
       withSpan,
       frontmatterService: fm,
@@ -532,7 +567,7 @@ function bundleExportService() {
       rows: require('../adapters/arangodb/bundle-rows').createBundleRows({
         getDb: () => dbService.getConnection('default')
       }),
-      authedAxios: serviceTokenSvc().authedAxios,
+      docRepoClient: docRepoClient(),
       config: require('./config'),
       logger,
       withSpan,
@@ -540,7 +575,8 @@ function bundleExportService() {
       stringify: require('../adapters/frontmatter/safe-frontmatter').stringify,
       versionedGraphName: graphLifecycleService().versionedGraphName,
       slugFor: require('../domain/repository/slug').slugFor,
-      linkBundle: (...args) => versionService().linkBundleToVersion(...args)
+      linkBundle: (...args) => versionService().linkBundleToVersion(...args),
+      clockNow: () => Date.now()
     });
     Object.assign(svc, { ExportError: domain.ExportError });
     _bundleExport = svc;
@@ -557,8 +593,7 @@ function backingFileSvc() {
       }),
       logger,
       withSpan,
-      authedAxios: serviceTokenSvc().authedAxios,
-      config: require('./config')
+      docRepoClient: docRepoClient()
     });
   }
   return _backingFile;
@@ -596,6 +631,7 @@ function retrievalConfigSvc() {
       workingGraphName: graphLifecycleService().workingGraphName,
       retrievalEnv: config.retrieval,
       logger,
+      clockNow: () => Date.now(),
       withSpan,
       nowIso: () => require('luxon').DateTime.now().toUTC().toISO()
     });
@@ -658,6 +694,8 @@ function edgeSvc() {
       hash24: (v) => createHash('sha256').update(String(v)).digest('hex').slice(0, 24)
     });
     Object.assign(svc, { normalizeConceptId: domain.normalizeConceptId });
+    // One-arg signature (repo_id): the hexagon owns the connection through
+    // the store, so no db handle crosses the domain boundary.
     _edge = svc;
   }
   return _edge;
@@ -725,6 +763,7 @@ function modelConfigSvc() {
     });
     _modelConfig = require('../domain/model-config/service').createModelConfigService({
       store,
+      fetchClient: fetchClient(),
       randomUUID: () => require('node:crypto').randomUUID(),
       isArangoNotFound,
       auditService: audit,
@@ -796,7 +835,8 @@ function repoService() {
       frontmatter: frontmatterService(),
       intentName: require('../domain/repository/slug').intentName,
       uuidv4: require('uuid').v4,
-      mintId: () => nodeCrypto.randomUUID()
+      mintId: () => nodeCrypto.randomUUID(),
+      clock: () => new Date()
     });
     // The static vocabulary the callers/suites destructure or instanceof
     // against (the deleted shim routed these to the model without
@@ -859,10 +899,11 @@ function lifecycleService() {
     // stale snapshot forever. The view re-resolves per access.
     const LIVE_ENV = liveEnv();
     const svc = domain.createLifecycle({
-      getDb: async () => require('../../shared-lib/db-connection-service').getConnection('default'),
+      store: require('../adapters/arangodb/lifecycle-store').createLifecycleStore({
+        getDb: async () => require('../../shared-lib/db-connection-service').getConnection('default')
+      }),
       logger,
       withSpan,
-      isArangoNotFound: arangoErrors().isArangoNotFound,
       isArangoLockTimeout: arangoErrors().isArangoLockTimeout,
       nowIso: () => require('luxon').DateTime.now().toUTC().toISO(),
       now: () => Date.now(),
@@ -993,7 +1034,9 @@ function llmCuration() {
     const domain = require('../domain/llm-curation/service');
     const LIVE_ENV = liveEnv();
     const svc = domain.createLlmCuration({
-      getDb: (...args) => require('../../shared-lib/db-connection-service').getConnection(...args),
+      store: require('../adapters/arangodb/llm-curation-store').createLlmCurationStore({
+        getDb: (...args) => require('../../shared-lib/db-connection-service').getConnection(...args)
+      }),
       logger,
       withSpan,
       modelCache: vllmModelCacheSvc(),
@@ -1069,8 +1112,7 @@ function piiService() {
       // Bracket access is deliberate: the #1358 egress sweep harvests dotted
       // call sites and pins their base expression, and this forwarder has no
       // base of its own (the URL comes from the caller).
-      authedAxiosGet: (url, opts) => serviceTokenSvc().authedAxios['get'](url, opts),
-      docRepoUrl: () => require('./config').documentRepository.url,
+      docRepoClient: docRepoClient(),
       withSpan,
       logger,
       env: process.env
@@ -1365,7 +1407,7 @@ function ingestService() {
       importConcurrency,
       piiWebConcurrency: () => process.env.PII_WEB_CONCURRENCY,
       enqueueTimeoutMs: ENQUEUE_TIMEOUT_MS,
-      authedAxios: serviceTokenSvc().authedAxios,
+      docRepoClient: docRepoClient(),
       cores: require('os').cpus().length
     });
     for (const [k, v] of [
@@ -1392,7 +1434,8 @@ function buildHolders() {
       usersWithAttribute: keycloakAccessService().usersWithAttribute,
       roleMembers: keycloakAccessService().roleMembers
     },
-    logger
+    logger,
+    clockNow: () => Date.now()
   });
   return _holders;
 }
@@ -1490,7 +1533,8 @@ function dedupService() {
       audit: auditService(),
       logger,
       withSpan,
-      sha256Hex: (s) => nodeCrypto.createHash('sha256').update(s).digest('hex')
+      sha256Hex: (s) => nodeCrypto.createHash('sha256').update(s).digest('hex'),
+      clockNow: () => new Date()
     });
   }
   return _dedup;

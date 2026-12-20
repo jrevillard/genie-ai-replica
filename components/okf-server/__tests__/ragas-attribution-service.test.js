@@ -33,7 +33,40 @@ jest.mock('../src/domain/frontmatter/service', () => {
   };
 });
 
-const svc = require('../src/host/composition').ragasAttributionService;
+const {
+  createRagasAttribution,
+  COVERAGE_MIN,
+  PROBE_STRIDE,
+  PROBE_WINDOW_WORDS,
+  RANK_PROBE_CAVEAT
+} = require('../src/domain/ragas/attribution');
+const { createRagasStore } = require('../src/adapters/arangodb/ragas-store');
+
+// The domain takes its ragas store at construction (wave W-A177, #3009) —
+// these behavioural tests keep passing their per-test db stub, so the svc
+// facade builds the real domain over a real store bound to that stub.
+function makeSvc(db) {
+  const svc = createRagasAttribution({
+    store: createRagasStore({
+      getDb: async () => db,
+      logger: { info: () => {}, warn: () => {} }
+    }),
+    teiEmbed: (...args) => require('../src/host/composition').frontmatterService.teiEmbed(...args),
+    logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }
+  });
+  Object.assign(svc, { COVERAGE_MIN, PROBE_STRIDE, PROBE_WINDOW_WORDS, RANK_PROBE_CAVEAT });
+  return svc;
+}
+const pure = makeSvc({ query: async () => ({ all: async () => [] }) });
+const svc = {
+  COVERAGE_MIN,
+  norm: pure.norm,
+  tokenSet: pure.tokenSet,
+  coverage: pure.coverage,
+  needlesFor: pure.needlesFor,
+  collectEvidence: (db, params) => makeSvc(db).collectEvidence(params),
+  probeCandidateRank: (db, params) => makeSvc(db).probeCandidateRank(params)
+};
 
 // A chunk whose text is long enough that an 8-word needle fits inside it,
 // and which shares the document boilerplate with the other chunks — the

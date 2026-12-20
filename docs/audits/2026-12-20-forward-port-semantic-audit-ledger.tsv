@@ -518,15 +518,15 @@ components/okf-server	components/okf-server/services/llm-window.js	reviewed: no 
 components/okf-server	components/okf-server/services/model-config-service.js	reviewed: no functional conflict		
 components/okf-server	components/okf-server/services/pii-service.js	reviewed: no functional conflict		
 components/okf-server	components/okf-server/services/producer-service.js	flag: latent wrong-behaviour	latent wrong-behaviour	dead legacy shim: requires ../config and ./concept-splitter, present at prd and moved by main (src/host/config.js, src/domain/concept-split/); absent at merged; unreachable from src/host/main.js
-components/okf-server	components/okf-server/services/ragas-suite-service.js	flag: latent wrong-behaviour	latent wrong-behaviour	dead legacy shim: 7 requires of modules present at prd and moved or re-homed by main; absent at merged; unreachable from src/host/main.js
+components/okf-server	components/okf-server/services/ragas-suite-service.js	flag: latent wrong-behaviour	latent wrong-behaviour	dead legacy shim: 7 requires of modules present at prd and moved by main or re-homed by the merge; absent at merged; unreachable from src/host/main.js
 components/okf-server	components/okf-server/services/repository-service.js	reviewed: no functional conflict		
 components/okf-server	components/okf-server/services/retrieval-config-service.js	reviewed: no functional conflict		
 components/okf-server	components/okf-server/services/safe-frontmatter.js	reviewed: no functional conflict		
 components/okf-server	components/okf-server/services/scope-authz-service.js	no-overlap: both sides identical, merged keeps it		
 components/okf-server	components/okf-server/services/service-token.js	reviewed: no functional conflict		
 components/okf-server	components/okf-server/services/studio-draft-service.js	reviewed: no functional conflict		
-components/okf-server	components/okf-server/services/topic-link-authoring-service.js	flag: latent wrong-behaviour	latent wrong-behaviour	dead legacy shim: 4 requires of modules present at prd and moved or re-homed by main; absent at merged; unreachable from src/host/main.js
-components/okf-server	components/okf-server/services/validation-service.js	flag: latent wrong-behaviour	latent wrong-behaviour	dead legacy shim: ../lib/concept-meta-loader present at prd and moved or re-homed by main; absent at merged; unreachable
+components/okf-server	components/okf-server/services/topic-link-authoring-service.js	flag: latent wrong-behaviour	latent wrong-behaviour	dead legacy shim: 4 requires of modules present at prd and moved by main or re-homed by the merge; absent at merged; unreachable from src/host/main.js
+components/okf-server	components/okf-server/services/validation-service.js	flag: latent wrong-behaviour	latent wrong-behaviour	dead legacy shim: ../lib/concept-meta-loader present at prd and moved by main or re-homed by the merge; absent at merged; unreachable
 components/okf-server	components/okf-server/services/version-service.js	no-overlap: both sides identical, merged keeps it		
 components/okf-server	components/okf-server/services/vllm-model-cache.js	reviewed: no functional conflict		
 components/okf-server	components/okf-server/src/adapters/README.md	no-overlap: both sides identical, merged keeps it		

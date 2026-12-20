@@ -61,6 +61,14 @@ describeWithDatabase('the small stores against a real ArangoDB', () => {
     await meta.save({ _key: 's5', repo_id: 'fm1', concept_id: 'c5', title: 'T5', body: 'Concept body text.' });
     await meta.save({ _key: 's6', repo_id: 'fm1', concept_id: 'c6', title: 'T6', body: '' });
     await meta.save({ _key: 's7', repo_id: 'other', concept_id: 'c7', title: 'T7', body: 'Other repo body.' });
+    await meta.save({
+      _key: 's8',
+      repo_id: 'fm1',
+      concept_id: 'c8',
+      title: 'T8',
+      index_status: 'rejected',
+      body: 'Rejected concept body.'
+    });
     await expect(fm.sampleConceptBodies('fm1', 10)).resolves.toEqual(['Concept body text.']);
 
     await db.collection('fm_retired').save({ _key: 'r1', repo_id: 'fm1' });

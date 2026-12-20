@@ -11,6 +11,7 @@
 // vocabulary (FrontmatterError).
 
 const { assertPort } = require('../../domain/port-check');
+const { ELIGIBLE_ROW } = require('../../domain/eligible-row');
 
 function createFrontmatterStore({ getDb }) {
   async function listCollectionNames() {
@@ -55,9 +56,9 @@ function createFrontmatterStore({ getDb }) {
   async function sampleConceptBodies(repoId, n) {
     const db = await getDb();
     const cq = await db.query(
-      `FOR m IN okf_concepts_meta FILTER m.repo_id == @rid AND m.body != null AND LENGTH(m.body) > 0
+      `FOR m IN okf_concepts_meta FILTER ${ELIGIBLE_ROW} AND m.body != null AND LENGTH(m.body) > 0
        SORT MD5(m.concept_id) LIMIT @n RETURN LEFT(m.body, 1500)`,
-      { rid: repoId, n }
+      { r: repoId, n }
     );
     return cq.all();
   }

@@ -1284,8 +1284,16 @@ function createFrontmatterService(deps) {
       // okf_concepts_meta holds the curator's current concepts. This stage is
       // a quality signal; the hard publish gate is the concept-meta existence
       // check above.
+      const allTags = [
+        ...(frontmatter.topic || []).map((tag) => ({ tag, forbidden: false })),
+        ...(frontmatter.entity || []).map((tag) => ({ tag, forbidden: false })),
+        ...(frontmatter.keyword || []).map((tag) => ({ tag, forbidden: false })),
+        ...(frontmatter.forbidden || []).map((tag) => ({ tag, forbidden: true }))
+      ].filter(({ tag }) => tag);
+      if (!allTags.length) return { validated: true, inconsistencies: [] };
       const pct = Number.isFinite(validateSamplePct) && validateSamplePct > 0 ? validateSamplePct : 0;
-      const fetchN = Math.max(VALIDATE_MIN_SAMPLE, Math.min(sampleN, Math.ceil(sampleN * pct)));
+      const safeSampleN = Number.isFinite(sampleN) && sampleN > 0 ? Math.floor(sampleN) : 400;
+      const fetchN = Math.max(VALIDATE_MIN_SAMPLE, Math.min(safeSampleN, Math.ceil(safeSampleN * pct)));
       const chunks = await store.sampleConceptBodies(repoId, fetchN);
       if (!chunks.length) return { validated: true, inconsistencies: [] };
       const sampleSize = Math.min(chunks.length, VALIDATE_MAX_SAMPLE);
@@ -1299,17 +1307,13 @@ function createFrontmatterService(deps) {
         .map((body, i) => `${chunkHeaders[i]}${body.slice(0, perBody)}`)
         .join(separator)
         .slice(0, VALIDATE_SAMPLE_CHARS);
-      const allTags = [
-        ...(frontmatter.topic || []).map((tag) => ({ tag, forbidden: false })),
-        ...(frontmatter.entity || []).map((tag) => ({ tag, forbidden: false })),
-        ...(frontmatter.keyword || []).map((tag) => ({ tag, forbidden: false })),
-        ...(frontmatter.forbidden || []).map((tag) => ({ tag, forbidden: true }))
-      ].filter(({ tag }) => tag);
       const batchSize = Number.isFinite(validateBatchSize) && validateBatchSize > 0 ? Math.floor(validateBatchSize) : 4;
       const maxTokens = Math.max(600, sampleSize * 60);
       const maxDurationMs =
         Number.isFinite(opts.maxDurationMs) && opts.maxDurationMs > 0 ? opts.maxDurationMs : VALIDATE_DEFAULT_BUDGET_MS;
       const deadline = Date.now() + maxDurationMs;
+      const batchCount = Math.max(1, Math.ceil(allTags.length / batchSize));
+      const perBatchBudgetMs = Math.max(MIN_ATTEMPT_BUDGET_MS, Math.floor(maxDurationMs / batchCount));
       const inconsistencies = [];
       const unvalidated = [];
       let skipped = 0;
@@ -1323,11 +1327,12 @@ function createFrontmatterService(deps) {
         const slice = allTags.slice(cursor, cursor + batchSize);
         if (!slice.length) break;
         cursor += slice.length;
+        const batchTimeoutMs = Math.min(remainingMs, perBatchBudgetMs);
         const settled = await Promise.allSettled(
           slice.map(async ({ tag, forbidden }) => {
             const resp = await vllmChatCompletions([{ role: 'user', content: VALIDATE_PROMPT(tag, sampleText) }], {
               maxTokens,
-              timeoutMs: remainingMs
+              timeoutMs: batchTimeoutMs
             });
             const content =
               resp.data &&
@@ -1345,12 +1350,23 @@ function createFrontmatterService(deps) {
             const votes = new Map();
             for (const r of results) {
               if (r && Number.isInteger(r.index) && r.index >= 1 && r.index <= sampleSize && !votes.has(r.index)) {
-                votes.set(r.index, r.match);
+                const raw = r.match;
+                votes.set(
+                  r.index,
+                  raw === true
+                    ? 'yes'
+                    : String(raw ?? '')
+                        .trim()
+                        .toLowerCase()
+                );
               }
             }
             if (!votes.size) return { tag, inconsistent: false, match_ratio: 0, reason: 'parse_failed' };
             const yes = [...votes.values()].filter((match) => match === 'yes').length;
             const match_ratio = yes / votes.size;
+            if (votes.size < sampleSize) {
+              return { tag, inconsistent: false, match_ratio, reason: 'partial_answer' };
+            }
             // A positive tag is contradicted only when no sampled concept
             // supports it; a forbidden tag is contradicted when the corpus
             // demonstrably matches the domain it is meant to exclude.
@@ -1377,7 +1393,7 @@ function createFrontmatterService(deps) {
         }
       }
       if (skipped) {
-        inconsistencies.push({ tag: null, reason: 'validation_budget_exhausted', skipped_tags: skipped });
+        unvalidated.push({ tag: null, reason: 'validation_budget_exhausted', skipped_tags: skipped });
       }
       span.setAttribute('okf.inconsistencies', inconsistencies.length);
       logger.info('frontmatter.validate.done', {

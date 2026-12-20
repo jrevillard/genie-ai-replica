@@ -392,9 +392,10 @@ are added).
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `OKF_FRONTMATTER_VALIDATE_BATCH_SIZE` | `4` | Concurrent tag-validation LLM calls per batch. |
+| `OKF_FRONTMATTER_VALIDATE_BATCH_SIZE` | `4` | Concurrent tag-validation LLM calls per batch; each batch receives a share of the validation deadline. |
+| `OKF_FRONTMATTER_VALIDATE_SAMPLE_PCT` | `0.1` | Validation sample: fetches `ceil(OKF_FRONTMATTER_SAMPLE_N × pct)` concept bodies (minimum 5, at most 20 validated) within the 30 s validation budget. |
 | `OKF_FRONTMATTER_PER_LABEL_ROWS` | `4` | Sample rows shown per label when drafting suggestions. |
-| `OKF_FRONTMATTER_SAMPLE_N` | `400` | Maximum concepts sampled into the suggestion prompt. |
+| `OKF_FRONTMATTER_SAMPLE_N` | `400` | Maximum concepts sampled into the suggestion prompt; also scales the validation sample. |
 | `OKF_FRONTMATTER_PROMPT_CHARS` | `20000` | Character budget of the suggestion prompt. |
 | `OKF_FRONTMATTER_INCONSISTENCY_THRESHOLD` | `0.3` | Forbidden-tag match-ratio slack: a forbidden tag matched by more than this share of sampled concepts is flagged inconsistent; a positive tag is flagged only when no sampled concept matches it. |
 

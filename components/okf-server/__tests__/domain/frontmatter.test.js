@@ -621,7 +621,7 @@ describe('validateFrontmatter', () => {
     expect(new Set(bodyLengths).size).toBe(1);
   });
 
-  test('partial validation answers score the ratio over answered votes', async () => {
+  test('a partial validation answer is unvalidated, never an inconsistency', async () => {
     const bodies = Array.from({ length: 20 }, (_, i) => `Body ${i + 1}`);
     const results = Array.from({ length: 14 }, (_, i) => ({
       index: i + 1,
@@ -633,9 +633,40 @@ describe('validateFrontmatter', () => {
     );
     const out = await svc.validateFrontmatter('repo-ncd', { forbidden: ['health'] });
     expect(out).toEqual({
-      validated: false,
-      inconsistencies: [expect.objectContaining({ tag: 'health', match_ratio: 5 / 14 })]
+      validated: true,
+      inconsistencies: [],
+      unvalidated: [expect.objectContaining({ tag: 'health', reason: 'partial_answer' })]
     });
+  });
+
+  test('validation match answers are case-insensitive', async () => {
+    const svc = createFrontmatterService(
+      makeDeps({
+        store: BODY_STORE(),
+        adaptiveChatCompletion: validationChat([{ index: 1, match: 'Yes', reason: 'supports' }])
+      })
+    );
+    const out = await svc.validateFrontmatter('repo-ncd', { topic: ['health'] });
+    expect(out).toEqual({ validated: true, inconsistencies: [] });
+  });
+
+  test('no tags skips the body sample entirely', async () => {
+    const store = BODY_STORE();
+    const chat = jest.fn();
+    const svc = createFrontmatterService(makeDeps({ store, adaptiveChatCompletion: chat }));
+    const out = await svc.validateFrontmatter('repo-ncd', {});
+    expect(store.sampleConceptBodies).not.toHaveBeenCalled();
+    expect(chat).not.toHaveBeenCalled();
+    expect(out).toEqual({ validated: true, inconsistencies: [] });
+  });
+
+  test('a non-numeric sampleN falls back to the default fetch count', async () => {
+    const store = BODY_STORE();
+    const svc = createFrontmatterService(
+      makeDeps({ store, sampleN: NaN, adaptiveChatCompletion: validationChat('yes') })
+    );
+    await svc.validateFrontmatter('repo-ncd', { topic: ['health'] });
+    expect(store.sampleConceptBodies).toHaveBeenCalledWith('repo-ncd', 40);
   });
 
   test('an unparseable validation answer is surfaced as unvalidated', async () => {
@@ -710,10 +741,11 @@ describe('validateFrontmatter', () => {
       );
       const out = await svc.validateFrontmatter('repo-ncd', { topic: ['a', 'b'] }, { maxDurationMs: 10000 });
       expect(chat).toHaveBeenCalledTimes(1);
-      expect(chat.mock.calls[0][0].timeoutMs).toBeLessThanOrEqual(10000);
+      expect(chat.mock.calls[0][0].timeoutMs).toBeLessThanOrEqual(5000);
       expect(out).toEqual({
-        validated: false,
-        inconsistencies: [expect.objectContaining({ reason: 'validation_budget_exhausted', skipped_tags: 1 })]
+        validated: true,
+        inconsistencies: [],
+        unvalidated: [expect.objectContaining({ reason: 'validation_budget_exhausted', skipped_tags: 1 })]
       });
     } finally {
       spy.mockRestore();

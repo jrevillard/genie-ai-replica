@@ -1063,7 +1063,20 @@ function createLifecycle({
               //    LLM auto-suggest path (the same as Story 1.6, but the
               //    write target is the repo doc, not the old collection).
               const suggested = await frontmatterService.suggestTags(repoId, {});
-              const validation = await frontmatterService.validateFrontmatter(repoId, suggested);
+              let validation;
+              try {
+                validation = await frontmatterService.validateFrontmatter(repoId, suggested);
+              } catch (validationErr) {
+                validation = {
+                  validated: false,
+                  inconsistencies: [
+                    {
+                      reason: 'validation_error',
+                      message: validationErr && validationErr.message ? validationErr.message : String(validationErr)
+                    }
+                  ]
+                };
+              }
               if (!validation.validated) {
                 logger.warn('[OKF-PUBLISH] frontmatter validation flagged inconsistencies', {
                   repo_id: repoId,

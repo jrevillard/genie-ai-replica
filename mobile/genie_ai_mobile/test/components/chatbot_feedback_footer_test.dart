@@ -115,6 +115,7 @@ void main() {
       find.byKey(const ValueKey('message-bubble-bot-welcome')),
       findsOneWidget,
     );
+    expect(find.byKey(const ValueKey('feedback-footer')), findsNothing);
     expect(find.byIcon(Icons.thumb_up_alt_outlined), findsNothing);
   });
 
@@ -148,12 +149,14 @@ void main() {
     await tester.pump();
     await tester.pump();
     expect(find.text('partial answer'), findsOneWidget);
+    expect(find.byKey(const ValueKey('feedback-footer')), findsNothing);
     expect(find.byIcon(Icons.thumb_up_alt_outlined), findsNothing);
 
     controller.addError(Exception('transport died'));
     await tester.pumpAndSettle();
 
     expect(find.text('Retry'), findsOneWidget);
+    expect(find.byKey(const ValueKey('feedback-footer')), findsNothing);
     expect(find.byIcon(Icons.thumb_up_alt_outlined), findsNothing);
   });
 
@@ -175,6 +178,7 @@ void main() {
     // absent finds exactly the settled answer's footer (the welcome
     // bubble's is gone).
     expect(find.text('the answer'), findsOneWidget);
+    expect(find.byKey(const ValueKey('feedback-footer')), findsOneWidget);
     expect(find.byIcon(Icons.thumb_up_alt_outlined), findsOneWidget);
   });
 
@@ -236,20 +240,24 @@ void main() {
     expect(find.byIcon(Icons.thumb_up_alt_outlined), findsOneWidget);
   });
 
-  testWidgets('a restored answer with an empty queryId offers no thumb', (
-    tester,
-  ) async {
-    await restoreOne(tester, {
-      'sender': 'assistant',
-      'content': 'Empty id answer',
-      'queryId': '',
-      'confidence': 0.9,
-    });
+  for (final (label, blank) in [('empty', ''), ('blank-after-trim', '   ')]) {
+    testWidgets('a restored answer with a $label queryId offers no thumb', (
+      tester,
+    ) async {
+      await restoreOne(tester, {
+        'sender': 'assistant',
+        'content': 'Blank id answer',
+        'queryId': blank,
+        'confidence': 0.9,
+      });
 
-    // The non-empty half of the predicate: an empty id is not a query.
-    expect(find.textContaining('90.0%'), findsOneWidget);
-    expect(find.byIcon(Icons.thumb_up_alt_outlined), findsNothing);
-  });
+      // A blank id is not a query: the footer's facts render, the button
+      // does not (so the fact assertion keeps the no-thumb one honest).
+      expect(find.byKey(const ValueKey('feedback-footer')), findsOneWidget);
+      expect(find.textContaining('90.0%'), findsOneWidget);
+      expect(find.byIcon(Icons.thumb_up_alt_outlined), findsNothing);
+    });
+  }
 
   // Regression pin, not a fix proof: the legacy record keeps its facts and
   // never had a usable thumb.

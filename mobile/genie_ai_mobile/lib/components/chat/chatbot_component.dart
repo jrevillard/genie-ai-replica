@@ -1718,8 +1718,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// A query id a feedback POST can target: the endpoint is keyed by it, so
   /// blank-after-trim is not one. ONE definition for the footer's gate, the
   /// POST and the pause card's query check, so they cannot drift.
-  static String? _usableQueryId(Object? id) =>
-      id is String && id.trim().isNotEmpty ? id.trim() : null;
+  static String? _usableQueryId(Object? id) {
+    if (id is! String) return null;
+    final trimmed = id.trim();
+    return trimmed.isEmpty ? null : trimmed;
+  }
 
   /// The turn-pause state a message carries (`agentPause`): the frame's
   /// fields verbatim — the envelope keys camelCase, the items the core's
@@ -3990,6 +3993,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                             // Footer: Confidence & Feedback
                             if (showFooter)
                               Padding(
+                                key: const ValueKey('feedback-footer'),
                                 padding: const EdgeInsets.only(
                                   top: DsSpacing.md,
                                 ),

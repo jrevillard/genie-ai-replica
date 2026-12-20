@@ -12,7 +12,8 @@
 //   or maps 'en' (present in every shipped map) to an empty code, so the
 //   suite can assert getLanguageCode throws on a server-side defect.
 // - teardown(backend) releases what the instance holds (timers, workers,
-//   mocked transports).
+//   mocked transports). It is also called with `undefined` when create()
+//   threw after installing fixture state, so it must tolerate that.
 //
 // The fixture owns the transport double and answers every translation with
 // conformanceTranslation — the model-specific codes it was actually handed
@@ -29,7 +30,12 @@ function conformanceTranslation(text, sourceCode, targetCode) {
 
 function applyLanguageMapDefect(backend, mapDefect) {
   if (mapDefect === 'unloaded') backend.languageMap = null;
-  else if (mapDefect === 'empty') backend.languageMap = { ...backend.languageMap, languageMap: { en: '' } };
+  else if (mapDefect === 'empty') {
+    backend.languageMap = {
+      ...backend.languageMap,
+      languageMap: { ...backend.languageMap.languageMap, en: '' }
+    };
+  }
 }
 
 function assertPortShape(backend) {
@@ -59,14 +65,21 @@ function assertBackendInfo(backend) {
 function assertLanguageLookup(backend) {
   const languages = backend.getSupportedLanguages();
   expect(languages).toEqual(expect.any(Object));
-  const entries = validLanguageEntries(languages);
+  const entries = Object.entries(languages);
   expect(entries.length).toBeGreaterThanOrEqual(2);
   for (const [canonical, code] of entries) {
+    expect(typeof code).toBe('string');
+    expect(code.length).toBeGreaterThan(0);
     expect(backend.getLanguageCode(canonical)).toBe(code);
   }
   expect(backend.getLanguageCode('__not_a_language__')).toBeNull();
   // An inherited Object.prototype key is not a language the map carries.
   expect(backend.getLanguageCode('constructor')).toBeNull();
+  // The returned table is a copy: a caller's mutation cannot change the map.
+  const original = { ...languages };
+  languages.__probe__ = 'mutated';
+  delete languages[entries[0][0]];
+  expect(backend.getSupportedLanguages()).toEqual(original);
 }
 
 function assertBrokenMapLookupThrows(backend) {
@@ -118,6 +131,7 @@ function describeTranslationPortContract(name, { create, teardown = async () => 
     };
 
     afterEach(async () => {
+      if (!backend) return;
       const instance = backend;
       backend = null;
       await teardown(instance);

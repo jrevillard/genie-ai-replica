@@ -71,7 +71,12 @@ function serveTranslationHttp({ health = {}, models = {}, chat = {} } = {}) {
         }
       }
     });
-    req.end = jest.fn();
+    req.end = jest.fn((chunk) => {
+      if (chunk !== undefined && path.includes('/chat/completions')) {
+        requestBody = JSON.parse(String(chunk));
+        chatWrites.push(requestBody);
+      }
+    });
     process.nextTick(() => {
       if (path.endsWith('/health')) {
         if (health.onRequest) health.onRequest();

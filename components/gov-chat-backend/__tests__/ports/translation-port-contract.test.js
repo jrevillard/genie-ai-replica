@@ -67,6 +67,12 @@ describe('translation port contract — mutation gate', () => {
     expect(() => assertBrokenMapLookupThrows(healthy)).toThrow();
   });
 
+  test('language lookup rejects a backend that returns its internal map', () => {
+    const broken = createFakeTranslationBackend();
+    broken.getSupportedLanguages = () => broken.languageMap.languageMap;
+    expect(() => assertLanguageLookup(broken)).toThrow();
+  });
+
   test('translate contract rejects a backend that returns the inputs untranslated', async () => {
     const broken = createFakeTranslationBackend();
     broken.translate = async (texts) => texts;

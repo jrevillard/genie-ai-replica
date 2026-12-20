@@ -346,14 +346,12 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   // all.
   _RestoredTitleSource? _restoredTitleSource;
 
-  bool get _hasUnsavedChanges {
-    if (_currentConversationId == null) {
-      return _messages.length > 1;
-    }
-    // Per-message, like the web twin: a length watermark counts messages
-    // the save loop skips (or that a cleanup delete removed) as saved.
-    return _messages.any((m) => m['isSaved'] != true && _isStorableTurn(m));
-  }
+  // Per-message, like the web twin: a length watermark counts messages
+  // the save loop skips (or that a cleanup delete removed) as saved. One
+  // predicate for both cases: a brand-new chat has no saved message
+  // either.
+  bool get _hasUnsavedChanges =>
+      _messages.any((m) => m['isSaved'] != true && _isStorableTurn(m));
 
   /// Whether a turn belongs in the saved history (the web's
   /// isStorableTurn): a failed turn is not history, except the

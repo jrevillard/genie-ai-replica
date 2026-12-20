@@ -6021,12 +6021,13 @@ chart:lint:
     # two deepens land on the checkout's own chain and it gains two.
     #
     # Raised from 500 on 2026-12-20 for feat/agentic-foundations/prd
-    # (tip cbec0f11f): the fork-point scan waits for every remote branch
-    # base, and the oldest sits at shallow depth 2802 (1226 first-parent
-    # commits) behind the tip — the PRD-vs-main fork point alone is 974
-    # commits back. The loop reached the oldest base when its counter
-    # stood at 1005 (initial 305 + doubled rounds 50/100/200); 2000
-    # also admits the next round (1805).
+    # (tip cbec0f11f): the PRD-vs-main fork point sits 990 reachable
+    # commits (545 first-parent) behind the tip. The fork-point scan used
+    # to wait for the oldest stale remote branch base too (shallow depth
+    # 2802 / 1226 first-parent, counter 1005 from initial 305 + doubled
+    # rounds 50/100/200); #3006 ignores those unrelated lines, so the
+    # loop now stops at the readable parent's fork point (counter 605).
+    # 2000 keeps headroom for the next rounds.
     CHART_HISTORY_MAX_DEPTH: "2000"
   before_script:
     - apk add --no-cache curl bash tar python3 py3-yaml py3-pytest

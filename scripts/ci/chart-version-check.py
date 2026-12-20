@@ -159,7 +159,10 @@ def branch_fork_point():
     Returns None when even the fallback has no usable base (the caller's
     last-resort path). Returns OUT_OF_REACH when the fork point lies
     beyond the fetched history — a depth bound, not a fact about the
-    branch, and a deeper fetch resolves it.
+    branch, and a deeper fetch resolves it. A ref whose merge base is
+    unreadable but whose tip predates the selected fork point cannot be
+    a closer parent (its fork point is an ancestor of its tip): it is an
+    old unrelated branch and is skipped rather than forcing OUT_OF_REACH.
     """
     _, head = git("rev-parse", "HEAD")
     candidates = set()
@@ -230,9 +233,31 @@ def branch_fork_point():
     # this change never made (#2396). A candidate that cannot be the
     # closer parent is harmless: its tip is already in HEAD's history,
     # or below the fork point that was read.
+    selected_time = commit_timestamp(selected)
     for tip in unreadable:
         if tip is not None and (
             is_ancestor(tip, head) or is_ancestor(tip, selected)
+        ):
+            continue
+        # A remote branch whose tip was committed before the selected
+        # fork point cannot hold a closer one: its fork point is an
+        # ancestor of its tip, and committer dates do not run backwards
+        # along a branch. These are the old unrelated lines (long-dead
+        # feature/region branches) whose merge-base sits deep in the trunk
+        # BELOW the selected candidate: they are not this branch's parent
+        # and must not force the job to deepen the whole history after
+        # them. A tip whose timestamp TIES the selected one is dismissed
+        # only once its own parent edge is present; a chain cut at the tip
+        # itself (depth 1) can still be a real parent behind the fetch, so
+        # it keeps the guard.
+        tip_time = commit_timestamp(tip) if tip is not None else None
+        if (
+            tip_time is not None
+            and selected_time is not None
+            and (
+                tip_time < selected_time
+                or (tip_time == selected_time and not is_shallow_root(tip))
+            )
         ):
             continue
         if is_shallow():
@@ -298,6 +323,15 @@ def is_disjoint_root(tip):
 def is_ancestor(candidate, sha):
     """Whether `candidate` is an ancestor of `sha` (a commit is its own)."""
     return git("merge-base", "--is-ancestor", candidate, sha)[0] == 0
+
+
+@functools.lru_cache(maxsize=None)
+def commit_timestamp(sha):
+    """The commit's committer timestamp in seconds, or None when unreadable."""
+    rc, out = git("show", "-s", "--format=%ct", sha)
+    if rc != 0 or not out.isdigit():
+        return None
+    return int(out)
 
 
 @functools.lru_cache(maxsize=1)

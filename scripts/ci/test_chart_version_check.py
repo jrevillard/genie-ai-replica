@@ -1166,6 +1166,52 @@ def test_an_unrelated_remote_ref_does_not_block_the_fork_point_scan(tmp_path):
     assert first == "no chart commits in this change — nothing to check"
 
 
+def test_a_stale_remote_branch_does_not_block_the_fork_point_scan(tmp_path):
+    """An unrelated remote branch that forked from the trunk long ago is
+    not a parent candidate: its fork point lies BELOW the branch's
+    readable fork point with the default branch. In a shallow checkout
+    its merge base cannot be read, and the scan must not take that for a
+    closer parent and ask for the whole history back to it — the gate
+    judges the change from the readable parent's fork point."""
+    source = tmp_path / "stale-branch-source"
+    source.mkdir()
+    _init_repo(source)
+    # A stale line forks from the base and is never merged: its commits
+    # predate the recent trunk commits the change forks from.
+    _git(source, "checkout", "-q", "-b", "stale")
+    _commit_step(source, OTHER, 1, 0, "stale one")
+    _commit_step(source, OTHER, 1, 0, "stale two")
+    _commit_step(source, OTHER, 1, 0, "stale three")
+    _git(source, "update-ref", "refs/remotes/origin/stale", "HEAD")
+    _git(source, "checkout", "-q", "main")
+    for index in range(8):
+        _commit_step(source, OTHER, 1, 0, f"main moves on {index}")
+    _git(source, "update-ref", "refs/remotes/origin/main", "HEAD")
+    _git(source, "checkout", "-q", "-b", "feature")
+    _commit_step(source, OTHER, 1, 0, "the change touches no chart")
+    _git(source, "update-ref", "refs/remotes/origin/feature", "HEAD")
+
+    checkout = tmp_path / "stale-branch-checkout"
+    checkout.mkdir()
+    _git(checkout, "init", "-q", "-b", "main")
+    _git(checkout, "remote", "add", "origin", f"file://{source}")
+    # The change's chain reaches the default branch's fork point; the
+    # stale branch's history stops just short of the trunk it forked from.
+    _git(
+        checkout,
+        "fetch",
+        "-q",
+        "--depth",
+        "3",
+        "origin",
+        "+refs/heads/*:refs/remotes/origin/*",
+    )
+    _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/feature")
+    code, first = _run(checkout)
+    assert code == 0
+    assert first == "no chart commits in this change — nothing to check"
+
+
 def test_a_diff_base_whose_ancestry_is_cut_answers_out_of_reach(tmp_path):
     """A diff base whose own ancestry is cut short is recoverable: the
     job's deepening carries the missing history into the base's chain

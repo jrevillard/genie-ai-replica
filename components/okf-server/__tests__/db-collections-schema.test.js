@@ -27,6 +27,20 @@ describe('the migrate tier carries the OKF schema okf-server demands', () => {
     }
   });
 
+  test('the TTL index declares the shape ArangoDB reports (sparse, non-unique)', () => {
+    // ArangoDB normalizes EVERY TTL index as sparse: true, unique: false
+    // (IndexFactory::enhanceJsonIndexTtl). assertSchema compares the whole
+    // definition, so a declaration missing `sparse` refuses the boot of a
+    // correctly provisioned deployment.
+    const ttl = INDEXES.okf_async_jobs.find((i) => i.type === 'ttl');
+    expect({ type: ttl.type, fields: ttl.fields, unique: !!ttl.unique, sparse: !!ttl.sparse }).toEqual({
+      type: 'ttl',
+      fields: ['expires_at'],
+      unique: false,
+      sparse: true
+    });
+  });
+
   test('the external files indexes are transcribed exactly', () => {
     expect(ddl.EXTERNAL_INDEXES).toEqual(EXTERNAL_INDEXES);
   });

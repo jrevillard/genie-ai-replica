@@ -64,7 +64,7 @@ const INDEXES = {
     { type: 'persistent', fields: ['created_at'] }
   ],
   okf_evaluation_contexts: [{ type: 'persistent', fields: ['name'] }],
-  okf_async_jobs: [{ type: 'ttl', fields: ['expires_at'], expireAfter: 0 }],
+  okf_async_jobs: [{ type: 'ttl', fields: ['expires_at'], expireAfter: 0, sparse: true }],
   okf_repo_frontmatter: [
     { type: 'persistent', fields: ['repo_id'] },
     { type: 'persistent', fields: ['repo_id', 'field'] }

@@ -56,7 +56,7 @@ const EXTRA_COLLECTIONS = [
 
 const INDEXES = {
   // #2481/#2832: the detached Studio jobs expire from their doc's stamp.
-  okf_async_jobs: [{ type: 'ttl', fields: ['expires_at'], expireAfter: 0 }],
+  okf_async_jobs: [{ type: 'ttl', fields: ['expires_at'], expireAfter: 0, sparse: true }],
   // #2335 WI-4a: the ledger's two read shapes.
   okf_head_tuning_ledger: [
     { type: 'persistent', fields: ['repo_id'] },
@@ -135,49 +135,6 @@ async function getDb() {
 }
 
 /**
- * Ensure a single collection + its indexes exist. Idempotent.
- * @param {object} db
- * @param {string} name
- */
-async function ensureCollection(db, name) {
-  const col = db.collection(name);
-  if (!(await col.exists())) {
-    await col.create();
-    logger.info('OKF collection created', { collection: name });
-  }
-  for (const idx of INDEXES[name] || []) {
-    await col.ensureIndex(idx);
-  }
-}
-
-/**
- * Ensure all four OKF control-plane collections + indexes exist. Traced + logged.
- * Fire-and-forget on boot; safe to await from tests.
- * @returns {Promise<string[]>} the ensured collection names
- */
-async function ensureCollections() {
-  return withSpan('okf.db.ensureCollections', async (span) => {
-    span.setAttribute('okf.collection_count', COLLECTIONS.length);
-    const db = await getDb();
-    for (const name of [...COLLECTIONS, ...EXTRA_COLLECTIONS]) {
-      await ensureCollection(db, name);
-    }
-    // EXTERNAL collections: index them only when they exist (another service
-    // owns the schema and creates the collection itself).
-    for (const [name, idxs] of Object.entries(EXTERNAL_INDEXES)) {
-      const col = db.collection(name);
-      if (await col.exists()) {
-        for (const idx of idxs) {
-          await col.ensureIndex(idx);
-        }
-      }
-    }
-    logger.info('OKF control-plane collections ensured', { collections: [...COLLECTIONS, ...EXTRA_COLLECTIONS] });
-    return [...COLLECTIONS, ...EXTRA_COLLECTIONS];
-  });
-}
-
-/**
  * Demand the OKF schema (collections AND control-plane indexes) without
  * creating anything: the migrate tier is its only creator (#2457 - a runtime
  * ensure needs DDL rights the serving credential does not hold), so a missing
@@ -232,8 +189,6 @@ async function assertSchema() {
 }
 
 module.exports = {
-  ensureCollections,
-  ensureCollection,
   assertSchema,
   COLLECTIONS,
   EXTRA_COLLECTIONS,

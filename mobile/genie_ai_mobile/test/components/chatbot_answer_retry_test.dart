@@ -450,12 +450,44 @@ void main() {
       await tester.pump();
       // The user changes scope while the scope wait is pending: the saved
       // scope must not override theirs, but the transcript still restores.
-      chatKey.currentState!.setCategoryContext('', '');
+      chatKey.currentState!.setCategoryContext('9', 'User Choice');
       treeGate.complete();
       await load;
       await tester.pumpAndSettle();
       expect(find.text('permit question'), findsOneWidget);
       expect(find.text('Retry'), findsOneWidget);
+      expect(find.textContaining('User Choice'), findsOneWidget);
+      expect(find.textContaining('Civil Registry'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'a new chat during the scope wait is not overwritten by the restore',
+    (tester) async {
+      final c1 = StreamController<Uint8List>();
+      final c2 = StreamController<Uint8List>();
+      final treeGate = Completer<void>();
+      final mock = _HeldTreeRestoreMockClient(
+        tree,
+        controllers: [c1, c2],
+        conversationTags: const ['Births'],
+        conversationMessages: _restoredInterruptedPair,
+        treeGate: treeGate,
+      );
+      final chatKey = await mount(tester, mock);
+
+      final load = chatKey.currentState!.loadConversation('conv-1');
+      await tester.pump();
+      await tester.pump();
+      chatKey.currentState!.startNewChat();
+      await tester.pumpAndSettle();
+      treeGate.complete();
+      await load;
+      await tester.pumpAndSettle();
+
+      // The new chat keeps its welcome screen: the stale restore lands nothing.
+      expect(find.text('permit question'), findsNothing);
+      expect(find.text('Retry'), findsNothing);
     },
   );
 

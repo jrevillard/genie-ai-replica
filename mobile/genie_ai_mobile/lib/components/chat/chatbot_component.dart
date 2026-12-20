@@ -1030,9 +1030,9 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   int? _restoredScopeEpoch;
 
   Future<void> _loadConversationDirect(String conversationId) async {
+    _resetChat(keepLoading: true);
     final seq = ++_loadSeq;
     setState(() => _isLoading = true);
-    _resetChat(keepLoading: true);
 
     try {
       final cleanId = conversationId.replaceFirst('conversations/', '');
@@ -1185,7 +1185,10 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
 
   void _resetChat({bool keepLoading = false}) {
     // The reset is a termination site too: an opening request and its
-    // silence watch are abandoned with the transcript.
+    // silence watch are abandoned with the transcript. A restore in
+    // flight loses ownership the same way; the loader's own reset runs
+    // BEFORE it claims its seq, so it invalidates only older loads.
+    _loadSeq++;
     _abandonTurn();
     setState(() {
       _resetAgentActivityLine();

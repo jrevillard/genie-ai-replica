@@ -13,8 +13,8 @@ exports `DRAFTS_COLLECTION`).
 
 ## PORT_MEMBERS and assertPort (#2998)
 
-Every `src/ports/*.js` file declares and exports its store member names
-(alongside any domain constant the contract owns):
+Every `src/ports/*.js` file declares a non-empty `PORT_MEMBERS` list and
+exports it for consumers (alongside any domain constant the contract owns):
 
 ```js
 const PORT_MEMBERS = ['append', 'listByRepo', 'listByAction'];
@@ -36,8 +36,8 @@ names a port with an inline list. `assertPort` lives in `src/domain/` (the
 domain owns the check); the `*-deps` mini-contracts assert a different object
 and label themselves `<port>-deps`, so they are exempt from the port rule.
 
-Each `src/ports/*.js` file is one port; the gate enforces its `PORT_MEMBERS`
-export.
+Each `src/ports/*.js` file is one port; the gate enforces its non-empty
+`PORT_MEMBERS` declaration.
 
 ## Adding a port
 

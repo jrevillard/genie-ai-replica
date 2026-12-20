@@ -21,11 +21,16 @@ const SCANNED_DIRS = [SMOKE_DIR, path.join(REPO, 'scripts', 'okf-testing-lab')];
 // Sibling files a smoke script is docker-cp'd with, next to /app/<script>.
 const COPIED_SIBLINGS = new Set(['ragas-venue-seed-docs.js']);
 const LITERAL_RE = /(?:require|import)\s*\(\s*['"]([^'"]+)['"]\s*\)/g;
-const STATIC_ESM_RE = /(?:^|\n)\s*(?:import|export)\s+[^\n'"]*(?:\s+from\s+)?['"]([^'"]+)['"]/g;
+// Static ESM imports (single-line, or a multi-line `{ ... }` clause) and
+// re-exports (`export ... from '...'`); `export const X = '...'` is not an import.
+const STATIC_ESM_IMPORT_RE = /(?:^|\n)\s*import\s+(?:\{[^}]*\}\s*from\s+|(?:[^\n'"]*\s+from\s+)?)['"]([^'"]+)['"]/g;
+const STATIC_ESM_EXPORT_RE = /(?:^|\n)\s*export\s+(?:\*|\{[^}]*\})\s+from\s+['"]([^'"]+)['"]/g;
 const COMPOSITION_GETTER_RE =
   /require\s*\(\s*['"](?:\.\/|\/app\/)?src\/host\/composition(?:\.js)?['"]\s*\)\s*\.\s*([A-Za-z_$][\w$]*)/g;
 const COMPOSITION_DESTRUCTURE_RE =
   /(?:const|let|var)\s*\{([^}]*)\}\s*=\s*require\s*\(\s*['"](?:\.\/|\/app\/)?src\/host\/composition(?:\.js)?['"]\s*\)(?!\s*\.)/g;
+const COMPOSITION_ALIAS_RE =
+  /(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*require\s*\(\s*['"](?:\.\/|\/app\/)?src\/host\/composition(?:\.js)?['"]\s*\)(?!\s*\.)/g;
 
 function walk(dir) {
   const out = [];
@@ -65,16 +70,27 @@ function resolves(spec, file) {
 }
 
 function literalSpecs(text) {
-  return [LITERAL_RE, STATIC_ESM_RE].flatMap((re) => [...text.matchAll(re)].map((m) => m[1]));
+  return [LITERAL_RE, STATIC_ESM_IMPORT_RE, STATIC_ESM_EXPORT_RE].flatMap((re) =>
+    [...text.matchAll(re)].map((m) => m[1])
+  );
+}
+
+function destructuredNames(body) {
+  return body
+    .split(',')
+    .map((part) => part.trim().split(/[:=]/)[0].trim())
+    .filter(Boolean);
 }
 
 function compositionRefs(text) {
   const names = [...text.matchAll(COMPOSITION_GETTER_RE)].map((m) => m[1]);
-  for (const m of text.matchAll(COMPOSITION_DESTRUCTURE_RE)) {
-    for (const part of m[1].split(',')) {
-      const name = part.trim().split(/[:=]/)[0].trim();
-      if (name) names.push(name);
-    }
+  for (const m of text.matchAll(COMPOSITION_DESTRUCTURE_RE)) names.push(...destructuredNames(m[1]));
+  for (const m of text.matchAll(COMPOSITION_ALIAS_RE)) {
+    const alias = m[1];
+    const memberRe = new RegExp(`\\b${alias}\\s*\\.\\s*([A-Za-z_$][\\w$]*)`, 'g');
+    for (const hit of text.matchAll(memberRe)) names.push(hit[1]);
+    const destructureRe = new RegExp(`(?:const|let|var)\\s*\\{([^}]*)\\}\\s*=\\s*${alias}\\b(?!\\s*\\.)`, 'g');
+    for (const hit of text.matchAll(destructureRe)) names.push(...destructuredNames(hit[1]));
   }
   return names;
 }
@@ -129,15 +145,23 @@ describe('in-container scripts: static require/import literals resolve against t
     expect(resolves('/app/services/ragas-suite-service', path.join(ROOT, 'scripts', 'x.js'))).toBe(false);
   });
 
-  it('extracts ESM static imports and destructured composition getters', () => {
+  it('extracts ESM static imports and alias/destructured composition getters', () => {
     const esm = literalSpecs("import x from './services/pii-service';\n");
     expect(esm).toEqual(['./services/pii-service']);
     expect(resolves(esm[0], path.join(SMOKE_DIR, 'x.mjs'))).toBe(false);
+    expect(literalSpecs("import {\n  a,\n  b\n} from './services/x';\n")).toEqual(['./services/x']);
+    expect(literalSpecs("export { a } from './services/y';\n")).toEqual(['./services/y']);
+    expect(literalSpecs("export const PATH = './services/pii-service';\n")).toEqual([]);
     expect(compositionRefs("const { piiService, gone } = require('./src/host/composition');")).toEqual([
       'piiService',
       'gone'
     ]);
     expect(compositionRefs("let { x } = require('./src/host/composition').piiService;")).toEqual(['piiService']);
+    expect(
+      compositionRefs(
+        "const composition = require('./src/host/composition'); composition.piiService; const { stale } = composition;"
+      )
+    ).toEqual(['piiService', 'stale']);
   });
 
   it('resolves a smoke-script sibling only when it is a declared copy', () => {

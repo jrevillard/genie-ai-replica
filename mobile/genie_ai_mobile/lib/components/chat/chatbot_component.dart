@@ -1030,8 +1030,10 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   int? _restoredScopeEpoch;
 
   Future<void> _loadConversationDirect(String conversationId) async {
+    // The reset advances _loadSeq; this load claims the value its own
+    // reset produced, so any later reset or load invalidates it.
     _resetChat(keepLoading: true);
-    final seq = ++_loadSeq;
+    final seq = _loadSeq;
     setState(() => _isLoading = true);
 
     try {
@@ -1186,7 +1188,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   void _resetChat({bool keepLoading = false}) {
     // The reset is a termination site too: an opening request and its
     // silence watch are abandoned with the transcript. A restore in
-    // flight loses ownership the same way; the loader's own reset runs
+    // flight loses ownership the same way: the loader's own reset runs
     // BEFORE it claims its seq, so it invalidates only older loads.
     _loadSeq++;
     _abandonTurn();
@@ -1258,6 +1260,18 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     if (!_isInterruptedAnswer(msg)) return;
     msg['isError'] = true;
     msg['errorKey'] = 'chatbot.answerInterrupted';
+  }
+
+  /// Persists the current turn's hidden wire query on [msg]'s metadata
+  /// when it differed from the visible text (a Quick Help card): a
+  /// restored retry re-asks the hidden prompt. No-op for an ordinary send.
+  void _stampWireQuery(Map<String, dynamic> msg) {
+    final String? wireQuery = _pendingWireQuery();
+    if (wireQuery == null) return;
+    final Map<String, dynamic> metadata =
+        _metadataOf(msg['metadata']) ?? <String, dynamic>{};
+    metadata['wire_query'] = wireQuery;
+    msg['metadata'] = metadata;
   }
 
   /// The wire query of the turn being sent, when it differed from the
@@ -1880,10 +1894,6 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
           : null;
 
       final msg = findStreamingMessage();
-      // A hidden-prompt turn persists the wire query on the answer's
-      // metadata so a restored retry sends the hidden prompt, not the
-      // visible text.
-      final String? wireQuery = _pendingWireQuery();
       if (msg != null) {
         setState(() {
           msg['content'] = accumulatedContent.isNotEmpty
@@ -1928,11 +1938,8 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
             // derives the interrupted state from THIS entry — the same
             // read the restore arm makes on the persisted record.
             'answer_interrupted': ?metadataInterrupted,
-            // The wire query of a hidden-prompt turn (a Quick Help card):
-            // the save uploads this map, and the restored retry reads it
-            // back before falling back to the visible text.
-            'wire_query': ?wireQuery,
           }..removeWhere((key, value) => value == null);
+          _stampWireQuery(msg);
           _stampInterruptedAnswer(msg);
           // The turn's pause, beside the message's fields — the
           // card renders from it and the decision POST reads it.
@@ -2450,14 +2457,6 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         }
       }
 
-      // A hidden-prompt turn persists the wire query on the answer's
-      // metadata so a restored retry sends the hidden prompt, not the
-      // visible text.
-      final String? wireQuery = _pendingWireQuery();
-      final Map<String, dynamic>? answerMetadata = wireQuery == null
-          ? metadata
-          : {...?metadata, 'wire_query': wireQuery};
-
       final assistantMessage = {
         // The bubble handle's discriminator: the queryId when the answer
         // carries one, a generated id otherwise — a null here would make
@@ -2474,7 +2473,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         'timestamp': DateTime.now().toIso8601String(),
         'sources': responseSources,
         'confidence': metadata?['confidence_score'],
-        'metadata': answerMetadata,
+        'metadata': metadata,
         // Whatever the live path sets, this path sets too — the truth
         // table's legacy fallback (is_grounded alone) works on the JSON
         // path the same as on the stream and a restore.
@@ -2483,8 +2482,9 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         'isSaved': false,
       };
       // The non-streaming response keeps the backend's metadata map
-      // verbatim, marker included: the shared stamp derives the
-      // interrupted state from it like the other two arms (#2857).
+      // verbatim, marker included: the shared stamps derive the
+      // interrupted state and hidden wire query from it like the stream.
+      _stampWireQuery(assistantMessage);
       _stampInterruptedAnswer(assistantMessage);
 
       final List<dynamic> newDocs = responseSources;

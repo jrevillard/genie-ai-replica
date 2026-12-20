@@ -339,6 +339,33 @@ function resetQuickHelpButtons() {
 // Tests
 // ---------------------------------------------------------------------------
 
+// A restored interrupted turn loaded through the real restore path: the
+// shared preamble the restored-retry tests drive.
+async function mountRestoredInterruptedTurn({ userContent, metadata }) {
+  const chatHistoryService = require('../../services/chatHistoryService');
+  chatHistoryService.getConversation.mockResolvedValueOnce({
+    _key: 'conv-1',
+    messages: [
+      { _key: 'm-u', sender: 'user', content: userContent },
+      {
+        _key: 'm-b',
+        sender: 'assistant',
+        content: 'partial ans',
+        queryId: 'q-9',
+        metadata: { answer_interrupted: true, ...metadata }
+      }
+    ]
+  });
+  const wrapper = createChatBotWrapper();
+  const vm = wrapper.vm;
+  await flushPromises();
+  await vm.loadExistingConversation('conv-1');
+  await flushPromises();
+  mockSubmitQueryStream.mockClear();
+  const failedIndex = vm.openMessages.findIndex((m) => m.sender === 'bot' && m.isError);
+  return { wrapper, vm, failedIndex };
+}
+
 describe('ChatBotComponent', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -2311,28 +2338,10 @@ describe('ChatBotComponent', () => {
     });
 
     it('a retry of a restored interrupted turn re-asks the preceding user message content (#2990)', async () => {
-      const chatHistoryService = require('../../services/chatHistoryService');
-      chatHistoryService.getConversation.mockResolvedValueOnce({
-        _key: 'conv-1',
-        messages: [
-          { _key: 'm-u', sender: 'user', content: 'the restored question' },
-          {
-            _key: 'm-b',
-            sender: 'assistant',
-            content: 'partial ans',
-            queryId: 'q-9',
-            metadata: { answer_interrupted: true }
-          }
-        ]
+      const { wrapper, vm, failedIndex } = await mountRestoredInterruptedTurn({
+        userContent: 'the restored question',
+        metadata: {}
       });
-      const wrapper = createChatBotWrapper();
-      const vm = wrapper.vm;
-      await flushPromises();
-      await vm.loadExistingConversation('conv-1');
-      await flushPromises();
-      mockSubmitQueryStream.mockClear();
-
-      const failedIndex = vm.openMessages.findIndex((m) => m.sender === 'bot' && m.isError);
       expect(failedIndex).toBeGreaterThan(0);
       await vm.retryAnswer(failedIndex);
 
@@ -2345,28 +2354,10 @@ describe('ChatBotComponent', () => {
     });
 
     it('a retry of a restored hidden-prompt turn re-asks the persisted wire query (#2990)', async () => {
-      const chatHistoryService = require('../../services/chatHistoryService');
-      chatHistoryService.getConversation.mockResolvedValueOnce({
-        _key: 'conv-1',
-        messages: [
-          { _key: 'm-u', sender: 'user', content: 'Ask about births' },
-          {
-            _key: 'm-b',
-            sender: 'assistant',
-            content: 'partial ans',
-            queryId: 'q-9',
-            metadata: { answer_interrupted: true, wire_query: 'the hidden births prompt' }
-          }
-        ]
+      const { wrapper, vm, failedIndex } = await mountRestoredInterruptedTurn({
+        userContent: 'Ask about births',
+        metadata: { wire_query: 'the hidden births prompt' }
       });
-      const wrapper = createChatBotWrapper();
-      const vm = wrapper.vm;
-      await flushPromises();
-      await vm.loadExistingConversation('conv-1');
-      await flushPromises();
-      mockSubmitQueryStream.mockClear();
-
-      const failedIndex = vm.openMessages.findIndex((m) => m.sender === 'bot' && m.isError);
       await vm.retryAnswer(failedIndex);
 
       // The restored answer's metadata carries the wire query; the wire
@@ -2378,12 +2369,11 @@ describe('ChatBotComponent', () => {
       expect(vm.openMessages.find((m) => m.sender === 'user').content).toBe('Ask about births');
       // The replacement answer keeps the wire query for a later save/restore.
       const retriedBot = vm.openMessages.filter((m) => m.sender === 'bot').at(-1);
-      expect(retriedBot._hasHiddenWireQuery).toBe(true);
       expect(vm.storableMetadata(retriedBot).wire_query).toBe('the hidden births prompt');
       wrapper.unmount();
     });
 
-    it('a hidden-prompt send stamps the answer so its saved metadata carries wire_query (#2990)', async () => {
+    it('a hidden-prompt send carries _query so its saved metadata carries wire_query (#2990)', async () => {
       const wrapper = createChatBotWrapper();
       const vm = wrapper.vm;
       vm.hiddenPromptForNextMessage = 'the hidden prompt';
@@ -2392,10 +2382,10 @@ describe('ChatBotComponent', () => {
       await vm.sendMessageFromText('visible question');
 
       const bot = vm.openMessages.filter((m) => m.sender === 'bot').at(-1);
-      expect(bot._hasHiddenWireQuery).toBe(true);
+      expect(bot._query).toBe('the hidden prompt');
       expect(vm.storableMetadata(bot).wire_query).toBe('the hidden prompt');
-      // An ordinary send does not duplicate the visible text in metadata.
-      const ordinary = { metadata: {}, _query: 'visible question', _hasHiddenWireQuery: false };
+      // An ordinary send carries no _query and saves no duplicate.
+      const ordinary = { metadata: {}, _query: null };
       expect(vm.storableMetadata(ordinary).wire_query).toBeUndefined();
       wrapper.unmount();
     });

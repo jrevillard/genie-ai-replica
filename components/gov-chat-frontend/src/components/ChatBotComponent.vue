@@ -2628,12 +2628,11 @@ export default {
       if (message.answerTranslationStatus) {
         metadata.answer_translation_status = message.answerTranslationStatus;
       }
-      // A hidden-prompt turn (a Quick Help card): the wire query the user's
-      // visible question did not carry rides the saved answer, so a
-      // restored retry re-asks the same wire query instead of the visible
-      // text. An ordinary turn saves no duplicate — its visible text is
-      // the wire query already.
-      if (message._hasHiddenWireQuery && message._query) {
+      // A hidden-prompt turn (a Quick Help card) is the only one that
+      // carries _query: the wire text the visible question did not. It
+      // rides the saved answer so a restored retry re-asks the same wire
+      // query instead of the visible text.
+      if (message._query) {
         metadata.wire_query = message._query;
       }
       return metadata;
@@ -3057,11 +3056,10 @@ export default {
       this.$store.commit('conversation/appendBotMessage', {
         sender: 'bot',
         content: '',
-        _query: messageForBackend,
-        // Whether the wire query differed from the visible question: the
-        // saved answer folds it into metadata.wire_query so a restored
-        // retry re-asks the hidden prompt.
-        _hasHiddenWireQuery: messageForBackend !== messageForDisplay,
+        // Only a hidden-prompt turn carries _query — the wire text the
+        // visible question did not — so persisted metadata can fold it
+        // into wire_query and a restored retry re-asks the hidden prompt.
+        _query: messageForBackend !== messageForDisplay ? messageForBackend : null,
         timestamp: new Date().toISOString(),
         isSaved: false,
         metadata: {},

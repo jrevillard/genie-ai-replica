@@ -282,6 +282,25 @@ void main() {
     await tester.pump();
   }
 
+  /// Mounts the restore mock with the hierarchy fetch held open: the
+  /// pending-scope window the restore ordering tests drive.
+  Future<({GlobalKey<ChatBotComponentState> chatKey, Completer<void> treeGate})>
+  mountHeldTree(WidgetTester tester) async {
+    final treeGate = Completer<void>();
+    final mock = _HeldTreeRestoreMockClient(
+      tree,
+      controllers: [
+        StreamController<Uint8List>(),
+        StreamController<Uint8List>(),
+      ],
+      conversationTags: const ['Births'],
+      conversationMessages: _restoredInterruptedPair,
+      treeGate: treeGate,
+    );
+    final chatKey = await mount(tester, mock);
+    return (chatKey: chatKey, treeGate: treeGate);
+  }
+
   testWidgets(
     'a failed live answer offers Retry and re-asks the question in place',
     (tester) async {
@@ -403,17 +422,7 @@ void main() {
   testWidgets('a restored transcript renders only once its scope is restored', (
     tester,
   ) async {
-    final c1 = StreamController<Uint8List>();
-    final c2 = StreamController<Uint8List>();
-    final treeGate = Completer<void>();
-    final mock = _HeldTreeRestoreMockClient(
-      tree,
-      controllers: [c1, c2],
-      conversationTags: const ['Births'],
-      conversationMessages: _restoredInterruptedPair,
-      treeGate: treeGate,
-    );
-    final chatKey = await mount(tester, mock);
+    final (:chatKey, :treeGate) = await mountHeldTree(tester);
 
     final load = chatKey.currentState!.loadConversation('conv-1');
     await tester.pump();
@@ -433,17 +442,7 @@ void main() {
   testWidgets(
     'a user scope action during the scope wait keeps the restored transcript',
     (tester) async {
-      final c1 = StreamController<Uint8List>();
-      final c2 = StreamController<Uint8List>();
-      final treeGate = Completer<void>();
-      final mock = _HeldTreeRestoreMockClient(
-        tree,
-        controllers: [c1, c2],
-        conversationTags: const ['Births'],
-        conversationMessages: _restoredInterruptedPair,
-        treeGate: treeGate,
-      );
-      final chatKey = await mount(tester, mock);
+      final (:chatKey, :treeGate) = await mountHeldTree(tester);
 
       final load = chatKey.currentState!.loadConversation('conv-1');
       await tester.pump();
@@ -464,17 +463,7 @@ void main() {
   testWidgets(
     'a new chat during the scope wait is not overwritten by the restore',
     (tester) async {
-      final c1 = StreamController<Uint8List>();
-      final c2 = StreamController<Uint8List>();
-      final treeGate = Completer<void>();
-      final mock = _HeldTreeRestoreMockClient(
-        tree,
-        controllers: [c1, c2],
-        conversationTags: const ['Births'],
-        conversationMessages: _restoredInterruptedPair,
-        treeGate: treeGate,
-      );
-      final chatKey = await mount(tester, mock);
+      final (:chatKey, :treeGate) = await mountHeldTree(tester);
 
       final load = chatKey.currentState!.loadConversation('conv-1');
       await tester.pump();

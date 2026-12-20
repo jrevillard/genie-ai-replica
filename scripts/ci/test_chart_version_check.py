@@ -1176,6 +1176,10 @@ def test_a_stale_remote_branch_does_not_block_the_fork_point_scan(tmp_path):
     source = tmp_path / "stale-branch-source"
     source.mkdir()
     _init_repo(source)
+    # The base predates the stale line, so fetching deep enough to include
+    # it still shows the stale branch as strictly older than the trunk.
+    _git(source, "commit", "--amend", "-q", "-m", "base",
+         date="2025-12-01T10:00:00 +0000")
     # A stale line forks from the base and is never merged: its commits
     # predate the recent trunk commits the change forks from.
     _git(source, "checkout", "-q", "-b", "stale")

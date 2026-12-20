@@ -339,14 +339,16 @@ def fetched_history(tip):
     return newest, cuts
 
 
-def shallow_cut_links_history(cuts, head):
-    """Whether a shallow cut hides a parent on HEAD's history.
+def shallow_cut_links_history(cuts, head, selected):
+    """Whether a shallow cut hides a parent that could be a closer fork.
 
     A shallow cut stops git's traversal, but the commit object still
     names its raw parent. When that parent object is present and is an
-    ancestor of HEAD, the ref DOES share history with this line — the
-    merge base was only hidden by the graft — so the ref can be a closer
-    parent and must keep the depth guard.
+    ancestor of HEAD but NOT already an ancestor of `selected`, the ref
+    DOES share history with this line past the cut — the merge base was
+    only hidden by the graft — so the ref can be a closer parent and must
+    keep the depth guard. A parent below `selected` cannot yield a closer
+    fork point.
     """
     for cut in cuts:
         rc, raw = git("cat-file", "-p", cut)
@@ -358,7 +360,7 @@ def shallow_cut_links_history(cuts, head):
             if not line.startswith("parent "):
                 continue
             parent = line[len("parent ") :].strip()
-            if is_ancestor(parent, head):
+            if is_ancestor(parent, head) and not is_ancestor(parent, selected):
                 return True
     return False
 
@@ -393,7 +395,7 @@ def is_stale_unrelated_ref(tip, head, selected, selected_time):
     newest, cuts = fetched_history(tip)
     if newest is None or newest >= selected_time:
         return False
-    return not shallow_cut_links_history(cuts, head)
+    return not shallow_cut_links_history(cuts, head, selected)
 
 
 @functools.lru_cache(maxsize=1)

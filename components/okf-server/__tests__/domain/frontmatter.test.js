@@ -303,10 +303,16 @@ describe('suggestTags', () => {
 
   test('the routing-floor policy is shared with every writer of a tag set (#3032)', () => {
     const svc = createFrontmatterService(makeDeps());
-    expect(svc.routingFloorShortfall({ topic: ['a', 'b', 'c'], forbidden: ['x'] })).toBeNull();
-    expect(svc.routingFloorShortfall({ topic: ['a'], forbidden: [] })).toEqual({
+    expect(svc.routingFloorVerdict({ topic: ['a', 'b', 'c'], forbidden: ['x'] })).toEqual({
+      topicCount: 3,
+      forbiddenCount: 1,
+      ok: true
+    });
+    // an empty or blank entry is not a tag: it routes nothing
+    expect(svc.routingFloorVerdict({ topic: ['a', '', ' '], forbidden: [] })).toEqual({
       topicCount: 1,
-      forbiddenCount: 0
+      forbiddenCount: 0,
+      ok: false
     });
   });
 

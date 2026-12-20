@@ -279,7 +279,7 @@ describe('adaptiveChatCompletion', () => {
       expect(r.data.choices[0].message.content).toBe('{"a":1}');
     });
 
-    test('a budget-aware caller still gets NO rung once the budget is exhausted (#3033)', async () => {
+    test('a budget-aware caller gets NO rung once less than a usable attempt remains (#3033)', async () => {
       nowSpy([0, 0, 4950]); // deadline = 5000; after attempt 1 only 950 remain
       axios.post.mockResolvedValue(ok('', { finish: 'length', reasoning: 200, completion: 201 }));
       const body = { model: 'm', messages: [], max_tokens: 200 };
@@ -292,6 +292,41 @@ describe('adaptiveChatCompletion', () => {
       });
       expect(axios.post).toHaveBeenCalledTimes(1); // below the rung floor: honest starvation
       expect(r.data.choices[0].finish_reason).toBe('length');
+    });
+
+    test('a rung that TIMES OUT returns the starved answer already in hand (#3033)', async () => {
+      nowSpy([0, 0, 800]); // entry; attempt 1; rung check (remaining 4200)
+      axios.post
+        .mockResolvedValueOnce(ok('{"partial":', { finish: 'length', reasoning: 200, completion: 201 }))
+        .mockRejectedValueOnce(Object.assign(new Error('timeout of 4200ms exceeded'), { code: 'ECONNABORTED' }));
+      const body = { model: 'm', messages: [], max_tokens: 200 };
+      const r = await adaptiveChatCompletion({
+        url: ENDPOINT,
+        headers: HEADERS,
+        body,
+        timeoutMs: 5000,
+        budgetMs: 5000
+      });
+      // not a throw: the partial content feeds the caller's repair path
+      expect(r.data.choices[0].message.content).toBe('{"partial":');
+      expect(axios.post).toHaveBeenCalledTimes(2);
+    });
+
+    test('a negotiation retry below a usable attempt is refused, never posted (#3034)', async () => {
+      nowSpy([0, 0, 4500]); // 500 ms left after the 400
+      axios.post.mockRejectedValueOnce(err400("Unrecognized request argument: 'thinking'"));
+      const body = { model: 'm', messages: [], max_tokens: 800 };
+      await expect(
+        adaptiveChatCompletion({
+          url: ENDPOINT,
+          headers: HEADERS,
+          body,
+          timeoutMs: 5000,
+          budgetMs: 5000,
+          disableThinking: true
+        })
+      ).rejects.toMatchObject({ code: 'ECONNABORTED' });
+      expect(axios.post).toHaveBeenCalledTimes(1);
     });
 
     test('the 400-negotiation loop re-clamps each POST to the remaining budget (#3034)', async () => {

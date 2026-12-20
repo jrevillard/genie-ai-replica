@@ -82,17 +82,23 @@ const FIELD_RANGES = {
   forbidden: { min: 2, max: 12, default_weight: 0.0 } // penalty; weight unused
 };
 
+// A tag counts toward a floor only when it is non-empty: an empty or blank
+// entry routes nothing, yet a raw array length counted it (#3032 review).
+function countRoutingTags(list) {
+  return (Array.isArray(list) ? list : []).filter((v) => String(v == null ? '' : v).trim().length > 0).length;
+}
+
 // The routing floors a PUBLISHED frontmatter must clear: >=3 topic (the
 // routing surface) and >=1 forbidden (the veto surface). ONE policy for
 // every source of a tag set (#3014) and every writer of an auto-suggested
 // one (#3032): the publish transition, the migration script and any future
 // writer ask this function instead of carrying their own counts. Returns
-// null when the set clears the floors, else the counts that fell short.
-function routingFloorShortfall(fm) {
-  const topicCount = Array.isArray(fm && fm.topic) ? fm.topic.length : 0;
-  const forbiddenCount = Array.isArray(fm && fm.forbidden) ? fm.forbidden.length : 0;
-  if (topicCount < 3 || forbiddenCount < 1) return { topicCount, forbiddenCount };
-  return null;
+// the counts AND the verdict, so a caller's log cannot disagree with the
+// gate it reports on.
+function routingFloorVerdict(fm) {
+  const topicCount = countRoutingTags(fm && fm.topic);
+  const forbiddenCount = countRoutingTags(fm && fm.forbidden);
+  return { topicCount, forbiddenCount, ok: topicCount >= 3 && forbiddenCount >= 1 };
 }
 
 // ---------- Errors ----------
@@ -416,10 +422,14 @@ function buildSuggestContext(groups, n, perLabelRows = 4, rowBudget = Infinity) 
   // #3035: sampleN is the TOTAL row budget of the prompt, as the operator docs
   // state. The per-label quota alone multiplies by the label count (10 labels
   // × 400 read as 4000 rows), and the quota loop below only stops on the char
-  // budget. Round-robin order keeps the cap label-fair.
+  // budget. The starting label rotates each round, so a cap that cuts a round
+  // short spreads the loss across labels instead of always starving the
+  // smallest ones (the tail the sample exists to show).
+  let offset = 0;
   while (progress && concepts.length < rowBudget) {
     progress = false;
-    for (const g of ordered) {
+    for (let i = 0; i < ordered.length; i += 1) {
+      const g = ordered[(offset + i) % ordered.length];
       const quota = quotas.get(g.label) || 0;
       if (concepts.length >= Math.min(n, rowBudget)) break;
       const already = concepts.filter((c) => c._sample_label === g.label).length;
@@ -434,6 +444,7 @@ function buildSuggestContext(groups, n, perLabelRows = 4, rowBudget = Infinity) 
         progress = true;
       }
     }
+    if (ordered.length) offset = (offset + 1) % ordered.length;
   }
   const conceptsTotal = histogram.reduce((s, h) => s + h.count, 0);
   const conceptsSampled = concepts.length;
@@ -1117,7 +1128,7 @@ function createFrontmatterService(deps) {
       // Same validation as the env knob's wiring: a non-positive / non-finite
       // value falls back to the deployment value rather than reaching the
       // AQL as a meaningless cap.
-      const requestedSampleN = positiveIntOr(o.sampleN, sampleN);
+      const requestedSampleN = positiveIntOr(o.sampleN, positiveIntOr(sampleN, 400));
       const { groups } = await sampleConceptsFromRepo(repoId, requestedSampleN);
       // 1-8g-n: the builder's second arg is the PROMPT BUDGET (chars), not a
       // row count — the row count is now derived from the label surface and
@@ -1932,8 +1943,8 @@ function createFrontmatterService(deps) {
   }
 
   const port = {
-    // the shared routing-floor policy (see routingFloorShortfall above)
-    routingFloorShortfall,
+    // the shared routing-floor policy (see routingFloorVerdict above)
+    routingFloorVerdict,
     // writer
     suggestTags,
     startSuggestTags,
@@ -1983,6 +1994,6 @@ module.exports = {
   FRONTMATTER_COLLECTION,
   FRONTMATTER_SUMMARY_COLLECTION,
   FIELD_RANGES,
-  routingFloorShortfall,
+  routingFloorVerdict,
   _internals
 };

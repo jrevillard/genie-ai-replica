@@ -46,10 +46,11 @@ const MAX_TOKENS_CEILING = 32768;
 const BUDGET_SCALE = 4;
 const TIMEOUT_CEILING_MS = 600000; // 10 min — async callers hand thinking models minutes
 const TIMEOUT_SCALE = 2;
-/** The floor a rung must clear (#3033): below it the raised-token attempt
- * cannot do useful work (the prefill alone would eat the clock), so a starved
- * answer is reported honestly instead of spending the caller's last dregs. */
-const MIN_RUNG_BUDGET_MS = 1000;
+/** The floor a RETRY must clear (#3033, #3034): below it the attempt cannot do
+ * useful work (the prefill alone would eat the clock), so a starved answer is
+ * reported honestly instead of spending the caller's last dregs. The first
+ * attempt is never floored this way — the caller's grant is its own bound. */
+const MIN_USEFUL_BUDGET_MS = 1000;
 /** The standard no-think request params, both wire conventions. */
 const NO_THINK_PARAMS = { thinking: { type: 'disabled' }, enable_thinking: false };
 /** Optional params the 400-negotiation may strip: the no-think pair plus the
@@ -151,10 +152,14 @@ function createAdaptiveLlmCall({ post: transport, logger }) {
     // would hold the wire for a multiple of the granted budget. With nothing
     // left, the retry is refused instead of posted with a 1 ms clock (which
     // would surface as a timeout error, hiding the honest budget exhaustion).
-    const postNegotiating = () => {
+    const postNegotiating = (isRetry) => {
       if (deadline == null) return post();
       const remaining = deadline - Date.now();
-      if (remaining <= 0) {
+      // A retry needs a usable clock, not merely a positive one: a 5 ms POST
+      // is a guaranteed axios timeout, which would mask the budget
+      // exhaustion as a transport error. The FIRST attempt only needs a
+      // positive remainder (its grant is the caller's own bound).
+      if (remaining <= 0 || (isRetry && remaining < MIN_USEFUL_BUDGET_MS)) {
         const err = new Error(`adaptive LLM call exhausted its ${budgetMs}ms budget before the next attempt`);
         err.code = 'ECONNABORTED';
         throw err;
@@ -178,7 +183,7 @@ function createAdaptiveLlmCall({ post: transport, logger }) {
     let bareRoundUsed = false;
     for (let round = 0; round <= OPTIONAL_PARAMS.length + 2; round += 1) {
       try {
-        resp = await postNegotiating();
+        resp = await postNegotiating(round > 0);
         break;
       } catch (e) {
         if (statusOf(e) !== 400) throw e;
@@ -225,14 +230,14 @@ function createAdaptiveLlmCall({ post: transport, logger }) {
         // Logged: an operator debugging starved 'length' rows must be able
         // to tell "the budget gate declined the rung" from "the ladder never
         // ran".
-        if (remaining < MIN_RUNG_BUDGET_MS) {
+        if (remaining < MIN_USEFUL_BUDGET_MS) {
           logger.warn('adaptive_llm.budget_blocked', {
             url,
             finish_reason: 'length',
             reasoning_tokens: reasoningTokensOf(resp),
             content_chars: contentOf(resp).length,
             remaining_ms: remaining,
-            needed_ms: MIN_RUNG_BUDGET_MS
+            needed_ms: MIN_USEFUL_BUDGET_MS
           });
           break;
         }
@@ -251,7 +256,18 @@ function createAdaptiveLlmCall({ post: transport, logger }) {
         budget_ms: budgetMs
       });
       body.max_tokens = raised;
-      resp = await post();
+      try {
+        resp = await post();
+      } catch (e) {
+        // A rung that times out must not throw away the starved answer
+        // already in hand: its partial content feeds the caller's JSON-repair
+        // or best-effort path, exactly as a declined rung left it before
+        // #3033. Only a timeout is absorbed; any other transport failure
+        // still propagates.
+        if (!(e && (e.code === 'ECONNABORTED' || e.code === 'ETIMEDOUT'))) throw e;
+        logger.warn('adaptive_llm.rung_timeout', { url, timeout_ms: timeout, budget_ms: budgetMs });
+        break;
+      }
     }
     return resp;
   }

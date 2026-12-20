@@ -107,12 +107,12 @@ async function processRepo(repo, _opts) {
   // waive them. An under-filled LLM answer (e.g. {topic:['x'], forbidden:[]})
   // would otherwise be written auto-approved and bypass query routing
   // (#3032). Same shared policy as the publish transition.
-  const shortfall = frontmatterService.routingFloorShortfall(suggested);
-  if (shortfall) {
+  const floor = frontmatterService.routingFloorVerdict(suggested);
+  if (!floor.ok) {
     record(
       rid,
       FLAGS.dryRun ? 'WARN' : 'FAIL',
-      `routing floor not met (topic=${shortfall.topicCount}, forbidden=${shortfall.forbiddenCount}) — no frontmatter written`
+      `routing floor not met (topic=${floor.topicCount}, forbidden=${floor.forbiddenCount}) — no frontmatter written`
     );
     return;
   }

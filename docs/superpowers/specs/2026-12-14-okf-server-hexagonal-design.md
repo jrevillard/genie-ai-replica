@@ -1,10 +1,11 @@
 # okf-server hexagonal refactor — design (the !1471 carry-over)
 
 - **Date**: 2026-12-14
-- **Status**: Approved (David, 2026-12-14 — "action these updates to the
-  okf-server ... review the plans to ensure it does not break anything")
+- **Status**: Delivered (2026-12-20) — merged to `main`; the last remaining
+  `services/` file (`authz-resolver-service.js`) is tracked by #2997
 - **Component**: `components/okf-server`
-- **Branch**: `refactor/okf-hexagonal` (long-lived; stacked MRs per domain)
+- **Branch**: `main` (delivered as stacked MRs; `refactor/okf-hexagonal` and
+  the per-domain branches are the history)
 - **Reference**: the BFF's model — spec
   `docs/superpowers/specs/2026-12-07-bff-hexagonal-refactor-design.md`
   and gate `components/gov-chat-backend/__tests__/architecture.test.js`,
@@ -24,11 +25,11 @@ libraries in product code: arangojs x7, axios x5, express x6, fs/http/https.
 | Point    | Decision                                                                                                                                                                                                                                                                                               |
 | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Scope    | the whole okf-server                                                                                                                                                                                                                                                                                   |
-| Delivery | long branch `refactor/okf-hexagonal`, stacked MRs per domain                                                                                                                                                                                                                                           |
+| Delivery | stacked MRs per domain, merged to `main` (waves L1-L22, D1-D5k, #2998)                                                                                                                                                                                                                                           |
 | Layout   | global hexagon: `src/{domain,ports,adapters,host}`                                                                                                                                                                                                                                                     |
 | Interior | onion/DDD: use cases, domain model, domain services                                                                                                                                                                                                                                                    |
-| Gate     | the BFF's `architecture.test.js` carried over AS-IS (rules C1, R1, C2, C3, C4 + H1 + the dynamic-require ratchet); three deltas: the header comment, the seeded `LEGACY_ALLOWLIST`, and the dropped final-state `walk(src)` assertion (src/ carries no .js until the first slice — commented in place) |
-| Ports    | one port per business need, owned by the consuming domain; `assertPort` (`src/domain/port-check.js`) at construction                                                                                                                                                                                   |
+| Gate     | the BFF's `architecture.test.js` model, now 18 tests: C1, R1, C2, C3, C4, C3-P (adapter packages pinned per tool dir), H1 (`main.js` + `composition.js`; absolute specifiers detected; fixture self-tests), S1 (`services/` -> barrel edges), PORT_MEMBERS (#2998), dynamic-require ratchet including literal `import()`, `.cjs`/`.mjs` scan, and the equality-pinned ratchets (seeded non-empty, shrunk to the surviving legacy edges) |
+| Ports    | one port per business need, owned by the consuming domain; each port exports `PORT_MEMBERS` (#2998); `assertPort` (`src/domain/port-check.js`) at construction on both ends                                                                                                                                                                                   |
 | CQRS bus | not in v1                                                                                                                                                                                                                                                                                              |
 
 ## Dependency rule (identical to the BFF's)
@@ -41,7 +42,9 @@ libraries in product code: arangojs x7, axios x5, express x6, fs/http/https.
 | C3   | an adapter imports only `ports/`, `domain/` and its own tool directory                                            |
 | C4   | `host/` reaches legacy only through the ratchet (equality-pinned, shrinks only)                                   |
 | H1   | only the composition roots (`src/host/main.js`, `src/host/composition.js`) require `src/adapters`                  |
-| S1   | a legacy service reaches the composition barrel only through the ceiling shim's lazy delegation                     |
+| S1   | `services/` reaches the composition barrel only through the surviving edge (equality-pinned: `services/authz-resolver-service.js`) |
+| C3-P | adapter package imports are pinned per tool directory (equality-pinned map)                                         |
+| PORT_MEMBERS | every port exports `PORT_MEMBERS`; `assertPort` takes the identifier, never an inline list (#2998)          |
 
 ## Non-regression — what the BFF run taught (#2660)
 
@@ -78,15 +81,16 @@ pass against the new wiring.
 
 ## Starting allowlist (the ratchet seeds NON-EMPTY)
 
-`config.js, controllers, db, index.js, lib, middleware, routes, services,
-validators, workers` — one line per area, each removed by the MR that
-migrates it. `KNOWN_ADAPTER_IMPORTERS` / `KNOWN_HOST_LEGACY_IMPORTS` /
-`KNOWN_DYNAMIC_REQUIRES` seed empty (src/ is empty; equality makes them
-shrink-only from the first slice).
+The allowlist was seeded with `config.js, controllers, db, index.js, lib,
+middleware, routes, services, validators, workers` — one line per area, each
+removed by the MR that migrated it. Only `services` remains, carrying the
+residual `services/authz-resolver-service.js` (#2997).
+`KNOWN_ADAPTER_IMPORTERS` and `KNOWN_DYNAMIC_REQUIRES` are empty;
+`KNOWN_HOST_LEGACY_IMPORTS` pins the two host edges onto that residual shim.
 
 ## Domain mapping (the slice plan; each slice's MR details its own files)
 
-| Domain (src/domain/)             | Today's services                                                                                                                                                                                                                                                                                                                                                                                                            |
+| Domain (src/domain/)             | Legacy `services/` files (historical)                                                                                                                                                                                                                                                                                                                                                                                                            |
 | -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `repository/`                    | repository-service, lifecycle-service, version-service, graph-lifecycle-service, graph-retract-service, concept-meta/rename/dedup/splitter/split-operation/ceiling, producer-service, backing-file-service, bundle-export-service, frontmatter-service, safe-frontmatter, parser-service, validation-service, okf-vocabulary, slug, type-inference-service, forbidden-collision-detector, injection-sanitizer, edge-service |
 | `access/`                        | scope-authz-service, access-control-service, access-holders-service, keycloak-access-service, authz-resolver-service, service-token, audit-service                                                                                                                                                                                                                                                                          |
@@ -104,9 +108,11 @@ names its exact moves.
 
 | MR   | Content                                                                                                                     |
 | ---- | --------------------------------------------------------------------------------------------------------------------------- |
-| 1    | `src/` skeleton + the gate + the seeded legacy allowlist (this MR — zero existing files touched)                            |
-| 2..n | one domain per MR, in the order above (order may flex; repository/ first — it is the serving core every other domain reads) |
-| last | cleanup: empty allowlist, delete the old files, entry point `src/host/main.js`                                              |
+| 1    | `src/` skeleton + the gate + the seeded legacy allowlist (merged)                                                           |
+| 2..n | one domain per MR, in the order above (merged: waves L1-L22 and D1-D5k, #2711)                                               |
+| last | cleanup: delete the old files, entry point `src/host/main.js` (merged); allowlist shrunk to the residual `services/` area     |
 
-Each MR branches from the previous one, is reviewed on its slice diff, and
-merges only with a green pipeline.
+Each MR branched from the previous one, was reviewed on its slice diff, and
+merged only with a green pipeline. The cleanup is complete except for
+`services/authz-resolver-service.js` — its two host edges remain in
+`KNOWN_HOST_LEGACY_IMPORTS` and are tracked by #2997.

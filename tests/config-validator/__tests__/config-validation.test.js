@@ -697,20 +697,9 @@ describe('Configuration Validation Suite', () => {
             }
           })
           .find((probe) => /PII_SERVICE_URL\s*\|\|\s*'[^']+'/.test(probe)) || '';
-      // The PII default moved into the hexagon (MR 4pi, #2711): the legacy
-      // path is a lazy Proxy shim and carries no default. Read whichever file
-      // holds it — the convergence of the two trees is still open, so either
-      // layout has to answer.
-      const okfPii =
-        ['components/okf-server/src/domain/pii/service.js', 'components/okf-server/services/pii-service.js']
-          .map((p) => {
-            try {
-              return fs.readFileSync(path.join(ROOT, p), 'utf8');
-            } catch {
-              return '';
-            }
-          })
-          .find((src) => /PII_CONCEPT_RETRY_PAUSE_MS\)\s*\|\|\s*\d+/.test(src)) || '';
+      // The PII default moved into the hexagon (MR 4pi, #2711) and its
+      // services/ shim is gone — the domain file is the one home.
+      const okfPii = repo('components/okf-server/src/domain/pii/service.js');
       const out = {};
 
       // ${PII_WEB_CONCURRENCY:-4} in the Dockerfile CMD (uvicorn --workers)
@@ -826,8 +815,8 @@ describe('Configuration Validation Suite', () => {
   // 'lung-cancer', its own entity tag — positives 7/8 -> 2/8) is exactly the
   // failure these thresholds prevent, and their calibration is load-bearing:
   // plumbing drift between the three surfaces would silently retune the
-  // guardrail. Defaults live in components/okf-server/services/
-  // head-test-service.js; the compose pipes are intentionally EMPTY (code
+  // guardrail. Defaults live in components/okf-server/src/domain/head-test/
+  // service.js; the compose pipes are intentionally EMPTY (code
   // default applies when unset), so these pins check the code default where
   // each surface documents it: the env template comment and the env.j2
   // emission.

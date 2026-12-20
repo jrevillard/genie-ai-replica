@@ -90,6 +90,8 @@ function createBackend({ unhealthy = false, mapDefect } = {}) {
     backend = new GpuTranslateBackend();
   } catch (error) {
     restoreEnv(savedEnv);
+    http.request.mockReset();
+    https.request.mockReset();
     throw error;
   }
   applyMapDefect(backend, mapDefect);

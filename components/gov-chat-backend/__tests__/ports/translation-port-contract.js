@@ -9,8 +9,8 @@
 //   `options.unhealthy` asks the fixture for a backend whose upstream cannot
 //   serve, so the suite can assert init() rejects. `options.mapDefect`
 //   ('unloaded' | 'empty') asks for a backend whose language map is missing
-//   or maps a language to an empty code, so the suite can assert
-//   getLanguageCode throws on a server-side defect.
+//   or maps 'en' (present in every shipped map) to an empty code, so the
+//   suite can assert getLanguageCode throws on a server-side defect.
 // - teardown(backend) releases what the instance holds (timers, workers,
 //   mocked transports, environment).
 //

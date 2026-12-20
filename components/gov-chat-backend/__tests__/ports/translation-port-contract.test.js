@@ -60,9 +60,10 @@ describe('translation port contract — mutation gate', () => {
     await expect(assertTranslateContract(broken)).rejects.toThrow();
   });
 
-  test('translate contract rejects a backend that ignores the requested language codes', async () => {
+  test('translate contract rejects a backend that swaps the requested language codes', async () => {
     const broken = createFakeTranslationBackend();
-    broken.translate = async (texts) => texts.map((text) => `eng_Latn>fra_Latn:${text.toUpperCase()}`);
+    broken.translate = async (texts, source, target) =>
+      texts.map((text) => `${target}>${source}:${text.toUpperCase()}`);
     await expect(assertTranslateContract(broken)).rejects.toThrow();
   });
 

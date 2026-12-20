@@ -1487,28 +1487,16 @@ function createFrontmatterService(deps) {
           sampleText: render(best)
         };
       };
-      // Prefer the largest sample whose bodies are fully visible (not cut by
-      // the excerpt or by the store cap), down to a single chunk, so the
-      // truncation guard stays the exception rather than firing on every
-      // normal excerpt. If no sample is fully visible, fall back to the largest
-      // sample whose prompt fits the served window; truncation is then reported
-      // as unvalidated.
+      // Keep the largest sample whose prompt fits the served window. The
+      // estimator lets all 20 chunks fit for typical bodies (e.g. 500/1000
+      // ASCII chars); longer bodies are excerpted and reported as truncated
+      // rather than silently shrinking the sample to a prefix.
       let chosen = null;
       for (let k = sampleCandidates.length; k >= 1; k -= 1) {
         const fit = fitSample(k);
-        if (!fit) continue;
-        if (fit.sample.every((chunk) => !chunk.truncated && chunk.text.length <= fit.perBody)) {
+        if (fit) {
           chosen = fit;
           break;
-        }
-      }
-      if (!chosen) {
-        for (let k = sampleCandidates.length; k >= 1; k -= 1) {
-          const fit = fitSample(k);
-          if (fit) {
-            chosen = fit;
-            break;
-          }
         }
       }
       if (!chosen) {

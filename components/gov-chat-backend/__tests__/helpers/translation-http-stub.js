@@ -19,7 +19,9 @@
  * `specs` (all optional):
  *   health: { status, onRequest, hang, emitError, emitErrorAfterMs }
  *   models: { json, afterResponse }
- *   chat:   { status, json, beforeResponse, emitTimeout, afterResponse }
+ *   chat:   { status, json, respond, beforeResponse, emitTimeout, afterResponse }
+ *           `respond` (body) derives the response JSON from the request's
+ *           written body (used when the reply must echo the request).
  *
  * Returns `{ calls, chatWrites }` — `calls` is every captured request's
  * opts; `chatWrites` is the parsed body of each chat/completions write.
@@ -60,12 +62,21 @@ function serveTranslationHttp({ health = {}, models = {}, chat = {} } = {}) {
   http.request.mockImplementation((opts, cb) => {
     calls.push(opts);
     const path = String(opts.path);
+    let requestBody = null;
     const { req, res } = createRequestDouble({
       captureWrite: (chunk) => {
-        if (path.includes('/chat/completions')) chatWrites.push(JSON.parse(chunk));
+        if (path.includes('/chat/completions')) {
+          requestBody = JSON.parse(chunk);
+          chatWrites.push(requestBody);
+        }
       }
     });
-    req.end = jest.fn();
+    req.end = jest.fn((chunk) => {
+      if (chunk !== undefined && path.includes('/chat/completions')) {
+        requestBody = JSON.parse(String(chunk));
+        chatWrites.push(requestBody);
+      }
+    });
     process.nextTick(() => {
       if (path.endsWith('/health')) {
         if (health.onRequest) health.onRequest();
@@ -106,8 +117,20 @@ function serveTranslationHttp({ health = {}, models = {}, chat = {} } = {}) {
         return;
       }
       res.statusCode = chat.status || 200;
-      cb(res);
-      if (chat.json !== undefined) res.emit('data', JSON.stringify(chat.json));
+      if (chat.respond) {
+        let reply;
+        try {
+          reply = chat.respond(requestBody);
+        } catch (error) {
+          req.emit('error', error);
+          return;
+        }
+        cb(res);
+        res.emit('data', JSON.stringify(reply));
+      } else {
+        cb(res);
+        if (chat.json !== undefined) res.emit('data', JSON.stringify(chat.json));
+      }
       res.emit('end');
       if (chat.afterResponse) chat.afterResponse();
     });

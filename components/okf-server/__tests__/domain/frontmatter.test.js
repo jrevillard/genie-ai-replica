@@ -611,6 +611,71 @@ describe('validateFrontmatter', () => {
     const prompt = chat.mock.calls[0][0].body.messages[0].content;
     expect((prompt.match(/\[chunk \d+\]/g) || []).length).toBe(20);
     expect(prompt).toContain('[chunk 20]');
+    expect(chat.mock.calls[0][0].body.max_tokens).toBeGreaterThanOrEqual(1200);
+    const sectionStart = prompt.indexOf('CHUNKS:\n') + 'CHUNKS:\n'.length;
+    const section = prompt.slice(sectionStart, prompt.indexOf('\n\nOutput ONLY'));
+    expect(section.length).toBeLessThanOrEqual(6000);
+    const blocks = section.split('\n\n---\n\n');
+    expect(blocks).toHaveLength(20);
+    const bodyLengths = blocks.map((block) => block.split('\n').slice(1).join('\n').length);
+    expect(new Set(bodyLengths).size).toBe(1);
+  });
+
+  test('partial validation answers score the ratio over answered votes', async () => {
+    const bodies = Array.from({ length: 20 }, (_, i) => `Body ${i + 1}`);
+    const results = Array.from({ length: 14 }, (_, i) => ({
+      index: i + 1,
+      match: i < 5 ? 'yes' : 'no',
+      reason: 'checked'
+    }));
+    const svc = createFrontmatterService(
+      makeDeps({ store: BODY_STORE(bodies), adaptiveChatCompletion: validationChat(results) })
+    );
+    const out = await svc.validateFrontmatter('repo-ncd', { forbidden: ['health'] });
+    expect(out).toEqual({
+      validated: false,
+      inconsistencies: [expect.objectContaining({ tag: 'health', match_ratio: 5 / 14 })]
+    });
+  });
+
+  test('an unparseable validation answer is surfaced as unvalidated', async () => {
+    const svc = createFrontmatterService(makeDeps({ store: BODY_STORE(), adaptiveChatCompletion: validationChat([]) }));
+    const out = await svc.validateFrontmatter('repo-ncd', { topic: ['health'] });
+    expect(out.validated).toBe(true);
+    expect(out.inconsistencies).toEqual([]);
+    expect(out.unvalidated).toEqual([expect.objectContaining({ tag: 'health', reason: 'parse_failed' })]);
+  });
+
+  test('one failing tag call does not abort the rest of the batch', async () => {
+    const chat = jest.fn(async (arg) => {
+      const prompt = arg.body.messages[0].content;
+      if (prompt.includes('"b"')) throw new Error('transient upstream failure');
+      return cannedChat(JSON.stringify({ results: [{ index: 1, match: 'yes', reason: 'ok' }] }));
+    });
+    const svc = createFrontmatterService(
+      makeDeps({ store: BODY_STORE(), adaptiveChatCompletion: chat, validateBatchSize: 2 })
+    );
+    const out = await svc.validateFrontmatter('repo-ncd', { topic: ['a', 'b'] });
+    expect(chat).toHaveBeenCalledTimes(2);
+    expect(out.validated).toBe(true);
+    expect(out.inconsistencies).toEqual([]);
+    expect(out.unvalidated).toEqual([expect.objectContaining({ tag: 'b', reason: 'validation_error' })]);
+  });
+
+  test('a non-numeric batch size falls back to the default instead of spinning', async () => {
+    const times = [0, 0, 100000, 100000];
+    const spy = jest.spyOn(Date, 'now').mockImplementation(() => times.shift() ?? 100000);
+    try {
+      const chat = validationChat('yes');
+      const svc = createFrontmatterService(
+        makeDeps({ store: BODY_STORE(), adaptiveChatCompletion: chat, validateBatchSize: NaN })
+      );
+      const out = await svc.validateFrontmatter('repo-ncd', { topic: ['a'] });
+      expect(chat).toHaveBeenCalledTimes(1);
+      expect(out).toEqual({ validated: true, inconsistencies: [] });
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   test('a forbidden tag the corpus matches is flagged inconsistent', async () => {
@@ -646,7 +711,10 @@ describe('validateFrontmatter', () => {
       const out = await svc.validateFrontmatter('repo-ncd', { topic: ['a', 'b'] }, { maxDurationMs: 10000 });
       expect(chat).toHaveBeenCalledTimes(1);
       expect(chat.mock.calls[0][0].timeoutMs).toBeLessThanOrEqual(10000);
-      expect(out).toEqual({ validated: true, inconsistencies: [] });
+      expect(out).toEqual({
+        validated: false,
+        inconsistencies: [expect.objectContaining({ reason: 'validation_budget_exhausted', skipped_tags: 1 })]
+      });
     } finally {
       spy.mockRestore();
     }

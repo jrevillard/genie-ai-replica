@@ -1290,11 +1290,14 @@ function createFrontmatterService(deps) {
       if (!chunks.length) return { validated: true, inconsistencies: [] };
       const sampleSize = Math.min(chunks.length, VALIDATE_MAX_SAMPLE);
       const sample = chunks.slice(0, sampleSize);
-      const overhead = sample.length * 12;
-      const perBody = Math.max(1, Math.floor((VALIDATE_SAMPLE_CHARS - overhead) / sample.length));
+      const chunkHeaders = sample.map((_, i) => `[chunk ${i + 1}]\n`);
+      const separator = '\n\n---\n\n';
+      const headersLen = chunkHeaders.reduce((sum, header) => sum + header.length, 0);
+      const separatorsLen = Math.max(0, sample.length - 1) * separator.length;
+      const perBody = Math.max(1, Math.floor((VALIDATE_SAMPLE_CHARS - headersLen - separatorsLen) / sample.length));
       const sampleText = sample
-        .map((body, i) => `[chunk ${i + 1}]\n${body.slice(0, perBody)}`)
-        .join('\n\n---\n\n')
+        .map((body, i) => `${chunkHeaders[i]}${body.slice(0, perBody)}`)
+        .join(separator)
         .slice(0, VALIDATE_SAMPLE_CHARS);
       const allTags = [
         ...(frontmatter.topic || []).map((tag) => ({ tag, forbidden: false })),
@@ -1302,10 +1305,13 @@ function createFrontmatterService(deps) {
         ...(frontmatter.keyword || []).map((tag) => ({ tag, forbidden: false })),
         ...(frontmatter.forbidden || []).map((tag) => ({ tag, forbidden: true }))
       ].filter(({ tag }) => tag);
+      const batchSize = Number.isFinite(validateBatchSize) && validateBatchSize > 0 ? Math.floor(validateBatchSize) : 4;
+      const maxTokens = Math.max(600, sampleSize * 60);
       const maxDurationMs =
         Number.isFinite(opts.maxDurationMs) && opts.maxDurationMs > 0 ? opts.maxDurationMs : VALIDATE_DEFAULT_BUDGET_MS;
       const deadline = Date.now() + maxDurationMs;
       const inconsistencies = [];
+      const unvalidated = [];
       let skipped = 0;
       let cursor = 0;
       while (cursor < allTags.length) {
@@ -1314,12 +1320,13 @@ function createFrontmatterService(deps) {
           skipped = allTags.length - cursor;
           break;
         }
-        const slice = allTags.slice(cursor, cursor + validateBatchSize);
+        const slice = allTags.slice(cursor, cursor + batchSize);
+        if (!slice.length) break;
         cursor += slice.length;
-        const results = await Promise.all(
+        const settled = await Promise.allSettled(
           slice.map(async ({ tag, forbidden }) => {
             const resp = await vllmChatCompletions([{ role: 'user', content: VALIDATE_PROMPT(tag, sampleText) }], {
-              maxTokens: 600,
+              maxTokens,
               timeoutMs: remainingMs
             });
             const content =
@@ -1343,7 +1350,7 @@ function createFrontmatterService(deps) {
             }
             if (!votes.size) return { tag, inconsistent: false, match_ratio: 0, reason: 'parse_failed' };
             const yes = [...votes.values()].filter((match) => match === 'yes').length;
-            const match_ratio = yes / sampleSize;
+            const match_ratio = yes / votes.size;
             // A positive tag is contradicted only when no sampled concept
             // supports it; a forbidden tag is contradicted when the corpus
             // demonstrably matches the domain it is meant to exclude.
@@ -1351,17 +1358,37 @@ function createFrontmatterService(deps) {
             return { tag, inconsistent, match_ratio };
           })
         );
-        for (const r of results) {
+        for (let i = 0; i < settled.length; i += 1) {
+          const outcome = settled[i];
+          const r =
+            outcome.status === 'fulfilled'
+              ? outcome.value
+              : {
+                  tag: slice[i].tag,
+                  inconsistent: false,
+                  match_ratio: 0,
+                  reason: 'validation_error',
+                  error: outcome.reason && outcome.reason.message ? outcome.reason.message : String(outcome.reason)
+                };
           if (r.inconsistent) inconsistencies.push(r);
+          else if (r.reason) {
+            unvalidated.push({ tag: r.tag, reason: r.reason, ...(r.error ? { error: r.error } : {}) });
+          }
         }
+      }
+      if (skipped) {
+        inconsistencies.push({ tag: null, reason: 'validation_budget_exhausted', skipped_tags: skipped });
       }
       span.setAttribute('okf.inconsistencies', inconsistencies.length);
       logger.info('frontmatter.validate.done', {
         repo_id: repoId,
         inconsistencies: inconsistencies.length,
+        unvalidated_tags: unvalidated.length,
         skipped_tags: skipped
       });
-      return { validated: inconsistencies.length === 0, inconsistencies };
+      const out = { validated: inconsistencies.length === 0, inconsistencies };
+      if (unvalidated.length) out.unvalidated = unvalidated;
+      return out;
     });
   }
 

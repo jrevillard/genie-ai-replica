@@ -1715,6 +1715,12 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   static bool _usablePauseId(Object? id) =>
       id is String && id.trim().isNotEmpty;
 
+  /// A query id a feedback POST can target: the endpoint is keyed by it, so
+  /// blank-after-trim is not one. ONE definition for the footer's gate, the
+  /// POST and the pause card's query check, so they cannot drift.
+  static String? _usableQueryId(Object? id) =>
+      id is String && id.trim().isNotEmpty ? id.trim() : null;
+
   /// The turn-pause state a message carries (`agentPause`): the frame's
   /// fields verbatim — the envelope keys camelCase, the items the core's
   /// snake_case rows. ONE builder for both arms that receive the frame
@@ -2267,13 +2273,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   bool _pauseDecidable(Map<String, dynamic> msg) {
     final pause = msg['agentPause'];
     final pauseId = pause is Map<String, dynamic> ? pause['pauseId'] : null;
-    final queryId = msg['queryId'];
     return !_agentPauseDeciding &&
         !_isStreaming &&
         !_isLoading &&
         _usablePauseId(pauseId) &&
-        queryId is String &&
-        queryId.isNotEmpty;
+        _usableQueryId(msg['queryId']) != null;
   }
 
   void _sendPauseDecision(
@@ -2962,11 +2966,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
           // The server query id, never the bubble id: a local-only bubble's
           // id is not a query, and the footer does not offer the button on
           // one. No caller may reintroduce that fallback.
-          final String? queryId =
-              message['queryId'] is String &&
-                  (message['queryId'] as String).isNotEmpty
-              ? message['queryId'] as String
-              : null;
+          final String? queryId = _usableQueryId(message['queryId']);
 
           if (queryId == null) {
             NotificationService.error(tr('feedback.error'));
@@ -3746,14 +3746,28 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                     // server error frame): the answer reads as errored, not
                     // as a normal "No response" success.
                     final bool isErrored = !isUser && msg['isError'] == true;
-                    // The feedback POST's own predicate: a non-empty server
+                    // The feedback POST's own predicate: a usable server
                     // query id (the done frame's, or a restored record's).
                     // A local-only bubble (the welcome greeting, the
                     // in-flight placeholder) has none, and neither has an
                     // errored turn that never reached a done frame.
                     final bool hasQueryId =
-                        msg['queryId'] is String &&
-                        (msg['queryId'] as String).isNotEmpty;
+                        _usableQueryId(msg['queryId']) != null;
+                    // The footer renders only when it has something to
+                    // say: the button's query id, a verdict caption, or a
+                    // confidence. Every bubble gets the same rule, so a
+                    // fact-less one (the welcome greeting) renders no
+                    // empty row.
+                    final bool hasFooterFacts =
+                        hasQueryId ||
+                        verdict.ungrounded ||
+                        verdict.insufficient ||
+                        verdict.unverified ||
+                        msg['confidence'] != null;
+                    // An errored turn without a query id reports nothing,
+                    // whatever a stale field suggests: no footer.
+                    final bool showFooter =
+                        !isUser && (!isErrored || hasQueryId) && hasFooterFacts;
 
                     return Align(
                       alignment: isUser
@@ -3974,16 +3988,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                               ),
 
                             // Footer: Confidence & Feedback
-                            // An errored turn with no query id has nothing
-                            // to report: its id is the synthetic
-                            // stream_<ms>, it carries no confidence, and
-                            // the feedback button below needs a query id
-                            // anyway (a restored interrupted answer whose
-                            // query id did not resolve is that same case).
-                            // A settled answer, or a restored one carrying
-                            // a query id, keeps its confidence/verdict
-                            // facts.
-                            if (!isUser && (!isErrored || hasQueryId))
+                            if (showFooter)
                               Padding(
                                 padding: const EdgeInsets.only(
                                   top: DsSpacing.md,

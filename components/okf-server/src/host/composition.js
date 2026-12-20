@@ -524,6 +524,8 @@ function evaluationContextService() {
 }
 const authzResolverSvc = () => require('../../services/authz-resolver-service');
 const retrievalConfigSvc = () => require('../../services/retrieval-config-service');
+const edgeSvc = () => require('../../services/edge-service');
+const safeFrontmatterSvc = () => require('../../services/safe-frontmatter');
 
 const arangoErrors = () => require('../../services/arango-errors');
 // D5c (#2711): the wave-2 accessors — authz-resolver (#2629's dep surfaced)
@@ -826,11 +828,55 @@ module.exports = {
   get evaluationContextService() {
     return evaluationContextService();
   },
-  createRepositoryController,
   get repositoryController() {
     return repositoryController();
   },
   get evaluationContextController() {
     return evaluationContextController();
-  }
+  },
+
+  // ── D5e (#2711): the host-rewiring getters — the seven host files
+  // (ingestWorker, require-scope, internal/model-config/retrieval-config
+  // controllers, okf-routes, the republish script) ride THESE instead of
+  // requiring the staying shims directly. Each returns the shim MODULE
+  // OBJECT (the composed singleton with its write-through proxy), so the
+  // consumers' jest.mock seams keep landing. The accessors retire in the
+  // dissolution waves that follow.
+  get auditService() {
+    return auditService();
+  },
+  get scopeAuthz() {
+    return scopeAuthz();
+  },
+  get serviceToken() {
+    return serviceTokenSvc();
+  },
+  get conceptMetaService() {
+    return conceptMetaService();
+  },
+  get edgeService() {
+    return edgeSvc();
+  },
+  get modelConfigService() {
+    return modelConfigSvc();
+  },
+  get retrievalConfigService() {
+    return retrievalConfigSvc();
+  },
+  get arangoErrors() {
+    return arangoErrors();
+  },
+  get graphLifecycleService() {
+    return graphLifecycleService();
+  },
+  get lifecycleService() {
+    return lifecycleService();
+  },
+  get frontmatterService() {
+    return frontmatterService();
+  },
+  get safeFrontmatter() {
+    return safeFrontmatterSvc();
+  },
+  createRepositoryController
 };

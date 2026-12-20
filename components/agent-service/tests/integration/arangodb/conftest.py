@@ -91,22 +91,25 @@ def arango_db():
     user = os.environ.get("ARANGO_TEST_USER") or ""
     password = os.environ.get("ARANGO_TEST_PASSWORD") or ""
     headers = helper.auth_header(user, password)
-    helper.wait_for_server(url, headers)
-    helper.recreate_database(url, ARANGO_TEST_DB, headers)
     from arango import ArangoClient
 
+    helper.wait_for_server(url, headers)
     # A bounded per-call timeout: a port-forward or service container that
     # answers the TCP connect but never the HTTP read must fail one call, not
     # hang the suite past its wait budget.
     client = ArangoClient(hosts=url, request_timeout=10)
+    created = False
     try:
+        helper.recreate_database(url, ARANGO_TEST_DB, headers)
+        created = True
         _provision(ARANGO_TEST_DB)
         yield helper.database_handle(client, ARANGO_TEST_DB, user, password)
     finally:
         try:
             client.close()
         finally:
-            helper.drop_database(url, ARANGO_TEST_DB, headers)
+            if created:
+                helper.drop_database(url, ARANGO_TEST_DB, headers)
 
 
 @pytest.fixture(autouse=True)

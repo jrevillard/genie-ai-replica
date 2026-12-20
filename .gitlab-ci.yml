@@ -1546,6 +1546,9 @@ container_scanning:
   - "components/gov-chat-backend/services/agent-frame-writer.js"
   - "components/gov-chat-backend/services/agent-json-result.js"
   - "components/gov-chat-backend/services/agent-seam-parser.js"
+  # The shared integration helpers: the agent unit lane runs the guard
+  # mutation gate and loads the Python helper from there (#3022).
+  - "tests/integration-helpers/**/*"
   - ".gitlab-ci.yml"
 
 .chatqna_server_source_changes: &chatqna_server_source_changes
@@ -4742,11 +4745,15 @@ lint:agent-service:
     # which the root carries.
     - ruff check .
     - ruff format --check .
+    # The shared Python integration helpers the agent suites consume (#3022).
+    - ruff check ../../tests/integration-helpers
+    - ruff format --check ../../tests/integration-helpers
   rules:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
         - "components/agent-service/**/*.py"
         - "components/agent-service/pyproject.toml"
+        - "tests/integration-helpers/**/*.py"
         - ".gitlab-ci.yml"
       when: on_success
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
@@ -4910,6 +4917,7 @@ lint:root-scripts:
     - cd components/shared/lib && npm ci
   script:
     - cd ${CI_PROJECT_DIR} && npm run format:scripts:check
+    - cd ${CI_PROJECT_DIR} && npm run format:integration-helpers:check
     # The lab's README is the directory's manifest: a script the tables do
     # not name is scratch that salvaged itself into the tree (the 2026-12-04
     # prune removed 19 of them). Same job as the format gate: the tree it
@@ -4920,6 +4928,7 @@ lint:root-scripts:
       changes:
         - "scripts/**/*.js"
         - "scripts/**/*.cjs"
+        - "tests/integration-helpers/**/*.js"
         - "components/shared/lib/package-lock.json"
         # The gate's command and glob live in the root package.json — an
         # edit there (a typoed glob, a moved prettier path) must re-run

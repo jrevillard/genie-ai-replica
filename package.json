@@ -15,6 +15,8 @@
     "format:prettier": "node components/shared/lib/node_modules/prettier/bin/prettier.cjs",
     "format:scripts": "npm run format:prettier -- --write \"scripts/**/*.{js,cjs}\"",
     "format:scripts:check": "npm run format:prettier -- --check \"scripts/**/*.{js,cjs}\"",
+    "format:integration-helpers": "npm run format:prettier -- --write \"tests/integration-helpers/**/*.js\"",
+    "format:integration-helpers:check": "npm run format:prettier -- --check \"tests/integration-helpers/**/*.js\"",
     "format:site-scripts": "npm run format:prettier -- --write \"site/scripts/**/*.mjs\"",
     "format:site-scripts:check": "npm run format:prettier -- --check \"site/scripts/**/*.mjs\"",
     "format:e2e": "npm run format:prettier -- --write \"tests/e2e/**/*.js\"",

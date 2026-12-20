@@ -345,7 +345,9 @@ describe('the CI lanes install the pinned trees, not a floating pin list', () =>
       .filter((line) => line && !line.startsWith('#'));
     expect(pins.length).toBeGreaterThanOrEqual(15);
     for (const line of pins) {
-      const [name, version] = line.split('==');
+      const match = line.match(/^([A-Za-z0-9._-]+)==([A-Za-z0-9._+!-]+)$/);
+      expect({ line, pinned: Boolean(match) }).toEqual({ line, pinned: true });
+      const [, name, version] = match;
       expect({ name, version }).toEqual({ name, version: audited.get(name.toLowerCase()) });
     }
   });

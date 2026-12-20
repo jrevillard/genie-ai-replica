@@ -7,9 +7,10 @@
 // only remaining services/ edge is the deferred authz-resolver shim (#2997).
 //
 // SINGLE-INSTANCE RULE: the per-process states live HERE, single-homed —
-// producer's content-claim registry (#1744, module-private to the barrel)
-// and keycloak's token cache (one memoized composition, _keycloakAccess).
-// A composer that builds a second instance of either splits the state.
+// producer's content-claim registry (#1744; built once in producerService
+// from src/domain/producer-documents/content-claims.js) and keycloak's token
+// cache (one memoized composition, _keycloakAccess). A composer that builds
+// a second instance of either splits the state.
 
 const { logger } = require('../../shared-lib/logger');
 const { withSpan } = require('../../shared-lib/tracing');

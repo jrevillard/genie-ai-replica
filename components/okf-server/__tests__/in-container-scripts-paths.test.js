@@ -56,7 +56,10 @@ function appRootResolves(tail) {
 
 function resolves(spec, file) {
   if (spec.startsWith('/app/')) return appRootResolves(spec.slice('/app/'.length));
-  if (!spec.startsWith('.')) return true; // bare package or a runtime /tmp path
+  // Testing Lab scripts docker-cp a sibling into the container's /tmp.
+  if (spec.startsWith('/tmp/')) return existsAsModule(path.dirname(file), path.basename(spec));
+  if (spec.startsWith('/')) return false; // absolute path outside /app does not exist in the image
+  if (!spec.startsWith('.')) return true; // bare package: resolved by node_modules, not this tree
   if (path.dirname(file) === SMOKE_DIR) {
     // Copied to /app/<name>: ./x resolves against the image root (the
     // component tree) plus the declared sibling copies — never against the
@@ -169,5 +172,9 @@ describe('in-container scripts: static require/import literals resolve against t
     expect(resolves('./run-smoke-happy', path.join(SMOKE_DIR, 'run-smoke.js'))).toBe(false);
     expect(resolves('./shared-lib', path.join(SMOKE_DIR, 'x.js'))).toBe(true);
     expect(resolves('/app/shared-lib', path.join(ROOT, 'scripts', 'x.js'))).toBe(true);
+    const testingLab = path.join(REPO, 'scripts', 'okf-testing-lab', 'a.js');
+    expect(resolves('/tmp/ragas-regenerate-reference.js', testingLab)).toBe(true);
+    expect(resolves('/tmp/missing.js', testingLab)).toBe(false);
+    expect(resolves('/etc/foo', testingLab)).toBe(false);
   });
 });

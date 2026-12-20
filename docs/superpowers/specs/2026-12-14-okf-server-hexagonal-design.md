@@ -8,9 +8,7 @@
   the per-domain branches are the history)
 - **Reference**: the BFF's model — spec
   `docs/superpowers/specs/2026-12-07-bff-hexagonal-refactor-design.md`
-  and gate `components/gov-chat-backend/__tests__/architecture.test.js`,
-  both on the branch `refactor/bff-hexagonal` (!1471, open at the time
-  of writing — the pointers dangle on main until it merges)
+  and gate `components/gov-chat-backend/__tests__/architecture.test.js`
 
 ## Context (measured 2026-12-14)
 

@@ -23,7 +23,7 @@ collapse to one token; a new package is one visible ratchet edit.
 
 - **shared-lib depth**: in the image it is at the app root, so a file at
   `src/adapters/<tool>/x.js` requires it as `../../../shared-lib` (three
-  levels). Jest maps by exact spec text: a new depth needs its own
-  `moduleNameMapper` entry, and a mapper entry can MASK a wrong depth that
-  only fails in the image.
+  levels). Jest's `moduleNameMapper` regex `shared-lib/(.*)$` maps every
+  depth — a wrong relative depth can still pass Jest and fail only in the
+  image, so verify the depth against the Dockerfile layout.
 - Test files for adapters live in `__tests__/adapters/`.

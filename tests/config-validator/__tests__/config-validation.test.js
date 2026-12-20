@@ -4459,9 +4459,9 @@ describe('the jest worker-memory cap contract (#1419)', () => {
   };
 
   test('every product-component jest invocation carries both cap flags', () => {
-    // The guard must SEE the class it protects: five capped jobs today,
-    // test:backend-arango among them (a job deleted from the CI file
-    // would otherwise shrink this set without failing anything).
+    // The guard must SEE the class it protects: the capped jobs today,
+    // test:integration's three runs among them (a job deleted from the
+    // CI file would otherwise shrink this set without failing anything).
     // A silent-empty pass here would mean the extraction broke, not that
     // the pipeline is compliant.
     const invocations = toInvocations(ciBlocks());
@@ -4498,12 +4498,10 @@ describe('the jest worker-memory cap contract (#1419)', () => {
     expect(owners).toEqual([
       'config:validate',
       'test:backend',
-      'test:backend-arango',
       'test:doc-repo',
-      'test:docrepo-dataprep',
       'test:frontend',
-      'test:okf-server',
-      'test:okf-server-integration'
+      'test:integration',
+      'test:okf-server'
     ]);
   });
 
@@ -4577,14 +4575,14 @@ describe('the jest worker-memory cap contract (#1419)', () => {
   const TEST_RUNNER_LOOKING =
     /\bjest\b|(^|\s)(npm|yarn|pnpm)(( +--?[\w-]+)(=[^\s]+)?( +[^-\s][^\s]*)?)* +(test|run test)\b/;
   // A command that merely READS a jest-produced report is not an
-  // invocation: it runs node, not jest. The predicate is pinned to the
-  // report reader of test:backend-arango — a new jest-touching node -e
-  // command matches TEST_RUNNER_LOOKING but not this predicate, so it
-  // fails the accounting below. The node -e token may carry a prefix
+  // invocation: it runs node, not jest. The predicate serves the
+  // numPassedTests readers of test:integration's three runs (okf-server,
+  // BFF, doc-repo) — a new jest-touching node -e command matches
+  // TEST_RUNNER_LOOKING but not this predicate, so it fails the
+  // accounting below. The node -e token may carry a prefix
   // (`timeout 300 node -e ...`), so the match is position-independent.
-  // The new test:okf-server-integration reader writes
-  // reports/jest-integration-all.json, which the integration prefix
-  // already covers - keep the predicate as narrow as its reason.
+  // The readers write reports/jest-integration-*.json, which the
+  // integration prefix covers - keep the predicate as narrow as its reason.
   const isJestReportReader = (cmd) => /(^|\s)node -e\b/.test(cmd) && cmd.includes('reports/jest-integration');
   // Every command of the given shell blocks — no JEST_INVOCATION filter.
   const commandsOf = (blocks) => blocks.flatMap((b) => splitCommands(b.text));
@@ -4592,20 +4590,18 @@ describe('the jest worker-memory cap contract (#1419)', () => {
   test('every test-runner-looking CI command is matched or pinned (#1676)', () => {
     const looking = commandsOf(ciBlocks()).filter((cmd) => TEST_RUNNER_LOOKING.test(cmd));
     // The guard must SEE the class it protects: today's population is the
-    // four materialized template lines, the two hand-rolled single-file
-    // npx jest lines (test:backend-arango and test:docrepo-dataprep),
-    // config:validate's two lines, and the three pinned report readers
-    // (11 commands).
+    // four materialized template lines, test:integration's three npx jest
+    // lines (okf-server, BFF, doc-repo), config:validate's two lines and
+    // its three pinned readers (12 commands).
     // The floor guards catastrophic extraction breakage, not per-line
     // drift — individual lines are pinned by the owner-set and exempt-jobs
     // inventories above.
     expect(looking.length).toBeGreaterThanOrEqual(5);
     // Nothing outside the matcher's vocabulary except the pinned readers.
     expect(looking.filter((cmd) => !JEST_INVOCATION.test(cmd) && !isJestReportReader(cmd))).toEqual([]);
-    // The pin is not vacuous: exactly the three report readers ride the
-    // exemption today - test:backend-arango's, test:docrepo-dataprep's and
-    // test:okf-server-integration's, each a single-file jest job carrying a
-    // numPassedTests anti-skip guard.
+    // The pin is not vacuous: exactly the numPassedTests report readers
+    // of test:integration's three runs ride the exemption today (the
+    // okf-server one, the BFF one, and the doc-repo dataprep one).
     expect(looking.filter((cmd) => isJestReportReader(cmd))).toHaveLength(3);
   });
 
@@ -4820,7 +4816,7 @@ describe('the backing-service images are version-aligned across compose, chart a
 
 // --- The ArangoDB integration directory's self-skip gate ---
 describe('every integration suite gates itself on ARANGO_TEST_URL', () => {
-  // The test:backend-arango anti-skip gate counts numPassedTests across
+  // The test:integration anti-skip gates count numPassedTests across
   // the whole integration directory: it proves an ArangoDB-backed test
   // ran ONLY while every file in the directory skips itself when
   // ARANGO_TEST_URL is unset. A self-running file would satisfy the

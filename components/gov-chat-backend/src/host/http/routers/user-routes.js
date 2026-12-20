@@ -328,7 +328,10 @@ module.exports = (userService) => {
 
       return res.json({ success: true, message: 'Profile saved successfully', user });
     } catch (error) {
-      const status = error.status === 404 ? 404 : error.status === 403 ? 403 : 500;
+      // 409 is genuinely reachable since the Account API contract fix: a
+      // duplicate email comes back as the typed Keycloak 409 and must
+      // reach the client as a conflict, not a server failure.
+      const status = [404, 403, 409].includes(error.status) ? error.status : 500;
       logger.error(`[PUT /me] Error updating user ${userId}: ${error.message}`, { stack: error.stack });
       // The typed 4xx branches keep their own outcome text; a 500 answers a
       // fixed sentence (the raw message is in the log line above).

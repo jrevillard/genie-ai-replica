@@ -63,7 +63,7 @@ the number it reports is the RESOLVER's own capacity under that
 concurrency — ONE pod's, not the deployment's (the fleet's ceiling is the
 sum over the pods behind the Service). The surface limit itself is a
 PER-POD budget (1000 requests per 15 minutes per client IP —
-components/okf-server/index.js), so a deployment of N replicas allows
+components/okf-server/src/host/main.js), so a deployment of N replicas allows
 N x that on the write surfaces.
 
 READ THE CENSUS BEFORE THE THROUGHPUT: a 429 (and every other 4xx) FAILS

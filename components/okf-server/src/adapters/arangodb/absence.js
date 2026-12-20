@@ -115,7 +115,7 @@ function isDuplicateCollection(err) {
  * only the document-level absence, so the graph spelling is classified here.
  */
 function isGraphGone(err) {
-  return isArangoNotFound(err) || !!(err && err.errorNum === 1924);
+  return isArangoNotFound(err) || !!(err && Number(err.errorNum) === 1924);
 }
 
 /**

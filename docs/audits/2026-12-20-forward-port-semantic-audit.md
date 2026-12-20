@@ -33,7 +33,7 @@ none of the named commits (the modules live under other names);
 created it); of the twelve okf-server entries, seven are present on main (six
 `src/host` paths plus `src/domain/import/job-registry.js`); five `src/host`
 paths exist only at the merged result and the tip; `job-registry.js` is absent
-from both.
+from the merged result and the tip.
 
 The audited tip `db9fea8a4` (`origin/feat/agentic-foundations/prd`) is 1 commit
 past the forward-port; `origin/main` was 196 commits past it on 2026-12-20.
@@ -77,10 +77,10 @@ restored.
 
 | File | Severity | What happened | Disposition |
 |---|---|---|---|
-| `components/okf-server/services/producer-service.js` | latent wrong-behaviour | Dead legacy shim kept from prd while the merge took main's moves/deletions: `../config` and `./concept-splitter` were present at prd, moved by main (`src/host/config.js`, `src/domain/concept-split/`), absent at merged. | No fix: unreachable from `src/host/main.js` (nothing in the tree requires it). Cleanup candidate. |
-| `components/okf-server/services/ragas-suite-service.js` | latent wrong-behaviour | Dead shim: 7 requires of modules present at prd and moved by main; absent at merged. | Same. |
-| `components/okf-server/services/topic-link-authoring-service.js` | latent wrong-behaviour | Dead shim: 4 requires of modules present at prd and moved by main; absent at merged. | Same. |
-| `components/okf-server/services/validation-service.js` | latent wrong-behaviour | Dead shim: `../lib/concept-meta-loader` present at prd, moved by main; absent at merged. | Same. |
+| `components/okf-server/services/producer-service.js` | latent wrong-behaviour | Dead legacy shim kept from prd while the merge took main's moves/deletions: `../config` and `./concept-splitter` were present at prd, moved by main (`src/host/config.js`, `src/domain/concept-split/`), absent at merged. | No fix: unreachable from `src/host/main.js` (only legacy controllers require it). Cleanup candidate. |
+| `components/okf-server/services/ragas-suite-service.js` | latent wrong-behaviour | Dead shim: 7 requires of modules present at prd and absent at merged (main moved or re-homed them). | Same. |
+| `components/okf-server/services/topic-link-authoring-service.js` | latent wrong-behaviour | Dead shim: 4 requires of modules present at prd and absent at merged (main moved or re-homed them). | Same. |
+| `components/okf-server/services/validation-service.js` | latent wrong-behaviour | Dead shim: `../lib/concept-meta-loader` present at prd and absent at merged (main moved or re-homed it). | Same. |
 | `components/okf-server/services/head-suite-service.js` | benign-choice | Old-path duplicate kept beside main's `src/domain/head-suite/service.js` move; the live file carries prd's behaviour. | None. |
 | `components/gov-chat-backend/src/host/identity/session-service.js` | benign-choice | Merged kept main; prd's removal of the dead session-statistics surface was not applied. No production caller. | None. |
 | `components/gov-chat-backend/src/adapters/arangodb/collections.js` | benign-choice | Merged kept main; prd's removal of unused `CATEGORY_TRANSLATIONS` not applied (zero refs). | None. |

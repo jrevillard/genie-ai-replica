@@ -6,8 +6,6 @@
 // boot if Arango is momentarily down; the shared service handles reconnection).
 
 const dbService = require('../../../shared-lib/db-connection-service');
-const { logger } = require('../../../shared-lib/logger');
-const { withSpan } = require('../../../shared-lib/tracing');
 
 // repo_id IS the document _key (natural uniqueness) — no separate repo_id index.
 // okf_bundle_manifest (Story B+C): the settled bundle's self-description —

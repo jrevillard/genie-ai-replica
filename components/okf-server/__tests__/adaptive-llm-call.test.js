@@ -262,7 +262,7 @@ describe('adaptiveChatCompletion', () => {
       // deadline = 5000; entry 0, attempt 1 at 0, the rung check and its POST
       // both at 800 (remaining 4200). #3033: 4200 is real budget, so the rung
       // fires with the CLAMPED clock, not the doubled one.
-      nowSpy([0, 0, 800]);
+      nowSpy([0, 0, 800, 800]);
       axios.post
         .mockResolvedValueOnce(ok('', { finish: 'length', reasoning: 200, completion: 201 }))
         .mockResolvedValueOnce(ok('{"a":1}'));
@@ -295,7 +295,7 @@ describe('adaptiveChatCompletion', () => {
     });
 
     test('a rung that TIMES OUT returns the starved answer already in hand (#3033)', async () => {
-      nowSpy([0, 0, 800]); // entry; attempt 1; rung check (remaining 4200)
+      nowSpy([0, 0, 800, 800]); // entry; attempt 1; rung check (remaining 4200); rung POST
       axios.post
         .mockResolvedValueOnce(ok('{"partial":', { finish: 'length', reasoning: 200, completion: 201 }))
         .mockRejectedValueOnce(Object.assign(new Error('timeout of 4200ms exceeded'), { code: 'ECONNABORTED' }));
@@ -313,7 +313,7 @@ describe('adaptiveChatCompletion', () => {
     });
 
     test('a rung failing for a NON-timeout reason still propagates (#3033)', async () => {
-      nowSpy([0, 0, 800]);
+      nowSpy([0, 0, 800, 800]);
       axios.post
         .mockResolvedValueOnce(ok('', { finish: 'length', reasoning: 200, completion: 201 }))
         .mockRejectedValueOnce(Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }));
@@ -337,7 +337,7 @@ describe('adaptiveChatCompletion', () => {
           budgetMs: 5000,
           disableThinking: true
         })
-      ).rejects.toMatchObject({ code: 'ECONNABORTED' });
+      ).rejects.toMatchObject({ code: 'ADAPTIVE_BUDGET_EXHAUSTED' });
       expect(axios.post).toHaveBeenCalledTimes(1);
     });
 
@@ -374,12 +374,12 @@ describe('adaptiveChatCompletion', () => {
           budgetMs: 5000,
           disableThinking: true
         })
-      ).rejects.toMatchObject({ code: 'ECONNABORTED' });
+      ).rejects.toMatchObject({ code: 'ADAPTIVE_BUDGET_EXHAUSTED' });
       expect(axios.post).toHaveBeenCalledTimes(1);
     });
 
     test('a rung CLAMPS to the remaining budget instead of the doubled clock', async () => {
-      nowSpy([0, 0, 1000, 101000]); // entry; attempt 1; check1; check2
+      nowSpy([0, 0, 1000, 1000, 101000]); // entry; attempt 1; check1; rung POST; check2
       axios.post
         .mockResolvedValueOnce(ok('', { finish: 'length', reasoning: 1499, completion: 1500 }))
         .mockResolvedValueOnce(ok('', { finish: 'length', reasoning: 5999, completion: 6000 }));
@@ -419,7 +419,7 @@ describe('adaptiveChatCompletion', () => {
 
     test('the budget bounds the WHOLE ladder: rungs stop when the clock runs out', async () => {
       // entry=0, attempt 1=0, check1=100, check2=120100, check3=250000
-      nowSpy([0, 0, 100, 120100, 250000]);
+      nowSpy([0, 0, 100, 100, 120100, 120100, 250000]);
       axios.post.mockResolvedValue(ok('', { finish: 'length', reasoning: 900, completion: 901 }));
       const body = { model: 'm', messages: [], max_tokens: 1500 };
       const r = await adaptiveChatCompletion({

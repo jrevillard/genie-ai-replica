@@ -50,6 +50,9 @@ const FRONTMATTER_SUMMARY_COLLECTION = 'okf_repositories_frontmatter_summary';
 const IS_FRONTMATTER_COLLECTION_RETIRED = true;
 
 const VALID_FIELDS = ['topic', 'entity', 'scope', 'forbidden', 'summary', 'keyword'];
+// The sample-size default the operator knob (OKF_FRONTMATTER_SAMPLE_N) and the
+// validation sample both fall back to when unset or unparseable.
+const DEFAULT_SAMPLE_N = 400;
 // FIELD_RANGES — soft target ranges, NOT hard validation caps.
 //
 // Per David 2026-10-08: tags must be sufficient to semantically describe
@@ -399,7 +402,8 @@ function normalizeTag(s) {
 // NAMES but no subject material, so it could only invent. The quota is now
 // a flat per-label allowance (never proportional: a proportional quota hands
 // the dominant label most of the budget, which is the exact failure we are
-// fixing), and the total budget is perLabel × labelCount under a hard cap.
+// fixing), and the total is bounded by the caller's ROW budget
+// (OKF_FRONTMATTER_SAMPLE_N, #3035) and by the prompt character budget.
 function buildSuggestContext(groups, n, perLabelRows = 4, rowBudget = Infinity) {
   const usable = (groups || []).filter((g) => g && (g.total || 0) > 0);
   // Histogram: biggest subject first, alphabetical tie-break (deterministic).
@@ -425,13 +429,14 @@ function buildSuggestContext(groups, n, perLabelRows = 4, rowBudget = Infinity) 
   // budget. The starting label rotates each round, so a cap that cuts a round
   // short spreads the loss across labels instead of always starving the
   // smallest ones (the tail the sample exists to show).
+  const rowCap = Math.min(n, rowBudget);
   let offset = 0;
-  while (progress && concepts.length < rowBudget) {
+  while (progress && concepts.length < rowCap) {
     progress = false;
     for (let i = 0; i < ordered.length; i += 1) {
       const g = ordered[(offset + i) % ordered.length];
       const quota = quotas.get(g.label) || 0;
-      if (concepts.length >= Math.min(n, rowBudget)) break;
+      if (concepts.length >= rowCap) break;
       const already = concepts.filter((c) => c._sample_label === g.label).length;
       if (already < quota && already < (g.sample || []).length) {
         const row = { ...g.sample[already], _sample_label: g.label };
@@ -1128,7 +1133,7 @@ function createFrontmatterService(deps) {
       // Same validation as the env knob's wiring: a non-positive / non-finite
       // value falls back to the deployment value rather than reaching the
       // AQL as a meaningless cap.
-      const requestedSampleN = positiveIntOr(o.sampleN, positiveIntOr(sampleN, 400));
+      const requestedSampleN = positiveIntOr(o.sampleN, positiveIntOr(sampleN, DEFAULT_SAMPLE_N));
       const { groups } = await sampleConceptsFromRepo(repoId, requestedSampleN);
       // 1-8g-n: the builder's second arg is the PROMPT BUDGET (chars), not a
       // row count — the row count is now derived from the label surface and
@@ -1408,7 +1413,7 @@ function createFrontmatterService(deps) {
       const validationDurationMs = requestedBudgetMs === null ? VALIDATE_DEFAULT_BUDGET_MS : requestedBudgetMs;
       const deadline = enteredAt + validationDurationMs;
       const pct = Number.isFinite(validateSamplePct) && validateSamplePct > 0 ? validateSamplePct : 0;
-      const safeSampleN = positiveIntOr(sampleN, 400);
+      const safeSampleN = positiveIntOr(sampleN, DEFAULT_SAMPLE_N);
       const fetchN = Math.max(
         VALIDATE_MIN_SAMPLE,
         Math.min(VALIDATE_MAX_SAMPLE, Math.min(safeSampleN, Math.ceil(safeSampleN * pct)))
@@ -1994,6 +1999,7 @@ module.exports = {
   FRONTMATTER_COLLECTION,
   FRONTMATTER_SUMMARY_COLLECTION,
   FIELD_RANGES,
+  DEFAULT_SAMPLE_N,
   routingFloorVerdict,
   _internals
 };

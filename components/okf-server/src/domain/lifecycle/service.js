@@ -1251,10 +1251,13 @@ function createLifecycle({
                 { ...suggested, _approved: approved },
                 { actor, version: bundle.bundle_version }
               );
+              // The counts come from the SAME verdict the gate above used, so
+              // the log can never disagree with what was enforced (#3032).
+              const approvedFloor = routingFloorVerdict(suggested);
               logger.info('[OKF-PUBLISH] auto-suggested + auto-approved frontmatter', {
                 repo_id: repoId,
-                topic: Array.isArray(suggested.topic) ? suggested.topic.length : 0,
-                forbidden: Array.isArray(suggested.forbidden) ? suggested.forbidden.length : 0
+                topic: approvedFloor.topicCount,
+                forbidden: approvedFloor.forbiddenCount
               });
               // 4a. Story 1.7a — same head build as the supplied path
               //     (see comment block above). Best-effort.

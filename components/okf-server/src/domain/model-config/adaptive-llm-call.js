@@ -144,24 +144,23 @@ function createAdaptiveLlmCall({ post: transport, logger }) {
     const startMs = Date.now();
     const deadline = Number.isFinite(budgetMs) ? startMs + Math.max(0, budgetMs) : null;
 
-    const post = () => transport(url, body, { headers, timeout });
-    // Layer 1's wire call (#3034): with a caller budget, EVERY POST spends
-    // only what the deadline has left. The negotiation loop can post several
-    // times (one per rejected param), and the timeout captured at entry
-    // bounds one POST, not the loop — a slow 400 followed by a hung retry
-    // would hold the wire for a multiple of the granted budget. With nothing
-    // left, the retry is refused instead of posted with a 1 ms clock (which
-    // would surface as a timeout error, hiding the honest budget exhaustion).
-    const postNegotiating = (isRetry) => {
-      if (deadline == null) return post();
+    // The ONE wire call of both layers. With a caller budget it spends only
+    // what the deadline has left (#3034): the negotiation loop can post
+    // several times (one per rejected param), and a clock captured at entry
+    // bounds one POST, not the loop. A RETRY also needs a usable clock, not
+    // merely a positive one: a 5 ms POST is a guaranteed transport timeout
+    // that would mask the budget exhaustion, so retrying callers pass
+    // MIN_USEFUL_BUDGET_MS as their floor. The first attempt passes 1 (its
+    // grant is the caller's own bound) and so does a rung (the gate above it
+    // already clamped the rung clock to the deadline). Budget exhaustion
+    // carries its OWN error code, never a transport one: the rung's
+    // absorb rule (timeouts only) must not swallow it.
+    const postAttempt = (minRemainingMs = 1) => {
+      if (deadline == null) return transport(url, body, { headers, timeout });
       const remaining = deadline - Date.now();
-      // A retry needs a usable clock, not merely a positive one: a 5 ms POST
-      // is a guaranteed axios timeout, which would mask the budget
-      // exhaustion as a transport error. The FIRST attempt only needs a
-      // positive remainder (its grant is the caller's own bound).
-      if (remaining <= 0 || (isRetry && remaining < MIN_USEFUL_BUDGET_MS)) {
+      if (remaining < minRemainingMs) {
         const err = new Error(`adaptive LLM call exhausted its ${budgetMs}ms budget before the next attempt`);
-        err.code = 'ECONNABORTED';
+        err.code = 'ADAPTIVE_BUDGET_EXHAUSTED';
         throw err;
       }
       return transport(url, body, { headers, timeout: Math.min(timeout, remaining) });
@@ -183,7 +182,7 @@ function createAdaptiveLlmCall({ post: transport, logger }) {
     let bareRoundUsed = false;
     for (let round = 0; round <= OPTIONAL_PARAMS.length + 2; round += 1) {
       try {
-        resp = await postNegotiating(round > 0);
+        resp = await postAttempt(round === 0 ? 1 : MIN_USEFUL_BUDGET_MS);
         break;
       } catch (e) {
         if (statusOf(e) !== 400) throw e;
@@ -257,7 +256,7 @@ function createAdaptiveLlmCall({ post: transport, logger }) {
       });
       body.max_tokens = raised;
       try {
-        resp = await post();
+        resp = await postAttempt();
       } catch (e) {
         // A rung that times out must not throw away the starved answer
         // already in hand: its partial content feeds the caller's JSON-repair

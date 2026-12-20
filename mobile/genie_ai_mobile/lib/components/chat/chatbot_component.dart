@@ -2753,21 +2753,6 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         widget.onRelatedDocumentsUpdate(_relatedDocuments);
       }
     } catch (e) {
-=======
-      setState(() {
-        _isLoading = false;
-        final Map<String, dynamic>? user =
-            insertAt != null &&
-                insertAt > 0 &&
-                insertAt - 1 < _messages.length &&
-                _messages[insertAt - 1]['role'] == 'user'
-            ? _messages[insertAt - 1]
-            : _lastUserMessage();
-        final carried = user?['_staleHalves'];
-        if (carried is List && carried.isNotEmpty) user!['isError'] = true;
-      });
-      NotificationService.error(_failureMessage(e));
->>>>>>> 75fc24361 (fix(web,mobile): address global review round 2 for retry cleanup and indicators)
       debugPrint("[CHATBOT] Send error: $e");
       if (!mounted || seq != _loadSeq) return;
       if (!answerCommitted) _failOpenTurn(e, insertAt: insertAt);
@@ -3417,13 +3402,6 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     final index = _messages.indexOf(message);
     if (index < 0) return null;
     for (int i = index - 1; i >= 0; i--) {
-      if (_messages[i]['role'] == 'user') return _messages[i];
-    }
-    return null;
-  }
-
-  Map<String, dynamic>? _lastUserMessage() {
-    for (int i = _messages.length - 1; i >= 0; i--) {
       if (_messages[i]['role'] == 'user') return _messages[i];
     }
     return null;

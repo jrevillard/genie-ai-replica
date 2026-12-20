@@ -2263,6 +2263,40 @@ describe('ChatBotComponent', () => {
       expect(payload.context.serviceLabels).toEqual(['Label2']);
     });
 
+    it('a retry of a restored interrupted turn re-asks the preceding user message content (#2990)', async () => {
+      const chatHistoryService = require('../../services/chatHistoryService');
+      chatHistoryService.getConversation.mockResolvedValueOnce({
+        _key: 'conv-1',
+        messages: [
+          { _key: 'm-u', sender: 'user', content: 'the restored question' },
+          {
+            _key: 'm-b',
+            sender: 'assistant',
+            content: 'partial ans',
+            queryId: 'q-9',
+            metadata: { answer_interrupted: true }
+          }
+        ]
+      });
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      await flushPromises();
+      await vm.loadExistingConversation('conv-1');
+      await flushPromises();
+      mockSubmitQueryStream.mockClear();
+
+      const failedIndex = vm.openMessages.findIndex((m) => m.sender === 'bot' && m.isError);
+      expect(failedIndex).toBeGreaterThan(0);
+      await vm.retryAnswer(failedIndex);
+
+      // The restored turn has no _query; the retry falls back to the
+      // preceding user message's content instead of sending undefined.
+      expect(mockSubmitQueryStream).toHaveBeenCalledTimes(1);
+      expect(capturedQueryData.userQuestion).toBe('the restored question');
+      expect(vm.openMessages.map((m) => m.sender)).toEqual(['user', 'bot']);
+      wrapper.unmount();
+    });
+
     it('a retry deletes the saved halves of the failed turn from the server (#2983)', async () => {
       const wrapper = createChatBotWrapper();
       const vm = wrapper.vm;

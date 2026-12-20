@@ -3155,11 +3155,14 @@ export default {
 
     async retryAnswer(index) {
       const msg = this.openMessages[index];
-      const q = msg._query;
       // The failed turn is its question plus the failed answer — replaced,
       // not stacked. The visible text lives on the user turn being dropped.
       const before = this.openMessages[index - 1];
       const dropUser = before && before.sender === 'user';
+      // A restored turn carries no _query (the save persisted the visible
+      // text, not the wire query): re-ask the preceding user message's
+      // content, the same fallback as the mobile twin.
+      const q = msg._query ?? (dropUser ? before.content : undefined);
       const display = dropUser ? before.content : q;
       // The question's own scope, stamped at send time, is what the re-ask
       // must ride: the composer may have moved on since the failure (a

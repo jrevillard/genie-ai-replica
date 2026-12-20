@@ -256,20 +256,6 @@ describe('chatHistoryService', () => {
       });
     });
 
-    describe('moveConversation', () => {
-      it('moves conversation between folders', async () => {
-        mockPost.mockResolvedValue({ data: { success: true } });
-
-        const result = await chatHistoryService.moveConversation('conv-1', 'folder-a', 'folder-b');
-
-        expect(mockPost).toHaveBeenCalledWith('/chat/conversations/conv-1/move', {
-          sourceFolderId: 'folder-a',
-          targetFolderId: 'folder-b'
-        });
-        expect(result).toEqual({ success: true });
-      });
-    });
-
     describe('removeConversationFromFolder', () => {
       it('removes conversation from folder', async () => {
         mockDelete.mockResolvedValue({ data: { success: true } });

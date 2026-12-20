@@ -28,7 +28,9 @@ jest.mock('../shared-lib/db-connection-service', () => {
   const mockDb = require('./mocks/arango-mock').createMockDb();
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
-jest.mock('../services/audit-service', () => ({ writeAudit: jest.fn().mockResolvedValue(null) }));
+jest.mock('../src/domain/audit/service', () => ({
+  createAuditService: () => ({ writeAudit: jest.fn().mockResolvedValue(null) })
+}));
 jest.mock('../services/graph-lifecycle-service', () => ({
   renameForRepoNameChange: jest.fn().mockResolvedValue('OK_new-name_v1'),
   promoteGraph: jest.fn(),

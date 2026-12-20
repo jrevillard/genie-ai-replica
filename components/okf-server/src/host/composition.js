@@ -29,9 +29,6 @@ const { createLlmWindowService } = require('../domain/model-config/llm-window-se
 // that consume them — see the load-hygiene note above. Each is a lazy Proxy
 // itself, so requiring it at factory-call time is the same first-touch
 // moment the legacy wiring had.
-const scopeAuthz = () => require('../../services/scope-authz-service');
-const aclGate = () => require('../../services/access-control-service');
-const auditService = () => require('../../services/audit-service');
 // D4 (#2711): the repository surface's shims — same lazy-accessor doctrine.
 // Each is a lazy Proxy itself; requiring it at factory-call time is the
 // same first-touch moment the legacy wiring had.
@@ -40,10 +37,7 @@ const conceptMetaService = () => require('../../services/concept-meta-service');
 const piiService = () => require('../../services/pii-service');
 const ingestService = () => require('../../services/ingest-service');
 const lifecycleService = () => require('../../services/lifecycle-service');
-const bundleExportService = () => require('../../services/bundle-export-service');
 const conformanceService = () => require('../../services/conformance-service');
-const docRepoClient = () => require('../../services/doc-repo-client');
-const typeInference = () => require('../../services/type-inference-service');
 const crawlConversionService = () => require('../../services/crawl-conversion-service');
 // ── D5b fresh compositions (the wave-1 wires) ────────────────────────────
 // head-suite: the domain factories' closure state (in-flight Maps, cancel
@@ -523,18 +517,161 @@ function evaluationContextService() {
   return _evalCtx;
 }
 const authzResolverSvc = () => require('../../services/authz-resolver-service');
-const retrievalConfigSvc = () => require('../../services/retrieval-config-service');
 const edgeSvc = () => require('../../services/edge-service');
 const safeFrontmatterSvc = () => require('../adapters/frontmatter/safe-frontmatter');
-const graphRetractSvc = () => require('../../services/graph-retract-service');
-const backingFileSvc = () => require('../../services/backing-file-service');
+
+// ── D5g (#2711): the first ten wires compose FRESH (byte-parity to the
+// deleted shims' build(); the getters above call THESE now). The sibling
+// legs read through the same getters the D5f rewires introduced — with the
+// shims gone, those getters ARE the fresh composers.
+function aclGate() {
+  return require('../domain/access/acl-gate'); // pure domain re-export (the deleted facade was byte-identical)
+}
+function typeInference() {
+  return require('../domain/repository/type-inference'); // pure domain re-export
+}
+let _scopeAuthz = null;
+function scopeAuthz() {
+  if (!_scopeAuthz) {
+    _scopeAuthz = require('../domain/access/scope-authz').createScopeAuthz({ logger, env: process.env });
+  }
+  return _scopeAuthz;
+}
+let _auditSvc = null;
+function auditService() {
+  if (!_auditSvc) {
+    const { trace, context } = require('@opentelemetry/api');
+    const dbService = require('../../shared-lib/db-connection-service');
+    const { createAuditStore } = require('../adapters/arangodb/audit-store');
+    _auditSvc = require('../domain/audit/service').createAuditService({
+      store: createAuditStore({ getDb: () => dbService.getConnection('default') }),
+      logger,
+      withSpan,
+      clock: () => new Date(),
+      readTraceId: () => {
+        const activeSpan = trace.getSpan(context.active());
+        return activeSpan ? activeSpan.spanContext().traceId : null;
+      }
+    });
+  }
+  return _auditSvc;
+}
+let _serviceToken = null;
+function serviceTokenSvc() {
+  if (!_serviceToken) {
+    const axios = require('axios');
+    const https = require('https');
+    const { createClientCredentialsMinter } = require('../../shared-lib/client-credentials');
+    _serviceToken = require('../domain/service-token/client').createServiceTokenClient({
+      env: process.env,
+      config: () => require('./config'),
+      logger,
+      createMinter: createClientCredentialsMinter,
+      transport: require('../adapters/http/token-transport').createTokenTransport({
+        axiosImpl: axios,
+        env: process.env,
+        httpsAgentFactory: (opts) => new https.Agent(opts)
+      })
+    });
+  }
+  return _serviceToken;
+}
+let _docRepo = null;
+function docRepoClient() {
+  if (!_docRepo) {
+    _docRepo = require('../adapters/doc-repo/client').createDocRepoClient({
+      authedAxios: serviceTokenSvc().authedAxios,
+      config: require('./config')
+    });
+  }
+  return _docRepo;
+}
+let _bundleExport = null;
+function bundleExportService() {
+  if (!_bundleExport) {
+    const dbService = require('../../shared-lib/db-connection-service');
+    const AdmZip = require('adm-zip');
+    const domain = require('../domain/bundle-export/service');
+    const svc = domain.createBundleExport({
+      rows: require('../adapters/arangodb/bundle-rows').createBundleRows({
+        getDb: () => dbService.getConnection('default')
+      }),
+      authedAxios: serviceTokenSvc().authedAxios,
+      config: require('./config'),
+      logger,
+      withSpan,
+      zipFactory: () => new AdmZip(),
+      stringify: require('../adapters/frontmatter/safe-frontmatter').stringify,
+      versionedGraphName: graphLifecycleService().versionedGraphName,
+      slugFor: require('../domain/repository/slug').slugFor,
+      linkBundle: (...args) => versionService().linkBundleToVersion(...args)
+    });
+    Object.assign(svc, { ExportError: domain.ExportError });
+    _bundleExport = svc;
+  }
+  return _bundleExport;
+}
+let _backingFile = null;
+function backingFileSvc() {
+  if (!_backingFile) {
+    const dbService = require('../../shared-lib/db-connection-service');
+    _backingFile = require('../domain/backing-file/service').createBackingFileService({
+      store: require('../adapters/arangodb/backing-file-store').createBackingFileStore({
+        getDb: () => dbService.getConnection('default')
+      }),
+      logger,
+      withSpan,
+      authedAxios: serviceTokenSvc().authedAxios,
+      config: require('./config')
+    });
+  }
+  return _backingFile;
+}
+let _graphRetract = null;
+function graphRetractSvc() {
+  if (!_graphRetract) {
+    const dbService = require('../../shared-lib/db-connection-service');
+    _graphRetract = require('../domain/graph-retract/service').createGraphRetract({
+      store: require('../adapters/arangodb/graph-retract-store').createGraphRetractStore({
+        getDb: () => dbService.getConnection('default')
+      }),
+      audit: auditService(),
+      logger,
+      withSpan,
+      workingGraphName: graphLifecycleService().workingGraphName,
+      slugFor: require('../domain/repository/slug').slugFor
+    });
+  }
+  return _graphRetract;
+}
+let _retrievalConfig = null;
+function retrievalConfigSvc() {
+  if (!_retrievalConfig) {
+    const dbService = require('../../shared-lib/db-connection-service');
+    const config = require('./config');
+    _retrievalConfig = require('../domain/retrieval-config/service').createRetrievalConfig({
+      store: require('../adapters/arangodb/retrieval-config-store').createRetrievalConfigStore({
+        getDb: () => dbService.getConnection('default')
+      }),
+      authz: { deriveReadAuthz: scopeAuthz().deriveReadAuthz, baseWithinMode: scopeAuthz().baseWithinMode },
+      filterServingByAcl: aclGate().filterServingByAcl,
+      audit: auditService(),
+      validator: require('./http/validators/retrieval-config-validator'),
+      workingGraphName: graphLifecycleService().workingGraphName,
+      retrievalEnv: config.retrieval,
+      logger,
+      withSpan,
+      nowIso: () => require('luxon').DateTime.now().toUTC().toISO()
+    });
+  }
+  return _retrievalConfig;
+}
 
 const arangoErrors = () => require('../../services/arango-errors');
 // D5c (#2711): the wave-2 accessors — authz-resolver (#2629's dep surfaced)
 // and retrieval-config. The six wave-2 wires compose FRESH below.
 const frontmatterService = () => require('../../services/frontmatter-service');
 const modelConfigSvc = () => require('../../services/model-config-service');
-const serviceTokenSvc = () => require('../../services/service-token');
 const adaptiveLlmCall = () => require('../../services/adaptive-llm-call');
 const convertersXlsx = () => require('../../services/converters/xlsxSheetConverter');
 const convertersCsv = () => require('../../services/converters/csvSheetConverter');

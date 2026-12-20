@@ -15,14 +15,16 @@ jest.mock('../shared-lib/db-connection-service', () => {
   const mockDb = require('./mocks/arango-mock').createMockDb();
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
-jest.mock('../services/audit-service', () => ({
-  writeAudit: jest.fn().mockResolvedValue(null),
-  listAuditLogsByAction: jest.fn().mockResolvedValue([])
+jest.mock('../src/domain/audit/service', () => ({
+  createAuditService: () => ({
+    writeAudit: jest.fn().mockResolvedValue(null),
+    listAuditLogsByAction: jest.fn().mockResolvedValue([])
+  })
 }));
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
-const auditService = require('../services/audit-service');
-const svc = require('../services/retrieval-config-service');
+const auditService = require('../src/host/composition').auditService;
+const svc = require('../src/host/composition').retrievalConfigService;
 const validator = require('../src/host/http/validators/retrieval-config-validator');
 
 function repoRow(overrides) {

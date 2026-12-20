@@ -32,17 +32,19 @@ jest.mock('../shared-lib/db-connection-service', () => {
   const mockDb = require('./mocks/arango-mock').createMockDb();
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
-jest.mock('../services/service-token', () => {
-  const get = jest.fn().mockResolvedValue({ data: { data: [] } });
-  const post = jest.fn().mockResolvedValue({ data: { file_id: 'file-new-1' } });
-  const patch = jest.fn().mockResolvedValue({});
-  const _delete = jest.fn().mockResolvedValue({});
-  return { __esModule: true, authedAxios: { get, post, patch, delete: _delete }, getServiceToken: jest.fn() };
-});
+jest.mock('../src/domain/service-token/client', () => ({
+  createServiceTokenClient: () => {
+    const get = jest.fn().mockResolvedValue({ data: { data: [] } });
+    const post = jest.fn().mockResolvedValue({ data: { file_id: 'file-new-1' } });
+    const patch = jest.fn().mockResolvedValue({});
+    const _delete = jest.fn().mockResolvedValue({});
+    return { __esModule: true, authedAxios: { get, post, patch, delete: _delete }, getServiceToken: jest.fn() };
+  }
+}));
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
-const { authedAxios } = require('../services/service-token');
-const service = require('../services/backing-file-service');
+const { authedAxios } = require('../src/host/composition').serviceToken;
+const service = require('../src/host/composition').backingFileService;
 
 const REPO = 'bali-0000-0000-0000-000000000001';
 const OTHER = 'other-0000-0000-0000-000000000002';

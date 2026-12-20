@@ -35,19 +35,13 @@ const KNOWN_HOST_LEGACY_IMPORTS = [
   // The host move's own edges onto the unmigrated services area — the
   // ratchet shrinks as the deferred-leaf wave dissolves them.
   'src/host/http/controllers/authz-resolver-controller.js -> services/authz-resolver-service',
-  'src/host/composition.js -> services/access-control-service',
-  'src/host/composition.js -> services/audit-service',
-  'src/host/composition.js -> services/scope-authz-service',
   'src/host/composition.js -> services/vllm-model-cache',
   'src/host/composition.js -> services/repository-service',
   'src/host/composition.js -> services/concept-meta-service',
   'src/host/composition.js -> services/pii-service',
   'src/host/composition.js -> services/ingest-service',
   'src/host/composition.js -> services/lifecycle-service',
-  'src/host/composition.js -> services/bundle-export-service',
   'src/host/composition.js -> services/conformance-service',
-  'src/host/composition.js -> services/doc-repo-client',
-  'src/host/composition.js -> services/type-inference-service',
   'src/host/composition.js -> services/crawl-conversion-service',
   'src/host/composition.js -> services/llm-curation-service',
   'src/host/composition.js -> services/parser-service',
@@ -55,18 +49,14 @@ const KNOWN_HOST_LEGACY_IMPORTS = [
   'src/host/composition.js -> services/graph-lifecycle-service',
   'src/host/composition.js -> services/arango-errors',
   'src/host/composition.js -> services/authz-resolver-service',
-  'src/host/composition.js -> services/retrieval-config-service',
   'src/host/composition.js -> services/frontmatter-service',
   'src/host/composition.js -> services/model-config-service',
-  'src/host/composition.js -> services/service-token',
   'src/host/composition.js -> services/adaptive-llm-call',
   'src/host/composition.js -> services/converters/xlsxSheetConverter',
   'src/host/composition.js -> services/converters/csvSheetConverter',
   'src/host/main.js -> services/crawl-conversion-service',
   'src/host/main.js -> services/pii-service',
-  'src/host/composition.js -> services/edge-service',
-  'src/host/composition.js -> services/graph-retract-service',
-  'src/host/composition.js -> services/backing-file-service'
+  'src/host/composition.js -> services/edge-service'
 ];
 // Non-literal requires (deliberate plugin-style loading of routes and
 // services by name) that exist under src today, one file per line. Shrinks
@@ -550,23 +540,18 @@ describe('architecture: import boundaries', () => {
   test('S1: the services/ barrel edges are exactly the wired shim set', () => {
     expect(gate.serviceBarrelEdges()).toEqual([
       'services/authz-resolver-service.js',
-      'services/backing-file-service.js',
-      'services/bundle-export-service.js',
       'services/concept-meta-service.js',
       'services/conformance-service.js',
       'services/crawl-conversion-service.js',
-      'services/doc-repo-client.js',
       'services/edge-service.js',
       'services/frontmatter-service.js',
       'services/graph-lifecycle-service.js',
-      'services/graph-retract-service.js',
       'services/ingest-service.js',
       'services/lifecycle-service.js',
       'services/llm-curation-service.js',
       'services/model-config-service.js',
       'services/pii-service.js',
       'services/repository-service.js',
-      'services/retrieval-config-service.js',
       'services/version-service.js'
     ]);
     const dir = fixture({ 'services/other.js': "require('../src/host/composition');\n" });

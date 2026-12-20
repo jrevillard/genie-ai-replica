@@ -13,12 +13,12 @@ jest.mock('../shared-lib/logger', () => ({
   logger: { info: jest.fn(), error: jest.fn(), warn: jest.fn(), debug: jest.fn() }
 }));
 
-const { getServiceToken, authedAxios } = require('../services/service-token');
+const { getServiceToken, authedAxios } = require('../src/host/composition').serviceToken;
 
 describe('service-token (client_credentials, cached, single-flight)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    require('../services/service-token')._resetForTesting();
+    require('../src/host/composition').serviceToken._resetForTesting();
     process.env.KC_OKF_SERVER_CLIENT_ID = 'okf-server';
     process.env.KC_OKF_SERVER_CLIENT_SECRET = 'test-secret';
     // The authedAxios egress allowlist validates origins against the SAME
@@ -77,7 +77,7 @@ describe('service-token (client_credentials, cached, single-flight)', () => {
       'https://192.168.18.16/auth/realms/genie/protocol/openid-connect/token'
     );
     // Failover still reaches the internal host when the public one is down.
-    require('../services/service-token')._resetForTesting();
+    require('../src/host/composition').serviceToken._resetForTesting();
     axios.post.mockClear(); // leg 2's calls only — leg 1's public mint already asserted
     axios.post.mockImplementation((url) =>
       url.startsWith('https://192.168.18.16/auth')
@@ -218,7 +218,7 @@ describe('service-token (client_credentials, cached, single-flight)', () => {
     const freshAxios = require('axios');
     freshAxios.post.mockResolvedValue({ data: { access_token: 'tok-cfg', expires_in: 3600 } });
     freshAxios.get.mockResolvedValue({ status: 200, data: {} });
-    const { authedAxios: freshAuthed } = require('../services/service-token');
+    const { authedAxios: freshAuthed } = require('../src/host/composition').serviceToken;
     await expect(freshAuthed.get('http://document-repository:3001/api/files/x')).resolves.toBeDefined();
     await expect(freshAuthed.get('http://169.254.169.254/latest/meta-data')).rejects.toThrow(
       /not the configured document repository/
@@ -261,7 +261,7 @@ describe('service-token (client_credentials, cached, single-flight)', () => {
       delete process.env.DATAPREP_URL;
       delete process.env.DOCUMENT_REPOSITORY_URL;
       jest.resetModules();
-      const fresh = require('../services/service-token');
+      const fresh = require('../src/host/composition').serviceToken;
       const freshConfig = require('../src/host/config');
       const dp = freshConfig.dataprep.url;
       const dr = freshConfig.documentRepository.url;

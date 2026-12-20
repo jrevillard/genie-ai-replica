@@ -6,12 +6,14 @@
 jest.mock('../shared-lib/logger', () => ({
   logger: { info: jest.fn(), error: jest.fn(), warn: jest.fn(), debug: jest.fn() }
 }));
-jest.mock('../services/audit-service', () => ({
-  writeAudit: jest.fn().mockResolvedValue(null)
+jest.mock('../src/domain/audit/service', () => ({
+  createAuditService: () => ({
+    writeAudit: jest.fn().mockResolvedValue(null)
+  })
 }));
 
 const { requireScope, requireRepoScope } = require('../src/host/http/middleware/require-scope');
-const { writeAudit } = require('../services/audit-service');
+const { writeAudit } = require('../src/host/composition').auditService;
 
 function mockRes() {
   const res = {};

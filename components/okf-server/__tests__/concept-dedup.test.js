@@ -5,7 +5,9 @@ jest.mock('../shared-lib/logger', () => ({
 }));
 jest.mock('../shared-lib/tracing', () => ({ withSpan: jest.fn((n, fn) => fn()) }));
 jest.mock('../shared-lib/db-connection-service', () => ({ getConnection: jest.fn() }));
-jest.mock('../services/audit-service', () => ({ writeAudit: jest.fn().mockResolvedValue({}) }));
+jest.mock('../src/domain/audit/service', () => ({
+  createAuditService: () => ({ writeAudit: jest.fn().mockResolvedValue({}) })
+}));
 jest.mock('../services/ingest-service', () => ({
   deleteConcept: jest.fn(async () => ({ meta: 1, chunks: 2, has_source: 1, links_to: 1, entity: 1 }))
 }));
@@ -120,7 +122,7 @@ describe('groupDuplicates (#2232 — detect before publish)', () => {
 
 describe('pruneDuplicates (#2232 — the cascade, one audit row per group)', () => {
   const { deleteConcept } = require('../services/ingest-service');
-  const { writeAudit } = require('../services/audit-service');
+  const { writeAudit } = require('../src/host/composition').auditService;
 
   test('prunes exactly the selection with the single-concept cascade, keeper untouched', async () => {
     const res = await service.pruneDuplicates('repo-1', {

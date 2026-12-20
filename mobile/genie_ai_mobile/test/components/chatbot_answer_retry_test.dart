@@ -74,6 +74,7 @@ class _RestoredRetryMockClient extends ChatbotMockClient {
 
   final List<StreamController<Uint8List>> controllers;
   final List<String> streamBodies = [];
+  final List<String> messageBodies = [];
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
@@ -87,6 +88,7 @@ class _RestoredRetryMockClient extends ChatbotMockClient {
       );
     }
     if (request.method == 'POST' && request.url.path.contains('/messages')) {
+      messageBodies.add((request as http.Request).body);
       return httpResponseJson(<String, dynamic>{'_id': 'm-saved'}, 201);
     }
     return super.send(request);
@@ -1041,14 +1043,14 @@ void main() {
     await tester.pumpAndSettle();
 
     await tapRetry(tester);
-    c2.add(
+    c1.add(
       frames([
         {'type': 'chunk', 'content': 'the new answer'},
         {'type': 'done', 'queryId': 'q-2'},
       ]),
     );
     // Not awaited: the done future waits for a listener to drain.
-    c2.close();
+    await c1.close();
     await tester.pumpAndSettle();
 
     // The removed halves left the server: the replacement is not saved,
@@ -1170,7 +1172,40 @@ void main() {
 
     // The old saved pair is the honest fallback: nothing was deleted.
     expect(mock.deletedPaths, isEmpty);
+
+    // The failed retry's replacement is not storable beside the fallback.
+    await chatKey.currentState!.saveConversation();
+    await tester.pumpAndSettle();
+    expect(mock.messageBodies, isEmpty);
   });
+
+  testWidgets(
+    'a clean stream EOF without a done frame keeps the saved halves',
+    (tester) async {
+      final c1 = StreamController<Uint8List>();
+      final c2 = StreamController<Uint8List>();
+      final mock = _RestoredDeletingMockClient(
+        tree,
+        controllers: [c1, c2],
+        conversationMessages: _savedInterruptedPair,
+      );
+      final chatKey = await mount(tester, mock);
+      await chatKey.currentState!.loadConversation('conv-1');
+      await tester.pumpAndSettle();
+
+      await tapRetry(tester);
+      c1.add(
+        frames([
+          {'type': 'chunk', 'content': 'partial replacement'},
+        ]),
+      );
+      await c1.close();
+      await tester.pumpAndSettle();
+
+      // No done frame: the replacement is not a successful, storable answer.
+      expect(mock.deletedPaths, isEmpty);
+    },
+  );
 
   testWidgets(
     'a later retry of the failed replacement deletes the original halves',
@@ -1249,6 +1284,10 @@ void main() {
     );
     await tester.pump();
     await tapRetry(tester);
+
+    // The in-flight indicator renders at the replaced turn, not off-screen
+    // at the transcript tail.
+    expect(find.byKey(const ValueKey('streaming-indicator')), findsOneWidget);
 
     final retryBody = jsonDecode(mock.streamBodies[2]) as Map<String, dynamic>;
     final retryMessages = retryBody['messages'] as List<dynamic>;

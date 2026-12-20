@@ -1350,13 +1350,15 @@ export default {
       handler() {
         const last = this.openMessages.at(-1);
         if (this.isStreaming && last && last.isStreaming) this.scrollToBottom();
-        if (last && last.sender === 'bot' && last.isError && last.timestamp !== this._lastNotifiedErrorAt) {
-          this._lastNotifiedErrorAt = last.timestamp;
+        for (const msg of this.openMessages) {
+          if (!msg || msg.sender !== 'bot' || !msg.isError || this._notifiedErrors.has(msg)) continue;
+          this._notifiedErrors.add(msg);
           // The failure's reason was chosen by the store (refused request
           // vs. dead deployment vs. server prose); the key rides on the
-          // message so the notification renders in this view's locale.
+          // message so the notification renders in this view's locale. A
+          // mid-transcript failed retry notifies too, not only the tail.
           notificationService.error(
-            last.errorKey ? this.translate(last.errorKey) : this.translate('chatbot.streamingError')
+            msg.errorKey ? this.translate(msg.errorKey) : this.translate('chatbot.streamingError')
           );
         }
       }
@@ -1374,10 +1376,12 @@ export default {
 
   created() {
     // A failure restored from storage was already surfaced in the session
-    // it died in: seed the watcher's guard so the restored turn does not
+    // it died in: seed the watcher's set so the restored turn does not
     // re-notify on the first unrelated mutation after the reload.
-    const restored = this.openMessages.at(-1);
-    if (restored && restored.isError) this._lastNotifiedErrorAt = restored.timestamp;
+    this._notifiedErrors = new WeakSet();
+    for (const msg of this.openMessages) {
+      if (msg && msg.sender === 'bot' && msg.isError) this._notifiedErrors.add(msg);
+    }
     eventBus.$on('chat-deleted', (deletedChatId) => {
       // The in-flight window has conversationId nulled and the target in
       // currentChatId — the deleted chat must be recognised in both.
@@ -3065,7 +3069,10 @@ export default {
         isStreaming: true,
         translationFailed: false
       };
-      if (staleHalves.length) botMessage._staleHalves = staleHalves;
+      if (staleHalves.length) {
+        botMessage._staleHalves = staleHalves;
+        if (options.staleConversationId) botMessage._staleConversationId = options.staleConversationId;
+      }
       if (insertAt !== null) {
         this.$store.commit('conversation/insertMessages', [insertAt, [userMessage, botMessage]]);
       } else {
@@ -3139,7 +3146,6 @@ export default {
       if (this.currentChatId) {
         this.updateChatInHistory();
       }
-      return streamTarget;
     },
 
     openFeedbackDialog(index) {
@@ -3251,9 +3257,12 @@ export default {
       // the failed turn goes back (and nothing saved was deleted). Same
       // contract as the mobile twin's retry.
       let sent = false;
-      let replacement;
       try {
-        replacement = await this.sendMessageFromText(q, display, { insertAt: start, staleHalves: savedHalves });
+        await this.sendMessageFromText(q, display, {
+          insertAt: start,
+          staleHalves: savedHalves,
+          staleConversationId: conversationId
+        });
         sent = this.openMessages.length !== afterSplice;
       } finally {
         if (previous) this.installScope(previous);
@@ -3261,40 +3270,6 @@ export default {
         // duplicate it.
         if (!sent && this.openMessages.length === afterSplice) this.restoreTurn(start, removed);
       }
-      if (!sent) return;
-      if (savedHalves.length) {
-        this.deleteSavedHalvesWhenReplacementSucceeds(conversationId, replacement, savedHalves);
-      }
-    },
-
-    // Defer the stale pair's server deletion until the replacement turn
-    // completes successfully (#3000): a failed re-ask leaves the saved
-    // question and partial answer intact on the server. A pause keeps
-    // waiting — its resumed run completes the same turn later.
-    deleteSavedHalvesWhenReplacementSucceeds(conversationId, replacement, halves) {
-      if (!replacement || !halves.length) return;
-      const unwatch = this.$watch(
-        () => ({
-          settled: !replacement.isStreaming,
-          failed: Boolean(replacement.isError),
-          paused: Boolean(replacement.agentPause),
-          completed: replacement._streamCompleted === true
-        }),
-        (state) => {
-          if (!state.settled) return;
-          if (state.failed) {
-            unwatch();
-            delete replacement._streamCompleted;
-            return;
-          }
-          if (state.paused) return;
-          unwatch();
-          delete replacement._streamCompleted;
-          if (!state.completed) return;
-          delete replacement._staleHalves;
-          this.deleteSavedHalves(halves, conversationId);
-        }
-      );
     },
 
     // Persist ONE turn and record what the server said about it. The save
@@ -3315,25 +3290,6 @@ export default {
       const restored = [...this.openMessages];
       restored.splice(start, 0, ...removed);
       this.$store.commit('conversation/setMessages', restored);
-    },
-
-    // The saved halves of a retried turn are stale on the server: left
-    // alone, a reload brings the dead pair back beside the retry's answer
-    // (and its own Retry button). Best effort BY DESIGN: a failed deletion
-    // must not block the re-ask — the stale pair is the current, honest
-    // fallback. Unsaved halves exist only locally and are skipped.
-    deleteSavedHalves(halves, conversationId = this.conversationId) {
-      if (!conversationId) return;
-      const ids = halves.filter((half) => half && half.isSaved && half.serverId).map((half) => half.serverId);
-      // Chained, not parallel: every delete updates the conversation's stats
-      // document, and two concurrent writers of it make ArangoDB abort one.
-      ids.reduce(
-        (chain, id) =>
-          chain
-            .then(() => this.chatHistoryService.deleteMessage(conversationId, id))
-            .catch((error) => console.warn('[ChatBotComponent] Stale saved turn not deleted:', error)),
-        Promise.resolve()
-      );
     },
 
     // The composer's scope, as a plain snapshot: the category key plus the

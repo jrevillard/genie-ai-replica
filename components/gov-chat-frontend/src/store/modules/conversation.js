@@ -132,6 +132,23 @@ function markEntryInterrupted(entry, target) {
   }
 }
 
+// Best effort BY DESIGN: a failed deletion must not block the retry — the
+// stale pair stays the honest fallback. Chained, not parallel: every delete
+// updates the conversation's stats document, and two concurrent writers of
+// it make ArangoDB abort one. Driven from the stream's done frame so the
+// cleanup survives the chat view unmounting while the retry streams.
+function deleteStaleSavedHalves(halves, conversationId) {
+  if (!conversationId) return;
+  const ids = (halves || []).filter((half) => half && half.isSaved && half.serverId).map((half) => half.serverId);
+  ids.reduce(
+    (chain, id) =>
+      chain
+        .then(() => chatHistoryService.deleteMessage(conversationId, id))
+        .catch((error) => console.warn('[conversation] Stale saved turn not deleted:', error)),
+    Promise.resolve()
+  );
+}
+
 // The reload twin of the live-path marker read (#2830): a truncated answer
 // PERSISTS as a complete turn whose metadata carries the backend's
 // `answer_interrupted` honesty marker — the conversation-load route serves
@@ -454,7 +471,6 @@ const mutations = {
     // longer shows, so nothing here is reset and the open turn stays untouched.
     if (!target) return;
     delete target.agentPause;
-    delete target._streamCompleted;
     target.isStreaming = true;
     target.isError = false;
     target.content = '';
@@ -497,11 +513,23 @@ const mutations = {
     // deciding it writes the resumed answer into the newer turn's
     // placeholder.
     const holder = pauseHolder(entry.messages);
-    if (holder) delete holder.agentPause;
+    if (holder) {
+      const stale = holder._staleHalves;
+      delete holder.agentPause;
+      // A paused in-place retry abandoned by a new send must not become a
+      // storable turn beside the stale pair still on the server.
+      if (Array.isArray(stale) && stale.length) {
+        holder.isStreaming = false;
+        holder.isError = true;
+        holder.errorKey = 'chatbot.streamingError';
+        markTriggeringQuestion(entry.messages, entry.messages.indexOf(holder));
+      }
+    }
   }
 };
 
 import chatbotService from '../../services/chatbotService';
+import chatHistoryService from '../../services/chatHistoryService';
 import documentFileService from '../../services/documentFileService';
 import conceptService from '../../services/conceptService';
 import { fetchOkfConcept, okfConceptTitle } from '../../utils/document-opener';
@@ -763,11 +791,21 @@ function streamHandlers({ commit, state, dispatch }, targetOf, ownsConversation 
       const target = targetOf();
       commit('finishStream', { queryId: data.queryId, target, owns: ownsLiveTarget() });
       if (data.queryId) commit('setLastBotProperty', ['queryId', data.queryId, target]);
-      // A paused run's done settles its stream without succeeding: the
-      // marker arms only once a resumed run completes without a pause case.
+      // The replacement succeeded: the stale saved halves leave the server
+      // only now (#3000). A paused run waits — its resumed run's done
+      // completes the same target later.
       const resolvedTarget = turnMessage(state, target);
-      if (resolvedTarget && resolvedTarget.sender === 'bot' && resolvedTarget._staleHalves) {
-        commit('setLastBotProperty', ['_streamCompleted', !resolvedTarget.agentPause, target]);
+      if (
+        resolvedTarget &&
+        resolvedTarget.sender === 'bot' &&
+        resolvedTarget._staleHalves &&
+        !resolvedTarget.agentPause
+      ) {
+        const halves = resolvedTarget._staleHalves;
+        const conversationId = resolvedTarget._staleConversationId ?? state.conversations[state.openId].conversationId;
+        delete resolvedTarget._staleHalves;
+        delete resolvedTarget._staleConversationId;
+        deleteStaleSavedHalves(halves, conversationId);
       }
       // The answer is complete either way; only its language is affected,
       // and only the message carries that — the status stays healthy.
@@ -1144,7 +1182,7 @@ export const STORAGE_KEY = 'genie.conversation.v1';
 // The message-scoped transient keys the persisted payload never carries.
 // ONE list: the next message-scoped transient joins here — one entry, not
 // a second inline strip.
-const PERSISTENCE_STRIPPED_MESSAGE_KEYS = ['agentPause', '_streamCompleted'];
+const PERSISTENCE_STRIPPED_MESSAGE_KEYS = ['agentPause', '_staleConversationId'];
 
 // The pause surface is transient by design (agentic-003, the reload
 // posture): the pause lives on the queries record and a paused turn's

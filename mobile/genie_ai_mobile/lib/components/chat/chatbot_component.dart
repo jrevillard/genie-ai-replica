@@ -113,6 +113,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   int _sendSeq = 0;
   bool _isLoading = false;
   bool _isStreaming = false;
+  String? _streamingPlaceholderId;
   // A pause decision POST is in flight: between the tap and the resumed
   // stream's opening the turn is still on screen and `_isStreaming` is
   // still false, so this flag is what closes the double-decision window
@@ -181,6 +182,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     setState(() {
       _isStreaming = false;
       _isLoading = false;
+      _streamingPlaceholderId = null;
       _resetAgentActivityLine();
     });
   }
@@ -684,6 +686,45 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         }
       }
     });
+  }
+
+  /// Whether the streaming placeholder is the transcript's last row: a
+  /// tail row may show the in-flight indicator at the end; an in-place
+  /// retry renders it inside the replaced turn instead.
+  bool get _streamTargetIsTail {
+    final id = _streamingPlaceholderId;
+    if (id == null || _messages.isEmpty) return true;
+    return _messages.last['id'] == id;
+  }
+
+  Widget _buildStreamingIndicator() {
+    final tokens = ThemeManager().tokens;
+    if (_agentLineActive) {
+      return AgentActivityLine(
+        status: _agentStatus,
+        operation: _agentOperation,
+      );
+    }
+    return Padding(
+      // The test handle the web declares on the same surface
+      // (streaming-indicator).
+      key: const ValueKey('streaming-indicator'),
+      padding: const EdgeInsets.symmetric(vertical: DsSpacing.md),
+      child: Row(
+        children: [
+          const CircularProgressIndicator(strokeWidth: 2),
+          const SizedBox(width: 12),
+          // The label flexes: the row's full width is the list's, and the
+          // localized strings clip on phone widths otherwise.
+          Expanded(
+            child: Text(
+              _isStreaming ? tr('chatbot.generating') : tr('chatbot.thinking'),
+              style: TextStyle(color: tokens.fg),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   /// The live hierarchy at locale=en — the label vocabulary the corpus
@@ -1878,6 +1919,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     };
     setState(() {
       _isStreaming = true;
+      _streamingPlaceholderId = streamingId;
       if (insertAt == null) {
         _messages.add(placeholder);
       } else {
@@ -1917,6 +1959,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
               : (message ?? '');
           msg['isError'] = true;
           if (errorKey != null) msg['errorKey'] = errorKey;
+          _markRetryQuestionFailed(msg);
         });
       }
 
@@ -2023,6 +2066,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
           }..removeWhere((key, value) => value == null);
           _stampWireQuery(msg);
           _stampInterruptedAnswer(msg);
+          if (msg['isError'] == true) _markRetryQuestionFailed(msg);
           // The turn's pause, beside the message's fields — the
           // card renders from it and the decision POST reads it.
           // It rides NO save vocabulary: the pause is live-SSE
@@ -2037,8 +2081,12 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
 
       // The replacement succeeded: only now do the stale saved halves
       // leave the server (#3000). An interrupted answer keeps the retry
-      // affordance and the fallback; a pause waits for its decision.
-      if (msg != null && msg['isError'] != true && turnPause == null) {
+      // affordance and the fallback; a pause waits for its decision; a
+      // clean EOF without a done frame is not a storable success.
+      if (msg != null &&
+          msg['isError'] != true &&
+          turnPause == null &&
+          streamQueryId != null) {
         _deleteStaleHalvesFor(_precedingUserOf(msg));
       }
 
@@ -2330,6 +2378,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
           errorMessage,
         );
       }
+      _markRetryQuestionFailed(errorMessage);
     });
     _scrollToBottom();
     _releaseStreamingState();
@@ -2625,7 +2674,8 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       // preceding user, not the last user of the whole transcript.
       _stampWireQuery(assistantMessage);
 
-      if (assistantMessage['isError'] != true) {
+      if (assistantMessage['isError'] != true &&
+          assistantMessage['queryId'] != null) {
         _deleteStaleHalvesFor(_precedingUserOf(assistantMessage));
       }
 
@@ -2638,6 +2688,15 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         widget.onRelatedDocumentsUpdate(_relatedDocuments);
       }
     } catch (e) {
+=======
+      setState(() {
+        _isLoading = false;
+        final user = _lastUserMessage();
+        final carried = user?['_staleHalves'];
+        if (carried is List && carried.isNotEmpty) user!['isError'] = true;
+      });
+      NotificationService.error(_failureMessage(e));
+>>>>>>> 75fc24361 (fix(web,mobile): address global review round 2 for retry cleanup and indicators)
       debugPrint("[CHATBOT] Send error: $e");
       if (!mounted || seq != _loadSeq) return;
       if (!answerCommitted) _failOpenTurn(e, insertAt: insertAt);
@@ -3287,6 +3346,23 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     return null;
   }
 
+  Map<String, dynamic>? _lastUserMessage() {
+    for (int i = _messages.length - 1; i >= 0; i--) {
+      if (_messages[i]['role'] == 'user') return _messages[i];
+    }
+    return null;
+  }
+
+  /// A failed replacement of a saved turn must not become storable beside
+  /// the original saved pair still kept on the server as the fallback.
+  void _markRetryQuestionFailed(Map<String, dynamic>? answer) {
+    final user = _precedingUserOf(answer);
+    final carried = user?['_staleHalves'];
+    if (user != null && carried is List && carried.isNotEmpty) {
+      user['isError'] = true;
+    }
+  }
+
   /// A failed retry carries the saved halves it could not delete yet on its
   /// user message; a successful replacement deletes them now (#3000).
   void _deleteStaleHalvesFor(Map<String, dynamic>? user) {
@@ -3810,47 +3886,20 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                   padding: const EdgeInsets.all(DsSpacing.md),
                   itemCount:
                       _messages.length +
-                      ((_isLoading || _isStreaming) && !_agentLineCollapsed
+                      ((_isLoading || _isStreaming) &&
+                              !_agentLineCollapsed &&
+                              _streamTargetIsTail
                           ? 1
                           : 0),
                   itemBuilder: (context, index) {
                     if (index == _messages.length &&
-                        (_isLoading || _isStreaming)) {
+                        (_isLoading || _isStreaming) &&
+                        _streamTargetIsTail) {
                       // The agent activity line: from the turn's first
                       // agent_activity frame it supersedes the legacy
                       // in-flight indicator; the collapse removed the slot
                       // entirely (never reached here).
-                      if (_agentLineActive) {
-                        return AgentActivityLine(
-                          status: _agentStatus,
-                          operation: _agentOperation,
-                        );
-                      }
-                      return Padding(
-                        // The test handle the web declares on the same
-                        // surface (streaming-indicator).
-                        key: const ValueKey('streaming-indicator'),
-                        padding: const EdgeInsets.symmetric(
-                          vertical: DsSpacing.md,
-                        ),
-                        child: Row(
-                          children: [
-                            const CircularProgressIndicator(strokeWidth: 2),
-                            const SizedBox(width: 12),
-                            // The label flexes: the row's full width is
-                            // the list's, and the localized strings clip
-                            // on phone widths otherwise.
-                            Expanded(
-                              child: Text(
-                                _isStreaming
-                                    ? tr('chatbot.generating')
-                                    : tr('chatbot.thinking'),
-                                style: TextStyle(color: tokens.fg),
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
+                      return _buildStreamingIndicator();
                     }
 
                     final msg = _messages[index];
@@ -3874,6 +3923,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                     // server error frame): the answer reads as errored, not
                     // as a normal "No response" success.
                     final bool isErrored = !isUser && msg['isError'] == true;
+                    final bool isStreamingMid =
+                        _streamingPlaceholderId != null &&
+                        !isUser &&
+                        msg['id'] == _streamingPlaceholderId &&
+                        !identical(_messages.last, msg);
 
                     return Align(
                       alignment: isUser
@@ -3963,6 +4017,9 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                             // the answer body when the frame carried one,
                             // and this row names the localized reason the
                             // body cannot (timeout, generic failure).
+                            if (isStreamingMid && !_agentLineCollapsed)
+                              _buildStreamingIndicator(),
+
                             if (isErrored && msg['errorKey'] is String)
                               Padding(
                                 padding: const EdgeInsets.only(

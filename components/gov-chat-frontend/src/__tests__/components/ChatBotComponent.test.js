@@ -2419,6 +2419,27 @@ describe('ChatBotComponent', () => {
       expect(chatHistoryService.deleteMessage).toHaveBeenCalledWith('conv-1', 'm-b');
     });
 
+    it('deletes the saved halves even when the view unmounts before the replacement completes (#3000)', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      const chatHistoryService = require('../../services/chatHistoryService');
+      chatHistoryService.deleteMessage.mockClear().mockResolvedValue({ deleted: true });
+      vm.$store.commit('conversation/setConversationId', 'conv-1');
+      vm.$store.commit('conversation/setMessages', [
+        { sender: 'user', content: 'saved question', isSaved: true, serverId: 'm-u' },
+        { sender: 'bot', content: '', _query: 'saved question', isError: true, isSaved: true, serverId: 'm-b' }
+      ]);
+
+      await vm.retryAnswer(1);
+      wrapper.unmount();
+      capturedCallbacks.onDone({ queryId: 'q-2' });
+      await flushPromises();
+      await flushPromises();
+
+      expect(chatHistoryService.deleteMessage).toHaveBeenCalledWith('conv-1', 'm-u');
+      expect(chatHistoryService.deleteMessage).toHaveBeenCalledWith('conv-1', 'm-b');
+    });
+
     it('a retry whose replacement stream fails keeps the saved halves on the server (#3000)', async () => {
       const wrapper = createChatBotWrapper();
       const vm = wrapper.vm;
@@ -2586,6 +2607,7 @@ describe('ChatBotComponent', () => {
       expect(replacement.isError).toBe(true);
       expect(replacement.isStreaming).toBe(false);
       expect(later.isError).toBeFalsy();
+      expect(mockNotificationError).toHaveBeenCalledWith(expect.stringContaining('streamingError'));
     });
 
     it('an undecidable pause on an in-place retry marks the inserted placeholder', async () => {
@@ -2686,6 +2708,10 @@ describe('ChatBotComponent', () => {
       await flushPromises();
 
       expect(chatHistoryService.deleteMessage).not.toHaveBeenCalled();
+      // The abandoned paused replacement is not storable beside the stale
+      // pair still on the server.
+      expect(vm.openMessages[0].isError).toBe(true);
+      expect(vm.openMessages[1].isError).toBe(true);
     });
 
     it('an unexpected send error restores the failed pair', async () => {

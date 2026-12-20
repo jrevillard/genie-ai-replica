@@ -362,6 +362,12 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// predicate for the save loop and the unsaved-changes read.
   bool _isStorableTurn(Map<String, dynamic> msg) {
     if (msg['isError'] == true && !_isInterruptedAnswer(msg)) return false;
+    // A retry keeping the original saved pair as the server-side fallback
+    // must not save its replacement beside it; a paused turn never joins
+    // the conversation until its decision resumes to a completed answer.
+    final carried = msg['_staleHalves'];
+    if (carried is List && carried.isNotEmpty) return false;
+    if (msg['agentPause'] is Map) return false;
     return msg['role'] == 'user' || msg['queryId'] != null;
   }
 
@@ -2691,7 +2697,13 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
 =======
       setState(() {
         _isLoading = false;
-        final user = _lastUserMessage();
+        final Map<String, dynamic>? user =
+            insertAt != null &&
+                insertAt > 0 &&
+                insertAt - 1 < _messages.length &&
+                _messages[insertAt - 1]['role'] == 'user'
+            ? _messages[insertAt - 1]
+            : _lastUserMessage();
         final carried = user?['_staleHalves'];
         if (carried is List && carried.isNotEmpty) user!['isError'] = true;
       });

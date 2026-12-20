@@ -155,6 +155,27 @@ class _RestoredDeletingMockClient extends _RestoredRetryMockClient {
 }
 
 /// The live-turn twin: the retry-stream mock plus the DELETE capture.
+class _RestoredNonStreamingFailingMockClient extends ChatbotMockClient {
+  _RestoredNonStreamingFailingMockClient(
+    super.tree, {
+    super.conversationMessages,
+  });
+
+  final List<String> messageBodies = [];
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.method == 'POST' && request.url.path.endsWith('/api/queries')) {
+      return httpResponseJson(<String, dynamic>{'message': 'boom'}, 500);
+    }
+    if (request.method == 'POST' && request.url.path.contains('/messages')) {
+      messageBodies.add((request as http.Request).body);
+      return httpResponseJson(<String, dynamic>{'_id': 'm-saved'}, 201);
+    }
+    return super.send(request);
+  }
+}
+
 class _RetryDeletingMockClient extends _RetryStreamMockClient {
   _RetryDeletingMockClient(super.tree, super.controllers);
 
@@ -1204,6 +1225,101 @@ void main() {
 
       // No done frame: the replacement is not a successful, storable answer.
       expect(mock.deletedPaths, isEmpty);
+
+      await chatKey.currentState!.saveConversation();
+      await tester.pumpAndSettle();
+      expect(mock.messageBodies, isEmpty);
+    },
+  );
+
+  testWidgets('a paused retry is not storable beside the kept saved pair', (
+    tester,
+  ) async {
+    final c1 = StreamController<Uint8List>();
+    final c2 = StreamController<Uint8List>();
+    final mock = _RestoredDeletingMockClient(
+      tree,
+      controllers: [c1, c2],
+      conversationMessages: _savedInterruptedPair,
+    );
+    final chatKey = await mount(tester, mock);
+    await chatKey.currentState!.loadConversation('conv-1');
+    await tester.pumpAndSettle();
+
+    await tapRetry(tester);
+    c1.add(
+      frames([
+        {
+          'type': 'agent_pause',
+          'version': 1,
+          'pauseId': 'p-1',
+          'kind': 'approval',
+          'items': [
+            {
+              'tool': 'book_slot',
+              'label': 'Book the slot',
+              'argument_summary': '{}',
+              'risk': 'write',
+            },
+          ],
+          'options': <dynamic>[],
+          'mintedAt': 1.0,
+          'lifetimeS': 60,
+        },
+        {'type': 'done', 'queryId': 'q-paused'},
+      ]),
+    );
+    await c1.close();
+    await tester.pumpAndSettle();
+
+    expect(mock.deletedPaths, isEmpty);
+    await chatKey.currentState!.saveConversation();
+    await tester.pumpAndSettle();
+    expect(mock.messageBodies, isEmpty);
+  });
+
+  testWidgets(
+    'a failed non-streaming retry marks its own question, not a later one',
+    (tester) async {
+      final mock = _RestoredNonStreamingFailingMockClient(
+        tree,
+        conversationMessages: const [
+          {'_key': 'u-1', 'sender': 'user', 'content': 'failed old question'},
+          {
+            '_key': 'a-1',
+            'sender': 'assistant',
+            'content': 'partial answer',
+            'metadata': {'answer_interrupted': true},
+          },
+          {'_key': 'u-2', 'sender': 'user', 'content': 'later question'},
+          {'_key': 'a-2', 'sender': 'assistant', 'content': 'later answer'},
+        ],
+      );
+      final chatKey = GlobalKey<ChatBotComponentState>();
+      usePhoneSurface(tester);
+      mockChatbotConfigAsset(tester, config);
+      await pumpChatBot(
+        tester,
+        mock,
+        chatKey: chatKey,
+        queriesApi: QueriesApi(ApiClient()..client = mock),
+      );
+      await chatKey.currentState!.loadConversation('conv-1');
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(
+        find.text('Retry'),
+        -120,
+        scrollable: find.byType(Scrollable).first,
+        maxScrolls: 100,
+      );
+      await tester.pump();
+      await tapRetry(tester);
+      await tester.pumpAndSettle();
+
+      await chatKey.currentState!.saveConversation();
+      await tester.pumpAndSettle();
+      expect(mock.messageBodies, isEmpty);
     },
   );
 

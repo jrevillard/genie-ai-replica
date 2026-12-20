@@ -2440,6 +2440,26 @@ describe('ChatBotComponent', () => {
       expect(chatHistoryService.deleteMessage).toHaveBeenCalledWith('conv-1', 'm-b');
     });
 
+    it('an undecidable pause followed by done keeps the saved halves on the server', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      const chatHistoryService = require('../../services/chatHistoryService');
+      chatHistoryService.deleteMessage.mockClear().mockResolvedValue({ deleted: true });
+      vm.$store.commit('conversation/setConversationId', 'conv-1');
+      vm.$store.commit('conversation/setMessages', [
+        { sender: 'user', content: 'saved question', isSaved: true, serverId: 'm-u' },
+        { sender: 'bot', content: '', _query: 'saved question', isError: true, isSaved: true, serverId: 'm-b' }
+      ]);
+
+      await vm.retryAnswer(1);
+      capturedCallbacks.onAgentPause({});
+      capturedCallbacks.onDone({ queryId: 'q-x' });
+      await flushPromises();
+      await flushPromises();
+
+      expect(chatHistoryService.deleteMessage).not.toHaveBeenCalled();
+    });
+
     it('a retry whose replacement stream fails keeps the saved halves on the server (#3000)', async () => {
       const wrapper = createChatBotWrapper();
       const vm = wrapper.vm;

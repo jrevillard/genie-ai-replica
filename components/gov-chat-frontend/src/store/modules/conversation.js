@@ -799,7 +799,9 @@ function streamHandlers({ commit, state, dispatch }, targetOf, ownsConversation 
         resolvedTarget &&
         resolvedTarget.sender === 'bot' &&
         resolvedTarget._staleHalves &&
-        !resolvedTarget.agentPause
+        !resolvedTarget.isError &&
+        !resolvedTarget.agentPause &&
+        data.queryId
       ) {
         const halves = resolvedTarget._staleHalves;
         const conversationId = resolvedTarget._staleConversationId ?? state.conversations[state.openId].conversationId;

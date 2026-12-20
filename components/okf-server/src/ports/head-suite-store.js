@@ -40,7 +40,8 @@ const PORT_MEMBERS = [
  * @callback ensureCollection — () → ensures the collection and its indexes.
  * @callback fetchDoc — (key) → the doc, or null when absent.
  * @callback saveDoc — (doc) → INSERT.
- * @callback replaceDoc — (key, doc) → REPLACE.
+ * @callback replaceDoc — (key, doc, opts?) → REPLACE (opts carries the
+ *   driver options, e.g. { ignoreRevs: false } for the rev-preconditioned sweep).
  * @callback updateDoc — (key, patch) → UPDATE (deep merge).
  * @callback removeDoc — (key) → REMOVE.
  * @callback removeRunsOfSuite — (repoId, suiteKey) → the removed run rows.

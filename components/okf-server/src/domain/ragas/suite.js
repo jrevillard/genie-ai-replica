@@ -5323,9 +5323,13 @@ function createRagasSuite({
       for (const r of rows) {
         if (liveKeys.has(r._key) || rescoreKeys.has(r._key)) continue;
         if (await sidecarJobIsLive(r.sidecar_job_id)) continue;
+        // The doc may vanish between the listing and the read (a user delete):
+        // fetchDoc answers null, and spreading null would write a hollow doc.
+        const fresh = await store.fetchDoc(r._key);
+        if (!fresh) continue;
         await store
           .replaceDoc(r._key, {
-            ...(await store.fetchDoc(r._key)),
+            ...fresh,
             status: 'failed',
             error: { code: 'RUN_INTERRUPTED', message: 'interrupted by a server restart — start a new run' }
           })
@@ -5342,9 +5346,11 @@ function createRagasSuite({
       let sweptExplain = 0;
       for (const r of explainRows) {
         if (liveExplainKeys.has(r._key)) continue;
+        const fresh = await store.fetchDoc(r._key);
+        if (!fresh) continue;
         await store
           .replaceDoc(r._key, {
-            ...(await store.fetchDoc(r._key)),
+            ...fresh,
             status: 'failed',
             error: {
               code: 'EXPLAIN_INTERRUPTED',

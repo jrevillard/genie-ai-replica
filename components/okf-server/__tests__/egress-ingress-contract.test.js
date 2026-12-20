@@ -85,17 +85,17 @@ function harvestAuthedAxiosCallSites(dir, acc = []) {
 }
 
 const callSites = harvestAuthedAxiosCallSites(ROOT);
-// docRepoUrl() is the domain's injected thunk for the same origin:
-// services/pii-service.js wires it to src/host/config's
-// documentRepository.url. The runtime guard (assertAllowedUrl) still
-// rejects any origin that is not the configured pair.
-const BASE_MARKERS = ['${config.documentRepository.url}', '${config.dataprep.url}', '${docRepoUrl()}'];
+// The runtime guard (assertAllowedUrl) still rejects any origin that is
+// not the configured pair.
+const BASE_MARKERS = ['${config.documentRepository.url}', '${config.dataprep.url}'];
 
 describe('egress contract: every authedAxios call targets a configured internal service (#1358)', () => {
   test('the sweep is not vacuous — the drain call sites are all seen', () => {
     // The doc-repo calls consolidated into ONE adapter (wave W-A177), so the
-    // raw site count fell; the floor only guards against a vacuous sweep.
-    expect(callSites.length).toBeGreaterThanOrEqual(15);
+    // raw site count fell; the floor is the measured post-refactor count and
+    // only guards against a vacuous sweep (lower it deliberately when a
+    // refactor consolidates more sites).
+    expect(callSites.length).toBeGreaterThanOrEqual(18);
     const drain = callSites.filter((c) => /dataprep\.url/.test(c.url));
     expect(drain.length).toBeGreaterThanOrEqual(3); // probe, retract, ingest POST
     // The consolidated doc-repo adapter is swept too: it is where the

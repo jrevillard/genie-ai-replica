@@ -60,9 +60,10 @@ function createHeadSuiteStore({ getDb, logger }) {
       return db.collection(HEAD_TEST_RUNS_COLLECTION).save(doc);
     },
 
-    replaceDoc: async (key, doc) => {
+    replaceDoc: async (key, doc, opts) => {
       const db = await resolveDb();
-      return db.collection(HEAD_TEST_RUNS_COLLECTION).replace(key, doc);
+      const col = db.collection(HEAD_TEST_RUNS_COLLECTION);
+      return opts ? col.replace(key, doc, opts) : col.replace(key, doc);
     },
 
     updateDoc: async (key, patch) => {

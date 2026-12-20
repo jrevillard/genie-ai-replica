@@ -1083,7 +1083,7 @@ function createIngestService(deps) {
    *   1. Look up the doc-repo file by file_id (the frontend passes the file_id
    *      it tracked when the OKF repo was created; eventually we'll wire
    *      `files.okf_repo_id` to remove that contract — see #978 risk section).
-   *   2. Fetch the raw .md bytes from doc-repo via `authedAxios`.
+   *   2. Fetch the raw .md bytes from doc-repo via the doc-repo client.
    *   3. Delete all `okf_concepts_meta` rows for this repo + clear the per-repo
    *      graph collections (`OKF_<rid>_SOURCE`/`_ENTITY`/`_HAS_SOURCE`/`_LINKS_TO`)
    *      to avoid stale chunks re-referenced after split.

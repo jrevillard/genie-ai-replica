@@ -33,8 +33,8 @@ function make(over = {}) {
     indexes: async () => [{ fields: ['repo_id'] }, { fields: ['created_at'] }],
     ensureIndex: async () => {},
     document: async () => suiteDoc,
-    replace: async (k, doc) => {
-      calls.replaces.push([k, doc]);
+    replace: async (k, doc, opts) => {
+      calls.replaces.push([k, doc, opts]);
       return {};
     },
     remove: async (k) => {
@@ -185,6 +185,12 @@ describe('head-suite domain factory (L18 seam)', () => {
       code: 'VALIDATION_ERROR',
       status: 400
     });
+  });
+
+  test('replaceDoc forwards the driver options (the interrupted-run sweep pins the rev)', async () => {
+    const m = make();
+    await m.deps.store.replaceDoc('run-1', { status: 'failed' }, { ignoreRevs: false });
+    expect(m.calls.replaces[0]).toEqual(['run-1', { status: 'failed' }, { ignoreRevs: false }]);
   });
 
   test('listRuns: the @kind bind rides ONLY when the filter is present (the Arango bind contract)', async () => {

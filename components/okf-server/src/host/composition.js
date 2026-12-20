@@ -274,8 +274,8 @@ function producerService() {
 // D5a (#2711): validation and studio-draft compose FRESH — their shims
 // dissolved. validation's legs are the staying accessors; studio-draft
 // carries the sweep-throttle process state (_lastSweepAt) from the deleted
-// shim INTACT, and its two proxy-only members (ensureCollection,
-// maybeSweepStaleDrafts) land on the composed object.
+// shim INTACT, and its proxy-only member (maybeSweepStaleDrafts) lands on
+// the composed object.
 let _validation = null;
 function validationService() {
   if (!_validation) {

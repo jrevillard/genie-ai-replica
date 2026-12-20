@@ -1,9 +1,11 @@
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
-// Ensures the four OKF control-plane collections exist in the same ArangoDB
-// database as the graphs (ADR-okf-018), with app-layer indexes — via the SHARED
-// db-connection-service. Called once on boot (fire-and-forget — must NOT crash
-// boot if Arango is momentarily down; the shared service handles reconnection).
+// The OKF control-plane schema, in the same ArangoDB database as the graphs
+// (ADR-okf-018): the collection names and their app-layer index definitions.
+// Nothing here creates anything at runtime (#2457) - the migrate tier is the
+// only creator, and assertSchema DEMANDS the schema at boot: a missing
+// collection or index refuses the boot with its name instead of serving
+// half-working. The SHARED db-connection-service handles reconnection.
 
 const dbService = require('../../../shared-lib/db-connection-service');
 

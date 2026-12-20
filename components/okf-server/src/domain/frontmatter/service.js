@@ -1372,7 +1372,13 @@ function createFrontmatterService(deps) {
         });
       if (!chunks.length) return { validated: true, inconsistencies: [] };
       const completeChunks = chunks.filter((chunk) => !chunk.truncated);
-      const samplePool = completeChunks.length ? completeChunks : chunks;
+      const truncatedChunks = chunks.filter((chunk) => chunk.truncated);
+      // Prefer complete bodies only when enough of them exist to form a real
+      // sample; otherwise keep the truncated rows in the pool so the sample
+      // does not collapse to one chunk and anyTruncated still reports
+      // truncated_sample.
+      const samplePool =
+        completeChunks.length >= VALIDATE_MIN_SAMPLE ? completeChunks : [...completeChunks, ...truncatedChunks];
       const sampleCandidates = samplePool.slice(0, Math.min(samplePool.length, VALIDATE_MAX_SAMPLE));
       // Resolve the effective okf_tagging target once. DATAPREP_MAX_MODEL_LEN
       // is the shared operator-stated window for the DEPLOYMENT endpoint; an

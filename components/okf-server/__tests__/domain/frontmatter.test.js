@@ -818,7 +818,7 @@ describe('validateFrontmatter', () => {
     expect(out).toEqual({ validated: true, inconsistencies: [] });
   });
 
-  test('truncated store rows are skipped when a complete body exists', async () => {
+  test('truncated rows stay in the sample when fewer than five complete bodies exist', async () => {
     const bodies = [
       { body: 'x'.repeat(1500), truncated: true },
       { body: 'Complete body text about hypertension.', truncated: false }
@@ -831,8 +831,8 @@ describe('validateFrontmatter', () => {
     const svc = createFrontmatterService(makeDeps({ store: BODY_STORE(bodies), adaptiveChatCompletion: chat }));
     const out = await svc.validateFrontmatter('repo-ncd', { topic: ['urban-finance'] });
     expect(out.validated).toBe(false);
-    expect(out.inconsistencies).toEqual([expect.objectContaining({ tag: 'urban-finance' })]);
-    expect(out.unvalidated).toBeUndefined();
+    expect(out.inconsistencies).toEqual([]);
+    expect(out.unvalidated).toEqual([expect.objectContaining({ tag: 'urban-finance', reason: 'truncated_sample' })]);
   });
 
   test('twenty 500-character bodies keep the configured sample count', async () => {
@@ -867,7 +867,9 @@ describe('validateFrontmatter', () => {
     const out = await svc.validateFrontmatter('repo-ncd', { topic: ['urban-finance'] });
     const prompt = chat.mock.calls[0][0].body.messages[0].content;
     expect((prompt.match(/\[chunk \d+\]/g) || []).length).toBe(20);
+    expect(out.validated).toBe(false);
     expect(out.inconsistencies).toEqual([]);
+    expect(out.unvalidated).toEqual([expect.objectContaining({ tag: 'urban-finance', reason: 'truncated_sample' })]);
   });
 
   test('validation prompts include concept metadata so metadata-only tags can match', async () => {

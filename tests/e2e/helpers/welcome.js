@@ -166,6 +166,18 @@ async function waitForBannerSettled(page) {
 }
 
 /**
+ * Wait for the welcome screen's quick-help grid.
+ *
+ * The grid is gated on the service-category hierarchy settling
+ * (`quickHelpScopeSettled`), which is a request of its own: the banner and
+ * the composer are up before it, so a session that waits on the page's load
+ * event must wait on the grid itself before measuring it.
+ */
+async function waitForQuickHelpGrid(page, timeout = 15000) {
+  await page.waitForSelector('[data-testid="quick-help-grid"]', { timeout });
+}
+
+/**
  * Open a signed-in session on the welcome screen — the open half.
  *
  * INTERNAL: the only caller is withWelcomeSession, which owns the close
@@ -545,6 +557,7 @@ module.exports = {
   DEFAULT_VIEWPORT,
   DEFAULT_SESSION,
   waitForBannerSettled,
+  waitForQuickHelpGrid,
   readVisualLayerState,
   capturePixels,
   lum,

@@ -59,6 +59,8 @@ Same contract, one implementation for the Python suites:
   the shared helper created the throwaway database: calls the REAL
   migrate-tier provisioner (`components/gov-chat-backend/scripts/run-store/
   000-provision-agent-store.js`) so the schema literals stay in one place.
+  It needs `node` and `components/gov-chat-backend/node_modules` (`npm ci`
+  there) for `arangojs`.
 
 ## Not shared with the E2E suite
 

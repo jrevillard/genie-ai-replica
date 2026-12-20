@@ -17,6 +17,7 @@ import base64
 import json
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 WAIT_BUDGET_S = 120
@@ -52,12 +53,13 @@ def wait_for_server(
     """Bounded readiness poll of ``url + probe``; fails loudly instead of
     skipping. Each poll is bounded by the remaining budget so a stalled
     connection cannot outlive the wait."""
+    base = url.rstrip("/")
     deadline = time.monotonic() + timeout_s
     last_error = "no attempt completed"
     while time.monotonic() < deadline:
         try:
             remaining = max(0.001, deadline - time.monotonic())
-            with _request("GET", f"{url}{probe}", headers, timeout_s=remaining) as response:
+            with _request("GET", f"{base}{probe}", headers, timeout_s=remaining) as response:
                 if 200 <= response.status < 300:
                     return
                 last_error = f"HTTP {response.status}"
@@ -81,20 +83,27 @@ def recreate_database(url: str, name: str, headers: dict[str, str] | None = None
     """Checked stale-drop, then a fresh create. A drop is tolerated only as
     HTTP 404; a create answering an error body (or a non-JSON body) fails."""
     headers = dict(headers or {})
+    base = url.rstrip("/")
+    quoted = urllib.parse.quote(name, safe="")
     try:
-        with _request("DELETE", f"{url}/_api/database/{name}", headers):
+        with _request("DELETE", f"{base}/_api/database/{quoted}", headers):
             pass
     except urllib.error.HTTPError as error:
         if error.code != 404:
             raise RuntimeError(
                 f"dropping a stale {name} failed (HTTP {error.code}) - "
-                f"remove it by hand on {url} and re-run this suite."
+                f"remove it by hand on {base} and re-run this suite."
             ) from error
+    except OSError as error:
+        raise RuntimeError(
+            f"reaching {base} to drop a stale {name} failed ({type(error).__name__}: {error}) - "
+            f"remove it by hand on {base} if present and re-run this suite."
+        ) from error
     created_headers = {"Content-Type": "application/json", **headers}
     try:
         with _request(
             "POST",
-            f"{url}/_api/database",
+            f"{base}/_api/database",
             created_headers,
             body=json.dumps({"name": name}).encode(),
         ) as response:
@@ -104,17 +113,23 @@ def recreate_database(url: str, name: str, headers: dict[str, str] | None = None
         if body.get("error"):
             raise RuntimeError(f"creating {name}: {json.dumps(body)}") from error
         raise
+    except OSError as error:
+        raise RuntimeError(f"creating {name} on {base} failed ({type(error).__name__}: {error})") from error
     if body.get("error"):
         raise RuntimeError(f"creating {name}: {json.dumps(body)}")
 
 
 def drop_database(url: str, name: str, headers: dict[str, str] | None = None) -> None:
     """The after-run drop. A failed drop leaves a database behind — caught
-    loudly by the next run's checked stale-drop above."""
+    loudly by the next run's checked stale-drop above; a connection failure
+    during teardown is swallowed for the same reason (it must not replace the
+    real test failure)."""
+    base = url.rstrip("/")
+    quoted = urllib.parse.quote(name, safe="")
     try:
-        with _request("DELETE", f"{url}/_api/database/{name}", headers):
+        with _request("DELETE", f"{base}/_api/database/{quoted}", headers):
             pass
-    except urllib.error.HTTPError:
+    except OSError:
         pass
 
 

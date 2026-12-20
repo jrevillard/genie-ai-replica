@@ -37,12 +37,14 @@ JUNIT = """<?xml version="1.0" encoding="utf-8"?>
 SKIPPED_CASE = '    <testcase classname="suite" name="{name}"><skipped message="no service" /></testcase>'
 PASSED_CASE = '    <testcase classname="suite" name="{name}" />'
 FAILED_CASE = '    <testcase classname="suite" name="{name}"><failure message="boom" /></testcase>'
+ERROR_CASE = '    <testcase classname="suite" name="{name}"><error message="boom" /></testcase>'
 
 
 def _report(tmp_path, *, passed, skipped, failed=0, errors=0):
     cases = [PASSED_CASE.format(name=f"p{index}") for index in range(passed)]
     cases += [SKIPPED_CASE.format(name=f"s{index}") for index in range(skipped)]
     cases += [FAILED_CASE.format(name=f"f{index}") for index in range(failed)]
+    cases += [ERROR_CASE.format(name=f"e{index}") for index in range(errors)]
     path = tmp_path / "report.xml"
     path.write_text(
         JUNIT.format(
@@ -76,6 +78,14 @@ def test_an_empty_run_is_refused(tmp_path):
 
 def test_a_run_with_a_failure_is_refused(tmp_path):
     assert main(_report(tmp_path, passed=1, skipped=0, failed=1)) == 1
+
+
+def test_a_run_with_an_error_is_refused(tmp_path):
+    assert main(_report(tmp_path, passed=1, skipped=0, errors=1)) == 1
+
+
+def test_an_error_only_run_is_refused(tmp_path):
+    assert main(_report(tmp_path, passed=0, skipped=0, errors=1)) == 1
 
 
 def test_a_missing_report_is_refused_with_a_named_answer(tmp_path, capsys):

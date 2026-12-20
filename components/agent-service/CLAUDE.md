@@ -130,6 +130,12 @@ pip install -r requirements-test.txt   # CI installs this exact set
 python -m pytest tests/ -q            # the CI command (test:agent-service job)
 ```
 
+Running the real-service suites locally needs a reachable ArangoDB, `node`
+and the backend dependencies the provisioning bridge loads
+(`cd components/gov-chat-backend && npm ci`), plus `ARANGO_TEST_URL` (and
+`ARANGO_TEST_DB` when sharing a server); the bridge provisions the throwaway
+database through `000-provision-agent-store.js` itself.
+
 - A per-test timeout of 60 s (`pytest-timeout`, signal method) turns a
   wedged await into one red test, not a hung job.
 - The suite includes architecture rules, wire-contract guards and mutation

@@ -82,7 +82,7 @@ components/gov-chat-backend	components/gov-chat-backend/__tests__/keycloak-auth-
 components/gov-chat-backend	components/gov-chat-backend/__tests__/keycloak-proxy-service.test.js	no-overlap: both sides identical, merged keeps it		
 components/gov-chat-backend	components/gov-chat-backend/__tests__/logs-no-vl-transport.test.js	no-overlap: both sides deleted		
 components/gov-chat-backend	components/gov-chat-backend/__tests__/metrics-pii.test.js	no-overlap: both sides identical, merged keeps it		
-components/gov-chat-backend	components/gov-chat-backend/__tests__/middleware/error-handler.test.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/middleware/error-handler.test.js	reviewed: no functional conflict		deleted on prd; main only updated import paths there; no guard lost
 components/gov-chat-backend	components/gov-chat-backend/__tests__/middleware/security-middleware.test.js	no-overlap: both sides identical, merged keeps it		
 components/gov-chat-backend	components/gov-chat-backend/__tests__/mocks/shared-lib.js	reviewed: no functional conflict		
 components/gov-chat-backend	components/gov-chat-backend/__tests__/mr-round2-fixes.test.js	no-overlap: both sides deleted		
@@ -514,7 +514,7 @@ components/okf-server	components/okf-server/services/ingest-service.js	reviewed:
 components/okf-server	components/okf-server/services/keycloak-access-service.js	reviewed: no functional conflict		
 components/okf-server	components/okf-server/services/lifecycle-service.js	reviewed: no functional conflict		
 components/okf-server	components/okf-server/services/llm-curation-service.js	reviewed: no functional conflict		
-components/okf-server	components/okf-server/services/llm-window.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/services/llm-window.js	reviewed: no functional conflict		main's move applied AND prd's #2888 named-model change carried into src/domain/model-config/llm-window-service.js; no behaviour lost
 components/okf-server	components/okf-server/services/model-config-service.js	reviewed: no functional conflict		
 components/okf-server	components/okf-server/services/pii-service.js	reviewed: no functional conflict		
 components/okf-server	components/okf-server/services/producer-service.js	flag: latent wrong-behaviour	latent wrong-behaviour	dead legacy shim: requires ../config and ./concept-splitter, present at prd and moved by main (src/host/config.js, src/domain/concept-split/); absent at merged; unreachable from src/host/main.js

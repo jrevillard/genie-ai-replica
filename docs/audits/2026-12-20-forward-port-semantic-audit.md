@@ -6,9 +6,9 @@
 - Audit date: 2026-12-20
 - **Result: no semantic conflict in production behaviour across the 716
   both-sides files** (0 lost-feature, 0 runtime wrong-behaviour; 4 latent
-  wrong-behaviour findings in dead legacy shims; 9 benign choices). The
-  supplementary check, run against !1624's umbrella merge, found **no real loss**
-  (13 flagged rows in total).
+  wrong-behaviour findings in dead legacy shims; 9 benign choices; 13 flagged
+  rows in total). The supplementary check, run against !1624's umbrella merge,
+  found **no real loss**.
 - Per-file ledger (716 rows): `2026-12-20-forward-port-semantic-audit-ledger.tsv`
 
 ## Premises verified
@@ -37,7 +37,8 @@ from the merged result and the tip at that path (the module is re-homed to
 `src/host/jobs/job-registry.js` there).
 
 The audited tip `db9fea8a4` (`origin/feat/agentic-foundations/prd`) is 1 commit
-past the forward-port; `origin/main` was 196 commits past it on 2026-12-20.
+past the forward-port; `origin/main` at `2636a8ed2` was 196 commits past it when measured (a moving
+ref).
 Every candidate was also checked at the tip.
 
 The merged tree carries **no conflict markers**, and no audited file was
@@ -151,7 +152,7 @@ key is ever emitted on mutually exclusive guarded branches.
 
 ## What could not be judged
 
-Nothing was left unjudged, but the scope has limits worth stating:
+The scope has limits worth stating:
 
 - The both-sides set is **name-based**: a file renamed on one side and edited on
   the other is not paired. The 23 reproduced conflicts outside the set were
@@ -161,3 +162,34 @@ Nothing was left unjudged, but the scope has limits worth stating:
 - Because the forward-port is a squash, "the side a resolution claims to keep"
   is reconstructed by comparing the merged file to each side, not read from the
   resolution itself.
+
+## Appendix: the 23 conflicts outside the both-sides set
+
+Audited separately; no flag on any of them. The existence column is at
+BASE / PRD / MAIN / MERGED / TIP.
+
+| Path | Exists at | Verdict |
+|---|---|---|
+| `components/gov-chat-backend/src/domain/agent-frame-writer.js` | none | no flag: rename-side path, present at none of the named commits; the module lives elsewhere (e.g. `services/` at the tip) |
+| `components/gov-chat-backend/src/domain/agent-json-result.js` | none | no flag: rename-side path, present at none of the named commits; the module lives elsewhere (e.g. `services/` at the tip) |
+| `components/gov-chat-backend/src/domain/agent-residual-budget.js` | none | no flag: rename-side path, present at none of the named commits; the module lives elsewhere (e.g. `services/` at the tip) |
+| `components/gov-chat-backend/src/domain/agent-routing.js` | none | no flag: rename-side path, present at none of the named commits; the module lives elsewhere (e.g. `services/` at the tip) |
+| `components/gov-chat-backend/src/domain/agent-run-contract.js` | none | no flag: rename-side path, present at none of the named commits; the module lives elsewhere (e.g. `services/` at the tip) |
+| `components/gov-chat-backend/src/domain/agent-seam-parser.js` | none | no flag: rename-side path, present at none of the named commits; the module lives elsewhere (e.g. `services/` at the tip) |
+| `components/gov-chat-backend/src/domain/agent-seam-stream.js` | none | no flag: rename-side path, present at none of the named commits; the module lives elsewhere (e.g. `services/` at the tip) |
+| `components/gov-chat-backend/src/domain/translation/agentic-translation-leg.js` | none | no flag: rename-side path, present at none of the named commits; the module lives elsewhere (e.g. `services/` at the tip) |
+| `components/gov-chat-backend/src/domain/translation/stream-unit-relay.js` | none | no flag: rename-side path, present at none of the named commits; the module lives elsewhere (e.g. `services/` at the tip) |
+| `components/gov-chat-backend/src/domain/translation/whole-answer.js` | none | no flag: rename-side path, present at none of the named commits; the module lives elsewhere (e.g. `services/` at the tip) |
+| `components/gov-chat-backend/src/domain/sse-frame.js` | merged, tip | no flag: the resolution created it; behaviour reviewed with its module |
+| `components/okf-server/src/domain/import/job-registry.js` | main | no flag: the module is re-homed to `src/host/jobs/job-registry.js` at merged and tip |
+| `components/okf-server/src/host/db/collections.js` | main, merged, tip | no flag: behaviour preserved in the merged tree |
+| `components/okf-server/src/host/http/lib/concept-meta-loader.js` | merged, tip | no flag: behaviour preserved in the merged tree |
+| `components/okf-server/src/host/http/lib/eligible-row.js` | merged, tip | no flag: behaviour preserved in the merged tree |
+| `components/okf-server/src/host/http/lib/retired-route.js` | merged, tip | no flag: behaviour preserved in the merged tree |
+| `components/okf-server/src/host/http/lib/run-lease.js` | merged, tip | no flag: behaviour preserved in the merged tree |
+| `components/okf-server/src/host/http/middleware/auth.js` | main, merged, tip | no flag: behaviour preserved in the merged tree |
+| `components/okf-server/src/host/http/middleware/derivation-rate-limit.js` | merged, tip | no flag: behaviour preserved in the merged tree |
+| `components/okf-server/src/host/http/routers/okf-routes.js` | main, merged, tip | no flag: behaviour preserved in the merged tree |
+| `components/okf-server/src/host/http/routers/repos-routes.js` | main, merged, tip | no flag: behaviour preserved in the merged tree |
+| `components/okf-server/src/host/main.js` | main, merged, tip | no flag: behaviour preserved in the merged tree |
+| `components/okf-server/src/host/workers/ingestWorker.js` | main, merged, tip | no flag: behaviour preserved in the merged tree |

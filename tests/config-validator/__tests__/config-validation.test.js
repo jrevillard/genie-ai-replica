@@ -4868,7 +4868,10 @@ describe('every integration suite gates itself on ARANGO_TEST_URL', () => {
     const pyDir = path.join(ROOT, 'components/agent-service/tests/integration/arangodb');
     const conftest = fs.readFileSync(path.join(pyDir, 'conftest.py'), 'utf-8');
     expect(conftest).toMatch(/ARANGO_TEST_URL is unset/);
-    const pyFiles = fs.readdirSync(pyDir).filter((f) => /^test_.*\.py$/.test(f)).sort();
+    const pyFiles = fs
+      .readdirSync(pyDir, { recursive: true })
+      .filter((f) => /(^|\/)test_.*\.py$/.test(String(f)))
+      .sort();
     expect(pyFiles.length).toBeGreaterThanOrEqual(4);
     for (const file of pyFiles) {
       const source = fs.readFileSync(path.join(pyDir, file), 'utf-8');

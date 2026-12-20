@@ -920,6 +920,7 @@ def test_the_out_of_reach_answer_names_the_depth_knob(tmp_path):
     only to raise the knob will raise it for nothing."""
     checkout, _ = _branch_with_a_cut_parent(tmp_path)
     env = dict(os.environ)
+    env.pop("CHART_BASE_REF", None)
     env.pop("CI_MERGE_REQUEST_DIFF_BASE_SHA", None)
     env["CHART_HISTORY_MAX_DEPTH"] = "777"
     proc = subprocess.run(
@@ -1052,6 +1053,50 @@ def test_a_backdated_cut_parent_is_retried_when_the_base_is_named(tmp_path):
     assert first == "no chart commits in this change — nothing to check"
 
 
+def test_a_complete_named_base_still_asks_for_history_while_head_is_cut(tmp_path):
+    """A named base whose history is complete can still share a commit with
+    HEAD below HEAD's own cut: while HEAD is cut, "no merge base" is not a
+    fact, so the gate asks for history (exit 3) instead of failing. Once
+    HEAD's chain is complete the same base is settled as not in this line
+    and the gate fails loudly (exit 1)."""
+    source = tmp_path / "cut-head-source"
+    source.mkdir()
+    _history(source, [OTHER] * 4, main_count=3)
+    orphan = tmp_path / "cut-head-orphan"
+    orphan.mkdir()
+    _git(orphan, "init", "-q", "-b", "main")
+    _git(orphan, "config", "user.email", "gate@example.org")
+    _git(orphan, "config", "user.name", "Gate")
+    _write(orphan, "README.md", "an unrelated history\n")
+    _git(orphan, "add", "-A")
+    _git(orphan, "commit", "-qm", "root")
+
+    checkout = tmp_path / "cut-head-checkout"
+    checkout.mkdir()
+    _git(checkout, "init", "-q", "-b", "main")
+    _git(checkout, "remote", "add", "origin", f"file://{source}")
+    _git(checkout, "remote", "add", "orphan", f"file://{orphan}")
+    # HEAD's chain is cut (depth 2), but HEAD itself is not grafted.
+    _git(checkout, "fetch", "-q", "--depth", "2", "origin",
+         "+refs/heads/feature:refs/remotes/origin/feature")
+    _git(checkout, "fetch", "-q", "orphan",
+         "+refs/heads/main:refs/remotes/origin/orphan")
+    _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/feature")
+    env = {"CHART_BASE_REF": "refs/remotes/origin/orphan"}
+    code, first = _run_env(checkout, env)
+    assert code == 3
+    assert first.startswith("OUT OF REACH:")
+    # Deepen HEAD's chain to completion: the base is then provably not in
+    # this change's line, and the answer becomes a loud failure.
+    _git(checkout, "fetch", "-q", "--deepen", "100", "origin",
+         "+refs/heads/feature:refs/remotes/origin/feature")
+    code, first = _run_env(checkout, env)
+    assert code == 1
+    assert first.startswith(
+        "FAIL: the chart history this change lives in could not be read"
+    )
+
+
 def test_a_named_base_outside_the_change_s_line_fails_loudly(tmp_path):
     """A named base the checkout holds but that shares nothing with this
     change is not an ambiguity: no depth of history resolves it, so the
@@ -1076,6 +1121,7 @@ def test_a_named_base_outside_the_change_s_line_fails_loudly(tmp_path):
     assert first.startswith(
         "FAIL: the chart history this change lives in could not be read"
     )
+    assert "CHART_BASE_REF" in first
 
 
 def test_a_named_base_that_does_not_resolve_warns_and_scans(tmp_path):

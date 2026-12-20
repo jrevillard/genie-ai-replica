@@ -5323,7 +5323,7 @@ test:backend-keycloak:
         # the same literal, or the master-token mint fails the suite.
         KC_BOOTSTRAP_ADMIN_PASSWORD: &kc_bootstrap_pw "ci-keycloak-placeholder"
         KC_HTTP_RELATIVE_PATH: "/auth"
-    - name: arangodb/arangodb:3.12.4
+    - name: arangodb/arangodb:3.12.14
       alias: arangodb
       variables:
         ARANGO_NO_AUTH: "1"
@@ -5352,6 +5352,38 @@ test:backend-keycloak:
     # The suite SKIPs itself when KEYCLOAK_TEST_URL is unset: a job that
     # lost the variable would go green having run nothing.
     - node -e "const r = require('./reports/jest-integration-keycloak.json'); if (!r.numPassedTests) { console.error('no Keycloak-backed test ran (' + r.numPassedTests + ' passed) — the suite was skipped'); process.exit(1); }"
+  artifacts:
+    when: always
+    expire_in: *retention_short
+    reports:
+      junit: components/gov-chat-backend/reports/jest-integration-keycloak.xml
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+      changes:
+        - "components/gov-chat-backend/src/host/identity/**/*"
+        - "components/gov-chat-backend/src/adapters/arangodb/**/*"
+        # The file store the erasure flow wires for its uploads cleanup.
+        - "components/gov-chat-backend/src/adapters/local-fs/**/*"
+        # The JIT whitelist whose shape updateOwnProfile forwards.
+        - "components/gov-chat-backend/src/domain/user/**/*"
+        # Its own suite file (the arango job keeps the whole-directory glob;
+        # this job needs only its own suite self-triggering) and the shared
+        # helpers it imports.
+        - "components/gov-chat-backend/__tests__/integration/keycloak-admin-api.test.js"
+        - "components/gov-chat-backend/__tests__/integration/helpers/**/*"
+        # The suite virtual-mocks the shared ioredis stub; the arango job
+        # carries the same glob.
+        - "components/gov-chat-backend/__tests__/mocks/**/*"
+        - "configs/keycloak/**/*"
+        - "components/shared/**/*"
+        - "components/gov-chat-backend/package.json"
+        - "components/gov-chat-backend/package-lock.json"
+        - "docker-compose.yaml"
+        - ".gitlab-ci.yml"
+      when: on_success
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
+      when: on_success
+
 test:docrepo-dataprep:
   extends: .test_node
   variables:
@@ -5395,34 +5427,6 @@ test:docrepo-dataprep:
     when: always
     expire_in: *retention_short
     reports:
-      junit: components/gov-chat-backend/reports/jest-integration-keycloak.xml
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-      changes:
-        - "components/gov-chat-backend/src/host/identity/**/*"
-        - "components/gov-chat-backend/src/adapters/arangodb/**/*"
-        # The file store the erasure flow wires for its uploads cleanup.
-        - "components/gov-chat-backend/src/adapters/local-fs/**/*"
-        # The JIT whitelist whose shape updateOwnProfile forwards.
-        - "components/gov-chat-backend/src/domain/user/**/*"
-        # Its own suite file (the arango job keeps the whole-directory glob;
-        # this job needs only its own suite self-triggering) and the shared
-        # helpers it imports.
-        - "components/gov-chat-backend/__tests__/integration/keycloak-admin-api.test.js"
-        - "components/gov-chat-backend/__tests__/integration/helpers/**/*"
-        # The suite virtual-mocks the shared ioredis stub; the arango job
-        # carries the same glob.
-        - "components/gov-chat-backend/__tests__/mocks/**/*"
-        - "configs/keycloak/**/*"
-        - "components/shared/**/*"
-        - "components/gov-chat-backend/package.json"
-        - "components/gov-chat-backend/package-lock.json"
-        - "docker-compose.yaml"
-        - ".gitlab-ci.yml"
-      when: on_success
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
-      when: on_success
-
       junit: components/document-repository/reports/jest-integration-dataprep.xml
   rules:
     # MR pipelines: the gate matters when the client code moves
@@ -5452,6 +5456,7 @@ test:docrepo-dataprep:
     # ships it, whatever moved.
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
       when: on_success
+
 # The BFF's Redis connector (the translation cache and the provisioning
 # invalidation pub/sub, wired in main.js) is only unit-tested against a
 # mocked ioredis. This job runs the real-Redis suite against a REAL Redis —

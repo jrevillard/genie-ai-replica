@@ -166,7 +166,6 @@ function createAccessController({
     }
   }
 
-
   /**
    * Bump the repository's ACCESS VERSION - the cross-replica stamp of the
    * access state (#2498).

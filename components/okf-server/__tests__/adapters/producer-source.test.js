@@ -31,9 +31,13 @@ describe('adapters/doc-repo producer-source', () => {
     const { authedAxios, store } = make();
     authedAxios.patch.mockResolvedValue({});
     await store.patchFileMeta('f 1/x', { okf_repo_id: 'r1' });
-    expect(authedAxios.patch).toHaveBeenCalledWith('http://doc-repo:3001/api/files/f%201%2Fx', { okf_repo_id: 'r1' }, {
-      timeout: 10000
-    });
+    expect(authedAxios.patch).toHaveBeenCalledWith(
+      'http://doc-repo:3001/api/files/f%201%2Fx',
+      { okf_repo_id: 'r1' },
+      {
+        timeout: 10000
+      }
+    );
   });
 
   test('downloadBuffer concatenates the stream under the cap', async () => {

@@ -1379,7 +1379,10 @@ function createRepositoryController({
       // written back, so the synthetic field cannot persist.
       const requestedVersion = req.query ? req.query.bundle_version : undefined;
       if (requestedVersion !== undefined && String(requestedVersion) !== String(concept.bundle_version ?? '')) {
-        payload.bundle_version_mismatch = { requested: String(requestedVersion), served: concept.bundle_version ?? null };
+        payload.bundle_version_mismatch = {
+          requested: String(requestedVersion),
+          served: concept.bundle_version ?? null
+        };
       }
       res.status(200).json(payload);
     } catch (err) {

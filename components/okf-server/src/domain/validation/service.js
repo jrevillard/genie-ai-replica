@@ -43,7 +43,6 @@
 
 const { ELIGIBLE_ROW } = require('../eligible-row');
 
-
 const norm = (id) => String(id || '').replace(/^concepts\//, '');
 
 /** Blocker codes (conformance-service vocabulary) — everything else warns. */

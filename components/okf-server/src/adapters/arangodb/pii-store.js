@@ -214,7 +214,9 @@ function createPiiStore({ getDb, aql, runLease }) {
     // as the running-scan sweep above (runLease, injected).
     saveScanClaim: async (claim) => {
       try {
-        await (await getDb())
+        await (
+          await getDb()
+        )
           .collection(PII_SCAN_RUNS_COLLECTION)
           .save({ ...claim, _key: SCAN_CLAIM_KEY_PREFIX + claim.repo_id });
         return true;
@@ -244,7 +246,9 @@ function createPiiStore({ getDb, aql, runLease }) {
     // lease went silent and a peer legitimately stole the claim mid-scan (the
     // run-lease own-instance rule).
     releaseScanClaim: async (repo_id, scan_key) => {
-      await (await getDb())
+      await (
+        await getDb()
+      )
         .query(
           'FOR d IN ' +
             PII_SCAN_RUNS_COLLECTION +

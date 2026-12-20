@@ -246,7 +246,6 @@ describe('ChatHistoryService', () => {
       await expect(chatHistoryService.getConversation('missing', 'caller-1')).rejects.toThrow('document not found');
     });
 
-
     // The files read projects the okf stable ids the snapshot
     // rows carry: without this projection the ids would be written and never
     // served, and the restored sidebar would still build the dead download
@@ -448,7 +447,6 @@ describe('ChatHistoryService', () => {
     });
 
     it('does not fail the message when the query edge write rejects', async () => {
-
       mockDb.query.mockResolvedValue(createMockCursor([{ sequence: 0 }]));
       const { logger } = require('../../shared-lib');
       jest
@@ -468,7 +466,6 @@ describe('ChatHistoryService', () => {
     });
 
     it('should throw when conversationId is missing', async () => {
-
       await expect(chatHistoryService.addMessage({ content: 'Hello', sender: 'user' })).rejects.toThrow();
     });
 

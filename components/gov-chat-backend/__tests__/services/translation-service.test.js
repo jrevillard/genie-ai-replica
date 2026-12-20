@@ -465,7 +465,6 @@ describe('TranslationService', () => {
   });
 
   describe('auto mode GPU readiness window', () => {
-
     // With the strict health gate a vLLM that is still loading answers its
     // boot probe non-2xx. The `auto` branch therefore retries the probe with
     // backoff inside a bounded readiness window before settling on CPU, so a

@@ -5302,9 +5302,8 @@ class GenieArangoDataprep(OpeaArangoDataprep):
                 # rejection renders classified (class + cap + measured) in the
                 # WARN row, so PARTIAL failures are diagnosable too — not just
                 # the all-batches-failed refusal. Unclassified errors render
-                # verbatim (behavior-preserving passthrough).
-                # the all-batches-failed refusal. The body goes through the
-                # SAME aggregation the per-doc retry path uses
+                # verbatim (behavior-preserving passthrough). The body goes
+                # through the SAME aggregation the per-doc retry path uses
                 # (_overflow_message_from_exc): str() drops openai/httpx
                 # exception bodies, and without it exactly those shapes keep
                 # rendering unclassified here. Unclassified errors render the
@@ -5315,7 +5314,6 @@ class GenieArangoDataprep(OpeaArangoDataprep):
                     input.file_id,
                     "WARN",
                     "Graph",
-                    f"Batch {current_batch_num} skipped due to extraction error: {render_embed_failure(str(ve))}",
                     f"Batch {current_batch_num} skipped due to extraction error: "
                     f"{render_embed_failure(_overflow_message_from_exc(ve))}",
                 )

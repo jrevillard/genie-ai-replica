@@ -104,7 +104,6 @@ describe('adapters/arangodb conversation-store', () => {
   });
 
   afterEach(() => {
-
     // One structural check over every query the adapter emitted during the
     // test. The fake db answers whatever the test staged and never parses the
     // text, so a doubled clause keyword passes every other assertion here and

@@ -488,7 +488,7 @@ function createVllmModelCache({ get, sha256Hex, logger, env, now, random }) {
           ? "the named model's base name fits several ids — the first-listed entry's window served"
           : gap === 'unusable'
             ? "the named model's max_model_len cannot serve as a window — the first-listed entry's window served"
-            : 'the named model is not listed — the first-listed entry\'s window served'
+            : "the named model is not listed — the first-listed entry's window served"
     });
   }
 

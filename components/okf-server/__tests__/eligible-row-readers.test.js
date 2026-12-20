@@ -64,10 +64,7 @@ const ALLOWED = new Map([
     path.join('services', 'concept-meta-service.js'),
     'legacy shim: re-exports the domain constant beside the collection it filters'
   ],
-  [
-    path.join('services', 'validation-service.js'),
-    'legacy shim over the domain validation service'
-  ],
+  [path.join('services', 'validation-service.js'), 'legacy shim over the domain validation service'],
   [
     path.join('services', 'concept-dedup-service.js'),
     'legacy shim: repoVersion, one AGGREGATE row (count + max(updated_at)), not a corpus read'

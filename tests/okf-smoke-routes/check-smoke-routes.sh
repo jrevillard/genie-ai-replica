@@ -81,7 +81,15 @@ run_gate() { # $1 = harness dir, $2 = report file, $3 = okf src (default the rea
 import json, os, re, sys
 
 harness_dir, okf_src, report_out = sys.argv[1], sys.argv[2], sys.argv[3]
-ROUTES_DIR = os.path.join(okf_src, "routes")
+# The okf-server layout has two spellings across this repository's history:
+# the flat legacy tree (index.js + routes/) and the hexagon
+# (src/host/main.js + src/host/http/routers/). Read whichever is present.
+if os.path.exists(os.path.join(okf_src, "src", "host", "main.js")):
+    INDEX_FILE = os.path.join(okf_src, "src", "host", "main.js")
+    ROUTES_DIR = os.path.join(okf_src, "src", "host", "http", "routers")
+else:
+    INDEX_FILE = os.path.join(okf_src, "index.js")
+    ROUTES_DIR = os.path.join(okf_src, "routes")
 
 VERBS = ("get", "post", "put", "patch", "delete", "head", "options")
 VERB_RE = r"\.(%s)\(\s*['\"](/[^'\"]*)['\"]" % "|".join(VERBS)
@@ -133,17 +141,17 @@ def strip_comments(text):
 
 
 # --- the route table, extracted from okf-server -------------------------------
-index_src = strip_comments(open(os.path.join(okf_src, "index.js")).read())
+index_src = strip_comments(open(INDEX_FILE).read())
 file_of_var = dict(re.findall(
-    r"const\s+(\w+)\s*=\s*require\('\./routes/([\w-]+)'\)", index_src))
+    r"const\s+(\w+)\s*=\s*require\('\./(?:http/routers|routes)/([\w-]+)(?:\.js)?'\)", index_src))
 mounts = {}  # route-file basename -> [prefix, ...]
 for prefix, var in re.findall(r"app\.use\('([^']+)',\s*(\w+)\)", index_src):
     base = file_of_var.get(var)
     if base:
         mounts.setdefault(base, []).append(prefix)
 if not mounts:
-    sys.exit("FAIL: no route mounts extracted from %s/index.js — the "
-             "extraction is broken or the mount shape changed" % okf_src)
+    sys.exit("FAIL: no route mounts extracted from %s — the "
+             "extraction is broken or the mount shape changed" % INDEX_FILE)
 
 routes = []  # {method, raw, segments, file, retired}
 seen_files = set()

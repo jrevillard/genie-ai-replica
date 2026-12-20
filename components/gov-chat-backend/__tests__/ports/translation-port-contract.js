@@ -36,14 +36,12 @@ function assertPortShape(backend) {
   assertPort(backend, 'translation', BACKEND_PORT_MEMBERS);
 }
 
-function validLanguageEntries(backend) {
-  return Object.entries(backend.getSupportedLanguages()).filter(
-    ([, code]) => typeof code === 'string' && code.length > 0
-  );
+function validLanguageEntries(languages) {
+  return Object.entries(languages).filter(([, code]) => typeof code === 'string' && code.length > 0);
 }
 
 function pickLanguagePair(backend) {
-  const entries = validLanguageEntries(backend);
+  const entries = validLanguageEntries(backend.getSupportedLanguages());
   expect(entries.length).toBeGreaterThanOrEqual(2);
   const source = entries[0][1];
   const distinct = entries.find(([, code]) => code !== source);
@@ -61,7 +59,7 @@ function assertBackendInfo(backend) {
 function assertLanguageLookup(backend) {
   const languages = backend.getSupportedLanguages();
   expect(languages).toEqual(expect.any(Object));
-  const entries = validLanguageEntries(backend);
+  const entries = validLanguageEntries(languages);
   expect(entries.length).toBeGreaterThanOrEqual(2);
   for (const [canonical, code] of entries) {
     expect(backend.getLanguageCode(canonical)).toBe(code);

@@ -10,33 +10,28 @@ const {
   hasOwnLanguage,
   supportedLanguages
 } = require('../../src/domain/translation/language-map-lookup');
-const { conformanceTranslation } = require('../ports/translation-port-contract');
+const { conformanceTranslation, applyLanguageMapDefect } = require('../ports/translation-port-contract');
 
 function createFakeTranslationBackend({ unhealthy = false, mapDefect } = {}) {
-  let languageMap = {
-    languageMap: { am: 'amh_Ethi', ar: 'arb_Arab', en: 'eng_Latn', fr: 'fra_Latn' },
-    languageNames: { am: 'Amharic', ar: 'Arabic', en: 'English', fr: 'French' }
-  };
-  if (mapDefect === 'unloaded') languageMap = null;
-  else if (mapDefect === 'empty') {
-    languageMap = { ...languageMap, languageMap: { ...languageMap.languageMap, en: '' } };
-  }
-  let initialized = false;
-
-  return {
+  const backend = {
+    languageMap: {
+      languageMap: { am: 'amh_Ethi', ar: 'arb_Arab', en: 'eng_Latn', fr: 'fra_Latn' },
+      languageNames: { am: 'Amharic', ar: 'Arabic', en: 'English', fr: 'French' }
+    },
+    initialized: false,
     async init() {
       if (unhealthy) throw new Error('fake translation backend is unavailable');
-      initialized = true;
+      this.initialized = true;
     },
     async translate(texts, sourceCode, targetCode) {
-      if (!initialized) throw new Error('fake translation backend is not initialized');
+      if (!this.initialized) throw new Error('fake translation backend is not initialized');
       return texts.map((text) => conformanceTranslation(text, sourceCode, targetCode));
     },
     getLanguageCode(code) {
-      if (!languageMap) throw new Error('fake translation backend: language map not loaded');
-      const mapped = ownLanguageCode(languageMap, code);
+      if (!this.languageMap) throw new Error('fake translation backend: language map not loaded');
+      const mapped = ownLanguageCode(this.languageMap, code);
       if (!mapped) {
-        if (hasOwnLanguage(languageMap, code)) {
+        if (hasOwnLanguage(this.languageMap, code)) {
           throw new Error(`fake translation backend: "${code}" maps to an empty code`);
         }
         return null;
@@ -44,12 +39,14 @@ function createFakeTranslationBackend({ unhealthy = false, mapDefect } = {}) {
       return mapped;
     },
     getSupportedLanguages() {
-      return supportedLanguages(languageMap);
+      return supportedLanguages(this.languageMap);
     },
     getBackendInfo() {
       return { model: 'fake-translation-model' };
     }
   };
+  applyLanguageMapDefect(backend, mapDefect);
+  return backend;
 }
 
 module.exports = { createFakeTranslationBackend };

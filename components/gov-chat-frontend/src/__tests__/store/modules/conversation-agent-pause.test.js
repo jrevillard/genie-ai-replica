@@ -111,6 +111,21 @@ describe('conversation store — agent pause', () => {
       expect(pause.lifetimeS).toBe(3600);
     });
 
+    it('the frame’s own queryId survives a terminal that carries none', async () => {
+      // The decision endpoint is keyed by BOTH ids. The message used to learn
+      // its queryId only from the terminal `done`, which a newer send can
+      // legally preempt (abortStream, keepPause) — the card then stayed
+      // disabled forever. The frame carries the key, so the intake stamps it
+      // and the card is decidable as soon as the turn settles.
+      const store = createStoreWithConversation();
+      const callbacks = await startStream(store);
+      callbacks.onAgentPause({ ...PAUSE_FRAME, queryId: 'q-turn-1' });
+      callbacks.onDone({ queryId: undefined });
+      const msg = lastMessage(store);
+      expect(msg.queryId).toBe('q-turn-1');
+      expect(store.getters['conversation/agentPauseDecidable'](msg)).toBe(true);
+    });
+
     it('a frame without a usable pause id mounts no card (#2933)', async () => {
       // Every button of such a card is disabled forever with no message:
       // the decision POST is keyed by the pause id, so the card can never
@@ -992,6 +1007,19 @@ describe('conversation store — agent pause', () => {
   });
 
   describe('the nothing-persisted guarantee (the reload posture)', () => {
+    it('a turn holding a live pause is not storable — the decision makes it so', async () => {
+      // The pause's queryId arrives on the frame, so the old "no queryId yet"
+      // skip no longer protects the save: without this guard a save stores the
+      // truncated partial answer as if it were final, and the transient pause
+      // surface is gone on reload.
+      const { isStorableTurn } = require('@/store/modules/conversation.js');
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      expect(isStorableTurn(lastMessage(store))).toBeFalsy();
+      store.commit('conversation/beginAgentResume', 'pause-1');
+      expect(isStorableTurn(lastMessage(store))).toBeTruthy();
+    });
+
     it('the stored payload never carries the pause surface', async () => {
       // Production mutation flipped red: dropping the agentPause strip from
       // persistConversation puts the card back after a reload — exactly the

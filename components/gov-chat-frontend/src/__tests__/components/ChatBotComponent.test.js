@@ -2557,6 +2557,127 @@ describe('ChatBotComponent', () => {
       expect(vm.openMessages[1].isError).toBeFalsy();
     });
 
+    it('aborting an in-place retry interrupts its own placeholder, not the later turn', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      vm.$store.commit('conversation/setMessages', [
+        { sender: 'user', content: 'failed question' },
+        { sender: 'bot', content: '', _query: 'failed question', isError: true },
+        { sender: 'user', content: 'later question' },
+        { sender: 'bot', content: 'later answer', queryId: 'q-3' }
+      ]);
+
+      await vm.retryAnswer(1);
+      const replacement = vm.openMessages[1];
+      const later = vm.openMessages[3];
+      vm.$store.dispatch('conversation/abortStream');
+      await vm.$nextTick();
+
+      expect(replacement.isError).toBe(true);
+      expect(replacement.isStreaming).toBe(false);
+      expect(later.isError).toBeFalsy();
+    });
+
+    it('an undecidable pause on an in-place retry marks the inserted placeholder', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      vm.$store.commit('conversation/setMessages', [
+        { sender: 'user', content: 'failed question' },
+        { sender: 'bot', content: '', _query: 'failed question', isError: true },
+        { sender: 'user', content: 'later question' },
+        { sender: 'bot', content: 'later answer', queryId: 'q-3' }
+      ]);
+
+      await vm.retryAnswer(1);
+      capturedCallbacks.onAgentPause({});
+      await vm.$nextTick();
+
+      expect(vm.openMessages[1].isError).toBe(true);
+      expect(vm.openMessages[3].isError).toBeFalsy();
+    });
+
+    it('a paused in-place retry completes, deletes its stale halves and clears streaming state', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      const chatHistoryService = require('../../services/chatHistoryService');
+      chatHistoryService.deleteMessage.mockClear().mockResolvedValue({ deleted: true });
+      vm.$store.commit('conversation/setConversationId', 'conv-1');
+      vm.$store.commit('conversation/setMessages', [
+        { sender: 'user', content: 'failed question', isSaved: true, serverId: 'm-u' },
+        {
+          sender: 'bot',
+          content: '',
+          _query: 'failed question',
+          isError: true,
+          isSaved: true,
+          serverId: 'm-b'
+        },
+        { sender: 'user', content: 'later question' },
+        { sender: 'bot', content: 'later answer', queryId: 'q-3' }
+      ]);
+
+      await vm.retryAnswer(1);
+      capturedCallbacks.onAgentPause({ pauseId: 'p-1', kind: 'approval', items: [], options: [] });
+      capturedCallbacks.onDone({ queryId: 'q-p' });
+      await vm.$nextTick();
+      await flushPromises();
+      expect(chatHistoryService.deleteMessage).not.toHaveBeenCalled();
+
+      vm.$store.dispatch('conversation/decideAgentPause', {
+        queryId: 'q-p',
+        pauseId: 'p-1',
+        decision: { call_index: 0, approve: true }
+      });
+      const decisionCallbacks = mockSubmitDecisionStream.mock.calls.at(-1)[3];
+      decisionCallbacks.onAccepted();
+      await vm.$nextTick();
+      decisionCallbacks.onChunk('resumed answer');
+      decisionCallbacks.onDone({ queryId: 'q-p-2' });
+      await vm.$nextTick();
+      await flushPromises();
+      await flushPromises();
+
+      const resumed = vm.openMessages[1];
+      expect(resumed.isError).toBeFalsy();
+      expect(resumed.content).toBe('resumed answer');
+      expect(vm.$store.state.conversation.conversations.open.isStreaming).toBe(false);
+      expect(chatHistoryService.deleteMessage).toHaveBeenCalledWith('conv-1', 'm-u');
+      expect(chatHistoryService.deleteMessage).toHaveBeenCalledWith('conv-1', 'm-b');
+    });
+
+    it('abandoning a paused in-place retry keeps the saved halves on the server', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      const chatHistoryService = require('../../services/chatHistoryService');
+      chatHistoryService.deleteMessage.mockClear().mockResolvedValue({ deleted: true });
+      vm.$store.commit('conversation/setConversationId', 'conv-1');
+      vm.$store.commit('conversation/setMessages', [
+        { sender: 'user', content: 'saved question', isSaved: true, serverId: 'm-u' },
+        {
+          sender: 'bot',
+          content: '',
+          _query: 'saved question',
+          isError: true,
+          isSaved: true,
+          serverId: 'm-b'
+        }
+      ]);
+
+      await vm.retryAnswer(1);
+      capturedCallbacks.onAgentPause({ pauseId: 'p-1', kind: 'approval', items: [], options: [] });
+      capturedCallbacks.onDone({ queryId: 'q-p' });
+      await vm.$nextTick();
+      await flushPromises();
+      expect(chatHistoryService.deleteMessage).not.toHaveBeenCalled();
+
+      vm.$store.dispatch('conversation/abortStream');
+      await vm.$nextTick();
+      await flushPromises();
+      await flushPromises();
+
+      expect(chatHistoryService.deleteMessage).not.toHaveBeenCalled();
+    });
+
     it('an unexpected send error restores the failed pair', async () => {
       const wrapper = createChatBotWrapper();
       const vm = wrapper.vm;

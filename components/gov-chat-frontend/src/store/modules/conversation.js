@@ -116,14 +116,19 @@ function isUndecidablePauseFrame(frame) {
 }
 
 // Closes the streaming turn and surfaces the retry affordance through
-// isError.
-function markEntryInterrupted(entry) {
+// isError. A bound stream passes its own target: an in-place retry is not
+// the newest message, and marking the tail would leave the real placeholder
+// streaming forever.
+function markEntryInterrupted(entry, target) {
   entry.isStreaming = false;
-  const last = entry.messages.at(-1);
+  const last = target === undefined ? entry.messages.at(-1) : target;
   if (last && last.sender === 'bot' && last.isStreaming) {
     last.isStreaming = false;
     last.isError = true;
-    markTriggeringQuestion(entry.messages, entry.messages.length - 1);
+    markTriggeringQuestion(
+      entry.messages,
+      target === undefined ? entry.messages.length - 1 : entry.messages.indexOf(last)
+    );
   }
 }
 
@@ -309,8 +314,8 @@ const mutations = {
       }
     }
   },
-  markInterrupted(st) {
-    markEntryInterrupted(st.conversations[st.openId]);
+  markInterrupted(st, target) {
+    markEntryInterrupted(st.conversations[st.openId], target);
     st.agentActivity = freshAgentActivity();
   },
   addContextItem(st, item) {
@@ -408,7 +413,7 @@ const mutations = {
       // The marker lands on the turn this stream owns, never on a newer
       // one; only an owning stream moves the conversation-level state.
       if (owns || ownsNewestTurn(entry, target)) {
-        markEntryInterrupted(entry);
+        markEntryInterrupted(entry, target);
       } else {
         last.isStreaming = false;
         last.isError = true;
@@ -449,6 +454,7 @@ const mutations = {
     // longer shows, so nothing here is reset and the open turn stays untouched.
     if (!target) return;
     delete target.agentPause;
+    delete target._streamCompleted;
     target.isStreaming = true;
     target.isError = false;
     target.content = '';
@@ -524,6 +530,10 @@ const FALLBACK_WORDINGS = {
 // state: it is not serializable and must never enter `conversations` or
 // storage. One open conversation, one slot.
 let activeController = null;
+// The message the active stream owns (undefined = the newest-message rule).
+// abortStream needs it so an in-place retry is interrupted at its own
+// placeholder, never at the tail of the transcript.
+let activeStreamTarget;
 
 // A turn a save can persist: a real question, or an answer the server
 // acknowledged. Failed exchanges are never storable, metadata, context
@@ -647,7 +657,8 @@ function graftOkfIdentityOntoRestored(entry) {
 // bound to a message at the server's acceptance; a question stream passes
 // nothing and keeps the newest-message rule.
 function streamHandlers({ commit, state, dispatch }, targetOf, ownsConversation = false) {
-  const ownsEntry = (entry) => ownsConversation || ownsNewestTurn(entry, targetOf());
+  const ownsTarget = () => (typeof ownsConversation === 'function' ? ownsConversation() : ownsConversation);
+  const ownsEntry = (entry) => ownsTarget() || ownsNewestTurn(entry, targetOf());
   return {
     onChunk: (content) => {
       const target = targetOf();
@@ -734,7 +745,7 @@ function streamHandlers({ commit, state, dispatch }, targetOf, ownsConversation 
       if (ownsEntry(state.conversations[state.openId])) commit('agentActivityFrame', frame);
     },
     onAgentPause: (frame) => {
-      commit('agentPauseFrame', { frame, target: targetOf(), owns: ownsConversation });
+      commit('agentPauseFrame', { frame, target: targetOf(), owns: ownsTarget() });
       // An undecidable frame interrupted the turn: kill the stream the way
       // the abort does, so its terminal (`done` follows the pause on the
       // wire) can never commit onto a turn the user starts in the gap the
@@ -749,8 +760,14 @@ function streamHandlers({ commit, state, dispatch }, targetOf, ownsConversation 
     },
     onDone: (data) => {
       const target = targetOf();
-      commit('finishStream', { queryId: data.queryId, target, owns: ownsConversation });
+      commit('finishStream', { queryId: data.queryId, target, owns: ownsTarget() });
       if (data.queryId) commit('setLastBotProperty', ['queryId', data.queryId, target]);
+      // A paused run's done settles its stream without succeeding: the
+      // marker arms only once a resumed run completes without a pause case.
+      const resolvedTarget = turnMessage(state, target);
+      if (resolvedTarget && resolvedTarget.sender === 'bot') {
+        commit('setLastBotProperty', ['_streamCompleted', !resolvedTarget.agentPause, target]);
+      }
       // The answer is complete either way; only its language is affected,
       // and only the message carries that — the status stays healthy.
       commit('setLastBotProperty', ['translationFailed', Boolean(data.translationFailed), target]);
@@ -794,7 +811,7 @@ function streamHandlers({ commit, state, dispatch }, targetOf, ownsConversation 
       } else {
         commit('status/setOffline', message, { root: true });
       }
-      commit('failStream', { message, errorKey, target: targetOf(), owns: ownsConversation });
+      commit('failStream', { message, errorKey, target: targetOf(), owns: ownsTarget() });
     }
   };
 }
@@ -824,6 +841,7 @@ const actions = {
       streamHandlers({ commit, state, dispatch }, () => target, true)
     );
     activeController = controller;
+    activeStreamTarget = target;
   },
   // The decision POST returns the resumed run's SSE: the same consumption
   // the question stream uses (the service's shared machinery), so the
@@ -850,16 +868,26 @@ const actions = {
     // in flight) and read by every frame after: writing to `.at(-1)` would
     // land the resumed answer on a turn started after the tap (#2922).
     let turnTarget = null;
-    const handlers = streamHandlers({ commit, state, dispatch }, () => turnTarget);
+    let ownsDecision = false;
+    const handlers = streamHandlers(
+      { commit, state, dispatch },
+      () => turnTarget,
+      () => ownsDecision
+    );
     const controller = chatbotService.submitDecisionStream(queryId, pauseId, decision, {
       ...handlers,
       onAccepted: () => {
         commit('setAgentPauseDeciding', false);
         // Resolve BEFORE the reset: beginAgentResume deletes the card this
         // lookup is keyed on.
-        turnTarget = pauseHolder(state.conversations[state.openId].messages, pauseId);
+        const entry = state.conversations[state.openId];
+        turnTarget = pauseHolder(entry.messages, pauseId);
+        // The resumed run owns the conversation state unless a newer turn
+        // is still streaming beside it.
+        ownsDecision = !entry.messages.some((m) => m !== turnTarget && m && m.isStreaming);
         commit('beginAgentResume', pauseId);
         commit('resetAgentActivity');
+        activeStreamTarget = turnTarget;
       },
       onError: (error) => {
         commit('setAgentPauseDeciding', false);
@@ -906,12 +934,14 @@ const actions = {
   abortStream({ commit }, { keepPause = false } = {}) {
     if (!activeController) return;
     const controller = activeController;
+    const target = activeStreamTarget;
     activeController = null;
+    activeStreamTarget = undefined;
     controller.abort();
     // The aborted fetch rejects with an AbortError the service swallows,
     // so nothing else closes the turn it was writing — mark it here, and
     // the retry affordance replaces the eternal spinner.
-    commit('markInterrupted');
+    commit('markInterrupted', target);
     // A pending pause the user abandoned by stopping the turn is not a
     // surface worth keeping on a dead stream. The send flow's pre-turn
     // abort passes keepPause: it replaces the previous stream to start a

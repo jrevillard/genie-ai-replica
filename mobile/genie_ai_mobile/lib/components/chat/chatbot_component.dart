@@ -1266,7 +1266,8 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// when it differed from the visible text (a Quick Help card): a
   /// restored retry re-asks the hidden prompt. No-op for an ordinary send.
   void _stampWireQuery(Map<String, dynamic> msg) {
-    final String? wireQuery = _pendingWireQuery();
+    final Map<String, dynamic>? user = _precedingUserOf(msg);
+    final String? wireQuery = _pendingWireQuery(user);
     if (wireQuery == null) return;
     final Map<String, dynamic> metadata =
         _metadataOf(msg['metadata']) ?? <String, dynamic>{};
@@ -1274,19 +1275,15 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     msg['metadata'] = metadata;
   }
 
-  /// The wire query of the turn being sent, when it differed from the
-  /// visible text (a Quick Help card's hidden prompt): stamped on the
-  /// answer's metadata so a restored retry re-asks the hidden prompt.
+  /// The wire query of the turn the answer belongs to, when it differed
+  /// from the visible text (a Quick Help card's hidden prompt): stamped on
+  /// the answer's metadata so a restored retry re-asks the hidden prompt.
   /// Null for an ordinary send.
-  String? _pendingWireQuery() {
-    for (int i = _messages.length - 1; i >= 0; i--) {
-      final m = _messages[i];
-      if (m['role'] != 'user') continue;
-      final String display = m['content']?.toString() ?? '';
-      final String? wire = m['actualContent']?.toString();
-      return wire != null && wire.isNotEmpty && wire != display ? wire : null;
-    }
-    return null;
+  String? _pendingWireQuery(Map<String, dynamic>? user) {
+    if (user == null) return null;
+    final String display = user['content']?.toString() ?? '';
+    final String? wire = user['actualContent']?.toString();
+    return wire != null && wire.isNotEmpty && wire != display ? wire : null;
   }
 
   /// The answer-level Retry (the web `retryAnswer`'s twin, #2961):
@@ -1590,7 +1587,9 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     });
 
     _inputController.clear();
-    _scrollToBottom();
+    if (userAt == null || userAt == _messages.length - 1) {
+      _scrollToBottom();
+    }
     _updateQuickHelpVisibility();
 
     final String sessionId =
@@ -1870,15 +1869,15 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     // streaming placeholder exists at a time and it mutates in place.
     final String streamingId =
         'stream_${DateTime.now().millisecondsSinceEpoch}';
+    final Map<String, dynamic> placeholder = {
+      'id': streamingId,
+      'role': 'assistant',
+      'content': '',
+      'timestamp': DateTime.now().toIso8601String(),
+      'isSaved': false,
+    };
     setState(() {
       _isStreaming = true;
-      final Map<String, dynamic> placeholder = {
-        'id': streamingId,
-        'role': 'assistant',
-        'content': '',
-        'timestamp': DateTime.now().toIso8601String(),
-        'isSaved': false,
-      };
       if (insertAt == null) {
         _messages.add(placeholder);
       } else {
@@ -1890,7 +1889,9 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         );
       }
     });
-    _scrollToBottom();
+    if (_messages.isNotEmpty && identical(_messages.last, placeholder)) {
+      _scrollToBottom();
+    }
 
     Map<String, dynamic>? findStreamingMessage() {
       try {
@@ -2093,7 +2094,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                       msg['content'] = accumulatedContent;
                       _agentChunkSeen = true;
                     });
-                    _scrollToBottom();
+                    if (identical(_messages.last, msg)) _scrollToBottom();
                   case SseAgentActivityEvent(:final operation, :final status):
                     // The line renders BEFORE the first chunk only: a
                     // frame seen after it (the answer already streaming)
@@ -2105,7 +2106,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                         _agentOperation = operation;
                         _agentStatus = status;
                       });
-                      _scrollToBottom();
+                      if (identical(_messages.last, msg)) _scrollToBottom();
                     }
                   case SseAgentPauseEvent pauseEvent:
                     // The turn pauses: captured, like the verdict — the
@@ -2161,7 +2162,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                       msg['content'] = content;
                       _agentChunkSeen = true;
                     });
-                    _scrollToBottom();
+                    if (identical(_messages.last, msg)) _scrollToBottom();
                   case SseDoneEvent(
                     :final queryId,
                     :final translationFailed,
@@ -2601,7 +2602,6 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       // The non-streaming response keeps the backend's metadata map
       // verbatim, marker included: the shared stamps derive the
       // interrupted state and hidden wire query from it like the stream.
-      _stampWireQuery(assistantMessage);
       _stampInterruptedAnswer(assistantMessage);
 
       final List<dynamic> newDocs = responseSources;
@@ -2621,12 +2621,17 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         _relatedDocuments = _mergeUniqueDocs(newDocs, _relatedDocuments);
         _isLoading = false;
       });
+      // After insertion: the wire query belongs to this answer's own
+      // preceding user, not the last user of the whole transcript.
+      _stampWireQuery(assistantMessage);
 
       if (assistantMessage['isError'] != true) {
         _deleteStaleHalvesFor(_precedingUserOf(assistantMessage));
       }
 
-      _scrollToBottom();
+      if (_messages.isNotEmpty && identical(_messages.last, assistantMessage)) {
+        _scrollToBottom();
+      }
       try {
         _updateQuickHelpVisibility();
       } finally {

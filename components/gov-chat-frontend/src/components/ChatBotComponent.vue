@@ -1348,8 +1348,8 @@ export default {
     openConversation: {
       deep: true,
       handler() {
-        if (this.isStreaming) this.scrollToBottom();
         const last = this.openMessages.at(-1);
+        if (this.isStreaming && last && last.isStreaming) this.scrollToBottom();
         if (last && last.sender === 'bot' && last.isError && last.timestamp !== this._lastNotifiedErrorAt) {
           this._lastNotifiedErrorAt = last.timestamp;
           // The failure's reason was chosen by the store (refused request
@@ -3134,7 +3134,8 @@ export default {
       } else {
         this.$store.dispatch('conversation/sendStream', queryData);
       }
-      this.scrollToBottom();
+      const insertedAtTail = insertAt === null || insertAt + 2 >= this.openMessages.length;
+      if (insertedAtTail) this.scrollToBottom();
       if (this.currentChatId) {
         this.updateChatInHistory();
       }
@@ -3276,16 +3277,20 @@ export default {
         () => ({
           settled: !replacement.isStreaming,
           failed: Boolean(replacement.isError),
-          paused: Boolean(replacement.agentPause)
+          paused: Boolean(replacement.agentPause),
+          completed: replacement._streamCompleted === true
         }),
         (state) => {
           if (!state.settled) return;
           if (state.failed) {
             unwatch();
+            delete replacement._streamCompleted;
             return;
           }
           if (state.paused) return;
           unwatch();
+          delete replacement._streamCompleted;
+          if (!state.completed) return;
           delete replacement._staleHalves;
           this.deleteSavedHalves(halves, conversationId);
         },

@@ -1275,4 +1275,68 @@ void main() {
         .dy;
     expect(retriedTop, lessThan(secondQuestionTop));
   });
+
+  testWidgets(
+    'an in-place retry stamps its own hidden wire query, not a later turn\'s',
+    (tester) async {
+      final c1 = StreamController<Uint8List>();
+      final c2 = StreamController<Uint8List>();
+      final c3 = StreamController<Uint8List>();
+      final mock = _RetryStreamMockClient(tree, [c1, c2, c3]);
+      final chatKey = await mount(tester, mock, withConfig: autoSendConfig);
+
+      await tester.tap(find.text('Births Card'));
+      await tester.pumpAndSettle();
+      c1.addError(Exception('transport died'));
+      await tester.pumpAndSettle();
+
+      await sendQuestion(tester, 'later question');
+      c2.add(
+        frames([
+          {'type': 'chunk', 'content': 'later answer'},
+          {'type': 'done', 'queryId': 'q-2'},
+        ]),
+      );
+      await c2.close();
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(
+        find.text('Retry'),
+        100,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pump();
+      await tapRetry(tester);
+      c3.add(
+        frames([
+          {'type': 'chunk', 'content': 'retried answer'},
+          {'type': 'done', 'queryId': 'q-3'},
+        ]),
+      );
+      await c3.close();
+      await tester.pumpAndSettle();
+
+      await chatKey.currentState!.saveConversation();
+      await tester.pumpAndSettle();
+
+      final assistants = mock.messageBodies
+          .map((body) => jsonDecode(body) as Map<String, dynamic>)
+          .where((m) => m['sender'] == 'assistant')
+          .toList();
+      final retried = assistants.firstWhere(
+        (m) => m['content'] == 'retried answer',
+      );
+      final later = assistants.firstWhere(
+        (m) => m['content'] == 'later answer',
+      );
+      expect(
+        (retried['metadata'] as Map<String, dynamic>)['wire_query'],
+        'the hidden births prompt',
+      );
+      expect(
+        (later['metadata'] as Map<String, dynamic>?)?.containsKey('wire_query'),
+        isNot(true),
+      );
+    },
+  );
 }

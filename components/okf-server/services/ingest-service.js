@@ -21,7 +21,7 @@ const { withSpan } = require('../shared-lib/tracing');
 const { getMeter } = require('../shared-lib/metrics');
 const { aql } = require('arangojs');
 const { stringify } = require('../src/adapters/frontmatter/safe-frontmatter');
-const typeInference = require('./type-inference-service');
+const typeInference = require('../src/host/composition').typeInference;
 // #1172: ONE identity grammar. The crawl re-split (splitBySourceMarkers) is
 // the READER side of what crawl-conversion-service authors — deriving paths
 // and titles with the same helpers keeps re-ingested legacy content's
@@ -34,17 +34,17 @@ const {
   cleanTitle
 } = require('../src/domain/repository/crawl-identity');
 const { slugify: slugSSOT } = require('../src/domain/repository/slug');
-const parserService = require('./parser-service');
-const conformanceService = require('./conformance-service');
-const conceptMetaService = require('./concept-meta-service');
-const piiService = require('./pii-service');
-const repositoryService = require('./repository-service');
+const parserService = require('../src/host/composition').parserService;
+const conformanceService = require('../src/host/composition').conformanceService;
+const conceptMetaService = require('../src/host/composition').conceptMetaService;
+const piiService = require('../src/host/composition').piiService;
+const repositoryService = require('../src/host/composition').repoService;
 const { splitConceptBody, partPath } = require('../src/domain/concept-split/concept-splitter');
-const { maxConceptDocChars, conceptTooLargeError } = require('./concept-ceiling');
+const { maxConceptDocChars, conceptTooLargeError } = require('../src/host/composition').ceiling;
 
-const { workingGraphName } = require('./graph-lifecycle-service');
-const auditService = require('./audit-service');
-const { authedAxios } = require('./service-token');
+const { workingGraphName } = require('../src/host/composition').graphLifecycleService;
+const auditService = require('../src/host/composition').auditService;
+const { authedAxios } = require('../src/host/composition').serviceToken;
 // ONE identity: the pure vocabulary and IngestError live in the domain
 // module; the shim re-exports the SAME objects.
 const {
@@ -174,7 +174,7 @@ function build() {
     typeInference,
     auditService,
     workingGraphName,
-    llmCuration: () => require('./llm-curation-service'),
+    llmCuration: () => require('../src/host/composition').llmCuration,
     crawlIdentity: { conceptPathForUrl, deriveTitleFromUrl, deriveTitleFromBody, cleanTitle },
     slugify,
     splitConceptBody,
@@ -188,7 +188,8 @@ function build() {
     logger,
     config,
     crawlHelpers: {
-      failedConversionRecord: (...a) => require('./crawl-conversion-service').failedConversionRecord(...a)
+      failedConversionRecord: (...a) =>
+        require('../src/host/composition').crawlConversionService.failedConversionRecord(...a)
     },
     maxConceptsFromEnv,
     maxZipBytesFromEnv,

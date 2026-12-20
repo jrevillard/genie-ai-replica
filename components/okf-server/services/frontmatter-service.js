@@ -38,7 +38,7 @@ const { createJobRegistry } = require('../src/domain/import/job-registry');
 // the other).
 // The base rule (env endpoint, else the compose service) lives in ONE place
 // with the provenance labels: vllm-model-cache.deploymentVllmBase().
-const modelCache = require('./vllm-model-cache');
+const modelCache = require('../src/host/composition').vllmModelCache;
 // The chat model id is NOT defaulted here — it is resolved per call under
 // the !631 discovery policy (services/vllm-model-cache.js): explicit pick >
 // env pin (VLLM_LLM_MODEL_ID / VLLM_MODEL_ID) > /v1/models discovery >
@@ -155,9 +155,9 @@ function build() {
     withSpan,
     logger,
     modelCache,
-    resolveModelOverride: (arg) => require('./model-config-service').resolveModelOverride(arg),
+    resolveModelOverride: (arg) => require('../src/host/composition').modelConfigService.resolveModelOverride(arg),
     openAiChatUrl: (host) => require('../src/domain/model-config/llm-url').openAiChatUrl(host),
-    adaptiveChatCompletion: (arg) => require('./adaptive-llm-call').adaptiveChatCompletion(arg),
+    adaptiveChatCompletion: (arg) => require('../src/host/composition').adaptiveLlmCall.adaptiveChatCompletion(arg),
     isRetriableUpstreamError,
     createJobRegistry: (opts) =>
       createJobRegistry({ ...opts, mintSuffix: () => require('node:crypto').randomUUID().slice(0, 6) }),

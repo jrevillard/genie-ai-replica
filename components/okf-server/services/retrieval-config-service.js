@@ -14,9 +14,9 @@ const dbService = require('../shared-lib/db-connection-service');
 const { logger } = require('../shared-lib/logger');
 const { withSpan } = require('../shared-lib/tracing');
 const config = require('../src/host/config');
-const { workingGraphName } = require('./graph-lifecycle-service');
-const { deriveReadAuthz, baseWithinMode } = require('./scope-authz-service');
-const { filterServingByAcl } = require('./access-control-service');
+const { workingGraphName } = require('../src/host/composition').graphLifecycleService;
+const { deriveReadAuthz, baseWithinMode } = require('../src/host/composition').scopeAuthz;
+const { filterServingByAcl } = require('../src/host/composition').aclGate;
 const validatorModule = require('../src/host/http/validators/retrieval-config-validator');
 
 const { createRetrievalConfig } = require('../src/domain/retrieval-config/service');
@@ -30,7 +30,7 @@ function build() {
     store: createRetrievalConfigStore({ getDb: () => dbService.getConnection('default') }),
     authz: { deriveReadAuthz, baseWithinMode },
     filterServingByAcl,
-    audit: require('./audit-service'),
+    audit: require('../src/host/composition').auditService,
     validator: validatorModule,
     workingGraphName,
     retrievalEnv: config.retrieval,

@@ -13,7 +13,7 @@
 const dbService = require('../shared-lib/db-connection-service');
 const { logger } = require('../shared-lib/logger');
 const { withSpan } = require('../shared-lib/tracing');
-const { authedAxios } = require('./service-token');
+const { authedAxios } = require('../src/host/composition').serviceToken;
 const config = require('../src/host/config');
 const identity = require('../src/domain/repository/crawl-identity');
 // ONE identity: the pure vocabulary + helpers live in the domain module; the
@@ -184,7 +184,7 @@ function build() {
     store: createCrawlConversionStore({ getDb: () => dbService.getConnection('default') }),
     stream: createCrawlSourceStream({ authedAxios, config }),
     docRepo: createDocRepoClient({ authedAxios, config }),
-    ingest: require('./ingest-service'),
+    ingest: require('../src/host/composition').ingestService,
     identity,
     logger,
     withSpan,

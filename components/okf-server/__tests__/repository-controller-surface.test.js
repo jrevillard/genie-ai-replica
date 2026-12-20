@@ -1148,7 +1148,7 @@ describe('repository-controller — CAP-2 publication gate + card projection (W2
   const auditService = require('../services/audit-service');
   // W8 ceiling × CSR batch composition: the steward row carries the ceiling
   // field (the editor's "advise the curator" number); the citizen card does not.
-  const { maxConceptDocChars } = require('../services/concept-ceiling');
+  const { maxConceptDocChars } = require('../src/host/composition').ceiling;
 
   const FULL_ROW = {
     repo_id: 'r1',

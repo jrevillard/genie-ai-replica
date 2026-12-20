@@ -65,7 +65,8 @@ const KNOWN_HOST_LEGACY_IMPORTS = [
   'src/host/main.js -> services/crawl-conversion-service',
   'src/host/main.js -> services/pii-service',
   'src/host/composition.js -> services/edge-service',
-  'src/host/composition.js -> services/safe-frontmatter'
+  'src/host/composition.js -> services/graph-retract-service',
+  'src/host/composition.js -> services/backing-file-service'
 ];
 // Non-literal requires (deliberate plugin-style loading of routes and
 // services by name) that exist under src today, one file per line. Shrinks
@@ -286,7 +287,7 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
         }
       }
     }
-    return [...new Set(v)];
+    return [...new Set(v)].sort();
   }
 
   // A non-literal require (variable or template) is invisible to the rules.
@@ -315,7 +316,7 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
         if (/(?:^|\/)src\/host\/composition$/.test(spec)) v.push(relRoot(file));
       }
     }
-    return [...new Set(v)];
+    return [...new Set(v)].sort();
   }
 
   return { c1, r1, c2, c3, c4, dynamicRequires, adapterLegacyEdges, adapterPackages, serviceBarrelEdges, scan };
@@ -546,8 +547,28 @@ describe('architecture: import boundaries', () => {
     }
   });
 
-  test('S1: only the ceiling shim reaches the composition barrel from services/', () => {
-    expect(gate.serviceBarrelEdges()).toEqual(['services/concept-ceiling.js']);
+  test('S1: the services/ barrel edges are exactly the wired shim set', () => {
+    expect(gate.serviceBarrelEdges()).toEqual([
+      'services/authz-resolver-service.js',
+      'services/backing-file-service.js',
+      'services/bundle-export-service.js',
+      'services/concept-meta-service.js',
+      'services/conformance-service.js',
+      'services/crawl-conversion-service.js',
+      'services/doc-repo-client.js',
+      'services/edge-service.js',
+      'services/frontmatter-service.js',
+      'services/graph-lifecycle-service.js',
+      'services/graph-retract-service.js',
+      'services/ingest-service.js',
+      'services/lifecycle-service.js',
+      'services/llm-curation-service.js',
+      'services/model-config-service.js',
+      'services/pii-service.js',
+      'services/repository-service.js',
+      'services/retrieval-config-service.js',
+      'services/version-service.js'
+    ]);
     const dir = fixture({ 'services/other.js': "require('../src/host/composition');\n" });
     try {
       expect(makeGate(dir).serviceBarrelEdges()).toEqual(['services/other.js']);

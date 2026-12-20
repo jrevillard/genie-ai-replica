@@ -11,7 +11,7 @@
 const dbService = require('../shared-lib/db-connection-service');
 const { logger } = require('../shared-lib/logger');
 const { withSpan } = require('../shared-lib/tracing');
-const { authedAxios } = require('./service-token');
+const { authedAxios } = require('../src/host/composition').serviceToken;
 const config = require('../src/host/config');
 
 const STATICS = new Set(); // every export is a closure member of the factory

@@ -198,7 +198,7 @@ and writes every client frame itself
 | `chunk` | one `text_message_content` — the answer's text |
 | `agent_activity` (version 1) | one `tool_call_started` / `tool_call_finished` — `status` is `started`, `completed` or `failed` |
 | `agent_verdict` (version 1) | the terminal, after the last chunk and before the metadata |
-| `agent_pause` (version 1) | one `pause_requested` — the turn's decision surface; the continuation never rides it (ADR-017 D3: the blob is the agent store's record keyed by the pause_id — the event carries the display fields only) |
+| `agent_pause` (version 1) | one `pause_requested` — the turn's decision surface; it carries the turn's `queryId` (the decision endpoint is keyed by query + pause id, and the terminal `done` that also carries it may be preempted by a newer send); the continuation never rides it (ADR-017 D3: the blob is the agent store's record keyed by the pause_id — the event carries the display fields only) |
 | `metadata` | the terminal (the run's attribution) |
 | `translation` | the terminal, when the answer is translated |
 | `done` | the terminal, ALWAYS last |

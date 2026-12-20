@@ -413,6 +413,12 @@ const mutations = {
       }
       return;
     }
+    // The decision endpoint is keyed by BOTH ids, and the message's queryId
+    // historically arrived on the terminal `done` alone. A newer send aborts
+    // the paused turn's stream (abortStream, keepPause), so that terminal can
+    // legally never land and the card would stay disabled forever. The frame
+    // carries the turn's key, so stamp it here.
+    if (frame.queryId) last.queryId = frame.queryId;
     last.agentPause = {
       pauseId: frame.pauseId,
       kind: frame?.kind || null,

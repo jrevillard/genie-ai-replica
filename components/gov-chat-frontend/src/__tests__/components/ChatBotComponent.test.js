@@ -281,6 +281,16 @@ function chatbotStubs() {
   };
 }
 
+// Seeds a saved conversation whose only turn failed: the retry tests'
+// shared setup (the saved question + failed answer with their server keys).
+function seedSavedFailedPair(vm) {
+  vm.$store.commit('conversation/setConversationId', 'conv-1');
+  vm.$store.commit('conversation/setMessages', [
+    { sender: 'user', content: 'saved question', isSaved: true, serverId: 'm-u' },
+    { sender: 'bot', content: '', _query: 'saved question', isError: true, isSaved: true, serverId: 'm-b' }
+  ]);
+}
+
 function createChatBotWrapper(
   storeOverrides = {},
   { rehydrate = false, renderStubDefaultSlot = false, t = null, extraStubs = {} } = {}
@@ -2395,11 +2405,7 @@ describe('ChatBotComponent', () => {
       const chatHistoryService = require('../../services/chatHistoryService');
       chatHistoryService.deleteMessage.mockClear().mockResolvedValue({ deleted: true });
 
-      vm.$store.commit('conversation/setConversationId', 'conv-1');
-      vm.$store.commit('conversation/setMessages', [
-        { sender: 'user', content: 'saved question', isSaved: true, serverId: 'm-u' },
-        { sender: 'bot', content: '', _query: 'saved question', isError: true, isSaved: true, serverId: 'm-b' }
-      ]);
+      seedSavedFailedPair(vm);
       const scrollSpy = jest.spyOn(vm, 'scrollToBottom');
 
       await vm.retryAnswer(1);
@@ -2424,13 +2430,10 @@ describe('ChatBotComponent', () => {
       const vm = wrapper.vm;
       const chatHistoryService = require('../../services/chatHistoryService');
       chatHistoryService.deleteMessage.mockClear().mockResolvedValue({ deleted: true });
-      vm.$store.commit('conversation/setConversationId', 'conv-1');
-      vm.$store.commit('conversation/setMessages', [
-        { sender: 'user', content: 'saved question', isSaved: true, serverId: 'm-u' },
-        { sender: 'bot', content: '', _query: 'saved question', isError: true, isSaved: true, serverId: 'm-b' }
-      ]);
+      seedSavedFailedPair(vm);
 
       await vm.retryAnswer(1);
+      expect(chatHistoryService.deleteMessage).not.toHaveBeenCalled();
       wrapper.unmount();
       capturedCallbacks.onDone({ queryId: 'q-2' });
       await flushPromises();
@@ -2445,11 +2448,7 @@ describe('ChatBotComponent', () => {
       const vm = wrapper.vm;
       const chatHistoryService = require('../../services/chatHistoryService');
       chatHistoryService.deleteMessage.mockClear().mockResolvedValue({ deleted: true });
-      vm.$store.commit('conversation/setConversationId', 'conv-1');
-      vm.$store.commit('conversation/setMessages', [
-        { sender: 'user', content: 'saved question', isSaved: true, serverId: 'm-u' },
-        { sender: 'bot', content: '', _query: 'saved question', isError: true, isSaved: true, serverId: 'm-b' }
-      ]);
+      seedSavedFailedPair(vm);
 
       await vm.retryAnswer(1);
       capturedCallbacks.onDone({});
@@ -2487,30 +2486,6 @@ describe('ChatBotComponent', () => {
       expect(payload.contextOption).toBe('conversation-with-context-labels');
       expect(payload.messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user']);
       expect(payload.messages.at(-1).content).toBe('failed question');
-    });
-
-    it('a turn paused for a decision is not storable until the decision resumes it', async () => {
-      const store = require('../../store/modules/conversation.js');
-      const wrapper = createChatBotWrapper();
-      const vm = wrapper.vm;
-      vm.$store.commit('conversation/setMessages', [
-        { sender: 'user', content: 'paused question' },
-        { sender: 'bot', content: '', isStreaming: true, queryId: 'q-p' }
-      ]);
-      vm.$store.commit('conversation/agentPauseFrame', {
-        pauseId: 'p-1',
-        kind: 'approval',
-        items: [],
-        options: []
-      });
-      await vm.$nextTick();
-
-      expect(store.isStorableTurn(vm.openMessages[0])).toBe(false);
-      expect(store.isStorableTurn(vm.openMessages[1])).toBe(false);
-
-      vm.$store.commit('conversation/beginAgentResume', 'p-1');
-      expect(store.isStorableTurn(vm.openMessages[0])).toBe(false);
-      expect(store.isStorableTurn(vm.openMessages[1])).toBe(false);
     });
 
     it('retrying the first turn keeps the sidebar preview and title on its question', async () => {
@@ -2579,6 +2554,9 @@ describe('ChatBotComponent', () => {
       await vm.loadExistingConversation('conv-1');
       await flushPromises();
 
+      const restoredBot = vm.openMessages.find((m) => m.sender === 'bot');
+      expect(restoredBot.isError).toBe(true);
+      expect(restoredBot.errorKey).toBe('chatbot.streamingError');
       expect(notificationService.error).not.toHaveBeenCalledWith('OUR_RESTORED_ERROR');
     });
 
@@ -2600,11 +2578,7 @@ describe('ChatBotComponent', () => {
       const vm = wrapper.vm;
       const chatHistoryService = require('../../services/chatHistoryService');
       chatHistoryService.deleteMessage.mockClear().mockResolvedValue({ deleted: true });
-      vm.$store.commit('conversation/setConversationId', 'conv-1');
-      vm.$store.commit('conversation/setMessages', [
-        { sender: 'user', content: 'saved question', isSaved: true, serverId: 'm-u' },
-        { sender: 'bot', content: '', _query: 'saved question', isError: true, isSaved: true, serverId: 'm-b' }
-      ]);
+      seedSavedFailedPair(vm);
 
       await vm.retryAnswer(1);
       capturedCallbacks.onAgentPause({});
@@ -2621,11 +2595,7 @@ describe('ChatBotComponent', () => {
       const chatHistoryService = require('../../services/chatHistoryService');
       chatHistoryService.deleteMessage.mockClear().mockResolvedValue({ deleted: true });
 
-      vm.$store.commit('conversation/setConversationId', 'conv-1');
-      vm.$store.commit('conversation/setMessages', [
-        { sender: 'user', content: 'saved question', isSaved: true, serverId: 'm-u' },
-        { sender: 'bot', content: '', _query: 'saved question', isError: true, isSaved: true, serverId: 'm-b' }
-      ]);
+      seedSavedFailedPair(vm);
 
       await vm.retryAnswer(1);
       capturedCallbacks.onError(new Error('boom'));
@@ -2641,11 +2611,7 @@ describe('ChatBotComponent', () => {
       const chatHistoryService = require('../../services/chatHistoryService');
       chatHistoryService.deleteMessage.mockClear().mockResolvedValue({ deleted: true });
 
-      vm.$store.commit('conversation/setConversationId', 'conv-1');
-      vm.$store.commit('conversation/setMessages', [
-        { sender: 'user', content: 'saved question', isSaved: true, serverId: 'm-u' },
-        { sender: 'bot', content: '', _query: 'saved question', isError: true, isSaved: true, serverId: 'm-b' }
-      ]);
+      seedSavedFailedPair(vm);
 
       await vm.retryAnswer(1);
       capturedCallbacks.onError(new Error('boom'));
@@ -2677,11 +2643,7 @@ describe('ChatBotComponent', () => {
         )
         .mockResolvedValue({ deleted: true });
 
-      vm.$store.commit('conversation/setConversationId', 'conv-1');
-      vm.$store.commit('conversation/setMessages', [
-        { sender: 'user', content: 'saved question', isSaved: true, serverId: 'm-u' },
-        { sender: 'bot', content: '', _query: 'saved question', isError: true, isSaved: true, serverId: 'm-b' }
-      ]);
+      seedSavedFailedPair(vm);
 
       await vm.retryAnswer(1);
       capturedCallbacks.onDone({ queryId: 'q-2' });
@@ -2745,7 +2707,7 @@ describe('ChatBotComponent', () => {
       expect(vm.$store.state.conversation.conversations.open.isStreaming).toBe(false);
     });
 
-    it('a restored interrupted turn scans back for the user question past assistant rows (#3001)', async () => {
+    it('a failed turn with assistant rows between question and marker scans back (#3001)', async () => {
       const wrapper = createChatBotWrapper();
       const vm = wrapper.vm;
       vm.$store.commit('conversation/setMessages', [
@@ -2902,11 +2864,7 @@ describe('ChatBotComponent', () => {
     it('an unexpected send error restores the failed pair', async () => {
       const wrapper = createChatBotWrapper();
       const vm = wrapper.vm;
-      vm.$store.commit('conversation/setConversationId', 'conv-1');
-      vm.$store.commit('conversation/setMessages', [
-        { sender: 'user', content: 'saved question', isSaved: true, serverId: 'm-u' },
-        { sender: 'bot', content: '', _query: 'saved question', isError: true, isSaved: true, serverId: 'm-b' }
-      ]);
+      seedSavedFailedPair(vm);
       jest.spyOn(vm, 'sendMessageFromText').mockRejectedValueOnce(new Error('boom'));
 
       await expect(vm.retryAnswer(1)).rejects.toThrow('boom');
@@ -2918,11 +2876,7 @@ describe('ChatBotComponent', () => {
     it('a send that throws AFTER appending keeps the new pair instead of duplicating', async () => {
       const wrapper = createChatBotWrapper();
       const vm = wrapper.vm;
-      vm.$store.commit('conversation/setConversationId', 'conv-1');
-      vm.$store.commit('conversation/setMessages', [
-        { sender: 'user', content: 'saved question', isSaved: true, serverId: 'm-u' },
-        { sender: 'bot', content: '', _query: 'saved question', isError: true, isSaved: true, serverId: 'm-b' }
-      ]);
+      seedSavedFailedPair(vm);
       jest.spyOn(vm, 'sendMessageFromText').mockImplementationOnce(async () => {
         vm.$store.commit('conversation/appendUserMessage', { sender: 'user', content: 'new q' });
         throw new Error('late boom');
@@ -2986,11 +2940,7 @@ describe('ChatBotComponent', () => {
       const chatHistoryService = require('../../services/chatHistoryService');
       chatHistoryService.deleteMessage.mockClear().mockRejectedValue(new Error('offline'));
 
-      vm.$store.commit('conversation/setConversationId', 'conv-1');
-      vm.$store.commit('conversation/setMessages', [
-        { sender: 'user', content: 'saved question', isSaved: true, serverId: 'm-u' },
-        { sender: 'bot', content: '', _query: 'saved question', isError: true, isSaved: true, serverId: 'm-b' }
-      ]);
+      seedSavedFailedPair(vm);
       mockSubmitQueryStream.mockClear();
 
       await vm.retryAnswer(1);

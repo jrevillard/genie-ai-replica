@@ -46,16 +46,22 @@ function markTriggeringQuestion(messages, fromExclusiveEnd) {
   }
 }
 
+// The question that triggered the answer at `answer`: the nearest user
+// message before it. ONE backward scan, so every marker cleanup reads the
+// same question the retry splices.
+function precedingUser(messages, answer) {
+  const list = messages || [];
+  for (let i = list.indexOf(answer) - 1; i >= 0; i--) {
+    if (list[i] && list[i].sender === 'user') return list[i];
+  }
+  return null;
+}
+
 // Clears the paused-exchange marker from the question that triggered the
 // paused answer at `answerIndex` (it precedes that answer).
 function clearPausedQuestion(messages, answer) {
-  const list = messages || [];
-  for (let i = list.indexOf(answer) - 1; i >= 0; i--) {
-    if (list[i] && list[i].sender === 'user') {
-      delete list[i]._pausedExchange;
-      break;
-    }
-  }
+  const user = precedingUser(messages, answer);
+  if (user) delete user._pausedExchange;
 }
 
 // The refusal boundary, shared by the stream handler and the pause-decision
@@ -435,29 +441,15 @@ const mutations = {
   clearPausedExchange(st, payload) {
     const { target } = payload || {};
     if (!target) return;
-    const list = st.conversations[st.openId]?.messages;
-    if (!list) return;
-    for (let i = list.indexOf(target) - 1; i >= 0; i--) {
-      if (list[i] && list[i].sender === 'user') {
-        delete list[i]._pausedExchange;
-        break;
-      }
-    }
+    clearPausedQuestion(st.conversations[st.openId]?.messages, target);
   },
   clearStaleHalves(st, payload) {
     const { target } = payload || {};
     if (!target) return;
     delete target._staleHalves;
     delete target._staleConversationId;
-    const list = st.conversations[st.openId]?.messages;
-    if (list) {
-      for (let i = list.indexOf(target) - 1; i >= 0; i--) {
-        if (list[i] && list[i].sender === 'user') {
-          delete list[i]._staleHalves;
-          break;
-        }
-      }
-    }
+    const user = precedingUser(st.conversations[st.openId]?.messages, target);
+    if (user) delete user._staleHalves;
   },
   // The agent_pause frame: the turn's decision surface, carried on the
   // STREAMING message. Transient by design (agentic-003, the reload
@@ -509,15 +501,8 @@ const mutations = {
       mintedAt: frame?.mintedAt ?? null,
       lifetimeS: frame?.lifetimeS ?? null
     };
-    const list = st.conversations[st.openId]?.messages;
-    if (list) {
-      for (let i = list.indexOf(last) - 1; i >= 0; i--) {
-        if (list[i] && list[i].sender === 'user') {
-          list[i]._pausedExchange = true;
-          break;
-        }
-      }
-    }
+    const user = precedingUser(st.conversations[st.openId]?.messages, last);
+    if (user) user._pausedExchange = true;
   },
   // The decision was accepted: the resumed run's stream replaces the
   // turn's streaming state exactly as a new answer would — the same
@@ -583,11 +568,11 @@ const mutations = {
     if (holder) {
       const stale = holder._staleHalves;
       delete holder.agentPause;
+      holder.isStreaming = false;
       // A paused in-place retry abandoned by a new send must not become a
       // storable turn beside the stale pair still on the server.
       if (Array.isArray(stale) && stale.length) {
         clearPausedQuestion(entry.messages, holder);
-        holder.isStreaming = false;
         holder.isError = true;
         holder.errorKey = 'chatbot.streamingError';
         holder._suppressErrorNotify = true;
@@ -597,7 +582,6 @@ const mutations = {
         // its question keeps the paused marker and the partial answer is
         // marked abandoned.
         holder._pausedAbandoned = true;
-        holder.isStreaming = false;
       }
     }
   }
@@ -875,26 +859,20 @@ function streamHandlers({ commit, state, dispatch }, targetOf, ownsConversation 
       // only now (#3000). A paused run waits — its resumed run's done
       // completes the same target later.
       const resolvedTarget = turnMessage(state, target);
-      if (
-        resolvedTarget &&
-        resolvedTarget.sender === 'bot' &&
-        !resolvedTarget.isError &&
-        !resolvedTarget.agentPause &&
-        !data.queryId
-      ) {
+      const resolvedBot =
+        resolvedTarget && resolvedTarget.sender === 'bot' && !resolvedTarget.agentPause ? resolvedTarget : null;
+      if (resolvedBot && !resolvedBot.isError && !data.queryId) {
         // A done without a server query id is not an acknowledged answer:
         // surface the failed state so Retry stays reachable.
-        commit('markNoQueryIdFailure', resolvedTarget);
+        commit('markNoQueryIdFailure', resolvedBot);
       }
-      const resolvedTurnDone =
-        Boolean(resolvedTarget && resolvedTarget.sender === 'bot' && !resolvedTarget.agentPause) &&
-        Boolean(data.queryId);
-      if (resolvedTurnDone) commit('clearPausedExchange', { target: resolvedTarget });
-      const resolvedSuccess = resolvedTurnDone && !resolvedTarget.isError;
+      const resolvedTurnDone = Boolean(resolvedBot && data.queryId);
+      if (resolvedTurnDone) commit('clearPausedExchange', { target: resolvedBot });
+      const resolvedSuccess = resolvedTurnDone && !resolvedBot.isError;
       if (resolvedSuccess && Array.isArray(resolvedTarget._staleHalves) && resolvedTarget._staleHalves.length) {
-        const halves = resolvedTarget._staleHalves;
-        const conversationId = resolvedTarget._staleConversationId ?? state.conversations[state.openId].conversationId;
-        commit('clearStaleHalves', { target: resolvedTarget });
+        const halves = resolvedBot._staleHalves;
+        const conversationId = resolvedBot._staleConversationId ?? state.conversations[state.openId].conversationId;
+        commit('clearStaleHalves', { target: resolvedBot });
         deleteStaleSavedHalves(halves, conversationId);
       }
       // The answer is complete either way; only its language is affected,
@@ -1277,8 +1255,7 @@ const PERSISTENCE_STRIPPED_MESSAGE_KEYS = [
   '_pausedExchange',
   '_pausedAbandoned',
   '_suppressErrorNotify',
-  '_staleConversationId',
-  '_restoredError'
+  '_staleConversationId'
 ];
 
 // The pause surface is transient by design (agentic-003, the reload

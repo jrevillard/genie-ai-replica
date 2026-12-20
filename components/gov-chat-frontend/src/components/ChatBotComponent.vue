@@ -1362,7 +1362,7 @@ export default {
         for (const msg of this.openMessages) {
           if (!msg || msg.sender !== 'bot' || !msg.isError || this._notifiedErrors.has(msg)) continue;
           this._notifiedErrors.add(msg);
-          if (msg._restoredError || msg._suppressErrorNotify) continue;
+          if (msg._suppressErrorNotify) continue;
           // The failure's reason was chosen by the store (refused request
           // vs. dead deployment vs. server prose); the key rides on the
           // message so the notification renders in this view's locale. A
@@ -1390,10 +1390,7 @@ export default {
     // re-notify on the first unrelated mutation after the reload.
     this._notifiedErrors = new WeakSet();
     for (const msg of this.openMessages) {
-      if (msg && msg.sender === 'bot' && msg.isError) {
-        msg._restoredError = true;
-        this._notifiedErrors.add(msg);
-      }
+      if (msg && msg.sender === 'bot' && msg.isError) this._notifiedErrors.add(msg);
     }
     eventBus.$on('chat-deleted', (deletedChatId) => {
       // The in-flight window has conversationId nulled and the target in
@@ -3613,10 +3610,12 @@ export default {
         this.$store.commit('conversation/setTitle', restoredTitle);
         this.currentCategoryId = restoredCategoryId;
         this.$store.commit('conversation/setRelatedDocuments', restoredRelatedDocuments);
-        for (const msg of restoredMessages) {
-          if (msg && msg.sender === 'bot' && msg.isError) msg._restoredError = true;
-        }
         this.$store.commit('conversation/setMessages', restoredMessages);
+        // The restored rows are seeded so the watcher does not toast a
+        // failure that happened in an earlier session.
+        for (const msg of this.openMessages) {
+          if (msg && msg.sender === 'bot' && msg.isError) this._notifiedErrors.add(msg);
+        }
         // #1817: graft the raw identity onto the rebuilt rows and repair the
         // PRE-CAP-1 legacy rows live (concept_id → visible repo, titles,
         // reference-source rows). Non-blocking by contract — every failure

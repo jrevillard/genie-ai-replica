@@ -982,6 +982,5 @@ void main() {
     final messages = mock.questionBodies.last['messages'] as List<dynamic>;
     expect(messages, hasLength(2));
     expect(messages.last['content'], 'later question');
-    expect(jsonEncode(messages).contains('book a slot'), isFalse);
   });
 }

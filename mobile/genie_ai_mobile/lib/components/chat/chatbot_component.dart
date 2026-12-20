@@ -361,16 +361,26 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// interrupted one the backend marked (#2857), and an answer the
   /// server never acknowledged (no done frame) is not either. ONE
   /// predicate for the save loop and the unsaved-changes read.
+  /// Whether a message carries the saved halves of the turn it replaces.
+  bool _hasStaleHalves(Map<String, dynamic>? msg) {
+    final carried = msg?['_staleHalves'];
+    return carried is List && carried.isNotEmpty;
+  }
+
   bool _hasQueryId(Object? queryId) =>
       queryId != null && queryId.toString().isNotEmpty;
+
+  /// The insertion index of an in-place turn: inside the transcript, never
+  /// past its end. ONE clamp for every insertion path.
+  int _clampInsertIndex(int index) =>
+      index < 0 ? 0 : (index > _messages.length ? _messages.length : index);
 
   bool _isStorableTurn(Map<String, dynamic> msg) {
     if (msg['isError'] == true && !_isInterruptedAnswer(msg)) return false;
     // A retry keeping the original saved pair as the server-side fallback
     // must not save its replacement beside it; a paused turn never joins
     // the conversation until its decision resumes to a completed answer.
-    final carried = msg['_staleHalves'];
-    if (carried is List && carried.isNotEmpty) return false;
+    if (_hasStaleHalves(msg)) return false;
     if (msg['agentPause'] is Map) return false;
     if (msg['_pausedExchange'] == true) return false;
     return msg['role'] == 'user' || _hasQueryId(msg['queryId']);
@@ -1623,11 +1633,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         '_staleHalves': staleHalves,
     };
 
-    final int? userAt = insertAt == null
-        ? null
-        : (insertAt < 0
-              ? 0
-              : (insertAt > _messages.length ? _messages.length : insertAt));
+    final int? userAt = insertAt == null ? null : _clampInsertIndex(insertAt);
     setState(() {
       if (userAt == null) {
         _messages.add(userMessage);
@@ -1950,12 +1956,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       if (insertAt == null) {
         _messages.add(placeholder);
       } else {
-        _messages.insert(
-          insertAt < 0
-              ? 0
-              : (insertAt > _messages.length ? _messages.length : insertAt),
-          placeholder,
-        );
+        _messages.insert(_clampInsertIndex(insertAt), placeholder);
       }
     });
     if (_messages.isNotEmpty && identical(_messages.last, placeholder)) {
@@ -2111,8 +2112,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       // A stream that ends without a server query id is not an
       // acknowledged answer: surface the failed state so Retry stays
       // reachable and save never treats it as completed.
-      final bool acknowledged =
-          streamQueryId != null && (streamQueryId ?? '').isNotEmpty;
+      final bool acknowledged = _hasQueryId(streamQueryId);
       if (msg != null &&
           msg['isError'] != true &&
           turnPause == null &&
@@ -2420,12 +2420,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       if (insertAt == null) {
         _messages.add(errorMessage);
       } else {
-        _messages.insert(
-          insertAt < 0
-              ? 0
-              : (insertAt > _messages.length ? _messages.length : insertAt),
-          errorMessage,
-        );
+        _messages.insert(_clampInsertIndex(insertAt), errorMessage);
       }
       _markRetryQuestionFailed(errorMessage);
     });
@@ -2723,12 +2718,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         if (insertAt == null) {
           _messages.add(assistantMessage);
         } else {
-          _messages.insert(
-            insertAt < 0
-                ? 0
-                : (insertAt > _messages.length ? _messages.length : insertAt),
-            assistantMessage,
-          );
+          _messages.insert(_clampInsertIndex(insertAt), assistantMessage);
         }
         answerCommitted = true;
         _relatedDocuments = _mergeUniqueDocs(newDocs, _relatedDocuments);
@@ -3438,8 +3428,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// the original saved pair still kept on the server as the fallback.
   void _markRetryQuestionFailed(Map<String, dynamic>? answer) {
     final user = _precedingUserOf(answer);
-    final carried = user?['_staleHalves'];
-    if (user != null && carried is List && carried.isNotEmpty) {
+    if (user != null && _hasStaleHalves(user)) {
       user['isError'] = true;
     }
   }

@@ -29,16 +29,18 @@ jest.mock('../shared-lib/db-connection-service', () => {
 // the lab calls (teiEmbed for the query embed, buildVectorizedHead +
 // readFrontmatterFromRepoDoc for rebuild, vllmChatCompletions for the
 // Story 1-8c explain suggestions).
-jest.mock('../services/frontmatter-service', () => {
-  const actual = jest.requireActual('../services/frontmatter-service');
-  return {
-    ...actual,
-    teiEmbed: jest.fn(),
-    buildVectorizedHead: jest.fn(),
-    readFrontmatterFromRepoDoc: jest.fn(),
-    vllmChatCompletions: jest.fn()
-  };
-});
+jest.mock('../src/domain/frontmatter/service', () => ({
+  createFrontmatterService: () => {
+    const actual = jest.requireActual('../src/domain/frontmatter/service');
+    return {
+      ...actual,
+      teiEmbed: jest.fn(),
+      buildVectorizedHead: jest.fn(),
+      readFrontmatterFromRepoDoc: jest.fn(),
+      vllmChatCompletions: jest.fn()
+    };
+  }
+}));
 jest.mock('../src/domain/repository/service', () => ({
   createRepositoryService: () => ({
     getById: jest.fn()
@@ -46,7 +48,7 @@ jest.mock('../src/domain/repository/service', () => ({
 }));
 
 const svc = require('../src/host/composition').headTestService;
-const frontmatterService = require('../services/frontmatter-service');
+const frontmatterService = require('../src/host/composition').frontmatterService;
 const repositoryService = require('../src/host/composition').repoService;
 const { __mockDb } = require('../shared-lib/db-connection-service');
 
@@ -870,7 +872,7 @@ describe('gate v2 knobs are env-tunable', () => {
   function freshLoad(envOverrides) {
     jest.resetModules();
     for (const [k, v] of Object.entries(envOverrides)) process.env[k] = v;
-    const fm = require('../services/frontmatter-service');
+    const fm = require('../src/host/composition').frontmatterService;
     const repository = require('../src/host/composition').repoService;
     const db = require('../shared-lib/db-connection-service').__mockDb;
     return { svc: require('../src/host/composition').headTestService, fm, repository, db };

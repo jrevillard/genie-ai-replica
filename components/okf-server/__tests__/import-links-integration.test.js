@@ -41,7 +41,7 @@ jest.mock('../src/domain/audit/service', () => ({
 }));
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
-const ingestService = require('../services/ingest-service');
+const ingestService = require('../src/host/composition').ingestService;
 
 const REPO = '23a61a7e-d0af-4f1c-b7d2-ed75462e2b5b';
 

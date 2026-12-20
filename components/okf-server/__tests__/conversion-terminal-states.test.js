@@ -30,7 +30,7 @@ jest.mock('../shared-lib/tracing', () => ({
   withSpan: jest.fn((_n, fn) => fn({ setAttribute: jest.fn() }))
 }));
 
-const conv = require('../services/crawl-conversion-service');
+const conv = require('../src/host/composition').crawlConversionService;
 // NOTE: db-connection-service is NOT required at the top on purpose — the
 // withMockedDb helper below re-requires it INSIDE a resetModules() fresh
 // registry (configuring a top-level instance would be a silent no-op; see
@@ -52,8 +52,6 @@ const NON_TERMINAL_STATUSES = {
   crawl: ['queued', 'downloading', 'splitting', 'adding'],
   documents: ['queued', 'converting', 'cross-linking', 'classifying', 'linking-topics']
 };
-
-const readSource = (name) => fs.readFileSync(path.join(SERVICES, name), 'utf8');
 
 describe('conversion sweep vocabulary', () => {
   beforeEach(() => {
@@ -99,7 +97,7 @@ describe('conversion sweep vocabulary', () => {
       // D5b: producer's shim dissolved — the domain file IS the writer home
       // (the shim's promote wrappers never wrote statuses).
       const sources = [
-        readSource('crawl-conversion-service.js'),
+        fs.readFileSync(path.join(SERVICES, '..', 'src', 'domain', 'crawl-conversion', 'service.js'), 'utf8'),
         fs.readFileSync(path.join(SERVICES, '..', 'src', 'domain', 'crawl-conversion', 'service.js'), 'utf8'),
         fs.readFileSync(path.join(SERVICES, '..', 'src', 'domain', 'producer-documents', 'service.js'), 'utf8')
       ].join('\n');
@@ -144,7 +142,7 @@ describe('conversion sweep vocabulary', () => {
       const freshDbService = require('../shared-lib/db-connection-service');
       freshDbService.getConnection.mockResolvedValue(db);
       freshDbService.getDb.mockResolvedValue(db);
-      const fresh = require('../services/crawl-conversion-service');
+      const fresh = require('../src/host/composition').crawlConversionService;
       await fresh.sweepInterruptedOnce();
       return fresh;
     };

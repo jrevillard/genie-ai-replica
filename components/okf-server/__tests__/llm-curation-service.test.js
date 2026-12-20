@@ -5,9 +5,15 @@
  */
 
 jest.mock('axios');
-jest.mock('../services/ingest-service', () => ({
-  composeIngestLabels: jest.fn(() => ['t:demo', 'r:repo-1', 'd:demo', 'CURATED'])
-}));
+jest.mock('../src/domain/ingest/service', () => {
+  const real = jest.requireActual('../src/domain/ingest/service');
+  return {
+    IngestError: real.IngestError,
+    createIngestService: () => ({
+      composeIngestLabels: jest.fn(() => ['t:demo', 'r:repo-1', 'd:demo', 'CURATED'])
+    })
+  };
+});
 // 8-7 model configs — default: no override (env path, exactly pre-8-7).
 jest.mock('../src/domain/model-config/service', () => ({
   createModelConfigService: () => ({

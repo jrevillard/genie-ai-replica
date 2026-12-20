@@ -5,13 +5,9 @@
 // than the original conversion produced. The drift list this pins shut:
 // path fallbacks crawl-<fileId>-N vs crawl-page-N; titles raw-heading/raw-URL
 // vs link-unwrapped+unslugified+cleaned.
-const { splitBySourceMarkers } = require('../services/ingest-service');
-const {
-  conceptPathForUrl,
-  deriveTitleFromUrl,
-  deriveTitleFromBody,
-  cleanTitle
-} = require('../services/crawl-conversion-service');
+const { splitBySourceMarkers } = require('../src/host/composition').ingestService;
+const { conceptPathForUrl, deriveTitleFromUrl, deriveTitleFromBody, cleanTitle } =
+  require('../src/host/composition').crawlConversionService;
 
 const FILE = 'file-abc-123';
 

@@ -23,9 +23,15 @@
 jest.mock('../shared-lib/logger', () => ({
   logger: { info: jest.fn(), error: jest.fn(), warn: jest.fn(), debug: jest.fn() }
 }));
-jest.mock('../services/frontmatter-service', () => ({
-  teiEmbed: jest.fn(async () => [[0.1, 0.2, 0.3]])
-}));
+jest.mock('../src/domain/frontmatter/service', () => {
+  const real = jest.requireActual('../src/domain/frontmatter/service');
+  return {
+    FrontmatterError: real.FrontmatterError,
+    createFrontmatterService: () => ({
+      teiEmbed: jest.fn(async () => [[0.1, 0.2, 0.3]])
+    })
+  };
+});
 
 const svc = require('../src/host/composition').ragasAttributionService;
 
@@ -234,7 +240,7 @@ describe('ragas attribution evidence', () => {
     });
 
     it('returns null (not a throw) when the embedding fails', async () => {
-      const frontmatter = require('../services/frontmatter-service');
+      const frontmatter = require('../src/host/composition').frontmatterService;
       frontmatter.teiEmbed.mockImplementationOnce(async () => {
         throw new Error('TEI down');
       });

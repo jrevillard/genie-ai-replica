@@ -12,12 +12,18 @@ jest.mock('../shared-lib/db-connection-service', () => {
   const mockDb = require('./mocks/arango-mock').createMockDb();
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
-jest.mock('../services/concept-meta-service', () => ({
-  upsertConceptMeta: jest.fn(async () => ({ action: 'updated' })),
-  getConceptMetaFromAnyRepo: jest.fn(async () => ({ repo_id: 'r1', concept_id: 'index', bundle_version: 1 })),
-  getConceptMeta: jest.fn(async () => ({ repo_id: 'r1', concept_id: 'index', bundle_version: 1 })),
-  countByIndexStatus: jest.fn(async (repo, st) => (st === 'parsed' ? 0 : 0))
-}));
+jest.mock('../src/domain/concept-meta/service', () => {
+  const real = jest.requireActual('../src/domain/concept-meta/service');
+  return {
+    DRAIN_CLAIM_RESET: real.DRAIN_CLAIM_RESET,
+    createConceptMetaService: () => ({
+      upsertConceptMeta: jest.fn(async () => ({ action: 'updated' })),
+      getConceptMetaFromAnyRepo: jest.fn(async () => ({ repo_id: 'r1', concept_id: 'index', bundle_version: 1 })),
+      getConceptMeta: jest.fn(async () => ({ repo_id: 'r1', concept_id: 'index', bundle_version: 1 })),
+      countByIndexStatus: jest.fn(async (repo, st) => (st === 'parsed' ? 0 : 0))
+    })
+  };
+});
 jest.mock('../src/domain/edge/service', () => {
   const real = jest.requireActual('../src/domain/edge/service');
   return {
@@ -47,7 +53,7 @@ jest.mock('../src/host/config', () => ({
 
 const request = require('supertest');
 const { createApp } = require('../src/host/main');
-const conceptMeta = require('../services/concept-meta-service');
+const conceptMeta = require('../src/host/composition').conceptMetaService;
 const edgeService = require('../src/host/composition').edgeService;
 
 describe('POST /api/okf/internal/concepts/:concept_id/status (Story 4.8-amend)', () => {

@@ -91,7 +91,7 @@ describe('R11 — the editor save refuses an over-ceiling body', () => {
         };
       })
     };
-    jest.doMock('../services/concept-meta-service', () => conceptMeta);
+    jest.doMock('../src/domain/concept-meta/service', () => ({ createConceptMetaService: () => conceptMeta }));
     jest.doMock('../src/domain/repository/parser', () => ({ createOkfParser: () => parser }));
     jest.doMock('../src/domain/repository/service', () => ({
       createRepositoryService: () => ({
@@ -117,7 +117,7 @@ describe('R11 — the editor save refuses an over-ceiling body', () => {
 
   afterEach(() => {
     delete process.env.OKF_MAX_CONCEPT_DOC_CHARS;
-    jest.dontMock('../services/concept-meta-service');
+    jest.dontMock('../src/domain/concept-meta/service');
     jest.dontMock('../src/domain/repository/parser');
   });
 
@@ -240,7 +240,7 @@ describe('the import path — the same refusal, with the import status', () => {
     jest.doMock('../shared-lib/metrics', () => ({
       getMeter: () => ({ counter: () => ({ add: jest.fn() }), createCounter: () => ({ add: jest.fn() }) })
     }));
-    return require('../services/ingest-service');
+    return require('../src/host/composition').ingestService;
   }
 
   test('an UNSPLITTABLE over-ceiling document is refused with the shared code and a 400', () => {

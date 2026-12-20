@@ -81,25 +81,27 @@ jest.mock('../src/adapters/doc-repo/client', () => ({
     docRepoFileFields: jest.fn((f) => f)
   })
 }));
-jest.mock('../services/concept-meta-service', () => {
-  const base = {
-    countByIndexStatus: jest.fn().mockResolvedValue(0),
-    getConceptMeta: jest.fn(),
-    patchConceptFields: jest.fn().mockResolvedValue({ ok: true }),
-    patchConceptMeta: jest.fn().mockResolvedValue({ ok: true }),
-    discoverRepos: jest.fn().mockResolvedValue([]),
-    ensureSummary: jest.fn().mockResolvedValue(null),
-    readManifest: jest.fn().mockResolvedValue(null),
-    // CAP-2 fence suite drives these read paths directly.
-    listConceptsMeta: jest.fn().mockResolvedValue([]),
-    getRepoLinks: jest.fn().mockResolvedValue([]),
-    // W9 tree index (the citizen browse).
-    listConceptTree: jest.fn().mockResolvedValue({ total: 0, offset: 0, limit: 200, concepts: [] }),
-    // #1817 restore resolver (per-repo candidate lookup).
-    listReposForConcept: jest.fn().mockResolvedValue([])
-  };
-  return { __esModule: true, default: base, ...base };
-});
+jest.mock('../src/domain/concept-meta/service', () => ({
+  createConceptMetaService: () => {
+    const base = {
+      countByIndexStatus: jest.fn().mockResolvedValue(0),
+      getConceptMeta: jest.fn(),
+      patchConceptFields: jest.fn().mockResolvedValue({ ok: true }),
+      patchConceptMeta: jest.fn().mockResolvedValue({ ok: true }),
+      discoverRepos: jest.fn().mockResolvedValue([]),
+      ensureSummary: jest.fn().mockResolvedValue(null),
+      readManifest: jest.fn().mockResolvedValue(null),
+      // CAP-2 fence suite drives these read paths directly.
+      listConceptsMeta: jest.fn().mockResolvedValue([]),
+      getRepoLinks: jest.fn().mockResolvedValue([]),
+      // W9 tree index (the citizen browse).
+      listConceptTree: jest.fn().mockResolvedValue({ total: 0, offset: 0, limit: 200, concepts: [] }),
+      // #1817 restore resolver (per-repo candidate lookup).
+      listReposForConcept: jest.fn().mockResolvedValue([])
+    };
+    return { __esModule: true, default: base, ...base };
+  }
+}));
 jest.mock('../src/domain/conformance/service', () => {
   const real = jest.requireActual('../src/domain/conformance/service');
   return {
@@ -110,9 +112,15 @@ jest.mock('../src/domain/conformance/service', () => {
     })
   };
 });
-jest.mock('../services/crawl-conversion-service', () => ({
-  startConversion: jest.fn().mockResolvedValue({})
-}));
+jest.mock('../src/domain/crawl-conversion/service', () => {
+  const real = jest.requireActual('../src/domain/crawl-conversion/service');
+  return {
+    TERMINAL_STATES: real.TERMINAL_STATES,
+    createCrawlConversionService: () => ({
+      startConversion: jest.fn().mockResolvedValue({})
+    })
+  };
+});
 jest.mock('../src/domain/repository/type-inference', () => ({
   resolveStrategy: jest.fn().mockReturnValue({ strategy: 'heuristics' })
 }));
@@ -515,7 +523,7 @@ describe('repository-controller — validation / citations / topic links', () =>
   });
 
   it('acceptConceptLink appends a frontmatter link through patchConceptFields', async () => {
-    const conceptMetaService = require('../services/concept-meta-service');
+    const conceptMetaService = require('../src/host/composition').conceptMetaService;
     conceptMetaService.getConceptMeta.mockImplementation(async (_repo, id) =>
       id === 'c2' ? { concept_id: 'c2', title: 'Target' } : { concept_id: 'c1', frontmatter: {} }
     );
@@ -571,7 +579,7 @@ describe('repository-controller — pii / lifecycle / export / autocorrect surfa
   const piiService = require('../src/host/composition').piiService;
   const auditService = require('../src/host/composition').auditService;
   const bundleExport = require('../src/host/composition').bundleExportService;
-  const conceptMetaService = require('../services/concept-meta-service');
+  const conceptMetaService = require('../src/host/composition').conceptMetaService;
   const { ValidationError } = controller;
 
   // The file has no global beforeEach, and mockClear does NOT drop queued
@@ -687,7 +695,7 @@ describe('repository-controller — pii / lifecycle / export / autocorrect surfa
     expect(res.statusCode).toBe(202);
     expect(res.body).toMatchObject({ repo_id: 'r1', name: 'Existing Name', name_adjusted: false });
     expect(repoService.create).not.toHaveBeenCalled();
-    expect(require('../services/crawl-conversion-service').startConversion).toHaveBeenCalledWith(
+    expect(require('../src/host/composition').crawlConversionService.startConversion).toHaveBeenCalledWith(
       expect.objectContaining({ repo_id: 'r1', file_id: 'f1', split_mode: 'B' })
     );
   });
@@ -710,7 +718,7 @@ describe('repository-controller — pii / lifecycle / export / autocorrect surfa
     );
     // The job record carries the CALLER's string (readable index title);
     // the repo identity carries the slug.
-    expect(require('../services/crawl-conversion-service').startConversion).toHaveBeenCalledWith(
+    expect(require('../src/host/composition').crawlConversionService.startConversion).toHaveBeenCalledWith(
       expect.objectContaining({ requested_name: 'https://www.example.com/Kenya Health.md' })
     );
   });
@@ -725,7 +733,7 @@ describe('repository-controller — pii / lifecycle / export / autocorrect surfa
     // The create-path name for an absent caller name is pinned by the
     // non-string test below (same nameFromSource arm) — this test's unique
     // subject is the job record.
-    expect(require('../services/crawl-conversion-service').startConversion).toHaveBeenCalledWith(
+    expect(require('../src/host/composition').crawlConversionService.startConversion).toHaveBeenCalledWith(
       expect.objectContaining({ requested_name: null })
     );
   });
@@ -737,7 +745,7 @@ describe('repository-controller — pii / lifecycle / export / autocorrect surfa
     // slugged value.
     repoService.create.mockReset().mockResolvedValue({ repo_id: 'r1' });
     await drive(controller.convertFromCrawl, { body: { file_id: 'f1', split_mode: 'B', name: '日本語' } });
-    expect(require('../services/crawl-conversion-service').startConversion).toHaveBeenCalledWith(
+    expect(require('../src/host/composition').crawlConversionService.startConversion).toHaveBeenCalledWith(
       expect.objectContaining({ requested_name: '日本語' })
     );
   });
@@ -745,7 +753,7 @@ describe('repository-controller — pii / lifecycle / export / autocorrect surfa
   it('convertFromCrawl: a whitespace-only name is no name — requested_name stays null (#1190)', async () => {
     // ' ' passes typeof-string but is not a caller name: the gate trims, so
     // the index title keeps its readable default instead of a blank string.
-    const startConversion = require('../services/crawl-conversion-service').startConversion;
+    const startConversion = require('../src/host/composition').crawlConversionService.startConversion;
     startConversion.mockClear();
     repoService.create.mockReset().mockResolvedValue({ repo_id: 'r1' });
     await drive(controller.convertFromCrawl, { body: { file_id: 'f1', split_mode: 'B', name: '  ' } });
@@ -773,7 +781,7 @@ describe('repository-controller — pii / lifecycle / export / autocorrect surfa
     const first = await drive(controller.acceptConceptLink, { body: { to_concept_id: 'c1' } });
     expect(first.next).toHaveBeenCalledWith(expect.any(ValidationError)); // self-link
 
-    const mod = require('../services/concept-meta-service');
+    const mod = require('../src/host/composition').conceptMetaService;
     mod.getConceptMeta.mockResolvedValueOnce(null); // target does not exist
     const second = await drive(controller.acceptConceptLink, { body: { to_concept_id: 'cX' } });
     expect(second.next).toHaveBeenCalledWith(expect.any(ValidationError));
@@ -792,7 +800,7 @@ describe('repository-controller — pii / lifecycle / export / autocorrect surfa
   });
 
   it('getRepoManifest: summary flag routes to ensureSummary; absent manifest 404s', async () => {
-    const mod = require('../services/concept-meta-service');
+    const mod = require('../src/host/composition').conceptMetaService;
     let { res } = await drive(controller.getRepoManifest, {});
     expect(res.statusCode).toBe(404); // readManifest -> null
     expect(res.body.error).toBe('MANIFEST_NOT_FOUND');
@@ -810,7 +818,7 @@ describe('repository-controller — pii / lifecycle / export / autocorrect surfa
   it('discoverFromManifests: query required; tokens reach the service', async () => {
     let { res } = await drive(controller.discoverFromManifests, { body: { query: '   ' } });
     expect(res.statusCode).toBe(400);
-    const mod = require('../services/concept-meta-service');
+    const mod = require('../src/host/composition').conceptMetaService;
     mod.discoverRepos.mockResolvedValueOnce([{ repo_id: 'x' }]);
     ({ res } = await drive(controller.discoverFromManifests, {
       body: { query: 'water supply systems', labels: ['a'], domain: 'd', k: 5 }
@@ -820,7 +828,7 @@ describe('repository-controller — pii / lifecycle / export / autocorrect surfa
   });
 
   it('inspectPii: missing concept 404s; the happy path inspects with stored frontmatter', async () => {
-    const mod = require('../services/concept-meta-service');
+    const mod = require('../src/host/composition').conceptMetaService;
     let { res } = await drive(controller.inspectPii);
     expect(res.statusCode).toBe(404);
     expect(res.body.error).toBe('CONCEPT_NOT_FOUND');
@@ -915,7 +923,7 @@ describe('repository-controller — pii / lifecycle / export / autocorrect surfa
   });
 
   it('autocorrectRepo: dry run proposes without applying; apply patches every proposal with changes', async () => {
-    const mod = require('../services/concept-meta-service');
+    const mod = require('../src/host/composition').conceptMetaService;
     mod.patchConceptFields.mockClear();
     mod.patchConceptMeta.mockClear();
     llmCuration.proposeFrontmatter.mockResolvedValueOnce([
@@ -990,7 +998,7 @@ describe('repository-controller — pii / lifecycle / export / autocorrect surfa
 // indistinguishable (anti-enumeration).
 // ===========================================================================
 describe('repository-controller — CAP-2 restricted-repo read fence', () => {
-  const conceptMetaService = require('../services/concept-meta-service');
+  const conceptMetaService = require('../src/host/composition').conceptMetaService;
   const auditService = require('../src/host/composition').auditService;
   const RESTRICTED = { repo_id: 'r1', name: 'R', acl: { restricted: true, required_scopes: ['okf:t:dom:admin'] } };
   // no acl → never restricted; a SERVING repo is published AND ingested —
@@ -1132,7 +1140,7 @@ describe('repository-controller — CAP-2 additive grants on the serving read', 
   });
 
   it('open mode: the scoped caller gets the CITIZEN card (scope names another repo — not steward)', async () => {
-    const conceptMetaService = require('../services/concept-meta-service');
+    const conceptMetaService = require('../src/host/composition').conceptMetaService;
     conceptMetaService.getConceptMeta.mockResolvedValueOnce({
       concept_id: 'c1',
       title: 'C1',
@@ -1185,7 +1193,7 @@ describe('repository-controller — CAP-2 additive grants on the serving read', 
 //     steward-only until W5 delivers it behind the W4 serve-refusal gate).
 // ===========================================================================
 describe('repository-controller — CAP-2 publication gate + card projection (W2 security review)', () => {
-  const conceptMetaService = require('../services/concept-meta-service');
+  const conceptMetaService = require('../src/host/composition').conceptMetaService;
   const auditService = require('../src/host/composition').auditService;
   // W8 ceiling × CSR batch composition: the steward row carries the ceiling
   // field (the editor's "advise the curator" number); the citizen card does not.
@@ -1334,7 +1342,7 @@ describe('repository-controller — CAP-2 publication gate + card projection (W2
 // CAP-2 precedents".
 // ===========================================================================
 describe('repository-controller — W9 getConceptTree serving gates', () => {
-  const conceptMetaService = require('../services/concept-meta-service');
+  const conceptMetaService = require('../src/host/composition').conceptMetaService;
   const auditService = require('../src/host/composition').auditService;
   const RESTRICTED = { repo_id: 'r1', name: 'R', acl: { restricted: true, required_scopes: ['okf:t:dom:admin'] } };
   const servingRepo = (over = {}) => ({
@@ -1562,7 +1570,7 @@ describe('repository-controller — conformance-debt aggregation (#948)', () => 
 // (foreign and fenced indistinguishable).
 // ===========================================================================
 describe('repository-controller — #1817 resolveConceptRepo per-candidate gates', () => {
-  const conceptMetaService = require('../services/concept-meta-service');
+  const conceptMetaService = require('../src/host/composition').conceptMetaService;
   const auditService = require('../src/host/composition').auditService;
   const RESTRICTED = {
     repo_id: 'r-restricted',
@@ -1735,7 +1743,7 @@ describe('repository-controller — #1817 resolveConceptRepo per-candidate gates
 // stamp entirely.
 // ===========================================================================
 describe('repository-controller — #1817/#1827 origin-availability stamp on the CAP-2 card', () => {
-  const conceptMetaService = require('../services/concept-meta-service');
+  const conceptMetaService = require('../src/host/composition').conceptMetaService;
   const docRepoClient = require('../src/host/composition').docRepoClient;
   const servingRepo = (over = {}) => ({
     repo_id: 'r1',
@@ -2175,7 +2183,7 @@ describe('#2335 WI-4a review round — bulk gate + since validation', () => {
 // candidate loop — one implementation, two entry points.
 // ===========================================================================
 describe('repository-controller — #2412 resolveConceptReposBatch', () => {
-  const conceptMetaService = require('../services/concept-meta-service');
+  const conceptMetaService = require('../src/host/composition').conceptMetaService;
   const auditService = require('../src/host/composition').auditService;
   const RESTRICTED = {
     repo_id: 'r-restricted',
@@ -2386,7 +2394,7 @@ describe('repository-controller — #2412 resolveConceptReposBatch', () => {
 });
 
 describe('repository-controller — #2412 security round (N-1 closed-mode candidates, N-2 dedupe keys)', () => {
-  const conceptMetaService = require('../services/concept-meta-service');
+  const conceptMetaService = require('../src/host/composition').conceptMetaService;
   const { RepoError } = require('../src/host/composition').repoService;
 
   beforeEach(() => {

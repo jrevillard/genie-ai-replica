@@ -90,13 +90,19 @@ beforeEach(() => {
   scanConcept = jest.fn().mockResolvedValue({ pii_state: 'clean', occurrences: [] });
   workingGraphName = jest.fn(() => 'OKF_r1_v3');
 
-  jest.doMock('../services/concept-meta-service', () => ({
-    getConceptMeta: (...a) => getConceptMeta(...a),
-    upsertConceptMeta: (...a) => upsertConceptMeta(...a),
-    deleteConceptMeta: (...a) => deleteConceptMeta(...a),
-    conceptIdsExist: (...a) => conceptIdsExist(...a),
-    contentHash: (s) => `hash:${String(s).length}`
-  }));
+  jest.doMock('../src/domain/concept-meta/service', () => {
+    const real = jest.requireActual('../src/domain/concept-meta/service');
+    return {
+      DRAIN_CLAIM_RESET: real.DRAIN_CLAIM_RESET,
+      createConceptMetaService: () => ({
+        getConceptMeta: (...a) => getConceptMeta(...a),
+        upsertConceptMeta: (...a) => upsertConceptMeta(...a),
+        deleteConceptMeta: (...a) => deleteConceptMeta(...a),
+        conceptIdsExist: (...a) => conceptIdsExist(...a),
+        contentHash: (s) => `hash:${String(s).length}`
+      })
+    };
+  });
   jest.doMock('../src/domain/graph-lifecycle/service', () => {
     const real = jest.requireActual('../src/domain/graph-lifecycle/service');
     return {

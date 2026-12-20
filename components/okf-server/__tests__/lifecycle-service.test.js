@@ -24,41 +24,53 @@ jest.mock('../src/domain/audit/service', () => ({
     writeAudit: jest.fn().mockResolvedValue(null)
   })
 }));
-jest.mock('../services/concept-meta-service', () => ({
-  countByIndexStatus: jest.fn().mockResolvedValue(0),
-  requeueRepoForRedrain: jest.fn().mockResolvedValue(0),
-  requeueFailedForReingest: jest.fn().mockResolvedValue({ requeued: 0, conceptIds: [] }),
-  stampRepoGraphName: jest.fn().mockResolvedValue(0),
-  // The concept-document ceiling gate (the plan's §7) — the read lives in
-  // concept-meta-service, so the publish path's query order is UNCHANGED.
-  listOverCeiling: jest.fn().mockResolvedValue({ count: 0, offenders: [] })
-}));
+jest.mock('../src/domain/concept-meta/service', () => {
+  const real = jest.requireActual('../src/domain/concept-meta/service');
+  return {
+    DRAIN_CLAIM_RESET: real.DRAIN_CLAIM_RESET,
+    createConceptMetaService: () => ({
+      countByIndexStatus: jest.fn().mockResolvedValue(0),
+      requeueRepoForRedrain: jest.fn().mockResolvedValue(0),
+      requeueFailedForReingest: jest.fn().mockResolvedValue({ requeued: 0, conceptIds: [] }),
+      stampRepoGraphName: jest.fn().mockResolvedValue(0),
+      // The concept-document ceiling gate (the plan's §7) — the read lives in
+      // concept-meta-service, so the publish path's query order is UNCHANGED.
+      listOverCeiling: jest.fn().mockResolvedValue({ count: 0, offenders: [] })
+    })
+  };
+});
 // Story 1.6/1.7 (2026-10-08): the publish path gained the frontmatter
 // gate (topic>=3 + forbidden>=1 → write-through → vectorized head).
 // Mock the service so the gate passes without TEI/LLM round-trips —
 // the gate's own unit behavior is covered by frontmatter tests and
 // the live validation; these tests assert mint/export/serving.
-jest.mock('../services/frontmatter-service', () => ({
-  writeFrontmatterToRepoDoc: jest.fn().mockResolvedValue({ topic: ['t1'], forbidden: ['f1'] }),
-  buildVectorizedHead: jest.fn().mockResolvedValue({ dim: 4, vector: [0, 1, 0, 0] }),
-  suggestTags: jest.fn().mockResolvedValue({
-    topic: ['alpha', 'beta', 'gamma'],
-    entity: [],
-    scope: 'demo',
-    forbidden: ['excluded-topic'],
-    summary: 'demo summary',
-    keyword: []
-  }),
-  validateFrontmatter: jest.fn().mockResolvedValue({ validated: true, inconsistencies: [] }),
-  readFrontmatterFromRepoDoc: jest.fn().mockResolvedValue(null),
-  FrontmatterError: class FrontmatterError extends Error {
-    constructor(code, message, status) {
-      super(message);
-      this.code = code;
-      this.status = status;
-    }
-  }
-}));
+jest.mock('../src/domain/frontmatter/service', () => {
+  const real = jest.requireActual('../src/domain/frontmatter/service');
+  return {
+    FrontmatterError: real.FrontmatterError,
+    createFrontmatterService: () => ({
+      writeFrontmatterToRepoDoc: jest.fn().mockResolvedValue({ topic: ['t1'], forbidden: ['f1'] }),
+      buildVectorizedHead: jest.fn().mockResolvedValue({ dim: 4, vector: [0, 1, 0, 0] }),
+      suggestTags: jest.fn().mockResolvedValue({
+        topic: ['alpha', 'beta', 'gamma'],
+        entity: [],
+        scope: 'demo',
+        forbidden: ['excluded-topic'],
+        summary: 'demo summary',
+        keyword: []
+      }),
+      validateFrontmatter: jest.fn().mockResolvedValue({ validated: true, inconsistencies: [] }),
+      readFrontmatterFromRepoDoc: jest.fn().mockResolvedValue(null),
+      FrontmatterError: class FrontmatterError extends Error {
+        constructor(code, message, status) {
+          super(message);
+          this.code = code;
+          this.status = status;
+        }
+      }
+    })
+  };
+});
 jest.mock('../src/domain/version/service', () => {
   const real = jest.requireActual('../src/domain/version/service');
   return {
@@ -118,8 +130,8 @@ beforeEach(() => {
   // clearAllMocks keeps implementations — re-pin the default (empty repo) so a
   // previous test's countByIndexStatus mock (e.g. parsed=41) cannot leak into
   // the ingest tests and flip them onto the async-drain branch.
-  require('../services/concept-meta-service').countByIndexStatus.mockResolvedValue(0);
-  require('../services/concept-meta-service').requeueFailedForReingest.mockResolvedValue({
+  require('../src/host/composition').conceptMetaService.countByIndexStatus.mockResolvedValue(0);
+  require('../src/host/composition').conceptMetaService.requeueFailedForReingest.mockResolvedValue({
     requeued: 0,
     conceptIds: []
   });
@@ -132,7 +144,7 @@ beforeEach(() => {
 // worker's claim query filters on rag_drain_active and only the ingest
 // transition ever sets it.
 describe('reingestFailed (David 2026-10-14)', () => {
-  const cms = () => require('../services/concept-meta-service');
+  const cms = () => require('../src/host/composition').conceptMetaService;
 
   function seedIngested(extra = {}) {
     return seedRepo({
@@ -228,7 +240,7 @@ describe('reingestFailed (David 2026-10-14)', () => {
 // shared function.
 describe('armRagDrain extraction — ingest still arms', () => {
   test('ingest arms rag_drain_active and requeues as before', async () => {
-    const cms2 = require('../services/concept-meta-service');
+    const cms2 = require('../src/host/composition').conceptMetaService;
     seedRepo({
       lifecycle_state: 'publish',
       version: 2,
@@ -304,7 +316,7 @@ describe('lifecycle transitions — the machine, exhaustively', () => {
       code: 'BUILD_IN_PROGRESS',
       status: 409
     });
-    const { countByIndexStatus } = require('../services/concept-meta-service');
+    const { countByIndexStatus } = require('../src/host/composition').conceptMetaService;
     expect(countByIndexStatus).not.toHaveBeenCalled(); // conversion check short-circuits
   });
 
@@ -318,7 +330,7 @@ describe('lifecycle transitions — the machine, exhaustively', () => {
 
   test('IMPORT ≠ RAG: parsed rows NEVER block submit (import is RAG-free — David, 2026-09-04)', async () => {
     seedRepo({ lifecycle_state: 'draft' });
-    const { countByIndexStatus } = require('../services/concept-meta-service');
+    const { countByIndexStatus } = require('../src/host/composition').conceptMetaService;
     countByIndexStatus.mockResolvedValue(41);
     await expect(lifecycleService.transition(REPO, 'submit', {})).resolves.toMatchObject({
       ok: true,
@@ -332,7 +344,7 @@ describe('lifecycle transitions — the machine, exhaustively', () => {
       version: 1,
       bundle: { file_id: 'f1', file_name: 'demo-v1.zip', bundle_version: 1 }
     });
-    const { countByIndexStatus } = require('../services/concept-meta-service');
+    const { countByIndexStatus } = require('../src/host/composition').conceptMetaService;
     countByIndexStatus.mockImplementation(async (_repoId, status) => (status === 'parsed' ? 7 : 13));
     const res = await lifecycleService.transition(REPO, 'ingest', { sub: 'steward-1' });
     expect(res.ingesting).toBe(true);
@@ -1121,7 +1133,7 @@ test('P0: retract REQUEUES the meta rows (the drain queue reset)', async () => {
   await lifecycleService.transition(REPO, 'retract', {});
   // v9-wedge fix: the requeue re-stamps rows to the NEXT draft name, so the
   // re-drain can never write into a dropped graph's name again.
-  expect(require('../services/concept-meta-service').requeueRepoForRedrain).toHaveBeenCalledWith(REPO, {
+  expect(require('../src/host/composition').conceptMetaService.requeueRepoForRedrain).toHaveBeenCalledWith(REPO, {
     graphName: 'OKF_demo_v2'
   });
 });
@@ -1133,7 +1145,7 @@ test('v9-wedge: ingest-arms stamps every row to the drain serving name + CAP-1 v
     bundle: { file_id: 'f1' },
     rag_drain_active: false
   });
-  const meta = require('../services/concept-meta-service');
+  const meta = require('../src/host/composition').conceptMetaService;
   meta.countByIndexStatus.mockResolvedValueOnce(2).mockResolvedValueOnce(0); // parsed, then indexed
   await lifecycleService.transition(REPO, 'ingest', { sub: 'steward-1' });
   // CAP-1 (chat-source resolution): the stamp binds rows to the drained
@@ -1181,7 +1193,7 @@ describe('rag_ingestion.failed_concepts ownership (card-lies fix)', () => {
         failed_concepts: [{ concept_id: 'huduma-kenya', error: 'LLM 502' }]
       }
     });
-    require('../services/concept-meta-service').countByIndexStatus.mockResolvedValue(0);
+    require('../src/host/composition').conceptMetaService.countByIndexStatus.mockResolvedValue(0);
     await lifecycleService.transition(REPO, 'ingest', { sub: 'steward-1' });
     const rec = mockDb._stores.okf_repositories[REPO].rag_ingestion;
     expect(rec.failed_concepts).toEqual([]);
@@ -1195,7 +1207,7 @@ describe('rag_ingestion.failed_concepts ownership (card-lies fix)', () => {
       name: 'Demo Repo',
       bundle: { file_id: 'f1', file_name: 'demo-v2.zip', bundle_version: 2 }
     });
-    require('../services/concept-meta-service').countByIndexStatus.mockResolvedValue(0);
+    require('../src/host/composition').conceptMetaService.countByIndexStatus.mockResolvedValue(0);
     await lifecycleService.transition(REPO, 'ingest', { sub: 'steward-1' });
     const rec = mockDb._stores.okf_repositories[REPO].rag_ingestion;
     expect(rec.status).toBe('completed');
@@ -1213,7 +1225,7 @@ describe('rag_ingestion.failed_concepts ownership (card-lies fix)', () => {
 // check … not after the frontmatter gate".
 describe('publish — the concept-document ceiling gate (the plan §7)', () => {
   const ORIGINAL_CEILING = process.env.OKF_MAX_CONCEPT_DOC_CHARS;
-  const cms = () => require('../services/concept-meta-service');
+  const cms = () => require('../src/host/composition').conceptMetaService;
 
   beforeEach(() => {
     // Default: no over-ceiling concept — the gate must not fire.

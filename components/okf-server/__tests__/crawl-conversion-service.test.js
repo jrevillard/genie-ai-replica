@@ -26,19 +26,25 @@ jest.mock('../src/domain/service-token/client', () => ({
     authedAxios: { get: jest.fn() }
   })
 }));
-jest.mock('../services/ingest-service', () => ({
-  ingestRepoConcepts: jest.fn().mockResolvedValue({ accepted: 1, rejected: [] }),
-  buildMegaConcept: jest.fn().mockReturnValue([]),
-  runImportCuration: jest
-    .fn()
-    .mockResolvedValue({ method: 'x', total: 0, curated: 0, labeled: 0, described: 0, typed: 0, fallbacks: 0 })
-}));
+jest.mock('../src/domain/ingest/service', () => {
+  const real = jest.requireActual('../src/domain/ingest/service');
+  return {
+    IngestError: real.IngestError,
+    createIngestService: () => ({
+      ingestRepoConcepts: jest.fn().mockResolvedValue({ accepted: 1, rejected: [] }),
+      buildMegaConcept: jest.fn().mockReturnValue([]),
+      runImportCuration: jest
+        .fn()
+        .mockResolvedValue({ method: 'x', total: 0, curated: 0, labeled: 0, described: 0, typed: 0, fallbacks: 0 })
+    })
+  };
+});
 
 const { Readable } = require('stream');
-const conv = require('../services/crawl-conversion-service');
+const conv = require('../src/host/composition').crawlConversionService;
 const dbService = require('../shared-lib/db-connection-service');
 const { authedAxios } = require('../src/host/composition').serviceToken;
-const ingestService = require('../services/ingest-service');
+const ingestService = require('../src/host/composition').ingestService;
 
 const mockDb = dbService.__mockDb;
 

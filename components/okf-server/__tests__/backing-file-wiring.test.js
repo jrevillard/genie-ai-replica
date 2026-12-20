@@ -62,9 +62,15 @@ jest.mock('../src/domain/graph-retract/service', () => ({
     workingGraphName: jest.fn(() => 'OKF_r')
   })
 }));
-jest.mock('../services/frontmatter-service', () => ({
-  buildVectorizedHead: jest.fn(() => Promise.resolve({ dim: 1024, per_field: {}, computed_at: 'now' }))
-}));
+jest.mock('../src/domain/frontmatter/service', () => {
+  const real = jest.requireActual('../src/domain/frontmatter/service');
+  return {
+    FrontmatterError: real.FrontmatterError,
+    createFrontmatterService: () => ({
+      buildVectorizedHead: jest.fn(() => Promise.resolve({ dim: 1024, per_field: {}, computed_at: 'now' }))
+    })
+  };
+});
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
 const backingFileService = require('../src/host/composition').backingFileService;

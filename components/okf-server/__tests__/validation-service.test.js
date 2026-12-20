@@ -10,12 +10,24 @@ jest.mock('../shared-lib/db-connection-service', () => {
   const mockDb = require('./mocks/arango-mock').createMockDb();
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
-jest.mock('../services/concept-meta-service', () => ({
-  patchConceptFields: jest.fn(async () => ({}))
-}));
-jest.mock('../services/ingest-service', () => ({
-  ingestRepoConcepts: jest.fn(async () => ({ total: 1, created: 1, summary: {} }))
-}));
+jest.mock('../src/domain/concept-meta/service', () => {
+  const real = jest.requireActual('../src/domain/concept-meta/service');
+  return {
+    DRAIN_CLAIM_RESET: real.DRAIN_CLAIM_RESET,
+    createConceptMetaService: () => ({
+      patchConceptFields: jest.fn(async () => ({}))
+    })
+  };
+});
+jest.mock('../src/domain/ingest/service', () => {
+  const real = jest.requireActual('../src/domain/ingest/service');
+  return {
+    IngestError: real.IngestError,
+    createIngestService: () => ({
+      ingestRepoConcepts: jest.fn(async () => ({ total: 1, created: 1, summary: {} }))
+    })
+  };
+});
 jest.mock('../src/domain/repository/service', () => ({
   createRepositoryService: () => ({
     getById: jest.fn(async () => ({ repo_id: 'repo-1', lifecycle_state: 'draft', version: null }))
@@ -23,8 +35,8 @@ jest.mock('../src/domain/repository/service', () => ({
 }));
 
 const db = require('../shared-lib/db-connection-service').__mockDb;
-const conceptMeta = require('../services/concept-meta-service');
-const ingestService = require('../services/ingest-service');
+const conceptMeta = require('../src/host/composition').conceptMetaService;
+const ingestService = require('../src/host/composition').ingestService;
 const validationService = require('../src/host/composition').validationService;
 
 function row(over = {}) {

@@ -14,14 +14,20 @@ jest.mock('../shared-lib/db-connection-service', () => {
 // TEI endpoint, which has no business in a unit test: unstubbed it hangs
 // the suite on a 30s axios timeout. buildVectorizedHead's own behaviour
 // is covered in frontmatter-service.test.js; here we only need the seam.
-jest.mock('../services/frontmatter-service', () => ({
-  buildVectorizedHead: jest.fn(() => Promise.resolve({ dim: 1024, per_field: {}, computed_at: 'now' }))
-}));
+jest.mock('../src/domain/frontmatter/service', () => {
+  const real = jest.requireActual('../src/domain/frontmatter/service');
+  return {
+    FrontmatterError: real.FrontmatterError,
+    createFrontmatterService: () => ({
+      buildVectorizedHead: jest.fn(() => Promise.resolve({ dim: 1024, per_field: {}, computed_at: 'now' }))
+    })
+  };
+});
 
 const dbService = require('../shared-lib/db-connection-service');
 const db = dbService.__mockDb;
 const repoService = require('../src/host/composition').repoService;
-const frontmatterService = require('../services/frontmatter-service');
+const frontmatterService = require('../src/host/composition').frontmatterService;
 const { RepoError } = repoService;
 
 const ACTOR = { sub: 'steward-1', name: 'Steward', source_ip: '127.0.0.1' };

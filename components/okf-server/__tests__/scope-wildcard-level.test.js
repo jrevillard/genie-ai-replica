@@ -59,13 +59,15 @@ jest.mock('../src/domain/repository/service', () => ({
     }
   })
 }));
-jest.mock('../services/concept-meta-service', () => {
-  const base = {
-    getConceptMeta: jest.fn().mockResolvedValue({ concept_id: 'c1', body: '# hi' }),
-    listConceptTree: jest.fn().mockResolvedValue({ total: 0, offset: 0, limit: 200, concepts: [] })
-  };
-  return { __esModule: true, default: base, ...base };
-});
+jest.mock('../src/domain/concept-meta/service', () => ({
+  createConceptMetaService: () => {
+    const base = {
+      getConceptMeta: jest.fn().mockResolvedValue({ concept_id: 'c1', body: '# hi' }),
+      listConceptTree: jest.fn().mockResolvedValue({ total: 0, offset: 0, limit: 200, concepts: [] })
+    };
+    return { __esModule: true, default: base, ...base };
+  }
+}));
 // #1827: getConcept stamps origin availability through the doc-repo client.
 jest.mock('../src/adapters/doc-repo/client', () => ({
   createDocRepoClient: () => ({
@@ -221,7 +223,7 @@ describe('#2124 the resolver — resolveGraphSet', () => {
 });
 
 describe('#2124 the controller — steward class and management filter', () => {
-  const conceptMetaService = require('../services/concept-meta-service');
+  const conceptMetaService = require('../src/host/composition').conceptMetaService;
 
   beforeEach(() => {
     jest.clearAllMocks();

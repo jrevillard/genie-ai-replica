@@ -32,9 +32,6 @@ const { createLlmWindowService } = require('../domain/model-config/llm-window-se
 // D4 (#2711): the repository surface's shims — same lazy-accessor doctrine.
 // Each is a lazy Proxy itself; requiring it at factory-call time is the
 // same first-touch moment the legacy wiring had.
-const conceptMetaService = () => require('../../services/concept-meta-service');
-const ingestService = () => require('../../services/ingest-service');
-const crawlConversionService = () => require('../../services/crawl-conversion-service');
 // ── D5b fresh compositions (the wave-1 wires) ────────────────────────────
 // head-suite: the domain factories' closure state (in-flight Maps, cancel
 // sets, AsyncJobGate) makes ONE instance per process load-bearing; the lease
@@ -664,7 +661,6 @@ function retrievalConfigSvc() {
 
 // D5c (#2711): the wave-2 accessors — authz-resolver (#2629's dep surfaced)
 // and retrieval-config. The six wave-2 wires compose FRESH below.
-const frontmatterService = () => require('../../services/frontmatter-service');
 const convertersXlsx = () => require('../adapters/xlsx/sheet-converter');
 // D5j (#2711): the CSV converter family composes fresh — the topics
 // service carries the two injected world reads (the model-cache opt-in
@@ -1113,7 +1109,23 @@ function piiService() {
     const { aql } = require('arangojs');
     const { getMeter } = require('../../shared-lib/metrics');
     const { createPiiClient } = require('../adapters/pii/client');
-    const piiClient = createPiiClient({ config: require('./config') });
+    // The client builds LAZILY through a view: the deleted shim loaded it at
+    // first member access, so suites that mock the host config without
+    // piiService never saw the build. The view restores that shape.
+    let _piiClient = null;
+    const piiClient = new Proxy(
+      {},
+      {
+        get(t, prop) {
+          _piiClient = _piiClient || createPiiClient({ config: require('./config') });
+          return _piiClient[prop];
+        },
+        has(t, prop) {
+          _piiClient = _piiClient || createPiiClient({ config: require('./config') });
+          return prop in _piiClient;
+        }
+      }
+    );
     const ackCurrency = require('../adapters/arangodb/pii-ack-currency');
     const domain = require('../domain/pii/service');
     const { createJobRegistry } = require('../domain/import/job-registry');
@@ -1162,6 +1174,370 @@ function piiService() {
     _pii = svc;
   }
   return _pii;
+}
+
+// ── D5k (#2711): the four mid shims compose FRESH (byte-parity to the
+// deleted shims' build(); the getters call THESE now) — services/ ends at
+// authz-resolver only (#2629 keeps its home).
+let _conceptMeta = null;
+function conceptMetaService() {
+  if (!_conceptMeta) {
+    const dbService = require('../../shared-lib/db-connection-service');
+    const { createHash } = require('node:crypto');
+    const { DateTime } = require('luxon');
+    const { getMeter } = require('../../shared-lib/metrics');
+    const { aql } = require('arangojs');
+    const config = require('./config');
+    const { createConceptMetaStore } = require('../adapters/arangodb/concept-meta-store');
+    const domain = require('../domain/concept-meta/service');
+    const vocabulary = require('../domain/repository/okf-vocabulary');
+    // meter + recordOp (the legacy wiring, carried) — ONE per process.
+    const opsCounter = getMeter().createCounter('okf_concepts_meta_operations_total', {
+      description: 'OKF concepts-meta UPSERT operations (create/update)'
+    });
+    const recordOp = (operation, status) => {
+      try {
+        opsCounter.add(1, { operation, status });
+      } catch {
+        /* meter no-op when observability off */
+      }
+    };
+    const { isArangoUniqueViolation, isArangoNotFound } = arangoErrors();
+    const svc = domain.createConceptMetaService({
+      store: createConceptMetaStore({ getDb: () => dbService.getConnection('default'), aql }),
+      createHash,
+      DateTime,
+      withSpan,
+      logger,
+      modelCache: vllmModelCacheSvc(),
+      parserService: parserService(),
+      stringify: (...a) => require('../adapters/frontmatter/safe-frontmatter').stringify(...a),
+      config,
+      LIFECYCLE_STATUSES: vocabulary.STATUS_VALUES,
+      ALL_TYPES: vocabulary.ALL_TYPES,
+      CONTENT_TYPES: vocabulary.CONTENT_TYPES,
+      STATUS_VALUES: vocabulary.STATUS_VALUES,
+      isArangoUniqueViolation,
+      isArangoNotFound,
+      recordOp,
+      graphNameForRepo: (repoId) =>
+        dbService.getConnection('default').then((db) => edgeSvc().graphNameForRepo(db, repoId)),
+      composeIngestLabels: (repoDoc, labels) => ingestService().composeIngestLabels(repoDoc, labels),
+      validateConcept: (parsed) => conformanceService().validateConcept(parsed),
+      adaptiveChatCompletion: (arg) => adaptiveLlmCall().adaptiveChatCompletion(arg),
+      openAiChatUrl: (host) => require('../domain/model-config/llm-url').openAiChatUrl(host)
+    });
+    if (svc.DRAIN_CLAIM_RESET === undefined) svc.DRAIN_CLAIM_RESET = domain.DRAIN_CLAIM_RESET;
+    if (svc.contentChangedSince === undefined) svc.contentChangedSince = domain.contentChangedSince;
+    if (svc.dedupeLinksForStorage === undefined) svc.dedupeLinksForStorage = domain.dedupeLinksForStorage;
+    if (svc.buildSummaryPrompt === undefined) svc.buildSummaryPrompt = domain.buildSummaryPrompt;
+    if (svc.mergeFrontmatter === undefined) svc.mergeFrontmatter = domain.mergeFrontmatter;
+    if (svc.deriveTitleFromBody === undefined) svc.deriveTitleFromBody = domain.deriveTitleFromBody;
+    _conceptMeta = svc;
+  }
+  return _conceptMeta;
+}
+let _frontmatter = null;
+function frontmatterService() {
+  if (!_frontmatter) {
+    const dbService = require('../../shared-lib/db-connection-service');
+    const axios = require('axios');
+    // Single source of truth for the tag ceilings — the SAME constants the
+    // write path validates against.
+    const { TAG_LIMITS } = require('./http/validators/repository-validator');
+    const { createJobRegistry } = require('../domain/import/job-registry');
+    const { createFrontmatterStore } = require('../adapters/arangodb/frontmatter-store');
+    const { createTeiEmbed } = require('../adapters/http/tei-embed');
+    const domain = require('../domain/frontmatter/service');
+    const { isRetriableUpstreamError } = require('../domain/model-config/llm-transient-errors');
+    // The env-driven config block (the shim read it at module load; the
+    // composer reads it at first composition — the same once-per-process).
+    // David 2026-10-08: the vLLM endpoint is on a foreign host and DOES work
+    // in this deployment; the base rule (env endpoint, else the compose
+    // service) lives in ONE place with the provenance labels:
+    // vllm-model-cache.deploymentVllmBase(). The embed service is also on a
+    // foreign host — the compose fallback 'http://tei:80' is the local-mode
+    // service name; TEI_EMBED_HOST still wins when explicitly set.
+    const teiEmbedHost = process.env.TEI_EMBED_HOST || process.env.EMBEDDING_SERVICE_URL || 'http://tei:80';
+    const embeddingDim = parseInt(process.env.EMBEDDING_DIM || '1024', 10);
+    const validateBatchSize = Math.max(1, parseInt(process.env.OKF_FRONTMATTER_VALIDATE_BATCH_SIZE || '4', 10));
+    const suggestPerLabelRows = parseInt(process.env.OKF_FRONTMATTER_PER_LABEL_ROWS || '4', 10);
+    const sampleN = parseInt(process.env.OKF_FRONTMATTER_SAMPLE_N || '400', 10);
+    const promptChars = parseInt(process.env.OKF_FRONTMATTER_PROMPT_CHARS || '20000', 10);
+    const validateSamplePct = parseFloat(process.env.OKF_FRONTMATTER_VALIDATE_SAMPLE_PCT || '0.1');
+    const inconsistencyThreshold = parseFloat(process.env.OKF_FRONTMATTER_INCONSISTENCY_THRESHOLD || '0.3');
+    const svc = domain.createFrontmatterService({
+      store: createFrontmatterStore({ getDb: () => dbService.getConnection('default') }),
+      postEmbed: createTeiEmbed({ axiosImpl: axios }).postEmbed,
+      withSpan,
+      logger,
+      modelCache: vllmModelCacheSvc(),
+      resolveModelOverride: (arg) => modelConfigSvc().resolveModelOverride(arg),
+      openAiChatUrl: (host) => require('../domain/model-config/llm-url').openAiChatUrl(host),
+      adaptiveChatCompletion: (arg) => adaptiveLlmCall().adaptiveChatCompletion(arg),
+      isRetriableUpstreamError,
+      createJobRegistry: (opts) =>
+        createJobRegistry({ ...opts, mintSuffix: () => require('node:crypto').randomUUID().slice(0, 6) }),
+      TAG_LIMITS,
+      env: process.env,
+      teiEmbedHost,
+      embeddingDim,
+      validateBatchSize,
+      suggestPerLabelRows,
+      sampleN,
+      promptChars,
+      validateSamplePct,
+      inconsistencyThreshold
+    });
+    for (const k of [
+      'FrontmatterError',
+      'frontmatterToHeadText',
+      'extractJson',
+      'parseLlmJson',
+      'averageVectors',
+      'combinePerFieldVectors',
+      'FRONTMATTER_COLLECTION',
+      'FRONTMATTER_SUMMARY_COLLECTION',
+      'FIELD_RANGES',
+      '_internals'
+    ]) {
+      if (svc[k] === undefined) svc[k] = domain[k];
+    }
+    _frontmatter = svc;
+  }
+  return _frontmatter;
+}
+let _crawlConversion = null;
+function crawlConversionService() {
+  if (!_crawlConversion) {
+    const dbService = require('../../shared-lib/db-connection-service');
+    const { authedAxios } = serviceTokenSvc();
+    const config = require('./config');
+    const identity = require('../domain/repository/crawl-identity');
+    const domain = require('../domain/crawl-conversion/service');
+    // The CONVERSION-RUNTIME state stays here (the in-process registry, the
+    // FIFO semaphore, the once-per-process sweep latch — process-level, like
+    // the edge counter). The composer's memo holds it ONCE per process.
+    //
+    // The SHARED registry: the documents importer registers its conversion
+    // here too (producer-service re-exports this same Map as producer.live),
+    // so ONE repo is converted at a time whichever path started it. The
+    // RESERVATION is the guard — claimed synchronously, before the awaited
+    // stages (issue #1684).
+    const live = new Map();
+    const waiting = [];
+    let running = 0;
+    let swept = false;
+    /** DEBUG LOGGING (David, 2026-09-02): OKF_CONVERSION_DEBUG=1 — values are
+     * embedded IN THE MESSAGE STRING (winston strips structured metadata in
+     * this deployment), so msg-only is what actually reaches the logs. */
+    const DEBUG = process.env.OKF_CONVERSION_DEBUG === '1';
+    const dlog = (msg) => {
+      if (DEBUG) logger.info(`[conv:debug] ${msg}`);
+    };
+    /** Per-file source cap (the deployment knob, authoritative here). */
+    const DEFAULT_MAX_CRAWL_SOURCE_MB = 10240;
+    /** Max conversions running at once (heavy jobs). */
+    const MAX_CONCURRENT = Math.max(1, parseInt(process.env.OKF_MAX_CONCURRENT_CONVERSIONS || '2', 10) || 2);
+    function reserveConversion(repoId) {
+      if (live.has(repoId)) {
+        const e = new Error('a conversion is already running for this repository — wait for it to finish');
+        e.code = 'CONVERSION_IN_FLIGHT';
+        e.status = 409;
+        throw e;
+      }
+      let settle;
+      const inFlight = new Promise((resolve) => {
+        settle = resolve;
+      });
+      live.set(repoId, inFlight);
+      return settle;
+    }
+    function releaseConversion(repoId, settle) {
+      settle();
+      live.delete(repoId);
+    }
+    function maxSourceBytesFromEnv() {
+      const parsed = parseInt(process.env.OKF_MAX_CRAWL_SOURCE_MB || '', 10);
+      return Number.isFinite(parsed) && parsed > 0 ? parsed * 1024 * 1024 : DEFAULT_MAX_CRAWL_SOURCE_MB * 1024 * 1024;
+    }
+    function acquireSlot() {
+      return new Promise((resolve) => {
+        if (running < MAX_CONCURRENT) {
+          running += 1;
+          resolve();
+        } else {
+          waiting.push(resolve);
+        }
+      });
+    }
+    function releaseSlot() {
+      running -= 1;
+      const next = waiting.shift();
+      if (next) {
+        running += 1;
+        next();
+      }
+    }
+    /** The once-per-process sweep latch — claimed BEFORE the await. */
+    function claimSweep() {
+      if (swept) return false;
+      swept = true;
+      return true;
+    }
+    const { createCrawlConversionStore } = require('../adapters/arangodb/crawl-conversion-store');
+    const { createCrawlSourceStream } = require('../adapters/crawl/source-stream');
+    const { createDocRepoClient } = require('../adapters/doc-repo/client');
+    const svc = domain.createCrawlConversionService({
+      store: createCrawlConversionStore({ getDb: () => dbService.getConnection('default') }),
+      stream: createCrawlSourceStream({ authedAxios, config }),
+      docRepo: createDocRepoClient({ authedAxios, config }),
+      ingest: ingestService(),
+      identity,
+      logger,
+      withSpan,
+      dlog,
+      reserveConversion,
+      releaseConversion,
+      acquireSlot,
+      releaseSlot,
+      slotStats: () => ({ running, max: MAX_CONCURRENT, waiting: waiting.length }),
+      claimSweep,
+      maxSourceBytes: maxSourceBytesFromEnv,
+      config
+    });
+    if (svc.TERMINAL_STATES === undefined) svc.TERMINAL_STATES = domain.TERMINAL_STATES;
+    if (svc.MODE_A_SOURCE_LIMIT_BYTES === undefined) svc.MODE_A_SOURCE_LIMIT_BYTES = domain.MODE_A_SOURCE_LIMIT_BYTES;
+    if (svc.sanitizeCrawlBody === undefined) svc.sanitizeCrawlBody = domain.sanitizeCrawlBody;
+    if (svc.failedConversionRecord === undefined) svc.failedConversionRecord = domain.failedConversionRecord;
+    if (svc.isTerminal === undefined) svc.isTerminal = domain.isTerminal;
+    if (svc.live === undefined) svc.live = live;
+    if (svc.reserveConversion === undefined) svc.reserveConversion = reserveConversion;
+    if (svc.releaseConversion === undefined) svc.releaseConversion = releaseConversion;
+    if (svc.acquireSlot === undefined) svc.acquireSlot = acquireSlot;
+    if (svc.releaseSlot === undefined) svc.releaseSlot = releaseSlot;
+    if (svc.maxSourceBytesFromEnv === undefined) svc.maxSourceBytesFromEnv = maxSourceBytesFromEnv;
+    if (svc.deriveTitleFromUrl === undefined) svc.deriveTitleFromUrl = identity.deriveTitleFromUrl;
+    if (svc.deriveTitleFromBody === undefined) svc.deriveTitleFromBody = identity.deriveTitleFromBody;
+    if (svc.cleanTitle === undefined) svc.cleanTitle = identity.cleanTitle;
+    if (svc.conceptPathForUrl === undefined) svc.conceptPathForUrl = identity.conceptPathForUrl;
+    _crawlConversion = svc;
+  }
+  return _crawlConversion;
+}
+let _ingest = null;
+function ingestService() {
+  if (!_ingest) {
+    const config = require('./config');
+    const dbService = require('../../shared-lib/db-connection-service');
+    const { getMeter } = require('../../shared-lib/metrics');
+    const { aql } = require('arangojs');
+    const { stringify } = require('../adapters/frontmatter/safe-frontmatter');
+    const {
+      conceptPathForUrl,
+      deriveTitleFromUrl,
+      deriveTitleFromBody,
+      cleanTitle
+    } = require('../domain/repository/crawl-identity');
+    const { slugify: slugSSOT } = require('../domain/repository/slug');
+    const { splitConceptBody, partPath } = require('../domain/concept-split/concept-splitter');
+    const domain = require('../domain/ingest/service');
+    const { createIngestStore } = require('../adapters/arangodb/ingest-store');
+    const { createZipIntake } = require('../adapters/zip/zip-intake');
+    // !1081 — 1000 (the full rationale rode the deleted shim's header; the
+    // cap is checked AFTER the document-ceiling split). It is NOT a safety
+    // limit on its own: the bounds that protect the machine are the
+    // per-concept doc ceiling and the lane caps.
+    const DEFAULT_MAX_CONCEPTS = 1000;
+    const ENQUEUE_TIMEOUT_MS = 30000; // 4f cap — never hang the request on doc-repo
+    // Decompressed size cap (zip-bomb guard). 256 MiB keeps the guard doing
+    // its actual job (stopping a decompression bomb) while admitting ordinary
+    // large corpora. A bomb guard, NOT a capacity knob.
+    const DEFAULT_MAX_ZIP_BYTES = 268435456; // 256 MiB decompressed cap
+    const opsCounter = getMeter().createCounter('okf_ingest_operations_total', {
+      description: 'OKF orchestrator import operations'
+    });
+    const recordOp = (operation, status) => {
+      try {
+        opsCounter.add(1, { operation, status });
+      } catch {
+        /* meter no-op when observability off */
+      }
+    };
+    /** OKF_INGEST_MAX_CONCEPTS resolver shared by the controller pre-check and
+     * the service cap (a garbage env value falls back to the default). */
+    function maxConceptsFromEnv() {
+      const parsed = parseInt(process.env.OKF_INGEST_MAX_CONCEPTS || '', 10);
+      return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_MAX_CONCEPTS;
+    }
+    /** Decompressed zip size cap (zip-bomb guard). */
+    function maxZipBytesFromEnv() {
+      const parsed = parseInt(process.env.OKF_INGEST_MAX_ZIP_BYTES || '', 10);
+      return Number.isFinite(parsed) && parsed > 0 ? parsed : DEFAULT_MAX_ZIP_BYTES;
+    }
+    /** Slugify a title (or name) into a stable path component. ASCII-fold
+     * (the #1190 SSOT's only folding consumer), lowercase, non-alphanum → '-'.
+     * May return '' for non-Latin input — uniquifySlug() handles that. */
+    const slugify = (value) => slugSSOT(value, { fold: true });
+    /** IMPORT CONCURRENCY (perf, David 2026-09-05): the fallback stays 1
+     * while the DEPLOYMENT default is 4 (compose / env / env.j2 / docs,
+     * !1080) — deliberately different surfaces. Raising the fallback to 4
+     * was TRIED and REVERTED: import-links-integration.test.js fails at 4
+     * lanes against a mock DB. Sequential is also the safer behaviour for
+     * anything running okf-server outside compose. */
+    function importConcurrency() {
+      const parsed = parseInt(process.env.OKF_IMPORT_CONCURRENCY || '', 10);
+      return Math.min(Math.max(Number.isFinite(parsed) && parsed > 0 ? parsed : 1, 1), 16);
+    }
+    const svc = domain.createIngestService({
+      store: createIngestStore({ getDb: () => dbService.getConnection('default'), aql }),
+      parseZip: createZipIntake().parseZipEntries,
+      parserService: parserService(),
+      conformanceService: conformanceService(),
+      conceptMetaService: conceptMetaService(),
+      piiService: piiService(),
+      repositoryService: repoService(),
+      typeInference: typeInference(),
+      auditService: auditService(),
+      workingGraphName: graphLifecycleService().workingGraphName,
+      llmCuration: () => llmCuration(),
+      crawlIdentity: { conceptPathForUrl, deriveTitleFromUrl, deriveTitleFromBody, cleanTitle },
+      slugify,
+      splitConceptBody,
+      partPath,
+      maxConceptDocChars: ceilingService().maxConceptDocChars,
+      conceptTooLargeError: ceilingService().conceptTooLargeError,
+      stringify,
+      runPool: require('../domain/run-pool').runPool,
+      recordOp,
+      withSpan,
+      logger,
+      config,
+      crawlHelpers: {
+        failedConversionRecord: (...a) => crawlConversionService().failedConversionRecord(...a)
+      },
+      maxConceptsFromEnv,
+      maxZipBytesFromEnv,
+      importConcurrency,
+      piiWebConcurrency: () => process.env.PII_WEB_CONCURRENCY,
+      enqueueTimeoutMs: ENQUEUE_TIMEOUT_MS,
+      authedAxios: serviceTokenSvc().authedAxios,
+      cores: require('os').cpus().length
+    });
+    for (const [k, v] of [
+      ['IngestError', domain.IngestError],
+      ['deriveAclLabels', domain.deriveAclLabels],
+      ['findDuplicateEntryNames', domain.findDuplicateEntryNames],
+      ['maxConceptsFromEnv', maxConceptsFromEnv],
+      ['maxZipBytesFromEnv', maxZipBytesFromEnv],
+      ['maxConceptDocChars', ceilingService().maxConceptDocChars],
+      ['partPath', partPath]
+    ]) {
+      if (svc[k] === undefined) svc[k] = v;
+    }
+    _ingest = svc;
+  }
+  return _ingest;
 }
 
 let _holders = null;

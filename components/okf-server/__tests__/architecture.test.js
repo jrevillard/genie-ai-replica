@@ -35,12 +35,7 @@ const KNOWN_HOST_LEGACY_IMPORTS = [
   // The host move's own edges onto the unmigrated services area — the
   // ratchet shrinks as the deferred-leaf wave dissolves them.
   'src/host/http/controllers/authz-resolver-controller.js -> services/authz-resolver-service',
-  'src/host/composition.js -> services/concept-meta-service',
-  'src/host/composition.js -> services/ingest-service',
-  'src/host/composition.js -> services/crawl-conversion-service',
-  'src/host/composition.js -> services/authz-resolver-service',
-  'src/host/composition.js -> services/frontmatter-service',
-  'src/host/main.js -> services/crawl-conversion-service'
+  'src/host/composition.js -> services/authz-resolver-service'
 ];
 // Non-literal requires (deliberate plugin-style loading of routes and
 // services by name) that exist under src today, one file per line. Shrinks
@@ -525,13 +520,7 @@ describe('architecture: import boundaries', () => {
   });
 
   test('S1: the services/ barrel edges are exactly the wired shim set', () => {
-    expect(gate.serviceBarrelEdges()).toEqual([
-      'services/authz-resolver-service.js',
-      'services/concept-meta-service.js',
-      'services/crawl-conversion-service.js',
-      'services/frontmatter-service.js',
-      'services/ingest-service.js'
-    ]);
+    expect(gate.serviceBarrelEdges()).toEqual(['services/authz-resolver-service.js']);
     const dir = fixture({ 'services/other.js': "require('../src/host/composition');\n" });
     try {
       expect(makeGate(dir).serviceBarrelEdges()).toEqual(['services/other.js']);

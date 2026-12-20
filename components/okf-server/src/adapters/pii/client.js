@@ -19,9 +19,6 @@ const { logger } = require('../../../shared-lib/logger');
  * @returns {{ scan: Function, scanOne: Function }}
  */
 function createPiiClient({ config } = {}) {
-  if (!config || !config.piiService) {
-    throw new Error('createPiiClient: config.piiService is required');
-  }
   const client = axios.create({
     baseURL: config.piiService.url,
     timeout: config.piiService.timeoutMs

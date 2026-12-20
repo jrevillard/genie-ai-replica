@@ -36,7 +36,7 @@ jest.mock('axios', () => ({
 }));
 
 const piiService = require('../src/host/composition').piiService;
-const conceptMetaService = require('../services/concept-meta-service');
+const conceptMetaService = require('../src/host/composition').conceptMetaService;
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
 
 /** Two-region sidecar response (frontmatter + body). */

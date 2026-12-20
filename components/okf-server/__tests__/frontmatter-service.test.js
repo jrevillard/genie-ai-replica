@@ -121,7 +121,7 @@ beforeEach(() => {
   // dedicated resolution tests): every legacy test flows through the
   // /v1/models probe unless it pins or overrides the model.
   axios.get.mockReset();
-  axios.get.mockResolvedValue({ data: { data: [{ id: 'test/served-model' }] } });
+  axios.get.mockResolvedValue({ data: { data: [{ id: 'test/served-model', max_model_len: 8192 }] } });
   delete process.env.VLLM_LLM_MODEL_ID;
   delete process.env.VLLM_MODEL_ID;
   require('../services/vllm-model-cache').clearModelCache();

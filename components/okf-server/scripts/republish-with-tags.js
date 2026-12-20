@@ -121,7 +121,10 @@ async function processRepo(repo, _opts) {
       const detail = inconsistencies
         .map(
           (i) =>
-            `${i.tag}:${i.reason}` +
+            `${i.tag}:${
+              i.reason ||
+              (Number.isFinite(i.match_ratio) ? `inconsistent (match_ratio=${i.match_ratio})` : 'inconsistent')
+            }` +
             (i.message ? ` (${i.message})` : '') +
             (Number.isFinite(i.unvalidated) ? ` [unvalidated=${i.unvalidated}]` : '')
         )

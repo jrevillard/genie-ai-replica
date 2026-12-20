@@ -531,6 +531,30 @@ describe('publish — mint + bundle export + serving cleared', () => {
     }
   });
 
+  test('the incomplete message counts skipped tags, not the aggregate entry', async () => {
+    seedRepo({ lifecycle_state: 'approve', version: null });
+    mockDb.query.mockResolvedValueOnce({ all: async () => [7] }); // concept-count gate
+    require('../services/frontmatter-service').validateFrontmatter.mockResolvedValueOnce({
+      validated: false,
+      inconsistencies: [],
+      unvalidated: [{ tag: null, reason: 'validation_budget_exhausted', skipped_tags: 8 }]
+    });
+    const err = await lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' }).catch((e) => e);
+    expect(err.code).toBe('FRONTMATTER_VALIDATION_INCOMPLETE');
+    expect(err.status).toBe(409);
+    expect(err.message).toContain('8 unvalidated');
+  });
+
+  test('a suggestTags failure on publish is a 503, not FRONTMATTER_REQUIRED', async () => {
+    seedRepo({ lifecycle_state: 'approve', version: null });
+    mockDb.query.mockResolvedValueOnce({ all: async () => [7] }); // concept-count gate
+    require('../services/frontmatter-service').suggestTags.mockRejectedValueOnce(new Error('upstream timeout'));
+    const err = await lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' }).catch((e) => e);
+    expect(err.code).toBe('FRONTMATTER_SUGGEST_FAILED');
+    expect(err.status).toBe(503);
+    expect(err.message).toContain('upstream timeout');
+  });
+
   test('a validation fault is reported as FRONTMATTER_VALIDATION_FAILED with its message', async () => {
     seedRepo({ lifecycle_state: 'approve', version: null });
     mockDb.query.mockResolvedValueOnce({ all: async () => [7] }); // concept-count gate

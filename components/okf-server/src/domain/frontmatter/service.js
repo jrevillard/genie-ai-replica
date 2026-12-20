@@ -222,7 +222,6 @@ const VALIDATE_SAMPLE_CHARS = 6000;
 const VALIDATE_DEFAULT_BUDGET_MS = 60000;
 const VALIDATE_INSTRUCTION_TOKENS = 256;
 const VALIDATE_MIN_PER_BODY = 16;
-const VALIDATE_FALLBACK_WINDOW_TOKENS = 2048;
 
 // When the model runs out of tokens mid-object the content is a valid JSON
 // PREFIX — the last value is half-written and every bracket is still open.
@@ -1289,6 +1288,7 @@ function createFrontmatterService(deps) {
 
   async function validateFrontmatter(repoId, frontmatter, opts = {}) {
     return withSpan('okf.frontmatter.validate', async (span) => {
+      const enteredAt = Date.now();
       // The consistency check reads concept-meta bodies — the same source
       // suggestTags uses. At publish time the working graph may not exist yet
       // or may hold stale rows from a previous retract/republish cycle, while
@@ -1315,83 +1315,121 @@ function createFrontmatterService(deps) {
         });
         return { validated: false, inconsistencies: [], unvalidated };
       }
+      const validationDurationMs = requestedBudgetMs === null ? VALIDATE_DEFAULT_BUDGET_MS : requestedBudgetMs;
+      const deadline = enteredAt + validationDurationMs;
       const pct = Number.isFinite(validateSamplePct) && validateSamplePct > 0 ? validateSamplePct : 0;
       const safeSampleN = Number.isFinite(sampleN) && sampleN > 0 ? Math.floor(sampleN) : 400;
-      const fetchN = Math.max(VALIDATE_MIN_SAMPLE, Math.min(safeSampleN, Math.ceil(safeSampleN * pct)));
+      const fetchN = Math.max(
+        VALIDATE_MIN_SAMPLE,
+        Math.min(VALIDATE_MAX_SAMPLE, Math.min(safeSampleN, Math.ceil(safeSampleN * pct)))
+      );
       const fetched = await store.sampleConceptBodies(repoId, fetchN);
       const chunks = (Array.isArray(fetched) ? fetched : []).filter(
         (row) => row && typeof row.body === 'string' && row.body.length > 0
       );
       if (!chunks.length) return { validated: true, inconsistencies: [] };
       const sampleCandidates = chunks.slice(0, Math.min(chunks.length, VALIDATE_MAX_SAMPLE));
-      let servedWindowTokens = null;
-      try {
-        if (typeof modelCache.getServedWindow === 'function') {
-          const target = await resolveChatTarget({ service: 'okf_tagging' });
-          let apiKey;
-          let probeModel = target.model;
-          if (typeof modelCache.resolveCallModel === 'function') {
-            try {
-              const resolved = await modelCache.resolveCallModel({
-                baseUrl: target.host,
-                ownKey: target.ownKey,
-                model: target.model,
-                budgetMs: 1500,
-                probeBudgetMs: 1500
-              });
-              if (resolved && resolved.model) probeModel = resolved.model;
-              if (resolved && resolved.apiKey !== undefined) apiKey = resolved.apiKey;
-            } catch {
-              apiKey = undefined;
+      // Tier 1 is the operator-stated window (the same DATAPREP_MAX_MODEL_LEN
+      // dataprep and the concept ceiling read); otherwise probe /v1/models for
+      // the effective okf_tagging model. An unknown window is never guessed:
+      // a 2048 fallback would falsely truncate realistic bodies and block
+      // publish on strict OpenAI-compatible providers.
+      const statedWindowRaw = Number(env && env.DATAPREP_MAX_MODEL_LEN);
+      let servedWindowTokens =
+        Number.isFinite(statedWindowRaw) && statedWindowRaw > 0 ? Math.floor(statedWindowRaw) : null;
+      if (servedWindowTokens === null) {
+        try {
+          if (typeof modelCache.getServedWindow === 'function') {
+            const target = await resolveChatTarget({ service: 'okf_tagging' });
+            let apiKey;
+            let probeModel = target.model;
+            if (typeof modelCache.resolveCallModel === 'function') {
+              try {
+                const resolved = await modelCache.resolveCallModel({
+                  baseUrl: target.host,
+                  ownKey: target.ownKey,
+                  model: target.model,
+                  budgetMs: 1500,
+                  probeBudgetMs: 1500
+                });
+                if (resolved && resolved.model) probeModel = resolved.model;
+                if (resolved && resolved.apiKey !== undefined) apiKey = resolved.apiKey;
+              } catch {
+                apiKey = undefined;
+              }
             }
+            if (apiKey === undefined) {
+              apiKey =
+                target.ownKey !== undefined ? target.ownKey : target.viaOverride ? '' : modelCache.deploymentKey();
+            }
+            const probed = await modelCache.getServedWindow(target.host, {
+              timeoutMs: 1500,
+              apiKey,
+              model: probeModel || undefined
+            });
+            if (probed && Number.isFinite(probed.window) && probed.window > 0) servedWindowTokens = probed.window;
           }
-          if (apiKey === undefined) {
-            apiKey = target.ownKey !== undefined ? target.ownKey : target.viaOverride ? '' : modelCache.deploymentKey();
-          }
-          const probed = await modelCache.getServedWindow(target.host, {
-            timeoutMs: 1500,
-            apiKey,
-            model: probeModel || undefined
-          });
-          if (probed && Number.isFinite(probed.window) && probed.window > 0) servedWindowTokens = probed.window;
+        } catch {
+          servedWindowTokens = null;
         }
-      } catch {
-        servedWindowTokens = null;
       }
-      const tokenWindow = servedWindowTokens || VALIDATE_FALLBACK_WINDOW_TOKENS;
+      if (servedWindowTokens === null) {
+        const unvalidated = allTags.map(({ tag }) => ({ tag, reason: 'window_unknown' }));
+        span.setAttribute('okf.inconsistencies', 0);
+        logger.warn('frontmatter.validate.window_unknown', { repo_id: repoId, tags: allTags.length });
+        return { validated: false, inconsistencies: [], unvalidated };
+      }
+      const tokenWindow = servedWindowTokens;
       const instructionTokens = Math.max(
         VALIDATE_INSTRUCTION_TOKENS,
         ...allTags.map(({ tag }) => VALIDATE_PROMPT(tag, '').length)
       );
       const separator = '\n\n---\n\n';
-      let sample = [];
-      let perBody = 0;
-      let maxTokens = 0;
-      let sampleText = '';
-      // Pick the largest sample whose prompt fits the served window at 1:1
-      // chars:tokens (the only assumption that holds for every script: CJK
-      // measures ~1 token per char). Shrinking the chunk count also shrinks
-      // the output reservation (k * 40 tokens); no floor may push the prompt
-      // past the window.
-      for (let k = sampleCandidates.length; k >= 1; k -= 1) {
+      const fitSample = (k) => {
         const candidateMaxTokens = Math.min(1024, Math.max(256, k * 40));
         const room = tokenWindow - instructionTokens - candidateMaxTokens;
         const budget = Math.min(VALIDATE_SAMPLE_CHARS, room);
-        if (budget <= 0) continue;
+        if (budget <= 0) return null;
         const headers = sampleCandidates.slice(0, k).map((_, i) => `[chunk ${i + 1}]\n`);
         const headersLen = headers.reduce((sum, header) => sum + header.length, 0);
         const separatorsLen = Math.max(0, k - 1) * separator.length;
         const bodiesRoom = budget - headersLen - separatorsLen;
-        if (bodiesRoom < k) continue;
+        if (bodiesRoom < k) return null;
         const candidatePerBody = Math.floor(bodiesRoom / k);
-        if (candidatePerBody < VALIDATE_MIN_PER_BODY) continue;
-        sample = sampleCandidates.slice(0, k);
-        perBody = candidatePerBody;
-        maxTokens = candidateMaxTokens;
-        sampleText = sample.map((chunk, i) => `${headers[i]}${chunk.body.slice(0, perBody)}`).join(separator);
-        break;
+        if (candidatePerBody < VALIDATE_MIN_PER_BODY) return null;
+        const sample = sampleCandidates.slice(0, k);
+        return {
+          sample,
+          perBody: candidatePerBody,
+          maxTokens: candidateMaxTokens,
+          sampleText: sample.map((chunk, i) => `${headers[i]}${chunk.body.slice(0, candidatePerBody)}`).join(separator)
+        };
+      };
+      // Prefer the largest sample whose bodies are fully visible (not cut by
+      // the excerpt or by the store cap), so the truncation guard stays the
+      // exception rather than firing on every normal excerpt. If no sample of
+      // at least VALIDATE_MIN_SAMPLE is fully visible, fall back to the largest
+      // sample whose prompt fits the served window; truncation is then reported
+      // as unvalidated.
+      let chosen = null;
+      for (let k = sampleCandidates.length; k >= VALIDATE_MIN_SAMPLE; k -= 1) {
+        const fit = fitSample(k);
+        if (!fit) continue;
+        if (fit.sample.every((chunk) => !chunk.truncated && chunk.body.length <= fit.perBody)) {
+          chosen = fit;
+          break;
+        }
       }
-      if (!sample.length) {
+      if (!chosen) {
+        for (let k = sampleCandidates.length; k >= 1; k -= 1) {
+          const fit = fitSample(k);
+          if (fit) {
+            chosen = fit;
+            break;
+          }
+        }
+      }
+      if (!chosen) {
         const unvalidated = allTags.map(({ tag }) => ({ tag, reason: 'window_too_small' }));
         span.setAttribute('okf.inconsistencies', 0);
         logger.warn('frontmatter.validate.window_too_small', {
@@ -1401,12 +1439,11 @@ function createFrontmatterService(deps) {
         });
         return { validated: false, inconsistencies: [], unvalidated };
       }
+      const { sample, perBody, maxTokens, sampleText } = chosen;
       const sampleSize = sample.length;
       const anyTruncated = sample.some((chunk) => chunk.truncated || chunk.body.length > perBody);
       const batchSize =
         Number.isFinite(validateBatchSize) && Math.floor(validateBatchSize) >= 1 ? Math.floor(validateBatchSize) : 4;
-      const maxDurationMs = requestedBudgetMs === null ? VALIDATE_DEFAULT_BUDGET_MS : requestedBudgetMs;
-      const deadline = Date.now() + maxDurationMs;
       const batches = [];
       for (let i = 0; i < allTags.length; i += batchSize) batches.push(allTags.slice(i, i + batchSize));
       // Each batch issues at most batchSize concurrent calls and batches run

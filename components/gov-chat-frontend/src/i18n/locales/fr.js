@@ -3505,6 +3505,16 @@ export default {
       suggestCoverage:
         'Dérivé de {sampled} concepts sur {total}, répartis sur {labels} étiquettes de la hiérarchie de connaissances.',
       suggestFailed: 'Suggest failed.',
+      suggestValidationSkipped: '{count} tags ignorés',
+      suggestValidationReasonTruncated: 'extrait tronqué',
+      suggestValidationReasonBudget: 'budget temps de validation épuisé',
+      suggestValidationReasonPartial: 'réponse incomplète',
+      suggestValidationReasonParse: 'réponse illisible',
+      suggestValidationReasonError: 'erreur de validation',
+      suggestValidationReasonWindowTooSmall: 'fenêtre du modèle trop petite pour l’échantillon',
+      suggestValidationReasonWindowUnknown: 'fenêtre de contexte du modèle inconnue',
+      suggestValidationReasonIncomplete: 'validation incomplète',
+      suggestValidationReasonOther: 'la validation n’a pas pu aboutir',
       suggestValidationIssues:
         "La validation a signalé des problèmes dans les tags suggérés — vérifiez-les avant d'enregistrer.",
       suggestedTag: 'Suggestion du LLM — retirez-la pour ignorer.',

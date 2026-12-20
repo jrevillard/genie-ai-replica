@@ -224,9 +224,25 @@ describe('FrontmatterPanel — Suggest tags (1-8g-m)', () => {
     });
     const w = mountPanel();
     await w.vm.onSuggestTags();
-    expect(w.vm.suggestionError).toContain('validation_budget_exhausted');
-    expect(w.vm.suggestionError).toContain('8');
+    expect(w.vm.suggestionError).toContain('validation time budget exhausted');
+    expect(w.vm.suggestionError).toContain('8 tags skipped');
     expect(w.html()).toContain('okf-fmp__error');
+  });
+
+  test('unvalidated reasons are rendered as translated labels, not raw codes', async () => {
+    frontmatterService.suggestFrontmatter.mockResolvedValue({
+      suggested: SUGGESTION,
+      validation: {
+        validated: true,
+        inconsistencies: [],
+        unvalidated: [{ tag: 'religion', reason: 'truncated_sample' }]
+      }
+    });
+    const w = mountPanel();
+    await w.vm.onSuggestTags();
+    expect(w.vm.suggestionError).toContain('religion');
+    expect(w.vm.suggestionError).toContain('sample truncated');
+    expect(w.vm.suggestionError).not.toContain('truncated_sample');
   });
 
   test('a validation_error message from suggest is surfaced before saving', async () => {

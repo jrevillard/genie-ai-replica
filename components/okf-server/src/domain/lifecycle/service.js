@@ -1071,7 +1071,18 @@ function createLifecycle({
               //    LLM auto-suggest path (the same as Story 1.6, but the
               //    write target is the repo doc, not the old collection).
               const autoTagBudgetMs = Math.max(1, requestDeadline - Date.now() - PUBLISH_POST_VALIDATION_RESERVE_MS);
-              const suggested = await frontmatterService.suggestTags(repoId, { llmTimeoutMs: autoTagBudgetMs });
+              let suggested;
+              try {
+                suggested = await frontmatterService.suggestTags(repoId, { llmTimeoutMs: autoTagBudgetMs });
+              } catch (suggestErr) {
+                const message = suggestErr && suggestErr.message ? suggestErr.message : String(suggestErr);
+                logger.warn('[OKF-PUBLISH] frontmatter suggestion failed', { repo_id: repoId, error: message });
+                throw new LifecycleError(
+                  'FRONTMATTER_SUGGEST_FAILED',
+                  'Auto-tag frontmatter suggestion failed: ' + message,
+                  503
+                );
+              }
               let validation;
               try {
                 const validationBudgetMs = Math.max(
@@ -1103,7 +1114,10 @@ function createLifecycle({
                 }
                 const flagged = Array.isArray(validation.inconsistencies) ? validation.inconsistencies : [];
                 if (!flagged.length) {
-                  const unvalidated = Array.isArray(validation.unvalidated) ? validation.unvalidated.length : 0;
+                  const unvalidated = (Array.isArray(validation.unvalidated) ? validation.unvalidated : []).reduce(
+                    (sum, entry) => sum + (entry && entry.tag ? 1 : Number(entry && entry.skipped_tags) || 0),
+                    0
+                  );
                   logger.warn('[OKF-PUBLISH] frontmatter validation incomplete', {
                     repo_id: repoId,
                     unvalidated
@@ -1195,7 +1209,8 @@ function createLifecycle({
               (fmErr.code === 'FRONTMATTER_INCONSISTENT' ||
                 fmErr.code === 'FRONTMATTER_REQUIRED' ||
                 fmErr.code === 'FRONTMATTER_VALIDATION_FAILED' ||
-                fmErr.code === 'FRONTMATTER_VALIDATION_INCOMPLETE')
+                fmErr.code === 'FRONTMATTER_VALIDATION_INCOMPLETE' ||
+                fmErr.code === 'FRONTMATTER_SUGGEST_FAILED')
             ) {
               throw fmErr;
             }

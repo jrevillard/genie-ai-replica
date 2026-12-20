@@ -179,6 +179,18 @@ import { suggestFrontmatter } from '../../services/frontmatterService';
 // topicCount / forbiddenCount read).
 const FIELDS = ['topic', 'entity', 'scope', 'forbidden', 'summary', 'keyword'];
 
+// Validation reasons returned by the server, mapped to translated UI labels.
+const VALIDATION_REASONS = {
+  truncated_sample: ['suggestValidationReasonTruncated', 'sample truncated'],
+  validation_budget_exhausted: ['suggestValidationReasonBudget', 'validation time budget exhausted'],
+  partial_answer: ['suggestValidationReasonPartial', 'incomplete answer'],
+  parse_failed: ['suggestValidationReasonParse', 'unreadable answer'],
+  validation_error: ['suggestValidationReasonError', 'validation error'],
+  window_too_small: ['suggestValidationReasonWindowTooSmall', 'model window too small for the sample'],
+  window_unknown: ['suggestValidationReasonWindowUnknown', 'model context window unknown'],
+  validation_incomplete: ['suggestValidationReasonIncomplete', 'validation incomplete']
+};
+
 // Build an empty shape for the local view.
 function emptyShape() {
   return {
@@ -431,14 +443,28 @@ export default {
         if (validation && (validation.validated === false || unvalidated.length)) {
           const inconsistencies =
             validation && Array.isArray(validation.inconsistencies) ? validation.inconsistencies : [];
+          const reasonLabel = (reason) => {
+            const mapped = VALIDATION_REASONS[reason];
+            if (!mapped) {
+              return this.translate('okf.frontmatter.suggestValidationReasonOther', 'validation could not complete');
+            }
+            return this.translate(`okf.frontmatter.${mapped[0]}`, mapped[1]);
+          };
           const issues = [...inconsistencies, ...unvalidated]
             .map((entry) => {
               if (!entry) return null;
-              if (entry.tag) return entry.reason ? `${entry.tag} (${entry.reason})` : String(entry.tag);
+              if (entry.tag) {
+                return entry.reason ? `${entry.tag} (${reasonLabel(entry.reason)})` : String(entry.tag);
+              }
               if (entry.reason) {
-                return entry.skipped_tags
-                  ? `${entry.reason} (${entry.skipped_tags} tags skipped)`
-                  : String(entry.reason);
+                const label = reasonLabel(entry.reason);
+                if (entry.skipped_tags) {
+                  const skipped = this.translate('okf.frontmatter.suggestValidationSkipped', '{count} tags skipped', {
+                    count: entry.skipped_tags
+                  });
+                  return `${label} (${skipped})`;
+                }
+                return label;
               }
               return null;
             })

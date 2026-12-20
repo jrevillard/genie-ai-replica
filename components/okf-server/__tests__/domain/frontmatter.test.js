@@ -560,7 +560,7 @@ describe('validateFrontmatter', () => {
     const chat = validationChat('no');
     const svc = createFrontmatterService(makeDeps({ store, adaptiveChatCompletion: chat }));
     const out = await svc.validateFrontmatter('repo-ncd', { topic: ['urban-finance'] });
-    expect(store.sampleConceptBodies).toHaveBeenCalledWith('repo-ncd', 40);
+    expect(store.sampleConceptBodies).toHaveBeenCalledWith('repo-ncd', 20);
     expect(chat).toHaveBeenCalledTimes(1);
     const prompt = chat.mock.calls[0][0].body.messages[0].content;
     expect(prompt).toContain('urban-finance');
@@ -701,7 +701,7 @@ describe('validateFrontmatter', () => {
   });
 
   test('a truncated body sample never flags a positive tag inconsistent', async () => {
-    const bodies = Array.from({ length: 20 }, (_, i) => `concept-${i + 1}-` + 'x'.repeat(1000));
+    const bodies = Array.from({ length: 20 }, (_, i) => `concept-${i + 1}-` + 'x'.repeat(3000));
     const results = Array.from({ length: 20 }, (_, i) => ({
       index: i + 1,
       match: 'no',
@@ -732,6 +732,82 @@ describe('validateFrontmatter', () => {
     // 2048 window - 256 instruction - 800 output = 992 chars at 1:1
     expect(section.length).toBeLessThanOrEqual(992);
     expect(call.body.max_tokens).toBeLessThanOrEqual(1024);
+  });
+
+  test('an unknown served window fails closed as unvalidated instead of guessing 2048', async () => {
+    const chat = jest.fn();
+    const modelCache = {
+      ...fakeModelCache(),
+      getServedWindow: async () => ({ window: null, stale: false, error: new Error('no max_model_len') })
+    };
+    const svc = createFrontmatterService(
+      makeDeps({ store: BODY_STORE(), adaptiveChatCompletion: chat, modelCache, env: {} })
+    );
+    const out = await svc.validateFrontmatter('repo-ncd', { topic: ['health'] });
+    expect(chat).not.toHaveBeenCalled();
+    expect(out).toEqual({
+      validated: false,
+      inconsistencies: [],
+      unvalidated: [expect.objectContaining({ tag: 'health', reason: 'window_unknown' })]
+    });
+  });
+
+  test('DATAPREP_MAX_MODEL_LEN is the explicit window override when discovery has no max_model_len', async () => {
+    const chat = validationChat('yes');
+    const getServedWindow = jest.fn(async () => ({ window: null, stale: false }));
+    const modelCache = { ...fakeModelCache(), getServedWindow };
+    const svc = createFrontmatterService(
+      makeDeps({
+        store: BODY_STORE(),
+        adaptiveChatCompletion: chat,
+        modelCache,
+        env: { DATAPREP_MAX_MODEL_LEN: '8192' }
+      })
+    );
+    const out = await svc.validateFrontmatter('repo-ncd', { topic: ['health'] });
+    expect(getServedWindow).not.toHaveBeenCalled();
+    expect(out).toEqual({ validated: true, inconsistencies: [] });
+  });
+
+  test('typical bodies that fit the excerpt are not treated as truncated', async () => {
+    const bodies = Array.from({ length: 20 }, (_, i) => `concept-${i + 1}-` + 'x'.repeat(500));
+    const results = Array.from({ length: 20 }, (_, i) => ({ index: i + 1, match: 'no', reason: 'not present' }));
+    const chat = validationChat(results);
+    const svc = createFrontmatterService(makeDeps({ store: BODY_STORE(bodies), adaptiveChatCompletion: chat }));
+    const positive = await svc.validateFrontmatter('repo-ncd', { topic: ['urban-finance'] });
+    expect(positive.validated).toBe(false);
+    expect(positive.inconsistencies).toEqual([expect.objectContaining({ tag: 'urban-finance' })]);
+    expect(positive.unvalidated).toBeUndefined();
+    const forbidden = await svc.validateFrontmatter('repo-ncd', { forbidden: ['travel'] });
+    expect(forbidden).toEqual({ validated: true, inconsistencies: [] });
+  });
+
+  test('the validation deadline includes pre-work such as the window probe', async () => {
+    let now = 1000000;
+    const spy = jest.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      const bodies = ['Hypertension is managed with diet and exercise.'];
+      const chat = jest.fn();
+      const modelCache = {
+        ...fakeModelCache(),
+        getServedWindow: async () => {
+          now += 3000;
+          return { window: 8192, stale: false };
+        }
+      };
+      const svc = createFrontmatterService(
+        makeDeps({ store: BODY_STORE(bodies), adaptiveChatCompletion: chat, modelCache })
+      );
+      const out = await svc.validateFrontmatter('repo-ncd', { topic: ['health'] }, { maxDurationMs: 3000 });
+      expect(chat).not.toHaveBeenCalled();
+      expect(out).toEqual({
+        validated: false,
+        inconsistencies: [],
+        unvalidated: [expect.objectContaining({ reason: 'validation_budget_exhausted', skipped_tags: 1 })]
+      });
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   test('a small served window reduces the sampled chunk count instead of overflowing', async () => {
@@ -912,7 +988,7 @@ describe('validateFrontmatter', () => {
       makeDeps({ store, sampleN: NaN, adaptiveChatCompletion: validationChat('yes') })
     );
     await svc.validateFrontmatter('repo-ncd', { topic: ['health'] });
-    expect(store.sampleConceptBodies).toHaveBeenCalledWith('repo-ncd', 40);
+    expect(store.sampleConceptBodies).toHaveBeenCalledWith('repo-ncd', 20);
   });
 
   test('an unparseable validation answer is surfaced as unvalidated', async () => {
@@ -1013,7 +1089,7 @@ describe('validateFrontmatter', () => {
     const chat = jest.fn();
     const svc = createFrontmatterService(makeDeps({ store, adaptiveChatCompletion: chat }));
     const out = await svc.validateFrontmatter('repo-ncd', { topic: ['a'] });
-    expect(store.sampleConceptBodies).toHaveBeenCalledWith('repo-ncd', 40);
+    expect(store.sampleConceptBodies).toHaveBeenCalledWith('repo-ncd', 20);
     expect(out).toEqual({ validated: true, inconsistencies: [] });
     expect(chat).not.toHaveBeenCalled();
   });

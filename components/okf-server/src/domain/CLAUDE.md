@@ -8,6 +8,10 @@ Decides, computes, validates. Knows nobody outside itself and `ports/`.
   forbidden here.
 - **No platform vocabulary**: an identifier is an opaque token; never encode a
   database's or counterparty's format.
+- **Purity (D-\*)**: the gate ratchets ambient env/argv, DB access, network
+  (`fetch`/WebSocket/XMLHttpRequest), ambient clock (`Date.now`/`new Date`),
+  randomness, timers and `console`. Take these by injection; the pinned debt
+  lists only shrink.
 
 ## Contents
 

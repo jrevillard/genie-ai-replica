@@ -15,9 +15,7 @@
 const dbService = require('../../../shared-lib/db-connection-service');
 
 async function getDb() {
-  let db;
-  if (!db) db = await dbService.getConnection('default');
-  return db;
+  return dbService.getConnection('default');
 }
 
 /** The repo's current pii_state='hit' row count (the same COLLECT the

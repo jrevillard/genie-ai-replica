@@ -112,7 +112,8 @@ function createRepositoryStore(deps = {}) {
   // Required, not defaulted: the catalogueMarker's counts leg scales with the
   // corpus without this index, and a silent no-op would hide a composition
   // root that forgot to inject it.
-  assertPort(deps, 'repository-store-deps', ['ensureTreeIndex']);
+  const REPOSITORY_STORE_DEPS_MEMBERS = ['ensureTreeIndex'];
+  assertPort(deps, 'repository-store-deps', REPOSITORY_STORE_DEPS_MEMBERS);
   const ensureTreeIndex = deps.ensureTreeIndex;
 
   const store = {

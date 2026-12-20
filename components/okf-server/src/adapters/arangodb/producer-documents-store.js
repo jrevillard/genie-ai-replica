@@ -1,5 +1,8 @@
 'use strict';
 
+const { assertPort } = require('../../domain/port-check');
+const { PORT_MEMBERS } = require('../../ports/producer-documents-store');
+
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
 //
@@ -110,7 +113,7 @@ function createProducerDocumentsStore({ getDb }) {
     return (await dupRows.all())[0];
   }
 
-  return {
+  const store = {
     patchConversionReturningOld,
     closeConversionIfOwned,
     patchConversion,
@@ -119,6 +122,8 @@ function createProducerDocumentsStore({ getDb }) {
     upsertSourceDocuments,
     fetchDuplicateContentRow
   };
+  assertPort(store, 'producer-documents-store', PORT_MEMBERS);
+  return store;
 }
 
 module.exports = { createProducerDocumentsStore };

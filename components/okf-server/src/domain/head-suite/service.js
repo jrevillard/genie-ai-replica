@@ -3958,10 +3958,7 @@ no markdown fences.`;
     try {
       doc = await db.collection(HEAD_TEST_RUNS_COLLECTION).document(runKey);
     } catch (err) {
-      // Same not-found discriminator the rest of the codebase uses — the
-      // driver surfaces 404 as errorNum 1202/1204 depending on the path.
-      const code = err && (err.errorNum || err.statusCode || err.code);
-      if (code === 404 || code === 1202 || code === 1204) {
+      if (isArangoNotFound(err)) {
         const e = new Error(`explain run ${runKey} not found`);
         e.code = 'RUN_NOT_FOUND';
         e.status = 404;
@@ -5424,10 +5421,7 @@ Respond with ONLY: {"add": ["...", "..."]}`;
     try {
       doc = await db.collection(HEAD_TEST_RUNS_COLLECTION).document(jobKey);
     } catch (err) {
-      // Same not-found discriminator the rest of the codebase uses — the
-      // driver surfaces 404 as errorNum 1202/1204 depending on the path.
-      const code = err && (err.errorNum || err.statusCode || err.code);
-      if (code === 404 || code === 1202 || code === 1204) {
+      if (isArangoNotFound(err)) {
         const e = new Error(`advisor job ${jobKey} not found`);
         e.code = 'JOB_NOT_FOUND';
         e.status = 404;

@@ -182,21 +182,23 @@ def branch_fork_point():
             # range is empty by construction, so the last resort judges
             # the pushed pair (the same answer origin/main==HEAD gets).
             return None
-        if ref_exists(explicit):
-            if is_shallow() and not head_is_grafted() and not is_disjoint_history(
-                explicit
-            ):
-                # The base's chain is cut: its merge base may sit beyond
-                # the cut, and a deeper fetch resolves it. A base whose
-                # fetched history is complete and still has no merge base
-                # is disjoint from this line, and no depth helps.
-                return OUT_OF_REACH
-        else:
+        if not ref_exists(explicit):
             print(
                 f"warning: CHART_BASE_REF={explicit} does not resolve in this "
                 "checkout; falling back to the fork-point scan",
                 file=sys.stderr,
             )
+        elif is_shallow() and not head_is_grafted() and not is_disjoint_history(
+            explicit
+        ):
+            # The base's chain is cut: its merge base may sit beyond the
+            # cut, and a deeper fetch resolves it.
+            return OUT_OF_REACH
+        else:
+            # The named base is not in this change's line (or is complete
+            # and shares nothing with it): no depth resolves that, and
+            # the scan must not answer in its place.
+            return UNREADABLE
     candidates = set()
     # A candidate whose merge-base cannot be READ is a candidate whose
     # fork point lies outside the fetched history — the depth bound of
@@ -206,6 +208,12 @@ def branch_fork_point():
     # pair this change never made. It now says the range is out of
     # reach, and the job deepens and asks again.
     unreadable = []
+    # A ref whose history is complete but shares no commit with HEAD is
+    # normally an unrelated line (an orphan branch) and is skipped. While
+    # HEAD's own chain is cut, "no shared commit visible" is not yet a
+    # fact though: the shared one may sit below the cut. With no other
+    # candidate left, those refs still earn the deepen.
+    skipped = []
     rc, refs = git(
         "for-each-ref", "--format=%(objectname) %(refname)", "refs/remotes/origin/"
     )
@@ -217,8 +225,11 @@ def branch_fork_point():
             rc, base = git("merge-base", "HEAD", ref)
             if rc == 0 and base and base != head:
                 candidates.add(base)
-            elif rc != 0 and not is_disjoint_history(tip):
-                unreadable.append(tip)
+            elif rc != 0:
+                if is_disjoint_history(tip):
+                    skipped.append(tip)
+                else:
+                    unreadable.append(tip)
     if not candidates:
         rc, base = git("merge-base", "HEAD", "origin/main")
         if rc == 0 and base and base != head:
@@ -228,7 +239,10 @@ def branch_fork_point():
             # on a missing origin/main is not a shallow proximity failure,
             # and asking for more history after it loops the job until its
             # depth budget fails naming a knob that cannot help (#3031).
-            unreadable.append(None)
+            if is_disjoint_history("origin/main"):
+                skipped.append("origin/main")
+            else:
+                unreadable.append(None)
     if not candidates:
         if unreadable and is_shallow():
             # The checkout carries this change's own history — HEAD is
@@ -237,6 +251,12 @@ def branch_fork_point():
             # whole history is missing) and keeps its own loud failure.
             if not head_is_grafted():
                 return OUT_OF_REACH
+        elif skipped and is_shallow() and not head_is_grafted():
+            # Every remaining ref looked disjoint, but HEAD's chain is cut:
+            # the shared commit may be below the cut, and the last resort
+            # would answer about a pair this change never made. Ask for the
+            # history that settles it instead.
+            return OUT_OF_REACH
         return None
     maximal = [
         sha
@@ -337,6 +357,13 @@ def is_disjoint_history(tip):
     A ref whose tip is a shallow root, or that reaches a cut anywhere in
     its fetched history, is NOT disjoint-looking: its merge base may
     simply lie beyond the cut.
+
+    Residual assumption (the same one the single-root rule always made):
+    when HEAD's own chain is cut, a commit shared BELOW that cut stays
+    invisible to merge-base, so a complete ref can look disjoint while it
+    is not. The caller bounds the damage: with no candidate left, such a
+    ref still asks for more history instead of letting the last resort
+    answer.
     """
     newest, cuts = fetched_history(tip)
     return newest is not None and not cuts
@@ -606,6 +633,8 @@ def chart_commits():
     base = branch_fork_point()
     if base is OUT_OF_REACH:
         return OUT_OF_REACH
+    if base is UNREADABLE:
+        return UNREADABLE
     if base:
         if not range_is_certified(base, "HEAD"):
             # The fork point's chain is cut above a cut HEAD's chain

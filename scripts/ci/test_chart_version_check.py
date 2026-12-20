@@ -181,6 +181,7 @@ def _run_full(repo, pipeline="branch", diff_base=None):
     """The gate's own verdict: (exit code, its whole output)."""
     env = dict(os.environ)
     env.pop("CI_MERGE_REQUEST_DIFF_BASE_SHA", None)
+    env.pop("CHART_BASE_REF", None)
     if pipeline == "mr":
         _merge_result(repo)
         env["CI_MERGE_REQUEST_DIFF_BASE_SHA"] = diff_base
@@ -496,6 +497,50 @@ def test_a_multi_commit_orphan_remote_branch_does_not_block_the_fork_point_scan(
     code, first = _run(checkout)
     assert code == 0
     assert first == "no chart commits in this change — nothing to check"
+
+
+def test_a_complete_orphan_with_no_other_candidate_still_asks_for_history(tmp_path):
+    """A complete orphan ref looks disjoint, but while HEAD's own chain is
+    cut the shared commit may sit below the cut. With no other candidate
+    left the gate must not answer from the last resort (a pair this change
+    never made): it asks the job to deepen. Once HEAD's chain is complete
+    the same ref is settled as disjoint and the last-resort pair answers
+    normally."""
+    source = tmp_path / "orphan-only-source"
+    source.mkdir()
+    _history(source, [CHART_BUMP, CHART_BUMP, OTHER], main_count=2,
+             origin_main=False)
+    orphan = tmp_path / "orphan-only-branch"
+    orphan.mkdir()
+    _git(orphan, "init", "-q", "-b", "main")
+    _git(orphan, "config", "user.email", "gate@example.org")
+    _git(orphan, "config", "user.name", "Gate")
+    for index in range(2):
+        _write(orphan, "README.md", f"an unrelated history {index}\n")
+        _git(orphan, "add", "-A")
+        _git(orphan, "commit", "-qm", f"orphan {index}")
+
+    checkout = tmp_path / "orphan-only-checkout"
+    checkout.mkdir()
+    _git(checkout, "init", "-q", "-b", "main")
+    _git(checkout, "remote", "add", "origin", f"file://{source}")
+    _git(checkout, "remote", "add", "orphan", f"file://{orphan}")
+    _git(checkout, "fetch", "-q", "--depth", "3", "origin",
+         "+refs/heads/feature:refs/remotes/origin/feature")
+    _git(checkout, "fetch", "-q", "--depth", "1", "orphan",
+         "+refs/heads/main:refs/remotes/origin/orphan")
+    _git(checkout, "fetch", "-q", "--deepen", "50", "orphan",
+         "+refs/heads/main:refs/remotes/origin/orphan")
+    _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/feature")
+    code, first = _run(checkout)
+    assert code == 3
+    assert first.startswith("OUT OF REACH:")
+    # The job's answer: deepen this checkout's own chain until it is complete.
+    _git(checkout, "fetch", "-q", "--deepen", "100", "origin",
+         "+refs/heads/feature:refs/remotes/origin/feature")
+    code, first = _run(checkout)
+    assert code == 0
+    assert first == "the chart's version moved 0.2.2 -> 0.2.3 with its content"
 
 
 def test_a_checkout_without_the_default_branch_passes_on_a_bumped_pair(gate):
@@ -893,6 +938,7 @@ def _run_env(repo, env_extra):
     """The gate's own verdict with extra environment: (exit code, output)."""
     env = dict(os.environ)
     env.pop("CI_MERGE_REQUEST_DIFF_BASE_SHA", None)
+    env.pop("CHART_BASE_REF", None)
     env.update(env_extra)
     proc = subprocess.run(
         [sys.executable, str(SCRIPT), CHART],
@@ -1007,6 +1053,7 @@ def test_a_backdated_cut_parent_is_retried_when_the_base_is_named(tmp_path):
 def _run_gate(checkout, diff_base=None):
     """The gate's own verdict in a checkout: (exit code, its output)."""
     env = dict(os.environ)
+    env.pop("CHART_BASE_REF", None)
     if diff_base is None:
         env.pop("CI_MERGE_REQUEST_DIFF_BASE_SHA", None)
     else:

@@ -1029,6 +1029,36 @@ describe('conversation store — agent pause', () => {
       expect(isStorableTurn(holder)).toBe(true);
     });
 
+    it('a resumed pause settling interrupted clears the question marker and keeps stale halves non-storable', async () => {
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      const messages = store.state.conversation.conversations[store.state.conversation.openId].messages;
+      const halves = [
+        { isSaved: true, serverId: 'm-u' },
+        { isSaved: true, serverId: 'm-b' }
+      ];
+      messages[0]._staleHalves = halves;
+      messages[1]._staleHalves = halves;
+      store.dispatch('conversation/decideAgentPause', {
+        queryId: 'q-turn-1',
+        pauseId: 'pause-1',
+        decision: { call_index: 0, approve: true }
+      });
+      const callbacks = mockSubmitDecisionStream.mock.calls.at(-1)[3];
+      callbacks.onAccepted();
+      expect(messages[0]._pausedExchange).toBe(true);
+      callbacks.onMetadata({ source_documents: [], answer_interrupted: true });
+      callbacks.onDone({ queryId: 'q-resumed-int' });
+
+      const holder = messages.find((m) => m.sender === 'bot');
+      expect(holder.isError).toBe(true);
+      expect(messages[0]._pausedExchange).toBeUndefined();
+      expect(messages[0]._staleHalves).toEqual(halves);
+      expect(holder._staleHalves).toEqual(halves);
+      expect(isStorableTurn(messages[0])).toBe(false);
+      expect(isStorableTurn(holder)).toBe(false);
+    });
+
     it('an abandoned non-retry pause stays non-storable', async () => {
       const store = createStoreWithConversation();
       await startPausedTurn(store);

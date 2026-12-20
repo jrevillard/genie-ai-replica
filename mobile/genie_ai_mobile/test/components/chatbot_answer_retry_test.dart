@@ -129,6 +129,7 @@ class _RestoredDeletingMockClient extends _RestoredRetryMockClient {
     super.conversationMessages,
     this.failFirstDelete = 0,
     this.holdFirstDelete,
+    this.decisionFrames,
   });
 
   final int failFirstDelete;
@@ -136,10 +137,28 @@ class _RestoredDeletingMockClient extends _RestoredRetryMockClient {
   /// Holds the FIRST delete open until completed: a parallel delete chain
   /// would issue the second one while it waits, a sequential one cannot.
   final Completer<void>? holdFirstDelete;
+  final List<Map<String, dynamic>>? decisionFrames;
   final List<String> deletedPaths = [];
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.method == 'POST' &&
+        decisionFrames != null &&
+        RegExp(
+          r'/api/queries/[^/]+/agent-pause/[^/]+/decision$',
+        ).hasMatch(request.url.path)) {
+      return http.StreamedResponse(
+        http.ByteStream.fromBytes(
+          Uint8List.fromList(
+            utf8.encode(
+              decisionFrames!.map((f) => 'data: ${jsonEncode(f)}\n\n').join(),
+            ),
+          ),
+        ),
+        200,
+        headers: {'content-type': 'text/event-stream'},
+      );
+    }
     if (request.method == 'DELETE' && request.url.path.contains('/messages/')) {
       deletedPaths.add(request.url.path);
       if (deletedPaths.length == 1 && holdFirstDelete != null) {
@@ -1286,6 +1305,67 @@ void main() {
     await tester.pumpAndSettle();
     expect(mock.messageBodies, isEmpty);
   });
+
+  testWidgets(
+    'a paused retry resumed interrupted deletes nothing and saves nothing',
+    (tester) async {
+      final c1 = StreamController<Uint8List>();
+      final c2 = StreamController<Uint8List>();
+      final mock = _RestoredDeletingMockClient(
+        tree,
+        controllers: [c1, c2],
+        conversationMessages: _savedInterruptedPair,
+        decisionFrames: [
+          {'type': 'chunk', 'content': 'The partial resumed answer.'},
+          {
+            'type': 'metadata',
+            'source_documents': <dynamic>[],
+            'confidence_score': 0.5,
+            'is_grounded': true,
+            'answer_interrupted': true,
+          },
+          {'type': 'done', 'queryId': 'q-resumed-interrupted'},
+        ],
+      );
+      final chatKey = await mount(tester, mock);
+      await chatKey.currentState!.loadConversation('conv-1');
+      await tester.pumpAndSettle();
+
+      await tapRetry(tester);
+      c1.add(
+        frames([
+          {
+            'type': 'agent_pause',
+            'version': 1,
+            'pauseId': 'p-1',
+            'kind': 'approval',
+            'items': [
+              {
+                'tool': 'book_slot',
+                'label': 'Book the slot',
+                'argument_summary': '{}',
+                'risk': 'write',
+              },
+            ],
+            'options': <dynamic>[],
+            'mintedAt': 1.0,
+            'lifetimeS': 60,
+          },
+          {'type': 'done', 'queryId': 'q-paused'},
+        ]),
+      );
+      await c1.close();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('agent_pause_approve')));
+      await tester.pumpAndSettle();
+
+      expect(mock.deletedPaths, isEmpty);
+      await chatKey.currentState!.saveConversation();
+      await tester.pumpAndSettle();
+      expect(mock.messageBodies, isEmpty);
+    },
+  );
 
   testWidgets(
     'an interrupted replacement is not saved beside the kept saved halves',

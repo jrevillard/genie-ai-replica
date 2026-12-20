@@ -239,25 +239,29 @@ def branch_fork_point():
             is_ancestor(tip, head) or is_ancestor(tip, selected)
         ):
             continue
-        # A remote branch whose tip was committed before the selected
-        # fork point cannot hold a closer one: its fork point is an
-        # ancestor of its tip, and committer dates do not run backwards
-        # along a branch. These are the old unrelated lines (long-dead
-        # feature/region branches) whose merge-base sits deep in the trunk
-        # BELOW the selected candidate: they are not this branch's parent
-        # and must not force the job to deepen the whole history after
-        # them. A tip whose timestamp TIES the selected one is dismissed
-        # only once its own parent edge is present; a chain cut at the tip
-        # itself (depth 1) can still be a real parent behind the fetch, so
-        # it keeps the guard.
-        tip_time = commit_timestamp(tip) if tip is not None else None
+        # A remote branch whose whole fetched history predates the
+        # selected fork point cannot hold a closer one: its fork point
+        # is an ancestor of its tip, and a branch forked at or after
+        # `selected` carries a descendant of it whose committer date is
+        # not older. These are the old unrelated lines (long-dead
+        # feature/region branches) whose merge-base sits deep in the
+        # trunk BELOW the selected candidate: they are not this branch's
+        # parent and must not force the job to deepen the whole history
+        # after them. Checking the whole fetched history — not just the
+        # tip — keeps a backdated tip from hiding newer commits behind it;
+        # a tip cut at depth 1 is not dismissed at all, because a real
+        # parent's chain can be cut exactly there. A shallow cut whose
+        # RAW parent is present and lies on HEAD's or the selected fork
+        # point's line proves the branch DOES share history past the cut
+        # (the graft hid it): such a ref is never dismissed, whatever its
+        # dates say.
+        tip_time = newest_history_timestamp(tip) if tip is not None else None
         if (
             tip_time is not None
             and selected_time is not None
-            and (
-                tip_time < selected_time
-                or (tip_time == selected_time and not is_shallow_root(tip))
-            )
+            and tip_time < selected_time
+            and not is_shallow_root(tip)
+            and not shallow_cut_links_history(tip, head, selected)
         ):
             continue
         if is_shallow():
@@ -332,6 +336,45 @@ def commit_timestamp(sha):
     if rc != 0 or not out.isdigit():
         return None
     return int(out)
+
+
+@functools.lru_cache(maxsize=None)
+def newest_history_timestamp(tip):
+    """The newest committer timestamp in the ref's fetched history."""
+    rc, out = git("log", "--format=%ct", tip)
+    if rc != 0 or not out:
+        return None
+    times = [int(line) for line in out.split("\n") if line.isdigit()]
+    return max(times) if times else None
+
+
+def shallow_cut_links_history(tip, head, selected):
+    """Whether a ref's shallow cut hides a parent on HEAD's history.
+
+    A shallow cut stops git's traversal, but the commit object still
+    names its raw parent. When that parent object is present and is an
+    ancestor of HEAD or of the selected fork point, the ref DOES share
+    history with this line — the merge base was only hidden by the graft,
+    so the ref can be a closer parent and must keep the depth guard.
+    """
+    rc, walked = git("rev-list", tip)
+    if rc != 0 or not walked:
+        return False
+    cuts = set(walked.split("\n")) & shallow_roots()
+    for cut in cuts:
+        rc, raw = git("cat-file", "-p", cut)
+        if rc != 0:
+            continue
+        for line in raw.split("\n"):
+            if not line.startswith("parent "):
+                continue
+            parent = line[len("parent ") :].strip()
+            if (
+                git("cat-file", "-e", f"{parent}^{{commit}}")[0] == 0
+                and (is_ancestor(parent, head) or is_ancestor(parent, selected))
+            ):
+                return True
+    return False
 
 
 @functools.lru_cache(maxsize=1)

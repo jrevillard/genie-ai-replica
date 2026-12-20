@@ -4,11 +4,13 @@
 // (the swallowed case AND the rethrown one) so a guard cannot regress to
 // swallow-all or to a dead condition.
 const {
+  isArangoNotFound,
   isDuplicateCollection,
   fetchDocOrNull,
   isArangoUniqueViolation,
   createCollectionIfAbsent
 } = require('../../src/adapters/arangodb/absence');
+const { isExpectedAbsence, hasNotFoundStatus } = require('../../../shared/lib/arango-absence');
 
 describe('isDuplicateCollection', () => {
   test('1207 by errorNum (the arangojs shape carries it)', () => {
@@ -88,5 +90,28 @@ describe('createCollectionIfAbsent', () => {
     await expect(createCollectionIfAbsent(db({ createError: { errorNum: 1205 } }), 'c')).rejects.toMatchObject({
       errorNum: 1205
     });
+  });
+});
+
+describe('isArangoNotFound — lockstep with the canonical shared classifier', () => {
+  // The canonical composite: the errorNum'd verdict is isExpectedAbsence; a
+  // no-errorNum error falls back to the bare 404 status. The adapter copy
+  // must agree on every shape.
+  const fixtures = [
+    { errorNum: 1202, code: 404, message: 'document not found' },
+    { errorNum: 1204, message: 'no match' },
+    { errorNum: 1203, code: 404, message: 'collection or view not found' },
+    { errorNum: 404, message: 'no match' },
+    { errorNum: 404, message: 'not found' },
+    { errorNum: 1205, code: 409, message: 'locked' },
+    { code: 404, message: 'not found' },
+    { statusCode: 404 },
+    { code: 500, message: 'boom' },
+    null
+  ];
+
+  test.each(fixtures)('agrees on %j', (err) => {
+    const canonical = err && err.errorNum != null ? isExpectedAbsence(err) : hasNotFoundStatus(err);
+    expect(isArangoNotFound(err)).toBe(canonical);
   });
 });

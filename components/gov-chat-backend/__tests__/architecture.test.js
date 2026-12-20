@@ -2,8 +2,9 @@
 // docs/superpowers/specs/2026-12-07-bff-hexagonal-refactor-design.md).
 // Ratchet: LEGACY_ALLOWLIST may only shrink. Removing an entry happens in
 // the MR that migrates its area; adding one is a visible, reviewable edit.
-// The BFF migration is complete, so every ratchet here is empty: a non-empty
-// one is a regression, not a starting point.
+// The BFF migration is complete, so the legacy allowlists are empty; the
+// package ratchet records today's adapter dependencies and may only be edited
+// deliberately (a new package is a visible MR edit, never a silent pass).
 //
 // Every load shape is read from the AST (espree, already a dependency via
 // eslint), never from a regex over raw text: static `import`/`export
@@ -179,14 +180,27 @@ function countPurity(node, inc) {
       if (callee.name === 'setTimeout' || callee.name === 'setInterval' || callee.name === 'setImmediate')
         inc('D-CLOCK');
     }
-    if (
-      callee.type === 'MemberExpression' &&
-      !callee.computed &&
-      callee.object.type === 'Identifier' &&
-      callee.object.name === 'db' &&
-      (callee.property.name === 'query' || callee.property.name === 'collection')
-    ) {
-      inc('D-DB');
+    if (callee.type === 'MemberExpression' && !callee.computed) {
+      const prop = callee.property.name;
+      const obj = callee.object;
+      // `db.query(...)` and `this.db.query(...)`: the store handle under any
+      // owner. Accepted blind spots: a computed member (`db['query']`), an
+      // aliased timer (`const t = setTimeout`), and axios (only fetch and
+      // XMLHttpRequest are the ruled network shapes) are not counted.
+      if (
+        (prop === 'query' || prop === 'collection') &&
+        ((obj.type === 'Identifier' && obj.name === 'db') ||
+          (obj.type === 'MemberExpression' && !obj.computed && obj.property.name === 'db'))
+      ) {
+        inc('D-DB');
+      }
+      if (
+        (prop === 'setTimeout' || prop === 'setInterval' || prop === 'setImmediate') &&
+        obj.type === 'Identifier' &&
+        (obj.name === 'global' || obj.name === 'window')
+      ) {
+        inc('D-CLOCK');
+      }
     }
   }
   if (node.type === 'NewExpression' && node.callee.type === 'Identifier') {
@@ -217,24 +231,41 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
     const requireAliases = new Set(['require']);
     const declarators = [];
     walkAst(ast, (n) => {
-      if (n.type === 'VariableDeclarator' && n.id.type === 'Identifier' && n.init) declarators.push(n);
+      if (n.type === 'VariableDeclarator' && n.init) declarators.push(n);
     });
     const isRequireRef = (n) => {
       if (n.type === 'Identifier') return requireAliases.has(n.name);
-      if (n.type === 'MemberExpression' && !n.computed) {
-        if (n.object.type === 'Identifier' && n.object.name === 'module' && n.property.name === 'require') return true;
-        if (n.property.name === 'bind' && n.object.type === 'Identifier' && requireAliases.has(n.object.name))
-          return true;
+      // require.bind(null): the bound function is the same loader.
+      if (n.type === 'CallExpression') {
+        return (
+          n.callee.type === 'MemberExpression' &&
+          (n.callee.computed ? literalString(n.callee.property) : n.callee.property.name) === 'bind' &&
+          isRequireRef(n.callee.object)
+        );
+      }
+      if (n.type === 'MemberExpression') {
+        const prop = n.computed ? literalString(n.property) : n.property.name;
+        if (prop === 'require' && n.object.type === 'Identifier' && n.object.name === 'module') return true;
       }
       return false;
     };
     for (let changed = true; changed;) {
       changed = false;
       for (const d of declarators) {
-        if (requireAliases.has(d.id.name)) continue;
+        if (d.id.type !== 'Identifier' || requireAliases.has(d.id.name)) continue;
         if (isRequireRef(d.init)) {
           requireAliases.add(d.id.name);
           changed = true;
+        }
+      }
+    }
+    // `const { require: r } = module` mints the same loader under a new name.
+    for (const d of declarators) {
+      if (d.id.type !== 'ObjectPattern') continue;
+      if (!(isRequireRef(d.init) || (d.init.type === 'Identifier' && d.init.name === 'module'))) continue;
+      for (const p of d.id.properties) {
+        if (p.type === 'Property' && p.value.type === 'Identifier' && (p.key.name || p.key.value) === 'require') {
+          requireAliases.add(p.value.name);
         }
       }
     }
@@ -269,10 +300,15 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
           const c = n.callee;
           if (c.type === 'Identifier' && requireAliases.has(c.name)) addLoad(n.arguments[0], 'require()');
           else if (c.type === 'Import') addLoad(n.arguments[0], 'import()');
-          else if (c.type === 'MemberExpression' && !c.computed) {
-            if (c.object.type === 'Identifier' && c.object.name === 'module' && c.property.name === 'require') {
+          else if (c.type === 'MemberExpression') {
+            const prop = c.computed ? literalString(c.property) : c.property.name;
+            if (prop === 'require' && isRequireRef(c)) {
               addLoad(n.arguments[0], 'module.require()');
+            } else if (prop === 'call' && isRequireRef(c.object)) {
+              // require.call(null, './x') - the specifier is the second argument.
+              addLoad(n.arguments[1], 'require.call()');
             } else if (
+              !c.computed &&
               c.property.name === '_load' &&
               ((c.object.type === 'Identifier' && c.object.name === 'Module') ||
                 (c.object.type === 'MemberExpression' &&
@@ -624,8 +660,18 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
           (c.type === 'MemberExpression' && !c.computed && c.property.name === 'assertPort');
         if (!isAssert || n.arguments.length < 3) return;
         const label = literalString(n.arguments[1]);
-        if (!label || !portNames.has(label)) return;
         const arg = n.arguments[2];
+        // An inline list is drift whatever the label says: a misspelled port
+        // name must not switch the rule off. The ONE exemption is the deps
+        // mini-contract (<port>-deps), which asserts a different object on
+        // purpose.
+        if (arg.type === 'ArrayExpression' && !(label && label.endsWith('-deps'))) {
+          v.push(
+            `${relRoot(file)} (assertPort ${label ? `'${label}'` : 'with a non-literal name'} carries an inline list)`
+          );
+          return;
+        }
+        if (!label || !portNames.has(label)) return;
         if (arg.type !== 'Identifier') {
           v.push(`${relRoot(file)} (assertPort '${label}' carries an inline list)`);
         } else if (portBindings.get(arg.name) !== label) {
@@ -780,8 +826,8 @@ describe('architecture: import boundaries', () => {
       'src/host/h.js': "require('../../services/query-service');\nrequire('../../index');\nrequire('../ports/p');\n"
     });
     try {
-      // The real allowlist carries only 'services' (the deferred leaves), so
-      // this fixture states its own to keep the legacy-classification branch
+      // The real allowlist is empty (the migration is complete), so this
+      // fixture states its own to keep the legacy-classification branch
       // exercised: a legacy target is a root area (config.js, index.js,
       // services/) reached from the tree.
       const g = makeGate(dir, ['config.js', 'index.js', 'services']);
@@ -904,11 +950,17 @@ describe('architecture: import boundaries', () => {
       'src/host/h.js': [
         'const r = require;',
         'const s = r;',
+        'const b = require.bind(null);',
         "s('../../services/one');",
         "(require)('../../services/two');",
         "require /* note */ ('../../services/three');",
         "require('../\\x70orts/p');",
-        "module.require('../../services/four');"
+        "module.require('../../services/four');",
+        "module['require']('../../services/computed');",
+        "require.call(null, '../../services/call');",
+        "b('../../services/bind');",
+        'const { require: d } = module;',
+        "d('../../services/destructured');"
       ].join('\n'),
       'services/one.js': '',
       'services/two.js': '',
@@ -919,6 +971,10 @@ describe('architecture: import boundaries', () => {
     try {
       const g = makeGate(dir, ['services']);
       expect(g.c4().sort()).toEqual([
+        'src/host/h.js -> services/bind',
+        'src/host/h.js -> services/call',
+        'src/host/h.js -> services/computed',
+        'src/host/h.js -> services/destructured',
         'src/host/h.js -> services/four',
         'src/host/h.js -> services/one',
         'src/host/h.js -> services/three',

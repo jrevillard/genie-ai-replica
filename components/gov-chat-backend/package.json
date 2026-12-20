@@ -157,6 +157,7 @@
     "@opentelemetry/context-async-hooks": "^2.11.0",
     "eslint": "^10.1.0",
     "eslint-config-prettier": "^10.1.8",
+    "espree": "^11.2.0",
     "globals": "^17.4.0",
     "jest": "^30.5.0",
     "jest-junit": "^17.0.0",

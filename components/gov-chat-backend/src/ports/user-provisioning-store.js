@@ -31,8 +31,8 @@
 //   it was created, or null when the write returned no document.
 //
 // Implemented by adapters/arangodb/user-provisioning-store.
-// The connector's members are checked at wiring from a list in the service:
-// a method added here must be added there too (the port exports nothing).
+// The connector's members are checked at wiring against PORT_MEMBERS below:
+// it is the one home of the contract, and consumers import it.
 const PORT_MEMBERS = Object.freeze(['findLegacyUserByEmail', 'adoptLegacyUser', 'saveProvisionedUser']);
 
 module.exports = { PORT_MEMBERS };

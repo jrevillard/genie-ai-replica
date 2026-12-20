@@ -20,6 +20,10 @@ const { PORT_MEMBERS: QUERY_STORE_MEMBERS } = require('./../../ports/query-store
 const { PORT_MEMBERS: SCOPE_CATALOG_MEMBERS } = require('./../../ports/scope-catalog');
 const { PORT_MEMBERS: USER_DIRECTORY_MEMBERS } = require('./../../ports/user-directory');
 
+// The wrapper service's surface (it is not the chat-history port itself: the
+// connector contract lives in src/ports/chat-history.js).
+const CHAT_HISTORY_SERVICE_METHODS = ['createConversationFromQuery', 'linkQueryToConversation', 'findMessagesForQuery'];
+
 // The user-visible question stored in queries.text for the Query Inspector is
 // picked by src/domain/chat/pick-user-text (its header states the contract).
 //
@@ -33,15 +37,6 @@ const DEFAULT_OPEA_PORT = '8888';
 function opeaChatQnaUrl() {
   return `http://${process.env.OPEA_HOST || DEFAULT_OPEA_HOST}:${process.env.OPEA_PORT || DEFAULT_OPEA_PORT}/v1/chatqna`;
 }
-
-const QUERY_STORE_METHODS = [
-  'saveQuery',
-  'updateQuery',
-  'findQuery',
-  'removeQuery',
-  'searchQueries',
-  'findInspectorQueries'
-];
 
 class QueryService {
   constructor() {
@@ -300,11 +295,7 @@ class QueryService {
     // startup error, not an unhandled rejection.
     // The wrapper service, not the connector: its port is the arangodb
     // chat-history adapter checked in ChatHistoryService itself.
-    assertPort(chatHistoryService, 'chat-history-service', [
-      'createConversationFromQuery',
-      'linkQueryToConversation',
-      'findMessagesForQuery'
-    ]);
+    assertPort(chatHistoryService, 'chat-history-service', CHAT_HISTORY_SERVICE_METHODS);
     this.chatHistoryService = chatHistoryService;
     logger.info('QueryService.chat_history_service_set');
   }
@@ -1957,4 +1948,3 @@ class QueryService {
 // Singleton instance
 const instance = new QueryService();
 module.exports = instance;
-module.exports.QUERY_STORE_METHODS = QUERY_STORE_METHODS;

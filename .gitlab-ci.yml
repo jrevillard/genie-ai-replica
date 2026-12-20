@@ -6605,7 +6605,7 @@ chart:lint:
       # 552 reachable) and spend the bound before the loop starts.
       fetched_depth="$(git rev-list --first-parent --count HEAD 2>/dev/null || echo "${CHART_HISTORY_DEPTH:-200}")"
       step=50
-      max="${CHART_HISTORY_MAX_DEPTH:-2000}"
+      max="${CHART_HISTORY_MAX_DEPTH:-}"
       case "$max" in
         '' | *[!0-9]*)
           echo "CHART_HISTORY_MAX_DEPTH must be a number of commits (got '$max')" >&2

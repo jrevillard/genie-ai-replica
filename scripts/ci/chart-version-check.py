@@ -119,7 +119,7 @@ def max_history_depth():
     of a red pipeline needs to know which knob to raise.
     """
     depth = os.environ.get("CHART_HISTORY_MAX_DEPTH")
-    return depth if depth else "2000"
+    return depth if depth else "unset"
 
 
 def chart_version(ref, chart):

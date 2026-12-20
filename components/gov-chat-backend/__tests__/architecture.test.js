@@ -6,8 +6,9 @@
 // package ratchet records today's adapter dependencies and may only be edited
 // deliberately (a new package is a visible MR edit, never a silent pass).
 //
-// Every load shape is read from the AST (espree, already a dependency via
-// eslint), never from a regex over raw text: static `import`/`export
+// Every load shape is read from the AST (espree, declared as a
+// devDependency and also reached through eslint), never from a regex over
+// raw text: static `import`/`export
 // from`, dynamic `import()`, aliased `require`, parenthesized callees and
 // escaped specifiers are all the same edge to the rules below. A specifier
 // the parser cannot read as a literal is not guessed at: it is reported by
@@ -183,21 +184,26 @@ function countPurity(node, inc) {
     if (callee.type === 'MemberExpression' && !callee.computed) {
       const prop = callee.property.name;
       const obj = callee.object;
-      // `db.query(...)` and `this.db.query(...)`: the store handle under any
-      // owner. Accepted blind spots: a computed member (`db['query']`), an
-      // aliased timer (`const t = setTimeout`), and axios (only fetch and
+      // `db.query(...)` and `this.db.query(...)`: the ambient handle only.
+      // `deps.db.query(...)` is a legal injected call and is NOT counted.
+      // Accepted blind spots: a computed member (`db['query']`), a chained
+      // call (`db.collection('x').query(...)`, whose callee object is a call),
+      // an aliased timer (`const t = setTimeout`), and axios (only fetch and
       // XMLHttpRequest are the ruled network shapes) are not counted.
       if (
         (prop === 'query' || prop === 'collection') &&
         ((obj.type === 'Identifier' && obj.name === 'db') ||
-          (obj.type === 'MemberExpression' && !obj.computed && obj.property.name === 'db'))
+          (obj.type === 'MemberExpression' &&
+            obj.object.type === 'ThisExpression' &&
+            !obj.computed &&
+            obj.property.name === 'db'))
       ) {
         inc('D-DB');
       }
       if (
         (prop === 'setTimeout' || prop === 'setInterval' || prop === 'setImmediate') &&
         obj.type === 'Identifier' &&
-        (obj.name === 'global' || obj.name === 'window')
+        (obj.name === 'global' || obj.name === 'window' || obj.name === 'globalThis')
       ) {
         inc('D-CLOCK');
       }
@@ -965,7 +971,10 @@ describe('architecture: import boundaries', () => {
         "module['require']('../../services/computed');",
         "require.call(null, '../../services/call');",
         "b('../../services/bind');",
+        // declared before its source on purpose: only the fixpoint (not one pass) resolves it
+        'const e = d;',
         'const { require: d } = module;',
+        "e('../../services/chained');",
         "d('../../services/destructured');"
       ].join('\n'),
       'services/one.js': '',
@@ -979,6 +988,7 @@ describe('architecture: import boundaries', () => {
       expect(g.c4().sort()).toEqual([
         'src/host/h.js -> services/bind',
         'src/host/h.js -> services/call',
+        'src/host/h.js -> services/chained',
         'src/host/h.js -> services/computed',
         'src/host/h.js -> services/destructured',
         'src/host/h.js -> services/four',
@@ -1154,11 +1164,12 @@ describe('architecture: import boundaries', () => {
         'this.db.collection("y");',
         'global.setTimeout(() => {}, 1);',
         'window.setInterval(() => {}, 1);',
+        'globalThis.setImmediate(() => {});',
         'console.log("x");'
       ].join('\n'),
       'src/domain/b.js': [
         '// deps are injected: the domain reads no ambient source',
-        'function use(deps) { return deps.env.MODE + deps.clock.now() + deps.db.find(); }'
+        'function use(deps) { return deps.env.MODE + deps.clock.now() + deps.db.find() + deps.db.query("z"); }'
       ].join('\n')
     });
     try {
@@ -1166,7 +1177,7 @@ describe('architecture: import boundaries', () => {
         'D-ENV': { 'src/domain/a.js': 1 },
         'D-DB': { 'src/domain/a.js': 5 },
         'D-NET': { 'src/domain/a.js': 2 },
-        'D-CLOCK': { 'src/domain/a.js': 9 },
+        'D-CLOCK': { 'src/domain/a.js': 10 },
         'D-CONSOLE': { 'src/domain/a.js': 1 }
       });
     } finally {

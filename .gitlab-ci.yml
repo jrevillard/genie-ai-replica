@@ -6653,6 +6653,27 @@ chart:lint:
       # unset-variable trap it did not ask for.
       (
       set -u
+      # Name the base when the pipeline knows it: the fork-point scan
+      # cannot tell a CHILD branch forked from this one from this one's
+      # own PARENT (the local graph is the same shape seen from either
+      # side), so a child truncates the judged range (#3028). The PRD
+      # umbrella branch's own pipeline has no merge request naming its
+      # base (it is what merge requests target) and is cut from the
+      # default branch. Every other branch pipeline keeps the scan: its
+      # merge request's pipeline judges the authoritative diff-base
+      # range, and a stacked branch without one still needs the scan
+      # (#2396).
+      if [ -z "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ]; then
+        case "${CI_COMMIT_BRANCH:-}" in
+          */prd)
+            # An operator-set CHART_BASE_REF (a project CI variable)
+            # wins: a PRD branch cut from something other than the
+            # default branch declares it there.
+            CHART_BASE_REF="${CHART_BASE_REF:-refs/remotes/origin/${CI_DEFAULT_BRANCH:-main}}"
+            export CHART_BASE_REF
+            ;;
+        esac
+      fi
       # The depth the fetched history has reached, MEASURED rather than
       # estimated, in the unit the deepening moves: `--deepen=N` adds N
       # FIRST-PARENT commits to a ref's chain, so the counter counts

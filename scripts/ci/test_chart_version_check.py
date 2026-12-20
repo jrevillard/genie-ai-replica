@@ -413,6 +413,91 @@ def test_a_checkout_without_the_default_branch_still_compares_two_chart_commits(
     assert first.startswith("FAIL: the chart's content changed without a version bump.")
 
 
+def test_a_shallow_checkout_without_the_default_branch_does_not_ask_for_more_history(
+    tmp_path,
+):
+    """#3031: no remote ref yields a merge base and `origin/main` does not
+    exist AT ALL. A merge-base failure on a missing ref is not a shallow
+    proximity failure: there is nothing to deepen, so asking for more
+    history loops the job until its depth budget fails naming a knob that
+    cannot help. The answer is the last resort, a pair of this history."""
+    source = tmp_path / "no-default-source"
+    source.mkdir()
+    _history(source, [CHART_BUMP, CHART_BUMP, OTHER], main_count=2,
+             origin_main=False)
+    checkout = _shallow_checkout(
+        tmp_path,
+        "no-default-checkout",
+        source,
+        [("+refs/heads/feature:refs/remotes/origin/feature", 3)],
+    )
+    code, first = _run(checkout)
+    assert code == 0
+    assert first == "the chart's version moved 0.2.2 -> 0.2.3 with its content"
+
+
+def test_a_multi_commit_orphan_remote_branch_does_not_block_the_fork_point_scan(
+    tmp_path,
+):
+    """#3030: the unrelated ref is an ORPHAN BRANCH with two commits, not a
+    single root. Its fetched history is complete (the deepen settled it),
+    so no depth of fetch can ever produce a merge base with it: treating
+    it as an unreadable fork point blocks the scan until the depth budget
+    fails naming a knob that cannot help. Disjointness is a fact about the
+    complete history, not about a one-commit root."""
+    source = tmp_path / "multi-orphan-source"
+    source.mkdir()
+    _history(source, [OTHER] * 9, main_count=8)
+    orphan = tmp_path / "multi-orphan-source-branch"
+    orphan.mkdir()
+    _git(orphan, "init", "-q", "-b", "main")
+    _git(orphan, "config", "user.email", "gate@example.org")
+    _git(orphan, "config", "user.name", "Gate")
+    for index in range(2):
+        _write(orphan, "README.md", f"an unrelated history {index}\n")
+        _git(orphan, "add", "-A")
+        _git(orphan, "commit", "-qm", f"orphan {index}")
+
+    checkout = tmp_path / "multi-orphan-checkout"
+    checkout.mkdir()
+    _git(checkout, "init", "-q", "-b", "main")
+    _git(checkout, "remote", "add", "origin", f"file://{source}")
+    _git(checkout, "remote", "add", "orphan", f"file://{orphan}")
+    _git(
+        checkout,
+        "fetch",
+        "-q",
+        "--depth",
+        "3",
+        "origin",
+        "+refs/heads/*:refs/remotes/origin/*",
+    )
+    _git(
+        checkout,
+        "fetch",
+        "-q",
+        "--depth",
+        "1",
+        "orphan",
+        "+refs/heads/main:refs/remotes/origin/orphan",
+    )
+    # The deepen completes the orphan's history: its two commits have no
+    # cut left, so the unreadable merge base is a fact, not a depth bound.
+    _git(
+        checkout,
+        "fetch",
+        "-q",
+        "--deepen",
+        "50",
+        "orphan",
+        "+refs/heads/main:refs/remotes/origin/orphan",
+    )
+    _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/feature")
+    code, first = _run(checkout)
+    assert code == 0
+    assert first == "no chart commits in this change — nothing to check"
+
+
 def test_a_checkout_without_the_default_branch_passes_on_a_bumped_pair(gate):
     """The last resort's pass branch: the two chart commits it compares
     carry their bump."""
@@ -802,6 +887,121 @@ def test_the_out_of_reach_answer_names_the_depth_knob(tmp_path):
     assert proc.returncode == 3
     assert "CHART_HISTORY_MAX_DEPTH=777" in output
     assert "no depth of history puts it there" in output
+
+
+def _run_env(repo, env_extra):
+    """The gate's own verdict with extra environment: (exit code, output)."""
+    env = dict(os.environ)
+    env.pop("CI_MERGE_REQUEST_DIFF_BASE_SHA", None)
+    env.update(env_extra)
+    proc = subprocess.run(
+        [sys.executable, str(SCRIPT), CHART],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
+    return proc.returncode, proc.stdout.strip()
+
+
+def test_a_child_remote_branch_does_not_truncate_the_range_when_the_base_is_named(
+    tmp_path,
+):
+    """#3028: a remote branch forked FROM this branch is the closest
+    merge-base, so the scan selects it and the range starts at the
+    change's own unbumped chart commit: the gate answers "no chart
+    commits" and exits 0.
+
+    The local graph cannot tell that child from a real parent (the same
+    shape seen from the other side, #2396), so the base is NAMED: with
+    CHART_BASE_REF set to the branch the change was made against, the
+    scan is skipped and the unbumped commit is judged."""
+    repo = tmp_path / "child-branch"
+    repo.mkdir()
+    _init_repo(repo)
+    _commit_step(repo, OTHER, 1, 0, "the base line moves on")
+    _git(repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    _git(repo, "checkout", "-q", "-b", "feature")
+    version, value = _commit_step(repo, CHART_NOBUMP, 1, 0, "unbumped chart change")
+    fork = _git(repo, "rev-parse", "HEAD")
+    # A child branch forked from the change's own commit.
+    _git(repo, "branch", "child", fork)
+    _git(repo, "update-ref", "refs/remotes/origin/child", fork)
+    _commit_step(repo, OTHER, version, value, "the change continues")
+    _git(repo, "update-ref", "refs/remotes/origin/feature", "HEAD")
+
+    code, first = _run_env(repo, {})
+    assert code == 0
+    assert first == "no chart commits in this change — nothing to check"
+
+    code, first = _run_env(repo, {"CHART_BASE_REF": "refs/remotes/origin/main"})
+    assert code == 1
+    assert first.startswith("FAIL: the chart's content changed without a version bump.")
+
+
+def test_a_backdated_cut_parent_is_retried_when_the_base_is_named(tmp_path):
+    """#3029: the real parent's fetched history is entirely backdated before
+    the selected fork point and its shallow cut hides the merge base: the
+    date fallback dismisses it and the gate judges the parent's chart
+    commit, failing a change that touched no chart.
+
+    With the base NAMED the scan is not consulted: the cut base is
+    deepened (the job's loop) and the retry judges this change's own
+    (empty) range."""
+    source = tmp_path / "backdated-cut-source"
+    source.mkdir()
+    _init_repo(source)
+    _git(source, "commit", "--amend", "-q", "-m", "base",
+         date="2025-01-01T10:00:00 +0000")
+    version, value = 1, 0
+    for index in range(3):
+        version, value = _commit_step(
+            source, OTHER, version, value, f"main moves on {index}",
+            date=f"2026-06-0{index + 1}T10:00:00 +0000",
+        )
+    _git(source, "update-ref", "refs/remotes/origin/main", "HEAD")
+    _git(source, "checkout", "-q", "-b", "prd")
+    version, value = _commit_step(
+        source, CHART_NOBUMP, version, value, "prd chart change",
+        date="2025-01-02T10:00:00 +0000",
+    )
+    fork = _git(source, "rev-parse", "HEAD")
+    for index in range(4):
+        version, value = _commit_step(
+            source, OTHER, version, value, f"prd moves on {index}",
+            date=f"2025-01-0{index + 3}T10:00:00 +0000",
+        )
+    _git(source, "update-ref", "refs/remotes/origin/prd", "HEAD")
+    _git(source, "checkout", "-q", "-b", "feature", fork)
+    _commit_step(
+        source, OTHER, version, value, "the change touches no chart",
+        date="2026-06-10T10:00:00 +0000",
+    )
+    _git(source, "update-ref", "refs/remotes/origin/feature", "HEAD")
+
+    checkout = tmp_path / "backdated-cut-checkout"
+    checkout.mkdir()
+    _git(checkout, "init", "-q", "-b", "main")
+    _git(checkout, "remote", "add", "origin", f"file://{source}")
+    _git(checkout, "fetch", "-q", "--depth", "5", "origin",
+         "+refs/heads/feature:refs/remotes/origin/feature")
+    _git(checkout, "fetch", "-q", "--depth", "6", "origin",
+         "+refs/heads/main:refs/remotes/origin/main")
+    _git(checkout, "fetch", "-q", "--depth", "2", "origin",
+         "+refs/heads/prd:refs/remotes/origin/prd")
+    _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/feature")
+    env = {"CHART_BASE_REF": "refs/remotes/origin/prd"}
+    code, first = _run_env(checkout, env)
+    assert code == 3
+    assert first.startswith("OUT OF REACH:")
+    # The job's answer: deepen the base's chain, and the retry reads the
+    # merge base the cut was hiding.
+    _git(checkout, "fetch", "-q", "--deepen", "10", "origin",
+         "+refs/heads/prd:refs/remotes/origin/prd")
+    code, first = _run_env(checkout, env)
+    assert code == 0
+    assert first == "no chart commits in this change — nothing to check"
 
 
 def _run_gate(checkout, diff_base=None):

@@ -223,6 +223,7 @@ import DsButton from '@/components/ds/Button.vue';
 import DsSpinner from '@/components/ds/Spinner.vue';
 import DsStateDisplay from '@/components/ds/StateDisplay.vue';
 import { RESET_PRESERVED_KEYS } from '@/utils/displayPrefKeys';
+import { detectInitialLocale } from '@/utils/localeDetection';
 
 export default {
   name: 'SettingsComponent',
@@ -321,12 +322,13 @@ export default {
     this.applyTheme(this.settings.theme);
 
     if (this.$i18n) {
-      const saved = localStorage.getItem('userLocale') || 'en';
+      const saved = localStorage.getItem('userLocale');
       // A locale no longer in the build (or filtered out by the deployment
       // whitelist) must not be re-applied from storage: messages would fall
       // back to English while locale-keyed runtime config still resolved the
-      // stale code, and the picker would render empty.
-      const savedLanguage = this.$i18n.availableLocales.includes(saved) ? saved : 'en';
+      // stale code, and the picker would render empty. Resolve through the
+      // same helper main.js uses at boot so the two cannot drift.
+      const savedLanguage = detectInitialLocale(saved, '', this.$i18n.availableLocales);
       if (savedLanguage !== saved) localStorage.removeItem('userLocale');
       this.$i18n.locale = savedLanguage;
       this.settings.language = savedLanguage;

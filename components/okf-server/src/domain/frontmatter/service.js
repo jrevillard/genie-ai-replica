@@ -50,6 +50,9 @@ const FRONTMATTER_SUMMARY_COLLECTION = 'okf_repositories_frontmatter_summary';
 const IS_FRONTMATTER_COLLECTION_RETIRED = true;
 
 const VALID_FIELDS = ['topic', 'entity', 'scope', 'forbidden', 'summary', 'keyword'];
+// The sample-size default the operator knob (OKF_FRONTMATTER_SAMPLE_N) and the
+// validation sample both fall back to when unset or unparseable.
+const DEFAULT_SAMPLE_N = 400;
 // FIELD_RANGES — soft target ranges, NOT hard validation caps.
 //
 // Per David 2026-10-08: tags must be sufficient to semantically describe
@@ -81,6 +84,25 @@ const FIELD_RANGES = {
   scope: { min: 0, max: 1, default_weight: 0.3 },
   forbidden: { min: 2, max: 12, default_weight: 0.0 } // penalty; weight unused
 };
+
+// A tag counts toward a floor only when it is non-empty: an empty or blank
+// entry routes nothing, yet a raw array length counted it (#3032 review).
+function countRoutingTags(list) {
+  return (Array.isArray(list) ? list : []).filter((v) => String(v == null ? '' : v).trim().length > 0).length;
+}
+
+// The routing floors a PUBLISHED frontmatter must clear: >=3 topic (the
+// routing surface) and >=1 forbidden (the veto surface). ONE policy for
+// every source of a tag set (#3014) and every writer of an auto-suggested
+// one (#3032): the publish transition, the migration script and any future
+// writer ask this function instead of carrying their own counts. Returns
+// the counts AND the verdict, so a caller's log cannot disagree with the
+// gate it reports on.
+function routingFloorVerdict(fm) {
+  const topicCount = countRoutingTags(fm && fm.topic);
+  const forbiddenCount = countRoutingTags(fm && fm.forbidden);
+  return { topicCount, forbiddenCount, ok: topicCount >= 3 && forbiddenCount >= 1 };
+}
 
 // ---------- Errors ----------
 
@@ -380,8 +402,9 @@ function normalizeTag(s) {
 // NAMES but no subject material, so it could only invent. The quota is now
 // a flat per-label allowance (never proportional: a proportional quota hands
 // the dominant label most of the budget, which is the exact failure we are
-// fixing), and the total budget is perLabel × labelCount under a hard cap.
-function buildSuggestContext(groups, n, perLabelRows = 4) {
+// fixing), and the total is bounded by the caller's ROW budget
+// (OKF_FRONTMATTER_SAMPLE_N, #3035) and by the prompt character budget.
+function buildSuggestContext(groups, n, perLabelRows = 4, rowBudget = Infinity) {
   const usable = (groups || []).filter((g) => g && (g.total || 0) > 0);
   // Histogram: biggest subject first, alphabetical tie-break (deterministic).
   const histogram = usable
@@ -400,11 +423,20 @@ function buildSuggestContext(groups, n, perLabelRows = 4) {
   const concepts = [];
   let chars = 0;
   let progress = true;
-  while (progress) {
+  // #3035: sampleN is the TOTAL row budget of the prompt, as the operator docs
+  // state. The per-label quota alone multiplies by the label count (10 labels
+  // × 400 read as 4000 rows), and the quota loop below only stops on the char
+  // budget. The starting label rotates each round, so a cap that cuts a round
+  // short spreads the loss across labels instead of always starving the
+  // smallest ones (the tail the sample exists to show).
+  const rowCap = Math.min(n, rowBudget);
+  let offset = 0;
+  while (progress && concepts.length < rowCap) {
     progress = false;
-    for (const g of ordered) {
+    for (let i = 0; i < ordered.length; i += 1) {
+      const g = ordered[(offset + i) % ordered.length];
       const quota = quotas.get(g.label) || 0;
-      if (concepts.length >= n) break;
+      if (concepts.length >= rowCap) break;
       const already = concepts.filter((c) => c._sample_label === g.label).length;
       if (already < quota && already < (g.sample || []).length) {
         const row = { ...g.sample[already], _sample_label: g.label };
@@ -417,6 +449,7 @@ function buildSuggestContext(groups, n, perLabelRows = 4) {
         progress = true;
       }
     }
+    if (ordered.length) offset = (offset + 1) % ordered.length;
   }
   const conceptsTotal = histogram.reduce((s, h) => s + h.count, 0);
   const conceptsSampled = concepts.length;
@@ -1100,12 +1133,17 @@ function createFrontmatterService(deps) {
       // Same validation as the env knob's wiring: a non-positive / non-finite
       // value falls back to the deployment value rather than reaching the
       // AQL as a meaningless cap.
-      const requestedSampleN = positiveIntOr(o.sampleN, sampleN);
+      const requestedSampleN = positiveIntOr(o.sampleN, positiveIntOr(sampleN, DEFAULT_SAMPLE_N));
       const { groups } = await sampleConceptsFromRepo(repoId, requestedSampleN);
       // 1-8g-n: the builder's second arg is the PROMPT BUDGET (chars), not a
       // row count — the row count is now derived from the label surface and
       // this budget, per David's "can we make it dynamic".
-      const { concepts, histogram, coverage } = buildSuggestContext(groups, promptChars, suggestPerLabelRows);
+      const { concepts, histogram, coverage } = buildSuggestContext(
+        groups,
+        promptChars,
+        suggestPerLabelRows,
+        requestedSampleN
+      );
       if (!concepts.length) {
         // 400 with a clear directive: per-repo tags require at least one
         // concept (curator's authoring). Chunks are NOT a fallback — the
@@ -1375,7 +1413,7 @@ function createFrontmatterService(deps) {
       const validationDurationMs = requestedBudgetMs === null ? VALIDATE_DEFAULT_BUDGET_MS : requestedBudgetMs;
       const deadline = enteredAt + validationDurationMs;
       const pct = Number.isFinite(validateSamplePct) && validateSamplePct > 0 ? validateSamplePct : 0;
-      const safeSampleN = positiveIntOr(sampleN, 400);
+      const safeSampleN = positiveIntOr(sampleN, DEFAULT_SAMPLE_N);
       const fetchN = Math.max(
         VALIDATE_MIN_SAMPLE,
         Math.min(VALIDATE_MAX_SAMPLE, Math.min(safeSampleN, Math.ceil(safeSampleN * pct)))
@@ -1910,6 +1948,8 @@ function createFrontmatterService(deps) {
   }
 
   const port = {
+    // the shared routing-floor policy (see routingFloorVerdict above)
+    routingFloorVerdict,
     // writer
     suggestTags,
     startSuggestTags,
@@ -1959,5 +1999,7 @@ module.exports = {
   FRONTMATTER_COLLECTION,
   FRONTMATTER_SUMMARY_COLLECTION,
   FIELD_RANGES,
+  DEFAULT_SAMPLE_N,
+  routingFloorVerdict,
   _internals
 };

@@ -279,6 +279,49 @@ describe('suggestTags', () => {
     expect(store.sampleConceptsByLabel).toHaveBeenCalledWith('repo-ncd', 2);
   });
 
+  test('sampleN is the TOTAL row budget of the prompt, not a per-label cap (#3035)', async () => {
+    const groups = ['A', 'B', 'C'].map((label) => ({
+      label,
+      total: 4,
+      sample: Array.from({ length: 4 }, (_, i) => ({
+        concept_id: `${label}-${i}`,
+        title: `${label} concept ${i}`,
+        type: 'topic',
+        tags: [],
+        labels: [label],
+        summary: 's'
+      }))
+    }));
+    const store = seededStore({ sampleConceptsByLabel: async () => groups });
+    const chat = jest.fn(async () => cannedChat(CHAT_CONTENT));
+    const svc = createFrontmatterService(makeDeps({ store, adaptiveChatCompletion: chat }));
+    const capped = await svc.suggestTags('repo-ncd', { sampleN: 5 });
+    expect(capped.coverage.concepts_sampled).toBe(5);
+    expect(capped.coverage.label_count).toBe(3);
+    // the prompt is where the selected rows are observable; the partial round
+    // rotates its start, so the loss is not always the tail label
+    const prompt = chat.mock.calls[0][0].body.messages[0].content;
+    const rowsOf = (label) => (prompt.match(new RegExp(`- ${label}-\\d`, 'g')) || []).length;
+    expect({ A: rowsOf('A'), B: rowsOf('B'), C: rowsOf('C') }).toEqual({ A: 1, B: 2, C: 2 });
+    const full = await svc.suggestTags('repo-ncd');
+    expect(full.coverage.concepts_sampled).toBe(12); // 3 labels x 4 rows, under the default 400
+  });
+
+  test('the routing-floor policy is shared with every writer of a tag set (#3032)', () => {
+    const svc = createFrontmatterService(makeDeps());
+    expect(svc.routingFloorVerdict({ topic: ['a', 'b', 'c'], forbidden: ['x'] })).toEqual({
+      topicCount: 3,
+      forbiddenCount: 1,
+      ok: true
+    });
+    // an empty or blank entry is not a tag: it routes nothing
+    expect(svc.routingFloorVerdict({ topic: ['a', '', ' '], forbidden: [] })).toEqual({
+      topicCount: 1,
+      forbiddenCount: 0,
+      ok: false
+    });
+  });
+
   test('a null options argument is treated as no options', async () => {
     const store = seededStore();
     const svc = createFrontmatterService(makeDeps({ store }));
@@ -291,6 +334,14 @@ describe('suggestTags', () => {
     const svc = createFrontmatterService(makeDeps({ store }));
     await svc.suggestTags('repo-ncd', { sampleN: 0 });
     expect(store.sampleConceptsByLabel).toHaveBeenCalledWith('repo-ncd', 4);
+  });
+
+  test('an unparseable deployment sampleN falls back to 400 instead of sampling nothing (#3035)', async () => {
+    // OKF_FRONTMATTER_SAMPLE_N=abc arrives as NaN: a NaN row budget admits no
+    // row and suggestTags would answer a misleading NO_CONCEPTS.
+    const svc = createFrontmatterService(makeDeps({ store: seededStore(), sampleN: NaN }));
+    const out = await svc.suggestTags('repo-ncd');
+    expect(out.coverage.concepts_sampled).toBeGreaterThan(0);
   });
 
   test('a retry never re-grants the full timeout: the transport clock fits the remaining phase budget (#3015)', async () => {

@@ -82,7 +82,6 @@ const OKF_FRONTMATTER_VALIDATE_BATCH_SIZE = Math.max(
 // well inside the timeout. Going wider needs the async (202+poll) treatment
 // the suite generator already uses; that is the queued follow-up.
 const SUGGEST_PER_LABEL_ROWS = parseInt(process.env.OKF_FRONTMATTER_PER_LABEL_ROWS || '4', 10);
-const OKF_FRONTMATTER_SAMPLE_N = parseInt(process.env.OKF_FRONTMATTER_SAMPLE_N || '400', 10);
 const OKF_FRONTMATTER_PROMPT_CHARS = parseInt(process.env.OKF_FRONTMATTER_PROMPT_CHARS || '20000', 10);
 const OKF_FRONTMATTER_VALIDATE_SAMPLE_PCT = parseFloat(process.env.OKF_FRONTMATTER_VALIDATE_SAMPLE_PCT || '0.1');
 const OKF_FRONTMATTER_INCONSISTENCY_THRESHOLD = parseFloat(
@@ -102,8 +101,13 @@ const {
   FRONTMATTER_COLLECTION,
   FRONTMATTER_SUMMARY_COLLECTION,
   FIELD_RANGES,
+  DEFAULT_SAMPLE_N,
   _internals
 } = require('../src/domain/frontmatter/service');
+
+// The operator knob's default is the domain's own constant (#3035) — one home
+// for the number the docs name.
+const OKF_FRONTMATTER_SAMPLE_N = parseInt(process.env.OKF_FRONTMATTER_SAMPLE_N || String(DEFAULT_SAMPLE_N), 10);
 
 // The transient-failure classifier (which upstream errors deserve another
 // attempt) is shared with the model-discovery probe — one home in

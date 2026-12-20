@@ -29,7 +29,7 @@ const cmd = process.argv[2];
 const repoId = process.argv[3];
 
 const dbService = require('./shared-lib/db-connection-service');
-const piiService = require('./services/pii-service');
+const piiService = require('./src/host/composition').piiService;
 const seed = require('./ragas-venue-seed-docs');
 
 const COLLECTION = 'okf_head_test_runs';

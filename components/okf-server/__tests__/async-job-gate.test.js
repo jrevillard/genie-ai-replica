@@ -4,7 +4,7 @@
 // until round 21 — the round-21 predicate fix (assertFree `!== undefined`,
 // matching reserve) is pinned here: a reserved-but-falsy marker used to slip
 // assertFree while reserve kept refusing the key.
-const { AsyncJobGate } = require('../services/async-job-gate');
+const { AsyncJobGate } = require('../src/domain/import/async-job-gate');
 
 describe('AsyncJobGate', () => {
   it('assertFree throws 409 with the in-flight marker when held; passes when free', () => {

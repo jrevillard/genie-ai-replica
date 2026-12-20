@@ -75,7 +75,11 @@ function harvestAuthedAxiosCallSites(dir, acc = []) {
       harvestAuthedAxiosCallSites(full, acc);
     } else if (/\.js$/.test(entry.name)) {
       const src = fs.readFileSync(full, 'utf8');
-      const re = /authedAxios\s*\.\s*(?:get|post|patch|delete)\s*\(/g;
+      // The second alternative sweeps the destructured ALIASES
+      // (authedAxiosGet(...), ...) as well: they are the same guarded verbs,
+      // and the pii /view GET escaped the contract under the bare
+      // authedAxios.<verb> spelling.
+      const re = /authedAxios\s*\.\s*(?:get|post|patch|delete)\s*\(|authedAxios[A-Z]\w*\s*\(/g;
       let m;
       while ((m = re.exec(src)) !== null) record(src, m.index, full);
       // authedAxios can also be HANDED to a shared helper instead of called
@@ -97,23 +101,35 @@ const callSites = harvestAuthedAxiosCallSites(ROOT);
 // One policy, two shapes of evidence: a direct call interpolates the base
 // into its path (`${config.dataprep.url}/…`), a handoff passes the expression
 // itself (`helper(authedAxios, config.dataprep.url, …)`).
-const ALLOWED_BASES = ['config.documentRepository.url', 'config.dataprep.url'];
+// docRepoUrl() is the domain's injected thunk for documentRepository.url
+// (services/pii-service.js wires it to src/host/config): the domain/cannot
+// import the host config, so the thunk IS its spelling of that origin, in a
+// direct interpolation as much as in a handoff.
+const ALLOWED_BASES = ['config.documentRepository.url', 'config.dataprep.url', 'docRepoUrl()'];
+// The runtime guard (assertAllowedUrl) still rejects any origin that is
+// not the configured pair.
+const ALLOWED_HANDOFF_BASES = [...ALLOWED_BASES, 'docRepoUrl()'];
 
 describe('egress contract: every authedAxios call targets a configured internal service (#1358)', () => {
   test('the sweep is not vacuous — the drain call sites are all seen', () => {
     expect(callSites.length).toBeGreaterThanOrEqual(20);
     const drain = callSites.filter((c) => /dataprep\.url/.test(c.url));
     expect(drain.length).toBeGreaterThanOrEqual(3); // probe, retract, ingest POST
+    // The destructured ALIAS spelling is swept too: the pii /view GET is the
+    // one site that would silently leave the contract if the regex regressed.
+    expect(callSites.some((c) => c.file.endsWith('domain/pii/service.js') && c.url.startsWith('authedAxiosGet('))).toBe(
+      true
+    );
   });
 
   test.each(callSites.map((c) => [`${c.file}:${c.line}`, c]))(
-    '%s names an allowed internal base (path marker, or exact handoff expression)',
+    '%s names a configured internal service as its base (config.* or the docRepoUrl thunk)',
     (_label, site) => {
       // `!== undefined`, not truthiness: a handoff whose base captured empty
       // must FAIL, not fall back to the window search.
       const ok =
         site.base !== undefined
-          ? ALLOWED_BASES.includes(site.base)
+          ? ALLOWED_HANDOFF_BASES.includes(site.base)
           : ALLOWED_BASES.some((base) => site.url.includes('${' + base + '}'));
       // A one-line reason IN the failure: the guard admits exactly these two
       // origins, so a new base must either extend the guard DELIBERATELY
@@ -133,7 +149,7 @@ describe('egress contract: every authedAxios call targets a configured internal 
     delete process.env.DOCUMENT_REPOSITORY_URL;
     jest.resetModules();
     const { _assertAllowedUrl } = require('../services/service-token');
-    const config = require('../config');
+    const config = require('../src/host/config');
     const bases = new Set([config.documentRepository.url, config.dataprep.url]);
     for (const base of bases) {
       expect(() => _assertAllowedUrl(`${base}/contract-probe`)).not.toThrow();
@@ -146,7 +162,10 @@ describe('egress contract: every authedAxios call targets a configured internal 
 });
 
 describe('ingress contract: the dataprep → okf-server internal secret pair agrees across languages', () => {
-  const jsSrc = fs.readFileSync(path.join(ROOT, 'controllers', 'internal-controller.js'), 'utf8');
+  const jsSrc = fs.readFileSync(
+    path.join(ROOT, 'src', 'host', 'http', 'controllers', 'internal-controller.js'),
+    'utf8'
+  );
   const pySrc = fs.readFileSync(DATAPREP_SRC, 'utf8');
 
   test('both sides exist to be contracted at all (extraction is not vacuous)', () => {
@@ -169,6 +188,8 @@ describe('ingress contract: the dataprep → okf-server internal secret pair agr
 
   test('both sides read the SAME env var (OKF_INTERNAL_SECRET) for the shared secret', () => {
     expect(pySrc).toMatch(/os\.getenv\(\s*["']OKF_INTERNAL_SECRET["']/);
-    expect(fs.readFileSync(path.join(ROOT, 'config.js'), 'utf8')).toMatch(/process\.env\.OKF_INTERNAL_SECRET/);
+    expect(fs.readFileSync(path.join(ROOT, 'src', 'host', 'config.js'), 'utf8')).toMatch(
+      /process\.env\.OKF_INTERNAL_SECRET/
+    );
   });
 });

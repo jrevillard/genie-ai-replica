@@ -31,6 +31,21 @@ function createProducerDocumentsStore({ getDb }) {
     return previous === undefined ? null : previous;
   }
 
+  async function closeConversionIfOwned(repoId, startedAt, patch, restore, now) {
+    const db = await getDb();
+    const cursor = await db.query(
+      `LET doc = DOCUMENT(${COLLECTION}, @repo_id)
+       FILTER doc != null
+       FILTER doc.conversion != null && doc.conversion.status == 'queued' && doc.conversion.started_at == @startedAt
+       UPDATE doc WITH { conversion: @patch, updated_at: @now } IN ${COLLECTION}
+       OPTIONS { mergeObjects: @mergeObjects }
+       RETURN 1`,
+      { repo_id: repoId, patch, now, startedAt, mergeObjects: !restore }
+    );
+    const rows = await cursor.all();
+    return !!(rows && rows.length);
+  }
+
   async function patchConversion(repoId, patch, now) {
     const db = await getDb();
     await db.query(
@@ -103,6 +118,7 @@ function createProducerDocumentsStore({ getDb }) {
 
   return {
     patchConversionReturningOld,
+    closeConversionIfOwned,
     patchConversion,
     fetchRepoDoc,
     repoDocExists,

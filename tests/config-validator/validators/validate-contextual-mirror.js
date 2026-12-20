@@ -7,7 +7,7 @@
 // The OKF concept-document ceiling is DERIVED from the serving-model window
 // the same endpoint dataprep reads (GitLab #1205, closing #1588). The
 // derivation lives in two languages: dataprep's python computes the real
-// budget, and components/okf-server/services/contextual-budget-mirror.js
+// budget, and components/okf-server/src/domain/concept-ceiling/budget-mirror.js
 // mirrors the formula so okf-server can compute the SAME number without a
 // round trip to dataprep.
 //
@@ -30,16 +30,16 @@ const DATAPREP_FILE = path.join('genie-ai-overlay', 'dataprep', 'genieai_datapre
 /** The dataprep file that owns the chunk-size map. */
 const DATAPREP_MICROSERVICE_FILE = path.join('genie-ai-overlay', 'dataprep', 'genieai_dataprep_microservice.py');
 /** The Node mirror of that arithmetic. */
-const MIRROR_FILE = path.join('components', 'okf-server', 'services', 'contextual-budget-mirror.js');
+const MIRROR_FILE = path.join('components', 'okf-server', 'src', 'domain', 'concept-ceiling', 'budget-mirror.js');
 /** The compose file whose dataprep and okf-server blocks both carry the
  * mirror knobs — when dataprep's block changes a default, okf-server's copy
  * must move with it or the mirror derives from a default dataprep does not
  * use (#1588's class, one layer down). */
 const COMPOSE_FILE = 'docker-compose.yaml';
 /** The okf-server file that carries the window sanity ceiling
- * (vllm-model-cache.js — NOT the budget mirror; the ceiling gates the
+ * (vllm-model-cache.js (now src/domain/model-config/ — giant wave L14) — NOT the budget mirror; the ceiling gates the
  * WINDOW, which that module owns). */
-const VLLM_CACHE_FILE = path.join('components', 'okf-server', 'services', 'vllm-model-cache.js');
+const VLLM_CACHE_FILE = path.join('components', 'okf-server', 'src', 'domain', 'model-config', 'vllm-model-cache.js');
 /** The python twin that owns the window sanity ceiling the mirror gates
  * with — the two worlds must agree on whether a stated window is absurd. */
 const MODEL_CACHE_FILE = path.join('genie-ai-overlay', 'core', 'model_cache.py');

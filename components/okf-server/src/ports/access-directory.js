@@ -4,7 +4,7 @@
 // carry-over, #2711). The two Keycloak reads behind
 // src/domain/access/holders.js: the domain owns the per-level memo, the
 // generation counter and the merge shapes; the directory (the keycloak-access
-// hexagon facility) owns the HTTP. JSDoc-only — the contract is the shape,
+// hexagon facility) owns the HTTP. One runtime export (PORT_MEMBERS); the rest is JSDoc — the contract is the shape,
 // asserted by assertPort at the factory end.
 //
 // Method contracts:
@@ -14,8 +14,8 @@
 //   not exist is the ANSWER ({ roleExists: false }, empty members), not an
 //   error (the #2192 negative cache inside the directory).
 
-// #2903 — the port-member convention: ONE home (this file) for the member list
-// assertPort checks; the domain and the adapter both import it.
+// The store port members. assertPort() checks this in the domain factory
+// and the adapter, so the single contract cannot drift per consumer.
 const PORT_MEMBERS = ['usersWithAttribute', 'roleMembers'];
 
 module.exports = { PORT_MEMBERS };

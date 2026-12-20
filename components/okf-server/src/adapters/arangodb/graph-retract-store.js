@@ -12,7 +12,7 @@
 const { aql } = require('arangojs');
 const { assertPort } = require('../../domain/port-check');
 const { PORT_MEMBERS } = require('../../ports/graph-retract-store');
-const { isArangoNotFound } = require('./absence');
+const { isArangoNotFound, isArangoCollectionNotFound, isGraphGone } = require('./absence');
 const { repoDocOrNull } = require('./repo-doc');
 
 function createGraphRetractStore({ getDb }) {
@@ -34,7 +34,11 @@ function createGraphRetractStore({ getDb }) {
         await db.route('_api/gharial/' + encodeURIComponent(graph) + '?dropCollections=true').delete();
         return true;
       } catch (err) {
-        if (!isArangoNotFound(err)) throw err;
+        // A missing graph definition answers errorNum 1924 on the gharial
+        // route (riding HTTP 404). isArangoNotFound deliberately covers only
+        // the document-level absence, so the graph spelling is classified
+        // here - a graph that is already gone is a clean no-op.
+        if (!isGraphGone(err)) throw err;
         return false;
       }
     },
@@ -45,7 +49,10 @@ function createGraphRetractStore({ getDb }) {
         await db.collection(name).drop();
         return true;
       } catch (err) {
-        if (!isArangoNotFound(err)) throw err;
+        // 1203 (collection not found) is the absence a DROP can hit; it stays
+        // out of isArangoNotFound because for a document read a missing
+        // collection is a fault, not absence - hence the separate helper.
+        if (!isArangoNotFound(err) && !isArangoCollectionNotFound(err)) throw err;
         return false;
       }
     },

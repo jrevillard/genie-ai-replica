@@ -25,7 +25,7 @@ const {
   wantsTranslation,
   streamingTranslationEnabled
 } = require('../../../domain/translation/language-request');
-const { writeSSEFrame } = require('../../../../services/sse-frame');
+const { writeSSEFrame } = require('../../../domain/sse-frame');
 const { parsePositiveInt } = require('../../../../shared-lib');
 const { NotFoundError, isClientError } = require('../../../domain/errors');
 const { respondInternalError } = require('../internal-error');

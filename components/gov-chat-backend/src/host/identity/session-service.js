@@ -10,7 +10,8 @@ const SESSION_STORE_METHODS = [
   'findSession',
   'endSession',
   'removeUserSessionLinks',
-  'removeSessionQueryLinks'
+  'removeSessionQueryLinks',
+  'sessionStatistics'
 ];
 
 class SessionService {
@@ -282,6 +283,19 @@ class SessionService {
       logger.warn(`Failed to clean sessionQueries edges for ${sessionId}: ${error.message}`);
     }
     return removed;
+  }
+
+  async getSessionStats(startDate, endDate) {
+    try {
+      logger.info(`Fetching session statistics from ${startDate} to ${endDate}`);
+
+      const stats = await this.sessionStore.sessionStatistics(startDate, endDate);
+      logger.info(`Session statistics retrieved successfully: ${JSON.stringify(stats)}`);
+      return stats;
+    } catch (error) {
+      logger.error(`Error getting session statistics: ${error.message}`, { stack: error.stack });
+      throw error;
+    }
   }
 }
 

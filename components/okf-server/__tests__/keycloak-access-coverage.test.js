@@ -20,13 +20,13 @@ function respond(status, body) {
   };
 }
 
-/** Fresh module load (env is captured at require time — resetModules per test). */
+/** Fresh load + composition (the consts read at the getter call — resetModules per test). */
 function loadSvc(envPatch = {}) {
   jest.resetModules();
   const prev = process.env;
   process.env = { ...prev, KEYCLOAK_URL: 'http://kc:8080', KEYCLOAK_REALM: 'genie', ...envPatch };
   try {
-    return require('../services/keycloak-access-service');
+    return require('../src/host/composition').keycloakAccess;
   } finally {
     process.env = prev;
   }

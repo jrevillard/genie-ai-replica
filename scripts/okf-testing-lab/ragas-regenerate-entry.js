@@ -272,7 +272,7 @@ if (require.main === module) {
   }
 
   (async () => {
-    const svc = require('/app/services/ragas-suite-service');
+    const svc = require('/app/src/host/composition').ragasSuiteService;
     const db = await dbService.getConnection();
     // The driver's document() THROWS on a 404, so `if (!suiteDoc)` never
     // fired and the operator got a raw ArangoDB stack instead of "suite
@@ -316,7 +316,7 @@ if (require.main === module) {
     //       passages — the metric the benchmark scores on.
     // A row is flagged when EITHER holds.
     if (rest.includes('--audit')) {
-      const suiteSvc = require('/app/services/ragas-suite-service');
+      const suiteSvc = require('/app/src/host/composition').ragasSuiteService;
       const flagged = [];
       for (const entry of targets) {
         let verdict = 'error';

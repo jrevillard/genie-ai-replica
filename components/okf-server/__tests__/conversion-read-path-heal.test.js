@@ -59,7 +59,7 @@ jest.mock('../shared-lib/tracing', () => ({
 const REPOS = 'okf_repositories';
 
 const { requireLeasePredicate, statementUpdate } = require('./mocks/lease-predicate');
-const runLease = require('../lib/run-lease');
+const runLease = require('../src/host/http/lib/run-lease');
 
 /** The CANDIDATE clauses the close states: the records it may touch — a
  * conversion record that is NOT finished — and the repositories this

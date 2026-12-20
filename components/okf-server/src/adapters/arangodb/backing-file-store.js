@@ -65,7 +65,8 @@ function createBackingFileStore({ getDb }) {
         { repo_id: repoId, file_id: fileId }
       );
       const rows = await cursor.all();
-      return rows.length ? rows[0].repo_id : null;
+      // the AQL returns the repo_id string itself, not a row object
+      return rows.length ? rows[0] : null;
     },
 
     async clearOkfRepoStamp(repoId, fileId) {

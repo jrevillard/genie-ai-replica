@@ -96,7 +96,7 @@
           "outputName": "jest-backend.xml",
           "classNameTemplate": "{classname}",
           "titleTemplate": "{title}",
-          "ancestorSeparator": " \u203a ",
+          "ancestorSeparator": " › ",
           "usePathForSuiteName": true
         }
       ]

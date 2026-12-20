@@ -11,7 +11,7 @@
 const { createMockDb } = require('../mocks/arango-mock');
 const { unboundValuePlaceholders, captureQueries } = require('../helpers/bind-coverage');
 const { createCrawlConversionStore } = require('../../src/adapters/arangodb/crawl-conversion-store');
-const runLease = require('../../lib/run-lease');
+const runLease = require('../../src/host/http/lib/run-lease');
 
 const TERMINAL = ['failed', 'served', 'cancelled'];
 const FIELD = runLease.LEASE_FIELD.CONVERSION;
@@ -158,4 +158,77 @@ describe('adapters/arangodb crawl-conversion-store', () => {
     await db.collection('okf_repositories').save({ repo_id: 'r9', name: 'N' });
     await expect(store.fetchRepoDoc('r9')).resolves.toMatchObject({ repo_id: 'r9' });
   });
+});
+
+// ---------------------------------------------------------------------------
+// The extended statements' own contracts (fake-db driven): the MERGE text,
+// the narrowed stamp bind set, the TERMINAL-based boot sweep.
+const REPO = 'repo-1';
+
+function fakeDb() {
+  const calls = [];
+  return {
+    calls,
+    collection: () => ({
+      document: async (id) => {
+        if (id === 'missing') throw { errorNum: 1202, message: 'document not found' };
+        return { _key: id };
+      }
+    }),
+    async query(aql, binds) {
+      calls.push({ aql: String(aql), binds: binds || {} });
+      return { all: async () => [] };
+    }
+  };
+}
+
+test('patchConversionRecord MERGES into the existing conversion (never replaces it)', async () => {
+  const db = fakeDb();
+  const store = createCrawlConversionStore({ getDb: async () => db });
+  await store.patchConversionRecord(REPO, { status: 'running' });
+  const [{ aql, binds }] = db.calls;
+  expect(aql).toContain('MERGE(IS_NULL(doc.conversion) ? {} : doc.conversion, @patch)');
+  expect(aql).not.toMatch(/conversion:\s*@patch/);
+  expect(binds).toEqual({ repo_id: REPO, patch: { status: 'running' } });
+});
+
+test('stampSourceRow binds every stamped field and touches updated_at', async () => {
+  const db = fakeDb();
+  const store = createCrawlConversionStore({ getDb: async () => db });
+  const fields = {
+    kind: 'crawl',
+    file_id: 'f1',
+    file_name: 'n.html',
+    size_bytes: 10,
+    file_type: 'text/html',
+    uploaded_date: 'u',
+    url: 'https://x',
+    crawl_job_id: 'j1',
+    generated_at: 'g'
+  };
+  // a caller field can never redirect the DOCUMENT lookup: the argument wins
+  await store.stampSourceRow(REPO, { ...fields, repo_id: 'someone-else' });
+  const [{ aql, binds }] = db.calls;
+  // kind is the adapter's literal, never a bind: an unused bind is a server
+  // error and the domain's stamp is fail-soft
+  const { kind, ...read } = fields;
+  expect(kind).toBe('crawl');
+  expect(binds).toEqual({ ...read, repo_id: REPO });
+  expect(binds.kind).toBeUndefined();
+  expect(aql).toContain('@repo_id');
+  // kind is the adapter's literal ('crawl'), every other stamped field is a bind
+  expect(aql).toContain("kind: 'crawl'");
+  for (const k of Object.keys(fields).filter((k) => k !== 'kind')) expect(aql).toContain(`@${k}`);
+  expect(aql).toContain('updated_at: @generated_at');
+});
+
+test('sweepInterrupted excludes the TERMINAL states it is given (never a list of active ones)', async () => {
+  const db = fakeDb();
+  const store = createCrawlConversionStore({ getDb: async () => db });
+  await store.sweepInterrupted(['done', 'failed']);
+  const [{ aql, binds }] = db.calls;
+  expect(binds).toEqual({ terminal: ['done', 'failed'] });
+  expect(aql).toContain('r.conversion.status NOT IN @terminal');
+  expect(aql).toContain("status: 'failed'");
+  expect(aql).toContain("code: 'CONVERSION_FAILED'");
 });

@@ -15,7 +15,7 @@ const { ELIGIBLE_ROW } = require('./concept-meta-service');
 const dbService = require('../shared-lib/db-connection-service');
 const { logger } = require('../shared-lib/logger');
 const { withSpan } = require('../shared-lib/tracing');
-const { createJobRegistry } = require('./job-registry');
+const { createJobRegistry } = require('../src/host/jobs/job-registry');
 
 const { createConceptDedup } = require('../src/domain/concept-dedup/service');
 const STATICS = new Set();

@@ -22,7 +22,7 @@
 // best-effort drain-authority read) is carried HERE verbatim. The legacy
 // module is replaced by the wiring shim at the same path (require paths
 // stable; graphExists keeps its LEGACY (db, name) signature through the
-// shim bridge — workers/ingestWorker.js:963 passes the db handle first).
+// shim bridge — src/host/workers/ingestWorker.js:963 passes the db handle first).
 
 const { assertPort } = require('../port-check');
 const { PORT_MEMBERS } = require('../../ports/graph-lifecycle-store');

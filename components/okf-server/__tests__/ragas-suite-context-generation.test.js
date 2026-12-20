@@ -32,16 +32,18 @@ jest.mock('../services/frontmatter-service', () => ({
 jest.mock('../services/repository-service', () => ({
   getById: jest.fn()
 }));
-jest.mock('../services/head-test-service', () => ({
-  routingTest: jest.fn(),
-  guardSuggestions: jest.fn()
+jest.mock('../src/domain/head-test/service', () => ({
+  createHeadTest: () => ({
+    routingTest: jest.fn(),
+    guardSuggestions: jest.fn()
+  })
 }));
 
 process.env.OKF_RAGAS_JOB_POLL_MS = '5';
 process.env.OKF_RAGAS_LONG_TIMEOUT_MS = '1';
 process.env.OKF_RAGAS_SUBMIT_RETRY_DELAYS_MS = '1,1,1';
 
-const svc = require('../services/ragas-suite-service');
+const svc = require('../src/host/composition').ragasSuiteService;
 const repositoryService = require('../services/repository-service');
 const { __mockDb } = require('../shared-lib/db-connection-service');
 

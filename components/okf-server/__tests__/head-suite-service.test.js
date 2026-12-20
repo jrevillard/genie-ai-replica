@@ -28,46 +28,48 @@ jest.mock('../services/frontmatter-service', () => ({
 jest.mock('../services/repository-service', () => ({
   getById: jest.fn()
 }));
-jest.mock('../services/head-test-service', () => ({
-  routingTest: jest.fn(),
-  guardSuggestions: jest.fn(),
-  // #2337 WI-6 /simplify — the rival-positives loader's canonical home is
-  // the sibling; the pair leg delegates, so the mock carries it (default:
-  // no runs -> the veto degrades exactly as the loader's [] contract).
-  latestRunPositives: jest.fn(async () => []),
-  // #2333 WI-2 — the removal guardrail, mocked like its sibling
-  guardRemovals: jest.fn(),
-  // #78665: runSuite prefetches the static per-row context through this
-  // export — the run tests below assert on routingTest behavior, not the
-  // sibling scan, so the default is an empty universe.
-  loadSiblings: jest.fn(async () => []),
-  // 1-8g-b: the advisor's simulation embeds through the GATE's prefixed
-  // contract now — the mock returns one vector per query by default.
-  embedQueryBatch: jest.fn(async (queries) => ({
-    vectors: queries.map(() => [0.1, 0.2, 0.3]),
-    prefixed: true,
-    model: 'test-model'
-  })),
-  // ROUND 23 (review 81251): the per-query Probe embeds through embedQuery
-  // — the single-query helper probeQueryLight itself uses (one contract,
-  // one vector space).
-  embedQuery: jest.fn(async () => ({
-    vector: [0.1, 0.2, 0.3],
-    prefixed: true,
-    model: 'test-model'
-  }))
+jest.mock('../src/domain/head-test/service', () => ({
+  createHeadTest: () => ({
+    routingTest: jest.fn(),
+    guardSuggestions: jest.fn(),
+    // #2337 WI-6 /simplify — the rival-positives loader's canonical home is
+    // the sibling; the pair leg delegates, so the mock carries it (default:
+    // no runs -> the veto degrades exactly as the loader's [] contract).
+    latestRunPositives: jest.fn(async () => []),
+    // #2333 WI-2 — the removal guardrail, mocked like its sibling
+    guardRemovals: jest.fn(),
+    // #78665: runSuite prefetches the static per-row context through this
+    // export — the run tests below assert on routingTest behavior, not the
+    // sibling scan, so the default is an empty universe.
+    loadSiblings: jest.fn(async () => []),
+    // 1-8g-b: the advisor's simulation embeds through the GATE's prefixed
+    // contract now — the mock returns one vector per query by default.
+    embedQueryBatch: jest.fn(async (queries) => ({
+      vectors: queries.map(() => [0.1, 0.2, 0.3]),
+      prefixed: true,
+      model: 'test-model'
+    })),
+    // ROUND 23 (review 81251): the per-query Probe embeds through embedQuery
+    // — the single-query helper probeQueryLight itself uses (one contract,
+    // one vector space).
+    embedQuery: jest.fn(async () => ({
+      vector: [0.1, 0.2, 0.3],
+      prefixed: true,
+      model: 'test-model'
+    }))
+  })
 }));
 
 // The same module OBJECT the service draws from — the spy has to land on
 // the live binding, not on a copy taken at import time.
 const nodeCrypto = require('node:crypto');
-const svc = require('../services/head-suite-service');
+const svc = require('../src/host/composition').headSuiteService;
 const frontmatterService = require('../services/frontmatter-service');
 const repositoryService = require('../services/repository-service');
-const headTestService = require('../services/head-test-service');
-const { actorFrom } = require('../controllers/actor-from');
+const headTestService = require('../src/host/composition').headTestService;
+const { actorFrom } = require('../src/host/http/controllers/actor-from');
 const { __mockDb } = require('../shared-lib/db-connection-service');
-const runLease = require('../lib/run-lease');
+const runLease = require('../src/host/http/lib/run-lease');
 const { canonicalClauseSet, wholeFilter, legLocator } = require('./mocks/lease-predicate');
 
 // The sweep legs are identified by WHAT they select, not by how the
@@ -4803,15 +4805,16 @@ describe('#2343 — the ADVISOR_* knobs parse via intEnv (the source contract)',
   // parse expression itself is the contract here (the shared parser's own
   // behavior is pinned at route-knobs level; the guard thresholds prove the
   // wiring end-to-end in head-test-service).
-  const src = require('fs').readFileSync(require('path').join(__dirname, '../services/head-suite-service.js'), 'utf8');
+  const src = require('fs').readFileSync(
+    require('path').join(__dirname, '../src/domain/head-suite/service.js'),
+    'utf8'
+  );
   test('each ADVISOR knob reads intEnv with the verbatim default inside the Math.max clamp', () => {
     expect(src).toContain(
-      'const ADVISOR_MIN_NEGATIVE_GAIN = Math.max(1, intEnv(process.env.OKF_ADVISOR_MIN_NEGATIVE_GAIN, 2))'
+      'const ADVISOR_MIN_NEGATIVE_GAIN = Math.max(1, intEnv(env.OKF_ADVISOR_MIN_NEGATIVE_GAIN, 2))'
     );
-    expect(src).toContain(
-      'const ADVISOR_MAX_RIVAL_PAIRS = Math.max(1, intEnv(process.env.OKF_ADVISOR_MAX_RIVAL_PAIRS, 2))'
-    );
-    expect(src).toContain('const ADVISOR_MAX_ADDS = Math.max(1, intEnv(process.env.OKF_ADVISOR_MAX_ADDS, 3))');
+    expect(src).toContain('const ADVISOR_MAX_RIVAL_PAIRS = Math.max(1, intEnv(env.OKF_ADVISOR_MAX_RIVAL_PAIRS, 2))');
+    expect(src).toContain('const ADVISOR_MAX_ADDS = Math.max(1, intEnv(env.OKF_ADVISOR_MAX_ADDS, 3))');
   });
 });
 

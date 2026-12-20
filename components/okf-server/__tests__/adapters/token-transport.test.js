@@ -29,6 +29,16 @@ describe('adapters/http token-transport', () => {
     expect(body.get('client_secret')).toBe('sec');
   });
 
+  test('the credential defaults are okf-server / empty', async () => {
+    const { axiosImpl, deps } = makeDeps({});
+    axiosImpl.post.mockResolvedValue({ data: { access_token: 'tok' } });
+    const port = createTokenTransport(deps);
+    await port.mintAt('http://kc/token');
+    const [, body] = axiosImpl.post.mock.calls[0];
+    expect(body.get('client_id')).toBe('okf-server');
+    expect(body.get('client_secret')).toBe('');
+  });
+
   test('mintAt refuses a payload without access_token', async () => {
     const { axiosImpl, deps } = makeDeps({});
     axiosImpl.post.mockResolvedValue({ data: { error: 'invalid_grant' } });
@@ -37,15 +47,25 @@ describe('adapters/http token-transport', () => {
   });
 
   test('the skip-verify agent rides ONLY an https endpoint when the env asks', async () => {
-    const { axiosImpl, httpsAgentFactory, deps } = makeDeps({ KEYCLOAK_SSL_SKIP_VERIFY: '1' });
+    for (const env of [{ KEYCLOAK_SSL_SKIP_VERIFY: '1' }, { NODE_TLS_REJECT_UNAUTHORIZED: '0' }]) {
+      const { axiosImpl, httpsAgentFactory, deps } = makeDeps(env);
+      axiosImpl.post.mockResolvedValue({ data: { access_token: 't' } });
+      const port = createTokenTransport(deps);
+      await port.mintAt('https://kc.example/realms/genie/token');
+      expect(httpsAgentFactory).toHaveBeenCalledWith({ rejectUnauthorized: false });
+      expect(axiosImpl.post.mock.calls[0][2].httpsAgent).toEqual({ agent: true, rejectUnauthorized: false });
+      // plain http never builds an agent
+      httpsAgentFactory.mockClear();
+      await port.mintAt('http://kc/token');
+      expect(httpsAgentFactory).not.toHaveBeenCalled();
+    }
+    // https without a hatch: no agent either
+    const { axiosImpl, httpsAgentFactory, deps } = makeDeps({});
     axiosImpl.post.mockResolvedValue({ data: { access_token: 't' } });
     const port = createTokenTransport(deps);
-    await port.mintAt('https://kc.example/realms/genie/token');
-    expect(httpsAgentFactory).toHaveBeenCalledWith({ rejectUnauthorized: false });
-    // plain http never builds an agent
-    httpsAgentFactory.mockClear();
-    await port.mintAt('http://kc/token');
+    await port.mintAt('https://kc/token');
     expect(httpsAgentFactory).not.toHaveBeenCalled();
+    expect(axiosImpl.post.mock.calls[0][2].httpsAgent).toBeUndefined();
   });
 
   test('request routes the verbs: get/delete carry the opts, the writing verbs carry the body', async () => {
@@ -55,6 +75,8 @@ describe('adapters/http token-transport', () => {
     expect(axiosImpl.get).toHaveBeenCalledWith('http://x/1', { headers: {} });
     await port.request('delete', 'http://x/1', null, { q: 1 });
     expect(axiosImpl.delete).toHaveBeenCalledWith('http://x/1', { q: 1 });
+    await port.request('patch', 'http://x/1', { p: 1 }, { t: 1 });
+    expect(axiosImpl.patch).toHaveBeenCalledWith('http://x/1', { p: 1 }, { t: 1 });
     await port.request('post', 'http://x/1', { a: 1 }, { t: 2 });
     expect(axiosImpl.post).toHaveBeenCalledWith('http://x/1', { a: 1 }, { t: 2 });
   });

@@ -14,8 +14,8 @@ const dbService = require('../shared-lib/db-connection-service');
 const { logger } = require('../shared-lib/logger');
 const { withSpan } = require('../shared-lib/tracing');
 const { authedAxios } = require('./service-token');
-const config = require('../config');
-const identity = require('./crawl-identity');
+const config = require('../src/host/config');
+const identity = require('../src/domain/repository/crawl-identity');
 // ONE identity: the pure vocabulary + helpers live in the domain module; the
 // shim re-exports the SAME objects.
 const {
@@ -230,7 +230,7 @@ function build() {
     claimSweep,
     releaseSweep,
     heldRuns,
-    runLease: require('../lib/run-lease'),
+    runLease: require('../src/host/http/lib/run-lease'),
     maxSourceBytes: maxSourceBytesFromEnv,
     config
   });

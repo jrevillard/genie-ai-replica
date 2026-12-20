@@ -97,7 +97,10 @@ function createCatalogStore({ getDb }) {
       // A probe: no cause, there is no race to name.
       throw notFoundOr(error, `${label} ${key} not found`);
     }
-    // A missing row reads back as undefined (arangojs).
+    // Belt-and-braces: the arangojs driver raises an absence error, which the
+    // catch above turns into this same NotFoundError. The guard stays because a
+    // driver that resolved an absence silently would report it as an existing
+    // record.
     if (!document) throw new NotFoundError(`${label} ${key} not found`);
     return document;
   };
@@ -394,7 +397,8 @@ function createCatalogStore({ getDb }) {
       return documentOr404(COLLECTIONS.SERVICES, strictKey(serviceKey, COLLECTIONS.SERVICES, 'Service'), 'Service');
     },
 
-    // The collection and the field are literal on purpose: no dynamic AQL.
+    // The collection and the field are literal on purpose: an interpolated
+    // name becomes a bind value, and a bind value is not a collection name.
     async findCategoryTranslations(categoryKey) {
       return all(aql`
         FOR trans IN serviceCategoryTranslations

@@ -11,8 +11,8 @@
 // isSteal (the drift law: the cards, the accounting and this classifier
 // must agree on what "lost" and "stolen" mean).
 
-const { classifyFailureRows, FAILURE_CLASSES } = require('../services/head-failure-classes');
-const { lostPositive, isSteal } = require('../services/forbidden-collision-detector');
+const { classifyFailureRows, FAILURE_CLASSES } = require('../src/domain/head/failure-classes');
+const { lostPositive, isSteal } = require('../src/domain/head/forbidden-collision-detector');
 
 const REPO = 'me';
 

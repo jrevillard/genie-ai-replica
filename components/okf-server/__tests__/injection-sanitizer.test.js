@@ -14,7 +14,7 @@ jest.mock('../shared-lib/logger', () => ({
 
 const fs = require('fs');
 const path = require('path');
-const sanitizer = require('../services/injection-sanitizer');
+const sanitizer = require('../src/domain/llm-curation/injection-sanitizer');
 const curation = require('../services/llm-curation-service');
 
 const FIXTURES = JSON.parse(

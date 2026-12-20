@@ -363,13 +363,25 @@ describe('repository-service', () => {
 
   describe('remove (delete — cleans everything)', () => {
     test('cascades the retract + removes the registry entry entirely (no tombstone)', async () => {
-      const created = await repoService.create(validCreateInput(), ACTOR);
-      const result = await repoService.remove(created.repo_id, ACTOR);
-      expect(result.status).toBe('deleted');
-      expect(result.deleted_at).toEqual(expect.any(String));
-      expect(result.delete_after).toEqual(expect.any(String));
-      // The delete service cleans EVERYTHING: the registry doc is gone.
-      expect(db._stores.okf_repositories[created.repo_id]).toBeUndefined();
+      // The grace knob is read from the environment through the shim's lazy
+      // getter: isolate it so an ambient value cannot change what this pins
+      // (the 168h default).
+      const envGrace = process.env.OKF_DELETE_GRACE_HOURS;
+      delete process.env.OKF_DELETE_GRACE_HOURS;
+      try {
+        const created = await repoService.create(validCreateInput(), ACTOR);
+        const result = await repoService.remove(created.repo_id, ACTOR);
+        expect(result.status).toBe('deleted');
+        expect(result.deleted_at).toEqual(expect.any(String));
+        expect(result.delete_after).toEqual(expect.any(String));
+        const span = Date.parse(result.delete_after) - Date.parse(result.deleted_at);
+        expect(span).toBe(168 * 3600 * 1000);
+        // The delete service cleans EVERYTHING: the registry doc is gone.
+        expect(db._stores.okf_repositories[created.repo_id]).toBeUndefined();
+      } finally {
+        if (envGrace === undefined) delete process.env.OKF_DELETE_GRACE_HOURS;
+        else process.env.OKF_DELETE_GRACE_HOURS = envGrace;
+      }
     });
 
     test('re-create of the same (name, domain) is allowed after delete (no tombstone collision)', async () => {
@@ -1689,7 +1701,7 @@ describe('head-tuning ledger (#2335 review round — the regressions)', () => {
   });
 
   test('the collection bootstrap knows okf_head_tuning_ledger (deploy safety)', () => {
-    const collections = require('../db/collections');
+    const collections = require('../src/host/db/collections');
     expect(collections.COLLECTIONS).toContain('okf_head_tuning_ledger');
     expect(collections.INDEXES.okf_head_tuning_ledger).toEqual(
       expect.arrayContaining([

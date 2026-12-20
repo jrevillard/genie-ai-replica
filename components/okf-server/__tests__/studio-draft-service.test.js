@@ -23,7 +23,7 @@ function loadService() {
   }));
   const repoService = require('../services/repository-service');
   const logger = require('../shared-lib/logger').logger;
-  const service = require('../services/studio-draft-service');
+  const service = require('../src/host/composition').studioDraftService;
   return { db, service, repoService, logger };
 }
 
@@ -304,7 +304,10 @@ describe('studio-draft-service', () => {
       db.query.mockImplementation((q) => {
         const text = typeof q === 'string' ? q : String((q && q.query) || '');
         const rows = text.includes('updated_at < @cutoff') ? aged : orphans;
-        return Promise.resolve({ all: async () => rows.map((k) => ({ _key: k })) });
+        // RETURN d._key hands back BARE strings — the earlier {_key}
+        // document shape is what hid the production no-op sweep (the
+        // legacy .map((r) => r._key) over strings yielded undefined).
+        return Promise.resolve({ all: async () => rows });
       });
     }
 

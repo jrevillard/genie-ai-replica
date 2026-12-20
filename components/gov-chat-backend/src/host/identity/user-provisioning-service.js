@@ -473,16 +473,6 @@ const userProvisioningService = {
   },
 
   /**
-   * Provision or update a user from a verified JWT payload
-   * @param {Object} decodedToken - Verified JWT payload (with iss_sub added by keycloak-auth-service)
-   * @param {Object} [authContext] - { token, issuer } — the verified bearer
-   *   token and its issuer. Required for reactivation: the gate consults
-   *   Keycloak with the very token that was verified (#1438). Omitting it
-   *   fail-closes any reactivation (the account state cannot be confirmed).
-   * @returns {Promise<Object>} User document from ArangoDB (re-activates soft-deleted users only when Keycloak confirms the account enabled)
-   * @throws {Error} On ArangoDB connection or query failure
-   */
-  /**
    * Grades a failure of the race-window duplicate removal: an expected
    * absence is the other provision having won, anything else is a real
    * fault. Never throws.
@@ -496,6 +486,16 @@ const userProvisioningService = {
     }
   },
 
+  /**
+   * Provision or update a user from a verified JWT payload
+   * @param {Object} decodedToken - Verified JWT payload (with iss_sub added by keycloak-auth-service)
+   * @param {Object} [authContext] - { token, issuer } — the verified bearer
+   *   token and its issuer. Required for reactivation: the gate consults
+   *   Keycloak with the very token that was verified (#1438). Omitting it
+   *   fail-closes any reactivation (the account state cannot be confirmed).
+   * @returns {Promise<Object>} User document from ArangoDB (re-activates soft-deleted users only when Keycloak confirms the account enabled)
+   * @throws {Error} On ArangoDB connection or query failure
+   */
   async provisionUser(decodedToken, authContext) {
     const issSub = decodedToken.iss_sub;
     if (!issSub) {

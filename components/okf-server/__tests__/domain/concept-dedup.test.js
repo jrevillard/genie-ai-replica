@@ -10,7 +10,7 @@
 // the nearCap opt pass-through to the injected finder.
 
 const { createConceptDedup } = require('../../src/domain/concept-dedup/service');
-const { createJobRegistry } = require('../../services/job-registry');
+const { createJobRegistry } = require('../../src/host/jobs/job-registry');
 
 const ROW = (id) => ({
   concept_id: id,
@@ -31,7 +31,7 @@ function makeDeps(overrides = {}) {
   };
   const deps = {
     store,
-    jobs: createJobRegistry({ prefix: 'dd' }),
+    jobs: createJobRegistry({ prefix: 'dd', mintSuffix: () => 't0' }),
     nearDupFinder: jest.fn((rows) => ({ groups: [], complete: true, comparisons: rows.length, cap: null })),
     // The corpus evidence pair (#2694), injected by the host in production:
     // the walk's ids cover its rows here.
@@ -46,6 +46,7 @@ function makeDeps(overrides = {}) {
         missed: missed.length
       };
     }),
+
     deleteConcept: jest.fn(async () => ({ meta: 1, chunks: 1, has_source: 1, links_to: 1, entity: 1 })),
     audit: { writeAudit: jest.fn(async () => ({})) },
     logger: { info: jest.fn(), error: jest.fn(), warn: jest.fn(), debug: jest.fn() },

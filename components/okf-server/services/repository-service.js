@@ -12,6 +12,9 @@
 // documented load cycles (concept-meta → ingest → repository; frontmatter;
 // graph-lifecycle — the original file dodged them with lazy requires), and
 // resolving the deps graph at MODULE LOAD would reintroduce them.
+//
+// ensureTreeIndex is injected from concept-meta-service (the catalogue
+// marker's index guarantee — an adapter cannot reach a legacy sibling, C3).
 
 let _svc = null;
 function build() {
@@ -27,14 +30,16 @@ function build() {
   const { retractRepoGraph } = require('./graph-retract-service');
   const backingFileService = require('./backing-file-service');
   const graphLifecycleService = require('./graph-lifecycle-service');
-  const availabilityService = require('./ragas-availability-service');
+  const availabilityService = require('../src/domain/ragas/availability-service');
   const conceptMetaService = require('./concept-meta-service');
   const frontmatterService = require('./frontmatter-service');
-  const { intentName } = require('./slug');
+  const { intentName } = require('../src/domain/repository/slug');
   const { v4: uuidv4 } = require('uuid');
   const nodeCrypto = require('node:crypto');
   _svc = createRepositoryService({
-    store: createRepositoryStore(),
+    store: createRepositoryStore({
+      ensureTreeIndex: (db, collection, fields) => conceptMetaService.ensureTreeIndex(db, collection, fields)
+    }),
     logger,
     withSpan,
     meter: getMeter(),
@@ -61,8 +66,8 @@ function build() {
     healStrandedConversions: () => require('./crawl-conversion-service').healStrandedConversions(),
     // The lease vocabulary stays the shared lib's (#2625); the domain receives
     // the one field it strips.
-    stripLease: require('../lib/run-lease').stripLease,
-    conversionLeaseField: require('../lib/run-lease').LEASE_FIELD.CONVERSION
+    stripLease: require('../src/host/http/lib/run-lease').stripLease,
+    conversionLeaseField: require('../src/host/http/lib/run-lease').LEASE_FIELD.CONVERSION
   });
   return _svc;
 }

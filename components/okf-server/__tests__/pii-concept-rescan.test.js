@@ -36,7 +36,7 @@ jest.mock('axios', () => ({
 }));
 
 const piiService = require('../services/pii-service');
-const runLease = require('../lib/run-lease');
+const runLease = require('../src/host/http/lib/run-lease');
 const {
   requireCandidateFilter,
   requireLeasePayload,

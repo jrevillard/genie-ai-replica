@@ -13,7 +13,7 @@ jest.mock('../shared-lib/logger', () => ({ logger: { info: jest.fn(), warn: jest
 jest.mock('axios');
 
 const axios = require('axios');
-const llmWindow = require('../services/llm-window');
+const llmWindow = require('../src/host/composition').llmWindow;
 const { logger } = require('../shared-lib/logger');
 
 describe('#1205 — the window discovery tiers', () => {
@@ -218,7 +218,7 @@ describe('#1205 — the ceiling readout (admin surface)', () => {
 
   /** Drive the handler the way the route does. */
   async function call() {
-    const controller = require('../controllers/ceiling-controller');
+    const controller = require('../src/host/composition').createCeilingController();
     const res = {
       statusCode: null,
       body: null,

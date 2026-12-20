@@ -236,6 +236,7 @@ variant suffix (this image has no slim build). */ -}}
     "probes" (dict
       "readiness" (dict "httpGet" (dict "path" "/health" "port" 3002) "initialDelaySeconds" 10 "periodSeconds" 10 "failureThreshold" 5)
       "liveness"  (dict "httpGet" (dict "path" "/health" "port" 3002) "initialDelaySeconds" 30 "periodSeconds" 10 "failureThreshold" 5)
+      "startup"   (dict "httpGet" (dict "path" "/health" "port" 3002) "periodSeconds" 5 "failureThreshold" 24)
     )
 -}}
 {{- /* The HA posture rides on the EFFECTIVE service entry, so the

@@ -26,7 +26,7 @@ jest.mock('../services/ingest-service', () => ({
   runImportCuration: jest.fn(async () => ({ ok: true })),
   buildMegaConcept: jest.fn(() => [])
 }));
-jest.mock('../config', () => ({
+jest.mock('../src/host/config', () => ({
   documentRepository: { url: 'http://document-repository:3001' },
   dataprep: { url: 'http://dataprep:5000' }
 }));
@@ -38,30 +38,6 @@ jest.mock('../config', () => ({
 // the store mock) is what keeps the import's leg honest: a store mock that
 // answers "no rows" for the lease write made every import's pass look
 // REFUSED, and the import carried on silently without links.
-jest.mock('../services/topic-link-authoring-service', () => ({
-  enabled: jest.fn(() => true),
-  authorRepoTopicLinksGuarded: jest.fn(async (repo, opts) => {
-    if (opts && opts.onProgress) {
-      opts.onProgress({
-        phase: 'authoring',
-        batches_done: 2,
-        batches_total: 2,
-        written: 6,
-        batches_failed: 1,
-        concepts_unlinked: 4,
-        final: true
-      });
-    }
-    return {
-      total: 8,
-      written: 6,
-      concepts_linked: 5,
-      batches_failed: 1,
-      concepts_unlinked: 4,
-      elapsed_ms: 12
-    };
-  })
-}));
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
 const { captureEnv } = require('./fixtures/env');
@@ -70,7 +46,7 @@ const { ingestRepoConcepts, runImportCuration } = require('../services/ingest-se
 const { Readable } = require('stream');
 const { logger } = require('../shared-lib/logger');
 
-const producer = require('../services/producer-service');
+const producer = require('../src/host/composition').producerService;
 const docRepoClient = require('../services/doc-repo-client');
 const lifecycle = require('../services/lifecycle-service');
 const { convertXlsx } = require('../services/converters/xlsxSheetConverter');
@@ -1518,7 +1494,29 @@ describe('producer-service — startDocumentsConversion + run', () => {
     // them, and the write is per batch, so the two passes could lose each
     // other's links. The import calls the GUARDED pass, and the progress the
     // import records is the guarded pass's own tally.
-    const topicLinkAuthoring = require('../services/topic-link-authoring-service');
+    const topicLinkAuthoring = require('../src/host/composition').topicLinkAuthoring;
+    jest.spyOn(topicLinkAuthoring, 'enabled').mockReturnValue(true);
+    jest.spyOn(topicLinkAuthoring, 'authorRepoTopicLinksGuarded').mockImplementation(async (repo, opts) => {
+      if (opts && opts.onProgress) {
+        opts.onProgress({
+          phase: 'authoring',
+          batches_done: 2,
+          batches_total: 2,
+          written: 6,
+          batches_failed: 1,
+          concepts_unlinked: 4,
+          final: true
+        });
+      }
+      return {
+        total: 8,
+        written: 6,
+        concepts_linked: 5,
+        batches_failed: 1,
+        concepts_unlinked: 4,
+        elapsed_ms: 12
+      };
+    });
     await mockDb.collection('okf_repositories').save({ _key: RID, repo_id: RID, name: 'Mine', domain: 'general' });
     mockDocs({ f1: 'alpha.md' });
     await producer.startDocumentsConversion({ repo_id: RID, file_ids: ['f1'], requested_name: 'x' });

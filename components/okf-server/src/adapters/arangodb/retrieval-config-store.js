@@ -15,6 +15,7 @@ function createRetrievalConfigStore({ getDb }) {
   const store = {
     async fetchConfigDoc(key) {
       const db = await getDb();
+      // real failure surfaces, never masked as "no row"
       try {
         return await db.collection(COLLECTION).document(key);
       } catch (err) {

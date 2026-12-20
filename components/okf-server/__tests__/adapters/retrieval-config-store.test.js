@@ -62,14 +62,26 @@ describe('adapters/arangodb retrieval-config-store', () => {
     });
   });
 
-  test('fetchServingRows: a global query (no placeholders) returning the cursor rows', async () => {
+  test('updateConfigDoc: a NON-conflict write error propagates untouched', async () => {
+    const db = createMockDb();
+    const store = createRetrievalConfigStore({ getDb: async () => db });
+    const locked = arangoErr({ errorNum: 1205, message: 'locked' });
+    db.collection('okf_system_config').update.mockRejectedValueOnce(locked);
+    await expect(store.updateConfigDoc('retrieval_config', {}, 'r')).rejects.toBe(locked);
+  });
+
+  test('fetchServingRows: a global query (no placeholders) over published repos only', async () => {
     const db = createMockDb();
     const rows = [{ repo_id: 'r1', name: 'N', lifecycle_state: 'publish' }];
     const { issued } = captureQueries(db, [rows]);
     const store = createRetrievalConfigStore({ getDb: async () => db });
     await expect(store.fetchServingRows()).resolves.toBe(rows);
     expect(issued).toHaveLength(1);
-    expect(issued[0].text).toContain('okf_repositories');
-    expect(unboundValuePlaceholders(issued[0].text, issued[0].bindVars)).toEqual([]);
+    const text = issued[0].text;
+    expect(text).toContain('okf_repositories');
+    expect(text).toContain("lifecycle_state == 'publish'");
+    expect(text).toContain('ingested_at != null');
+    expect(text).toContain('deleted_at == null');
+    expect(unboundValuePlaceholders(text, issued[0].bindVars)).toEqual([]);
   });
 });

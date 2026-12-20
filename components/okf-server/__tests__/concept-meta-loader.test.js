@@ -3,7 +3,7 @@
 jest.mock('../shared-lib/db-connection-service', () => ({ getConnection: jest.fn() }));
 
 const dbService = require('../shared-lib/db-connection-service');
-const { loadConceptMeta, PAGE } = require('../lib/concept-meta-loader');
+const { loadConceptMeta, PAGE } = require('../src/host/http/lib/concept-meta-loader');
 const { returnMembers } = require('./helpers/return-members');
 const { cursorBindOf } = require('./helpers/cursor-bind');
 

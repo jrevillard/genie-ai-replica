@@ -30,7 +30,7 @@ jest.mock('axios', () => ({
 }));
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
-const piiService = require('../services/pii-service');
+const piiService = require('../src/host/composition').piiService;
 const ACTOR = { sub: 'steward-1', name: 'Steward One' };
 
 // Two-region sidecar response (frontmatter + body). `text` fields make the

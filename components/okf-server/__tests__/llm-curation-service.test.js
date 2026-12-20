@@ -16,7 +16,7 @@ jest.mock('../src/domain/model-config/service', () => ({
 }));
 
 const axios = require('axios');
-const service = require('../services/llm-curation-service');
+const service = require('../src/host/composition').llmCuration;
 
 const REPO = {
   repo_id: 'repo-1',

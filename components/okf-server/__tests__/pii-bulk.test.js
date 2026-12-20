@@ -25,7 +25,7 @@ jest.mock('../src/domain/audit/service', () => ({
 }));
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
-const piiService = require('../services/pii-service');
+const piiService = require('../src/host/composition').piiService;
 const auditService = require('../src/host/composition').auditService;
 const ACTOR = { sub: 'steward-1', name: 'Steward One' };
 

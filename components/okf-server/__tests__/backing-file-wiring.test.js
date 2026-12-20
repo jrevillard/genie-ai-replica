@@ -69,7 +69,7 @@ jest.mock('../services/frontmatter-service', () => ({
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
 const backingFileService = require('../src/host/composition').backingFileService;
 const repoService = require('../src/host/composition').repoService;
-const lifecycleService = require('../services/lifecycle-service');
+const lifecycleService = require('../src/host/composition').lifecycleService;
 
 const ACTOR = { sub: 'steward-1', name: 'Steward', source_ip: '127.0.0.1' };
 const REPO = '11111111-2222-4333-8444-555555555555';

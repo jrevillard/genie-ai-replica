@@ -58,7 +58,7 @@ describe('pii-client (fail-closed)', () => {
 // ─── pii-service (with the mocked DB) ────────────────────────────────────────
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
-const piiService = require('../services/pii-service');
+const piiService = require('../src/host/composition').piiService;
 
 describe('pii-service', () => {
   beforeEach(() => {

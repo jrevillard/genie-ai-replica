@@ -59,14 +59,20 @@ jest.mock('../services/frontmatter-service', () => ({
     }
   }
 }));
-jest.mock('../services/version-service', () => ({
-  mintVersion: jest.fn().mockResolvedValue({ bundle_version: 1, okf_tag: 'okf:v1' }),
-  // Publish idempotency (2026-10-12). Default: no prior version has recorded
-  // a fingerprint, so the first publish always proceeds. Tests that exercise
-  // PUBLISH_NO_CHANGES override currentFingerprint/fingerprintOfCurrentVersion.
-  currentFingerprint: jest.fn().mockResolvedValue('live-fp'),
-  fingerprintOfCurrentVersion: jest.fn().mockResolvedValue(null)
-}));
+jest.mock('../src/domain/version/service', () => {
+  const real = jest.requireActual('../src/domain/version/service');
+  return {
+    TRIGGERS: real.TRIGGERS,
+    createVersionService: () => ({
+      mintVersion: jest.fn().mockResolvedValue({ bundle_version: 1, okf_tag: 'okf:v1' }),
+      // Publish idempotency (2026-10-12). Default: no prior version has recorded
+      // a fingerprint, so the first publish always proceeds. Tests that exercise
+      // PUBLISH_NO_CHANGES override currentFingerprint/fingerprintOfCurrentVersion.
+      currentFingerprint: jest.fn().mockResolvedValue('live-fp'),
+      fingerprintOfCurrentVersion: jest.fn().mockResolvedValue(null)
+    })
+  };
+});
 jest.mock('../src/domain/bundle-export/service', () => {
   const real = jest.requireActual('../src/domain/bundle-export/service');
   return {
@@ -84,8 +90,9 @@ jest.mock('../src/domain/bundle-export/service', () => {
 });
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
-const lifecycleService = require('../services/lifecycle-service');
-const { mintVersion, currentFingerprint, fingerprintOfCurrentVersion } = require('../services/version-service');
+const lifecycleService = require('../src/host/composition').lifecycleService;
+const { mintVersion, currentFingerprint, fingerprintOfCurrentVersion } =
+  require('../src/host/composition').versionService;
 const { exportBundle } = require('../src/host/composition').bundleExportService;
 const repoService = require('../src/host/composition').repoService;
 const { writeAudit } = require('../src/host/composition').auditService;

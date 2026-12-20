@@ -236,6 +236,23 @@ void main() {
     expect(find.byIcon(Icons.thumb_up_alt_outlined), findsOneWidget);
   });
 
+  testWidgets('a restored answer with an empty queryId offers no thumb', (
+    tester,
+  ) async {
+    await restoreOne(tester, {
+      'sender': 'assistant',
+      'content': 'Empty id answer',
+      'queryId': '',
+      'confidence': 0.9,
+    });
+
+    // The non-empty half of the predicate: an empty id is not a query.
+    expect(find.textContaining('90.0%'), findsOneWidget);
+    expect(find.byIcon(Icons.thumb_up_alt_outlined), findsNothing);
+  });
+
+  // Regression pin, not a fix proof: the legacy record keeps its facts and
+  // never had a usable thumb.
   testWidgets(
     'a legacy restored answer without a queryId keeps its facts, no thumb',
     (tester) async {

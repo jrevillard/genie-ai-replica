@@ -3978,8 +3978,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                             // to report: its id is the synthetic
                             // stream_<ms>, it carries no confidence, and
                             // the feedback button below needs a query id
-                            // anyway. A settled or restored answer keeps
-                            // its confidence/verdict facts.
+                            // anyway (a restored interrupted answer whose
+                            // query id did not resolve is that same case).
+                            // A settled answer, or a restored one carrying
+                            // a query id, keeps its confidence/verdict
+                            // facts.
                             if (!isUser && (!isErrored || hasQueryId))
                               Padding(
                                 padding: const EdgeInsets.only(

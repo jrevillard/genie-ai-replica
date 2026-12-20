@@ -3,11 +3,11 @@ const os = require('os');
 const fs = require('fs').promises;
 const path = require('path');
 const { assertPort } = require('../../domain/port-check');
-const { PORT_MEMBERS: ACTIVE_USERS_MEMBERS } = require('./../../ports/active-users');
-const { PORT_MEMBERS: ANALYTICS_STORE_MEMBERS } = require('./../../ports/analytics-store');
-const { PORT_MEMBERS: COLLECTION_USAGE_MEMBERS } = require('./../../ports/collection-usage');
-const { PORT_MEMBERS: LOG_READER_MEMBERS } = require('./../../ports/log-reader');
-const { PORT_MEMBERS: USER_DIRECTORY_MEMBERS } = require('./../../ports/user-directory');
+const { PORT_MEMBERS: ACTIVE_USERS_MEMBERS } = require('../../ports/active-users');
+const { PORT_MEMBERS: ANALYTICS_STORE_MEMBERS } = require('../../ports/analytics-store');
+const { PORT_MEMBERS: COLLECTION_USAGE_MEMBERS } = require('../../ports/collection-usage');
+const { PORT_MEMBERS: LOG_READER_MEMBERS } = require('../../ports/log-reader');
+const { PORT_MEMBERS: USER_DIRECTORY_MEMBERS } = require('../../ports/user-directory');
 
 // #1151: ONE fleet list for every VL service.name filter — verified against
 // docker-compose.yaml’s service BLOCK names (what the fluentd label forwards

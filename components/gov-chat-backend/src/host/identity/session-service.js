@@ -1,9 +1,6 @@
 const { logger, dbService } = require('../../../shared-lib');
 const { assertPort } = require('../../domain/port-check');
-const { PORT_MEMBERS: SESSION_STORE_MEMBERS } = require('./../../ports/session-store');
-
-// The members of the session-store port this consumer uses (src/ports/session-store.js
-// is the prose contract). A connector missing one is a code defect, not a runtime case.
+const { PORT_MEMBERS: SESSION_STORE_MEMBERS } = require('../../ports/session-store');
 
 class SessionService {
   constructor() {

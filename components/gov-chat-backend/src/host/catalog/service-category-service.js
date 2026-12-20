@@ -2,7 +2,7 @@ const { logger, isExpectedAbsence } = require('../../../shared-lib');
 const { NotFoundError, ValidationError, isClientError } = require('../../domain/errors');
 const { localeKey } = require('../../domain/catalog/locale');
 const { assertPort } = require('../../domain/port-check');
-const { PORT_MEMBERS: CATALOG_STORE_MEMBERS } = require('./../../ports/catalog-store');
+const { PORT_MEMBERS: CATALOG_STORE_MEMBERS } = require('../../ports/catalog-store');
 
 class ServiceCategoryService {
   constructor() {

@@ -2,8 +2,8 @@ const fs = require('fs').promises;
 const path = require('path');
 const { logger, dbService, formatSize } = require('../../../shared-lib');
 const { assertPort } = require('../../domain/port-check');
-const { PORT_MEMBERS: COLLECTION_USAGE_MEMBERS } = require('./../../ports/collection-usage');
-const { PORT_MEMBERS: DATABASE_MAINTENANCE_MEMBERS } = require('./../../ports/database-maintenance');
+const { PORT_MEMBERS: COLLECTION_USAGE_MEMBERS } = require('../../ports/collection-usage');
+const { PORT_MEMBERS: DATABASE_MAINTENANCE_MEMBERS } = require('../../ports/database-maintenance');
 
 class DatabaseOperationsService {
   constructor({ collectionUsage = null, maintenance = null } = {}) {

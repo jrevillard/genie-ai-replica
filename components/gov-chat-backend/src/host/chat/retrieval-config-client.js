@@ -44,7 +44,7 @@
 const { assertPort } = require('../../domain/port-check');
 const nodeCrypto = require('crypto');
 const { logger, parsePositiveInt, parseOkfScopes } = require('../../../shared-lib');
-const { PORT_MEMBERS: RETRIEVAL_CONFIG_MEMBERS } = require('./../../ports/retrieval-config');
+const { PORT_MEMBERS: RETRIEVAL_CONFIG_MEMBERS } = require('../../ports/retrieval-config');
 
 /**
  * Local positive-int env parse (self-contained — no shared-lib symbol touched

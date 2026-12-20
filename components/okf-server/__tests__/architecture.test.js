@@ -166,7 +166,7 @@ function parse(file, code) {
   let lastError;
   for (const sourceType of modes) {
     try {
-      return espree.parse(body, { ecmaVersion: 'latest', sourceType, loc: true, range: true });
+      return espree.parse(body, { ecmaVersion: 'latest', sourceType });
     } catch (e) {
       lastError = e;
     }
@@ -274,10 +274,28 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
   const relRoot = (p) => path.relative(realRoot, p).split(path.sep).join('/');
   const relSrc = (p) => path.relative(src, p).split(path.sep).join('/');
   const inZone = (r, z) => r === z || r.startsWith(z + '/');
+  // One traversal per directory per gate instance: every rule asks the same
+  // trees, and a zone's files are the ones that really live in it (a symlink
+  // is judged at its real location, never at the link's spelling).
+  const walkCache = new Map();
+  const filesIn = (dir) => {
+    if (!walkCache.has(dir)) walkCache.set(dir, walk(dir));
+    return walkCache.get(dir);
+  };
+  const zoneFiles = (zone) => filesIn(path.join(src, zone)).filter((f) => inZone(relSrc(f), zone));
   const legacy = allowlist.map((a) => a.replace(/\.js$/, ''));
 
   // Every rule reads the same files; one cache per gate instance.
   const scanCache = new Map();
+
+  // Every VariableDeclarator of a file's AST, in source order.
+  function declaratorsOf(ast) {
+    const out = [];
+    walkAst(ast, (n) => {
+      if (n.type === 'VariableDeclarator') out.push(n);
+    });
+    return out;
+  }
 
   function scan(file) {
     if (scanCache.has(file)) return scanCache.get(file);
@@ -288,10 +306,7 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
     // `const r = require.bind(null)`, and aliases of aliases. A call through
     // any of them is the same load as a direct require().
     const requireAliases = new Set(['require']);
-    const declarators = [];
-    walkAst(ast, (n) => {
-      if (n.type === 'VariableDeclarator' && n.init) declarators.push(n);
-    });
+    const declarators = declaratorsOf(ast).filter((d) => d.init);
     const isRequireRef = (n) => {
       if (n.type === 'Identifier') return requireAliases.has(n.name);
       // require.bind(null): the bound function is the same loader.
@@ -364,7 +379,6 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
         case 'CallExpression': {
           const c = n.callee;
           if (c.type === 'Identifier' && requireAliases.has(c.name)) addLoad(n.arguments[0], 'require()');
-          else if (c.type === 'Import') addLoad(n.arguments[0], 'import()');
           else if (c.type === 'MemberExpression') {
             const prop = c.computed ? literalString(c.property) : c.property.name;
             if (prop === 'require' && isRequireRef(c)) {
@@ -393,7 +407,7 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
       }
     });
 
-    const result = { code, ast, imports, dynamic: [...new Set(dynamic)], purity };
+    const result = { ast, imports, dynamic: [...new Set(dynamic)], purity };
     scanCache.set(file, result);
     return result;
   }
@@ -401,8 +415,7 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
   // C1: domain imports only domain and ports. Bare specs are R1's.
   function c1() {
     const v = [];
-    for (const file of walk(path.join(src, 'domain'))) {
-      if (!inZone(relSrc(file), 'domain')) continue; // a symlink is judged where it really lives
+    for (const file of zoneFiles('domain')) {
       for (const { spec, target } of scan(file).imports) {
         if (target === null) continue;
         const r = relSrc(target);
@@ -419,8 +432,7 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
   const PURE_LIBS = ['path', 'node:path'];
   function r1() {
     const v = [];
-    for (const file of walk(path.join(src, 'domain'))) {
-      if (!inZone(relSrc(file), 'domain')) continue;
+    for (const file of zoneFiles('domain')) {
       for (const { spec, target } of scan(file).imports) {
         // scan() leaves a package or a shared-lib spec (any spelling) with
         // no in-tree target; domain/ may depend on neither.
@@ -435,8 +447,7 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
   // C2: ports import nothing concrete: no package, no file outside ports/.
   function c2() {
     const v = [];
-    for (const file of walk(path.join(src, 'ports'))) {
-      if (!inZone(relSrc(file), 'ports')) continue;
+    for (const file of zoneFiles('ports')) {
       for (const { spec, target } of scan(file).imports) {
         if (target === null) {
           v.push(`${relRoot(file)} -> ${spec}`);
@@ -453,8 +464,7 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
   function c3() {
     const v = [];
     const adapters = path.join(src, 'adapters');
-    for (const file of walk(adapters)) {
-      if (!inZone(relSrc(file), 'adapters')) continue;
+    for (const file of zoneFiles('adapters')) {
       const parts = path.relative(adapters, file).split(path.sep);
       // A file directly under adapters/ has no tool directory of its own:
       // only ports/ is legal for it.
@@ -473,21 +483,22 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
   // C3-P: the packages each adapter tool directory imports. The same lane
   // C3 skips (target null) - shared-lib collapses to one logical token.
   function adapterPackages() {
-    const out = {};
+    const sets = new Map();
     const adapters = path.join(src, 'adapters');
-    for (const file of walk(adapters)) {
-      if (!inZone(relSrc(file), 'adapters')) continue;
+    for (const file of zoneFiles('adapters')) {
       const parts = path.relative(adapters, file).split(path.sep);
       // a root-level adapter file has no tool dir: it rides a synthetic key
       // so its packages are pinned too (it may reach ports/ and nothing else).
       const key = parts.length > 1 ? `adapters/${parts[0]}` : 'adapters/·root';
-      const set = new Set(out[key] || []);
+      if (!sets.has(key)) sets.set(key, new Set());
+      const set = sets.get(key);
       for (const { spec, target } of scan(file).imports) {
         if (isSharedLibSpec(spec)) set.add('shared-lib');
         else if (target === null && !spec.startsWith('.')) set.add(spec);
       }
-      out[key] = [...set].sort();
     }
+    const out = {};
+    for (const [key, set] of sets) out[key] = [...set].sort();
     return out;
   }
 
@@ -515,8 +526,7 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
   function c4() {
     const v = [];
     const srcPrefix = src + path.sep;
-    for (const file of walk(path.join(src, 'host'))) {
-      if (!inZone(relSrc(file), 'host')) continue;
+    for (const file of zoneFiles('host')) {
       for (const { target } of scan(file).imports) {
         if (target === null) continue;
         const rel = path.relative(realRoot, target);
@@ -533,7 +543,7 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
   // src/ (a symlink smuggling a file into a zone).
   function dynamicRequires() {
     const v = [];
-    for (const file of walk(src)) {
+    for (const file of filesIn(src)) {
       if (relSrc(file).startsWith('..')) {
         v.push(relRoot(file));
         continue;
@@ -555,7 +565,7 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
     const barrel = path.join(src, 'host', 'composition');
     for (const file of walk(path.join(realRoot, 'services'))) {
       for (const { target } of scan(file).imports) {
-        if (target !== null && target.replace(/\.(js|cjs|mjs)$/, '') === barrel) v.push(relRoot(file));
+        if (target !== null && target.replace(SOURCE_EXT, '') === barrel) v.push(relRoot(file));
       }
     }
     return [...new Set(v)].sort();
@@ -569,14 +579,10 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
   function portMembers() {
     const v = [];
     const portDir = path.join(src, 'ports');
-    const portFiles = walk(portDir);
+    const portFiles = filesIn(portDir);
     const portNames = new Set();
     for (const file of portFiles) {
-      const name = path
-        .relative(portDir, file)
-        .split(path.sep)
-        .join('/')
-        .replace(/\.(js|cjs|mjs)$/, '');
+      const name = path.relative(portDir, file).split(path.sep).join('/').replace(SOURCE_EXT, '');
       portNames.add(name);
       const { ast } = scan(file);
       let declared = false;
@@ -651,15 +657,12 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
       else if (empty) v.push(`${label} (EMPTY PORT_MEMBERS list)`);
     }
 
-    for (const file of walk(src)) {
+    for (const file of filesIn(src)) {
       if (relSrc(file).startsWith('..')) continue;
       const { ast } = scan(file);
       const assertNames = new Set(['assertPort']);
       const portBindings = new Map(); // local identifier -> port name it was imported from
-      const declarators = [];
-      walkAst(ast, (n) => {
-        if (n.type === 'VariableDeclarator' && n.init) declarators.push(n);
-      });
+      const declarators = declaratorsOf(ast).filter((d) => d.init);
       const portNameOf = (requireCall) => {
         if (
           !requireCall ||
@@ -675,10 +678,7 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
         if (target === null) return null;
         const rel = path.relative(portDir, target);
         if (rel.startsWith('..') || path.isAbsolute(rel)) return null;
-        return rel
-          .split(path.sep)
-          .join('/')
-          .replace(/\.(js|cjs|mjs)$/, '');
+        return rel.split(path.sep).join('/').replace(SOURCE_EXT, '');
       };
       for (let changed = true; changed;) {
         changed = false;
@@ -751,8 +751,7 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
   function domainPurity() {
     const out = {};
     for (const rule of PURITY_RULES) out[rule] = {};
-    for (const file of walk(path.join(src, 'domain'))) {
-      if (!inZone(relSrc(file), 'domain')) continue;
+    for (const file of zoneFiles('domain')) {
       const counts = scan(file).purity;
       for (const rule of PURITY_RULES) {
         if (counts[rule]) out[rule][relRoot(file)] = counts[rule];
@@ -773,6 +772,7 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
     serviceBarrelEdges,
     portMembers,
     domainPurity,
+    relRoot,
     scan
   };
 }
@@ -837,7 +837,7 @@ describe('architecture: import boundaries', () => {
   });
 
   test('C4: host reaches out-of-src only through the ratchet', () => {
-    expect([...gate.c4()].sort()).toEqual([...KNOWN_HOST_LEGACY_IMPORTS].sort());
+    expect(gate.c4()).toEqual([...KNOWN_HOST_LEGACY_IMPORTS].sort());
   });
 
   test('C3-P: adapter packages are exactly the pinned ones', () => {
@@ -1110,7 +1110,7 @@ describe('architecture: import boundaries', () => {
           if (target === adapters || target.startsWith(adapters + path.sep)) {
             // Forward slashes on every platform: the message is compared to an
             // expectation, and path.relative yields backslashes on Windows.
-            offenders.push(`${path.relative(real, file).split(path.sep).join('/')} -> ${spec}`);
+            offenders.push(`${g.relRoot(file)} -> ${spec}`);
           }
         }
       }

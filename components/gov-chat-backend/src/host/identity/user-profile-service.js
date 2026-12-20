@@ -4,8 +4,8 @@ const { logger, dbService } = require('../../../shared-lib');
 const { NotFoundError, isNotFound } = require('../../domain/errors');
 const { assertPort } = require('../../domain/port-check');
 const { JIT_PROTECTED_FIELDS, RESET_PRESERVED_FIELDS, GOV_PROFILE_SECTIONS } = require('../../domain/user/jit-fields');
-const { PORT_MEMBERS: FILE_STORE_MEMBERS } = require('./../../ports/file-store');
-const { PORT_MEMBERS: USER_PROFILE_STORE_MEMBERS } = require('./../../ports/user-profile-store');
+const { PORT_MEMBERS: FILE_STORE_MEMBERS } = require('../../ports/file-store');
+const { PORT_MEMBERS: USER_PROFILE_STORE_MEMBERS } = require('../../ports/user-profile-store');
 
 class UserProfileService {
   constructor({ fileStore = null, profileStore = null } = {}) {

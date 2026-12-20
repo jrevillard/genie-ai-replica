@@ -8,7 +8,7 @@ let httpProbe = null;
 const { assertPort } = require('../../domain/port-check');
 const config = require('../config');
 const { LogsService } = require('./logs-service');
-const { PORT_MEMBERS: HTTP_CLIENT_MEMBERS } = require('./../../ports/http-client');
+const { PORT_MEMBERS: HTTP_CLIENT_MEMBERS } = require('../../ports/http-client');
 const DAYS_TO_PROCESS = 10;
 
 // VL scan pagination. Without it, `matchedCount` counts only the first

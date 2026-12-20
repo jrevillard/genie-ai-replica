@@ -34,8 +34,8 @@ function adapterFactories() {
   return _adapterFactories;
 }
 const keycloakAuthService = require('../../../shared-lib/keycloak-auth-service');
-const { PORT_MEMBERS: USER_DELETION_STORE_MEMBERS } = require('./../../ports/user-deletion-store');
-const { PORT_MEMBERS: USER_PROVISIONING_STORE_MEMBERS } = require('./../../ports/user-provisioning-store');
+const { PORT_MEMBERS: USER_DELETION_STORE_MEMBERS } = require('../../ports/user-deletion-store');
+const { PORT_MEMBERS: USER_PROVISIONING_STORE_MEMBERS } = require('../../ports/user-provisioning-store');
 
 /**
  * User Provisioning Service — JIT user provisioning via ArangoDB UPSERT

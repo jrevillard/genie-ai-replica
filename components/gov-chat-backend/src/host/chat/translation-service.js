@@ -9,8 +9,8 @@ const { UnsupportedLanguageError } = require('../../domain/translation/unsupport
 const { languageForLog } = require('../../domain/translation/language-log');
 const { normalizeRequestedLanguage } = require('../../domain/translation/language-request');
 const { BACKEND_DECISION, decideBackend } = require('../../domain/translation/backend-selection');
-const { PORT_MEMBERS: CACHE_CLIENT_MEMBERS } = require('./../../ports/cache-client');
-const { PORT_MEMBERS: TRANSLATION_MEMBERS } = require('./../../ports/translation');
+const { PORT_MEMBERS: CACHE_CLIENT_MEMBERS } = require('../../ports/cache-client');
+const { PORT_MEMBERS: TRANSLATION_MEMBERS } = require('../../ports/translation');
 
 // The connector/backend classes are injected by the composition root
 // (main.js) via setAdapterDeps. A class is injected rather than an instance

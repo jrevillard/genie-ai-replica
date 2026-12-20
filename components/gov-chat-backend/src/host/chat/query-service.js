@@ -12,13 +12,13 @@ const { resolveCarrierLimit, CARRIER_MAX_GRAPHS_DEFAULT } = require('../../domai
 let carrierPinLogged = false;
 const api = require('@opentelemetry/api');
 const retrievalConfigClient = require('./retrieval-config-client');
-const { PORT_MEMBERS: CONVERSATION_STORE_MEMBERS } = require('./../../ports/conversation-store');
-const { PORT_MEMBERS: LLM_CHAT_MEMBERS } = require('./../../ports/llm-chat');
-const { PORT_MEMBERS: QUERY_DISCOVERY_MEMBERS } = require('./../../ports/query-discovery');
-const { PORT_MEMBERS: QUERY_EDGES_MEMBERS } = require('./../../ports/query-edges');
-const { PORT_MEMBERS: QUERY_STORE_MEMBERS } = require('./../../ports/query-store');
-const { PORT_MEMBERS: SCOPE_CATALOG_MEMBERS } = require('./../../ports/scope-catalog');
-const { PORT_MEMBERS: USER_DIRECTORY_MEMBERS } = require('./../../ports/user-directory');
+const { PORT_MEMBERS: CONVERSATION_STORE_MEMBERS } = require('../../ports/conversation-store');
+const { PORT_MEMBERS: LLM_CHAT_MEMBERS } = require('../../ports/llm-chat');
+const { PORT_MEMBERS: QUERY_DISCOVERY_MEMBERS } = require('../../ports/query-discovery');
+const { PORT_MEMBERS: QUERY_EDGES_MEMBERS } = require('../../ports/query-edges');
+const { PORT_MEMBERS: QUERY_STORE_MEMBERS } = require('../../ports/query-store');
+const { PORT_MEMBERS: SCOPE_CATALOG_MEMBERS } = require('../../ports/scope-catalog');
+const { PORT_MEMBERS: USER_DIRECTORY_MEMBERS } = require('../../ports/user-directory');
 
 // The wrapper service's surface (it is not the chat-history port itself: the
 // connector contract lives in src/ports/chat-history.js).

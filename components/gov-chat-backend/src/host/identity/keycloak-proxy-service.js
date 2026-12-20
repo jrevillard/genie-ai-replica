@@ -6,8 +6,8 @@ const { assertPort } = require('../../domain/port-check');
 const { GOV_PROFILE_SECTIONS } = require('../../domain/user/jit-fields');
 const userProvisioningService = require('./user-provisioning-service');
 const userProfileService = require('./user-profile-service');
-const { PORT_MEMBERS: USER_DELETION_STORE_MEMBERS } = require('./../../ports/user-deletion-store');
-const { PORT_MEMBERS: USER_DIRECTORY_MEMBERS } = require('./../../ports/user-directory');
+const { PORT_MEMBERS: USER_DELETION_STORE_MEMBERS } = require('../../ports/user-deletion-store');
+const { PORT_MEMBERS: USER_DIRECTORY_MEMBERS } = require('../../ports/user-directory');
 
 const KEYCLOAK_URL = process.env.KEYCLOAK_URL;
 const KEYCLOAK_REALM = process.env.KEYCLOAK_REALM;

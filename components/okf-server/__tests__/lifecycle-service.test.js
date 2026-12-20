@@ -534,6 +534,32 @@ describe('publish — mint + bundle export + serving cleared', () => {
     }
   });
 
+  test('the incomplete message lists affected tags and keeps the window hint for window_unknown only', async () => {
+    seedRepo({ lifecycle_state: 'approve', version: null });
+    mockDb.query.mockResolvedValueOnce({ all: async () => [7] }); // concept-count gate
+    require('../services/frontmatter-service').validateFrontmatter.mockResolvedValueOnce({
+      validated: false,
+      inconsistencies: [],
+      unvalidated: [{ tag: 'topic-b', reason: 'truncated_sample' }]
+    });
+    const err = await lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' }).catch((e) => e);
+    expect(err.code).toBe('FRONTMATTER_VALIDATION_INCOMPLETE');
+    expect(err.message).toContain('1 unvalidated tag(s)');
+    expect(err.message).toContain('topic-b:truncated_sample');
+    expect(err.message).not.toContain('DATAPREP_MAX_MODEL_LEN');
+
+    mockDb.query.mockResolvedValueOnce({ all: async () => [7] }); // concept-count gate
+    require('../services/frontmatter-service').validateFrontmatter.mockResolvedValueOnce({
+      validated: false,
+      inconsistencies: [],
+      unvalidated: [{ tag: 'topic-a', reason: 'window_too_small' }]
+    });
+    const err2 = await lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' }).catch((e) => e);
+    expect(err2.message).toContain('window_too_small: 1');
+    expect(err2.message).not.toContain('DATAPREP_MAX_MODEL_LEN');
+    expect(err2.message).toContain('larger context window');
+  });
+
   test('the incomplete message names unvalidated reasons and the window override for window faults', async () => {
     seedRepo({ lifecycle_state: 'approve', version: null });
     mockDb.query.mockResolvedValueOnce({ all: async () => [7] }); // concept-count gate

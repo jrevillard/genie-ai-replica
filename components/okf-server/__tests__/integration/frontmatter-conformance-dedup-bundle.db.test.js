@@ -69,6 +69,10 @@ describeWithDatabase('the small stores against a real ArangoDB', () => {
       index_status: 'rejected',
       body: 'Rejected concept body.'
     });
+    const groupsWithRejected = await fm.sampleConceptsByLabel('fm1', 10);
+    const unlabeledAfter = groupsWithRejected.find((g) => g.label === '(unlabeled)');
+    expect(unlabeledAfter.total).toBe(4);
+    expect(unlabeledAfter.sample.every((row) => row.concept_id !== 'c8')).toBe(true);
     await expect(fm.sampleConceptBodies('fm1', 10)).resolves.toEqual([
       expect.objectContaining({ body: 'Concept body text.', truncated: false, title: 'T5' })
     ]);

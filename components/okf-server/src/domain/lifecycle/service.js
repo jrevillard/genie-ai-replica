@@ -1150,10 +1150,20 @@ function createLifecycle({
                   }
                   const reasons = Object.fromEntries(reasonCounts);
                   const reasonText = [...reasonCounts].map(([reason, count]) => `${reason}: ${count}`).join(', ');
-                  const windowHint =
-                    reasonCounts.has('window_unknown') || reasonCounts.has('window_too_small')
-                      ? ' Without an active model override, set DATAPREP_MAX_MODEL_LEN to the served model window (or use a model with a larger window).'
-                      : '';
+                  const affected = entries
+                    .map(
+                      (entry) =>
+                        `${(entry && entry.tag) || 'unknown'}:${(entry && entry.reason) || 'unknown'}` +
+                        (entry && entry.error ? ` (${entry.error})` : '')
+                    )
+                    .join(', ');
+                  let windowHint = '';
+                  if (reasonCounts.has('window_unknown')) {
+                    windowHint =
+                      ' Without an active model override, set DATAPREP_MAX_MODEL_LEN to the served model window.';
+                  } else if (reasonCounts.has('window_too_small')) {
+                    windowHint = ' Use a model with a larger context window or a smaller validation sample.';
+                  }
                   logger.warn('[OKF-PUBLISH] frontmatter validation incomplete', {
                     repo_id: repoId,
                     unvalidated,
@@ -1161,11 +1171,12 @@ function createLifecycle({
                   });
                   throw new LifecycleError(
                     'FRONTMATTER_VALIDATION_INCOMPLETE',
-                    'Auto-tagged frontmatter could not be validated — no tag received a verdict (' +
+                    'Auto-tagged frontmatter validation incomplete — ' +
                       unvalidated +
-                      ' unvalidated; reasons: ' +
-                      reasonText +
-                      ').' +
+                      ' unvalidated tag(s)' +
+                      (reasonText ? ` (${reasonText})` : '') +
+                      (affected ? `: ${affected}` : '') +
+                      '.' +
                       windowHint +
                       ' Retry publish or review the suggested frontmatter in the index.md YAML.',
                     409

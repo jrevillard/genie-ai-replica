@@ -218,14 +218,23 @@ Output ONLY a JSON object: {"results": [{"index": <chunk number>, "match": "yes"
 // OKF_FRONTMATTER_SAMPLE_N / OKF_FRONTMATTER_VALIDATE_SAMPLE_PCT.
 const VALIDATE_MIN_SAMPLE = 5;
 const VALIDATE_MAX_SAMPLE = 20;
-const VALIDATE_SAMPLE_CHARS = 6000;
+const VALIDATE_SAMPLE_CHARS = 22000;
 const VALIDATE_DEFAULT_BUDGET_MS = 60000;
 const VALIDATE_INSTRUCTION_TOKENS = 256;
-// Conservative budget for the chunk text: CJK and dense scripts tokenize
-// around 1.5 tokens per character (never 1:1), so treat each character as
-// two tokens. The ASCII prompt template and role overhead ride
-// VALIDATE_INSTRUCTION_TOKENS instead.
-const VALIDATE_TOKENS_PER_CHAR = 2;
+// Conservative token estimate for the chunk text: ASCII is budgeted at
+// 3 characters/token (real tokenizers average ~4 for English) and every
+// non-ASCII code point at 2 tokens/char (covers CJK/dense scripts). The
+// ASCII prompt template and role overhead ride VALIDATE_INSTRUCTION_TOKENS.
+function estimatePromptTokens(text) {
+  let ascii = 0;
+  let other = 0;
+  for (const ch of String(text)) {
+    if (ch.codePointAt(0) <= 0x7f) ascii += 1;
+    else other += 1;
+  }
+  return Math.ceil(ascii / 3) + other * 2;
+}
+
 const VALIDATE_MIN_PER_BODY = 16;
 
 // When the model runs out of tokens mid-object the content is a valid JSON
@@ -1362,7 +1371,9 @@ function createFrontmatterService(deps) {
           };
         });
       if (!chunks.length) return { validated: true, inconsistencies: [] };
-      const sampleCandidates = chunks.slice(0, Math.min(chunks.length, VALIDATE_MAX_SAMPLE));
+      const completeChunks = chunks.filter((chunk) => !chunk.truncated);
+      const samplePool = completeChunks.length ? completeChunks : chunks;
+      const sampleCandidates = samplePool.slice(0, Math.min(samplePool.length, VALIDATE_MAX_SAMPLE));
       // Resolve the effective okf_tagging target once. DATAPREP_MAX_MODEL_LEN
       // is the shared operator-stated window for the DEPLOYMENT endpoint; an
       // active model override can point at another endpoint/model, so its own
@@ -1390,7 +1401,8 @@ function createFrontmatterService(deps) {
               const n = Number(text);
               return Number.isInteger(n) && n > 0 && n <= 10000000 ? n : null;
             };
-      let servedWindowTokens = sameDeploymentEndpoint ? coerceWindow(env && env.DATAPREP_MAX_MODEL_LEN) : null;
+      const overrideActive = Boolean(chatTarget && (chatTarget.viaOverride || chatTarget.model));
+      let servedWindowTokens = overrideActive ? null : coerceWindow(env && env.DATAPREP_MAX_MODEL_LEN);
       if (servedWindowTokens === null) {
         const probeRemainingMs = deadline - Date.now();
         if (probeRemainingMs < MIN_ATTEMPT_BUDGET_MS) return budgetExhaustedResult(allTags.length);
@@ -1430,6 +1442,9 @@ function createFrontmatterService(deps) {
           servedWindowTokens = null;
         }
       }
+      if (servedWindowTokens === null && sameDeploymentEndpoint) {
+        servedWindowTokens = coerceWindow(env && env.DATAPREP_MAX_MODEL_LEN);
+      }
       if (servedWindowTokens === null) {
         const unvalidated = allTags.map(({ tag }) => ({ tag, reason: 'window_unknown' }));
         span.setAttribute('okf.inconsistencies', 0);
@@ -1444,22 +1459,32 @@ function createFrontmatterService(deps) {
       const separator = '\n\n---\n\n';
       const fitSample = (k) => {
         const candidateMaxTokens = Math.min(1024, Math.max(256, k * 40));
-        const room = tokenWindow - instructionTokens - candidateMaxTokens;
-        const budget = Math.min(VALIDATE_SAMPLE_CHARS, Math.floor(room / VALIDATE_TOKENS_PER_CHAR));
-        if (budget <= 0) return null;
-        const headers = sampleCandidates.slice(0, k).map((_, i) => `[chunk ${i + 1}]\n`);
-        const headersLen = headers.reduce((sum, header) => sum + header.length, 0);
-        const separatorsLen = Math.max(0, k - 1) * separator.length;
-        const bodiesRoom = budget - headersLen - separatorsLen;
-        if (bodiesRoom < k) return null;
-        const candidatePerBody = Math.floor(bodiesRoom / k);
-        if (candidatePerBody < VALIDATE_MIN_PER_BODY) return null;
+        const roomTokens = tokenWindow - instructionTokens - candidateMaxTokens;
+        if (roomTokens <= 0) return null;
         const sample = sampleCandidates.slice(0, k);
+        const headers = sample.map((_, i) => `[chunk ${i + 1}]\n`);
+        const render = (per) => sample.map((chunk, i) => `${headers[i]}${chunk.text.slice(0, per)}`).join(separator);
+        const maxLen = sample.reduce((max, chunk) => Math.max(max, chunk.text.length), 0);
+        let lo = 1;
+        let hi = maxLen;
+        let best = 0;
+        while (lo <= hi) {
+          const mid = Math.floor((lo + hi) / 2);
+          const text = render(mid);
+          if (text.length <= VALIDATE_SAMPLE_CHARS && estimatePromptTokens(text) <= roomTokens) {
+            best = mid;
+            lo = mid + 1;
+          } else {
+            hi = mid - 1;
+          }
+        }
+        if (best < 1) return null;
+        if (best < maxLen && best < VALIDATE_MIN_PER_BODY) return null;
         return {
           sample,
-          perBody: candidatePerBody,
+          perBody: best,
           maxTokens: candidateMaxTokens,
-          sampleText: sample.map((chunk, i) => `${headers[i]}${chunk.text.slice(0, candidatePerBody)}`).join(separator)
+          sampleText: render(best)
         };
       };
       // Prefer the largest sample whose bodies are fully visible (not cut by

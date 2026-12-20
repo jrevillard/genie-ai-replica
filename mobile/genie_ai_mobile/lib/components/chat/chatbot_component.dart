@@ -3954,12 +3954,15 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                               ),
 
                             // Footer: Confidence & Feedback
-                            // An errored turn carries no queryId (its id
-                            // is the synthetic stream_<ms>), so the
-                            // feedback button could only post a non-query
-                            // id; it also has no confidence to show. The
-                            // web twin gates the same actions on queryId.
-                            if (!isUser && !isErrored)
+                            // An errored turn with no queryId has nothing
+                            // to report: its id is the synthetic
+                            // stream_<ms>, it carries no confidence, and
+                            // the feedback button below needs a query id
+                            // anyway. A restored answer is not errored and
+                            // keeps its confidence/verdict facts even
+                            // without a queryId.
+                            if (!isUser &&
+                                (!isErrored || msg['queryId'] != null))
                               Padding(
                                 padding: const EdgeInsets.only(
                                   top: DsSpacing.md,
@@ -4030,26 +4033,30 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                                           ),
                                         ),
                                       ),
-                                    // Feedback Button
-                                    Tooltip(
-                                      message: tr('feedback.title'),
-                                      child: InkWell(
-                                        onTap: () => _openFeedbackDialog(msg),
-                                        borderRadius: BorderRadius.circular(
-                                          DsRadii.lg,
-                                        ),
-                                        child: Padding(
-                                          padding: const EdgeInsets.all(
-                                            DsSpacing.xs,
+                                    // Feedback Button: offered only when
+                                    // there is a query to attach it to
+                                    // (the POST's own predicate, and the
+                                    // web twin's gate).
+                                    if (msg['queryId'] != null)
+                                      Tooltip(
+                                        message: tr('feedback.title'),
+                                        child: InkWell(
+                                          onTap: () => _openFeedbackDialog(msg),
+                                          borderRadius: BorderRadius.circular(
+                                            DsRadii.lg,
                                           ),
-                                          child: Icon(
-                                            Icons.thumb_up_alt_outlined,
-                                            size: 16,
-                                            color: tokens.fg50,
+                                          child: Padding(
+                                            padding: const EdgeInsets.all(
+                                              DsSpacing.xs,
+                                            ),
+                                            child: Icon(
+                                              Icons.thumb_up_alt_outlined,
+                                              size: 16,
+                                              color: tokens.fg50,
+                                            ),
                                           ),
                                         ),
                                       ),
-                                    ),
                                   ],
                                 ),
                               ),

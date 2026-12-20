@@ -8,17 +8,23 @@ import 'package:http/http.dart' as http;
 
 import '../helpers/chatbot_harness.dart';
 
-// #3036: the confidence/feedback footer used to render on every non-user
-// bubble, errored answers included. An errored answer carries no queryId
-// (its id is the synthetic stream_<ms>), so the feedback button could only
-// post a non-query id and the backend rejected it. The footer now follows
-// the web twin's gate: no footer on an errored answer.
+// #3036: the feedback button used to render on every non-user bubble. It
+// falls back to the bubble id, so a bubble with no server query id (the
+// welcome bubble, an in-flight placeholder, an errored answer whose id is
+// the synthetic stream_<ms>) posts a non-query id and the backend rejects
+// it. The button now follows the web twin's gate: it renders only when the
+// message carries a real queryId. An errored answer with no query id also
+// renders no footer at all.
 
 /// The turn-stream mock: answers the stream route with [streamStatus] or
 /// with the test's [controller], and serves the conversation/message
 /// writes a send chains.
 class _FooterStreamMockClient extends QuickHelpTreeMockClient {
-  _FooterStreamMockClient(super.tree, {this.streamStatus = 200, this.controller});
+  _FooterStreamMockClient(
+    super.tree, {
+    this.streamStatus = 200,
+    this.controller,
+  });
 
   final int streamStatus;
   final StreamController<Uint8List>? controller;
@@ -27,7 +33,9 @@ class _FooterStreamMockClient extends QuickHelpTreeMockClient {
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     if (request.url.path.endsWith('/api/queries/stream')) {
       if (streamStatus != 200) {
-        return httpResponseJson(<String, dynamic>{'message': 'boom'}, streamStatus);
+        return httpResponseJson(<String, dynamic>{
+          'message': 'boom',
+        }, streamStatus);
       }
       return http.StreamedResponse(
         controller!.stream,
@@ -86,22 +94,6 @@ void main() {
   /// Types one question and sends it. The Quick Help overlay opens by
   /// default and sits over the composer, so it is dismissed with the card
   /// tap first (the plain card installs the scope, it never auto-sends).
-  /// The bubble container of the bot message that holds [child]. The
-  /// welcome bubble is another bot bubble carrying the same footer, so an
-  /// unscoped icon finder would count its thumb too.
-  Finder botBubbleHolding(Finder child) => find
-      .ancestor(
-        of: child,
-        matching: find.byWidgetPredicate(
-          (w) =>
-              w.key is ValueKey<String> &&
-              (w.key! as ValueKey<String>).value.startsWith(
-                'message-bubble-bot-',
-              ),
-        ),
-      )
-      .first;
-
   Future<void> sendQuestion(WidgetTester tester, String text) async {
     if (tester.any(find.text('Births Card'))) {
       await tester.tap(find.text('Births Card'));
@@ -112,30 +104,34 @@ void main() {
     await tester.pump();
   }
 
-  testWidgets(
-    'a turn that never opened hides the feedback footer',
-    (tester) async {
-      final mock = _FooterStreamMockClient(tree, streamStatus: 500);
-      await mount(tester, mock);
-      await sendQuestion(tester, 'permit question');
-      await tester.pumpAndSettle();
+  testWidgets('the welcome bubble offers no feedback button', (tester) async {
+    final mock = _FooterStreamMockClient(tree, streamStatus: 500);
+    await mount(tester, mock);
 
-      // The failure bubble exists (its Retry proves it), and the footer's
-      // feedback button is not offered on it.
-      final bubble = botBubbleHolding(find.text('Retry'));
-      expect(
-        find.descendant(
-          of: bubble,
-          matching: find.byIcon(Icons.thumb_up_alt_outlined),
-        ),
-        findsNothing,
-      );
-    },
-  );
+    // The welcome bubble is the transcript's opening bot bubble, and its
+    // id is the local 'welcome' — there is no query to attach feedback to.
+    expect(
+      find.byKey(const ValueKey('message-bubble-bot-welcome')),
+      findsOneWidget,
+    );
+    expect(find.byIcon(Icons.thumb_up_alt_outlined), findsNothing);
+  });
 
-  testWidgets('a mid-stream failure hides the feedback footer', (
+  testWidgets('a turn that never opened hides the feedback footer', (
     tester,
   ) async {
+    final mock = _FooterStreamMockClient(tree, streamStatus: 500);
+    await mount(tester, mock);
+    await sendQuestion(tester, 'permit question');
+    await tester.pumpAndSettle();
+
+    // The failure bubble exists (its Retry proves it), and no bubble
+    // offers the footer's feedback button.
+    expect(find.text('Retry'), findsOneWidget);
+    expect(find.byIcon(Icons.thumb_up_alt_outlined), findsNothing);
+  });
+
+  testWidgets('a mid-stream failure hides the feedback footer', (tester) async {
     final controller = StreamController<Uint8List>();
     final mock = _FooterStreamMockClient(tree, controller: controller);
     await mount(tester, mock);
@@ -146,18 +142,18 @@ void main() {
         {'type': 'chunk', 'content': 'partial answer'},
       ]),
     );
+    // The in-flight placeholder carries no queryId yet (the done frame
+    // stamps it): no thumb while the answer streams.
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('partial answer'), findsOneWidget);
+    expect(find.byIcon(Icons.thumb_up_alt_outlined), findsNothing);
+
     controller.addError(Exception('transport died'));
     await tester.pumpAndSettle();
 
-    expect(find.text('partial answer'), findsOneWidget);
-    final bubble = botBubbleHolding(find.text('Retry'));
-    expect(
-      find.descendant(
-        of: bubble,
-        matching: find.byIcon(Icons.thumb_up_alt_outlined),
-      ),
-      findsNothing,
-    );
+    expect(find.text('Retry'), findsOneWidget);
+    expect(find.byIcon(Icons.thumb_up_alt_outlined), findsNothing);
   });
 
   testWidgets('a completed answer keeps the feedback footer', (tester) async {
@@ -174,15 +170,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // The positive control: the same finder the failure scenarios assert
-    // absent does find the footer on a settled answer.
-    final bubble = botBubbleHolding(find.text('the answer'));
-    expect(
-      find.descendant(
-        of: bubble,
-        matching: find.byIcon(Icons.thumb_up_alt_outlined),
-      ),
-      findsOneWidget,
-    );
+    // The positive control: the same finder the other scenarios assert
+    // absent finds exactly the settled answer's footer (the welcome
+    // bubble's is gone).
+    expect(find.text('the answer'), findsOneWidget);
+    expect(find.byIcon(Icons.thumb_up_alt_outlined), findsOneWidget);
   });
 }

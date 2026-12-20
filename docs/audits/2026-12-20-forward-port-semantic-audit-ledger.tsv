@@ -394,7 +394,7 @@ components/gov-chat-frontend	components/gov-chat-frontend/src/services/crawlerTo
 components/gov-chat-frontend	components/gov-chat-frontend/src/services/databaseOperationsService.js	no-overlap: both sides identical, merged keeps it		
 components/gov-chat-frontend	components/gov-chat-frontend/src/services/documentFileService.js	reviewed: no functional conflict		
 components/gov-chat-frontend	components/gov-chat-frontend/src/services/evalContextService.js	no-overlap: both sides identical, merged keeps it		
-components/gov-chat-frontend	components/gov-chat-frontend/src/services/faqService.js	flag: benign-choice	benign-choice	main's translateMarkdown superseded by okfTranslationService.translateFaq (dk caller switched)
+components/gov-chat-frontend	components/gov-chat-frontend/src/services/faqService.js	flag: benign-choice	benign-choice	main's translateMarkdown superseded by okfTranslationService.translateFaq (the only caller switched)
 components/gov-chat-frontend	components/gov-chat-frontend/src/services/fileService.js	no-overlap: both sides identical, merged keeps it		
 components/gov-chat-frontend	components/gov-chat-frontend/src/services/frontmatterService.js	no-overlap: both sides identical, merged keeps it		
 components/gov-chat-frontend	components/gov-chat-frontend/src/services/headTestService.js	no-overlap: both sides identical, merged keeps it		
@@ -517,16 +517,16 @@ components/okf-server	components/okf-server/services/llm-curation-service.js	rev
 components/okf-server	components/okf-server/services/llm-window.js	reviewed: no functional conflict		
 components/okf-server	components/okf-server/services/model-config-service.js	reviewed: no functional conflict		
 components/okf-server	components/okf-server/services/pii-service.js	reviewed: no functional conflict		
-components/okf-server	components/okf-server/services/producer-service.js	flag: latent wrong-behaviour	latent wrong-behaviour	dead legacy shim: requires ../config (prd had it, main moved it to src/host/config.js) and ./concept-splitter (already absent at prd); unreachable from src/host/main.js
-components/okf-server	components/okf-server/services/ragas-suite-service.js	flag: latent wrong-behaviour	latent wrong-behaviour	dead legacy shim: 7 requires of modules main moved; several already absent at prd; unreachable from src/host/main.js
+components/okf-server	components/okf-server/services/producer-service.js	flag: latent wrong-behaviour	latent wrong-behaviour	dead legacy shim: requires ../config and ./concept-splitter, present at prd and moved by main (src/host/config.js, src/domain/concept-split/); absent at merged; unreachable from src/host/main.js
+components/okf-server	components/okf-server/services/ragas-suite-service.js	flag: latent wrong-behaviour	latent wrong-behaviour	dead legacy shim: 9 requires of modules present at prd and moved by main; absent at merged; unreachable from src/host/main.js
 components/okf-server	components/okf-server/services/repository-service.js	reviewed: no functional conflict		
 components/okf-server	components/okf-server/services/retrieval-config-service.js	reviewed: no functional conflict		
 components/okf-server	components/okf-server/services/safe-frontmatter.js	reviewed: no functional conflict		
 components/okf-server	components/okf-server/services/scope-authz-service.js	no-overlap: both sides identical, merged keeps it		
 components/okf-server	components/okf-server/services/service-token.js	reviewed: no functional conflict		
 components/okf-server	components/okf-server/services/studio-draft-service.js	reviewed: no functional conflict		
-components/okf-server	components/okf-server/services/topic-link-authoring-service.js	flag: latent wrong-behaviour	latent wrong-behaviour	dead legacy shim: 4 requires of modules main moved; unreachable from src/host/main.js
-components/okf-server	components/okf-server/services/validation-service.js	flag: latent wrong-behaviour	latent wrong-behaviour	dead legacy shim: ../lib/concept-meta-loader moved by main (already absent at prd); unreachable
+components/okf-server	components/okf-server/services/topic-link-authoring-service.js	flag: latent wrong-behaviour	latent wrong-behaviour	dead legacy shim: 4 requires of modules present at prd and moved by main; absent at merged; unreachable from src/host/main.js
+components/okf-server	components/okf-server/services/validation-service.js	flag: latent wrong-behaviour	latent wrong-behaviour	dead legacy shim: ../lib/concept-meta-loader present at prd and moved by main; absent at merged; unreachable
 components/okf-server	components/okf-server/services/version-service.js	no-overlap: both sides identical, merged keeps it		
 components/okf-server	components/okf-server/services/vllm-model-cache.js	reviewed: no functional conflict		
 components/okf-server	components/okf-server/src/adapters/README.md	no-overlap: both sides identical, merged keeps it		
@@ -637,21 +637,21 @@ deploy	deploy/ansible/templates/env.j2	reviewed: no functional conflict
 deploy	deploy/demo-seed/README.md	no-overlap: both sides identical, merged keeps it		
 deploy	deploy/demo-seed/genie-demo-seed.py	reviewed: no functional conflict		
 (root)	docker-compose.yaml	reviewed: no functional conflict		
-docs/site	docs/UPGRADE.md	reviewed: no functional conflict		
-docs/site	docs/adr/0001-gitlab-registry-build-scan-pipeline.md	no-overlap: both sides identical, merged keeps it		
-docs/site	docs/adr/okf-045-no-transparent-database-driver.md	no-overlap: both sides identical, merged keeps it		
-docs/site	docs/charts/helm-charts-design.md	no-overlap: both sides identical, merged keeps it		
-docs/site	docs/presentations/genie-ai-overview/src/build_deck.py	reviewed: no functional conflict		
-docs/site	docs/presentations/v2.0.0-release.md	no-overlap: both sides identical, merged keeps it		
-docs/site	docs/security/cve-triage-2026q3.md	reviewed: no functional conflict		
-docs/site	docs/superpowers/plans/2026-10-16-issue-1090-tracing-gaps.md	no-overlap: both sides identical, merged keeps it		
-docs/site	docs/superpowers/plans/2026-12-07-bff-hexagonal-mr1-skeleton.md	no-overlap: both sides identical, merged keeps it		
-docs/site	docs/superpowers/plans/2026-12-14-okf-server-hexagonal-mr2-repository.md	flag: benign-choice	benign-choice	doc only: main's line kept
-docs/site	docs/superpowers/specs/2026-10-16-issue-1090-tracing-gaps-design.md	no-overlap: both sides identical, merged keeps it		
-docs/site	docs/superpowers/specs/2026-10-16-theme-runtime-config-design.md	no-overlap: both sides identical, merged keeps it		
-docs/site	docs/superpowers/specs/2026-12-07-bff-hexagonal-refactor-design.md	no-overlap: both sides identical, merged keeps it		
-docs/site	docs/superpowers/specs/2026-12-07-bff-hexagonal-refactor-design.md.worker-process.md	no-overlap: both sides identical, merged keeps it		
-docs/site	docs/superpowers/specs/2026-12-14-okf-server-hexagonal-design.md	flag: benign-choice	benign-choice	doc only: main's revision kept, prd's later #2902 revisions absent
+docs	docs/UPGRADE.md	reviewed: no functional conflict		
+docs	docs/adr/0001-gitlab-registry-build-scan-pipeline.md	no-overlap: both sides identical, merged keeps it		
+docs	docs/adr/okf-045-no-transparent-database-driver.md	no-overlap: both sides identical, merged keeps it		
+docs	docs/charts/helm-charts-design.md	no-overlap: both sides identical, merged keeps it		
+docs	docs/presentations/genie-ai-overview/src/build_deck.py	reviewed: no functional conflict		
+docs	docs/presentations/v2.0.0-release.md	no-overlap: both sides identical, merged keeps it		
+docs	docs/security/cve-triage-2026q3.md	reviewed: no functional conflict		
+docs	docs/superpowers/plans/2026-10-16-issue-1090-tracing-gaps.md	no-overlap: both sides identical, merged keeps it		
+docs	docs/superpowers/plans/2026-12-07-bff-hexagonal-mr1-skeleton.md	no-overlap: both sides identical, merged keeps it		
+docs	docs/superpowers/plans/2026-12-14-okf-server-hexagonal-mr2-repository.md	flag: benign-choice	benign-choice	doc only: main's line kept
+docs	docs/superpowers/specs/2026-10-16-issue-1090-tracing-gaps-design.md	no-overlap: both sides identical, merged keeps it		
+docs	docs/superpowers/specs/2026-10-16-theme-runtime-config-design.md	no-overlap: both sides identical, merged keeps it		
+docs	docs/superpowers/specs/2026-12-07-bff-hexagonal-refactor-design.md	no-overlap: both sides identical, merged keeps it		
+docs	docs/superpowers/specs/2026-12-07-bff-hexagonal-refactor-design.md.worker-process.md	no-overlap: both sides identical, merged keeps it		
+docs	docs/superpowers/specs/2026-12-14-okf-server-hexagonal-design.md	flag: benign-choice	benign-choice	doc only: main's revision kept, prd's later #2902 revisions absent
 (root)	env	reviewed: no functional conflict		
 genie-ai-overlay	genie-ai-overlay/chatqna/Dockerfile-chatqna_genie-ai	reviewed: no functional conflict		
 genie-ai-overlay	genie-ai-overlay/chatqna/README.md	no-overlap: both sides identical, merged keeps it		
@@ -697,17 +697,17 @@ mobile	mobile/genie_ai_mobile/test/services/http/timeout_client_test.dart	no-ove
 scripts	scripts/build-openapi-spec.js	reviewed: no functional conflict		
 scripts	scripts/ci/config-parity-allowlist.json	reviewed: no functional conflict		
 scripts	scripts/ci/render-guards-check.sh	reviewed: no functional conflict		
-docs/site	site/content/en/docs/architecture/architecture.md	no-overlap: both sides identical, merged keeps it		
-docs/site	site/content/en/docs/configure/okf-variables.md	no-overlap: both sides identical, merged keeps it		
-docs/site	site/content/en/docs/contribute/how-to-mr.md	no-overlap: both sides identical, merged keeps it		
-docs/site	site/content/en/docs/get-started/quickstart-contributor.md	no-overlap: both sides identical, merged keeps it		
-docs/site	site/content/en/docs/observe/alerting.md	no-overlap: both sides identical, merged keeps it		
-docs/site	site/content/en/docs/operate/okf-large-repositories.md	reviewed: no functional conflict		
-docs/site	site/content/en/docs/operate/tracing-howto.md	no-overlap: both sides identical, merged keeps it		
-docs/site	site/content/en/docs/rag-pipeline/choosing-models.md	no-overlap: both sides identical, merged keeps it		
-docs/site	site/content/en/docs/rag-pipeline/streaming-translation.md	reviewed: no functional conflict		
-docs/site	site/content/en/docs/reference/api-contracts.md	reviewed: no functional conflict		
-docs/site	site/content/en/docs/reference/env-vars.md	reviewed: no functional conflict		
+site	site/content/en/docs/architecture/architecture.md	no-overlap: both sides identical, merged keeps it		
+site	site/content/en/docs/configure/okf-variables.md	no-overlap: both sides identical, merged keeps it		
+site	site/content/en/docs/contribute/how-to-mr.md	no-overlap: both sides identical, merged keeps it		
+site	site/content/en/docs/get-started/quickstart-contributor.md	no-overlap: both sides identical, merged keeps it		
+site	site/content/en/docs/observe/alerting.md	no-overlap: both sides identical, merged keeps it		
+site	site/content/en/docs/operate/okf-large-repositories.md	reviewed: no functional conflict		
+site	site/content/en/docs/operate/tracing-howto.md	no-overlap: both sides identical, merged keeps it		
+site	site/content/en/docs/rag-pipeline/choosing-models.md	no-overlap: both sides identical, merged keeps it		
+site	site/content/en/docs/rag-pipeline/streaming-translation.md	reviewed: no functional conflict		
+site	site/content/en/docs/reference/api-contracts.md	reviewed: no functional conflict		
+site	site/content/en/docs/reference/env-vars.md	reviewed: no functional conflict		
 tests	tests/config-validator/__tests__/config-validation.test.js	reviewed: no functional conflict		
 tests	tests/config-validator/__tests__/route-knob-parity.test.js	reviewed: no functional conflict		
 tests	tests/config-validator/validators/js-files.js	reviewed: no functional conflict		

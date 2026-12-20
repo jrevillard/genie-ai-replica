@@ -2237,6 +2237,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         'errorKey': _failureErrorKey(e),
       });
     });
+    _scrollToBottom();
     _releaseStreamingState();
     NotificationService.error(_failureMessage(e));
   }
@@ -2517,8 +2518,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       });
 
       _scrollToBottom();
-      _updateQuickHelpVisibility();
-      widget.onRelatedDocumentsUpdate(_relatedDocuments);
+      try {
+        _updateQuickHelpVisibility();
+      } finally {
+        widget.onRelatedDocumentsUpdate(_relatedDocuments);
+      }
     } catch (e) {
       if (!mounted || turn == null || !_messages.contains(turn)) return;
       if (!answerCommitted) _failOpenTurn(e);
@@ -2542,6 +2546,15 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       error is LanguageRefusal && error.code == unsupportedLanguageCode
       ? 'chatbot.unsupportedLanguage'
       : 'chatbot.processingError';
+
+  /// The text a message shows the reader: its body, or the localized
+  /// caption when an errored answer carries only its `errorKey`.
+  String _visibleContentOf(Map<String, dynamic> msg) {
+    final String content = msg['content']?.toString() ?? '';
+    if (content.trim().isNotEmpty) return content;
+    final key = msg['errorKey'];
+    return key is String ? tr(key) : '';
+  }
 
   /// The identity a citation row is deduplicated by.
   ///
@@ -3336,7 +3349,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     for (final msg in _messages) {
       final bool isUser = msg['role'] == 'user';
       final String sender = isUser ? "You" : "Genie";
-      final String content = msg['content'] ?? '';
+      final String content = _visibleContentOf(msg);
       if (content.trim().isEmpty) continue;
 
       final PdfColor bgColor = isUser
@@ -3436,7 +3449,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       // Skip system/welcome messages if desired, or keep them all
       final String role = msg['role'] == 'user' ? "Me" : "Genie";
       // Share visible content
-      final String content = msg['content'] ?? "";
+      final String content = _visibleContentOf(msg);
 
       // clear formatting for cleaner text sharing if needed
       buffer.writeln("*$role*: $content\n");

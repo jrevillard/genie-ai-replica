@@ -14,6 +14,7 @@ const { runInBackgroundSpan } = require('../../../shared-lib/tracing-background'
 const { logger } = require('../../../shared-lib');
 const { isValidDateStr } = require('../../domain/security/path-sanitizer');
 const { assertPort } = require('../../domain/port-check');
+const { PORT_MEMBERS: LOG_READER_MEMBERS } = require('./../../ports/log-reader');
 
 // Canonical log-type patterns used by `_getLogsSummaryFromVL()` to
 // project a summary rollup. Hoisted to module scope so the constant
@@ -163,7 +164,7 @@ class LogsService {
    * @param {Object} connector - the victorialogs log-reader adapter
    */
   setLogReader(connector) {
-    assertPort(connector, 'log-reader', ['getClient', 'setClient']);
+    assertPort(connector, 'log-reader', LOG_READER_MEMBERS);
     this.logReader = connector;
   }
 

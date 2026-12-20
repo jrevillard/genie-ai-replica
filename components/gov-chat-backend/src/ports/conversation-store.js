@@ -140,7 +140,7 @@
 // The member names of this port, frozen data. The connector implements them
 // and every consumer imports this one list: the port is the reference for its
 // own contract, never the adapter.
-const CONVERSATION_STORE_METHODS = Object.freeze([
+const PORT_MEMBERS = Object.freeze([
   'findConversationDetail',
   'findConversationMessages',
   'findQueryOwner',
@@ -187,4 +187,4 @@ const CONVERSATION_STORE_METHODS = Object.freeze([
   'deleteConversationGraph'
 ]);
 
-module.exports = { CONVERSATION_STORE_METHODS };
+module.exports = { PORT_MEMBERS };

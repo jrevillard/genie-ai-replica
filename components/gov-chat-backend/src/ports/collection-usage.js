@@ -9,4 +9,6 @@
 //   whose figures cannot be decoded rejects, naming the collection.
 //
 // Implemented by the arangodb connector; injected by the host.
-module.exports = {};
+const PORT_MEMBERS = Object.freeze(['summarizeCollectionUsage']);
+
+module.exports = { PORT_MEMBERS };

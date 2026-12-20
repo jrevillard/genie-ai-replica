@@ -4,8 +4,8 @@ const { logger, dbService } = require('../../../shared-lib');
 const { NotFoundError, isNotFound } = require('../../domain/errors');
 const { assertPort } = require('../../domain/port-check');
 const { JIT_PROTECTED_FIELDS, RESET_PRESERVED_FIELDS, GOV_PROFILE_SECTIONS } = require('../../domain/user/jit-fields');
-
-const FILE_STORE_METHODS = ['read', 'write', 'removeUserFiles'];
+const { PORT_MEMBERS: FILE_STORE_MEMBERS } = require('./../../ports/file-store');
+const { PORT_MEMBERS: USER_PROFILE_STORE_MEMBERS } = require('./../../ports/user-profile-store');
 
 class UserProfileService {
   constructor({ fileStore = null, profileStore = null } = {}) {
@@ -23,8 +23,8 @@ class UserProfileService {
       fs.mkdirSync(this.uploadDir, { recursive: true });
       logger.info('UserProfileService.created_upload_dir', { path: this.uploadDir });
     }
-    if (this.fileStore) assertPort(this.fileStore, 'fileStore', FILE_STORE_METHODS);
-    if (this.profileStore) assertPort(this.profileStore, 'profileStore', ['resetProfileKeeping']);
+    if (this.fileStore) assertPort(this.fileStore, 'file-store', FILE_STORE_MEMBERS);
+    if (this.profileStore) assertPort(this.profileStore, 'user-profile-store', USER_PROFILE_STORE_MEMBERS);
     logger.info('UserProfileService.initialized');
   }
 
@@ -36,8 +36,8 @@ class UserProfileService {
    * @param {Object} deps.profileStore - the arangodb user-profile-store adapter
    */
   setConnectors({ fileStore, profileStore }) {
-    assertPort(fileStore, 'fileStore', FILE_STORE_METHODS);
-    assertPort(profileStore, 'profileStore', ['resetProfileKeeping']);
+    assertPort(fileStore, 'file-store', FILE_STORE_MEMBERS);
+    assertPort(profileStore, 'user-profile-store', USER_PROFILE_STORE_MEMBERS);
     this.fileStore = fileStore;
     this.profileStore = profileStore;
   }

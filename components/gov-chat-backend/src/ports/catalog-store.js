@@ -57,4 +57,23 @@
 //   Removes a service and every row and edge that hangs off it, in one transaction; returns the removed document. Rejects with the domain 404 when the service is absent.
 //
 // Implemented by adapters/arangodb/catalog-store.
-module.exports = {};
+const PORT_MEMBERS = Object.freeze([
+  'saveCategoryTranslations',
+  'saveServiceTranslations',
+  'findCategory',
+  'findService',
+  'findCategoryTranslations',
+  'findServiceTranslations',
+  'listCategoriesWithServices',
+  'listAdminCategoriesWithServices',
+  'findCategoryWithServices',
+  'searchCategoriesAndServices',
+  'deleteCategoryGraph',
+  'deleteServiceGraph',
+  'appendCategory',
+  'appendService',
+  'renameCategory',
+  'renameService'
+]);
+
+module.exports = { PORT_MEMBERS };

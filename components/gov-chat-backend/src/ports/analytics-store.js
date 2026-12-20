@@ -38,4 +38,15 @@
 //
 // Implemented by the arangodb connector; injected by the host.
 //   A record without period or startDate carries no identity: it is appended, never updated.
-module.exports = {};
+const PORT_MEMBERS = Object.freeze([
+  'countUniqueUsers',
+  'listCategorySatisfaction',
+  'listQueryActivityByBucket',
+  'probe',
+  'summarizeDashboard',
+  'findMonthlyRecord',
+  'saveRecord',
+  'averageResponseTime'
+]);
+
+module.exports = { PORT_MEMBERS };

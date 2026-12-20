@@ -9,6 +9,8 @@ const { UnsupportedLanguageError } = require('../../domain/translation/unsupport
 const { languageForLog } = require('../../domain/translation/language-log');
 const { normalizeRequestedLanguage } = require('../../domain/translation/language-request');
 const { BACKEND_DECISION, decideBackend } = require('../../domain/translation/backend-selection');
+const { PORT_MEMBERS: CACHE_CLIENT_MEMBERS } = require('./../../ports/cache-client');
+const { PORT_MEMBERS: TRANSLATION_MEMBERS } = require('./../../ports/translation');
 
 // The connector/backend classes are injected by the composition root
 // (main.js) via setAdapterDeps. A class is injected rather than an instance
@@ -43,21 +45,11 @@ const translationBackend = process.env.TRANSLATION_BACKEND || 'auto';
 // yes on every deployment and make the rule unsatisfiable.
 const gpuNodeHost = process.env.GPU_NODE_HOST || '';
 
-// The members a backend implements (src/ports/translation.js is the prose
-// contract). Exported so the port test iterates the SAME list instead of
-// restating it.
-const BACKEND_PORT_MEMBERS = ['init', 'translate', 'getLanguageCode', 'getSupportedLanguages', 'getBackendInfo'];
-
-// Exported so a port test iterates the same list.
-// The members this consumer needs: the port's get/set plus `on`, because a
-// driver 'error' event with no listener kills the process.
-const CACHE_PORT_MEMBERS = ['get', 'set', 'on'];
-
 // The check runs BEFORE the backend's own init (a CPU model load takes
 // minutes): a connector missing a member is a code defect, and it must not
 // pay the load first.
 async function startBackend(backend) {
-  assertPort(backend, 'translation', BACKEND_PORT_MEMBERS);
+  assertPort(backend, 'translation', TRANSLATION_MEMBERS);
   await backend.init();
   return backend;
 }
@@ -113,7 +105,7 @@ class TranslationService {
     this.cacheClient = adapterDeps().createRedisCacheClient();
     // The port's surface; `on`/`options` are the concrete adapter's extras
     // this transitional wiring still reads.
-    assertPort(this.cacheClient, 'cache-client', CACHE_PORT_MEMBERS);
+    assertPort(this.cacheClient, 'cache-client', CACHE_CLIENT_MEMBERS);
     logger.info(
       `[TRANSLATION-CONFIG] Cache connecting to Redis at ${this.cacheClient.options?.host}:${this.cacheClient.options?.port}`
     );
@@ -769,5 +761,3 @@ class TranslationService {
 
 // Export singleton instance
 module.exports = new TranslationService();
-module.exports.BACKEND_PORT_MEMBERS = BACKEND_PORT_MEMBERS;
-module.exports.CACHE_PORT_MEMBERS = CACHE_PORT_MEMBERS;

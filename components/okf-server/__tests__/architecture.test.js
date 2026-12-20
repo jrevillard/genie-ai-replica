@@ -6,11 +6,19 @@
 // okf-server starts as the WHOLE legacy tree, so the allowlist seeds
 // non-empty (the BFF's gate was committed with its migration complete —
 // its empty lists are the FINAL state, not a template).
+//
+// Every load shape is read from the AST (espree, already a dependency via
+// eslint), never from a regex over raw text: static `import`/`export
+// from`, dynamic `import()`, aliased `require`, parenthesized callees and
+// escaped specifiers are all the same edge to the rules below. A specifier
+// the parser cannot read as a literal is not guessed at: it is reported by
+// dynamicRequires().
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const espree = require('espree');
 
-const ROOT = path.resolve(__dirname, '..');
+const ROOT = fs.realpathSync(path.resolve(__dirname, '..'));
 
 // Legacy areas not yet migrated into src/. One line per area; each line is
 // removed by the MR that migrates it. Empty is the final state.
@@ -29,8 +37,11 @@ const LEGACY_ALLOWLIST = [
 // test_architecture.py, whose ratchet pins a module-level importer set by
 // equality; here it is the legacy targets a connector reaches.)
 const KNOWN_ADAPTER_IMPORTERS = [];
-// C4 ratchet: host -> legacy edges that exist today, one per line, each
-// removed by the MR that migrates the target. Equality-pinned like C3.
+// C4 ratchet: host -> out-of-src edges that exist today, one per line, each
+// removed by the MR that migrates the target. Equality-pinned like C3. The
+// rule reports EVERY in-tree target outside src/ (not only allowlisted legacy
+// areas): a host module reaching a new root directory is a violation, not a
+// silent pass.
 const KNOWN_HOST_LEGACY_IMPORTS = [
   // The host move's own edges onto the unmigrated services area — the
   // ratchet shrinks as the deferred-leaf wave dissolves them.
@@ -39,7 +50,9 @@ const KNOWN_HOST_LEGACY_IMPORTS = [
 ];
 // Non-literal requires (deliberate plugin-style loading of routes and
 // services by name) that exist under src today, one file per line. Shrinks
-// only: convert a loader to a static map and remove its line.
+// only: convert a loader to a static map and remove its line. Also carries a
+// file that loads through a shape the rules cannot follow (createRequire,
+// Module._load) and a src/ entry whose real path escapes src/.
 const KNOWN_DYNAMIC_REQUIRES = [];
 // C3-P ratchet: the packages each adapter tool directory imports today,
 // equality-pinned like KNOWN_ADAPTER_IMPORTERS. Every shared-lib spelling
@@ -60,22 +73,77 @@ const KNOWN_ADAPTER_PACKAGES = {
   'adapters/zip': ['adm-zip']
 };
 
+// Domain purity: a domain never touches the process environment, the
+// database, the network, the ambient clock/random/timers, or the console.
+// These are RATCHETS, equality-pinned per file and shrunk by the work that
+// removes each use (the store-port work for D-DB, injected clocks for
+// D-CLOCK): a new hit in a listed file, or any hit in a file not listed,
+// goes red. An empty map is the final state.
+const PURITY_RULES = ['D-ENV', 'D-DB', 'D-NET', 'D-CLOCK', 'D-CONSOLE'];
+const DOMAIN_PURITY_RATCHET = {
+  'D-ENV': {},
+  'D-DB': {
+    'src/domain/head-suite/service.js': 67,
+    'src/domain/head-test/service.js': 6,
+    'src/domain/lifecycle/service.js': 18,
+    'src/domain/llm-curation/service.js': 12,
+    'src/domain/producer-documents/service.js': 4,
+    'src/domain/ragas/attribution.js': 2,
+    'src/domain/ragas/suite.js': 59,
+    'src/domain/validation/service.js': 4
+  },
+  'D-NET': {
+    'src/domain/model-config/service.js': 1,
+    'src/domain/ragas/suite.js': 1
+  },
+  'D-CLOCK': {
+    'src/domain/access/holders.js': 1,
+    'src/domain/backing-file/service.js': 1,
+    'src/domain/bundle-export/service.js': 2,
+    'src/domain/concept-dedup/service.js': 2,
+    'src/domain/crawl-conversion/service.js': 8,
+    'src/domain/edge/service.js': 1,
+    'src/domain/evaluation-context/service.js': 3,
+    'src/domain/frontmatter/service.js': 10,
+    'src/domain/head-suite/service.js': 10,
+    'src/domain/head-test/service.js': 1,
+    'src/domain/import/job-registry.js': 2,
+    'src/domain/import/keyed-gate.js': 3,
+    'src/domain/ingest/service.js': 5,
+    'src/domain/keycloak-access/service.js': 1,
+    'src/domain/lifecycle/service.js': 1,
+    'src/domain/model-config/adaptive-llm-call.js': 2,
+    'src/domain/model-config/llm-window-service.js': 1,
+    'src/domain/model-config/service.js': 11,
+    'src/domain/model-config/vllm-model-cache.js': 1,
+    'src/domain/pii/service.js': 28,
+    'src/domain/producer-documents/service.js': 8,
+    'src/domain/ragas/suite.js': 8,
+    'src/domain/repository/service.js': 5,
+    'src/domain/retrieval-config/service.js': 1,
+    'src/domain/studio-draft/service.js': 2,
+    'src/domain/topic-link/service.js': 13,
+    'src/domain/validation/service.js': 1,
+    'src/domain/version/service.js': 5
+  },
+  'D-CONSOLE': {}
+};
+
 const SKIP = new Set(['node_modules', 'coverage', 'coverage-json', 'logs', 'reports']);
 const SOURCE_EXT = /\.(js|cjs|mjs)$/;
-// the shared-lib spec spelling, wherever it appears (the Dockerfile's shared-lib
-// is a logical module, not a filesystem path)
-const SHARED_LIB_RE = /(^|\/)shared(-lib|\/lib)(\/|$)/;
 
 // ancestors: the realpath chain of the directories being descended, so a
 // symlink loop (revisiting an ancestor) stops while a diamond (two links to
-// the same directory) still walks the second branch.
+// the same directory) still walks the second branch. Entries are reported by
+// their REAL path: a symlink is a spelling of a location, never a zone of its
+// own, so a file linked into domain/ from adapters/ is judged as an adapter.
 function walk(dir, ancestors = new Set()) {
   if (!fs.existsSync(dir)) return [];
   const real = fs.realpathSync(dir);
   if (ancestors.has(real)) return [];
   const chain = new Set(ancestors).add(real);
-  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
-    const full = path.join(dir, e.name);
+  return fs.readdirSync(real, { withFileTypes: true }).flatMap((e) => {
+    const full = path.join(real, e.name);
     let st;
     try {
       st = fs.statSync(full); // follows symlinks: a linked file is still a file
@@ -83,61 +151,202 @@ function walk(dir, ancestors = new Set()) {
       return [];
     }
     if (st.isDirectory()) return SKIP.has(e.name) ? [] : walk(full, chain);
-    return st.isFile() && SOURCE_EXT.test(e.name) ? [full] : [];
+    return st.isFile() && SOURCE_EXT.test(e.name) ? [fs.realpathSync(full)] : [];
   });
 }
 
-// Conservative comment stripper: whole-line and block comments that START a
-// line. Only those are removed: a `/*` inside a string literal ('SELECT /*
-// note') is not a comment opener, and stripping from it would swallow every
-// following line, a real require included (the silent-pass class). A require
-// left inside a comment then counts as an import: a false violation, never
-// a silent pass.
-function stripComments(code) {
-  return code.replace(/^\s*\/\*[\s\S]*?\*\//gm, '').replace(/^\s*\/\/.*$/gm, '');
+// Parse one source file. .mjs is a module, .cjs a script, and a plain .js is
+// tried as a script first (CommonJS, top-level return) then as a module
+// (static import/export). A file that parses as neither fails the gate loudly:
+// an unreadable file is exactly the silent pass this gate exists to prevent.
+function parse(file, code) {
+  const body = code.replace(/^#!.*/, '');
+  const modes = file.endsWith('.mjs') ? ['module'] : file.endsWith('.cjs') ? ['script'] : ['script', 'module'];
+  let lastError;
+  for (const sourceType of modes) {
+    try {
+      return espree.parse(body, { ecmaVersion: 'latest', sourceType, loc: true, range: true });
+    } catch (e) {
+      lastError = e;
+    }
+  }
+  throw new Error(`architecture gate cannot parse ${file}: ${lastError.message}`);
+}
+
+// Generic ESTree traversal: every node with a string `type`, children found by
+// walking the object's own fields (loc/range excluded).
+function walkAst(node, visit) {
+  if (!node || typeof node.type !== 'string') return;
+  visit(node);
+  for (const [key, value] of Object.entries(node)) {
+    if (key === 'loc' || key === 'range') continue;
+    if (Array.isArray(value)) value.forEach((child) => walkAst(child, visit));
+    else if (value && typeof value.type === 'string') walkAst(value, visit);
+  }
+}
+
+// The string value of a literal specifier: a plain string literal, or a
+// template literal with no interpolation (`require(`./x`)`).
+function literalString(node) {
+  if (!node) return null;
+  if (node.type === 'Literal' && typeof node.value === 'string') return node.value;
+  if (node.type === 'TemplateLiteral' && node.expressions.length === 0) return node.quasis[0].value.cooked;
+  return null;
+}
+
+// the shared-lib spec spelling, wherever it appears (the Dockerfile's shared-lib
+// is a logical module, not a filesystem path). Matched on the NORMALIZED
+// specifier: `shared-lib/../adapters/x` is a path to adapters/x, not a
+// shared-lib import, and must not hide behind the segment.
+const SHARED_LIB_RE = /(^|\/)shared(-lib|\/lib)(\/|$)/;
+function isSharedLibSpec(spec) {
+  return SHARED_LIB_RE.test(path.posix.normalize(spec.replace(/\\/g, '/')));
+}
+
+// Resolve a specifier to an in-tree path, or null for a package / shared-lib.
+// Absolute specifiers are edges too (a host module can name an adapter by
+// absolute path); path.resolve normalizes `a/../b` and the platform's
+// separators away.
+function resolveSpec(file, spec) {
+  if (isSharedLibSpec(spec)) return null;
+  if (spec.startsWith('.')) return path.resolve(path.dirname(file), spec);
+  if (path.isAbsolute(spec)) return path.resolve(spec);
+  return null;
+}
+
+// Domain purity counters: one increment per syntactic hit of a rule.
+function countPurity(node, inc) {
+  if (node.type === 'MemberExpression' && !node.computed && node.object.type === 'Identifier') {
+    const obj = node.object.name;
+    const prop = node.property.name;
+    if (obj === 'process' && (prop === 'env' || prop === 'argv')) inc('D-ENV');
+    if (obj === 'console') inc('D-CONSOLE');
+    if (obj === 'Date' && prop === 'now') inc('D-CLOCK');
+    if (obj === 'Math' && prop === 'random') inc('D-CLOCK');
+    if (obj === 'crypto' && prop === 'randomUUID') inc('D-CLOCK');
+  }
+  if (node.type === 'CallExpression') {
+    const callee = node.callee;
+    if (callee.type === 'Identifier') {
+      if (callee.name === 'getDb') inc('D-DB');
+      if (callee.name === 'fetch') inc('D-NET');
+      if (callee.name === 'setTimeout' || callee.name === 'setInterval' || callee.name === 'setImmediate')
+        inc('D-CLOCK');
+    }
+    if (
+      callee.type === 'MemberExpression' &&
+      !callee.computed &&
+      callee.object.type === 'Identifier' &&
+      callee.object.name === 'db' &&
+      (callee.property.name === 'query' || callee.property.name === 'collection')
+    ) {
+      inc('D-DB');
+    }
+  }
+  if (node.type === 'NewExpression' && node.callee.type === 'Identifier') {
+    if (node.callee.name === 'Date') inc('D-CLOCK');
+    if (node.callee.name === 'XMLHttpRequest') inc('D-NET');
+  }
 }
 
 function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
-  const src = path.join(root, 'src');
-  const relRoot = (p) => path.relative(root, p).split(path.sep).join('/');
+  const realRoot = fs.realpathSync(root);
+  const src = fs.realpathSync(path.join(realRoot, 'src'));
+  const relRoot = (p) => path.relative(realRoot, p).split(path.sep).join('/');
   const relSrc = (p) => path.relative(src, p).split(path.sep).join('/');
   const inZone = (r, z) => r === z || r.startsWith(z + '/');
   const legacy = allowlist.map((a) => a.replace(/\.js$/, ''));
-
-  function isLegacy(p) {
-    const r = relRoot(p).replace(/\.js$/, '');
-    return legacy.some((a) => r === a || r.startsWith(a + '/'));
-  }
 
   // Every rule reads the same files; one cache per gate instance.
   const scanCache = new Map();
 
   function scan(file) {
     if (scanCache.has(file)) return scanCache.get(file);
-    const code = stripComments(fs.readFileSync(file, 'utf8'));
-    // require() AND the literal import() - a dynamic import is a loading
-    // shape every boundary rule must see, not only the dynamicRequires count.
-    const re = /(?:require|import)\(\s*['"]([^'"]+)['"]\s*\)/g;
-    const imports = [];
-    let m;
-    while ((m = re.exec(code))) {
-      const spec = m[1];
-      // shared-lib is a LOGICAL spec (jest moduleNameMapper; the Dockerfile
-      // copies shared/lib there), never a filesystem path, whatever the
-      // relative prefix resolves to: treat it as a library target (target
-      // null), so R1 catches it in domain/ and the path rules never see it.
-      // The regex deliberately matches any directory named shared/lib.
-      const logical = SHARED_LIB_RE.test(spec);
-      const target = logical
-        ? null
-        : spec.startsWith('.')
-          ? path.resolve(path.dirname(file), spec)
-          : path.isAbsolute(spec)
-            ? spec
-            : null; // null: a bare package spec
-      imports.push({ spec, target });
+    const code = fs.readFileSync(file, 'utf8');
+    const ast = parse(file, code);
+
+    // Aliases of require: `const r = require`, `const r = module.require`,
+    // `const r = require.bind(null)`, and aliases of aliases. A call through
+    // any of them is the same load as a direct require().
+    const requireAliases = new Set(['require']);
+    const declarators = [];
+    walkAst(ast, (n) => {
+      if (n.type === 'VariableDeclarator' && n.id.type === 'Identifier' && n.init) declarators.push(n);
+    });
+    const isRequireRef = (n) => {
+      if (n.type === 'Identifier') return requireAliases.has(n.name);
+      if (n.type === 'MemberExpression' && !n.computed) {
+        if (n.object.type === 'Identifier' && n.object.name === 'module' && n.property.name === 'require') return true;
+        if (n.property.name === 'bind' && n.object.type === 'Identifier' && requireAliases.has(n.object.name))
+          return true;
+      }
+      return false;
+    };
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const d of declarators) {
+        if (requireAliases.has(d.id.name)) continue;
+        if (isRequireRef(d.init)) {
+          requireAliases.add(d.id.name);
+          changed = true;
+        }
+      }
     }
-    const result = { code, imports };
+
+    const imports = [];
+    const dynamic = [];
+    const purity = {};
+    const inc = (rule) => {
+      purity[rule] = (purity[rule] || 0) + 1;
+    };
+    const addEdge = (spec, kind) => imports.push({ spec, kind, target: resolveSpec(file, spec) });
+    const addLoad = (arg, kind) => {
+      const spec = literalString(arg);
+      if (spec === null) dynamic.push(`${kind} with a non-literal specifier`);
+      else addEdge(spec, kind);
+    };
+
+    walkAst(ast, (n) => {
+      countPurity(n, inc);
+      switch (n.type) {
+        case 'ImportDeclaration':
+          addEdge(n.source.value, 'static-import');
+          break;
+        case 'ExportNamedDeclaration':
+        case 'ExportAllDeclaration':
+          if (n.source) addEdge(n.source.value, 'export-from');
+          break;
+        case 'ImportExpression':
+          addLoad(n.source, 'import()');
+          break;
+        case 'CallExpression': {
+          const c = n.callee;
+          if (c.type === 'Identifier' && requireAliases.has(c.name)) addLoad(n.arguments[0], 'require()');
+          else if (c.type === 'Import') addLoad(n.arguments[0], 'import()');
+          else if (c.type === 'MemberExpression' && !c.computed) {
+            if (c.object.type === 'Identifier' && c.object.name === 'module' && c.property.name === 'require') {
+              addLoad(n.arguments[0], 'module.require()');
+            } else if (
+              c.property.name === '_load' &&
+              ((c.object.type === 'Identifier' && c.object.name === 'Module') ||
+                (c.object.type === 'MemberExpression' &&
+                  c.object.object.type === 'Identifier' &&
+                  c.object.object.name === 'module' &&
+                  c.object.property.name === 'constructor'))
+            ) {
+              dynamic.push('Module._load');
+            }
+          }
+          break;
+        }
+        case 'Identifier':
+          // createRequire() mints a require the rules cannot follow.
+          if (n.name === 'createRequire') dynamic.push('createRequire');
+          break;
+      }
+    });
+
+    const result = { code, ast, imports, dynamic: [...new Set(dynamic)], purity };
     scanCache.set(file, result);
     return result;
   }
@@ -146,6 +355,7 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
   function c1() {
     const v = [];
     for (const file of walk(path.join(src, 'domain'))) {
+      if (!inZone(relSrc(file), 'domain')) continue; // a symlink is judged where it really lives
       for (const { spec, target } of scan(file).imports) {
         if (target === null) continue;
         const r = relSrc(target);
@@ -163,6 +373,7 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
   function r1() {
     const v = [];
     for (const file of walk(path.join(src, 'domain'))) {
+      if (!inZone(relSrc(file), 'domain')) continue;
       for (const { spec, target } of scan(file).imports) {
         // scan() leaves a package or a shared-lib spec (any spelling) with
         // no in-tree target; domain/ may depend on neither.
@@ -178,6 +389,7 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
   function c2() {
     const v = [];
     for (const file of walk(path.join(src, 'ports'))) {
+      if (!inZone(relSrc(file), 'ports')) continue;
       for (const { spec, target } of scan(file).imports) {
         if (target === null) {
           v.push(`${relRoot(file)} -> ${spec}`);
@@ -190,11 +402,12 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
     return v;
   }
 
-  // C3: an adapter imports only ports/ and its own tool directory.
+  // C3: an adapter imports only ports/, domain/ and its own tool directory.
   function c3() {
     const v = [];
     const adapters = path.join(src, 'adapters');
     for (const file of walk(adapters)) {
+      if (!inZone(relSrc(file), 'adapters')) continue;
       const parts = path.relative(adapters, file).split(path.sep);
       // A file directly under adapters/ has no tool directory of its own:
       // only ports/ is legal for it.
@@ -216,13 +429,14 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
     const out = {};
     const adapters = path.join(src, 'adapters');
     for (const file of walk(adapters)) {
+      if (!inZone(relSrc(file), 'adapters')) continue;
       const parts = path.relative(adapters, file).split(path.sep);
       // a root-level adapter file has no tool dir: it rides a synthetic key
       // so its packages are pinned too (it may reach ports/ and nothing else).
       const key = parts.length > 1 ? `adapters/${parts[0]}` : 'adapters/·root';
       const set = new Set(out[key] || []);
       for (const { spec, target } of scan(file).imports) {
-        if (SHARED_LIB_RE.test(spec)) set.add('shared-lib');
+        if (isSharedLibSpec(spec)) set.add('shared-lib');
         else if (target === null && !spec.startsWith('.')) set.add(spec);
       }
       out[key] = [...set].sort();
@@ -236,7 +450,7 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
   function adapterLegacyEdges() {
     const out = new Set();
     for (const edge of c3()) {
-      // Same normalization as isLegacy: the target is extensionless — a
+      // The target is normalized like the allowlist entries: extensionless — a
       // require spelled WITH .js resolves to a target carrying the
       // extension, and without this strip it matched no allowlist line
       // (the ratchet was a dead end for that spelling).
@@ -248,30 +462,36 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
     return out;
   }
 
-  // C4: host reaches legacy only through the listed edges (the ratchet
-  // shrinks only; equality is asserted by the test).
+  // C4: host reaches anything outside src/ only through the listed edges.
+  // Every in-tree target outside src/ is reported (a new root area is a
+  // violation, not a silent pass); the ratchet decides which are known.
   function c4() {
     const v = [];
+    const srcPrefix = src + path.sep;
     for (const file of walk(path.join(src, 'host'))) {
+      if (!inZone(relSrc(file), 'host')) continue;
       for (const { target } of scan(file).imports) {
-        if (target !== null && isLegacy(target)) {
-          v.push(`${relRoot(file)} -> ${relRoot(target)}`);
-        }
+        if (target === null) continue;
+        const rel = path.relative(realRoot, target);
+        if (rel.startsWith('..') || path.isAbsolute(rel)) continue; // outside the component
+        if (target === src || target.startsWith(srcPrefix)) continue; // inside src/
+        v.push(`${relRoot(file)} -> ${relRoot(target)}`);
       }
     }
     return [...new Set(v)].sort();
   }
 
-  // A non-literal require (variable or template) is invisible to the rules.
+  // A load shape the literal-only rules cannot see: a non-literal specifier,
+  // createRequire/Module._load, or a src/ file whose real location escapes
+  // src/ (a symlink smuggling a file into a zone).
   function dynamicRequires() {
     const v = [];
     for (const file of walk(src)) {
-      const { code, imports } = scan(file);
-      // import( is a loading shape the literal-spec scan cannot see (it
-      // only reads require('...')); counting it here keeps any loader
-      // under src/ loud instead of invisible to every rule.
-      const calls = (code.match(/(?:require|import)\s*\(/g) || []).length;
-      if (calls !== imports.length) v.push(relRoot(file));
+      if (relSrc(file).startsWith('..')) {
+        v.push(relRoot(file));
+        continue;
+      }
+      if (scan(file).dynamic.length) v.push(relRoot(file));
     }
     return v;
   }
@@ -281,11 +501,14 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
   // is still evaluating reads an undefined member. C4 covers the other
   // direction (host -> legacy); this is the reverse one. Equality-pinned by
   // the test: the ceiling shim's LAZY delegation is the only edge today.
+  // Specifiers are compared RESOLVED: `./`, a `.js` suffix and `a/../b`
+  // spellings are the same edge.
   function serviceBarrelEdges() {
     const v = [];
-    for (const file of walk(path.join(root, 'services'))) {
-      for (const { spec } of scan(file).imports) {
-        if (/(?:^|\/)src\/host\/composition$/.test(spec)) v.push(relRoot(file));
+    const barrel = path.join(src, 'host', 'composition');
+    for (const file of walk(path.join(realRoot, 'services'))) {
+      for (const { target } of scan(file).imports) {
+        if (target !== null && target.replace(/\.(js|cjs|mjs)$/, '') === barrel) v.push(relRoot(file));
       }
     }
     return [...new Set(v)].sort();
@@ -299,26 +522,186 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
   function portMembers() {
     const v = [];
     const portDir = path.join(src, 'ports');
-    const portFiles = fs.readdirSync(portDir).filter((f) => f.endsWith('.js'));
-    for (const f of portFiles) {
-      const code = fs.readFileSync(path.join(portDir, f), 'utf8');
-      const listMatch = code.match(/const PORT_MEMBERS = \[([^\]]*)\]/);
-      if (!code.includes('PORT_MEMBERS') || !listMatch) {
-        v.push('ports/' + f + ' (no exported PORT_MEMBERS)');
-      } else if (!/\S/.test(listMatch[1])) {
-        v.push('ports/' + f + ' (EMPTY PORT_MEMBERS list)');
-      }
+    const portFiles = walk(portDir);
+    const portNames = new Set();
+    for (const file of portFiles) {
+      const name = path
+        .relative(portDir, file)
+        .split(path.sep)
+        .join('/')
+        .replace(/\.(js|cjs|mjs)$/, '');
+      portNames.add(name);
+      const { ast } = scan(file);
+      let declared = false;
+      let empty = false;
+      let exported = false;
+      walkAst(ast, (n) => {
+        if (n.type === 'VariableDeclarator' && n.id.type === 'Identifier' && n.id.name === 'PORT_MEMBERS') {
+          // `[...]` or `Object.freeze([...])` - either spelling owns the list.
+          const frozen =
+            n.init &&
+            n.init.type === 'CallExpression' &&
+            n.init.callee.type === 'MemberExpression' &&
+            n.init.callee.object.name === 'Object' &&
+            n.init.callee.property.name === 'freeze' &&
+            n.init.arguments[0] &&
+            n.init.arguments[0].type === 'ArrayExpression';
+          const list = n.init && n.init.type === 'ArrayExpression' ? n.init : frozen ? n.init.arguments[0] : null;
+          if (list) {
+            declared = true;
+            if (list.elements.length === 0) empty = true;
+          }
+        }
+        if (n.type === 'AssignmentExpression') {
+          const left = n.left;
+          const right = n.right;
+          const isExportsObject =
+            left.type === 'MemberExpression' &&
+            left.object.type === 'Identifier' &&
+            left.object.name === 'module' &&
+            left.property.name === 'exports';
+          if (isExportsObject) {
+            if (right.type === 'Identifier' && right.name === 'PORT_MEMBERS') exported = true;
+            if (right.type === 'ObjectExpression') {
+              for (const p of right.properties) {
+                if (
+                  p.type === 'SpreadElement' &&
+                  p.argument.type === 'Identifier' &&
+                  p.argument.name === 'PORT_MEMBERS'
+                )
+                  exported = true;
+                if (
+                  p.type === 'Property' &&
+                  !p.computed &&
+                  (p.key.name === 'PORT_MEMBERS' || p.key.value === 'PORT_MEMBERS')
+                )
+                  exported = true;
+              }
+            }
+          }
+          const isExportsMember =
+            left.type === 'MemberExpression' &&
+            left.property.name === 'PORT_MEMBERS' &&
+            ((left.object.type === 'Identifier' && left.object.name === 'exports') ||
+              (left.object.type === 'MemberExpression' &&
+                left.object.object.type === 'Identifier' &&
+                left.object.object.name === 'module' &&
+                left.object.property.name === 'exports'));
+          if (isExportsMember) exported = true;
+        }
+        if (n.type === 'ExportNamedDeclaration') {
+          if (
+            n.declaration &&
+            n.declaration.declarations &&
+            n.declaration.declarations.some((d) => d.id.name === 'PORT_MEMBERS')
+          )
+            exported = true;
+          if (n.specifiers && n.specifiers.some((s) => s.exported.name === 'PORT_MEMBERS')) exported = true;
+        }
+      });
+      const label = 'ports/' + name + '.js';
+      if (!declared || !exported) v.push(`${label} (no exported PORT_MEMBERS)`);
+      else if (empty) v.push(`${label} (EMPTY PORT_MEMBERS list)`);
     }
-    const portNames = new Set(portFiles.map((f) => f.replace(/\.js$/, '')));
+
     for (const file of walk(src)) {
-      const { code } = scan(file);
-      const re = /assertPort\([^,]+,\s*'([^']+)',\s*(\[[^\]]*\])/g;
-      let m;
-      while ((m = re.exec(code))) {
-        if (portNames.has(m[1])) v.push(relRoot(file) + " (assertPort '" + m[1] + "' carries an inline list)");
+      if (relSrc(file).startsWith('..')) continue;
+      const { ast } = scan(file);
+      const assertNames = new Set(['assertPort']);
+      const portBindings = new Map(); // local identifier -> port name it was imported from
+      const declarators = [];
+      walkAst(ast, (n) => {
+        if (n.type === 'VariableDeclarator' && n.init) declarators.push(n);
+      });
+      const portNameOf = (requireCall) => {
+        if (
+          !requireCall ||
+          requireCall.type !== 'CallExpression' ||
+          requireCall.callee.type !== 'Identifier' ||
+          requireCall.callee.name !== 'require'
+        ) {
+          return null;
+        }
+        const spec = literalString(requireCall.arguments[0]);
+        if (spec === null) return null;
+        const target = resolveSpec(file, spec);
+        if (target === null) return null;
+        const rel = path.relative(portDir, target);
+        if (rel.startsWith('..') || path.isAbsolute(rel)) return null;
+        return rel
+          .split(path.sep)
+          .join('/')
+          .replace(/\.(js|cjs|mjs)$/, '');
+      };
+      for (let changed = true; changed;) {
+        changed = false;
+        for (const d of declarators) {
+          if (d.id.type === 'Identifier') {
+            const init = d.init;
+            const isAssert =
+              (init.type === 'Identifier' && assertNames.has(init.name)) ||
+              (init.type === 'MemberExpression' && !init.computed && init.property.name === 'assertPort');
+            if (isAssert && !assertNames.has(d.id.name)) {
+              assertNames.add(d.id.name);
+              changed = true;
+            }
+          }
+          if (d.id.type === 'ObjectPattern') {
+            for (const p of d.id.properties) {
+              if (p.type !== 'Property' || !p.value || p.value.type !== 'Identifier') continue;
+              const key = p.key.name || p.key.value;
+              if (key === 'assertPort') assertNames.add(p.value.name);
+              if (key === 'PORT_MEMBERS') {
+                const port = portNameOf(d.init);
+                if (port) portBindings.set(p.value.name, port);
+              }
+            }
+          }
+        }
+      }
+      for (const d of declarators) {
+        if (
+          d.id.type === 'Identifier' &&
+          d.init.type === 'MemberExpression' &&
+          !d.init.computed &&
+          d.init.property.name === 'PORT_MEMBERS'
+        ) {
+          const port = portNameOf(d.init.object);
+          if (port) portBindings.set(d.id.name, port);
+        }
+      }
+      walkAst(ast, (n) => {
+        if (n.type !== 'CallExpression') return;
+        const c = n.callee;
+        const isAssert =
+          (c.type === 'Identifier' && assertNames.has(c.name)) ||
+          (c.type === 'MemberExpression' && !c.computed && c.property.name === 'assertPort');
+        if (!isAssert || n.arguments.length < 3) return;
+        const label = literalString(n.arguments[1]);
+        if (!label || !portNames.has(label)) return;
+        const arg = n.arguments[2];
+        if (arg.type !== 'Identifier') {
+          v.push(`${relRoot(file)} (assertPort '${label}' carries an inline list)`);
+        } else if (portBindings.get(arg.name) !== label) {
+          v.push(`${relRoot(file)} (assertPort '${label}' passes '${arg.name}', not that port's PORT_MEMBERS)`);
+        }
+      });
+    }
+    return [...new Set(v)].sort();
+  }
+
+  // Domain purity ratchet: per rule, per file counts, equality-pinned.
+  function domainPurity() {
+    const out = {};
+    for (const rule of PURITY_RULES) out[rule] = {};
+    for (const file of walk(path.join(src, 'domain'))) {
+      if (!inZone(relSrc(file), 'domain')) continue;
+      const counts = scan(file).purity;
+      for (const rule of PURITY_RULES) {
+        if (counts[rule]) out[rule][relRoot(file)] = counts[rule];
       }
     }
-    return v.sort();
+    return out;
   }
 
   return {
@@ -332,6 +715,7 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
     adapterPackages,
     serviceBarrelEdges,
     portMembers,
+    domainPurity,
     scan
   };
 }
@@ -341,7 +725,7 @@ const gate = makeGate(ROOT);
 // A temporary project carrying one planted violation per rule (and a legal
 // import per rule that must NOT be flagged).
 function fixture(files) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'okf-gate-'));
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'okf-gate-')));
   for (const [p, content] of Object.entries(files)) {
     const full = path.join(dir, p);
     fs.mkdirSync(path.dirname(full), { recursive: true });
@@ -395,7 +779,7 @@ describe('architecture: import boundaries', () => {
     expect([...edges].sort()).toEqual([...KNOWN_ADAPTER_IMPORTERS].sort());
   });
 
-  test('C4: host reaches legacy only through the ratchet', () => {
+  test('C4: host reaches out-of-src only through the ratchet', () => {
     expect([...gate.c4()].sort()).toEqual([...KNOWN_HOST_LEGACY_IMPORTS].sort());
   });
 
@@ -407,6 +791,10 @@ describe('architecture: import boundaries', () => {
     expect(gate.dynamicRequires().sort()).toEqual([...KNOWN_DYNAMIC_REQUIRES].sort());
   });
 
+  test('D-*: domain purity ratchet', () => {
+    expect(gate.domainPurity()).toEqual(DOMAIN_PURITY_RATCHET);
+  });
+
   test('R1 flags shared-lib in domain under a relative spelling', () => {
     // scan() classifies shared-lib as a logical spec (target null) whatever
     // the prefix resolves to; C1 skips it, so R1 must not.
@@ -415,6 +803,22 @@ describe('architecture: import boundaries', () => {
       const g = makeGate(dir);
       expect(g.r1()).toEqual(['src/domain/a.js -> ../../shared-lib']);
       expect(g.c1()).toEqual([]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('a shared-lib segment cannot hide a real path (normalized before classification)', () => {
+    // `shared-lib/../adapters/x` IS adapters/x: the segment is normalized away
+    // before the logical-spec test, so C1 judges the real target.
+    const dir = fixture({
+      'src/domain/a.js': "require('../shared-lib/../adapters/x');\n",
+      'src/adapters/x.js': ''
+    });
+    try {
+      const g = makeGate(dir);
+      expect(g.c1()).toEqual(['src/domain/a.js -> src/adapters/x']);
+      expect(g.r1()).toEqual([]);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -449,6 +853,22 @@ describe('architecture: import boundaries', () => {
       expect(g.adapterLegacyEdges().has('src/adapters/arangodb/x.js -> config.js')).toBe(true);
       // services/ is allowlisted, index (extensionless for index.js) must be too.
       expect(g.c4().length).toBe(2);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('C4 reports an out-of-src target outside the legacy allowlist', () => {
+    // A host module reaching a new root area (scripts/) is an edge the old
+    // allowlist-only rule never saw.
+    const dir = fixture({
+      'src/host/h.js': "require('../../scripts/tool');\nrequire('../../services/legacy');\n",
+      'scripts/tool.js': '',
+      'services/legacy.js': ''
+    });
+    try {
+      const g = makeGate(dir, ['services']);
+      expect(g.c4()).toEqual(['src/host/h.js -> scripts/tool', 'src/host/h.js -> services/legacy']);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -489,11 +909,11 @@ describe('architecture: import boundaries', () => {
   });
 
   test('a NON-literal dynamic import() loader under src is reported', () => {
-    // A literal import('./plugin') is now scanned like a require (it is a
-    // real edge, judged by the boundary rules). A COMPUTED specifier is
-    // invisible to every rule - it must go loud here instead of passing
-    // silently (a loader that escapes every rule is the worst outcome this
-    // file exists to prevent).
+    // A literal import('./plugin') is scanned like a require (it is a real
+    // edge, judged by the boundary rules). A COMPUTED specifier is invisible
+    // to every rule - it must go loud here instead of passing silently (a
+    // loader that escapes every rule is the worst outcome this file exists to
+    // prevent).
     const dir = fixture({
       'src/host/h.js': "async function load(name) { return import('./' + name); }\n"
     });
@@ -519,13 +939,90 @@ describe('architecture: import boundaries', () => {
     }
   });
 
+  test('static ESM import and export-from are edges too', () => {
+    const dir = fixture({
+      'src/domain/a.js': "import x from '../adapters/x';\nexport * from '../host/h';\nimport y from 'lodash';\n",
+      'src/adapters/x.js': '',
+      'src/host/h.js': ''
+    });
+    try {
+      const g = makeGate(dir);
+      expect(g.c1().sort()).toEqual(['src/domain/a.js -> src/adapters/x', 'src/domain/a.js -> src/host/h']);
+      expect(g.r1()).toEqual(['src/domain/a.js -> lodash']);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('aliased, parenthesized and escaped require spellings are the same edge', () => {
+    const dir = fixture({
+      'src/host/h.js': [
+        'const r = require;',
+        'const s = r;',
+        "s('../../services/one');",
+        "(require)('../../services/two');",
+        "require /* note */ ('../../services/three');",
+        "require('../\\x70orts/p');",
+        "module.require('../../services/four');"
+      ].join('\n'),
+      'services/one.js': '',
+      'services/two.js': '',
+      'services/three.js': '',
+      'services/four.js': '',
+      'src/ports/p.js': ''
+    });
+    try {
+      const g = makeGate(dir, ['services']);
+      expect(g.c4().sort()).toEqual([
+        'src/host/h.js -> services/four',
+        'src/host/h.js -> services/one',
+        'src/host/h.js -> services/three',
+        'src/host/h.js -> services/two'
+      ]);
+      expect(g.dynamicRequires()).toEqual([]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('createRequire and Module._load are loud, not invisible', () => {
+    const dir = fixture({
+      'src/host/a.js': "const { createRequire } = require('module');\nconst r = createRequire(__filename);\n",
+      'src/host/b.js': "Module._load('./x');\n",
+      'src/host/c.js': "module.constructor._load('./x');\n"
+    });
+    try {
+      expect(makeGate(dir).dynamicRequires().sort()).toEqual(['src/host/a.js', 'src/host/b.js', 'src/host/c.js']);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('a symlinked file is judged where it really lives', () => {
+    const dir = fixture({
+      'src/adapters/real.js': "require('../adapters/sibling');\n",
+      'src/adapters/sibling.js': ''
+    });
+    try {
+      fs.mkdirSync(path.join(dir, 'src', 'domain'), { recursive: true });
+      fs.symlinkSync(path.join(dir, 'src', 'adapters', 'real.js'), path.join(dir, 'src', 'domain', 'linked.js'));
+      const g = makeGate(dir);
+      // Legal for an adapter (its own tool dir), illegal for a domain file: an
+      // empty C1 proves the link is judged at its real location.
+      expect(g.c1()).toEqual([]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test('H1: only the composition roots (main.js + the D1 barrel) require src/adapters', () => {
     // The composition root is the ONE place that builds connectors. A host
     // module that requires an adapter directly bypasses it (and, before this
     // rule, nothing over the use-case services said so).
     const offendersIn = (g, root) => {
-      const host = path.join(root, 'src', 'host');
-      const adapters = path.join(root, 'src', 'adapters');
+      const real = fs.realpathSync(root);
+      const host = path.join(real, 'src', 'host');
+      const adapters = path.join(real, 'src', 'adapters');
       // D4: composition.js is the per-service composition root — the barrel
       // composes the dissolved dedup/rename stores itself. main.js stays the
       // app-boot root. Anything else under src/host is an offender.
@@ -540,7 +1037,9 @@ describe('architecture: import boundaries', () => {
         for (const { spec, target } of g.scan(file).imports) {
           if (target === null) continue;
           if (target === adapters || target.startsWith(adapters + path.sep)) {
-            offenders.push(`${path.relative(root, file)} -> ${spec}`);
+            // Forward slashes on every platform: the message is compared to an
+            // expectation, and path.relative yields backslashes on Windows.
+            offenders.push(`${path.relative(real, file).split(path.sep).join('/')} -> ${spec}`);
           }
         }
       }
@@ -563,9 +1062,18 @@ describe('architecture: import boundaries', () => {
 
   test('S1: the services/ barrel edges are exactly the wired shim set', () => {
     expect(gate.serviceBarrelEdges()).toEqual(['services/authz-resolver-service.js']);
-    const dir = fixture({ 'services/other.js': "require('../src/host/composition');\n" });
+    const dir = fixture({
+      'src/host/composition.js': '',
+      'services/other.js': "require('../src/host/composition');\n",
+      'services/third.js': "require('../src/host/./composition.js');\n",
+      'services/fourth.js': "require('../src/host/x/../composition');\n"
+    });
     try {
-      expect(makeGate(dir).serviceBarrelEdges()).toEqual(['services/other.js']);
+      expect(makeGate(dir).serviceBarrelEdges()).toEqual([
+        'services/fourth.js',
+        'services/other.js',
+        'services/third.js'
+      ]);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
@@ -573,28 +1081,79 @@ describe('architecture: import boundaries', () => {
 
   test('PORT_MEMBERS: every port exports its list; no inline assertPort lists', () => {
     expect(gate.portMembers()).toEqual([]);
-    // planted: a port WITHOUT the export + a consumer asserting an INLINE
-    // list — both must be flagged; the legal import+identifier shape must not be.
+    // planted: a port WITHOUT the export, an EMPTY list, a commented-out list,
+    // a nested port directory, and consumers passing an inline list / a
+    // non-literal expression / an aliased call / an identifier from elsewhere.
+    // The legal import+identifier shape must not be flagged.
     const dir = fixture({
       'src/ports/aa-store.js': 'module.exports = {};\n',
       'src/ports/cc-store.js': 'const PORT_MEMBERS = [];\nmodule.exports = { PORT_MEMBERS };\n',
+      'src/ports/dd-store.js': "// const PORT_MEMBERS = ['one'];\nmodule.exports = {};\n",
+      'src/ports/ff-store.js': "const PORT_MEMBERS = ['one'];\n",
+      'src/ports/sub/ee-store.js': 'module.exports = {};\n',
+      'src/ports/bb-store.js': 'const PORT_MEMBERS = ["one", \'two\'];\nmodule.exports = { PORT_MEMBERS };\n',
       'src/domain/aa/service.js': [
         "const { assertPort } = require('../../domain/port-check');",
-        "assertPort(x, 'aa-store', ['one', 'two']);"
+        "assertPort(x, 'aa-store', ['one', 'two']);",
+        "assertPort(x, 'cc-store', ['one'].concat(['two']));",
+        'const ap = assertPort;',
+        "ap(x, 'aa-store', ['one']);",
+        "const localList = ['one'];",
+        "assertPort(x, 'bb-store', localList);"
       ].join('\n'),
       'src/domain/bb/service.js': [
         "const { assertPort } = require('../../domain/port-check');",
         "const { PORT_MEMBERS } = require('../../ports/bb-store');",
         "assertPort(y, 'bb-store', PORT_MEMBERS);"
-      ].join('\n'),
-      'src/ports/bb-store.js': "const PORT_MEMBERS = ['one', 'two'];\nmodule.exports = { PORT_MEMBERS };\n"
+      ].join('\n')
     });
     try {
       expect(makeGate(dir).portMembers().sort()).toEqual([
         'ports/aa-store.js (no exported PORT_MEMBERS)',
         'ports/cc-store.js (EMPTY PORT_MEMBERS list)',
-        "src/domain/aa/service.js (assertPort 'aa-store' carries an inline list)"
+        'ports/dd-store.js (no exported PORT_MEMBERS)',
+        'ports/ff-store.js (no exported PORT_MEMBERS)',
+        'ports/sub/ee-store.js (no exported PORT_MEMBERS)',
+        "src/domain/aa/service.js (assertPort 'aa-store' carries an inline list)",
+        "src/domain/aa/service.js (assertPort 'bb-store' passes 'localList', not that port's PORT_MEMBERS)",
+        "src/domain/aa/service.js (assertPort 'cc-store' carries an inline list)"
       ]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('D-* rules detect planted violations and leave legal shapes alone', () => {
+    const dir = fixture({
+      'src/domain/a.js': [
+        'const mode = process.env.MODE;',
+        'const db = getDb();',
+        'db.query("SELECT 1");',
+        'db.collection("x");',
+        'const t = Date.now();',
+        'const d = new Date();',
+        'const r = Math.random();',
+        'const u = crypto.randomUUID();',
+        'setTimeout(() => {}, 1);',
+        'setInterval(() => {}, 1);',
+        'setImmediate(() => {});',
+        'fetch("http://x");',
+        'const req = new XMLHttpRequest();',
+        'console.log("x");'
+      ].join('\n'),
+      'src/domain/b.js': [
+        '// deps are injected: the domain reads no ambient source',
+        'function use(deps) { return deps.env.MODE + deps.clock.now() + deps.db.find(); }'
+      ].join('\n')
+    });
+    try {
+      expect(makeGate(dir).domainPurity()).toEqual({
+        'D-ENV': { 'src/domain/a.js': 1 },
+        'D-DB': { 'src/domain/a.js': 3 },
+        'D-NET': { 'src/domain/a.js': 2 },
+        'D-CLOCK': { 'src/domain/a.js': 7 },
+        'D-CONSOLE': { 'src/domain/a.js': 1 }
+      });
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

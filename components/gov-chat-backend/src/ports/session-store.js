@@ -33,4 +33,15 @@
 // need the full id.
 //
 // Implemented by the arangodb connector; injected by the host.
-module.exports = {};
+const PORT_MEMBERS = Object.freeze([
+  'findActiveSession',
+  'findUserSessions',
+  'findExpiredSessions',
+  'findSession',
+  'endSession',
+  'removeUserSessionLinks',
+  'removeSessionQueryLinks',
+  'sessionStatistics'
+]);
+
+module.exports = { PORT_MEMBERS };

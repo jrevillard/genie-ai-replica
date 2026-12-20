@@ -3,8 +3,11 @@ const os = require('os');
 const fs = require('fs').promises;
 const path = require('path');
 const { assertPort } = require('../../domain/port-check');
-
-const USER_DIRECTORY_METHODS = ['countUsers', 'countNewUsersInLastMonth', 'listRecentlyUpdatedUsers', 'searchUsers'];
+const { PORT_MEMBERS: ACTIVE_USERS_MEMBERS } = require('./../../ports/active-users');
+const { PORT_MEMBERS: ANALYTICS_STORE_MEMBERS } = require('./../../ports/analytics-store');
+const { PORT_MEMBERS: COLLECTION_USAGE_MEMBERS } = require('./../../ports/collection-usage');
+const { PORT_MEMBERS: LOG_READER_MEMBERS } = require('./../../ports/log-reader');
+const { PORT_MEMBERS: USER_DIRECTORY_MEMBERS } = require('./../../ports/user-directory');
 
 // #1151: ONE fleet list for every VL service.name filter — verified against
 // docker-compose.yaml’s service BLOCK names (what the fluentd label forwards
@@ -34,13 +37,11 @@ class AdminDashboardService {
     this.userDirectory = userDirectory;
     this.analyticsStore = analyticsStore;
     this.logReader = logReader;
-    if (this.collectionUsage) assertPort(this.collectionUsage, 'collection-usage', ['summarizeCollectionUsage']);
-    if (this.activeUsers)
-      assertPort(this.activeUsers, 'active-users', ['countUniqueActiveUsers', 'countActiveUsersInLastDay']);
-    if (this.userDirectory) assertPort(this.userDirectory, 'user-directory', USER_DIRECTORY_METHODS);
-    if (this.analyticsStore)
-      assertPort(this.analyticsStore, 'analytics-store', ['findMonthlyRecord', 'saveRecord', 'averageResponseTime']);
-    if (this.logReader) assertPort(this.logReader, 'log-reader', ['getClient']);
+    if (this.collectionUsage) assertPort(this.collectionUsage, 'collection-usage', COLLECTION_USAGE_MEMBERS);
+    if (this.activeUsers) assertPort(this.activeUsers, 'active-users', ACTIVE_USERS_MEMBERS);
+    if (this.userDirectory) assertPort(this.userDirectory, 'user-directory', USER_DIRECTORY_MEMBERS);
+    if (this.analyticsStore) assertPort(this.analyticsStore, 'analytics-store', ANALYTICS_STORE_MEMBERS);
+    if (this.logReader) assertPort(this.logReader, 'log-reader', LOG_READER_MEMBERS);
     this.resourceUsageMonitor = new ResourceUsageMonitor();
     this.logsService = null;
     this.securityScanService = null;
@@ -51,11 +52,11 @@ class AdminDashboardService {
    * @param {Object} deps
    */
   setConnectors({ collectionUsage, activeUsers, userDirectory, analyticsStore, logReader }) {
-    assertPort(collectionUsage, 'collection-usage', ['summarizeCollectionUsage']);
-    assertPort(activeUsers, 'active-users', ['countUniqueActiveUsers', 'countActiveUsersInLastDay']);
-    assertPort(userDirectory, 'user-directory', USER_DIRECTORY_METHODS);
-    assertPort(analyticsStore, 'analytics-store', ['findMonthlyRecord', 'saveRecord', 'averageResponseTime']);
-    assertPort(logReader, 'log-reader', ['getClient']);
+    assertPort(collectionUsage, 'collection-usage', COLLECTION_USAGE_MEMBERS);
+    assertPort(activeUsers, 'active-users', ACTIVE_USERS_MEMBERS);
+    assertPort(userDirectory, 'user-directory', USER_DIRECTORY_MEMBERS);
+    assertPort(analyticsStore, 'analytics-store', ANALYTICS_STORE_MEMBERS);
+    assertPort(logReader, 'log-reader', LOG_READER_MEMBERS);
     this.collectionUsage = collectionUsage;
     this.activeUsers = activeUsers;
     this.userDirectory = userDirectory;

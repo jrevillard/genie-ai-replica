@@ -3,13 +3,6 @@ const { assertPort } = require('../../domain/port-check');
 
 // The analytics-store port members this consumer uses (src/ports/analytics-store.js
 // is the contract). A connector missing one is a code defect, not a runtime case.
-const ANALYTICS_STORE_METHODS = [
-  'countUniqueUsers',
-  'listCategorySatisfaction',
-  'listQueryActivityByBucket',
-  'probe',
-  'summarizeDashboard'
-];
 const ServiceCategoryService = require('../catalog/service-category-service');
 const {
   SATISFACTION_PERIOD_KEYS,
@@ -17,6 +10,7 @@ const {
   PREVIOUS_PERIOD_KEY,
   SATISFACTION_WEEK_DURATION_MS
 } = require('../../domain/analytics/satisfaction-periods');
+const { PORT_MEMBERS: ANALYTICS_STORE_MEMBERS } = require('./../../ports/analytics-store');
 
 /**
  * Build the five weekly satisfaction periods, most recent first.
@@ -49,7 +43,7 @@ class AnalyticsService {
    * @param {Object} connector - the arangodb analytics-store adapter
    */
   setAnalyticsStore(connector) {
-    assertPort(connector, 'analyticsStore connector', ANALYTICS_STORE_METHODS);
+    assertPort(connector, 'analytics-store', ANALYTICS_STORE_MEMBERS);
     this.analyticsStore = connector;
   }
 

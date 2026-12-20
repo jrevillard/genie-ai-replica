@@ -3,10 +3,10 @@
 const { assertPort } = require('../../../domain/port-check');
 const userProvisioningService = require('../../identity/user-provisioning-service');
 const { logger } = require('../../../../shared-lib');
+const { PORT_MEMBERS: TOKEN_VERIFIER_MEMBERS } = require('./../../../ports/token-verifier');
 
 // The token-verifier port's members. A connector that misses one is a wiring
 // defect and must surface at construction, never at the first request.
-const TOKEN_VERIFIER_METHODS = ['verify', 'acceptedIssuers', 'checkAccountStatus'];
 
 // The verifier is injected: the composition root (main.js) wires the Keycloak
 // connector, tests substitute their own via setTokenVerifier.
@@ -18,7 +18,7 @@ let tokenVerifier = null;
  * @returns {() => void} restores the previous verifier
  */
 function setTokenVerifier(verifier) {
-  assertPort(verifier, 'token-verifier', TOKEN_VERIFIER_METHODS);
+  assertPort(verifier, 'token-verifier', TOKEN_VERIFIER_MEMBERS);
   const previous = tokenVerifier;
   tokenVerifier = verifier;
   return () => {

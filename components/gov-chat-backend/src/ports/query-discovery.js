@@ -23,4 +23,12 @@
 //
 // Implemented by adapters/arangodb/query-discovery. The host will inject it
 // once the legacy service moves; for now the service wires it itself.
-module.exports = {};
+const PORT_MEMBERS = Object.freeze([
+  'findSavedQueries',
+  'findSimilarQueries',
+  'findPopularQueries',
+  'findRecentQueries',
+  'findRecommendedTexts'
+]);
+
+module.exports = { PORT_MEMBERS };

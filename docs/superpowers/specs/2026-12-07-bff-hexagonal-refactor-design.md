@@ -274,3 +274,33 @@ their existing integration tests.
 
 Each MR branches from the previous one, is reviewed on its slice diff (not
 the whole stack), and merges only with a green pipeline.
+
+## Addendum (2026-12-20): what actually shipped, and the drift
+
+Recorded by the adversarial comparison with okf-server (#2711). The diagram
+above is the target; this table is the delivered state.
+
+| Point | Planned | Shipped |
+| --- | --- | --- |
+| Use-case location | `domain/chat`, `domain/admin`, `domain/translation`, ... | the use cases stayed in `src/host/`: 14 `*-service.js` files, **11 565 lines**, e.g. `src/host/chat/query-service.js` (1 960) and `src/host/admin/logs-service.js` (1 328). `src/domain/` holds the pure core (error vocabulary, translation helpers, security helpers, analytics/user vocabulary), not the orchestration. |
+| Composition root | `src/host/composition.js` | never shipped: the wiring lives in `src/host/main.js` (**1 114 lines**). H1 names `main.js` as the only composition root. |
+| Gate | the import-boundary rules | hardened on 2026-12-20: AST-based scan (espree), C3-P, S1, H1, D-ENV/D-DB/D-NET/D-CLOCK/D-CONSOLE purity, PORT_MEMBERS single-homing. Ratchets are all empty. |
+
+### Error vocabulary: the divergence is recorded, not resolved
+
+- **BFF** (`src/domain/errors.js`): one shared hierarchy rooted at
+  `AppError(message, statusCode)`, with `NotFoundError` / `ForbiddenError` /
+  `ValidationError` subclasses and a stable `isAppError` brand that survives
+  a module-registry boundary.
+- **okf-server**: per-domain error classes (`RepoError`, `IngestError`,
+  `EvalContextError`, ...) carrying a machine `code` (and often `status`,
+  `details`), mapped centrally by `src/host/http/middleware/error-handler.js`
+  (`const status = err.status || 500`, plus structured 409 refinements).
+
+Decision: **keep the divergence** for now. The two components are independent
+deployables with no shared runtime code, and neither vocabulary is a defect on
+its own: the BFF's brand serves cross-registry `instanceof` checks, while
+okf's codes serve its UI's machine-readable refusals. Aligning them would be a
+cross-component protocol change with no consumer asking for it. If a shared
+client ever consumes both, align on `code` + `status` (okf's model) and keep a
+single `AppError` base.

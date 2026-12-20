@@ -44,6 +44,7 @@
 const { assertPort } = require('../../domain/port-check');
 const nodeCrypto = require('crypto');
 const { logger, parsePositiveInt, parseOkfScopes } = require('../../../shared-lib');
+const { PORT_MEMBERS: RETRIEVAL_CONFIG_MEMBERS } = require('./../../ports/retrieval-config');
 
 /**
  * Local positive-int env parse (self-contained — no shared-lib symbol touched
@@ -104,7 +105,7 @@ let retrievalConfigConnector = null;
  * @param {Object} connector - the okf retrieval-config adapter
  */
 function setConnector(connector) {
-  assertPort(connector, 'retrieval-config', ['fetchJson']);
+  assertPort(connector, 'retrieval-config', RETRIEVAL_CONFIG_MEMBERS);
   retrievalConfigConnector = connector;
 }
 

@@ -34,6 +34,8 @@ function adapterFactories() {
   return _adapterFactories;
 }
 const keycloakAuthService = require('../../../shared-lib/keycloak-auth-service');
+const { PORT_MEMBERS: USER_DELETION_STORE_MEMBERS } = require('./../../ports/user-deletion-store');
+const { PORT_MEMBERS: USER_PROVISIONING_STORE_MEMBERS } = require('./../../ports/user-provisioning-store');
 
 /**
  * User Provisioning Service — JIT user provisioning via ArangoDB UPSERT
@@ -110,20 +112,13 @@ function getDb() {
  * (a WeakMap, so a fresh handle in a test or a reconnect gets its own) and
  * shape-checked when it is wired (the sibling services' lifecycle).
  */
-const USER_DELETION_STORE_METHODS = [
-  'findErasedTombstone',
-  'isSoftDeleted',
-  'findSoftDeletedUser',
-  'removeUser',
-  'markDeleted'
-];
 let _deletionStores = new WeakMap();
 
 function deletionStoreFor(db) {
   let store = _deletionStores.get(db);
   if (!store) {
     store = adapterFactories().createUserDeletionStore({ getDb: () => db });
-    assertPort(store, 'user-deletion-store', USER_DELETION_STORE_METHODS);
+    assertPort(store, 'user-deletion-store', USER_DELETION_STORE_MEMBERS);
     _deletionStores.set(db, store);
   }
   return store;
@@ -133,14 +128,13 @@ function deletionStoreFor(db) {
  * The user-provisioning-store port's connector, one per resolved Arango handle
  * (a WeakMap, like the deletion store's) and shape-checked when it is wired.
  */
-const USER_PROVISIONING_STORE_METHODS = ['findLegacyUserByEmail', 'adoptLegacyUser', 'saveProvisionedUser'];
 let _provisioningStores = new WeakMap();
 
 function provisioningStoreFor(db) {
   let store = _provisioningStores.get(db);
   if (!store) {
     store = adapterFactories().createUserProvisioningStore({ getDb: () => db });
-    assertPort(store, 'user-provisioning-store', USER_PROVISIONING_STORE_METHODS);
+    assertPort(store, 'user-provisioning-store', USER_PROVISIONING_STORE_MEMBERS);
     _provisioningStores.set(db, store);
   }
   return store;
@@ -386,12 +380,12 @@ const userProvisioningService = {
     assertPort(
       adapterFactories().createUserDeletionStore({ getDb: () => null }),
       'user-deletion-store',
-      USER_DELETION_STORE_METHODS
+      USER_DELETION_STORE_MEMBERS
     );
     assertPort(
       adapterFactories().createUserProvisioningStore({ getDb: () => null }),
       'user-provisioning-store',
-      USER_PROVISIONING_STORE_METHODS
+      USER_PROVISIONING_STORE_MEMBERS
     );
     // Set only after initialization completed — a failed initialize must be
     // retryable, not permanently skipped by the flag.

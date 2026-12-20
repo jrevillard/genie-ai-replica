@@ -2,6 +2,7 @@ const { logger, isExpectedAbsence } = require('../../../shared-lib');
 const { NotFoundError, ValidationError, isClientError } = require('../../domain/errors');
 const { localeKey } = require('../../domain/catalog/locale');
 const { assertPort } = require('../../domain/port-check');
+const { PORT_MEMBERS: CATALOG_STORE_MEMBERS } = require('./../../ports/catalog-store');
 
 class ServiceCategoryService {
   constructor() {
@@ -16,24 +17,7 @@ class ServiceCategoryService {
    * @param {Object} connector - the arangodb catalog-store adapter
    */
   setCatalogStore(connector) {
-    assertPort(connector, 'catalog-store', [
-      'saveCategoryTranslations',
-      'saveServiceTranslations',
-      'findCategory',
-      'findService',
-      'findCategoryTranslations',
-      'findServiceTranslations',
-      'listCategoriesWithServices',
-      'listAdminCategoriesWithServices',
-      'findCategoryWithServices',
-      'searchCategoriesAndServices',
-      'deleteCategoryGraph',
-      'deleteServiceGraph',
-      'appendCategory',
-      'appendService',
-      'renameCategory',
-      'renameService'
-    ]);
+    assertPort(connector, 'catalog-store', CATALOG_STORE_MEMBERS);
     this.catalogStore = connector;
   }
 

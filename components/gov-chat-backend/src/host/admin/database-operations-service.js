@@ -2,6 +2,8 @@ const fs = require('fs').promises;
 const path = require('path');
 const { logger, dbService, formatSize } = require('../../../shared-lib');
 const { assertPort } = require('../../domain/port-check');
+const { PORT_MEMBERS: COLLECTION_USAGE_MEMBERS } = require('./../../ports/collection-usage');
+const { PORT_MEMBERS: DATABASE_MAINTENANCE_MEMBERS } = require('./../../ports/database-maintenance');
 
 class DatabaseOperationsService {
   constructor({ collectionUsage = null, maintenance = null } = {}) {
@@ -17,8 +19,8 @@ class DatabaseOperationsService {
     // the injection point (the hexagon's rule).
     this.collectionUsage = collectionUsage;
     this.maintenance = maintenance;
-    if (this.collectionUsage) assertPort(this.collectionUsage, 'collectionUsage', ['summarizeCollectionUsage']);
-    if (this.maintenance) assertPort(this.maintenance, 'maintenance', ['probeConnection', 'streamCollectionDocuments']);
+    if (this.collectionUsage) assertPort(this.collectionUsage, 'collection-usage', COLLECTION_USAGE_MEMBERS);
+    if (this.maintenance) assertPort(this.maintenance, 'database-maintenance', DATABASE_MAINTENANCE_MEMBERS);
     logger.info('DatabaseOperationsService constructor called');
   }
 
@@ -29,8 +31,8 @@ class DatabaseOperationsService {
    * @param {Object} deps.maintenance - database-maintenance adapter
    */
   setConnectors({ collectionUsage, maintenance }) {
-    assertPort(collectionUsage, 'collectionUsage', ['summarizeCollectionUsage']);
-    assertPort(maintenance, 'maintenance', ['probeConnection', 'streamCollectionDocuments']);
+    assertPort(collectionUsage, 'collection-usage', COLLECTION_USAGE_MEMBERS);
+    assertPort(maintenance, 'database-maintenance', DATABASE_MAINTENANCE_MEMBERS);
     this.collectionUsage = collectionUsage;
     this.maintenance = maintenance;
   }

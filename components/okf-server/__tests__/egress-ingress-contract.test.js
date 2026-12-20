@@ -77,7 +77,10 @@ function harvestAuthedAxiosCallSites(dir, acc = []) {
       while ((m = re.exec(src)) !== null) {
         const line = src.slice(0, m.index).split('\n').length;
         const window = src.slice(m.index, m.index + 300);
-        acc.push({ file: path.relative(ROOT, full), line, url: window });
+        // Forward slashes on every platform: the assertions below compare
+        // this string to '/'-spelled paths, and path.relative yields
+        // backslashes on Windows.
+        acc.push({ file: path.relative(ROOT, full).split(path.sep).join('/'), line, url: window });
       }
     }
   }

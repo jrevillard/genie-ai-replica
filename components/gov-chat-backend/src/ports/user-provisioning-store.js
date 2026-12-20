@@ -33,4 +33,6 @@
 // Implemented by adapters/arangodb/user-provisioning-store.
 // The connector's members are checked at wiring from a list in the service:
 // a method added here must be added there too (the port exports nothing).
-module.exports = {};
+const PORT_MEMBERS = Object.freeze(['findLegacyUserByEmail', 'adoptLegacyUser', 'saveProvisionedUser']);
+
+module.exports = { PORT_MEMBERS };

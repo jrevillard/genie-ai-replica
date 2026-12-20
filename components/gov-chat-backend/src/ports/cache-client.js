@@ -16,4 +16,6 @@
 //   Stores the value.
 //
 // Implemented by adapters/redis/cache-client.
-module.exports = {};
+const PORT_MEMBERS = Object.freeze(['get', 'set', 'on']);
+
+module.exports = { PORT_MEMBERS };

@@ -18,4 +18,6 @@
 //   category link).
 //
 // Implemented by adapters/arangodb/query-edges.
-module.exports = {};
+const PORT_MEMBERS = Object.freeze(['findStickyGraphs', 'upsertCategoryEdge', 'removeQueryEdges']);
+
+module.exports = { PORT_MEMBERS };

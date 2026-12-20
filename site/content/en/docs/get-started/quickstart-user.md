@@ -132,7 +132,7 @@ brand name in the navbar still reads *"GENIE.AI"*.
 
 > **Locale not in the list?** Contact your admin. They can add a locale by
 > extending `VUE_APP_AVAILABLE_LOCALES` and shipping the corresponding
-> translation file. The system already ships 14 locales; expanding is a
+> translation file. The system already ships 12 locales; expanding is a
 > configuration change, not a release.
 >
 > See [Restrict active locales](/docs/configure/locale-whitelist/) for the canonical deployer reference.
@@ -285,7 +285,7 @@ written to a PDF in your browser's download folder.
 under Apache 2.0 — there is no per-user fee to your organization. Your
 deployment's compute and storage costs are the only costs involved.
 
-**What about my language?** The chat UI is translated into 14 locales out of
+**What about my language?** The chat UI is translated into 12 locales out of
 the box. The assistant answers in your selected language and translates
 documents on the fly. If a term has no clean translation, the original is
 kept in parentheses.

@@ -189,7 +189,7 @@ export async function downloadOkfConcept(repoId, conceptId) {
   a.href = URL.createObjectURL(blob);
   // \p{L}\p{N} (unicode property escapes) keep non-Latin titles readable —
   // the ASCII \w turned any Arabic/Chinese title into all-underscores
-  // (review fix 2026-11-07; the UI ships 14 locales).
+  // (review fix 2026-11-07; the UI ships 12 locales).
   a.download = `${title.replace(/[^\p{L}\p{N}\-. ]+/gu, '_')}.md`;
   document.body.appendChild(a);
   a.click();

@@ -244,7 +244,7 @@ describe('the Testing-Lab completion locales (David, 2026-12-02: ALL surfaces)',
     const path = require('path');
     const dir = path.join(__dirname, '../../../i18n/locales');
     const locales = fs.readdirSync(dir).filter((f) => /^[a-z]{2,3}\.js$/.test(f));
-    expect(locales.length).toBeGreaterThanOrEqual(14);
+    expect(locales.length).toBeGreaterThanOrEqual(12);
     const keys = [
       // TestingLabDialog — the missed Test/Suites controls
       'explainSuggest:',

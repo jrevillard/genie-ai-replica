@@ -323,5 +323,4 @@ Carried openly rather than discovered later:
 
 - The **dark banner artwork was never shipped by the designer**. Dark mode uses the light artwork, which reads well
   on the dark surface but is not the reference's own illustration.
-- The **man locale is Mandinka** — the picker label, the backend translation registry and the mobile twin all name Mandinka, and the engine serves it through the Dyula pivot (Marshallese is absent from the registry). The locale gates pin the recovered surfaces by orthography and raw-English identity: the web validation panel and agent activity/pause captions carry no foreign-language markers, and the mobile file carries none at all plus no raw-English sentence in okfBrowser. Short technical labels stay deliberate loanwords ('Approve', 'Decline', 'Download', 'index'…); the rest of the locale files still carries leaves earlier waves wrote in Twi, Soninke, Manx and Marshallese (a tracked re-translation campaign), and a native Mandinka reviewer is still owed for all of it.
 

@@ -2408,7 +2408,7 @@ export default {
         // ROUND 25 CORRECTION (review 83379): round 23's named-param call
         // REGRESSED this tooltip. There are TWO servingWarn keys — the
         // import-dialog one (:2508, plain {n}) and this GATE leaf, stored
-        // BRACE-ESCAPED ({'{'}n{'}'}) in all 14 locales and pinned that way
+        // BRACE-ESCAPED ({'{'}n{'}'}) in all 12 locales and pinned that way
         // by localeConsistency's DYNAMIC_COMPILED_KEYS since round 16. On an
         // escaped leaf the compiled path renders the LITERAL text {n} — so
         // the original .replace form was correct all along, and the named

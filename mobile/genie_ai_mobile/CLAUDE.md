@@ -173,7 +173,7 @@ git rebase upstream/main
 
 ## Localization
 
-All 14 locale source files (`lib/i18n/locales/*.dart`) stay in the repo. The set
+All 12 locale source files (`lib/i18n/locales/*.dart`) stay in the repo. The set
 of **active** locales for a deployment is driven per-flavor by
 `KeycloakConfig.supportedLocaleCodes` (`lib/config/keycloak_config.dart`); the
 default is every shipped locale (`allSupportedLocaleCodes`).

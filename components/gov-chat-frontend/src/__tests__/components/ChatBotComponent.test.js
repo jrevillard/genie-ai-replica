@@ -6665,7 +6665,7 @@ describe('Quick Help card with no title', () => {
     // expectation reads the same locale file the app translates from, so
     // a copy reword keeps this green while a dropped clause (an empty
     // caption) or a dropped key (the raw key coming back) goes red. The
-    // text ships in all 14 locales.
+    // text ships in all 12 locales.
     expect(vm.quickHelpCardCaption(button)).toBe(en.chatbot.quickHelpTitleMissing);
   });
 

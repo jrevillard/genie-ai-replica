@@ -8,7 +8,7 @@
 //
 // Literals ending in '.' or '_' are DYNAMIC PREFIXES (translate('okf.x.' +
 // status)) — they are validated as prefixes, not as leaves. localeConsistency
-// keeps the other 13 locales key-identical to en, so owning en owns all.
+// keeps the other 11 locales key-identical to en, so owning en owns all.
 
 const path = require('path');
 

@@ -170,7 +170,7 @@ describe('RagasGuideDialog', () => {
   });
 
   // The review's finding: the guide's "it cannot lie" assertions guarded the
-  // ENGLISH copy only, so the other 13 locales could drift back into
+  // ENGLISH copy only, so the other 11 locales could drift back into
   // contradicting the code with nothing catching it — and three of them DID
   // (man.js carried an invented Latin pseudo-language, es/id/man shipped
   // English cells). These checks are locale-INDEPENDENT, so they hold for

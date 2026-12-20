@@ -179,7 +179,7 @@ For architectural concerns (how the layers compose, what each service is respons
 
 ## Locales
 
-`lib/i18n/locales/` ships 14 locale files, matched by `allSupportedLocaleCodes` in `lib/config/keycloak_config.dart`:
+`lib/i18n/locales/` ships 12 locale files, matched by `allSupportedLocaleCodes` in `lib/config/keycloak_config.dart`:
 
 | Locale | Language | File |
 |--------|----------|------|
@@ -190,10 +190,8 @@ For architectural concerns (how the layers compose, what each service is respons
 | `es` | Spanish | `es.dart` |
 | `fr` | French | `fr.dart` |
 | `id` | Indonesian | `id.dart` |
-| `man` | Mandarin (Pinyin) | `man.dart` |
 | `pt` | Portuguese | `pt.dart` |
 | `ru` | Russian | `ru.dart` |
-| `st` | Sesotho | `st.dart` |
 | `sw` | Swahili | `sw.dart` |
 | `th` | Thai | `th.dart` |
 | `zh` | Chinese (Simplified) | `zh.dart` |

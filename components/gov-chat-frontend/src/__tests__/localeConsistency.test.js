@@ -349,9 +349,9 @@ describe('Locale consistency', () => {
 
   // UNTRANSLATED-LEAF GUARD (David, 2026-10-31 — "comprehensively remediated"):
   // the OKF Studio surface shipped 321 leaves that were byte-identical to
-  // English in all 13 locales (ragTip, the Testing-Lab strings, the glossary,
+  // English in all 11 locales (ragTip, the Testing-Lab strings, the glossary,
   // the PII dialogs…). A real sentence translation is never byte-identical
-  // across languages — even the loanword-heavy man/st locales restructure —
+  // across languages — even the loanword-heavy locales restructure —
   // so identity to en on a leaf this long means "nobody translated it".
   // Short leaves (< 25 chars) are exempt: technical terms and one-word
   // labels legitimately coincide.
@@ -417,47 +417,6 @@ describe('Locale consistency', () => {
       for (const key of pinnedKeys) {
         const v = deepGet(data, key);
         if (v === enVals[key]) offenders.push(`${locale}:${key} is the raw English string: ${v}`);
-      }
-    }
-    expect(offenders).toEqual([]);
-  });
-
-  // THE MAN LOCALE IS MANDINKA — that is the identity decision, and it is
-  // not open: the picker label (languageConfig), the backend translation
-  // registry and the mobile twin all name Mandinka, the engine serves the
-  // locale through the Dyula pivot (Marshallese is absent from the registry,
-  // so a Marshallese locale could not translate chat answers at all), and
-  // the file's original commit is Mandinka throughout. Earlier waves wrote
-  // parts of the file in Marshallese (a wrong-identity repair), Twi, Soninke
-  // and Manx; re-translating that bulk is a separate campaign. The pins here
-  // hold the ground this change recovered: the validation panel and the
-  // agent activity/pause captions (the subtrees the wrong-language waves
-  // wrote) must carry Mandinka-compatible orthography — no Marshallese
-  // macron vowels or combining diacritics, no Twi open vowels — and none
-  // of a class sample of the ASCII-only Marshallese vocabulary those
-  // leaves historically carried (macron-free words the character classes
-  // cannot see). The vocabulary list is class samples, not an exhaustive
-  // Marshallese classifier.
-  const FOREIGN_ORTHOGRAPHY = /[\u0101\u014D\u016B\u0157\u013C\u0146\u1E37\u1E47\u1E43\u025B\u0254]|\p{M}/u;
-  const MARSHALLESE_PANEL_VOCABULARY = /\b(bwebwenato|jerbal|jikin|aolep|riiti|kobban|etale|peij)\b/i;
-  const PINNED_IDENTITY_SUBTREES = ['okf.validation', 'chatbot.agentActivity', 'chatbot.agentPause'];
-
-  test("the man locale's validation panel and agent captions carry no foreign-language orthography", () => {
-    const offenders = [];
-    const man = getLocaleData('man');
-    for (const path of PINNED_IDENTITY_SUBTREES) {
-      const root = deepGet(man, path);
-      if (!root || typeof root !== 'object') {
-        offenders.push(`${path}: subtree missing — the pin is vacuous`);
-        continue;
-      }
-      for (const leafPath of flattenKeys(root)) {
-        const v = deepGet(root, leafPath);
-        if (FOREIGN_ORTHOGRAPHY.test(v)) {
-          offenders.push(`${path}.${leafPath}: foreign orthography: ${v.slice(0, 50)}`);
-        } else if (MARSHALLESE_PANEL_VOCABULARY.test(v)) {
-          offenders.push(`${path}.${leafPath}: Marshallese vocabulary: ${v.slice(0, 50)}`);
-        }
       }
     }
     expect(offenders).toEqual([]);

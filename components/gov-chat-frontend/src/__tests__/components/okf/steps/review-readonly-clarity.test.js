@@ -53,7 +53,7 @@ describe('the Review step — read-only by directive, clarity at the friction po
   it('every locale carries the same clarity (read-only + the Editor named)', () => {
     const dir = path.join(__dirname, '../../../../i18n/locales');
     const locales = fs.readdirSync(dir).filter((f) => /^[a-z]{2,3}\.js$/.test(f));
-    expect(locales.length).toBeGreaterThanOrEqual(14);
+    expect(locales.length).toBeGreaterThanOrEqual(12);
     for (const f of locales) {
       const src = fs.readFileSync(path.join(dir, f), 'utf8');
       const m = src.match(HINT_RE);

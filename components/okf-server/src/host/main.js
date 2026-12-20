@@ -78,8 +78,9 @@ if (require.main === module) {
   // does not heal) and the exit names it.
   const demand = (attempt = 1) =>
     assertSchema().catch((err) => {
-      // Five attempts (~30 s of backoff) stay inside the 80 s liveness
-      // window, so the named exit is reachable instead of a liveness kill.
+      // Five attempts (~30 s of backoff) stay inside the startup probe's
+      // window (5 s x 24 = 120 s, and liveness is suspended while it runs),
+      // so the named exit is reachable instead of a probe kill.
       if (attempt >= 5) throw err;
       logger.warn('OKF schema not reachable yet, retrying', { attempt, error: err.message });
       return new Promise((resolve) => setTimeout(resolve, 3000 * attempt)).then(() => demand(attempt + 1));

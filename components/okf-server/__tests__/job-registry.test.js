@@ -652,7 +652,7 @@ describe('#2832 — job docs expire', () => {
     const { INDEXES } = require('../src/host/db/collections');
     const ddl = require(path.join(__dirname, '../../gov-chat-backend/scripts/provision/ddl/okf-server'));
     const ttl = INDEXES.okf_async_jobs;
-    expect(ttl).toEqual([{ type: 'ttl', fields: ['expires_at'], expireAfter: 0 }]);
+    expect(ttl).toEqual([{ type: 'ttl', fields: ['expires_at'], expireAfter: 0, sparse: true }]);
     // The transcription guard: the migrate tier carries the same definition.
     expect(ddl.INDEXES.okf_async_jobs).toEqual(ttl);
   });

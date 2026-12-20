@@ -13,6 +13,7 @@
  */
 const path = require('node:path');
 const { createRequire } = require('node:module');
+const { databaseConfig } = require('./arango.js');
 
 const repoRoot = path.resolve(__dirname, '..', '..');
 const backendRequire = createRequire(path.join(repoRoot, 'components', 'gov-chat-backend', 'package.json'));
@@ -36,11 +37,7 @@ async function main() {
   }
   const user = process.env.ARANGO_TEST_USER || '';
   const password = process.env.ARANGO_TEST_PASSWORD || '';
-  const config = { url };
-  if (user) {
-    config.auth = { username: user, password };
-  }
-  const systemDb = new Database(config);
+  const systemDb = new Database(databaseConfig(url, '_system', user, password));
   await migration.provisionStoreSchema(systemDb, database);
 }
 

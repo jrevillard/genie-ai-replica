@@ -4860,6 +4860,22 @@ describe('every integration suite gates itself on ARANGO_TEST_URL', () => {
         }
       }
     }
+
+    // The Python twin: the agent-service ArangoDB suites skip through the
+    // shared fixture's ARANGO_TEST_URL check, and every suite consumes the
+    // arango_db fixture (a file with its own env-free test would satisfy a
+    // passing count without the database).
+    const pyDir = path.join(ROOT, 'components/agent-service/tests/integration/arangodb');
+    const conftest = fs.readFileSync(path.join(pyDir, 'conftest.py'), 'utf-8');
+    expect(conftest).toMatch(/ARANGO_TEST_URL is unset/);
+    const pyFiles = fs.readdirSync(pyDir).filter((f) => /^test_.*\.py$/.test(f)).sort();
+    expect(pyFiles.length).toBeGreaterThanOrEqual(4);
+    for (const file of pyFiles) {
+      const source = fs.readFileSync(path.join(pyDir, file), 'utf-8');
+      if (!/\barango_db\b/.test(source)) {
+        throw new Error(`${file} must consume the gated arango_db fixture`);
+      }
+    }
   });
 });
 

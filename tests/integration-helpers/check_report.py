@@ -30,15 +30,15 @@ def main(path: str) -> int:
     failures = sum(int(suite.get("failures", 0)) for suite in suites)
     errors = sum(int(suite.get("errors", 0)) for suite in suites)
     passed = tests - skipped - failures - errors
-    if tests == 0 or passed <= 0:
-        print(
-            f"no integration test passed: {path} ran {tests}, skipped {skipped}, failed {failures}, errors {errors}",
-            file=sys.stderr,
-        )
-        return 1
     if failures or errors:
         print(
             f"integration run failed: {failures} failed, {errors} errors in {path}",
+            file=sys.stderr,
+        )
+        return 1
+    if passed <= 0:
+        print(
+            f"no integration test passed: {path} ran {tests}, skipped {skipped}, failed {failures}, errors {errors}",
             file=sys.stderr,
         )
         return 1

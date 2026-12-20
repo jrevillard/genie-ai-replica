@@ -59,10 +59,9 @@ def wait_for_server(
     while time.monotonic() < deadline:
         try:
             remaining = max(0.001, deadline - time.monotonic())
-            with _request("GET", f"{base}{probe}", headers, timeout_s=remaining) as response:
-                if 200 <= response.status < 300:
-                    return
-                last_error = f"HTTP {response.status}"
+            # urlopen raises HTTPError for non-2xx answers, so a response here is a ready server.
+            with _request("GET", f"{base}{probe}", headers, timeout_s=remaining):
+                return
         except urllib.error.HTTPError as error:
             last_error = f"HTTP {error.code}"
         except Exception as error:  # noqa: BLE001 - any refusal while starting is "not serving yet"

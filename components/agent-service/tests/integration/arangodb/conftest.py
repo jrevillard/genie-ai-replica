@@ -20,6 +20,7 @@ local run beside another one on the same server sets ``ARANGO_TEST_DB`` to its
 own name.
 """
 
+import functools
 import importlib.util
 import json
 import os
@@ -44,6 +45,7 @@ MANIFEST = (
 HELPERS_DIR = REPO_ROOT / "tests" / "integration-helpers" if REPO_ROOT is not None else None
 
 
+@functools.cache
 def _collections() -> tuple[str, ...]:
     """The agent collections the migrate tier declares, read from the manifest
     so the suites' per-test truncation can never drift from the store."""

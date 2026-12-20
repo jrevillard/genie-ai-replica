@@ -331,12 +331,19 @@ describe('the CI lanes install the pinned trees, not a floating pin list', () =>
     const lane = jobBlock(ci, 'test:integration');
     expect(lane).toMatch(/-r components\/agent-service\/requirements-integration\.txt/);
 
-    const audited = new Map();
-    for (const file of ['requirements.txt', 'requirements-test.txt']) {
+    const readPins = (file) => {
+      const pins = new Map();
       for (const line of fs.readFileSync(path.join(AGENT_DIR, file), 'utf-8').split('\n')) {
         const match = line.match(/^([A-Za-z0-9._-]+)==(\S+)$/);
-        if (match) audited.set(match[1].toLowerCase(), match[2]);
+        if (match) pins.set(match[1].toLowerCase().replace(/_/g, '-'), match[2]);
       }
+      return pins;
+    };
+    const runtime = readPins('requirements.txt');
+    const tests = readPins('requirements-test.txt');
+    // The compiled test lock must carry every runtime pin unchanged.
+    for (const [name, version] of runtime) {
+      if (tests.has(name)) expect({ name, testVersion: tests.get(name) }).toEqual({ name, testVersion: version });
     }
     const pins = fs
       .readFileSync(path.join(AGENT_DIR, 'requirements-integration.txt'), 'utf-8')
@@ -348,7 +355,9 @@ describe('the CI lanes install the pinned trees, not a floating pin list', () =>
       const match = line.match(/^([A-Za-z0-9._-]+)==([A-Za-z0-9._+!-]+)$/);
       expect({ line, pinned: Boolean(match) }).toEqual({ line, pinned: true });
       const [, name, version] = match;
-      expect({ name, version }).toEqual({ name, version: audited.get(name.toLowerCase()) });
+      const key = name.toLowerCase().replace(/_/g, '-');
+      const audited = runtime.has(key) ? runtime.get(key) : tests.get(key);
+      expect({ name, version }).toEqual({ name, version: audited });
     }
   });
 });

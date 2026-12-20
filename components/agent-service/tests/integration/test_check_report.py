@@ -10,6 +10,8 @@ gate: each case is the exact report shape it must judge.
 """
 
 import importlib.util
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -40,12 +42,12 @@ FAILED_CASE = '    <testcase classname="suite" name="{name}"><failure message="b
 ERROR_CASE = '    <testcase classname="suite" name="{name}"><error message="boom" /></testcase>'
 
 
-def _report(tmp_path, *, passed, skipped, failed=0, errors=0):
+def _report(tmp_path, *, passed, skipped, failed=0, errors=0, name="report.xml"):
     cases = [PASSED_CASE.format(name=f"p{index}") for index in range(passed)]
     cases += [SKIPPED_CASE.format(name=f"s{index}") for index in range(skipped)]
     cases += [FAILED_CASE.format(name=f"f{index}") for index in range(failed)]
     cases += [ERROR_CASE.format(name=f"e{index}") for index in range(errors)]
-    path = tmp_path / "report.xml"
+    path = tmp_path / name
     path.write_text(
         JUNIT.format(
             tests=passed + skipped + failed + errors,
@@ -62,30 +64,40 @@ def test_a_run_with_a_real_test_passes(tmp_path):
     assert main(_report(tmp_path, passed=1, skipped=0)) == 0
 
 
-def test_any_skipped_test_is_refused(tmp_path):
+def test_any_skipped_test_is_refused(tmp_path, capsys):
     """The shared integration job's contract: a pending test fails the run,
     even when the rest of the suite passed."""
     assert main(_report(tmp_path, passed=2, skipped=1)) == 1
+    assert "skipped (pending)" in capsys.readouterr().err
 
 
-def test_an_all_skipped_run_is_refused(tmp_path):
+def test_an_all_skipped_run_is_refused(tmp_path, capsys):
     assert main(_report(tmp_path, passed=0, skipped=1)) == 1
+    assert "no integration test passed" in capsys.readouterr().err
 
 
 def test_an_empty_run_is_refused(tmp_path):
     assert main(_report(tmp_path, passed=0, skipped=0)) == 1
 
 
-def test_a_run_with_a_failure_is_refused(tmp_path):
+def test_a_run_with_a_failure_is_refused(tmp_path, capsys):
     assert main(_report(tmp_path, passed=1, skipped=0, failed=1)) == 1
+    assert "integration run failed" in capsys.readouterr().err
 
 
-def test_a_run_with_an_error_is_refused(tmp_path):
+def test_a_failure_only_run_is_refused(tmp_path, capsys):
+    assert main(_report(tmp_path, passed=0, skipped=0, failed=1)) == 1
+    assert "integration run failed" in capsys.readouterr().err
+
+
+def test_a_run_with_an_error_is_refused(tmp_path, capsys):
     assert main(_report(tmp_path, passed=1, skipped=0, errors=1)) == 1
+    assert "integration run failed" in capsys.readouterr().err
 
 
-def test_an_error_only_run_is_refused(tmp_path):
+def test_an_error_only_run_is_refused(tmp_path, capsys):
     assert main(_report(tmp_path, passed=0, skipped=0, errors=1)) == 1
+    assert "integration run failed" in capsys.readouterr().err
 
 
 def test_a_missing_report_is_refused_with_a_named_answer(tmp_path, capsys):
@@ -97,3 +109,12 @@ def test_a_malformed_report_is_refused(tmp_path):
     path = tmp_path / "broken.xml"
     path.write_text("not xml at all")
     assert main(str(path)) == 1
+
+
+def test_the_command_line_entrypoint_exits_with_the_guard_status(tmp_path):
+    passing = _report(tmp_path, passed=1, skipped=0, name="passing.xml")
+    failing = _report(tmp_path, passed=2, skipped=1, name="failing.xml")
+    ok = subprocess.run([sys.executable, str(CHECK_REPORT), passing], capture_output=True, text=True)
+    bad = subprocess.run([sys.executable, str(CHECK_REPORT), failing], capture_output=True, text=True)
+    assert (ok.returncode, "skipped (pending)" in bad.stderr) == (0, True)
+    assert bad.returncode == 1

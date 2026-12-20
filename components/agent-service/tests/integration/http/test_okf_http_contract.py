@@ -9,9 +9,11 @@ those mappings against the deployed service's actual answers instead of a
 fake transport.
 
 It SELF-SKIPS without ``AGENT_OKF_TEST_URL`` (a developer without a stack is
-not a failure); the CI job that runs the ArangoDB tree refuses a run
-where everything skipped. Optional knobs, each an individual skip when
-absent: ``AGENT_OKF_TEST_BEARER`` (a caller token), ``AGENT_OKF_TEST_CONCEPT``
+not a failure). This suite is not in the CI lane: the shared
+``test:integration`` job is a Node job and serves no okf-server HTTP
+surface, so it runs where a real stack is provided (a developer's or the
+venue's). Optional knobs, each an individual skip when absent:
+``AGENT_OKF_TEST_BEARER`` (a caller token), ``AGENT_OKF_TEST_CONCEPT``
 (``<repo_id>/<concept_id>`` that exists).
 """
 
@@ -40,10 +42,13 @@ def read(repo_id, concept_id, bearer):
 
 def test_an_unauthenticated_read_never_returns_content():
     """The fail-closed shape: without a caller token the real service refuses
-    (401 transient) or hides (403/404 -> None) - never a card."""
+    (401 transient) or hides (403/404 -> None) - never a card. A transport
+    failure or a 5xx is NOT an acceptable pass: it would prove nothing about
+    the auth mapping."""
     try:
         concept = read("no-such-repo", "no-such-concept", None)
-    except TransientError:
+    except TransientError as failure:
+        assert "status 401" in str(failure), failure
         return
     assert concept is None
 

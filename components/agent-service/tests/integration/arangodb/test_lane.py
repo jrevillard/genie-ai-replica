@@ -93,7 +93,9 @@ def test_a_stolen_lease_resolves_lost(arango_db):
             arango_db.collection(COLLECTION).update(
                 {"_key": "0", "owner": "thief:claim", "expires_at": time.time() + 60}
             )
-            await asyncio.wait_for(lease.wait_lost(), timeout=5)
+            # Bounded, generous: a shared server's round trip can outlast a few
+            # heartbeat ticks, and the assertion is that the loss RESOLVES.
+            await asyncio.wait_for(lease.wait_lost(), timeout=15)
 
     asyncio.run(body())
 

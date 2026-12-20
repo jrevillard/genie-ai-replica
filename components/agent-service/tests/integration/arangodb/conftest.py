@@ -102,38 +102,41 @@ def arango_db():
     # answers the TCP connect but never the HTTP read must fail one call, not
     # hang the suite past its wait budget.
     client = ArangoClient(hosts=url, request_timeout=10)
-    system = _connect(client, "_system", user, password)
-    deadline = time.monotonic() + WAIT_BUDGET_S
-    while True:
-        try:
-            system.version()
-            break
-        except Exception as failure:  # noqa: BLE001 - any refusal while starting is "not serving yet"
-            if time.monotonic() >= deadline:
-                raise RuntimeError(
-                    f"ArangoDB at {url} did not answer within {WAIT_BUDGET_S}s: {type(failure).__name__}: {failure}"
-                ) from failure
-            time.sleep(1)
-    # Drop a database left behind by an interrupted run, CHECKED: only its
-    # absence is tolerated. A silently failed drop would surface later as an
-    # opaque duplicate error, and any create error is fatal by design.
-    from arango.exceptions import DatabaseDeleteError
+    created = False
+    try:
+        system = _connect(client, "_system", user, password)
+        deadline = time.monotonic() + WAIT_BUDGET_S
+        while True:
+            try:
+                system.version()
+                break
+            except Exception as failure:  # noqa: BLE001 - any refusal while starting is "not serving yet"
+                if time.monotonic() >= deadline:
+                    raise RuntimeError(
+                        f"ArangoDB at {url} did not answer within {WAIT_BUDGET_S}s: {type(failure).__name__}: {failure}"
+                    ) from failure
+                time.sleep(1)
+        # Drop a database left behind by an interrupted run, CHECKED: only its
+        # absence is tolerated. A silently failed drop would surface later as an
+        # opaque duplicate error, and any create error is fatal by design.
+        from arango.exceptions import DatabaseDeleteError
 
-    try:
-        system.delete_database(ARANGO_TEST_DB)
-    except DatabaseDeleteError as failure:
-        if failure.http_code != 404:
-            raise RuntimeError(
-                f"dropping a stale {ARANGO_TEST_DB} failed (HTTP {failure.http_code}) - remove it by hand on {url}"
-            ) from failure
-    system.create_database(ARANGO_TEST_DB)
-    db = _connect(client, ARANGO_TEST_DB, user, password)
-    _provision(db, collections, ttl_collections)
-    try:
+        try:
+            system.delete_database(ARANGO_TEST_DB)
+        except DatabaseDeleteError as failure:
+            if failure.http_code != 404:
+                raise RuntimeError(
+                    f"dropping a stale {ARANGO_TEST_DB} failed (HTTP {failure.http_code}) - remove it by hand on {url}"
+                ) from failure
+        system.create_database(ARANGO_TEST_DB)
+        created = True
+        db = _connect(client, ARANGO_TEST_DB, user, password)
+        _provision(db, collections, ttl_collections)
         yield db
     finally:
         try:
-            system.delete_database(ARANGO_TEST_DB)
+            if created:
+                system.delete_database(ARANGO_TEST_DB)
         finally:
             client.close()
 

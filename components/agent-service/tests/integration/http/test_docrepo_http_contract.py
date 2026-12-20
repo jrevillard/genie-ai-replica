@@ -8,10 +8,11 @@ The connector is ``DocRepoAdapter``'s metadata read (``GET /api/files/:id``):
 resolve", anything else is transient. This suite proves those mappings
 against the deployed service's actual answers instead of a fake transport.
 
-It SELF-SKIPS without ``AGENT_DOCREPO_TEST_URL``; the CI job that runs the
-ArangoDB tree refuses a run where everything skipped. Optional knobs,
-each an individual skip when absent: ``AGENT_DOCREPO_TEST_BEARER`` (a caller
-token) and ``AGENT_DOCREPO_TEST_FILE_ID`` (an existing file id).
+It SELF-SKIPS without ``AGENT_DOCREPO_TEST_URL``. This suite is not in the
+CI lane: the shared ``test:integration`` job is a Node job, so it runs
+where a real stack is provided (a developer's or the venue's). Optional
+knobs, each an individual skip when absent: ``AGENT_DOCREPO_TEST_BEARER``
+(a caller token) and ``AGENT_DOCREPO_TEST_FILE_ID`` (an existing file id).
 """
 
 import asyncio
@@ -41,10 +42,12 @@ def read(file_id, bearer):
 
 def test_an_unauthenticated_read_never_returns_metadata():
     """The fail-closed shape: without a caller token the real service refuses
-    (transient) - never a file record."""
+    with its auth answer - never a file record. A transport failure or a 5xx
+    is not an acceptable pass: it would prove nothing about the mapping."""
     try:
         metadata = read("no-such-file", None)
-    except TransientError:
+    except TransientError as failure:
+        assert "status 401" in str(failure) or "status 403" in str(failure), failure
         return
     assert metadata is None
 

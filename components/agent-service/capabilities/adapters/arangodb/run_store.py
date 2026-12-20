@@ -305,6 +305,11 @@ class ArangoRunStore:
                 failures=("the run record is absent: nothing to verify",),
             )
         count = record.get("audit_call_count")
+        # The engine answers an integral double as an int: normalize the
+        # count like the row material, or a legitimate record would read as
+        # "never finalized" instead of a MAC mismatch.
+        if isinstance(count, float) and count.is_integer():
+            count = int(count)
         count_mac = record.get("audit_call_count_mac")
         if not isinstance(count, int) or not isinstance(count_mac, str):
             failures.append("the run record carries no MAC'd call count: the run never finalized")

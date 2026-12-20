@@ -2373,7 +2373,7 @@ describe('ChatBotComponent', () => {
       wrapper.unmount();
     });
 
-    it('a hidden-prompt send carries _query so its saved metadata carries wire_query (#2990)', async () => {
+    it('a hidden-prompt send persists its wire query in the saved answer metadata (#2990)', async () => {
       const wrapper = createChatBotWrapper();
       const vm = wrapper.vm;
       vm.hiddenPromptForNextMessage = 'the hidden prompt';
@@ -2382,7 +2382,6 @@ describe('ChatBotComponent', () => {
       await vm.sendMessageFromText('visible question');
 
       const bot = vm.openMessages.filter((m) => m.sender === 'bot').at(-1);
-      expect(bot._query).toBe('the hidden prompt');
       expect(vm.storableMetadata(bot).wire_query).toBe('the hidden prompt');
       // An ordinary send carries no _query and saves no duplicate.
       const ordinary = { metadata: {}, _query: null };

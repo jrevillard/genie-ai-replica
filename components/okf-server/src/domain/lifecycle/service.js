@@ -74,6 +74,15 @@ const { withKeyedGate } = require('../import/keyed-gate');
 const PUBLISH_REQUEST_BUDGET_MS = 55000;
 const PUBLISH_POST_VALIDATION_RESERVE_MS = 5000;
 
+// Count validation tags without a verdict: each real unvalidated entry is one
+// tag, while budget exhaustion is one aggregate entry carrying skipped_tags.
+function countUnvalidatedTags(entries) {
+  return (Array.isArray(entries) ? entries : []).reduce(
+    (sum, entry) => sum + (entry && entry.tag ? 1 : Number(entry && entry.skipped_tags) || 0),
+    0
+  );
+}
+
 const REPOS = 'okf_repositories';
 const META = 'okf_concepts_meta';
 
@@ -1114,10 +1123,7 @@ function createLifecycle({
                 }
                 const flagged = Array.isArray(validation.inconsistencies) ? validation.inconsistencies : [];
                 if (!flagged.length) {
-                  const unvalidated = (Array.isArray(validation.unvalidated) ? validation.unvalidated : []).reduce(
-                    (sum, entry) => sum + (entry && entry.tag ? 1 : Number(entry && entry.skipped_tags) || 0),
-                    0
-                  );
+                  const unvalidated = countUnvalidatedTags(validation.unvalidated);
                   logger.warn('[OKF-PUBLISH] frontmatter validation incomplete', {
                     repo_id: repoId,
                     unvalidated
@@ -1148,7 +1154,7 @@ function createLifecycle({
               if (Array.isArray(validation.unvalidated) && validation.unvalidated.length) {
                 logger.warn('[OKF-PUBLISH] frontmatter validation partial', {
                   repo_id: repoId,
-                  unvalidated: validation.unvalidated.length
+                  unvalidated: countUnvalidatedTags(validation.unvalidated)
                 });
               }
               // Pre-approve the LLM output (the operator is opting in to

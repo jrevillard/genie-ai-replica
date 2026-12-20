@@ -1382,6 +1382,7 @@ void main() {
       await tapRetry(tester);
       await tester.pumpAndSettle();
 
+      expect(mock.deletedPaths, isEmpty);
       await chatKey.currentState!.saveConversation();
       await tester.pumpAndSettle();
       expect(mock.messageBodies, isEmpty);

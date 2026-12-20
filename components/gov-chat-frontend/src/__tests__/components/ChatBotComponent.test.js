@@ -2457,6 +2457,123 @@ describe('ChatBotComponent', () => {
       await flushPromises();
 
       expect(chatHistoryService.deleteMessage).not.toHaveBeenCalled();
+      const { isStorableTurn } = require('../../store/modules/conversation.js');
+      expect(vm.openMessages[0]._staleHalves).toHaveLength(2);
+      expect(vm.openMessages[1]._staleHalves).toHaveLength(2);
+      expect(isStorableTurn(vm.openMessages[0])).toBe(false);
+      expect(isStorableTurn(vm.openMessages[1])).toBe(false);
+    });
+
+    it('a retry in a conversation-with-labels chat keeps the re-asked question in context', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      vm.$store.commit('conversation/setConversationId', 'conv-1');
+      vm.$store.commit('conversation/setContextItems', [
+        { id: 'grow', source: 'quickHelp', serviceLabels: ['Tomato'], selected: true }
+      ]);
+      vm.$store.commit('conversation/setMessages', [
+        { sender: 'user', content: 'prior question', isSaved: true, serverId: 'm-u0' },
+        { sender: 'bot', content: 'prior answer', queryId: 'q-0', isSaved: true, serverId: 'm-b0' },
+        { sender: 'user', content: 'failed question', isSaved: true, serverId: 'm-u' },
+        { sender: 'bot', content: '', _query: 'failed question', isError: true, isSaved: true, serverId: 'm-b' }
+      ]);
+
+      await vm.retryAnswer(3);
+
+      const payload = mockSubmitQueryStream.mock.calls.at(-1)[0];
+      expect(payload.contextOption).toBe('conversation-with-context-labels');
+      expect(payload.messages.map((m) => m.role)).toEqual(['user', 'assistant', 'user']);
+      expect(payload.messages.at(-1).content).toBe('failed question');
+    });
+
+    it('a turn paused for a decision is not storable until the decision resumes it', async () => {
+      const store = require('../../store/modules/conversation.js');
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      vm.$store.commit('conversation/setMessages', [
+        { sender: 'user', content: 'paused question' },
+        { sender: 'bot', content: '', isStreaming: true, queryId: 'q-p' }
+      ]);
+      vm.$store.commit('conversation/agentPauseFrame', {
+        pauseId: 'p-1',
+        kind: 'approval',
+        items: [],
+        options: []
+      });
+      await vm.$nextTick();
+
+      expect(store.isStorableTurn(vm.openMessages[0])).toBe(false);
+      expect(store.isStorableTurn(vm.openMessages[1])).toBe(false);
+
+      vm.$store.commit('conversation/beginAgentResume', 'p-1');
+      expect(store.isStorableTurn(vm.openMessages[0])).toBe(true);
+    });
+
+    it('a paused turn creates no conversation and saves nothing', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      const chatHistoryService = require('../../services/chatHistoryService');
+      chatHistoryService.createConversation.mockClear();
+      mockNotificationInfo.mockClear();
+      vm.$store.commit('conversation/setMessages', [
+        { sender: 'user', content: 'paused question' },
+        { sender: 'bot', content: '', isStreaming: true, queryId: 'q-p' }
+      ]);
+      vm.$store.commit('conversation/agentPauseFrame', {
+        pauseId: 'p-1',
+        kind: 'approval',
+        items: [],
+        options: []
+      });
+      await vm.$nextTick();
+
+      await vm.handleSaveChat();
+
+      expect(chatHistoryService.createConversation).not.toHaveBeenCalled();
+      expect(mockNotificationInfo).toHaveBeenCalledWith(vm.translate('chatbot.nothingToSave'));
+    });
+
+    it('loading a restored interrupted conversation does not toast its failure again', async () => {
+      const chatHistoryService = require('../../services/chatHistoryService');
+      chatHistoryService.getConversation.mockResolvedValueOnce({
+        _key: 'conv-1',
+        messages: [
+          { _key: 'm-u', sender: 'user', content: 'saved question' },
+          {
+            _key: 'm-b',
+            sender: 'assistant',
+            content: 'partial ans',
+            queryId: 'q-9',
+            metadata: { answer_interrupted: true }
+          }
+        ]
+      });
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      await flushPromises();
+      const notificationService = require('../../services/notificationService');
+      notificationService.error.mockClear();
+      const originalTranslate = vm.translate;
+      vm.translate = (key, ...args) =>
+        key === 'chatbot.streamingError' ? 'OUR_RESTORED_ERROR' : originalTranslate.call(vm, key, ...args);
+
+      await vm.loadExistingConversation('conv-1');
+      await flushPromises();
+
+      expect(notificationService.error).not.toHaveBeenCalledWith('OUR_RESTORED_ERROR');
+    });
+
+    it('a malformed stale-halves marker does not crash a retry', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      vm.$store.commit('conversation/setConversationId', 'conv-1');
+      vm.$store.commit('conversation/setMessages', [
+        { sender: 'user', content: 'saved question', isSaved: true, serverId: 'm-u', _staleHalves: {} },
+        { sender: 'bot', content: '', _query: 'saved question', isError: true, isSaved: true, serverId: 'm-b' }
+      ]);
+
+      await expect(vm.retryAnswer(1)).resolves.toBeUndefined();
+      expect(mockSubmitQueryStream).toHaveBeenCalledTimes(1);
     });
 
     it('an undecidable pause followed by done keeps the saved halves on the server', async () => {
@@ -2716,7 +2833,10 @@ describe('ChatBotComponent', () => {
       expect(resumed.isError).toBeFalsy();
       expect(resumed.content).toBe('resumed answer');
       expect(vm.$store.state.conversation.conversations.open.isStreaming).toBe(false);
-      expect(vm.openMessages.filter(isStorableTurn).length).toBeGreaterThan(0);
+      expect(isStorableTurn(vm.openMessages[0])).toBe(true);
+      expect(isStorableTurn(vm.openMessages[1])).toBe(true);
+      expect(vm.openMessages[0]._staleHalves).toBeUndefined();
+      expect(vm.openMessages[1]._staleHalves).toBeUndefined();
       expect(chatHistoryService.deleteMessage).toHaveBeenCalledWith('conv-1', 'm-u');
       expect(chatHistoryService.deleteMessage).toHaveBeenCalledWith('conv-1', 'm-b');
     });

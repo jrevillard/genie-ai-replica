@@ -73,6 +73,9 @@ class _PauseMockClient extends QuickHelpTreeMockClient {
   /// The `decision` map of every POST body, in order.
   final List<Map<String, dynamic>> decisionBodies = [];
 
+  /// Every question-stream POST body, in order.
+  final List<Map<String, dynamic>> questionBodies = [];
+
   http.StreamedResponse _sse(Uint8List bytes) => http.StreamedResponse(
     http.ByteStream.fromBytes(bytes),
     200,
@@ -94,6 +97,10 @@ class _PauseMockClient extends QuickHelpTreeMockClient {
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     final path = request.url.path;
     if (path.endsWith('/api/queries/stream')) {
+      final raw = (request as http.Request).body;
+      if (raw.isNotEmpty) {
+        questionBodies.add(jsonDecode(raw) as Map<String, dynamic>);
+      }
       return _sse(
         _frames([
           approvalPauseFrame,
@@ -898,18 +905,24 @@ void main() {
       await chatKey.currentState!.saveConversation();
       await tester.pumpAndSettle();
 
-      expect(mock.savedMessageBodies, isNotEmpty);
-      for (final body in mock.savedMessageBodies) {
-        expect(body.containsKey('agentPause'), isFalse);
-        final metadata = body['metadata'];
-        if (metadata is Map<String, dynamic>) {
-          expect(metadata.containsKey('agentPause'), isFalse);
-          expect(metadata.containsKey('pause'), isFalse);
-        }
-        final encoded = jsonEncode(body);
-        expect(encoded.contains('p-approval-1'), isFalse);
-        expect(encoded.contains('tue-1000'), isFalse);
-      }
+      expect(mock.savedMessageBodies, isEmpty);
     },
   );
+
+  testWidgets('a paused exchange stays out of a later question context', (
+    tester,
+  ) async {
+    final mock = _PauseMockClient(tree);
+    await mountPaused(tester, mock);
+    expect(find.byKey(const ValueKey('agent_pause_card')), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField).first, 'later question');
+    await tester.tap(find.byIcon(Icons.send));
+    await tester.pumpAndSettle();
+
+    expect(mock.questionBodies, hasLength(2));
+    final messages = mock.questionBodies.last['messages'] as List<dynamic>;
+    expect(messages.last['content'], 'later question');
+    expect(jsonEncode(messages).contains('book a slot'), isFalse);
+  });
 }

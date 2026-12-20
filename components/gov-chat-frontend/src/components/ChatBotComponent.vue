@@ -1353,6 +1353,7 @@ export default {
         for (const msg of this.openMessages) {
           if (!msg || msg.sender !== 'bot' || !msg.isError || this._notifiedErrors.has(msg)) continue;
           this._notifiedErrors.add(msg);
+          if (msg._restoredError) continue;
           // The failure's reason was chosen by the store (refused request
           // vs. dead deployment vs. server prose); the key rides on the
           // message so the notification renders in this view's locale. A
@@ -1380,7 +1381,10 @@ export default {
     // re-notify on the first unrelated mutation after the reload.
     this._notifiedErrors = new WeakSet();
     for (const msg of this.openMessages) {
-      if (msg && msg.sender === 'bot' && msg.isError) this._notifiedErrors.add(msg);
+      if (msg && msg.sender === 'bot' && msg.isError) {
+        msg._restoredError = true;
+        this._notifiedErrors.add(msg);
+      }
     }
     eventBus.$on('chat-deleted', (deletedChatId) => {
       // The in-flight window has conversationId nulled and the target in
@@ -3096,7 +3100,13 @@ export default {
         // at the re-asked question, never carrying the later turns.
         const historyMessages = insertAt !== null ? this.openMessages.slice(0, insertAt + 1) : this.openMessages;
         const baseMessages = historyMessages
-          .filter((msg) => msg && !msg.isStreaming && isStorableTurn(msg))
+          .filter(
+            (msg, index) =>
+              msg &&
+              !msg.isStreaming &&
+              (isStorableTurn(msg) ||
+                (insertAt !== null && index === historyMessages.length - 1 && msg.sender === 'user'))
+          )
           .map((msg) => ({
             role: msg.sender === 'user' ? 'user' : 'assistant',
             content: msg.content
@@ -3245,7 +3255,9 @@ export default {
       };
       for (const half of removed) {
         collectHalf(half);
-        for (const carried of half._staleHalves || []) collectHalf(carried);
+        if (Array.isArray(half._staleHalves)) {
+          for (const carried of half._staleHalves) collectHalf(carried);
+        }
       }
       const conversationId = this.conversationId;
       // Nothing is borrowed when the turn carries no stamp: no snapshot, no
@@ -3592,6 +3604,9 @@ export default {
         this.$store.commit('conversation/setTitle', restoredTitle);
         this.currentCategoryId = restoredCategoryId;
         this.$store.commit('conversation/setRelatedDocuments', restoredRelatedDocuments);
+        for (const msg of restoredMessages) {
+          if (msg && msg.sender === 'bot' && msg.isError) msg._restoredError = true;
+        }
         this.$store.commit('conversation/setMessages', restoredMessages);
         // #1817: graft the raw identity onto the rebuilt rows and repair the
         // PRE-CAP-1 legacy rows live (concept_id → visible repo, titles,
@@ -3631,7 +3646,7 @@ export default {
       // A failed exchange is deliberately never persisted, so it is not
       // a pending change either.
       if (!this.conversationId && !this.currentChatId) {
-        const hasUserMessages = this.openMessages.some((msg) => msg.sender === 'user' && !msg.isError);
+        const hasUserMessages = this.openMessages.some((msg) => isStorableTurn(msg) && msg.sender === 'user');
         const hasContextItems = this.selectedContextItems.length > 0;
         return hasUserMessages || hasContextItems;
       }
@@ -3732,7 +3747,7 @@ export default {
         // The first user question that ever got an answer rides as the
         // conversation's initialMessage — a failed first exchange is
         // left out entirely, so it cannot reopen looking answered.
-        const firstUserIndex = this.openMessages.findIndex((m) => m.sender === 'user' && !m.isError);
+        const firstUserIndex = this.openMessages.findIndex((m) => isStorableTurn(m) && m.sender === 'user');
         const firstUserMessage = firstUserIndex >= 0 ? this.openMessages[firstUserIndex].content : '';
 
         const conversationData = {

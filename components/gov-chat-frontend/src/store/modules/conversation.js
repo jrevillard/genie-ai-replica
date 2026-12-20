@@ -46,6 +46,18 @@ function markTriggeringQuestion(messages, fromExclusiveEnd) {
   }
 }
 
+// Clears the paused-exchange marker from the question that triggered the
+// paused answer at `answerIndex` (it precedes that answer).
+function clearPausedQuestion(messages, answer) {
+  const list = messages || [];
+  for (let i = list.indexOf(answer) - 1; i >= 0; i--) {
+    if (list[i] && list[i].sender === 'user') {
+      delete list[i]._pausedExchange;
+      break;
+    }
+  }
+}
+
 // The refusal boundary, shared by the stream handler and the pause-decision
 // POST: a 4xx is a request the backend refused (the deployment is up and
 // answered), anything else is a broken path. One home, so the two paths can
@@ -410,6 +422,21 @@ const mutations = {
   // six fields are taken verbatim: the items stay the core's snake_case
   // rows (the client never re-derives), the envelope fields arrive
   // camelCase.
+  clearStaleHalves(st, payload) {
+    const { target } = payload || {};
+    if (!target) return;
+    delete target._staleHalves;
+    delete target._staleConversationId;
+    const list = st.conversations[st.openId]?.messages;
+    if (list) {
+      for (let i = list.indexOf(target) - 1; i >= 0; i--) {
+        if (list[i] && list[i].sender === 'user') {
+          delete list[i]._staleHalves;
+          break;
+        }
+      }
+    }
+  },
   agentPauseFrame(st, payload) {
     // Two shapes: the frame itself (a direct commit), or the stream's
     // { frame, target } envelope.
@@ -452,6 +479,15 @@ const mutations = {
       mintedAt: frame?.mintedAt ?? null,
       lifetimeS: frame?.lifetimeS ?? null
     };
+    const list = st.conversations[st.openId]?.messages;
+    if (list) {
+      for (let i = list.indexOf(last) - 1; i >= 0; i--) {
+        if (list[i] && list[i].sender === 'user') {
+          list[i]._pausedExchange = true;
+          break;
+        }
+      }
+    }
   },
   // The decision was accepted: the resumed run's stream replaces the
   // turn's streaming state exactly as a new answer would — the same
@@ -471,6 +507,7 @@ const mutations = {
     // longer shows, so nothing here is reset and the open turn stays untouched.
     if (!target) return;
     delete target.agentPause;
+    clearPausedQuestion(entry.messages, target);
     target.isStreaming = true;
     target.isError = false;
     target.content = '';
@@ -516,6 +553,7 @@ const mutations = {
     if (holder) {
       const stale = holder._staleHalves;
       delete holder.agentPause;
+      clearPausedQuestion(entry.messages, holder);
       // A paused in-place retry abandoned by a new send must not become a
       // storable turn beside the stale pair still on the server.
       if (Array.isArray(stale) && stale.length) {
@@ -578,7 +616,9 @@ export function isStorableTurn(message) {
   // as the server-side fallback must not save its replacement beside it.
   if (Array.isArray(message._staleHalves) && message._staleHalves.length) return false;
   if (message.agentPause) return false;
-  return message.sender === 'user' || (message.sender === 'bot' && message.queryId);
+  if (message._pausedExchange) return false;
+  if (message.sender === 'user') return true;
+  return message.sender === 'bot' && Boolean(message.queryId);
 }
 
 // Session-scoped title cache for CAP-3 card resolution: (repo_id, concept_id)
@@ -800,22 +840,15 @@ function streamHandlers({ commit, state, dispatch }, targetOf, ownsConversation 
       if (
         resolvedTarget &&
         resolvedTarget.sender === 'bot' &&
-        resolvedTarget._staleHalves &&
+        Array.isArray(resolvedTarget._staleHalves) &&
+        resolvedTarget._staleHalves.length &&
         !resolvedTarget.isError &&
         !resolvedTarget.agentPause &&
         data.queryId
       ) {
         const halves = resolvedTarget._staleHalves;
         const conversationId = resolvedTarget._staleConversationId ?? state.conversations[state.openId].conversationId;
-        delete resolvedTarget._staleHalves;
-        delete resolvedTarget._staleConversationId;
-        const list = state.conversations[state.openId].messages;
-        for (let i = list.indexOf(resolvedTarget) - 1; i >= 0; i--) {
-          if (list[i] && list[i].sender === 'user') {
-            delete list[i]._staleHalves;
-            break;
-          }
-        }
+        commit('clearStaleHalves', { target: resolvedTarget });
         deleteStaleSavedHalves(halves, conversationId);
       }
       // The answer is complete either way; only its language is affected,
@@ -1193,7 +1226,7 @@ export const STORAGE_KEY = 'genie.conversation.v1';
 // The message-scoped transient keys the persisted payload never carries.
 // ONE list: the next message-scoped transient joins here — one entry, not
 // a second inline strip.
-const PERSISTENCE_STRIPPED_MESSAGE_KEYS = ['agentPause', '_staleConversationId'];
+const PERSISTENCE_STRIPPED_MESSAGE_KEYS = ['agentPause', '_staleConversationId', '_restoredError'];
 
 // The pause surface is transient by design (agentic-003, the reload
 // posture): the pause lives on the queries record and a paused turn's

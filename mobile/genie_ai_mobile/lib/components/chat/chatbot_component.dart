@@ -368,6 +368,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     final carried = msg['_staleHalves'];
     if (carried is List && carried.isNotEmpty) return false;
     if (msg['agentPause'] is Map) return false;
+    if (msg['_pausedExchange'] == true) return false;
     return msg['role'] == 'user' || msg['queryId'] != null;
   }
 
@@ -1647,9 +1648,15 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     final Iterable<Map<String, dynamic>> historyMessages = userAt == null
         ? _messages
         : _messages.take(userAt + 1);
-    final List<Map<String, dynamic>> messagesForApi = historyMessages.map((m) {
-      return {'role': m['role'], 'content': m['actualContent'] ?? m['content']};
-    }).toList();
+    final List<Map<String, dynamic>> messagesForApi = historyMessages
+        .where((m) => m['_pausedExchange'] != true && m['agentPause'] is! Map)
+        .map((m) {
+          return {
+            'role': m['role'],
+            'content': m['actualContent'] ?? m['content'],
+          };
+        })
+        .toList();
 
     // The visible text of the last user turn: the backend records it as the
     // query text (pickUserText prefers userQuestion over the messages tail,
@@ -2079,6 +2086,8 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
           // state, and a paused turn never joins the conversation.
           if (turnPause != null) {
             msg['agentPause'] = turnPause;
+            final user = _precedingUserOf(msg);
+            if (user != null) user['_pausedExchange'] = true;
           }
         });
       }
@@ -2493,6 +2502,8 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         // The decided pause leaves the transcript: a paused turn never
         // joins the conversation, and the resumed run arrives as its own
         // turn below.
+        final user = _precedingUserOf(message);
+        if (user != null) user.remove('_pausedExchange');
         _messages.remove(message);
         _resetAgentActivityLine();
       });
@@ -3207,7 +3218,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   }
 
   Future<void> saveConversation({String? folderId}) async {
-    if (_messages.isEmpty) {
+    if (_messages.isEmpty || !_messages.any(_isStorableTurn)) {
       NotificationService.info("Nothing to save");
       return;
     }

@@ -160,6 +160,9 @@ function createAdaptiveLlmCall({ post: transport, logger }) {
       const remaining = deadline - Date.now();
       if (remaining < minRemainingMs) {
         const err = new Error(`adaptive LLM call exhausted its ${budgetMs}ms budget before the next attempt`);
+        // Deliberately NOT a transport code (no retry classifier treats it as
+        // transient) and not retriable: the deadline is spent, a retry would
+        // hold the wire for nothing.
         err.code = 'ADAPTIVE_BUDGET_EXHAUSTED';
         throw err;
       }
@@ -258,14 +261,22 @@ function createAdaptiveLlmCall({ post: transport, logger }) {
       try {
         resp = await postAttempt();
       } catch (e) {
-        // A rung that times out must not throw away the starved answer
-        // already in hand: its partial content feeds the caller's JSON-repair
-        // or best-effort path, exactly as a declined rung left it before
-        // #3033. Only a timeout is absorbed; any other transport failure
-        // still propagates. `body.max_tokens` keeps the raised value: that
-        // IS what was last sent (the caller's error logging contract).
-        if (!(e && (e.code === 'ECONNABORTED' || e.code === 'ETIMEDOUT'))) throw e;
-        logger.warn('adaptive_llm.rung_timeout', { url, timeout_ms: timeout, budget_ms: budgetMs });
+        // A rung that times out (or finds the budget gone between the gate and
+        // the POST) must not throw away the starved answer already in hand:
+        // its partial content feeds the caller's JSON-repair or best-effort
+        // path, exactly as a declined rung left it before #3033. Any other
+        // transport failure still propagates. `body.max_tokens` keeps the
+        // raised value: that IS what was last sent (the caller's error
+        // logging contract).
+        const abandoned =
+          e && (e.code === 'ECONNABORTED' || e.code === 'ETIMEDOUT' || e.code === 'ADAPTIVE_BUDGET_EXHAUSTED');
+        if (!abandoned) throw e;
+        logger.warn('adaptive_llm.rung_abandoned', {
+          url,
+          reason: e.code,
+          timeout_ms: timeout,
+          budget_ms: budgetMs
+        });
         break;
       }
     }

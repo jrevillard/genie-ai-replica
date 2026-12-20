@@ -312,6 +312,21 @@ describe('adaptiveChatCompletion', () => {
       expect(axios.post).toHaveBeenCalledTimes(2);
     });
 
+    test('a rung finding the budget gone between the gate and the POST also returns the starved answer (#3033)', async () => {
+      nowSpy([0, 0, 1000, 5000]); // gate at 1000 (4000 left), the POST at 5000 (0 left)
+      axios.post.mockResolvedValueOnce(ok('{"partial":', { finish: 'length', reasoning: 200, completion: 201 }));
+      const body = { model: 'm', messages: [], max_tokens: 200 };
+      const r = await adaptiveChatCompletion({
+        url: ENDPOINT,
+        headers: HEADERS,
+        body,
+        timeoutMs: 5000,
+        budgetMs: 5000
+      });
+      expect(axios.post).toHaveBeenCalledTimes(1); // the rung was refused, not posted
+      expect(r.data.choices[0].message.content).toBe('{"partial":');
+    });
+
     test('a rung failing for a NON-timeout reason still propagates (#3033)', async () => {
       nowSpy([0, 0, 800, 800]);
       axios.post

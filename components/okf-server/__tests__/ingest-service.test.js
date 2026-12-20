@@ -58,8 +58,10 @@ jest.mock('../services/pii-service', () => ({
     pii_hits_summary: {}
   }))
 }));
-jest.mock('../services/service-token', () => ({
-  authedAxios: { get: jest.fn(), post: jest.fn(async () => ({ status: 202, data: { file_id: 'file-x' } })) }
+jest.mock('../src/domain/service-token/client', () => ({
+  createServiceTokenClient: () => ({
+    authedAxios: { get: jest.fn(), post: jest.fn(async () => ({ status: 202, data: { file_id: 'file-x' } })) }
+  })
 }));
 jest.mock('../services/repository-service', () => ({
   getById: jest.fn(async (repo_id) => ({
@@ -71,8 +73,10 @@ jest.mock('../services/repository-service', () => ({
     lifecycle_state: 'register'
   }))
 }));
-jest.mock('../services/audit-service', () => ({
-  writeAudit: jest.fn().mockResolvedValue(null)
+jest.mock('../src/domain/audit/service', () => ({
+  createAuditService: () => ({
+    writeAudit: jest.fn().mockResolvedValue(null)
+  })
 }));
 // The repo-level LLM curation pass — mocked so the async-curation test can
 // gate it (the per-concept curation composes inside ingest-service itself
@@ -100,7 +104,7 @@ const conceptMeta = require('../services/concept-meta-service');
 const piiService = require('../services/pii-service');
 const { logger } = require('../shared-lib/logger');
 
-const { authedAxios } = require('../services/service-token');
+const { authedAxios } = require('../src/host/composition').serviceToken;
 
 const REPO = '11111111-2222-3333-4444-555555555555';
 const ACTOR = { sub: 'steward-1', name: 'Steward', source_ip: '127.0.0.1' };
@@ -294,7 +298,7 @@ describe('ingestService.ingestRepoConcepts (ADR-021 4a–4f)', () => {
   });
 
   test('audit row written (actor = sub string) — carries the per-bundle totals', async () => {
-    const { writeAudit } = require('../services/audit-service');
+    const { writeAudit } = require('../src/host/composition').auditService;
     await ingestService.ingestRepoConcepts(REPO, { concepts: [conceptInput('Aud')] }, ACTOR);
     expect(writeAudit).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -813,7 +817,7 @@ describe('ingestService curation provenance (D-G #985)', () => {
       sources: [],
       links: []
     }));
-    const { writeAudit } = require('../services/audit-service');
+    const { writeAudit } = require('../src/host/composition').auditService;
     const summary = await ingestService.ingestRepoConcepts(
       REPO,
       { concepts: [conceptInput('A'), conceptInput('B')], classification: 'heuristics' },
@@ -838,7 +842,7 @@ describe('ingestService curation provenance (D-G #985)', () => {
       sources: [],
       links: []
     }));
-    const { writeAudit } = require('../services/audit-service');
+    const { writeAudit } = require('../src/host/composition').auditService;
     const summary = await ingestService.ingestRepoConcepts(REPO, { concepts: [conceptInput('C')] }, ACTOR);
     expect(summary.curation_counts).toEqual({});
     expect(conceptMeta.upsertConceptMeta.mock.calls[0][1].curation).toBeUndefined();
@@ -881,7 +885,7 @@ describe('ingestService curation provenance (D-G #985)', () => {
     expect(summary.curation).toEqual({ status: 'running', method: 'llm' });
     // The 202 body is JSON-safe — the tail promise never serializes into it.
     expect(JSON.parse(JSON.stringify(summary))._curationDone).toBeUndefined();
-    const { writeAudit } = require('../services/audit-service');
+    const { writeAudit } = require('../src/host/composition').auditService;
     const row = writeAudit.mock.calls.map((c) => c[0]).find((r) => r.action === 'repo.import');
     expect(row.description).toContain('RUNNING IN BACKGROUND');
     // The pass lands when its work does — the tail carries the real summary.
@@ -912,7 +916,7 @@ describe('ingestService curation provenance (D-G #985)', () => {
       ACTOR
     );
     await summary._curationDone;
-    const { writeAudit } = require('../services/audit-service');
+    const { writeAudit } = require('../src/host/composition').auditService;
     const row = writeAudit.mock.calls.map((c) => c[0]).find((r) => r.action === 'repo.import');
     expect(row.description).not.toContain('RUNNING IN BACKGROUND'); // the pass landed (as null)
     expect(row.description).not.toContain('curation pass ('); // no pass summary to report

@@ -15,7 +15,7 @@ jest.mock('../shared-lib/db-connection-service', () => {
 });
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
-const { writeAudit, listRepoLogs, listAuditLogsByAction } = require('../services/audit-service');
+const { writeAudit, listRepoLogs, listAuditLogsByAction } = require('../src/host/composition').auditService;
 
 describe('audit-service (okf_audit_logs)', () => {
   beforeEach(() => mockDb._reset());

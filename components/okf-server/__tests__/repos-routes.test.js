@@ -6,7 +6,9 @@
 
 jest.mock('../shared-lib/keycloak-auth-service', () => ({ verifyToken: jest.fn() }));
 jest.mock('../services/repository-service');
-jest.mock('../services/audit-service', () => ({ writeAudit: jest.fn().mockResolvedValue(null) }));
+jest.mock('../src/domain/audit/service', () => ({
+  createAuditService: () => ({ writeAudit: jest.fn().mockResolvedValue(null) })
+}));
 jest.mock('../shared-lib/logger', () => ({
   logger: { info: jest.fn(), error: jest.fn(), warn: jest.fn(), debug: jest.fn() }
 }));
@@ -388,7 +390,7 @@ describe('getRepo denial audit (AC7 review fix)', () => {
     repoService.getById.mockRejectedValue(Object.assign(new Error('nf'), { code: 'REPO_NOT_FOUND', status: 404 }));
     const res = await request(createApp()).get('/api/okf/repos/repoB').set('Authorization', TOKEN);
     expect(res.status).toBe(404);
-    const { writeAudit } = require('../services/audit-service');
+    const { writeAudit } = require('../src/host/composition').auditService;
     expect(writeAudit).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'authz.denied.repo', actor: 'steward-1', repo_id: 'repoB' })
     );
@@ -399,7 +401,7 @@ describe('getRepo denial audit (AC7 review fix)', () => {
     repoService.getById.mockRejectedValue(Object.assign(new Error('nf'), { code: 'REPO_NOT_FOUND', status: 404 }));
     const res = await request(createApp()).get('/api/okf/repos/repoB').set('Authorization', TOKEN);
     expect(res.status).toBe(404);
-    const { writeAudit } = require('../services/audit-service');
+    const { writeAudit } = require('../src/host/composition').auditService;
     expect(writeAudit).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'authz.denied.repo' }));
   });
 });
@@ -428,7 +430,7 @@ jest.mock('../services/version-service', () => ({
 const ingestService = require('../services/ingest-service');
 const splitOperation = require('../src/host/composition').splitOperation;
 for (const m of ['splitConcept', 'previewConceptSplit']) jest.spyOn(splitOperation, m);
-const auditService = require('../services/audit-service');
+const auditService = require('../src/host/composition').auditService;
 const versionService = require('../services/version-service');
 const crawlConversionService = require('../services/crawl-conversion-service');
 
@@ -1775,7 +1777,7 @@ describe('POST /api/okf/repos/:repo_id/autocorrect (Story #978)', () => {
       .post('/api/okf/repos/repoA/autocorrect')
       .set('Authorization', TOKEN)
       .send({ dry_run: false });
-    const { writeAudit } = require('../services/audit-service');
+    const { writeAudit } = require('../src/host/composition').auditService;
     expect(writeAudit).toHaveBeenCalledWith(
       expect.objectContaining({
         action: 'repo.autocorrect',
@@ -1804,7 +1806,7 @@ describe('POST /api/okf/repos/:repo_id/autocorrect (Story #978)', () => {
       .post('/api/okf/repos/repoA/autocorrect')
       .set('Authorization', TOKEN)
       .send({ dry_run: false });
-    const { writeAudit } = require('../services/audit-service');
+    const { writeAudit } = require('../src/host/composition').auditService;
     expect(writeAudit).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'repo.autocorrect' }));
   });
 
@@ -1825,7 +1827,7 @@ describe('POST /api/okf/repos/:repo_id/autocorrect (Story #978)', () => {
     expect(res.status).toBe(200);
     expect(res.body.applied).toBe(0);
     expect(conceptMetaService.patchConceptFields).not.toHaveBeenCalled();
-    const { writeAudit } = require('../services/audit-service');
+    const { writeAudit } = require('../src/host/composition').auditService;
     expect(writeAudit).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'repo.autocorrect' }));
   });
 
@@ -1870,7 +1872,7 @@ describe('POST /api/okf/repos/:repo_id/autocorrect (Story #978)', () => {
       .send({});
     expect(res.status).toBe(200);
     expect(conceptMetaService.autocorrectRepo).toHaveBeenCalledWith('repoA', true, expect.anything());
-    const { writeAudit } = require('../services/audit-service');
+    const { writeAudit } = require('../src/host/composition').auditService;
     expect(writeAudit).not.toHaveBeenCalledWith(
       expect.objectContaining({
         action: 'repo.autocorrect',
@@ -1897,7 +1899,7 @@ describe('POST /api/okf/repos/:repo_id/autocorrect (Story #978)', () => {
     expect(res.body.dry_run).toBe(true);
     expect(res.body.applied).toBe(0);
     expect(conceptMetaService.patchConceptMeta).not.toHaveBeenCalled();
-    const { writeAudit } = require('../services/audit-service');
+    const { writeAudit } = require('../src/host/composition').auditService;
     expect(writeAudit).not.toHaveBeenCalledWith(
       expect.objectContaining({ action: 'repo.autocorrect', description: expect.stringContaining('Applied') })
     );
@@ -1934,7 +1936,7 @@ describe('POST /api/okf/repos/:repo_id/autocorrect (Story #978)', () => {
       expect.objectContaining({ frontmatterPatch: expect.any(Object) })
     );
     expect(conceptMetaService.patchConceptMeta).not.toHaveBeenCalled();
-    const { writeAudit } = require('../services/audit-service');
+    const { writeAudit } = require('../src/host/composition').auditService;
     expect(writeAudit).toHaveBeenCalledWith(
       expect.objectContaining({
         action: 'repo.autocorrect',

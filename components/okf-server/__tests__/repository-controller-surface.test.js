@@ -44,9 +44,11 @@ jest.mock('../services/repository-service', () => ({
 jest.mock('../src/host/http/controllers/evaluation-context-controller', () =>
   jest.requireActual('../src/host/http/controllers/evaluation-context-controller')
 );
-jest.mock('../services/audit-service', () => ({
-  writeAudit: jest.fn().mockResolvedValue(null),
-  listRepoLogs: jest.fn().mockResolvedValue([])
+jest.mock('../src/domain/audit/service', () => ({
+  createAuditService: () => ({
+    writeAudit: jest.fn().mockResolvedValue(null),
+    listRepoLogs: jest.fn().mockResolvedValue([])
+  })
 }));
 jest.mock('../services/pii-service', () => ({
   beginRepoConceptScan: jest.fn().mockResolvedValue({ scan_key: 'scan-1', done: Promise.resolve() }),
@@ -63,11 +65,13 @@ jest.mock('../services/pii-service', () => ({
   repoBulkAction: jest.fn().mockResolvedValue({ ok: true }),
   acknowledgePii: jest.fn().mockResolvedValue({ ok: true, acknowledged: true })
 }));
-jest.mock('../services/doc-repo-client', () => ({
-  fetchDocMeta: jest.fn().mockResolvedValue({}),
-  // #1827: the origin-availability stamp reads the status primitive.
-  fetchDocMetaStatus: jest.fn().mockResolvedValue('present'),
-  docRepoFileFields: jest.fn((f) => f)
+jest.mock('../src/adapters/doc-repo/client', () => ({
+  createDocRepoClient: () => ({
+    fetchDocMeta: jest.fn().mockResolvedValue({}),
+    // #1827: the origin-availability stamp reads the status primitive.
+    fetchDocMetaStatus: jest.fn().mockResolvedValue('present'),
+    docRepoFileFields: jest.fn((f) => f)
+  })
 }));
 jest.mock('../services/concept-meta-service', () => {
   const base = {
@@ -95,17 +99,23 @@ jest.mock('../services/conformance-service', () => ({
 jest.mock('../services/crawl-conversion-service', () => ({
   startConversion: jest.fn().mockResolvedValue({})
 }));
-jest.mock('../services/type-inference-service', () => ({
+jest.mock('../src/domain/repository/type-inference', () => ({
   resolveStrategy: jest.fn().mockReturnValue({ strategy: 'heuristics' })
 }));
 jest.mock('../services/lifecycle-service', () => ({
   assertWritable: jest.fn(),
   transition: jest.fn().mockResolvedValue({ repo_id: 'r1' })
 }));
-jest.mock('../services/bundle-export-service', () => ({
-  buildBundleZip: jest.fn().mockResolvedValue({ buffer: Buffer.from('zip-bytes') }),
-  bundleFileName: jest.fn().mockReturnValue('repo-v3.zip')
-}));
+jest.mock('../src/domain/bundle-export/service', () => {
+  const real = jest.requireActual('../src/domain/bundle-export/service');
+  return {
+    ExportError: real.ExportError,
+    createBundleExport: () => ({
+      buildBundleZip: jest.fn().mockResolvedValue({ buffer: Buffer.from('zip-bytes') }),
+      bundleFileName: jest.fn().mockReturnValue('repo-v3.zip')
+    })
+  };
+});
 jest.mock('../src/domain/head-test/service', () => ({
   createHeadTest: () => ({
     rebuildHead: jest.fn().mockResolvedValue({ score: 1 }),
@@ -128,24 +138,29 @@ jest.mock('../services/llm-curation-service', () => ({
   proposeLinks: jest.fn().mockResolvedValue({ suggestions: [] }),
   proposeFrontmatter: jest.fn().mockResolvedValue([])
 }));
-jest.mock('../services/scope-authz-service', () => {
-  // The suite's standing assumption: every driven caller is privileged. The
-  // CAP-2 fence delegates the SCOPE GRAMMAR (parseOkfScope/LEVEL_SATISFIES)
-  // to the real module via access-control-service — keep those real — and
-  // consumers read isSuperAdmin as privilege (#2124: a READ wildcard derives
-  // a null set WITHOUT privilege), so the mock must mirror the real
-  // derivation's SHAPE (null when superadmin or read-wildcard, else the
-  // scope set) or the privileged fence case would fence the superadmin.
-  const real = jest.requireActual('../services/scope-authz-service');
-  return {
-    ...real,
-    // Delegate to the REAL derivation: it is a pure scope-grammar parse, and
-    // the publication-gate steward check (W2 security review) needs
-    // scope-bearing callers to land in authorizedRepoIds — a scope-ignoring
-    // stub would classify a scoped steward as a citizen.
-    deriveScopeAuthz: jest.fn((okfScopes, isSuperAdmin) => real.deriveScopeAuthz(okfScopes, isSuperAdmin))
-  };
-});
+jest.mock('../src/domain/access/scope-authz', () => ({
+  createScopeAuthz: () => {
+    // The suite's standing assumption: every driven caller is privileged. The
+    // CAP-2 fence delegates the SCOPE GRAMMAR (parseOkfScope/LEVEL_SATISFIES)
+    // to the real module via access-control-service — keep those real — and
+    // consumers read isSuperAdmin as privilege (#2124: a READ wildcard derives
+    // a null set WITHOUT privilege), so the mock must mirror the real
+    // derivation's SHAPE (null when superadmin or read-wildcard, else the
+    // scope set) or the privileged fence case would fence the superadmin.
+    const real = jest.requireActual('../src/domain/access/scope-authz').createScopeAuthz({
+      logger: require('../shared-lib/logger').logger,
+      env: process.env
+    });
+    return {
+      ...real,
+      // Delegate to the REAL derivation: it is a pure scope-grammar parse, and
+      // the publication-gate steward check (W2 security review) needs
+      // scope-bearing callers to land in authorizedRepoIds — a scope-ignoring
+      // stub would classify a scoped steward as a citizen.
+      deriveScopeAuthz: jest.fn((okfScopes, isSuperAdmin) => real.deriveScopeAuthz(okfScopes, isSuperAdmin))
+    };
+  }
+}));
 
 const controller = require('../src/host/composition').createRepositoryController();
 const producerService = require('../src/host/composition').producerService;
@@ -528,8 +543,8 @@ describe('repository-controller — next(err) forwarding', () => {
 
 describe('repository-controller — pii / lifecycle / export / autocorrect surface', () => {
   const piiService = require('../services/pii-service');
-  const auditService = require('../services/audit-service');
-  const bundleExport = require('../services/bundle-export-service');
+  const auditService = require('../src/host/composition').auditService;
+  const bundleExport = require('../src/host/composition').bundleExportService;
   const conceptMetaService = require('../services/concept-meta-service');
   const { ValidationError } = controller;
 
@@ -950,7 +965,7 @@ describe('repository-controller — pii / lifecycle / export / autocorrect surfa
 // ===========================================================================
 describe('repository-controller — CAP-2 restricted-repo read fence', () => {
   const conceptMetaService = require('../services/concept-meta-service');
-  const auditService = require('../services/audit-service');
+  const auditService = require('../src/host/composition').auditService;
   const RESTRICTED = { repo_id: 'r1', name: 'R', acl: { restricted: true, required_scopes: ['okf:t:dom:admin'] } };
   // no acl → never restricted; a SERVING repo is published AND ingested —
   // the CAP-2 serving-read surface serves only the retrieval-serving state.
@@ -1145,7 +1160,7 @@ describe('repository-controller — CAP-2 additive grants on the serving read', 
 // ===========================================================================
 describe('repository-controller — CAP-2 publication gate + card projection (W2 security review)', () => {
   const conceptMetaService = require('../services/concept-meta-service');
-  const auditService = require('../services/audit-service');
+  const auditService = require('../src/host/composition').auditService;
   // W8 ceiling × CSR batch composition: the steward row carries the ceiling
   // field (the editor's "advise the curator" number); the citizen card does not.
   const { maxConceptDocChars } = require('../src/host/composition').ceiling;
@@ -1294,7 +1309,7 @@ describe('repository-controller — CAP-2 publication gate + card projection (W2
 // ===========================================================================
 describe('repository-controller — W9 getConceptTree serving gates', () => {
   const conceptMetaService = require('../services/concept-meta-service');
-  const auditService = require('../services/audit-service');
+  const auditService = require('../src/host/composition').auditService;
   const RESTRICTED = { repo_id: 'r1', name: 'R', acl: { restricted: true, required_scopes: ['okf:t:dom:admin'] } };
   const servingRepo = (over = {}) => ({
     repo_id: 'r1',
@@ -1522,7 +1537,7 @@ describe('repository-controller — conformance-debt aggregation (#948)', () => 
 // ===========================================================================
 describe('repository-controller — #1817 resolveConceptRepo per-candidate gates', () => {
   const conceptMetaService = require('../services/concept-meta-service');
-  const auditService = require('../services/audit-service');
+  const auditService = require('../src/host/composition').auditService;
   const RESTRICTED = {
     repo_id: 'r-restricted',
     name: 'RS',
@@ -1695,7 +1710,7 @@ describe('repository-controller — #1817 resolveConceptRepo per-candidate gates
 // ===========================================================================
 describe('repository-controller — #1817/#1827 origin-availability stamp on the CAP-2 card', () => {
   const conceptMetaService = require('../services/concept-meta-service');
-  const docRepoClient = require('../services/doc-repo-client');
+  const docRepoClient = require('../src/host/composition').docRepoClient;
   const servingRepo = (over = {}) => ({
     repo_id: 'r1',
     name: 'R',
@@ -1811,7 +1826,7 @@ describe('repository-controller — #1817/#1827 origin-availability stamp on the
  * catalogue's powers cannot drift apart.
  */
 describe('repository-controller — the evaluation-context superadmin powers', () => {
-  const auditService = require('../services/audit-service');
+  const auditService = require('../src/host/composition').auditService;
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -2135,7 +2150,7 @@ describe('#2335 WI-4a review round — bulk gate + since validation', () => {
 // ===========================================================================
 describe('repository-controller — #2412 resolveConceptReposBatch', () => {
   const conceptMetaService = require('../services/concept-meta-service');
-  const auditService = require('../services/audit-service');
+  const auditService = require('../src/host/composition').auditService;
   const RESTRICTED = {
     repo_id: 'r-restricted',
     name: 'RS',

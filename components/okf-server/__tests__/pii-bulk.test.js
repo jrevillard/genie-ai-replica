@@ -18,13 +18,15 @@ jest.mock('../shared-lib/tracing', () => ({
 jest.mock('../shared-lib/metrics', () => ({
   getMeter: () => ({ createCounter: () => ({ add: jest.fn() }) })
 }));
-jest.mock('../services/audit-service', () => ({
-  writeAudit: jest.fn(async () => ({}))
+jest.mock('../src/domain/audit/service', () => ({
+  createAuditService: () => ({
+    writeAudit: jest.fn(async () => ({}))
+  })
 }));
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
 const piiService = require('../services/pii-service');
-const auditService = require('../services/audit-service');
+const auditService = require('../src/host/composition').auditService;
 const ACTOR = { sub: 'steward-1', name: 'Steward One' };
 
 async function seedRepo() {

@@ -39,9 +39,11 @@ jest.mock('../shared-lib/db-connection-service', () => {
   const mockDb = require('./mocks/arango-mock').createMockDb();
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
-jest.mock('../services/audit-service', () => ({
-  writeAudit: jest.fn().mockResolvedValue(null),
-  listRepoLogs: jest.fn().mockResolvedValue([])
+jest.mock('../src/domain/audit/service', () => ({
+  createAuditService: () => ({
+    writeAudit: jest.fn().mockResolvedValue(null),
+    listRepoLogs: jest.fn().mockResolvedValue([])
+  })
 }));
 jest.mock('../services/repository-service', () => ({
   getById: jest.fn().mockResolvedValue(null),
@@ -63,16 +65,18 @@ jest.mock('../services/concept-meta-service', () => {
   return { __esModule: true, default: base, ...base };
 });
 // #1827: getConcept stamps origin availability through the doc-repo client.
-jest.mock('../services/doc-repo-client', () => ({
-  fetchDocMeta: jest.fn().mockResolvedValue({}),
-  fetchDocMetaStatus: jest.fn().mockResolvedValue('present'),
-  docRepoFileFields: jest.fn((f) => f)
+jest.mock('../src/adapters/doc-repo/client', () => ({
+  createDocRepoClient: () => ({
+    fetchDocMeta: jest.fn().mockResolvedValue({}),
+    fetchDocMetaStatus: jest.fn().mockResolvedValue('present'),
+    docRepoFileFields: jest.fn((f) => f)
+  })
 }));
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
-const retrievalConfigService = require('../services/retrieval-config-service');
+const retrievalConfigService = require('../src/host/composition').retrievalConfigService;
 const { deriveScopeAuthz, resolveGraphSet } = require('../services/authz-resolver-service');
-const { callerMayTraverseRepo } = require('../services/access-control-service');
+const { callerMayTraverseRepo } = require('../src/host/composition').aclGate;
 const controller = require('../src/host/composition').createRepositoryController();
 const repoService = require('../services/repository-service');
 

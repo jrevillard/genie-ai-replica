@@ -1,6 +1,6 @@
 # ADR okf-025: Authz Resolver — token → authorized graph set + per-graph labels
 
-- **Status**: Accepted — implemented in `components/okf-server/services/scope-authz-service.js`. Revised by ADR-039-era Story 6.1c: `OKF_SCOPE_MODE=open` is the shipped default (grants ADD on top of public access); `closed` restores the exact-list default-deny model this ADR describes.
+- **Status**: Accepted — implemented in `components/okf-server/src/domain/access/scope-authz.js`. Revised by ADR-039-era Story 6.1c: `OKF_SCOPE_MODE=open` is the shipped default (grants ADD on top of public access); `closed` restores the exact-list default-deny model this ADR describes.
 - **Date**: 2026-08-13
 - **Decision owners**: Genie.ai Dev (architect)
 

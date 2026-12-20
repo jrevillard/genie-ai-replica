@@ -99,7 +99,9 @@ describe('R11 — the editor save refuses an over-ceiling body', () => {
     jest.doMock('../services/pii-service', () => ({
       scanConcept: jest.fn().mockResolvedValue({ pii_state: 'clean', occurrences: [] })
     }));
-    jest.doMock('../services/audit-service', () => ({ writeAudit: jest.fn().mockResolvedValue(null) }));
+    jest.doMock('../src/domain/audit/service', () => ({
+      createAuditService: () => ({ writeAudit: jest.fn().mockResolvedValue(null) })
+    }));
 
     const controller = require('../src/host/composition').createRepositoryController();
     patchConcept = controller.patchConcept;

@@ -12,7 +12,9 @@ jest.mock('../shared-lib/db-connection-service', () => {
   const mockDb = require('./mocks/arango-mock').createMockDb();
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
-jest.mock('../services/audit-service', () => ({ writeAudit: jest.fn().mockResolvedValue(null) }));
+jest.mock('../src/domain/audit/service', () => ({
+  createAuditService: () => ({ writeAudit: jest.fn().mockResolvedValue(null) })
+}));
 jest.mock('../src/domain/keycloak-access/service', () => ({
   createKeycloakAccess: () => ({
     isConfigured: jest.fn(() => true),
@@ -165,7 +167,7 @@ describe('access-controller.putAccess — the restriction toggle (6-1c)', () => 
     gone: [],
     total: 0
   }));
-  const { writeAudit } = require('../services/audit-service');
+  const { writeAudit } = require('../src/host/composition').auditService;
 
   test('merges restricted into the existing ACL and audits', async () => {
     const { res } = await drive(controller.putAccess, { body: { restricted: true } });

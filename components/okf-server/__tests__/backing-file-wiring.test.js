@@ -22,46 +22,52 @@ jest.mock('../shared-lib/db-connection-service', () => {
 jest.mock('../shared-lib/metrics', () => ({
   getMeter: () => ({ createCounter: () => ({ add: jest.fn() }) })
 }));
-jest.mock('../services/audit-service', () => ({
-  writeAudit: jest.fn().mockResolvedValue(null)
+jest.mock('../src/domain/audit/service', () => ({
+  createAuditService: () => ({
+    writeAudit: jest.fn().mockResolvedValue(null)
+  })
 }));
 
 // Shared order log across both mocked collaborators — the whole point is the
 // relative order, which two separate spies cannot express.
 const order = [];
-jest.mock('../services/backing-file-service', () => ({
-  // Retract's split rule (David, 2026-10-12): bundles hard-deleted, sources
-  // only marked Retracted. See backing-file-service.test.js for the per-kind
-  // behaviour — this suite only asserts the hook is wired.
-  retractBackingFiles: jest.fn(async (repo_id) => {
-    order.push('retractBackingFiles');
-    return { repo_id, marked_bundles: [], marked_sources: [], failed: [], total: 0 };
-  }),
-  markIngested: jest.fn(async (repo_id) => {
-    order.push('markIngested');
-    return { repo_id, marked: [], skipped: 0, failed: [] };
-  }),
-  hardDelete: jest.fn(async (repo_id) => {
-    order.push('hardDelete');
-    return { repo_id, deleted: [], skipped: [], failed: [], total: 0 };
-  }),
-  listBackingFiles: jest.fn(async () => []),
-  otherLiveRepoUsingFile: jest.fn(async () => null)
+jest.mock('../src/domain/backing-file/service', () => ({
+  createBackingFileService: () => ({
+    // Retract's split rule (David, 2026-10-12): bundles hard-deleted, sources
+    // only marked Retracted. See backing-file-service.test.js for the per-kind
+    // behaviour — this suite only asserts the hook is wired.
+    retractBackingFiles: jest.fn(async (repo_id) => {
+      order.push('retractBackingFiles');
+      return { repo_id, marked_bundles: [], marked_sources: [], failed: [], total: 0 };
+    }),
+    markIngested: jest.fn(async (repo_id) => {
+      order.push('markIngested');
+      return { repo_id, marked: [], skipped: 0, failed: [] };
+    }),
+    hardDelete: jest.fn(async (repo_id) => {
+      order.push('hardDelete');
+      return { repo_id, deleted: [], skipped: [], failed: [], total: 0 };
+    }),
+    listBackingFiles: jest.fn(async () => []),
+    otherLiveRepoUsingFile: jest.fn(async () => null)
+  })
 }));
-jest.mock('../services/graph-retract-service', () => ({
-  retractRepoGraph: jest.fn(async () => {
-    order.push('retractRepoGraph');
-    return { repo_id: 'r', retracted: true, dropped: [] };
-  }),
-  dropRepoGraphsForRepo: jest.fn(async () => []),
-  workingGraphName: jest.fn(() => 'OKF_r')
+jest.mock('../src/domain/graph-retract/service', () => ({
+  createGraphRetract: () => ({
+    retractRepoGraph: jest.fn(async () => {
+      order.push('retractRepoGraph');
+      return { repo_id: 'r', retracted: true, dropped: [] };
+    }),
+    dropRepoGraphsForRepo: jest.fn(async () => []),
+    workingGraphName: jest.fn(() => 'OKF_r')
+  })
 }));
 jest.mock('../services/frontmatter-service', () => ({
   buildVectorizedHead: jest.fn(() => Promise.resolve({ dim: 1024, per_field: {}, computed_at: 'now' }))
 }));
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
-const backingFileService = require('../services/backing-file-service');
+const backingFileService = require('../src/host/composition').backingFileService;
 const repoService = require('../services/repository-service');
 const lifecycleService = require('../services/lifecycle-service');
 

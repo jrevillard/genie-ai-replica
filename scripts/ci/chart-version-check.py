@@ -159,12 +159,53 @@ def branch_fork_point():
     Returns None when even the fallback has no usable base (the caller's
     last-resort path). Returns OUT_OF_REACH when the fork point lies
     beyond the fetched history — a depth bound, not a fact about the
-    branch, and a deeper fetch resolves it. A ref whose merge base is
+    branch, and a deeper fetch resolves it. Returns UNREADABLE when a
+    NAMED base (CHART_BASE_REF) exists but is not in this change's line
+    and no shallow cut hides it: no depth resolves that, and the scan
+    must not answer in its place. A ref whose merge base is
     unreadable but whose tip predates the selected fork point cannot be
     a closer parent (its fork point is an ancestor of its tip): it is an
     old unrelated branch and is skipped rather than forcing OUT_OF_REACH.
     """
     _, head = git("rev-parse", "HEAD")
+    # An explicit base is authoritative: the graph alone cannot tell a
+    # branch a CHILD forked from this one (its fork point is a commit of
+    # this branch) from this branch's own PARENT (the same shape seen
+    # from the other side) — #3028/#2396 are the two verdicts of that
+    # symmetry. When the pipeline names the base (CI metadata, or
+    # CHART_BASE_REF set by the job), the scan is skipped and its
+    # merge-base IS the fork point.
+    explicit = os.environ.get("CHART_BASE_REF")
+    if explicit:
+        rc, base = git("merge-base", "HEAD", explicit)
+        if rc == 0 and base:
+            if base != head:
+                return base
+            # The pushed tip IS the base branch's tip: the merge-base
+            # range is empty by construction, so the last resort judges
+            # the pushed pair (the same answer origin/main==HEAD gets).
+            return None
+        if not ref_exists(explicit):
+            print(
+                f"warning: CHART_BASE_REF={explicit} does not resolve in this "
+                "checkout; falling back to the fork-point scan",
+                file=sys.stderr,
+            )
+        elif (
+            is_shallow()
+            and not head_is_grafted()
+            and (not is_disjoint_history(explicit) or head_history_is_cut())
+        ):
+            # The base's chain is cut, or HEAD's is: the merge base may sit
+            # beyond either cut, and a deeper fetch resolves it. A
+            # complete-but-disjoint base only proves disjointness once
+            # HEAD's own chain is complete too.
+            return OUT_OF_REACH
+        else:
+            # The named base is not in this change's line, and no cut hides
+            # it: no depth resolves that, and the scan must not answer in
+            # its place.
+            return UNREADABLE
     candidates = set()
     # A candidate whose merge-base cannot be READ is a candidate whose
     # fork point lies outside the fetched history — the depth bound of
@@ -174,6 +215,12 @@ def branch_fork_point():
     # pair this change never made. It now says the range is out of
     # reach, and the job deepens and asks again.
     unreadable = []
+    # A ref whose history is complete but shares no commit with HEAD is
+    # normally an unrelated line (an orphan branch) and is skipped. While
+    # HEAD's own chain is cut, "no shared commit visible" is not yet a
+    # fact though: the shared one may sit below the cut. With no other
+    # candidate left, those refs still earn the deepen.
+    skipped = False
     rc, refs = git(
         "for-each-ref", "--format=%(objectname) %(refname)", "refs/remotes/origin/"
     )
@@ -185,13 +232,20 @@ def branch_fork_point():
             rc, base = git("merge-base", "HEAD", ref)
             if rc == 0 and base and base != head:
                 candidates.add(base)
-            elif rc != 0 and not is_disjoint_root(tip):
-                unreadable.append(tip)
+            elif rc != 0:
+                if is_disjoint_history(tip):
+                    skipped = True
+                else:
+                    unreadable.append(tip)
     if not candidates:
         rc, base = git("merge-base", "HEAD", "origin/main")
         if rc == 0 and base and base != head:
             candidates.add(base)
-        elif rc != 0:
+        elif rc != 0 and ref_exists("origin/main"):
+            # Only a ref that EXISTS can be deepened: a merge-base failure
+            # on a missing origin/main is not a shallow proximity failure,
+            # and asking for more history after it loops the job until its
+            # depth budget fails naming a knob that cannot help (#3031).
             unreadable.append(None)
     if not candidates:
         if unreadable and is_shallow():
@@ -201,6 +255,12 @@ def branch_fork_point():
             # whole history is missing) and keeps its own loud failure.
             if not head_is_grafted():
                 return OUT_OF_REACH
+        elif skipped and is_shallow() and not head_is_grafted():
+            # Every remaining ref looked disjoint, but HEAD's chain is cut:
+            # the shared commit may be below the cut, and the last resort
+            # would answer about a pair this change never made. Ask for the
+            # history that settles it instead.
+            return OUT_OF_REACH
         return None
     maximal = [
         sha
@@ -285,28 +345,42 @@ def resolved(sha):
     return (full if rc == 0 and full else sha).strip().lower()
 
 
-def is_disjoint_root(tip):
-    """True when a ref's tip is a root commit whose history is complete.
+def is_disjoint_history(tip):
+    """True when a ref's history is COMPLETE and shares no root with HEAD.
 
-    A root commit has no parents: its history is one commit long and
-    complete, so no depth of fetch can ever produce a merge base with
-    it — unless this change descends from it, and then the merge base
-    WOULD be that root. Such a ref cannot be the branch's parent, and
-    treating it as an unreadable fork point blocks the scan for good:
-    the job deepens to its budget and then fails naming a knob that
-    cannot help.
+    A merge base that cannot be read has two causes: the fetched history
+    is cut short (a depth bound, and deepening may find the base), or the
+    two histories are genuinely disjoint (no depth ever will). A ref whose
+    whole reachable history is present settles it: no cut is reachable
+    from its tip, so there is no history left for a deeper fetch to
+    reveal. Treating such a ref as an unreadable fork point blocks the
+    scan for good: the job deepens to its budget and then fails naming a
+    knob that cannot help. The old rule recognized only a single-commit
+    root; a multi-commit orphan branch blocked the same way (#3030).
+
+    A ref whose tip is a shallow root, or that reaches a cut anywhere in
+    its fetched history, is NOT disjoint-looking: its merge base may
+    simply lie beyond the cut.
+
+    Residual assumption (the same one the single-root rule always made):
+    when HEAD's own chain is cut, a commit shared BELOW that cut stays
+    invisible to merge-base, so a complete ref can look disjoint while it
+    is not. The caller bounds the damage: with no candidate left, such a
+    ref still asks for more history instead of letting the last resort
+    answer.
     """
-    rc, parents = git("rev-list", "--no-walk", "--parents", tip)
-    if rc != 0 or not parents:
-        return False
-    if len(parents.split()) > 1:
-        return False
-    return not is_shallow_root(tip)
+    newest, cuts = fetched_history(tip)
+    return newest is not None and not cuts
 
 
 def is_ancestor(candidate, sha):
     """Whether `candidate` is an ancestor of `sha` (a commit is its own)."""
     return git("merge-base", "--is-ancestor", candidate, sha)[0] == 0
+
+
+def ref_exists(ref):
+    """Whether `ref` resolves in this checkout."""
+    return git("rev-parse", "--verify", "--quiet", ref)[0] == 0
 
 
 @functools.lru_cache(maxsize=None)
@@ -396,6 +470,18 @@ def is_stale_unrelated_ref(tip, head, selected, selected_time):
     if newest is None or newest >= selected_time:
         return False
     return not shallow_cut_links_history(cuts, head, selected)
+
+
+@functools.lru_cache(maxsize=1)
+def head_history_is_cut():
+    """True when HEAD's own chain reaches a shallow cut.
+
+    A cut on HEAD's line hides its ancestors from every ancestry query, so
+    a merge base that cannot be read is not yet a fact: the shared commit
+    may sit below the cut, and only a deeper fetch settles it.
+    """
+    newest, cuts = fetched_history("HEAD")
+    return newest is None or bool(cuts)
 
 
 @functools.lru_cache(maxsize=1)
@@ -563,6 +649,8 @@ def chart_commits():
     base = branch_fork_point()
     if base is OUT_OF_REACH:
         return OUT_OF_REACH
+    if base is UNREADABLE:
+        return UNREADABLE
     if base:
         if not range_is_certified(base, "HEAD"):
             # The fork point's chain is cut above a cut HEAD's chain
@@ -635,7 +723,10 @@ def main():
             "pipeline would launder a missing version bump.\n"
             "  The chart:lint job fetches a bounded history before this step; "
             "a range that outgrows that bound needs the bound raised — run "
-            "the gate on a full checkout to see the real verdict."
+            "the gate on a full checkout to see the real verdict.\n"
+            "  A NAMED base (CHART_BASE_REF) that is not in this change's "
+            "line is the other cause: no depth of history puts it there, so "
+            "point it at the branch this change was actually made against."
         )
         return 1
     if commits is None:

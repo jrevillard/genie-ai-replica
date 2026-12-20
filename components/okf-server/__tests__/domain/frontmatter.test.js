@@ -725,7 +725,8 @@ describe('validateFrontmatter', () => {
     const call = chat.mock.calls[0][0];
     const prompt = call.body.messages[0].content;
     const section = prompt.slice(prompt.indexOf('CHUNKS:\n') + 'CHUNKS:\n'.length, prompt.indexOf('\n\nOutput ONLY'));
-    expect(section.length).toBeLessThanOrEqual(2100);
+    // 2048 window - 256 instruction - 800 output = 992 chars at 1:1
+    expect(section.length).toBeLessThanOrEqual(992);
     expect(call.body.max_tokens).toBeLessThanOrEqual(1024);
   });
 

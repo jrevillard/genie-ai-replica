@@ -650,6 +650,30 @@ describe('1-8g-m — suggestTags integration', () => {
     expect(await svc.getSuggestJob('sg-nope')).toBeNull();
   });
 
+  test('a validation fault in the suggest job is recorded as validation_error without losing its message', async () => {
+    seedDb();
+    const baseImpl = __mockDb.query.getMockImplementation();
+    __mockDb.query.mockImplementation((q) => {
+      const text = typeof q === 'string' ? q : q && q.query ? q.query : '';
+      if (text.includes('LEFT(m.body')) return Promise.reject(new Error('sample store down'));
+      return baseImpl(q);
+    });
+    axios.post.mockResolvedValue(vllmResponse(JSON.stringify({ topic: ['t1'], forbidden: [], summary: 'sum' })));
+    const job = svc.startSuggestTags(REPO_ID);
+    let final = null;
+    for (let i = 0; i < 100; i += 1) {
+      final = await svc.getSuggestJob(job.job_id);
+      if (final.status !== 'running') break;
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    expect(final.status).toBe('done');
+    expect(final.validation).toEqual({
+      validated: false,
+      inconsistencies: [],
+      validation_error: 'sample store down'
+    });
+  });
+
   test('a failed suggest LLM call fails the JOB (honest message), never the process', async () => {
     seedDb();
     axios.post.mockRejectedValue(new Error('boom'));

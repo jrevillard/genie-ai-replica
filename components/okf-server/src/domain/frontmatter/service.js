@@ -1016,7 +1016,11 @@ function createFrontmatterService(deps) {
         try {
           validation = await validateFrontmatter(repoId, suggested);
         } catch (e) {
-          validation = { validated: false, inconsistencies: [{ reason: 'validation_error', message: e.message }] };
+          validation = {
+            validated: false,
+            inconsistencies: [],
+            validation_error: e && e.message ? e.message : String(e)
+          };
         }
         job.suggested = suggested;
         job.validation = validation;
@@ -1317,9 +1321,12 @@ function createFrontmatterService(deps) {
       }
       const tokenWindow = servedWindowTokens || VALIDATE_FALLBACK_WINDOW_TOKENS;
       const maxTokens = Math.min(1024, Math.max(256, sampleSize * 40));
+      // 1:1 chars:tokens is the only assumption that holds for every script
+      // (CJK/dense text measures ~1 token per char): a budget assuming 2
+      // chars/token overflows the served window and the call is rejected.
       const sampleCharBudget = Math.max(
         600,
-        Math.min(VALIDATE_SAMPLE_CHARS, (tokenWindow - VALIDATE_INSTRUCTION_TOKENS - maxTokens) * 2)
+        Math.min(VALIDATE_SAMPLE_CHARS, tokenWindow - VALIDATE_INSTRUCTION_TOKENS - maxTokens)
       );
       const chunkHeaders = sample.map((_, i) => `[chunk ${i + 1}]\n`);
       const separator = '\n\n---\n\n';

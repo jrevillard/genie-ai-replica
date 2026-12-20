@@ -1083,7 +1083,7 @@ function createLifecycle({
                   throw new LifecycleError(
                     'FRONTMATTER_VALIDATION_FAILED',
                     'Auto-tagged frontmatter validation failed: ' + validation.validation_error,
-                    409
+                    503
                   );
                 }
                 const flagged = Array.isArray(validation.inconsistencies) ? validation.inconsistencies : [];

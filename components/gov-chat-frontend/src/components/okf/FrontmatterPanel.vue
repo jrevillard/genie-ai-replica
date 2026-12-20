@@ -434,11 +434,14 @@ export default {
           const tags = [...inconsistencies, ...unvalidated]
             .map((entry) => (entry && entry.tag) || null)
             .filter(Boolean);
+          const detail = validation.validation_error ? String(validation.validation_error) : '';
           this.suggestionError =
             this.translate(
               'okf.frontmatter.suggestValidationIssues',
               'Validation flagged issues in the suggested tags — review them before saving.'
-            ) + (tags.length ? ` ${tags.join(', ')}` : '');
+            ) +
+            (tags.length ? ` ${tags.join(', ')}` : '') +
+            (detail ? ` (${detail})` : '');
         }
       } catch (e) {
         this.suggestionError =

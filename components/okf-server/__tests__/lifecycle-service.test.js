@@ -509,7 +509,7 @@ describe('publish — mint + bundle export + serving cleared', () => {
     );
     const err = await lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' }).catch((e) => e);
     expect(err.code).toBe('FRONTMATTER_VALIDATION_FAILED');
-    expect(err.status).toBe(409);
+    expect(err.status).toBe(503);
     expect(err.message).toContain('ArangoDB connection refused');
   });
 

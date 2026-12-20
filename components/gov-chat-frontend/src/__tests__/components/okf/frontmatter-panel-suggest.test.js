@@ -213,6 +213,17 @@ describe('FrontmatterPanel — Suggest tags (1-8g-m)', () => {
     expect(w.html()).toContain('okf-fmp__error');
   });
 
+  test('a validation_error message from suggest is surfaced before saving', async () => {
+    frontmatterService.suggestFrontmatter.mockResolvedValue({
+      suggested: SUGGESTION,
+      validation: { validated: false, inconsistencies: [], validation_error: 'sample store down' }
+    });
+    const w = mountPanel();
+    await w.vm.onSuggestTags();
+    expect(w.vm.suggestionError).toContain('sample store down');
+    expect(w.html()).toContain('okf-fmp__error');
+  });
+
   test('a re-suggest clears the previous provenance notes', async () => {
     frontmatterService.suggestFrontmatter.mockResolvedValue({ suggested: SUGGESTION });
     const w = mountPanel();

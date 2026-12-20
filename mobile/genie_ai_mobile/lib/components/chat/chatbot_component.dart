@@ -2112,8 +2112,10 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
           msg['isError'] != true &&
           turnPause == null &&
           streamQueryId == null) {
-        msg['isError'] = true;
-        msg['errorKey'] = 'chatbot.streamingError';
+        setState(() {
+          msg['isError'] = true;
+          msg['errorKey'] = 'chatbot.streamingError';
+        });
       }
       // A finished resumed turn releases its paused marker even when it
       // settles interrupted: the question and the interrupted answer then
@@ -2731,8 +2733,10 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       _stampWireQuery(assistantMessage);
       if (assistantMessage['isError'] != true &&
           assistantMessage['queryId'] == null) {
-        assistantMessage['isError'] = true;
-        assistantMessage['errorKey'] = 'chatbot.streamingError';
+        setState(() {
+          assistantMessage['isError'] = true;
+          assistantMessage['errorKey'] = 'chatbot.streamingError';
+        });
       }
 
       if (assistantMessage['isError'] != true &&

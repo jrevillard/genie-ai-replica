@@ -1258,6 +1258,11 @@ void main() {
         (m) => m['role'] == 'assistant',
       );
       expect(errored['isError'], isTrue);
+      expect(errored['errorKey'], 'chatbot.streamingError');
+      expect(
+        find.text('Response was interrupted. Please try again.'),
+        findsOneWidget,
+      );
       expect(find.text('Retry'), findsWidgets);
 
       await chatKey.currentState!.saveConversation();
@@ -1512,9 +1517,14 @@ void main() {
 
       expect(mock.deletedPaths, isEmpty);
       final errored = chatKey.currentState!.messages.firstWhere(
-        (m) => m['role'] == 'assistant' && m['isError'] == true,
+        (m) => m['role'] == 'assistant',
       );
       expect(errored['isError'], isTrue);
+      expect(errored['errorKey'], 'chatbot.streamingError');
+      expect(
+        find.text('Response was interrupted. Please try again.'),
+        findsOneWidget,
+      );
       expect(find.text('Retry'), findsWidgets);
       await chatKey.currentState!.saveConversation();
       await tester.pumpAndSettle();

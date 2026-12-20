@@ -425,6 +425,13 @@ const mutations = {
   resetAgentActivity(st) {
     st.agentActivity = freshAgentActivity();
   },
+  markNoQueryIdFailure(st, target) {
+    if (!target) return;
+    target.isError = true;
+    target.errorKey = 'chatbot.streamingError';
+    const list = st.conversations[st.openId]?.messages;
+    if (list) markTriggeringQuestion(list, list.indexOf(target));
+  },
   clearPausedExchange(st, payload) {
     const { target } = payload || {};
     if (!target) return;
@@ -877,8 +884,7 @@ function streamHandlers({ commit, state, dispatch }, targetOf, ownsConversation 
       ) {
         // A done without a server query id is not an acknowledged answer:
         // surface the failed state so Retry stays reachable.
-        commit('setLastBotProperty', ['isError', true, target]);
-        commit('setLastBotProperty', ['errorKey', 'chatbot.streamingError', target]);
+        commit('markNoQueryIdFailure', resolvedTarget);
       }
       const resolvedTurnDone =
         Boolean(resolvedTarget && resolvedTarget.sender === 'bot' && !resolvedTarget.agentPause) &&

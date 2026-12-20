@@ -1048,6 +1048,7 @@ const Map<String, dynamic> frLocale = {
         "Cette langue n'est pas disponible pour ce déploiement.",
     "noResponse": "Aucune réponse reçue.",
     "streamTimeout": "L'assistant ne répond pas — la requête a expiré.",
+    "streamingError": "La réponse a été interrompue. Veuillez réessayer.",
     "attachFile": "Joindre un fichier",
     "fileTooLarge":
         "Le fichier est trop volumineux. La taille maximale est {maxSize}.",

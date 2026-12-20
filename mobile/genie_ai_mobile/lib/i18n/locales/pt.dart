@@ -1042,6 +1042,7 @@ const Map<String, dynamic> ptLocale = {
         'Este idioma não está disponível para esta implantação.',
     "noResponse": "Nenhuma resposta recebida.",
     "streamTimeout": "O assistente não está a responder — o pedido expirou.",
+    "streamingError": "A resposta foi interrompida. Tente novamente.",
     "attachFile": "Anexar Arquivo",
     "fileTooLarge": "O arquivo é muito grande. O tamanho máximo é {maxSize}.",
     "saveChat": "Salvar Chat",

@@ -62,7 +62,7 @@ function createModelConfigService(deps) {
   assertPort(store, 'model-config-store', PORT_MEMBERS);
   assertPort(fetchClient, 'http-client', HTTP_CLIENT_MEMBERS);
   // the HTTP leg: one read point over the injected http-client port
-  const httpFetch = fetchClient.fetch;
+  // call through the port object: the member keeps its receiver
 
   /** Strip the key for ANY read path — the UI sees a hint, never the secret.
    *
@@ -319,7 +319,7 @@ function createModelConfigService(deps) {
     const timer = setTimeout(() => ctrl.abort(), LIST_TIMEOUT_MS);
     let resp;
     try {
-      resp = await httpFetch(url, { headers, signal: ctrl.signal });
+      resp = await fetchClient.fetch(url, { headers, signal: ctrl.signal });
     } catch (e) {
       throw httpErr('MODEL_LIST_FAILED', 502, `could not reach ${url}: ${e.message}`);
     } finally {
@@ -416,7 +416,7 @@ function createModelConfigService(deps) {
     const timer = setTimeout(() => ctrl.abort(), TEST_TIMEOUT_MS);
     let resp;
     try {
-      resp = await httpFetch(url, { method: 'POST', headers, body, signal: ctrl.signal });
+      resp = await fetchClient.fetch(url, { method: 'POST', headers, body, signal: ctrl.signal });
     } catch (e) {
       return { ok: false, error: `could not reach ${url}: ${e.message}` };
     } finally {

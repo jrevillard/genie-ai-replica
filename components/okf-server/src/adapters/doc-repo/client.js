@@ -101,7 +101,7 @@ function createDocRepoClient({ authedAxios, config }) {
 
   /** GET a file's raw view (the PII rescan's bytes). */
   async function fetchFileView(fileId, opts) {
-    return authedAxios.get(`${config.documentRepository.url}/api/files/${fileId}/view`, opts);
+    return authedAxios.get(`${config.documentRepository.url}/api/files/${encodeURIComponent(fileId)}/view`, opts);
   }
 
   return {

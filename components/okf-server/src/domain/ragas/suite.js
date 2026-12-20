@@ -3,7 +3,8 @@
 //
 // Carried VERBATIM from services/ragas-suite-service.js @ b3cc5605d
 // (giant wave L19, #2711 — the hexagonal carry-over). The world injects at
-// first touch (#2901): the ragas store port (wave W-A177, #3009), the logger, withSpan, the absence pair, the sibling services
+// first touch (#2901): the ragas store port (wave W-A177, #3009), the logger,
+// withSpan, the http-client port (fetchClient) and nodeCrypto, the sibling services
 // under their LEGACY variable names (bodies carry verbatim), the rerank +
 // sidecar + service-token legs as injected members (C1 keeps the adapter
 // out of the domain), createHash, both clocks (nowMs / nowIso), and a LIVE
@@ -13,9 +14,10 @@
 // concurrency) read env at BUILD time — for the one-instance shim that is
 // exactly the legacy module-load moment. The in-flight Maps + the
 // AsyncJobGate + the cancel sets are closure state — ONE composed instance
-// per process. The raw-HTTP serve leg keeps the Node globals verbatim
-// (fetch / AbortController / TextDecoder / Buffer / setTimeout — pinned,
-// never required); the key mints use the injected node:crypto.
+// per process. The serve leg calls the injected fetchClient port; the Node
+// globals it still uses (AbortController / TextDecoder / Buffer / setTimeout
+// — pinned, never required) stay verbatim; the key mints use the injected
+// node:crypto.
 //
 // ragas-suite-service — Story 8-6 (2026-10-17, ADR-okf-043): RAGAS
 // benchmark suites for the Testing Lab. Clones the head-suite-service

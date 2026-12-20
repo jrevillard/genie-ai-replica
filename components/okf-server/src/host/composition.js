@@ -877,5 +877,6 @@ module.exports = {
   },
   get safeFrontmatter() {
     return safeFrontmatterSvc();
-  }
+  },
+  createRepositoryController
 };

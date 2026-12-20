@@ -337,7 +337,7 @@ describe('the arangodb studio-draft adapter', () => {
       throw { errorNum: 1207, message: 'duplicate name' };
     });
     const store = createStudioDraftStore({ getDb: async () => race, logger });
-    await expect(store.ensureCollection(race)).resolves.toBeUndefined();
+    await expect(store.getDraftDoc('r1')).resolves.toEqual({ _key: 'r1' });
 
     const broken = fakeDb();
     broken.listCollections = async () => [];
@@ -345,14 +345,14 @@ describe('the arangodb studio-draft adapter', () => {
       throw { errorNum: 1205, message: 'locked' };
     });
     const store2 = createStudioDraftStore({ getDb: async () => broken, logger });
-    await expect(store2.ensureCollection(broken)).rejects.toMatchObject({ errorNum: 1205 });
+    await expect(store2.getDraftDoc('r1')).rejects.toMatchObject({ errorNum: 1205 });
   });
 
   test('ensureCollection is memoized; a fresh module graph re-ensures', async () => {
     const db = fakeDb();
     const store = createStudioDraftStore({ getDb: async () => db, logger });
-    await store.ensureCollection(db);
-    await store.ensureCollection(db);
+    await store.getDraftDoc('r1');
+    await store.getDraftDoc('r1');
     expect(db.createCollection).not.toHaveBeenCalled(); // exists already
     expect(db.collection('okf_studio_drafts').indexes).toHaveBeenCalledTimes(1); // memo
   });

@@ -49,9 +49,8 @@
 // pure domain factory. Everything the world owns injects at first touch
 // (#2901): the DB connection (per-op getDb), the logger, withSpan, the
 // absence pair (the L13 factory view), both clocks (nowIso for luxon R1,
-// now for the Date.now sites — the ONE new Date().toISOString() in the
-// auto-approve frontmatter approval stays verbatim, the MR4f asymmetry
-// rule), the env-int policy, and every sibling service shim. The three
+// now for the Date.now sites), the env-int policy, and every sibling
+// service shim. The three
 // module-lazy deps stay LAZY call-time thunks exactly as the legacy lazy
 // requires were (crawl-conversion isTerminal, doc-repo fetchDocMeta,
 // frontmatter — a top-level require drags service-token/config chains into
@@ -1021,7 +1020,7 @@ function createLifecycle({
               // auto-suggest by going through the publish flow without
               // supplying frontmatter) and write to the repo doc.
               const approved = [];
-              const now = new Date().toISOString();
+              const now = nowIso();
               for (const field of ['topic', 'entity', 'forbidden', 'keyword']) {
                 const arr = Array.isArray(suggested[field]) ? suggested[field] : [];
                 for (const value of arr) {

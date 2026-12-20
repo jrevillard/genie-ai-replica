@@ -1,5 +1,8 @@
 'use strict';
 
+const { PORT_MEMBERS } = require('../../ports/ingest-store');
+const { assertPort } = require('../../domain/port-check');
+
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
 //
@@ -194,7 +197,7 @@ function createIngestStore({ getDb, aql }) {
     return purgedLogs.length;
   }
 
-  return {
+  const store = {
     countConceptMeta,
     countUnscannedConceptMeta,
     updateRepoDoc,
@@ -212,6 +215,8 @@ function createIngestStore({ getDb, aql }) {
     sweepReverseLinks,
     purgeConceptLogRows
   };
+  assertPort(store, 'ingest-store', PORT_MEMBERS);
+  return store;
 }
 
 module.exports = { createIngestStore };

@@ -93,14 +93,18 @@ const BASE_MARKERS = ['${config.documentRepository.url}', '${config.dataprep.url
 
 describe('egress contract: every authedAxios call targets a configured internal service (#1358)', () => {
   test('the sweep is not vacuous — the drain call sites are all seen', () => {
-    expect(callSites.length).toBeGreaterThanOrEqual(20);
+    // The doc-repo calls consolidated into ONE adapter (wave W-A177), so the
+    // raw site count fell; the floor only guards against a vacuous sweep.
+    expect(callSites.length).toBeGreaterThanOrEqual(15);
     const drain = callSites.filter((c) => /dataprep\.url/.test(c.url));
     expect(drain.length).toBeGreaterThanOrEqual(3); // probe, retract, ingest POST
-    // The destructured ALIAS spelling is swept too: the pii /view GET is the
-    // one site that would silently leave the contract if the regex regressed.
-    expect(callSites.some((c) => c.file.endsWith('domain/pii/service.js') && c.url.startsWith('authedAxiosGet('))).toBe(
-      true
-    );
+    // The consolidated doc-repo adapter is swept too: it is where the
+    // domain's file HTTP now lives, so a regression there must go red here.
+    expect(
+      callSites.some(
+        (c) => c.file.endsWith('adapters/doc-repo/client.js') && c.url.includes('${config.documentRepository.url}')
+      )
+    ).toBe(true);
   });
 
   test.each(callSites.map((c) => [`${c.file}:${c.line}`, c]))(

@@ -67,6 +67,7 @@
 
 const { assertPort } = require('../port-check');
 const { PORT_MEMBERS } = require('../../ports/ragas-store');
+const { PORT_MEMBERS: TEXT_EMBED_MEMBERS } = require('../../ports/text-embed');
 
 // ---------- config ---------------------------------------------------------
 
@@ -110,6 +111,7 @@ const STOP = new Set(
 
 function createRagasAttribution({ store, teiEmbed, logger }) {
   assertPort(store, 'ragas-store', PORT_MEMBERS);
+  assertPort({ embedTexts: teiEmbed }, 'text-embed', TEXT_EMBED_MEMBERS);
   // ---------- text helpers ---------------------------------------------------
 
   function norm(s) {

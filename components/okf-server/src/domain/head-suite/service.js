@@ -68,7 +68,7 @@
 // MR4f asymmetry site in this service), and a LIVE env view. The four
 // per-repo/suite/job in-flight Maps and the AsyncJobGate instance are
 // closure state — ONE composed instance per process. The key mints keep
-// the Node crypto global (crypto.randomUUID — never a require); the
+// the injected node:crypto (randomUUID / randomInt / createHash); the
 // probes keep setTimeout. The module-level data block (collection name,
 // row caps, batch sizes, the abort guidance) stays module-level, world-
 // free. The pure ladder the specs drive rides the _internals contract.
@@ -89,7 +89,6 @@ const {
   claimedNegative
 } = require('../head/forbidden-collision-detector');
 
-const HEAD_TEST_RUNS_COLLECTION = 'okf_head_test_runs';
 // Story 1-8f — per-class generation ceilings ("any number of tests for any
 // type"). The LLM call is batched at GEN_BATCH rows per class per call, so
 // these bound the DOC, not the model output.
@@ -1332,7 +1331,7 @@ no markdown fences.`;
 
       // 1-8f2: the key can be PRE-MINTED (async generation — the HTTP
       // request returns 202 immediately and the UI polls for this key).
-      const suiteKey = opts.suiteKey || `s${nowMs()}-${crypto.randomUUID().slice(0, 6)}`;
+      const suiteKey = opts.suiteKey || `s${nowMs()}-${nodeCrypto.randomUUID().slice(0, 6)}`;
       const now = nowIso();
       // 1-8g — a corpus-based DEFAULT name ("<Repo> suite N", N = the running
       // count of this repo's suites) so the Saved-suites list is scannable
@@ -1684,7 +1683,7 @@ no markdown fences.`;
       const repoName = (await repositoryService.getById(repoId, { authz: opts.authz, lean: true }))?.name || repoId;
       assertUnderTestInCarrier(repoId, repoName, opts.binding);
     }
-    const suiteKey = `s${nowMs()}-${crypto.randomUUID().slice(0, 6)}`;
+    const suiteKey = `s${nowMs()}-${nodeCrypto.randomUUID().slice(0, 6)}`;
     // F12 reservation (see the gate): re-checked synchronously after the
     // awaited frontmatter read, so a double-click cannot start two jobs.
     suiteGenInFlight.reserve(repoId, suiteKey, {
@@ -2771,7 +2770,7 @@ no markdown fences.`;
       });
       // 1-8g-v: async runs hand the key in (the placeholder doc was saved at
       // begin); sync callers (tests) let it mint as before.
-      const runKey = opts.runKey || `r${nowMs()}-${crypto.randomUUID().slice(0, 6)}`;
+      const runKey = opts.runKey || `r${nowMs()}-${nodeCrypto.randomUUID().slice(0, 6)}`;
       const runDoc = {
         _key: runKey,
         repo_id: repoId,
@@ -2941,7 +2940,7 @@ no markdown fences.`;
       err.details = { run_key: inflight };
       throw err;
     }
-    const runKey = `r${nowMs()}-${crypto.randomUUID().slice(0, 6)}`;
+    const runKey = `r${nowMs()}-${nodeCrypto.randomUUID().slice(0, 6)}`;
     suiteRunInFlight.set(suiteKey, runKey);
     const placeholder = {
       _key: runKey,
@@ -3624,7 +3623,7 @@ no markdown fences.`;
       err.details = { run_key: inflight };
       throw err;
     }
-    const runKey = `x${nowMs()}-${crypto.randomUUID().slice(0, 6)}`;
+    const runKey = `x${nowMs()}-${nodeCrypto.randomUUID().slice(0, 6)}`;
     explainInFlight.set(suiteKey, runKey);
     const placeholder = {
       _key: runKey,
@@ -3802,20 +3801,12 @@ no markdown fences.`;
       // poll after the 202 cannot read a placeholder that has not landed yet.
       return { run_key: runKey, kind: 'explain', status: 'running', payload: {} };
     }
-    let doc;
-    try {
-      doc = await store.fetchDoc(runKey);
-    } catch (err) {
-      // Same not-found discriminator the rest of the codebase uses — the
-      // driver surfaces 404 as errorNum 1202/1204 depending on the path.
-      const code = err && (err.errorNum || err.statusCode || err.code);
-      if (code === 404 || code === 1202 || code === 1204) {
-        const e = new Error(`explain run ${runKey} not found`);
-        e.code = 'RUN_NOT_FOUND';
-        e.status = 404;
-        throw e;
-      }
-      throw err;
+    const doc = await store.fetchDoc(runKey);
+    if (!doc) {
+      const e = new Error(`explain run ${runKey} not found`);
+      e.code = 'RUN_NOT_FOUND';
+      e.status = 404;
+      throw e;
     }
     if (doc.repo_id !== repoId || doc.suite_key !== suiteKey) {
       // Anti-enumeration: a key from another repo is "not found", not 403.
@@ -4188,7 +4179,7 @@ no markdown fences.`;
             await store.updateDoc(opts.runKey, terminal);
           } else {
             await store.saveDoc({
-              _key: `x${nowMs()}-${crypto.randomUUID().slice(0, 6)}`,
+              _key: `x${nowMs()}-${nodeCrypto.randomUUID().slice(0, 6)}`,
               repo_id: repoId,
               kind: 'explain',
               suite_key: suiteKey,
@@ -5099,7 +5090,7 @@ Respond with ONLY: {"add": ["...", "..."]}`;
       };
       try {
         await store.saveDoc({
-          _key: `a${nowMs()}-${crypto.randomUUID().slice(0, 6)}`,
+          _key: `a${nowMs()}-${nodeCrypto.randomUUID().slice(0, 6)}`,
           repo_id: repoId,
           kind: 'advisor',
           created_at: nowIso(),
@@ -5166,7 +5157,7 @@ Respond with ONLY: {"add": ["...", "..."]}`;
       err.details = { job_key: inflight };
       throw err;
     }
-    const jobKey = `a${nowMs()}-${crypto.randomUUID().slice(0, 6)}`;
+    const jobKey = `a${nowMs()}-${nodeCrypto.randomUUID().slice(0, 6)}`;
     recommendInFlight.set(repoId, jobKey);
     const placeholder = {
       _key: jobKey,
@@ -5231,20 +5222,12 @@ Respond with ONLY: {"add": ["...", "..."]}`;
       // poll after the 202 cannot read a placeholder that has not landed yet.
       return { job_key: jobKey, kind: 'recommend', status: 'running', payload: {} };
     }
-    let doc;
-    try {
-      doc = await store.fetchDoc(jobKey);
-    } catch (err) {
-      // Same not-found discriminator the rest of the codebase uses — the
-      // driver surfaces 404 as errorNum 1202/1204 depending on the path.
-      const code = err && (err.errorNum || err.statusCode || err.code);
-      if (code === 404 || code === 1202 || code === 1204) {
-        const e = new Error(`advisor job ${jobKey} not found`);
-        e.code = 'JOB_NOT_FOUND';
-        e.status = 404;
-        throw e;
-      }
-      throw err;
+    const doc = await store.fetchDoc(jobKey);
+    if (!doc) {
+      const e = new Error(`advisor job ${jobKey} not found`);
+      e.code = 'JOB_NOT_FOUND';
+      e.status = 404;
+      throw e;
     }
     if (doc.repo_id !== repoId || doc.kind !== 'recommend') {
       // Anti-enumeration: a key from another repo is "not found", not 403.
@@ -5459,7 +5442,7 @@ Respond with ONLY: {"add": ["...", "..."]}`;
         }
       }
       await store.ensureCollection();
-      const suiteKey = `s${nowMs()}-${crypto.randomUUID().slice(0, 6)}`;
+      const suiteKey = `s${nowMs()}-${nodeCrypto.randomUUID().slice(0, 6)}`;
       const now = nowIso();
       const suiteDoc = {
         _key: suiteKey,

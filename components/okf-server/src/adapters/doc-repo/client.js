@@ -80,7 +80,40 @@ function createDocRepoClient({ authedAxios, config }) {
     }
   }
 
-  return { fetchDocMeta, fetchDocMetaStatus, docRepoFileFields, docRepoFileOf };
+  /** POST the bundle zip for ingestion (the bundle doc is stored first). */
+  async function ingestBundle(payload, opts) {
+    return authedAxios.post(`${config.documentRepository.url}/api/files/ingest-bundle`, payload, opts);
+  }
+
+  /** PATCH one file's dataprep status (bundle born/ingested/retracted). */
+  async function patchFileStatus(fileId, patch, opts) {
+    return authedAxios.patch(
+      `${config.documentRepository.url}/api/files/${encodeURIComponent(fileId)}/status`,
+      patch,
+      opts
+    );
+  }
+
+  /** DELETE one backing file from the document repository. */
+  async function deleteFile(fileId, opts) {
+    return authedAxios.delete(`${config.documentRepository.url}/api/files/${encodeURIComponent(fileId)}`, opts);
+  }
+
+  /** GET a file's raw view (the PII rescan's bytes). */
+  async function fetchFileView(fileId, opts) {
+    return authedAxios.get(`${config.documentRepository.url}/api/files/${fileId}/view`, opts);
+  }
+
+  return {
+    fetchDocMeta,
+    fetchDocMetaStatus,
+    docRepoFileFields,
+    docRepoFileOf,
+    ingestBundle,
+    patchFileStatus,
+    deleteFile,
+    fetchFileView
+  };
 }
 
 module.exports = { createDocRepoClient };

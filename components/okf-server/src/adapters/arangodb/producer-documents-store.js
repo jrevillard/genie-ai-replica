@@ -13,6 +13,8 @@
 // fault THROWS.
 
 const { fetchDocOrNull } = require('./absence');
+const { PORT_MEMBERS } = require('../../ports/producer-documents-store');
+const { assertPort } = require('../../domain/port-check');
 
 const COLLECTION = 'okf_repositories';
 
@@ -114,7 +116,7 @@ function createProducerDocumentsStore({ getDb }) {
     await getDb();
   }
 
-  return {
+  const port = {
     probeConnection,
     patchConversionReturningOld,
     closeConversionIfOwned,
@@ -124,6 +126,8 @@ function createProducerDocumentsStore({ getDb }) {
     upsertSourceDocuments,
     fetchDuplicateContentRow
   };
+  assertPort(port, 'producer-documents-store', PORT_MEMBERS);
+  return port;
 }
 
 module.exports = { createProducerDocumentsStore };

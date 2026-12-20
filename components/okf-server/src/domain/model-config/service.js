@@ -20,6 +20,7 @@
 
 const { assertPort } = require('../port-check');
 const { PORT_MEMBERS } = require('../../ports/model-config-store');
+const { PORT_MEMBERS: HTTP_CLIENT_MEMBERS } = require('../../ports/http-client');
 
 // The features a configuration can serve (David, 2026-10-19: "checkboxes for
 // the various services that will be configured to use the selected model";
@@ -48,6 +49,7 @@ function httpErr(code, status, message, details) {
 function createModelConfigService(deps) {
   const {
     store,
+    fetchClient,
     randomUUID,
     auditService,
     modelCache,
@@ -57,10 +59,10 @@ function createModelConfigService(deps) {
     withSpan,
     env
   } = deps;
-  // the HTTP leg: one read point (the platform fetch), so a future injected
-  // transport has one home
-  const httpFetch = (...args) => fetch(...args);
+  // the HTTP leg: one read point over the injected http-client port
+  const httpFetch = (...args) => fetchClient.fetch(...args);
   assertPort(store, 'model-config-store', PORT_MEMBERS);
+  assertPort(fetchClient, 'http-client', HTTP_CLIENT_MEMBERS);
 
   /** Strip the key for ANY read path — the UI sees a hint, never the secret.
    *

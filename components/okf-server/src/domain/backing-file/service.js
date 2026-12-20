@@ -79,7 +79,7 @@ const DOC_REPO_HTTP_NOT_FOUND = (err) =>
   !!err && ((err.response && err.response.status === 404) || err.statusCode === 404 || err.code === 404);
 
 function createBackingFileService(deps) {
-  const { store, logger, withSpan, authedAxios, config } = deps;
+  const { store, logger, withSpan, docRepoClient } = deps;
   assertPort(store, 'backing-file-store', PORT_MEMBERS);
 
   /**
@@ -305,9 +305,7 @@ function createBackingFileService(deps) {
           continue;
         }
         try {
-          await authedAxios.delete(`${config.documentRepository.url}/api/files/${encodeURIComponent(f.file_id)}`, {
-            timeout: 10000
-          });
+          await docRepoClient.deleteFile(f.file_id, { timeout: 10000 });
           deleted.push(f.file_id);
           logger.info('Backing file deleted from document repository', {
             repo_id: repoId,
@@ -402,8 +400,8 @@ function createBackingFileService(deps) {
         // retract_date stays intact as the audit trail.
         if (f.status === 'Retracted' || f.status === 'retracted') continue;
         try {
-          await authedAxios.patch(
-            `${config.documentRepository.url}/api/files/${encodeURIComponent(f.file_id)}/status`,
+          await docRepoClient.patchFileStatus(
+            f.file_id,
             { dataprep: { status: 'Retracted', retract_date: new Date().toISOString() } },
             { timeout: 10000 }
           );
@@ -489,11 +487,7 @@ function createBackingFileService(deps) {
           continue;
         }
         try {
-          await authedAxios.patch(
-            `${config.documentRepository.url}/api/files/${encodeURIComponent(f.file_id)}/status`,
-            { dataprep: { status: 'Ingested' } },
-            { timeout: 10000 }
-          );
+          await docRepoClient.patchFileStatus(f.file_id, { dataprep: { status: 'Ingested' } }, { timeout: 10000 });
           marked.push(f.file_id);
           logger.info('Bundle granted Ingested — the repository drain completed', {
             repo_id: repoId,

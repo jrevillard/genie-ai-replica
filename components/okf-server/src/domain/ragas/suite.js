@@ -15,7 +15,7 @@
 // AsyncJobGate + the cancel sets are closure state — ONE composed instance
 // per process. The raw-HTTP serve leg keeps the Node globals verbatim
 // (fetch / AbortController / TextDecoder / Buffer / setTimeout — pinned,
-// never required); the key mints keep the global crypto.randomUUID.
+// never required); the key mints use the injected node:crypto.
 //
 // ragas-suite-service — Story 8-6 (2026-10-17, ADR-okf-043): RAGAS
 // benchmark suites for the Testing Lab. Clones the head-suite-service
@@ -72,6 +72,7 @@ const { AsyncJobGate } = require('../import/async-job-gate');
 const availabilityService = require('./availability-service');
 const { assertPort } = require('../port-check');
 const { PORT_MEMBERS } = require('../../ports/ragas-store');
+const { PORT_MEMBERS: HTTP_CLIENT_MEMBERS } = require('../../ports/http-client');
 
 // #2061 phase 3 (E-7): the code a SKIPPED question carries. It is NOT a
 // pipeline failure — the question was never attempted, because the
@@ -85,13 +86,13 @@ const SKIPPED_DEPENDENCY_NOT_IN_CARRIER = 'SKIPPED_DEPENDENCY_NOT_IN_CARRIER';
 const SKIPPED_POOL_EVAPORATED = 'SKIPPED_POOL_EVAPORATED';
 const isSkipCode = (code) => code === SKIPPED_DEPENDENCY_NOT_IN_CARRIER || code === SKIPPED_POOL_EVAPORATED;
 
-const COLLECTION = 'okf_head_test_runs'; // kinds: ragas_suite | ragas_run | ragas_explain
-
 function createRagasSuite({
   store,
+  fetchClient,
   logger,
   withSpan,
   createHash,
+  nodeCrypto,
   frontmatterService,
   modelCache,
   repositoryService,
@@ -107,6 +108,7 @@ function createRagasSuite({
   env
 }) {
   assertPort(store, 'ragas-store', PORT_MEMBERS);
+  assertPort(fetchClient, 'http-client', HTTP_CLIENT_MEMBERS);
   // ONE query-normalization helper (review !622 round 9, #78698): the six
   // scattered copies differed on collapse-vs-lowercase order — invisible
   // drift on a helper that feeds comparison keys. The attribution service
@@ -671,7 +673,7 @@ function createRagasSuite({
     try {
       let resp;
       try {
-        resp = await fetch(SERVE_URL(), {
+        resp = await fetchClient.fetch(SERVE_URL(), {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -1116,7 +1118,7 @@ function createRagasSuite({
       1,
       MAX_ENTRIES
     );
-    const suiteKey = `rs${nowMs()}-${crypto.randomUUID().slice(0, 6)}`;
+    const suiteKey = `rs${nowMs()}-${nodeCrypto.randomUUID().slice(0, 6)}`;
     // Reserve the lock SYNCHRONOUSLY after the awaits (2026-10-21 review F12):
     // the check-then-set straddled the awaited repo lookups, so a double-click
     // (or two clients) passed the check twice and started TWO GPU generations
@@ -1976,7 +1978,7 @@ function createRagasSuite({
       service: 'ragas_judge'
     });
     const effectiveJudge = judgeOverride && judgeOverride.model ? judgeOverride : null;
-    const newRunKey = `rr${nowMs()}-${crypto.randomUUID().slice(0, 6)}`;
+    const newRunKey = `rr${nowMs()}-${nodeCrypto.randomUUID().slice(0, 6)}`;
     const startedAt = nowIso();
     // A re-score IS a run: it gets a run doc IMMEDIATELY, with status 'running',
     // so the panel can list it, watch its progress and cancel it (David
@@ -2268,7 +2270,7 @@ function createRagasSuite({
       err.details = { run_key: inflight };
       throw err;
     }
-    const runKey = `rr${nowMs()}-${crypto.randomUUID().slice(0, 6)}`;
+    const runKey = `rr${nowMs()}-${nodeCrypto.randomUUID().slice(0, 6)}`;
     runInFlight.set(suiteKey, runKey);
     const placeholder = {
       _key: runKey,
@@ -3459,7 +3461,7 @@ function createRagasSuite({
       err.details = { run_key: inflight.run_key, explain_key: inflight.explain_key };
       throw err;
     }
-    const explainKey = `rx${nowMs()}-${crypto.randomUUID().slice(0, 6)}`;
+    const explainKey = `rx${nowMs()}-${nodeCrypto.randomUUID().slice(0, 6)}`;
     // The placeholder is the poll's anchor (the head-suite flow's shape): a
     // job that fails mid-flight updates IT to a terminal failed state, so
     // getExplainFailures always has something honest to answer — the poll
@@ -5228,7 +5230,7 @@ function createRagasSuite({
       }
       const repo = await repositoryService.getById(repoId, { authz: opts.authz });
       const now = nowIso();
-      const suiteKey = `rs${nowMs()}-${crypto.randomUUID().slice(0, 6)}`;
+      const suiteKey = `rs${nowMs()}-${nodeCrypto.randomUUID().slice(0, 6)}`;
       const suiteDoc = {
         _key: suiteKey,
         repo_id: repoId,

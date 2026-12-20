@@ -64,7 +64,7 @@ describe('ragas attribution domain factory (L11)', () => {
   });
 
   test('collectEvidence finds the carrier, reports the method, and never proves a no-needle passage absent', async () => {
-    const { svc, db, calls } = make({
+    const { svc, calls } = make({
       rows: [{ key: 'c1', text: 'alpha beta gamma delta', hits: ['r1#0'] }]
     });
     const res = await svc.collectEvidence({

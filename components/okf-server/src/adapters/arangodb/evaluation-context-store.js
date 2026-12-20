@@ -1,5 +1,8 @@
 'use strict';
 
+const { PORT_MEMBERS } = require('../../ports/evaluation-context-store');
+const { assertPort } = require('../../domain/port-check');
+
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
 //
@@ -122,7 +125,9 @@ function createEvaluationContextStore({ getDb }) {
     return bound;
   }
 
-  return { saveDoc, getDoc, replaceDoc, removeDoc, listDocs, headVersions, fetchRepoDocs, fetchBoundSuites };
+  const port = { saveDoc, getDoc, replaceDoc, removeDoc, listDocs, headVersions, fetchRepoDocs, fetchBoundSuites };
+  assertPort(port, 'evaluation-context-store', PORT_MEMBERS);
+  return port;
 }
 
 module.exports = { createEvaluationContextStore };

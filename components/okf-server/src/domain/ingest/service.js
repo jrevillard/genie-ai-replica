@@ -79,7 +79,7 @@ function createIngestService(deps) {
     importConcurrency,
     piiWebConcurrency,
     enqueueTimeoutMs,
-    authedAxios,
+    docRepoClient,
     cores
   } = deps;
   assertPort(store, 'ingest-store', PORT_MEMBERS);
@@ -757,8 +757,7 @@ function createIngestService(deps) {
     if (typeof (input || {}).zip === 'string' && input.zip) {
       const bundleFileName = (input && input.bundle_name) || `${repo.name || 'repo'}-bundle.zip`;
       try {
-        const bres = await authedAxios.post(
-          `${config.documentRepository.url}/api/files/ingest-bundle`,
+        const bres = await docRepoClient.ingestBundle(
           {
             bundle: input.zip,
             graph_name: graphName,
@@ -937,8 +936,8 @@ function createIngestService(deps) {
     // status flip waits for the enqueue tally.
     if (summary.enqueued === 0 && summary.bundle_file_id) {
       try {
-        await authedAxios.patch(
-          `${config.documentRepository.url}/api/files/${encodeURIComponent(summary.bundle_file_id)}/status`,
+        await docRepoClient.patchFileStatus(
+          summary.bundle_file_id,
           { dataprep: { status: 'Ingested' } },
           { timeout: 10000 }
         );

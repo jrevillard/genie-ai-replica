@@ -2410,7 +2410,7 @@ function laneCount() {
 /** In-process claim mutex (Node is single-threaded): the claim READ + STAMP
  * must complete for one lane before the next lane claims, or two lanes could
  * pick the same row. The per-process gate is a cheap belt-and-braces (the ONE
- * keyed gate, services/keyed-gate.js, #2537); the CROSS-REPLICA claim is the
+ * keyed gate, src/domain/import/keyed-gate.js, #2537); the CROSS-REPLICA claim is the
  * DB-side CAS: both strategies stamp the row with a conditional write (fifo:
  * read + CAS stamp; fair: the fused statement), and the stamp carries the
  * LEASE owner, so a second okf-server replica cannot claim a row this one

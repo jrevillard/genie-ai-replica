@@ -363,20 +363,25 @@ describe('repository-service', () => {
 
   describe('remove (delete — cleans everything)', () => {
     test('cascades the retract + removes the registry entry entirely (no tombstone)', async () => {
-      const created = await repoService.create(validCreateInput(), ACTOR);
-      const result = await repoService.remove(created.repo_id, ACTOR);
-      expect(result.status).toBe('deleted');
-      expect(result.deleted_at).toEqual(expect.any(String));
-      expect(result.delete_after).toEqual(expect.any(String));
-      // The grace window comes from the injected knob (no env read in the
-      // domain): the shim wires OKF_DELETE_GRACE_HOURS when the environment
-      // sets it, so the expectation follows the environment instead of
-      // assuming the 168h default.
-      const graceHours = process.env.OKF_DELETE_GRACE_HOURS ? Number(process.env.OKF_DELETE_GRACE_HOURS) : 168;
-      const span = Date.parse(result.delete_after) - Date.parse(result.deleted_at);
-      expect(span).toBe(graceHours * 3600 * 1000);
-      // The delete service cleans EVERYTHING: the registry doc is gone.
-      expect(db._stores.okf_repositories[created.repo_id]).toBeUndefined();
+      // The grace knob is read from the environment through the shim's lazy
+      // getter: isolate it so an ambient value cannot change what this pins
+      // (the 168h default).
+      const envGrace = process.env.OKF_DELETE_GRACE_HOURS;
+      delete process.env.OKF_DELETE_GRACE_HOURS;
+      try {
+        const created = await repoService.create(validCreateInput(), ACTOR);
+        const result = await repoService.remove(created.repo_id, ACTOR);
+        expect(result.status).toBe('deleted');
+        expect(result.deleted_at).toEqual(expect.any(String));
+        expect(result.delete_after).toEqual(expect.any(String));
+        const span = Date.parse(result.delete_after) - Date.parse(result.deleted_at);
+        expect(span).toBe(168 * 3600 * 1000);
+        // The delete service cleans EVERYTHING: the registry doc is gone.
+        expect(db._stores.okf_repositories[created.repo_id]).toBeUndefined();
+      } finally {
+        if (envGrace === undefined) delete process.env.OKF_DELETE_GRACE_HOURS;
+        else process.env.OKF_DELETE_GRACE_HOURS = envGrace;
+      }
     });
 
     test('re-create of the same (name, domain) is allowed after delete (no tombstone collision)', async () => {

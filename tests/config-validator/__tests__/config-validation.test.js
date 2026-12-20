@@ -4582,7 +4582,10 @@ describe('the jest worker-memory cap contract (#1419)', () => {
   // command matches TEST_RUNNER_LOOKING but not this predicate, so it
   // fails the accounting below. The node -e token may carry a prefix
   // (`timeout 300 node -e ...`), so the match is position-independent.
-  const isJestReportReader = (cmd) => /(^|\s)node -e\b/.test(cmd) && cmd.includes('reports/jest-');
+  // The new test:okf-server-integration reader writes
+  // reports/jest-integration-all.json, which the integration prefix
+  // already covers - keep the predicate as narrow as its reason.
+  const isJestReportReader = (cmd) => /(^|\s)node -e\b/.test(cmd) && cmd.includes('reports/jest-integration');
   // Every command of the given shell blocks — no JEST_INVOCATION filter.
   const commandsOf = (blocks) => blocks.flatMap((b) => splitCommands(b.text));
 

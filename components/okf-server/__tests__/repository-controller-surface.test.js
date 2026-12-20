@@ -304,6 +304,7 @@ describe('repository-controller — head/Lab handlers (call() surface)', () => {
 
   it('generateTestSuite → 202 generating (done promise detached)', async () => {
     const { res, next } = await drive(controller.generateTestSuite, { body: { n_positive: 3 } });
+    expect(res.statusCode).toBe(202);
     expect(res.body).toEqual({ suite_key: 'sk', status: 'generating' });
     expect(headSuiteService.beginSuiteGeneration).toHaveBeenCalledWith('r1', { n_positive: 3 }, expect.anything());
     expect(next).not.toHaveBeenCalled();

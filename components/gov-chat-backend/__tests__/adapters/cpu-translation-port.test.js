@@ -13,31 +13,34 @@ jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: t
 
 const { Worker } = require('worker_threads');
 const CpuTranslateBackend = require('../../src/adapters/cpu-translation/translation');
-const { describeTranslationPortContract } = require('../ports/translation-port-contract');
+const {
+  describeTranslationPortContract,
+  conformanceTranslation,
+  applyLanguageMapDefect
+} = require('../ports/translation-port-contract');
 
 function createWorkerDouble({ unhealthy }) {
   const worker = new EventEmitter();
   worker.postMessage = jest.fn((message) => {
     if (message?.type === 'init') {
-      process.nextTick(() =>
-        worker.emit(
-          'message',
-          unhealthy ? { type: 'init', success: false, error: 'model load failed' } : { type: 'init', success: true }
-        )
+      // The adapter registers its message handler before sending init.
+      worker.emit(
+        'message',
+        unhealthy ? { type: 'init', success: false, error: 'model load failed' } : { type: 'init', success: true }
       );
     } else if (message?.type === 'translate') {
       const { messageId, texts, sourceCode, targetCode } = message.data;
-      process.nextTick(() =>
-        worker.emit('message', {
-          type: 'translate',
-          success: true,
-          data: {
-            messageId,
-            translations: texts.map((text) => `${sourceCode}>${targetCode}:${text.toUpperCase()}`)
-          }
-        })
-      );
+      worker.emit('message', {
+        type: 'translate',
+        success: true,
+        data: {
+          messageId,
+          translations: texts.map((text) => conformanceTranslation(text, sourceCode, targetCode))
+        }
+      });
     } else if (message?.type === 'terminate') {
+      // terminate() registers its exit waiter after postMessage, so the exit
+      // must arrive asynchronously.
       process.nextTick(() => worker.emit('exit', 0));
     }
   });
@@ -51,15 +54,12 @@ function createWorkerDouble({ unhealthy }) {
 function createBackend({ unhealthy = false, mapDefect } = {}) {
   Worker.mockImplementation(() => createWorkerDouble({ unhealthy }));
   const backend = new CpuTranslateBackend();
-  if (mapDefect === 'unloaded') backend.languageMap = null;
-  else if (mapDefect === 'empty') backend.languageMap = { ...backend.languageMap, languageMap: { en: '' } };
+  applyLanguageMapDefect(backend, mapDefect);
   return backend;
 }
 
 async function teardownBackend(backend) {
-  if (backend && typeof backend.terminate === 'function') {
-    await backend.terminate(100);
-  }
+  await backend.terminate(100);
   Worker.mockReset();
 }
 

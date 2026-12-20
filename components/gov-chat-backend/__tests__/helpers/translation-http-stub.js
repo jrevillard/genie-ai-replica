@@ -19,7 +19,9 @@
  * `specs` (all optional):
  *   health: { status, onRequest, hang, emitError, emitErrorAfterMs }
  *   models: { json, afterResponse }
- *   chat:   { status, json, beforeResponse, emitTimeout, afterResponse }
+ *   chat:   { status, json, respond, beforeResponse, emitTimeout, afterResponse }
+ *           `respond` (body) derives the response JSON from the request's
+ *           written body (used when the reply must echo the request).
  *
  * Returns `{ calls, chatWrites }` — `calls` is every captured request's
  * opts; `chatWrites` is the parsed body of each chat/completions write.
@@ -107,7 +109,11 @@ function serveTranslationHttp({ health = {}, models = {}, chat = {} } = {}) {
       }
       res.statusCode = chat.status || 200;
       cb(res);
-      if (chat.json !== undefined) res.emit('data', JSON.stringify(chat.json));
+      if (chat.respond) {
+        res.emit('data', JSON.stringify(chat.respond(chatWrites[chatWrites.length - 1])));
+      } else if (chat.json !== undefined) {
+        res.emit('data', JSON.stringify(chat.json));
+      }
       res.emit('end');
       if (chat.afterResponse) chat.afterResponse();
     });

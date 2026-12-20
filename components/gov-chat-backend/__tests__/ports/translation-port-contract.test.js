@@ -15,7 +15,7 @@ const {
 } = require('./translation-port-contract');
 
 describeTranslationPortContract('fake translation backend', {
-  create: (options) => createFakeTranslationBackend(options),
+  create: createFakeTranslationBackend,
   teardown: async () => {}
 });
 

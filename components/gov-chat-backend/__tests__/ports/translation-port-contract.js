@@ -12,26 +12,38 @@
 //   or maps 'en' (present in every shipped map) to an empty code, so the
 //   suite can assert getLanguageCode throws on a server-side defect.
 // - teardown(backend) releases what the instance holds (timers, workers,
-//   mocked transports, environment).
+//   mocked transports).
 //
 // The fixture owns the transport double and answers every translation with
-// `${sourceCode}>${targetCode}:${text.toUpperCase()}` — the model-specific
-// codes it was actually handed, the text upper-cased. That deterministic
-// convention lets the suite assert order and language codes without knowing
-// how the adapter talks to its model.
+// conformanceTranslation — the model-specific codes it was actually handed
+// and the text upper-cased. That deterministic convention lets the suite
+// assert order and language codes without knowing how the adapter talks to
+// its model.
 
+const { assertPort } = require('../../src/domain/port-check');
 const { BACKEND_PORT_MEMBERS } = require('../../src/host/chat/translation-service');
 
+function conformanceTranslation(text, sourceCode, targetCode) {
+  return `${sourceCode}>${targetCode}:${text.toUpperCase()}`;
+}
+
+function applyLanguageMapDefect(backend, mapDefect) {
+  if (mapDefect === 'unloaded') backend.languageMap = null;
+  else if (mapDefect === 'empty') backend.languageMap = { ...backend.languageMap, languageMap: { en: '' } };
+}
+
 function assertPortShape(backend) {
-  for (const member of BACKEND_PORT_MEMBERS) {
-    expect(typeof backend[member]).toBe('function');
-  }
+  assertPort(backend, 'translation', BACKEND_PORT_MEMBERS);
+}
+
+function validLanguageEntries(backend) {
+  return Object.entries(backend.getSupportedLanguages()).filter(
+    ([, code]) => typeof code === 'string' && code.length > 0
+  );
 }
 
 function pickLanguagePair(backend) {
-  const entries = Object.entries(backend.getSupportedLanguages()).filter(
-    ([, code]) => typeof code === 'string' && code.length > 0
-  );
+  const entries = validLanguageEntries(backend);
   expect(entries.length).toBeGreaterThanOrEqual(2);
   const source = entries[0][1];
   const distinct = entries.find(([, code]) => code !== source);
@@ -49,7 +61,7 @@ function assertBackendInfo(backend) {
 function assertLanguageLookup(backend) {
   const languages = backend.getSupportedLanguages();
   expect(languages).toEqual(expect.any(Object));
-  const entries = Object.entries(languages).filter(([, code]) => typeof code === 'string' && code.length > 0);
+  const entries = validLanguageEntries(backend);
   expect(entries.length).toBeGreaterThanOrEqual(2);
   for (const [canonical, code] of entries) {
     expect(backend.getLanguageCode(canonical)).toBe(code);
@@ -84,8 +96,8 @@ async function assertTranslateContract(backend) {
   // order assertion, and the tagged codes expose a swapped or hardcoded
   // language pair.
   await expect(backend.translate(['beta', 'alpha'], source, target)).resolves.toEqual([
-    `${source}>${target}:BETA`,
-    `${source}>${target}:ALPHA`
+    conformanceTranslation('beta', source, target),
+    conformanceTranslation('alpha', source, target)
   ]);
 }
 
@@ -94,48 +106,47 @@ async function withCreated(create, teardown, options, run) {
   try {
     await run(instance);
   } finally {
-    if (teardown) await teardown(instance);
+    await teardown(instance);
   }
 }
 
-function describeTranslationPortContract(name, { create, teardown }) {
+function describeTranslationPortContract(name, { create, teardown = async () => {} }) {
   describe(`translation port contract — ${name}`, () => {
-    let backend;
-
-    beforeEach(() => {
-      backend = create();
-    });
+    let backend = null;
+    const getBackend = () => {
+      backend ??= create();
+      return backend;
+    };
 
     afterEach(async () => {
-      if (teardown) await teardown(backend);
+      if (!backend) return;
+      const instance = backend;
+      backend = null;
+      await teardown(instance);
     });
 
     test('exposes every port member as a function', () => {
-      assertPortShape(backend);
+      assertPortShape(getBackend());
     });
 
     test('identifies the model whose language map it serves', () => {
-      assertBackendInfo(backend);
+      assertBackendInfo(getBackend());
     });
 
     test('resolves a supported language to its model code and an unknown one to null', () => {
-      assertLanguageLookup(backend);
+      assertLanguageLookup(getBackend());
     });
 
     test('throws when the language map is not loaded', async () => {
-      await withCreated(create, teardown, { mapDefect: 'unloaded' }, (defective) => {
-        assertBrokenMapLookupThrows(defective);
-      });
+      await withCreated(create, teardown, { mapDefect: 'unloaded' }, assertBrokenMapLookupThrows);
     });
 
     test('throws when the language map maps a language to an empty code', async () => {
-      await withCreated(create, teardown, { mapDefect: 'empty' }, (defective) => {
-        assertBrokenMapLookupThrows(defective);
-      });
+      await withCreated(create, teardown, { mapDefect: 'empty' }, assertBrokenMapLookupThrows);
     });
 
     test('rejects translate before init', async () => {
-      await assertTranslateRejectsBeforeInit(backend);
+      await assertTranslateRejectsBeforeInit(getBackend());
     });
 
     test('rejects init when the backend cannot serve', async () => {
@@ -143,13 +154,15 @@ function describeTranslationPortContract(name, { create, teardown }) {
     });
 
     test('init makes translate serve every input in order', async () => {
-      await assertTranslateContract(backend);
+      await assertTranslateContract(getBackend());
     });
   });
 }
 
 module.exports = {
   describeTranslationPortContract,
+  conformanceTranslation,
+  applyLanguageMapDefect,
   assertPortShape,
   assertBackendInfo,
   assertLanguageLookup,

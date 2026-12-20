@@ -2,14 +2,25 @@
 
 // The in-memory translation backend: the port's reference fake, used by tests
 // that need a TranslationBackend (src/ports/translation.js) without spawning a
-// worker or dialling a model. It carries the port's contract: language-map
-// lookups (including the shipped-map defect), init gating and in-order
-// translations tagged with the model-specific codes it received (the
-// convention the conformance fixtures share).
+// worker or dialling a model. It carries the port's contract over the shipped
+// map shape and the shared lookup rules, plus init gating and the conformance
+// translation convention the fixtures share.
+const {
+  ownLanguageCode,
+  hasOwnLanguage,
+  supportedLanguages
+} = require('../../src/domain/translation/language-map-lookup');
+const { conformanceTranslation } = require('../ports/translation-port-contract');
+
 function createFakeTranslationBackend({ unhealthy = false, mapDefect } = {}) {
-  let languageMap = { am: 'amh_Ethi', ar: 'arb_Arab', en: 'eng_Latn', fr: 'fra_Latn' };
+  let languageMap = {
+    languageMap: { am: 'amh_Ethi', ar: 'arb_Arab', en: 'eng_Latn', fr: 'fra_Latn' },
+    languageNames: { am: 'Amharic', ar: 'Arabic', en: 'English', fr: 'French' }
+  };
   if (mapDefect === 'unloaded') languageMap = null;
-  else if (mapDefect === 'empty') languageMap = { ...languageMap, en: '' };
+  else if (mapDefect === 'empty') {
+    languageMap = { ...languageMap, languageMap: { ...languageMap.languageMap, en: '' } };
+  }
   let initialized = false;
 
   return {
@@ -19,20 +30,24 @@ function createFakeTranslationBackend({ unhealthy = false, mapDefect } = {}) {
     },
     async translate(texts, sourceCode, targetCode) {
       if (!initialized) throw new Error('fake translation backend is not initialized');
-      return texts.map((text) => `${sourceCode}>${targetCode}:${text.toUpperCase()}`);
+      return texts.map((text) => conformanceTranslation(text, sourceCode, targetCode));
     },
     getLanguageCode(code) {
       if (!languageMap) throw new Error('fake translation backend: language map not loaded');
-      if (!Object.prototype.hasOwnProperty.call(languageMap, code)) return null;
-      const mapped = languageMap[code];
-      if (!mapped) throw new Error(`fake translation backend: "${code}" maps to an empty code`);
+      const mapped = ownLanguageCode(languageMap, code);
+      if (!mapped) {
+        if (hasOwnLanguage(languageMap, code)) {
+          throw new Error(`fake translation backend: "${code}" maps to an empty code`);
+        }
+        return null;
+      }
       return mapped;
     },
     getSupportedLanguages() {
-      return { ...(languageMap || {}) };
+      return supportedLanguages(languageMap);
     },
     getBackendInfo() {
-      return { type: 'fake', model: 'fake-translation-model', initialized };
+      return { model: 'fake-translation-model' };
     }
   };
 }

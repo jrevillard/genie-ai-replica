@@ -41,7 +41,11 @@ function fakeModelCache() {
     deploymentVllmBase: () => 'http://vllm:8000',
     deploymentKey: () => 'dep-key',
     envPin: () => null,
-    resolveCallModel: async () => ({ model: 'test/served-model', apiKey: null, remainingMs: 60000 })
+    resolveCallModel: async (arg = {}) => ({
+      model: 'test/served-model',
+      apiKey: null,
+      remainingMs: Number.isFinite(arg.budgetMs) ? arg.budgetMs : 60000
+    })
   };
 }
 
@@ -536,23 +540,26 @@ describe('buildVectorizedHead', () => {
 });
 
 describe('validateFrontmatter', () => {
-  function validationChat(match) {
-    return jest.fn(async () =>
-      cannedChat(JSON.stringify({ results: [{ index: 0, match, reason: 'checked against the concept bodies' }] }))
-    );
+  function validationChat(results) {
+    const rows =
+      typeof results === 'string'
+        ? [{ index: 1, match: results, reason: 'checked against the concept bodies' }]
+        : results;
+    return jest.fn(async () => cannedChat(JSON.stringify({ results: rows })));
   }
-  const BODY_STORE = () =>
-    seededStore({ sampleConceptBodies: jest.fn(async () => ['Hypertension is managed with diet and exercise.']) });
+  const BODY_STORE = (bodies = ['Hypertension is managed with diet and exercise.']) =>
+    seededStore({ sampleConceptBodies: jest.fn(async () => bodies) });
 
   test('samples concept-meta bodies and flags a positive tag the corpus contradicts', async () => {
     const store = BODY_STORE();
     const chat = validationChat('no');
     const svc = createFrontmatterService(makeDeps({ store, adaptiveChatCompletion: chat }));
     const out = await svc.validateFrontmatter('repo-ncd', { topic: ['urban-finance'] });
-    expect(store.sampleConceptBodies).toHaveBeenCalledWith('repo-ncd', 400);
+    expect(store.sampleConceptBodies).toHaveBeenCalledWith('repo-ncd', 40);
     expect(chat).toHaveBeenCalledTimes(1);
     const prompt = chat.mock.calls[0][0].body.messages[0].content;
     expect(prompt).toContain('urban-finance');
+    expect(prompt).toContain('[chunk 1]');
     expect(prompt).toContain('Hypertension is managed with diet and exercise.');
     expect(out).toEqual({
       validated: false,
@@ -566,6 +573,44 @@ describe('validateFrontmatter', () => {
     const out = await svc.validateFrontmatter('repo-ncd', { topic: ['health'] });
     expect(chat).toHaveBeenCalledTimes(1);
     expect(out).toEqual({ validated: true, inconsistencies: [] });
+  });
+
+  test('a positive tag supported by one sampled body is not flagged inconsistent', async () => {
+    const bodies = ['Body one', 'Body two', 'Body three', 'Body four', 'Body five'];
+    const chat = validationChat([
+      { index: 1, match: 'yes', reason: 'supports the tag' },
+      { index: 2, match: 'no', reason: 'no mention' },
+      { index: 3, match: 'no', reason: 'no mention' },
+      { index: 4, match: 'no', reason: 'no mention' },
+      { index: 5, match: 'no', reason: 'no mention' }
+    ]);
+    const svc = createFrontmatterService(
+      makeDeps({ store: BODY_STORE(bodies), adaptiveChatCompletion: chat, validateSamplePct: 0.1 })
+    );
+    const out = await svc.validateFrontmatter('repo-ncd', { entity: ['who'] });
+    expect(out).toEqual({ validated: true, inconsistencies: [] });
+  });
+
+  test('a small repo samples and numbers every body in the prompt', async () => {
+    const bodies = ['Body one', 'Body two', 'Body three', 'Body four', 'Body five'];
+    const chat = validationChat('yes');
+    const svc = createFrontmatterService(
+      makeDeps({ store: BODY_STORE(bodies), adaptiveChatCompletion: chat, validateSamplePct: 0.1 })
+    );
+    await svc.validateFrontmatter('repo-ncd', { topic: ['health'] });
+    const prompt = chat.mock.calls[0][0].body.messages[0].content;
+    for (const body of bodies) expect(prompt).toContain(body);
+    expect(prompt).toContain('[chunk 5]');
+  });
+
+  test('a large body sample fits the prompt budget and keeps every numbered chunk', async () => {
+    const bodies = Array.from({ length: 20 }, (_, i) => `body-${i + 1}-` + 'x'.repeat(5000));
+    const chat = validationChat('yes');
+    const svc = createFrontmatterService(makeDeps({ store: BODY_STORE(bodies), adaptiveChatCompletion: chat }));
+    await svc.validateFrontmatter('repo-ncd', { topic: ['health'] });
+    const prompt = chat.mock.calls[0][0].body.messages[0].content;
+    expect((prompt.match(/\[chunk \d+\]/g) || []).length).toBe(20);
+    expect(prompt).toContain('[chunk 20]');
   });
 
   test('a forbidden tag the corpus matches is flagged inconsistent', async () => {
@@ -587,12 +632,32 @@ describe('validateFrontmatter', () => {
     expect(out).toEqual({ validated: true, inconsistencies: [] });
   });
 
+  test('stops starting new batches once the validation deadline is spent', async () => {
+    let now = 1000000;
+    const spy = jest.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      const chat = jest.fn(async () => {
+        now += 20000;
+        return cannedChat(JSON.stringify({ results: [{ index: 1, match: 'yes', reason: 'ok' }] }));
+      });
+      const svc = createFrontmatterService(
+        makeDeps({ store: BODY_STORE(), adaptiveChatCompletion: chat, validateBatchSize: 1 })
+      );
+      const out = await svc.validateFrontmatter('repo-ncd', { topic: ['a', 'b'] }, { maxDurationMs: 10000 });
+      expect(chat).toHaveBeenCalledTimes(1);
+      expect(chat.mock.calls[0][0].timeoutMs).toBeLessThanOrEqual(10000);
+      expect(out).toEqual({ validated: true, inconsistencies: [] });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   test('a repo with no concept bodies returns clean without an LLM call', async () => {
     const store = seededStore({ sampleConceptBodies: jest.fn(async () => []) });
     const chat = jest.fn();
     const svc = createFrontmatterService(makeDeps({ store, adaptiveChatCompletion: chat }));
     const out = await svc.validateFrontmatter('repo-ncd', { topic: ['a'] });
-    expect(store.sampleConceptBodies).toHaveBeenCalledWith('repo-ncd', 400);
+    expect(store.sampleConceptBodies).toHaveBeenCalledWith('repo-ncd', 40);
     expect(out).toEqual({ validated: true, inconsistencies: [] });
     expect(chat).not.toHaveBeenCalled();
   });

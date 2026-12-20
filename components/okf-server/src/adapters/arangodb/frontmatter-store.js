@@ -56,7 +56,7 @@ function createFrontmatterStore({ getDb }) {
     const db = await getDb();
     const cq = await db.query(
       `FOR m IN okf_concepts_meta FILTER m.repo_id == @rid AND m.body != null AND LENGTH(m.body) > 0
-       SORT RAND() LIMIT @n RETURN LEFT(m.body, 1500)`,
+       SORT m.concept_id LIMIT @n RETURN LEFT(m.body, 1500)`,
       { rid: repoId, n }
     );
     return cq.all();

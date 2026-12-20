@@ -44,7 +44,8 @@ const CONCEPT_ROWS = [
     type: 'topic',
     tags: ['diabetes', 'ncd'],
     labels: ['Health'],
-    summary: 'NCD management at primary care'
+    summary: 'NCD management at primary care',
+    body: 'Diabetes management guidance for primary care.'
   },
   {
     concept_id: 'c2',
@@ -52,7 +53,8 @@ const CONCEPT_ROWS = [
     type: 'topic',
     tags: ['hypertension'],
     labels: [],
-    summary: 'Blood pressure protocol'
+    summary: 'Blood pressure protocol',
+    body: 'Screening protocol for hypertension.'
   }
 ];
 
@@ -76,6 +78,9 @@ function seedDb({ concepts = CONCEPT_ROWS } = {}) {
     const text = typeof q === 'string' ? q : q && q.query ? q.query : '';
     if (text.includes('okf_repositories')) {
       return Promise.resolve({ all: async () => [REPO_ROW] });
+    }
+    if (text.includes('LEFT(m.body')) {
+      return Promise.resolve({ all: async () => concepts.map((c) => c.body).filter(Boolean) });
     }
     if (text.includes('okf_concepts_meta')) {
       return Promise.resolve({ all: async () => groupConcepts(concepts) });
@@ -611,11 +616,24 @@ describe('1-8g-m — suggestTags integration', () => {
 
   test('async suggest job (David 2026-10-20: let thinking models think): 202-style lifecycle with the old response shape', async () => {
     seedDb();
-    axios.post.mockResolvedValue(
-      vllmResponse(
+    axios.post.mockImplementation(async (_url, body) => {
+      const prompt = body.messages[0].content;
+      if (prompt.includes('does this chunk match the tag')) {
+        const tag = (prompt.match(/tag "([^"]+)"/) || [])[1];
+        return vllmResponse(
+          JSON.stringify({
+            results: CONCEPT_ROWS.map((_, i) => ({
+              index: i + 1,
+              match: tag === 'f1' ? 'no' : 'yes',
+              reason: 'checked against the concept bodies'
+            }))
+          })
+        );
+      }
+      return vllmResponse(
         JSON.stringify({ topic: ['t1'], entity: [], scope: 's', forbidden: ['f1'], summary: 'sum', keyword: [] })
-      )
-    );
+      );
+    });
     const job = svc.startSuggestTags(REPO_ID);
     expect(job.status).toBe('running');
     expect(job.job_id).toMatch(/^sg/);
@@ -628,7 +646,7 @@ describe('1-8g-m — suggestTags integration', () => {
     }
     expect(final.status).toBe('done');
     expect(final.suggested.topic).toEqual(['t1']);
-    expect(final.validation).toBeDefined(); // the route payload shape, on the job
+    expect(final.validation).toEqual({ validated: true, inconsistencies: [] });
     expect(await svc.getSuggestJob('sg-nope')).toBeNull();
   });
 

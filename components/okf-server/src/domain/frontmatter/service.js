@@ -202,12 +202,21 @@ ${conceptsText}
 const VALIDATE_PROMPT = (
   tag,
   sampleText
-) => `For each chunk below, answer "yes" or "no" with one short sentence: does this chunk match the tag "${tag}"?
+) => `For each numbered chunk below, answer "yes" or "no" with one short sentence: does this chunk match the tag "${tag}"?
 
 CHUNKS:
 ${sampleText}
 
-Output ONLY a JSON object: {"results": [{"index": <int>, "match": "yes"|"no", "reason": "<one sentence>"}, ...]}`;
+Output ONLY a JSON object: {"results": [{"index": <chunk number>, "match": "yes"|"no", "reason": "<one sentence>"}, ...]}`;
+
+// Frontmatter consistency validation bounds. The stage runs inside the
+// synchronous publish request, so it takes a small representative sample
+// (never 1-4 bodies for a small repo), fits every sampled body in the
+// prompt, and stops starting new batches once its total deadline is spent.
+const VALIDATE_MIN_SAMPLE = 5;
+const VALIDATE_MAX_SAMPLE = 20;
+const VALIDATE_SAMPLE_CHARS = 6000;
+const VALIDATE_DEFAULT_BUDGET_MS = 30000;
 
 // When the model runs out of tokens mid-object the content is a valid JSON
 // PREFIX — the last value is half-written and every bracket is still open.
@@ -1267,7 +1276,7 @@ function createFrontmatterService(deps) {
     });
   }
 
-  async function validateFrontmatter(repoId, frontmatter, _opts = {}) {
+  async function validateFrontmatter(repoId, frontmatter, opts = {}) {
     return withSpan('okf.frontmatter.validate', async (span) => {
       // The consistency check reads concept-meta bodies — the same source
       // suggestTags uses. At publish time the working graph may not exist yet
@@ -1275,26 +1284,43 @@ function createFrontmatterService(deps) {
       // okf_concepts_meta holds the curator's current concepts. This stage is
       // a quality signal; the hard publish gate is the concept-meta existence
       // check above.
-      const chunks = await store.sampleConceptBodies(repoId, sampleN);
+      const pct = Number.isFinite(validateSamplePct) && validateSamplePct > 0 ? validateSamplePct : 0;
+      const fetchN = Math.max(VALIDATE_MIN_SAMPLE, Math.min(sampleN, Math.ceil(sampleN * pct)));
+      const chunks = await store.sampleConceptBodies(repoId, fetchN);
       if (!chunks.length) return { validated: true, inconsistencies: [] };
-      const sampleSize = Math.max(1, Math.ceil(chunks.length * validateSamplePct));
+      const sampleSize = Math.min(chunks.length, VALIDATE_MAX_SAMPLE);
       const sample = chunks.slice(0, sampleSize);
-      const sampleText = sample.join('\n\n---\n\n').slice(0, 6000);
+      const overhead = sample.length * 12;
+      const perBody = Math.max(1, Math.floor((VALIDATE_SAMPLE_CHARS - overhead) / sample.length));
+      const sampleText = sample
+        .map((body, i) => `[chunk ${i + 1}]\n${body.slice(0, perBody)}`)
+        .join('\n\n---\n\n')
+        .slice(0, VALIDATE_SAMPLE_CHARS);
       const allTags = [
         ...(frontmatter.topic || []).map((tag) => ({ tag, forbidden: false })),
         ...(frontmatter.entity || []).map((tag) => ({ tag, forbidden: false })),
         ...(frontmatter.keyword || []).map((tag) => ({ tag, forbidden: false })),
         ...(frontmatter.forbidden || []).map((tag) => ({ tag, forbidden: true }))
       ].filter(({ tag }) => tag);
+      const maxDurationMs =
+        Number.isFinite(opts.maxDurationMs) && opts.maxDurationMs > 0 ? opts.maxDurationMs : VALIDATE_DEFAULT_BUDGET_MS;
+      const deadline = Date.now() + maxDurationMs;
       const inconsistencies = [];
+      let skipped = 0;
       let cursor = 0;
       while (cursor < allTags.length) {
+        const remainingMs = deadline - Date.now();
+        if (remainingMs < MIN_ATTEMPT_BUDGET_MS) {
+          skipped = allTags.length - cursor;
+          break;
+        }
         const slice = allTags.slice(cursor, cursor + validateBatchSize);
         cursor += slice.length;
         const results = await Promise.all(
           slice.map(async ({ tag, forbidden }) => {
             const resp = await vllmChatCompletions([{ role: 'user', content: VALIDATE_PROMPT(tag, sampleText) }], {
-              maxTokens: 600
+              maxTokens: 600,
+              timeoutMs: remainingMs
             });
             const content =
               resp.data &&
@@ -1309,14 +1335,19 @@ function createFrontmatterService(deps) {
             });
             const results = parsed && parsed.results;
             if (!Array.isArray(results)) return { tag, inconsistent: false, match_ratio: 0, reason: 'parse_failed' };
-            const yes = results.filter((r) => r.match === 'yes').length;
-            const match_ratio = results.length ? yes / results.length : 0;
-            // A positive tag is consistent when most concepts match it; a
-            // forbidden tag is the inverse — inconsistent when the corpus
+            const votes = new Map();
+            for (const r of results) {
+              if (r && Number.isInteger(r.index) && r.index >= 1 && r.index <= sampleSize && !votes.has(r.index)) {
+                votes.set(r.index, r.match);
+              }
+            }
+            if (!votes.size) return { tag, inconsistent: false, match_ratio: 0, reason: 'parse_failed' };
+            const yes = [...votes.values()].filter((match) => match === 'yes').length;
+            const match_ratio = yes / sampleSize;
+            // A positive tag is contradicted only when no sampled concept
+            // supports it; a forbidden tag is contradicted when the corpus
             // demonstrably matches the domain it is meant to exclude.
-            const inconsistent = forbidden
-              ? match_ratio > inconsistencyThreshold
-              : match_ratio < 1 - inconsistencyThreshold;
+            const inconsistent = forbidden ? match_ratio > inconsistencyThreshold : yes === 0;
             return { tag, inconsistent, match_ratio };
           })
         );
@@ -1325,7 +1356,11 @@ function createFrontmatterService(deps) {
         }
       }
       span.setAttribute('okf.inconsistencies', inconsistencies.length);
-      logger.info('frontmatter.validate.done', { repo_id: repoId, inconsistencies: inconsistencies.length });
+      logger.info('frontmatter.validate.done', {
+        repo_id: repoId,
+        inconsistencies: inconsistencies.length,
+        skipped_tags: skipped
+      });
       return { validated: inconsistencies.length === 0, inconsistencies };
     });
   }

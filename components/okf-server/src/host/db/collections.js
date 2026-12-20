@@ -40,7 +40,10 @@ const COLLECTIONS = [
   // #2481: the detached 202+poll jobs (the shared job registry) live in their
   // doc so a poll on a second replica reads the same answer. TTL index on
   // expires_at is provisioned by the migrate tier.
-  'okf_async_jobs'
+  'okf_async_jobs',
+  // The crawl-conversion ARM records (one row per in-flight conversion
+  // arm; the store reads and writes it, the boot sweep closes its strands).
+  'okf_conversion_arms'
 ];
 
 // Control-plane collections ensured beside COLLECTIONS (the migrate tier

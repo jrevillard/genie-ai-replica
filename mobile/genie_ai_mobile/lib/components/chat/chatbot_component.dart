@@ -3266,7 +3266,12 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   }
 
   Future<void> saveConversation({String? folderId}) async {
-    if (_messages.isEmpty || !_messages.any(_isStorableTurn)) {
+    // Nothing new to save when the only unsaved rows are non-storable
+    // (a paused exchange, stale retry halves, a failed turn). A transcript
+    // holding only already-saved rows — e.g. the welcome bubble — still
+    // saves its scope tags as before.
+    final hasUnsaved = _messages.any((m) => m['isSaved'] != true);
+    if (_messages.isEmpty || (hasUnsaved && !_messages.any(_isStorableTurn))) {
       NotificationService.info("Nothing to save");
       return;
     }

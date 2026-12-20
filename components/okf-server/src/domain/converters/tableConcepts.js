@@ -101,7 +101,7 @@ function cellText(cell) {
 }
 
 /** The #1190 slug SSOT, bound to the tabular grammar: no fold, 60-char cap. */
-const { slugify: slugifyBase } = require('../../src/domain/repository/slug');
+const { slugify: slugifyBase } = require('../repository/slug');
 const slugify = (s) => slugifyBase(s, { cap: 60 });
 
 /**

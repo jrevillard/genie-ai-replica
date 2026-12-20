@@ -51,7 +51,7 @@ const { logger } = require('../shared-lib/logger');
 const producer = require('../src/host/composition').producerService;
 const docRepoClient = require('../src/host/composition').docRepoClient;
 const lifecycle = require('../src/host/composition').lifecycleService;
-const { convertXlsx } = require('../services/converters/xlsxSheetConverter');
+const { convertXlsx } = require('../src/adapters/xlsx/sheet-converter');
 const XLSX = require('xlsx');
 
 const RID = '77777777-7777-4777-8777-777777777777';

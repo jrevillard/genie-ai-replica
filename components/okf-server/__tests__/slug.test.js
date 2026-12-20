@@ -58,7 +58,7 @@ describe('nameFromSource — repo name from raw filename/URL', () => {
 
 describe('consumer bindings — the per-consumer profiles are pinned (#1190)', () => {
   const { slugFor } = require('../src/domain/repository/slug');
-  const tableConcepts = require('../services/converters/tableConcepts');
+  const tableConcepts = require('../src/domain/converters/tableConcepts');
 
   test('tableConcepts binds the tabular grammar to cap 60', () => {
     expect(tableConcepts.slugify('x'.repeat(100))).toHaveLength(60);

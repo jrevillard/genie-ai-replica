@@ -19,7 +19,13 @@
  */
 const XLSX = require('xlsx');
 
-const { resolveRowsPerConcept, slugify, inferType, cellText, buildSheetConcepts } = require('./tableConcepts');
+const {
+  resolveRowsPerConcept,
+  slugify,
+  inferType,
+  cellText,
+  buildSheetConcepts
+} = require('../../domain/converters/tableConcepts');
 
 /**
  * Convert an .xlsx buffer into OKF concept drafts.

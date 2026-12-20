@@ -116,8 +116,8 @@ const fs = require('fs');
 const path = require('path');
 const parserService = require('./src/host/composition').parserService;
 const conformanceService = require('./src/host/composition').conformanceService;
-const conceptMetaService = require('./services/concept-meta-service');
-const piiService = require('./services/pii-service');
+const conceptMetaService = require('./src/host/composition').conceptMetaService;
+const piiService = require('./src/host/composition').piiService;
 const dbService = require('./shared-lib/db-connection-service');
 
 const BUNDLE_DIR = process.env.OKF_SMOKE_BUNDLE_DIR || '/app/kenya-bundle';
@@ -757,7 +757,7 @@ async function ingestPhase(db) {
   // composing 'OKF_' + repo_id (the legacy anchor shape the registry keeps
   // only as an immutable technical holdover; the live graphs are
   // OKF_<slug>_v<N>).
-  const { workingGraphName } = require('./services/graph-lifecycle-service');
+  const { workingGraphName } = require('./src/host/composition').graphLifecycleService;
   if (createRes.status === 201 && createRes.body && createRes.body.repo_id) {
     INGEST_REPO = createRes.body.repo_id;
     OKF_GRAPH = workingGraphName(
@@ -1073,7 +1073,7 @@ async function ingestPhase(db) {
   // lifecycle publish transition below (#1568 re-anchor).
   // In-container service call (the HTTP route's authz matrix is unit-tested;
   // user tokens are expired by this point in the run).
-  const versionService = require('./services/version-service');
+  const versionService = require('./src/host/composition').versionService;
   // The mint's PII gate requires the INGEST repo's repo-level scan complete —
   // the orchestrator scans concepts (4d) but the repo marker is only set by
   // an explicit repo-level scan pass (same call the control-plane phase makes
@@ -1106,7 +1106,7 @@ async function ingestPhase(db) {
   // it is the only one that can legally reach a drain, because it is the only
   // one that can publish (#1568).
   const repositoryServiceLate = require('./src/host/composition').repoService;
-  const ingestService = require('./services/ingest-service');
+  const ingestService = require('./src/host/composition').ingestService;
   const HAPPY_NAME = 'Kenya Government Services Knowledge Base (smoke happy)';
   const HAPPY_COUNT = 5; // the clean bundle's conforming concepts
   // Re-run safety: remove a prior happy repo by name. A prior run can leave
@@ -1585,7 +1585,7 @@ async function ingestPhase(db) {
   // DIRECTLY with reason 're-ingest' (the exported single implementation the
   // lifecycle's re-ingest function itself uses — "a requeue without an arm
   // leaves the rows invisible FOREVER", :495).
-  const lifecycleService = require('./services/lifecycle-service');
+  const lifecycleService = require('./src/host/composition').lifecycleService;
   const rearmRepo = await repos.document(INGEST_REPO);
   await lifecycleService.armRagDrain(db, INGEST_REPO, rearmRepo, { sub: 'smoke-run' }, { reason: 're-ingest' });
   pass(
@@ -2087,7 +2087,7 @@ async function ingestPhase(db) {
   // settled bundle against the query (label overlap + name/domain tokens)
   // and return the top-K candidate repos. Proven via the service module
   // (in-container; the HTTP surface is tools-admin-gated and unit-tested).
-  const discSvc = require('./services/concept-meta-service');
+  const discSvc = require('./src/host/composition').conceptMetaService;
   const disc = await discSvc.discoverRepos(
     { tokens: ['kenya', 'government', 'services'], labels: SELECTED_KH_LABELS },
     { k: 10 }

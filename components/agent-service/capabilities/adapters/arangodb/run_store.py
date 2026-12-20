@@ -100,10 +100,11 @@ def _mac(mac_key: bytes, domain: bytes, material: bytes) -> str:
 def _row_material(row: dict, *, strict: bool = False) -> dict:
     """The MAC'd fields of one row, integral floats normalized to ints.
 
-    ArangoDB answers an integral double as an int (a written ``1.0`` reads
-    back as ``1``), so without the normalization the writer's material and
-    the reader's would differ for a legitimate row and the integrity gate
-    would report a false red. Both sides go through this ONE function.
+    The driver may answer an integral number in either spelling (a stored
+    ``1.0`` can read back as ``1``, and a stored ``1`` as ``1.0``), so
+    without the normalization the writer's material and the reader's would
+    differ for a legitimate row and the integrity gate would report a false
+    red. Both sides go through this ONE function.
 
     ``strict`` is the WRITE side: a field the doc lacks is a KeyError there
     (a field added to ``_ROW_MAC_FIELDS`` but forgotten in the doc must not
@@ -305,10 +306,9 @@ class ArangoRunStore:
                 failures=("the run record is absent: nothing to verify",),
             )
         count = record.get("audit_call_count")
-        # A driver may answer the stored integral double as a float (the
-        # reverse of the write side's int spelling): normalize it like the row
-        # material, or a legitimate record would read as "never finalized"
-        # instead of being checked.
+        # The driver may answer the count in either spelling (int or
+        # integral float): normalize it like the row material, or a
+        # legitimate record would read as "never finalized".
         if isinstance(count, float) and count.is_integer():
             count = int(count)
         count_mac = record.get("audit_call_count_mac")

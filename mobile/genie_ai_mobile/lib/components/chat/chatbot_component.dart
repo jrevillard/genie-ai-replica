@@ -1106,21 +1106,25 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
           : null;
       final restoredCategoryKey = _conversationCategoryKey(conv);
       await Future.wait([_ensureEnTree(), _ensureQuickHelpConfig()]);
-      // BOTH guards: a NEWER load replaced this one, or the USER set a
-      // scope while the fetches were pending — either way this restore
-      // no longer owns the view.
-      if (!mounted || seq != _loadSeq || scopeEpoch != _scopeEpoch) return;
-      // The outage resolver answers when the tree is DOWN — the same
-      // precedence the grid reads (_treeUnavailable first, never
-      // "resolver exists means healthy") — so a restore can never
-      // resolve against a stale tree.
-      final hierarchy = _treeUnavailable || _scopeResolver == null
-          ? QuickHelpScopeResolver.unavailable()
-          : _scopeResolver!;
-      final scope = ConversationScopeResolver(
-        hierarchy: hierarchy,
-        quickHelpButtons: _quickHelpButtons,
-      ).resolve(tags: restoredTags, categoryKey: restoredCategoryKey);
+      // A NEWER load replaced this one: it owns the view.
+      if (!mounted || seq != _loadSeq) return;
+      // A USER scope action while the fetches were pending keeps that
+      // scope: the transcript still restores, the saved scope does not
+      // override the one the user chose.
+      ConversationScope? scope;
+      if (scopeEpoch == _scopeEpoch) {
+        // The outage resolver answers when the tree is DOWN — the same
+        // precedence the grid reads (_treeUnavailable first, never
+        // "resolver exists means healthy") — so a restore can never
+        // resolve against a stale tree.
+        final hierarchy = _treeUnavailable || _scopeResolver == null
+            ? QuickHelpScopeResolver.unavailable()
+            : _scopeResolver!;
+        scope = ConversationScopeResolver(
+          hierarchy: hierarchy,
+          quickHelpButtons: _quickHelpButtons,
+        ).resolve(tags: restoredTags, categoryKey: restoredCategoryKey);
+      }
       // The transcript commits WITH the scope, after the scope wait: a
       // restored turn's Retry must never render before the scope it
       // rides is restored (the web restore's rule).
@@ -1129,10 +1133,12 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         _conversationTitle = conv['title'] ?? tr('chatbot.newChatTitle');
         _titleController.text = _conversationTitle;
         _messages = loadedMessages;
-        _restoredTags = restoredTags;
-        _restoredCategoryKey = restoredCategoryKey;
-        _restoredScopeEpoch = scopeEpoch;
-        _applyRestoredScope(scope);
+        if (scope != null) {
+          _restoredTags = restoredTags;
+          _restoredCategoryKey = restoredCategoryKey;
+          _restoredScopeEpoch = scopeEpoch;
+          _applyRestoredScope(scope);
+        }
       });
 
       List<dynamic> accumulatedDocs = [];

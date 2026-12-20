@@ -1075,6 +1075,10 @@ export default {
       isSaving: false, // Loading state for save operation to prevent double-save
       lastSaveSucceeded: false, // The save's own verdict for the leave arms
       loadSeq: 0, // Incremented per conversation load; stale responses are dropped
+      // The load token currently resolving and committing the restored
+      // scope: sends stay refused while it equals loadSeq (a newer load or
+      // reset moves it on).
+      restoringLoadToken: null,
       hiddenPromptForNextMessage: null, // The hidden prompt of a dual-prompt send
       // The text that prompt was armed FOR: a refused send leaves the
       // prompt armed (retrying the same question must keep it), and the
@@ -2960,8 +2964,11 @@ export default {
 
     // The one send pathway: takes the query text (and what the user saw, for
     // the dual-prompt case) and runs it. The composer and the retry share it.
-    async sendMessageFromText(content) {
+    async sendMessageFromText(content, displayText = content) {
       if (!content) return;
+      // A restore in flight owns the transcript: a send would go out with
+      // the cleared scope and be replaced when the restored messages land.
+      if (this.restoringLoadToken === this.loadSeq) return;
 
       // A decision POST in flight owns the turn boundary: its acceptance is
       // about to reset the paused turn and stream the resumed answer into
@@ -2987,7 +2994,7 @@ export default {
         this.hiddenPromptForNextMessage && this.hiddenPromptForText?.trim() === content
           ? this.hiddenPromptForNextMessage
           : content;
-      const messageForDisplay = content;
+      const messageForDisplay = displayText;
 
       const useConversationContext = this.selectedContextItems.length > 0;
       const contextOption = useConversationContext ? 'conversation-with-labels' : 'single-message';
@@ -3200,7 +3207,7 @@ export default {
       // contract as the mobile twin's retry.
       let sent = false;
       try {
-        await this.sendMessageFromText(q);
+        await this.sendMessageFromText(q, display);
         sent = this.openMessages.length !== afterSplice;
       } finally {
         if (previous) this.installScope(previous);
@@ -3210,18 +3217,6 @@ export default {
       }
       if (!sent) return;
       this.deleteSavedHalves(removed);
-      if (display !== q) {
-        // The retry re-runs the hidden-prompt query, but shows what the user
-        // saw — the display text rides the same mechanism the composer uses.
-        // The new answer is a hidden-prompt turn too: stamp it so its saved
-        // metadata keeps the wire query for the next restore.
-        this.$store.commit('conversation/setMessageProperty', [this.openMessages.length - 2, 'content', display]);
-        this.$store.commit('conversation/setMessageProperty', [
-          this.openMessages.length - 1,
-          '_hasHiddenWireQuery',
-          true
-        ]);
-      }
     },
 
     // Persist ONE turn and record what the server said about it. The save
@@ -3363,22 +3358,22 @@ export default {
         // question into the cleared transcript — that generation belongs
         // to the replaced conversation, and dies with it.
         this.$store.dispatch('conversation/abortStream');
+        // From here until the scope commits, a send would race the
+        // restored transcript (its scope is cleared and its messages
+        // about to be replaced): sends are refused while this token wins.
+        this.restoringLoadToken = token;
 
-        this.$store.commit('conversation/setConversationId', conversation._key);
-        this.currentChatId = conversation._key;
-        this.$store.commit('conversation/setTitle', conversation.title || this.generateChatTitle());
+        const restoredConversationKey = conversation._key;
+        const restoredTitle = conversation.title || this.generateChatTitle();
         // The conversation is linked to its category through an edge, so the
         // key of the category comes back with it. The scope a saved query was
         // asked in is part of the conversation.
-        this.currentCategoryId = conversation.categoryId || conversation.categories?.[0]?._key || null;
+        let restoredCategoryId = conversation.categoryId || conversation.categories?.[0]?._key || null;
 
         // Populate related documents from history (files property from
         // backend) — the same sidebar-card shape the live stream builds.
-        if (conversation.files && Array.isArray(conversation.files)) {
-          this.$store.commit('conversation/setRelatedDocuments', translateSources(conversation.files));
-        } else {
-          this.$store.commit('conversation/setRelatedDocuments', []);
-        }
+        const restoredRelatedDocuments =
+          conversation.files && Array.isArray(conversation.files) ? translateSources(conversation.files) : [];
 
         // Whatever the live path sets on a message (onMetadata), the
         // reload path sets too — the restored conversation speaks the
@@ -3436,8 +3431,7 @@ export default {
         // a configuration problem. BOTH branches wait — but a scope-LESS
         // conversation (no tags, no category edge) has nothing to
         // resolve and skips the wait.
-        const carriesScope =
-          (Array.isArray(conversation.tags) && conversation.tags.length > 0) || this.currentCategoryId;
+        const carriesScope = (Array.isArray(conversation.tags) && conversation.tags.length > 0) || restoredCategoryId;
         if (carriesScope) {
           await Promise.all([this.ensureQuickHelpLoaded(), this.ensureServiceCategoriesLoaded()]);
         }
@@ -3448,21 +3442,6 @@ export default {
         if (token !== this.loadSeq) {
           return;
         }
-        // The transcript commits WITH the scope, after the scope wait: a
-        // restored turn's Retry button is dead until the scope it rides is
-        // restored, so it cannot send an unscoped query in the wait window.
-        // #2830 — the third reload arm: a truncated answer persists as a
-        // complete turn whose metadata carries the marker; the derivation
-        // is the ONE shared one (the store's markPersistedInterruptions),
-        // so this surface cannot drift from the other two.
-        markPersistedInterruptions(restoredMessages);
-        this.$store.commit('conversation/setMessages', restoredMessages);
-
-        // #1817: graft the raw identity onto the rebuilt rows and repair the
-        // PRE-CAP-1 legacy rows live (concept_id → visible repo, titles,
-        // reference-source rows). Non-blocking by contract — every failure
-        // degrades that row to the honest "unavailable" card.
-        this.$store.dispatch('conversation/repairRestoredOkfIdentity').catch(() => {});
         if (Array.isArray(conversation.tags) && conversation.tags.length > 0) {
           // The tags of a saved conversation are the ids of the items it was
           // scoped by. A Quick Help tag is only recognised once the buttons
@@ -3516,7 +3495,7 @@ export default {
               // started before the card was used), and the restored scope is
               // the card's.
               if (button.category) {
-                this.currentCategoryId = button.category;
+                restoredCategoryId = button.category;
               }
               return;
             }
@@ -3536,7 +3515,7 @@ export default {
                 restoredContextItems.push(
                   categoryOnlyItem(legacyCategory[1], this.getCategoryDisplayName(legacyCategory[1]) || tag)
                 );
-                this.currentCategoryId = legacyCategory[1];
+                restoredCategoryId = legacyCategory[1];
               }
               return;
             }
@@ -3553,22 +3532,41 @@ export default {
             restoredContextItems.push({
               service: this.displayNameForEnLabel(enLabel || tag) || tag,
               serviceKey: enLabel,
-              category: this.currentCategoryId || 'general',
+              category: restoredCategoryId || 'general',
               unresolved: enLabel === null,
               selected: true
             });
           });
-        } else if (this.currentCategoryId) {
+        } else if (restoredCategoryId) {
           // The scope of this item IS the category — 'category.<id>' is
           // not a label, and putting it on the wire would filter on a
           // label no chunk carries (the query would abstain instead of
           // answering from the category it was scoped by).
           restoredContextItems = [
-            categoryOnlyItem(this.currentCategoryId, this.getCategoryDisplayName(this.currentCategoryId))
+            categoryOnlyItem(restoredCategoryId, this.getCategoryDisplayName(restoredCategoryId))
           ];
         }
+        // The conversation, its transcript and its scope commit TOGETHER,
+        // after the scope wait: a restored turn's Retry cannot render (and
+        // a send cannot slip out) before the scope it rides is restored,
+        // and a load superseded during the wait leaves nothing behind.
+        // #2830 — the third reload arm: a truncated answer persists as a
+        // complete turn whose metadata carries the marker; the derivation
+        // is the ONE shared one (the store's markPersistedInterruptions),
+        // so this surface cannot drift from the other two.
+        markPersistedInterruptions(restoredMessages);
+        this.$store.commit('conversation/setConversationId', restoredConversationKey);
+        this.currentChatId = restoredConversationKey;
+        this.$store.commit('conversation/setTitle', restoredTitle);
+        this.currentCategoryId = restoredCategoryId;
+        this.$store.commit('conversation/setRelatedDocuments', restoredRelatedDocuments);
+        this.$store.commit('conversation/setMessages', restoredMessages);
+        // #1817: graft the raw identity onto the rebuilt rows and repair the
+        // PRE-CAP-1 legacy rows live (concept_id → visible repo, titles,
+        // reference-source rows). Non-blocking by contract — every failure
+        // degrades that row to the honest "unavailable" card.
+        this.$store.dispatch('conversation/repairRestoredOkfIdentity').catch(() => {});
         this.$store.commit('conversation/setContextItems', restoredContextItems);
-
         this.$store.commit('conversation/setSavedState');
 
         this.newMessage = '';
@@ -3592,6 +3590,8 @@ export default {
           this.resetToWelcome();
           notificationService.error(this.translate('chatbot.loadError'));
         }
+      } finally {
+        if (this.restoringLoadToken === token) this.restoringLoadToken = null;
       }
     },
 

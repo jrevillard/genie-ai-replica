@@ -2077,9 +2077,14 @@ describe('ChatBotComponent', () => {
         tags: ['Tomato']
       });
 
+      mockSubmitQueryStream.mockClear();
       const restoring = vm.loadExistingConversation('c1');
       await flushPromises();
       expect(vm.openMessages).toHaveLength(0);
+      // The composer refuses a send during the restore wait instead of
+      // sending it unscoped into the transcript the restore will replace.
+      await vm.sendMessageFromText('too early');
+      expect(mockSubmitQueryStream).not.toHaveBeenCalled();
 
       resolveTree([
         { catKey: '2', name: 'Cultivos', nameEN: 'Crops', children: [{ name: 'Tomate', nameEN: 'Tomato' }] }
@@ -2365,9 +2370,11 @@ describe('ChatBotComponent', () => {
       await vm.retryAnswer(failedIndex);
 
       // The restored answer's metadata carries the wire query; the wire
-      // gets the hidden prompt while the bubble shows the visible text.
+      // gets the hidden prompt while userQuestion and the bubble show the
+      // visible text.
       expect(mockSubmitQueryStream).toHaveBeenCalledTimes(1);
       expect(capturedQueryData.text).toBe('the hidden births prompt');
+      expect(capturedQueryData.userQuestion).toBe('Ask about births');
       expect(vm.openMessages.find((m) => m.sender === 'user').content).toBe('Ask about births');
       // The replacement answer keeps the wire query for a later save/restore.
       const retriedBot = vm.openMessages.filter((m) => m.sender === 'bot').at(-1);

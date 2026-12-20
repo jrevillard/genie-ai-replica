@@ -431,6 +431,35 @@ void main() {
   });
 
   testWidgets(
+    'a user scope action during the scope wait keeps the restored transcript',
+    (tester) async {
+      final c1 = StreamController<Uint8List>();
+      final c2 = StreamController<Uint8List>();
+      final treeGate = Completer<void>();
+      final mock = _HeldTreeRestoreMockClient(
+        tree,
+        controllers: [c1, c2],
+        conversationTags: const ['Births'],
+        conversationMessages: _restoredInterruptedPair,
+        treeGate: treeGate,
+      );
+      final chatKey = await mount(tester, mock);
+
+      final load = chatKey.currentState!.loadConversation('conv-1');
+      await tester.pump();
+      await tester.pump();
+      // The user changes scope while the scope wait is pending: the saved
+      // scope must not override theirs, but the transcript still restores.
+      chatKey.currentState!.setCategoryContext('', '');
+      treeGate.complete();
+      await load;
+      await tester.pumpAndSettle();
+      expect(find.text('permit question'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
     'a restored hidden-prompt answer re-asks the persisted wire query',
     (tester) async {
       final c1 = StreamController<Uint8List>();

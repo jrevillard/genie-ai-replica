@@ -82,6 +82,19 @@ const FIELD_RANGES = {
   forbidden: { min: 2, max: 12, default_weight: 0.0 } // penalty; weight unused
 };
 
+// The routing floors a PUBLISHED frontmatter must clear: >=3 topic (the
+// routing surface) and >=1 forbidden (the veto surface). ONE policy for
+// every source of a tag set (#3014) and every writer of an auto-suggested
+// one (#3032): the publish transition, the migration script and any future
+// writer ask this function instead of carrying their own counts. Returns
+// null when the set clears the floors, else the counts that fell short.
+function routingFloorShortfall(fm) {
+  const topicCount = Array.isArray(fm && fm.topic) ? fm.topic.length : 0;
+  const forbiddenCount = Array.isArray(fm && fm.forbidden) ? fm.forbidden.length : 0;
+  if (topicCount < 3 || forbiddenCount < 1) return { topicCount, forbiddenCount };
+  return null;
+}
+
 // ---------- Errors ----------
 
 class FrontmatterError extends Error {
@@ -381,7 +394,7 @@ function normalizeTag(s) {
 // a flat per-label allowance (never proportional: a proportional quota hands
 // the dominant label most of the budget, which is the exact failure we are
 // fixing), and the total budget is perLabel × labelCount under a hard cap.
-function buildSuggestContext(groups, n, perLabelRows = 4) {
+function buildSuggestContext(groups, n, perLabelRows = 4, rowBudget = Infinity) {
   const usable = (groups || []).filter((g) => g && (g.total || 0) > 0);
   // Histogram: biggest subject first, alphabetical tie-break (deterministic).
   const histogram = usable
@@ -400,11 +413,15 @@ function buildSuggestContext(groups, n, perLabelRows = 4) {
   const concepts = [];
   let chars = 0;
   let progress = true;
-  while (progress) {
+  // #3035: sampleN is the TOTAL row budget of the prompt, as the operator docs
+  // state. The per-label quota alone multiplies by the label count (10 labels
+  // × 400 read as 4000 rows), and the quota loop below only stops on the char
+  // budget. Round-robin order keeps the cap label-fair.
+  while (progress && concepts.length < rowBudget) {
     progress = false;
     for (const g of ordered) {
       const quota = quotas.get(g.label) || 0;
-      if (concepts.length >= n) break;
+      if (concepts.length >= Math.min(n, rowBudget)) break;
       const already = concepts.filter((c) => c._sample_label === g.label).length;
       if (already < quota && already < (g.sample || []).length) {
         const row = { ...g.sample[already], _sample_label: g.label };
@@ -1105,7 +1122,12 @@ function createFrontmatterService(deps) {
       // 1-8g-n: the builder's second arg is the PROMPT BUDGET (chars), not a
       // row count — the row count is now derived from the label surface and
       // this budget, per David's "can we make it dynamic".
-      const { concepts, histogram, coverage } = buildSuggestContext(groups, promptChars, suggestPerLabelRows);
+      const { concepts, histogram, coverage } = buildSuggestContext(
+        groups,
+        promptChars,
+        suggestPerLabelRows,
+        requestedSampleN
+      );
       if (!concepts.length) {
         // 400 with a clear directive: per-repo tags require at least one
         // concept (curator's authoring). Chunks are NOT a fallback — the
@@ -1910,6 +1932,8 @@ function createFrontmatterService(deps) {
   }
 
   const port = {
+    // the shared routing-floor policy (see routingFloorShortfall above)
+    routingFloorShortfall,
     // writer
     suggestTags,
     startSuggestTags,
@@ -1959,5 +1983,6 @@ module.exports = {
   FRONTMATTER_COLLECTION,
   FRONTMATTER_SUMMARY_COLLECTION,
   FIELD_RANGES,
+  routingFloorShortfall,
   _internals
 };

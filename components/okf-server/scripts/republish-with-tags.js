@@ -103,6 +103,19 @@ async function processRepo(repo, _opts) {
     record(rid, 'FAIL', `suggestTags failed: ${err.message}`);
     return;
   }
+  // The routing floors are NOT the consistency gate: --auto-approve does not
+  // waive them. An under-filled LLM answer (e.g. {topic:['x'], forbidden:[]})
+  // would otherwise be written auto-approved and bypass query routing
+  // (#3032). Same shared policy as the publish transition.
+  const shortfall = frontmatterService.routingFloorShortfall(suggested);
+  if (shortfall) {
+    record(
+      rid,
+      FLAGS.dryRun ? 'WARN' : 'FAIL',
+      `routing floor not met (topic=${shortfall.topicCount}, forbidden=${shortfall.forbiddenCount}) — no frontmatter written`
+    );
+    return;
+  }
   // Validate unless --auto-approve (operator has already passed).
   if (!FLAGS.autoApprove) {
     const inconsistencies = await (async () => {

@@ -279,6 +279,37 @@ describe('suggestTags', () => {
     expect(store.sampleConceptsByLabel).toHaveBeenCalledWith('repo-ncd', 2);
   });
 
+  test('sampleN is the TOTAL row budget of the prompt, not a per-label cap (#3035)', async () => {
+    const groups = ['A', 'B', 'C'].map((label) => ({
+      label,
+      total: 4,
+      sample: Array.from({ length: 4 }, (_, i) => ({
+        concept_id: `${label}-${i}`,
+        title: `${label} concept ${i}`,
+        type: 'topic',
+        tags: [],
+        labels: [label],
+        summary: 's'
+      }))
+    }));
+    const store = seededStore({ sampleConceptsByLabel: async () => groups });
+    const svc = createFrontmatterService(makeDeps({ store }));
+    const capped = await svc.suggestTags('repo-ncd', { sampleN: 5 });
+    expect(capped.coverage.concepts_sampled).toBe(5);
+    expect(capped.coverage.label_count).toBe(3);
+    const full = await svc.suggestTags('repo-ncd');
+    expect(full.coverage.concepts_sampled).toBe(12); // 3 labels x 4 rows, under the default 400
+  });
+
+  test('the routing-floor policy is shared with every writer of a tag set (#3032)', () => {
+    const svc = createFrontmatterService(makeDeps());
+    expect(svc.routingFloorShortfall({ topic: ['a', 'b', 'c'], forbidden: ['x'] })).toBeNull();
+    expect(svc.routingFloorShortfall({ topic: ['a'], forbidden: [] })).toEqual({
+      topicCount: 1,
+      forbiddenCount: 0
+    });
+  });
+
   test('a null options argument is treated as no options', async () => {
     const store = seededStore();
     const svc = createFrontmatterService(makeDeps({ store }));

@@ -46,6 +46,10 @@ const MAX_TOKENS_CEILING = 32768;
 const BUDGET_SCALE = 4;
 const TIMEOUT_CEILING_MS = 600000; // 10 min — async callers hand thinking models minutes
 const TIMEOUT_SCALE = 2;
+/** The floor a rung must clear (#3033): below it the raised-token attempt
+ * cannot do useful work (the prefill alone would eat the clock), so a starved
+ * answer is reported honestly instead of spending the caller's last dregs. */
+const MIN_RUNG_BUDGET_MS = 1000;
 /** The standard no-think request params, both wire conventions. */
 const NO_THINK_PARAMS = { thinking: { type: 'disabled' }, enable_thinking: false };
 /** Optional params the 400-negotiation may strip: the no-think pair plus the
@@ -140,6 +144,23 @@ function createAdaptiveLlmCall({ post: transport, logger }) {
     const deadline = Number.isFinite(budgetMs) ? startMs + Math.max(0, budgetMs) : null;
 
     const post = () => transport(url, body, { headers, timeout });
+    // Layer 1's wire call (#3034): with a caller budget, EVERY POST spends
+    // only what the deadline has left. The negotiation loop can post several
+    // times (one per rejected param), and the timeout captured at entry
+    // bounds one POST, not the loop — a slow 400 followed by a hung retry
+    // would hold the wire for a multiple of the granted budget. With nothing
+    // left, the retry is refused instead of posted with a 1 ms clock (which
+    // would surface as a timeout error, hiding the honest budget exhaustion).
+    const postNegotiating = () => {
+      if (deadline == null) return post();
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) {
+        const err = new Error(`adaptive LLM call exhausted its ${budgetMs}ms budget before the next attempt`);
+        err.code = 'ECONNABORTED';
+        throw err;
+      }
+      return transport(url, body, { headers, timeout: Math.min(timeout, remaining) });
+    };
 
     let resp;
     // Layer 1 — param negotiation, ordered least-to-most costly to lose:
@@ -157,7 +178,7 @@ function createAdaptiveLlmCall({ post: transport, logger }) {
     let bareRoundUsed = false;
     for (let round = 0; round <= OPTIONAL_PARAMS.length + 2; round += 1) {
       try {
-        resp = await post();
+        resp = await postNegotiating();
         break;
       } catch (e) {
         if (statusOf(e) !== 400) throw e;
@@ -194,18 +215,24 @@ function createAdaptiveLlmCall({ post: transport, logger }) {
       let rungClock = Math.min(TIMEOUT_CEILING_MS, timeout * TIMEOUT_SCALE);
       if (deadline != null) {
         const remaining = deadline - Date.now();
-        // Even the CURRENT clock does not fit what the caller has left —
-        // another attempt would be a hold the caller never granted. Logged:
-        // an operator debugging starved 'length' rows must be able to tell
-        // "the budget gate declined the rung" from "the ladder never ran".
-        if (remaining < timeout) {
+        // #3033: gate on the MINIMUM a rung needs, not on the current clock.
+        // Budget-aware callers pass the remaining budget as both timeoutMs
+        // and budgetMs (vllmChatCompletions: clampAttemptMs(...) /
+        // attemptMs), so right after the first POST `remaining` is always
+        // below `timeout` and the old gate blocked EVERY rung. The rung is
+        // clamped to `remaining` below, so it never holds past the grant; the
+        // floor only stops an attempt too short to be worth its wire call.
+        // Logged: an operator debugging starved 'length' rows must be able
+        // to tell "the budget gate declined the rung" from "the ladder never
+        // ran".
+        if (remaining < MIN_RUNG_BUDGET_MS) {
           logger.warn('adaptive_llm.budget_blocked', {
             url,
             finish_reason: 'length',
             reasoning_tokens: reasoningTokensOf(resp),
             content_chars: contentOf(resp).length,
             remaining_ms: remaining,
-            needed_ms: timeout
+            needed_ms: MIN_RUNG_BUDGET_MS
           });
           break;
         }

@@ -258,8 +258,29 @@ describe('adaptiveChatCompletion', () => {
       jest.restoreAllMocks();
     });
 
-    test('the #1725 shape: the first attempt ate the budget — NO rung fires, starvation propagates', async () => {
-      nowSpy([0, 800]); // deadline = 5000; after attempt 1 the remaining 4200 < the 5000 clock
+    test('the #1725 shape: a rung never holds past the grant — its clock clamps to the remaining budget', async () => {
+      // deadline = 5000; entry 0, attempt 1 at 0, the rung check and its POST
+      // both at 800 (remaining 4200). #3033: 4200 is real budget, so the rung
+      // fires with the CLAMPED clock, not the doubled one.
+      nowSpy([0, 0, 800]);
+      axios.post
+        .mockResolvedValueOnce(ok('', { finish: 'length', reasoning: 200, completion: 201 }))
+        .mockResolvedValueOnce(ok('{"a":1}'));
+      const body = { model: 'm', messages: [], max_tokens: 200 };
+      const r = await adaptiveChatCompletion({
+        url: ENDPOINT,
+        headers: HEADERS,
+        body,
+        timeoutMs: 5000,
+        budgetMs: 5000
+      });
+      expect(axios.post).toHaveBeenCalledTimes(2);
+      expect(lastCall()[2].timeout).toBe(4200); // min(10000 doubled, 4200 remaining)
+      expect(r.data.choices[0].message.content).toBe('{"a":1}');
+    });
+
+    test('a budget-aware caller still gets NO rung once the budget is exhausted (#3033)', async () => {
+      nowSpy([0, 0, 4950]); // deadline = 5000; after attempt 1 only 950 remain
       axios.post.mockResolvedValue(ok('', { finish: 'length', reasoning: 200, completion: 201 }));
       const body = { model: 'm', messages: [], max_tokens: 200 };
       const r = await adaptiveChatCompletion({
@@ -269,12 +290,49 @@ describe('adaptiveChatCompletion', () => {
         timeoutMs: 5000,
         budgetMs: 5000
       });
-      expect(axios.post).toHaveBeenCalledTimes(1); // a rung would be a hold the caller never granted
-      expect(r.data.choices[0].finish_reason).toBe('length'); // honest, like disableBudgetLadder
+      expect(axios.post).toHaveBeenCalledTimes(1); // below the rung floor: honest starvation
+      expect(r.data.choices[0].finish_reason).toBe('length');
+    });
+
+    test('the 400-negotiation loop re-clamps each POST to the remaining budget (#3034)', async () => {
+      nowSpy([0, 0, 4000]); // entry; attempt 1; the retry after the 400
+      axios.post
+        .mockRejectedValueOnce(err400("Unrecognized request argument: 'thinking'"))
+        .mockResolvedValueOnce(ok('{"a":1}'));
+      const body = { model: 'm', messages: [], max_tokens: 800 };
+      const r = await adaptiveChatCompletion({
+        url: ENDPOINT,
+        headers: HEADERS,
+        body,
+        timeoutMs: 5000,
+        budgetMs: 5000,
+        disableThinking: true
+      });
+      expect(r.data.choices[0].message.content).toBe('{"a":1}');
+      expect(axios.post).toHaveBeenCalledTimes(2);
+      // not the 5000 captured at entry: only the 1000 the deadline still holds
+      expect(lastCall()[2].timeout).toBe(1000);
+    });
+
+    test('a negotiation retry with no budget left is refused, never posted (#3034)', async () => {
+      nowSpy([0, 0, 5000]);
+      axios.post.mockRejectedValueOnce(err400("Unrecognized request argument: 'thinking'"));
+      const body = { model: 'm', messages: [], max_tokens: 800 };
+      await expect(
+        adaptiveChatCompletion({
+          url: ENDPOINT,
+          headers: HEADERS,
+          body,
+          timeoutMs: 5000,
+          budgetMs: 5000,
+          disableThinking: true
+        })
+      ).rejects.toMatchObject({ code: 'ECONNABORTED' });
+      expect(axios.post).toHaveBeenCalledTimes(1);
     });
 
     test('a rung CLAMPS to the remaining budget instead of the doubled clock', async () => {
-      nowSpy([0, 1000, 101000]); // entry 0; check1 at 1000; check2 at 101000
+      nowSpy([0, 0, 1000, 101000]); // entry; attempt 1; check1; check2
       axios.post
         .mockResolvedValueOnce(ok('', { finish: 'length', reasoning: 1499, completion: 1500 }))
         .mockResolvedValueOnce(ok('', { finish: 'length', reasoning: 5999, completion: 6000 }));
@@ -313,7 +371,8 @@ describe('adaptiveChatCompletion', () => {
     });
 
     test('the budget bounds the WHOLE ladder: rungs stop when the clock runs out', async () => {
-      nowSpy([0, 100, 120100, 250000]); // deadlines/checks: 0=start, 100=check1, 120100=check2, 250000=check3
+      // entry=0, attempt 1=0, check1=100, check2=120100, check3=250000
+      nowSpy([0, 0, 100, 120100, 250000]);
       axios.post.mockResolvedValue(ok('', { finish: 'length', reasoning: 900, completion: 901 }));
       const body = { model: 'm', messages: [], max_tokens: 1500 };
       const r = await adaptiveChatCompletion({

@@ -66,6 +66,10 @@
 // DOMAIN-INTERNAL import (C1-legal): the ONE keyed promise-chain gate
 // (src/domain/import/keyed-gate.js — the mechanism’s single home).
 const { withKeyedGate } = require('../import/keyed-gate');
+// DOMAIN-INTERNAL import (C1-legal): the ONE routing-floor policy lives with
+// the frontmatter domain that owns the tag vocabulary (#3032) — the publish
+// gate here and the migration script share it instead of counting twice.
+const { routingFloorShortfall } = require('../frontmatter/service');
 
 // The Kong okf-server service cuts the request at 60 s. The synchronous
 // publish auto-tag path (suggestTags + validateFrontmatter) bounds itself by
@@ -99,18 +103,20 @@ class LifecycleError extends Error {
 // the set (#3014) — a curator-supplied one and an LLM-suggested one answer the
 // same floor.
 function assertRoutingFloors(fm, remedy) {
-  const topicCount = Array.isArray(fm.topic) ? fm.topic.length : 0;
-  const forbiddenCount = Array.isArray(fm.forbidden) ? fm.forbidden.length : 0;
-  if (topicCount < 3 || forbiddenCount < 1) {
+  const shortfall = routingFloorShortfall(fm);
+  if (shortfall) {
     throw new LifecycleError(
       'FRONTMATTER_REQUIRED',
       'Frontmatter gate failed: need ≥3 topic, ≥1 forbidden ' +
-        `(have topic=${topicCount}, forbidden=${forbiddenCount}). ` +
+        `(have topic=${shortfall.topicCount}, forbidden=${shortfall.forbiddenCount}). ` +
         remedy,
       409
     );
   }
-  return { topicCount, forbiddenCount };
+  return {
+    topicCount: Array.isArray(fm.topic) ? fm.topic.length : 0,
+    forbiddenCount: Array.isArray(fm.forbidden) ? fm.forbidden.length : 0
+  };
 }
 
 const TRANSITIONS = {

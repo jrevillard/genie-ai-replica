@@ -221,6 +221,11 @@ const VALIDATE_MAX_SAMPLE = 20;
 const VALIDATE_SAMPLE_CHARS = 6000;
 const VALIDATE_DEFAULT_BUDGET_MS = 60000;
 const VALIDATE_INSTRUCTION_TOKENS = 256;
+// Conservative budget for the chunk text: CJK and dense scripts tokenize
+// around 1.5 tokens per character (never 1:1), so treat each character as
+// two tokens. The ASCII prompt template and role overhead ride
+// VALIDATE_INSTRUCTION_TOKENS instead.
+const VALIDATE_TOKENS_PER_CHAR = 2;
 const VALIDATE_MIN_PER_BODY = 16;
 
 // When the model runs out of tokens mid-object the content is a valid JSON
@@ -804,7 +809,8 @@ function createFrontmatterService(deps) {
         // phase at most ONE chatTimeoutMs total, never the old 4x re-grant.
         // No deadline (null): fall back to the full grant, as before.
         budgetMs: Number.isFinite(remainingMs) ? remainingMs : chatTimeoutMs,
-        disableThinking: viaOverride
+        disableThinking: viaOverride,
+        disableBudgetLadder: Boolean(opts.disableBudgetLadder)
       });
     const resp = await withVllmRetry(fn, { endpoint: url }, { phaseBudgetMs: chatTimeoutMs });
     // The SERVED model rides the response (the server names what it ran — a
@@ -839,8 +845,9 @@ function createFrontmatterService(deps) {
     }
   }
 
-  async function teiEmbed(inputs) {
+  async function teiEmbed(inputs, opts = {}) {
     const list = Array.isArray(inputs) ? inputs : [inputs];
+    const deadline = Number.isFinite(opts.deadline) ? opts.deadline : null;
     if (!list.length) return [];
     // David 2026-10-08: the remote TEI is HF-gated (same 401 path the
     // OPEA TEI wrapper services have always used). Send Authorization
@@ -883,13 +890,25 @@ function createFrontmatterService(deps) {
     for (let i = 0; i < list.length; i += TEI_EMBED_CHUNK) {
       const chunk = list.slice(i, i + TEI_EMBED_CHUNK);
       const body = { inputs: chunk, truncate: true };
-      const fn = () => postEmbed(`${teiEmbedHost}/embed`, body, { headers, timeout: 30000 });
-      const resp = await withTeiRetry(fn, {
-        endpoint: '/embed',
-        batch_size: list.length,
-        chunk_size: chunk.length,
-        chunk_index: i / TEI_EMBED_CHUNK
-      });
+      const remaining = deadline === null ? null : deadline - Date.now();
+      if (remaining !== null && remaining < MIN_ATTEMPT_BUDGET_MS) {
+        throw new FrontmatterError('EMBED_BUDGET_EXHAUSTED', 'embedding budget exhausted', 503);
+      }
+      const fn = (attemptRemaining) => {
+        const left = Number.isFinite(attemptRemaining) ? attemptRemaining : remaining;
+        const timeout = left === null ? 30000 : Math.max(MIN_ATTEMPT_BUDGET_MS, Math.min(30000, left));
+        return postEmbed(`${teiEmbedHost}/embed`, body, { headers, timeout });
+      };
+      const resp = await withTeiRetry(
+        fn,
+        {
+          endpoint: '/embed',
+          batch_size: list.length,
+          chunk_size: chunk.length,
+          chunk_index: i / TEI_EMBED_CHUNK
+        },
+        remaining === null ? undefined : { phaseBudgetMs: remaining }
+      );
       vectors.push(...decode(resp));
     }
     return vectors;
@@ -1292,9 +1311,11 @@ function createFrontmatterService(deps) {
       // The consistency check reads concept-meta bodies — the same source
       // suggestTags uses. At publish time the working graph may not exist yet
       // or may hold stale rows from a previous retract/republish cycle, while
-      // okf_concepts_meta holds the curator's current concepts. This stage is
-      // a quality signal; the hard publish gate is the concept-meta existence
-      // check above.
+      // okf_concepts_meta holds the curator's current concepts. Validation
+      // failures block publish through the lifecycle gate (409
+      // FRONTMATTER_INCONSISTENT / FRONTMATTER_VALIDATION_INCOMPLETE, 503
+      // FRONTMATTER_VALIDATION_FAILED) alongside the concept-meta existence
+      // check.
       const allTags = [
         ...(frontmatter.topic || []).map((tag) => ({ tag, forbidden: false })),
         ...(frontmatter.entity || []).map((tag) => ({ tag, forbidden: false })),
@@ -1302,18 +1323,21 @@ function createFrontmatterService(deps) {
         ...(frontmatter.forbidden || []).map((tag) => ({ tag, forbidden: true }))
       ].filter(({ tag }) => tag);
       if (!allTags.length) return { validated: true, inconsistencies: [] };
-      const requestedBudgetMs = Number.isFinite(opts.maxDurationMs) ? Math.max(0, opts.maxDurationMs) : null;
-      if (requestedBudgetMs !== null && requestedBudgetMs < MIN_ATTEMPT_BUDGET_MS) {
-        const unvalidated = [{ tag: null, reason: 'validation_budget_exhausted', skipped_tags: allTags.length }];
+      const budgetExhaustedResult = (skippedCount) => {
+        const unvalidated = [{ tag: null, reason: 'validation_budget_exhausted', skipped_tags: skippedCount }];
         span.setAttribute('okf.inconsistencies', 0);
         logger.info('frontmatter.validate.done', {
           repo_id: repoId,
           inconsistencies: 0,
-          unvalidated_tags: allTags.length,
-          skipped_tags: allTags.length,
+          unvalidated_tags: skippedCount,
+          skipped_tags: skippedCount,
           validated_tags: 0
         });
         return { validated: false, inconsistencies: [], unvalidated };
+      };
+      const requestedBudgetMs = Number.isFinite(opts.maxDurationMs) ? Math.max(0, opts.maxDurationMs) : null;
+      if (requestedBudgetMs !== null && requestedBudgetMs < MIN_ATTEMPT_BUDGET_MS) {
+        return budgetExhaustedResult(allTags.length);
       }
       const validationDurationMs = requestedBudgetMs === null ? VALIDATE_DEFAULT_BUDGET_MS : requestedBudgetMs;
       const deadline = enteredAt + validationDurationMs;
@@ -1329,28 +1353,46 @@ function createFrontmatterService(deps) {
       );
       if (!chunks.length) return { validated: true, inconsistencies: [] };
       const sampleCandidates = chunks.slice(0, Math.min(chunks.length, VALIDATE_MAX_SAMPLE));
-      // Tier 1 is the operator-stated window (the same DATAPREP_MAX_MODEL_LEN
-      // dataprep and the concept ceiling read); otherwise probe /v1/models for
-      // the effective okf_tagging model. An unknown window is never guessed:
-      // a 2048 fallback would falsely truncate realistic bodies and block
-      // publish on strict OpenAI-compatible providers.
-      const statedWindowRaw = Number(env && env.DATAPREP_MAX_MODEL_LEN);
-      let servedWindowTokens =
-        Number.isFinite(statedWindowRaw) && statedWindowRaw > 0 ? Math.floor(statedWindowRaw) : null;
+      // Resolve the effective okf_tagging target once. DATAPREP_MAX_MODEL_LEN
+      // is the shared operator-stated window for the DEPLOYMENT endpoint; an
+      // active model override can point at another endpoint/model, so its own
+      // /v1/models window must be probed instead. An unknown window is never
+      // guessed.
+      let chatTarget;
+      try {
+        chatTarget = await resolveChatTarget({ service: 'okf_tagging' });
+      } catch {
+        chatTarget = null;
+      }
+      const overrideActive = Boolean(chatTarget && (chatTarget.viaOverride || chatTarget.model));
+      const coerceWindow =
+        typeof modelCache.coerceWindow === 'function'
+          ? modelCache.coerceWindow
+          : (raw) => {
+              if (raw === null || raw === undefined || raw === '') return null;
+              const text = typeof raw === 'string' ? raw.trim() : raw;
+              if (typeof text === 'string' && !/^\d+$/.test(text)) return null;
+              const n = Number(text);
+              return Number.isInteger(n) && n > 0 && n <= 10000000 ? n : null;
+            };
+      let servedWindowTokens = overrideActive ? null : coerceWindow(env && env.DATAPREP_MAX_MODEL_LEN);
       if (servedWindowTokens === null) {
+        const probeRemainingMs = deadline - Date.now();
+        if (probeRemainingMs < MIN_ATTEMPT_BUDGET_MS) return budgetExhaustedResult(allTags.length);
         try {
           if (typeof modelCache.getServedWindow === 'function') {
-            const target = await resolveChatTarget({ service: 'okf_tagging' });
+            const target = chatTarget || (await resolveChatTarget({ service: 'okf_tagging' }));
             let apiKey;
             let probeModel = target.model;
+            const probeTimeoutMs = Math.max(1, Math.min(1500, Math.floor(probeRemainingMs / 2)));
             if (typeof modelCache.resolveCallModel === 'function') {
               try {
                 const resolved = await modelCache.resolveCallModel({
                   baseUrl: target.host,
                   ownKey: target.ownKey,
                   model: target.model,
-                  budgetMs: 1500,
-                  probeBudgetMs: 1500
+                  budgetMs: probeTimeoutMs,
+                  probeBudgetMs: probeTimeoutMs
                 });
                 if (resolved && resolved.model) probeModel = resolved.model;
                 if (resolved && resolved.apiKey !== undefined) apiKey = resolved.apiKey;
@@ -1363,7 +1405,7 @@ function createFrontmatterService(deps) {
                 target.ownKey !== undefined ? target.ownKey : target.viaOverride ? '' : modelCache.deploymentKey();
             }
             const probed = await modelCache.getServedWindow(target.host, {
-              timeoutMs: 1500,
+              timeoutMs: probeTimeoutMs,
               apiKey,
               model: probeModel || undefined
             });
@@ -1388,7 +1430,7 @@ function createFrontmatterService(deps) {
       const fitSample = (k) => {
         const candidateMaxTokens = Math.min(1024, Math.max(256, k * 40));
         const room = tokenWindow - instructionTokens - candidateMaxTokens;
-        const budget = Math.min(VALIDATE_SAMPLE_CHARS, room);
+        const budget = Math.min(VALIDATE_SAMPLE_CHARS, Math.floor(room / VALIDATE_TOKENS_PER_CHAR));
         if (budget <= 0) return null;
         const headers = sampleCandidates.slice(0, k).map((_, i) => `[chunk ${i + 1}]\n`);
         const headersLen = headers.reduce((sum, header) => sum + header.length, 0);
@@ -1472,7 +1514,8 @@ function createFrontmatterService(deps) {
           tasks.map(async ({ tag, forbidden }) => {
             const resp = await vllmChatCompletions([{ role: 'user', content: VALIDATE_PROMPT(tag, sampleText) }], {
               maxTokens,
-              timeoutMs: batchTimeoutMs
+              timeoutMs: batchTimeoutMs,
+              disableBudgetLadder: true
             });
             const content =
               resp.data &&
@@ -1567,7 +1610,7 @@ function createFrontmatterService(deps) {
     });
   }
 
-  async function embedAllTags(frontmatter) {
+  async function embedAllTags(frontmatter, opts = {}) {
     return withSpan('okf.frontmatter.embed', async (span) => {
       // Build flat list of values: each topic/entity/keyword/scope/forbidden value gets one vector;
       // summary gets one vector (whole sentence). Returns {field: [{value, vector}], ...}.
@@ -1580,7 +1623,7 @@ function createFrontmatterService(deps) {
           continue;
         }
         const flat = list.map((v) => (typeof v === 'string' ? v : String(v)));
-        const resp = await teiEmbed(flat);
+        const resp = await teiEmbed(flat, opts);
         valuesByField[field] = flat.map((v, i) => ({ value: v, vector: resp[i] }));
       }
       // Sanity: all vectors match the expected dim
@@ -1679,8 +1722,9 @@ function createFrontmatterService(deps) {
       if (!frontmatter || typeof frontmatter !== 'object') {
         throw new FrontmatterError('EMPTY', 'frontmatter is empty — cannot build head', 400);
       }
-      // 1. embed each tag value
-      const valuesByField = await embedAllTags(frontmatter);
+      // 1. embed each tag value (bounded by the caller's remaining budget)
+      const embedDeadline = Number.isFinite(opts && opts.budgetMs) ? Date.now() + Math.max(0, opts.budgetMs) : null;
+      const valuesByField = await embedAllTags(frontmatter, embedDeadline === null ? {} : { deadline: embedDeadline });
       // 2. per-field combined vectors (weighted average)
       const perField = {
         topic: averageVectors(valuesByField.topic, FIELD_RANGES.topic.default_weight),

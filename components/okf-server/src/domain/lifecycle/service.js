@@ -72,7 +72,7 @@ const { withKeyedGate } = require('../import/keyed-gate');
 // the remaining request budget and leaves room for the post-validation write
 // and response.
 const PUBLISH_REQUEST_BUDGET_MS = 55000;
-const PUBLISH_POST_VALIDATION_RESERVE_MS = 5000;
+const PUBLISH_POST_VALIDATION_RESERVE_MS = 10000;
 
 // Count validation tags without a verdict: each real unvalidated entry is one
 // tag, while budget exhaustion is one aggregate entry carrying skipped_tags.
@@ -992,10 +992,13 @@ function createLifecycle({
           // YAML is the curator-facing projection that writes through to this
           // field. Hook fires AFTER mintVersion + bundleExport succeed and BEFORE
           // the lifecycle_state=publish write. A failure here leaves the repo at
-          // 'approve' with 409 FRONTMATTER_REQUIRED — operator can retry once the
-          // frontmatter is set (via the wizard's Refresh suggestions + save flow
-          // in the index.md YAML, or via direct PATCH on the repo's frontmatter
-          // field).
+          // 'approve': 409 FRONTMATTER_REQUIRED (missing/invalid frontmatter),
+          // 409 FRONTMATTER_INCONSISTENT or FRONTMATTER_VALIDATION_INCOMPLETE
+          // (auto-tag validation), 503 FRONTMATTER_VALIDATION_FAILED or
+          // FRONTMATTER_SUGGEST_FAILED (upstream/store faults). The operator can
+          // retry once the frontmatter is set (via the wizard's Refresh
+          // suggestions + save flow in the index.md YAML, or via direct PATCH
+          // on the repo's frontmatter field).
           logger.info('[OKF-PUBLISH] step=frontmatter gate', { repo_id: repoId });
           try {
             const frontmatterService = frontmatter();
@@ -1066,7 +1069,8 @@ function createLifecycle({
               try {
                 await frontmatterService.buildVectorizedHead(repoId, supplied, {
                   actor,
-                  version: bundle.bundle_version
+                  version: bundle.bundle_version,
+                  budgetMs: Math.max(0, requestDeadline - Date.now())
                 });
                 logger.info('[OKF-PUBLISH] vectorized head built', { repo_id: repoId });
               } catch (headErr) {
@@ -1085,7 +1089,20 @@ function createLifecycle({
                 suggested = await frontmatterService.suggestTags(repoId, { llmTimeoutMs: autoTagBudgetMs });
               } catch (suggestErr) {
                 const message = suggestErr && suggestErr.message ? suggestErr.message : String(suggestErr);
-                logger.warn('[OKF-PUBLISH] frontmatter suggestion failed', { repo_id: repoId, error: message });
+                logger.warn('[OKF-PUBLISH] frontmatter suggestion failed', {
+                  repo_id: repoId,
+                  error: message,
+                  status: suggestErr && suggestErr.status
+                });
+                if (
+                  suggestErr &&
+                  suggestErr.code &&
+                  Number.isInteger(suggestErr.status) &&
+                  suggestErr.status >= 400 &&
+                  suggestErr.status < 600
+                ) {
+                  throw new LifecycleError(suggestErr.code, message, suggestErr.status);
+                }
                 throw new LifecycleError(
                   'FRONTMATTER_SUGGEST_FAILED',
                   'Auto-tag frontmatter suggestion failed: ' + message,
@@ -1123,17 +1140,34 @@ function createLifecycle({
                 }
                 const flagged = Array.isArray(validation.inconsistencies) ? validation.inconsistencies : [];
                 if (!flagged.length) {
-                  const unvalidated = countUnvalidatedTags(validation.unvalidated);
+                  const entries = Array.isArray(validation.unvalidated) ? validation.unvalidated : [];
+                  const unvalidated = countUnvalidatedTags(entries);
+                  const reasonCounts = new Map();
+                  for (const entry of entries) {
+                    const reason = (entry && entry.reason) || 'unknown';
+                    const count = entry && entry.tag ? 1 : Number(entry && entry.skipped_tags) || 1;
+                    reasonCounts.set(reason, (reasonCounts.get(reason) || 0) + count);
+                  }
+                  const reasons = Object.fromEntries(reasonCounts);
+                  const reasonText = [...reasonCounts].map(([reason, count]) => `${reason}: ${count}`).join(', ');
+                  const windowHint =
+                    reasonCounts.has('window_unknown') || reasonCounts.has('window_too_small')
+                      ? ' Set DATAPREP_MAX_MODEL_LEN to the served model window (or use a model with a larger window).'
+                      : '';
                   logger.warn('[OKF-PUBLISH] frontmatter validation incomplete', {
                     repo_id: repoId,
-                    unvalidated
+                    unvalidated,
+                    reasons
                   });
                   throw new LifecycleError(
                     'FRONTMATTER_VALIDATION_INCOMPLETE',
                     'Auto-tagged frontmatter could not be validated — no tag received a verdict (' +
                       unvalidated +
-                      ' unvalidated). Retry publish or review the suggested ' +
-                      'frontmatter in the index.md YAML.',
+                      ' unvalidated; reasons: ' +
+                      reasonText +
+                      ').' +
+                      windowHint +
+                      ' Retry publish or review the suggested frontmatter in the index.md YAML.',
                     409
                   );
                 }
@@ -1199,7 +1233,8 @@ function createLifecycle({
               try {
                 await frontmatterService.buildVectorizedHead(repoId, suggested, {
                   actor,
-                  version: bundle.bundle_version
+                  version: bundle.bundle_version,
+                  budgetMs: Math.max(0, requestDeadline - Date.now())
                 });
                 logger.info('[OKF-PUBLISH] vectorized head built (auto-suggest)', { repo_id: repoId });
               } catch (headErr) {
@@ -1210,16 +1245,7 @@ function createLifecycle({
               }
             }
           } catch (fmErr) {
-            if (
-              fmErr &&
-              (fmErr.code === 'FRONTMATTER_INCONSISTENT' ||
-                fmErr.code === 'FRONTMATTER_REQUIRED' ||
-                fmErr.code === 'FRONTMATTER_VALIDATION_FAILED' ||
-                fmErr.code === 'FRONTMATTER_VALIDATION_INCOMPLETE' ||
-                fmErr.code === 'FRONTMATTER_SUGGEST_FAILED')
-            ) {
-              throw fmErr;
-            }
+            if (fmErr instanceof LifecycleError) throw fmErr;
             logger.error('[OKF-PUBLISH] step=frontmatter gate FAILED', {
               repo_id: repoId,
               error_code: fmErr && fmErr.code,

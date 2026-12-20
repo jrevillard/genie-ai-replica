@@ -84,6 +84,15 @@ async function getSingleRepo(db, repoId) {
   return rows && rows[0];
 }
 
+// Count unvalidated tags: each real entry is one tag, while budget
+// exhaustion is one aggregate entry carrying skipped_tags.
+function countUnvalidatedTags(entries) {
+  return (Array.isArray(entries) ? entries : []).reduce(
+    (sum, entry) => sum + (entry && entry.tag ? 1 : Number(entry && entry.skipped_tags) || 0),
+    0
+  );
+}
+
 async function processRepo(repo, _opts) {
   const rid = repo.repo_id;
   logger.info('republish-with-tags.start', { repo_id: rid, dry_run: FLAGS.dryRun });
@@ -105,12 +114,12 @@ async function processRepo(repo, _opts) {
               tag: '*',
               reason: v.unvalidated && v.unvalidated.length ? 'validation_incomplete' : 'validation_error',
               ...(v.validation_error ? { message: v.validation_error } : {}),
-              ...(Array.isArray(v.unvalidated) ? { unvalidated: v.unvalidated.length } : {})
+              ...(Array.isArray(v.unvalidated) ? { unvalidated: countUnvalidatedTags(v.unvalidated) } : {})
             }
           ];
         }
         if (Array.isArray(v.unvalidated) && v.unvalidated.length) {
-          record(rid, 'WARN', `unvalidated=${v.unvalidated.length} (continuing)`);
+          record(rid, 'WARN', `unvalidated=${countUnvalidatedTags(v.unvalidated)} (continuing)`);
         }
         return v.inconsistencies || [];
       } catch (err) {

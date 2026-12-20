@@ -526,9 +526,39 @@ describe('publish — mint + bundle export + serving cleared', () => {
       const validateOpts = fs.validateFrontmatter.mock.calls.at(-1)[2];
       expect(validateOpts.maxDurationMs).toBeGreaterThan(0);
       expect(validateOpts.maxDurationMs).toBeLessThanOrEqual(10000);
+      const headOpts = fs.buildVectorizedHead.mock.calls.at(-1)[2];
+      expect(headOpts.budgetMs).toBeGreaterThanOrEqual(0);
+      expect(headOpts.budgetMs).toBeLessThanOrEqual(15000);
     } finally {
       spy.mockRestore();
     }
+  });
+
+  test('the incomplete message names unvalidated reasons and the window override for window faults', async () => {
+    seedRepo({ lifecycle_state: 'approve', version: null });
+    mockDb.query.mockResolvedValueOnce({ all: async () => [7] }); // concept-count gate
+    require('../services/frontmatter-service').validateFrontmatter.mockResolvedValueOnce({
+      validated: false,
+      inconsistencies: [],
+      unvalidated: [
+        { tag: 'topic-a', reason: 'window_unknown' },
+        { tag: 'topic-b', reason: 'window_unknown' }
+      ]
+    });
+    const err = await lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' }).catch((e) => e);
+    expect(err.code).toBe('FRONTMATTER_VALIDATION_INCOMPLETE');
+    expect(err.message).toContain('window_unknown: 2');
+    expect(err.message).toContain('DATAPREP_MAX_MODEL_LEN');
+  });
+
+  test('a deterministic FrontmatterError from suggestTags keeps its code and status', async () => {
+    seedRepo({ lifecycle_state: 'approve', version: null });
+    mockDb.query.mockResolvedValueOnce({ all: async () => [7] }); // concept-count gate
+    const fs = require('../services/frontmatter-service');
+    fs.suggestTags.mockRejectedValueOnce(new fs.FrontmatterError('NO_CONCEPTS', 'Add at least one concept.', 400));
+    const err = await lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' }).catch((e) => e);
+    expect(err.code).toBe('NO_CONCEPTS');
+    expect(err.status).toBe(400);
   });
 
   test('the incomplete message counts skipped tags, not the aggregate entry', async () => {

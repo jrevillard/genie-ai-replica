@@ -1201,25 +1201,30 @@ def test_a_stale_remote_branch_does_not_block_the_fork_point_scan(tmp_path):
     )
     _git(source, "update-ref", "refs/remotes/origin/feature", "HEAD")
 
-    checkout = tmp_path / "stale-branch-checkout"
-    checkout.mkdir()
-    _git(checkout, "init", "-q", "-b", "main")
-    _git(checkout, "remote", "add", "origin", f"file://{source}")
     # The change's chain reaches the default branch's fork point; the
     # stale branch's history stops just short of the trunk it forked from.
-    _git(
-        checkout,
-        "fetch",
-        "-q",
-        "--depth",
-        "3",
-        "origin",
-        "+refs/heads/*:refs/remotes/origin/*",
+    checkout = _shallow_checkout(
+        tmp_path,
+        "stale-branch-checkout",
+        source,
+        [("+refs/heads/*:refs/remotes/origin/*", 3)],
     )
-    _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/feature")
     code, first = _run(checkout)
     assert code == 0
     assert first == "no chart commits in this change — nothing to check"
+
+
+def _shallow_checkout(tmp_path, name, source, fetch_specs):
+    """A shallow checkout detached at origin/feature after fetching the
+    given (refspec, depth) pairs from `source`."""
+    checkout = tmp_path / name
+    checkout.mkdir()
+    _git(checkout, "init", "-q", "-b", "main")
+    _git(checkout, "remote", "add", "origin", f"file://{source}")
+    for refspec, depth in fetch_specs:
+        _git(checkout, "fetch", "-q", "--depth", str(depth), "origin", refspec)
+    _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/feature")
+    return checkout
 
 
 def test_a_parent_branch_with_a_backdated_tip_still_guards_the_fork_point(tmp_path):
@@ -1261,38 +1266,16 @@ def test_a_parent_branch_with_a_backdated_tip_still_guards_the_fork_point(tmp_pa
     )
     _git(source, "update-ref", "refs/remotes/origin/feature", "HEAD")
 
-    checkout = tmp_path / "backdated-parent-checkout"
-    checkout.mkdir()
-    _git(checkout, "init", "-q", "-b", "main")
-    _git(checkout, "remote", "add", "origin", f"file://{source}")
-    _git(
-        checkout,
-        "fetch",
-        "-q",
-        "--depth",
-        "3",
-        "origin",
-        "+refs/heads/feature:refs/remotes/origin/feature",
+    checkout = _shallow_checkout(
+        tmp_path,
+        "backdated-parent-checkout",
+        source,
+        [
+            ("+refs/heads/feature:refs/remotes/origin/feature", 3),
+            ("+refs/heads/main:refs/remotes/origin/main", 3),
+            ("+refs/heads/parent:refs/remotes/origin/parent", 2),
+        ],
     )
-    _git(
-        checkout,
-        "fetch",
-        "-q",
-        "--depth",
-        "3",
-        "origin",
-        "+refs/heads/main:refs/remotes/origin/main",
-    )
-    _git(
-        checkout,
-        "fetch",
-        "-q",
-        "--depth",
-        "2",
-        "origin",
-        "+refs/heads/parent:refs/remotes/origin/parent",
-    )
-    _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/feature")
     code, first = _run(checkout)
     assert code == 3
     assert first.startswith("OUT OF REACH:")

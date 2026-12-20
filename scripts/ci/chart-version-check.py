@@ -223,7 +223,7 @@ def branch_fork_point():
                 maximal = on_chain
     if len(maximal) > 1:
         maximal.sort(
-            key=lambda sha: git("show", "-s", "--format=%ct", sha)[1] or "0",
+            key=lambda sha: commit_timestamp(sha) or 0,
             reverse=True,
         )
     selected = maximal[0]
@@ -233,45 +233,23 @@ def branch_fork_point():
     # this change never made (#2396). A candidate that cannot be the
     # closer parent is harmless: its tip is already in HEAD's history,
     # or below the fork point that was read.
+    if not unreadable or not is_shallow():
+        return selected
     selected_time = commit_timestamp(selected)
-    for tip in unreadable:
+    for tip in dict.fromkeys(unreadable):
         if tip is not None and (
             is_ancestor(tip, head) or is_ancestor(tip, selected)
         ):
             continue
-        # A remote branch whose whole fetched history predates the
-        # selected fork point cannot hold a closer one: its fork point
-        # is an ancestor of its tip, and a branch forked at or after
-        # `selected` carries a descendant of it whose committer date is
-        # not older. These are the old unrelated lines (long-dead
-        # feature/region branches) whose merge-base sits deep in the
-        # trunk BELOW the selected candidate: they are not this branch's
-        # parent and must not force the job to deepen the whole history
-        # after them. Checking the whole fetched history — not just the
-        # tip — keeps a backdated tip from hiding newer commits behind it;
-        # a tip cut at depth 1 is not dismissed at all, because a real
-        # parent's chain can be cut exactly there. A shallow cut whose
-        # RAW parent is present and lies on HEAD's or the selected fork
-        # point's line proves the branch DOES share history past the cut
-        # (the graft hid it): such a ref is never dismissed, whatever its
-        # dates say.
-        tip_time = newest_history_timestamp(tip) if tip is not None else None
-        if (
-            tip_time is not None
-            and selected_time is not None
-            and tip_time < selected_time
-            and not is_shallow_root(tip)
-            and not shallow_cut_links_history(tip, head, selected)
-            and not is_ancestor(head, tip)
-            and not is_ancestor(selected, tip)
+        if tip is not None and is_stale_unrelated_ref(
+            tip, head, selected, selected_time
         ):
             continue
-        if is_shallow():
-            # The checkout carries this change's own history — HEAD is
-            # not grafted — so the missing fork point is a depth bound,
-            # not a fact about the branch: a deeper fetch resolves it.
-            if not head_is_grafted():
-                return OUT_OF_REACH
+        # The checkout carries this change's own history — HEAD is not
+        # grafted — so the missing fork point is a depth bound, not a
+        # fact about the branch: a deeper fetch resolves it.
+        if not head_is_grafted():
+            return OUT_OF_REACH
         break
     return selected
 
@@ -341,28 +319,35 @@ def commit_timestamp(sha):
 
 
 @functools.lru_cache(maxsize=None)
-def newest_history_timestamp(tip):
-    """The newest committer timestamp in the ref's fetched history."""
-    rc, out = git("log", "--format=%ct", tip)
+def fetched_history(tip):
+    """A ref's fetched history: (newest timestamp, reachable shallow cuts)."""
+    rc, out = git("log", "--format=%H %ct", tip)
     if rc != 0 or not out:
-        return None
-    times = [int(line) for line in out.split("\n") if line.isdigit()]
-    return max(times) if times else None
+        return None, set()
+    roots = shallow_roots()
+    newest = None
+    cuts = set()
+    for line in out.split("\n"):
+        parts = line.split()
+        if len(parts) != 2 or not parts[1].isdigit():
+            continue
+        sha, timestamp = parts[0], int(parts[1])
+        if roots and sha in roots:
+            cuts.add(sha)
+        if newest is None or timestamp > newest:
+            newest = timestamp
+    return newest, cuts
 
 
-def shallow_cut_links_history(tip, head, selected):
-    """Whether a ref's shallow cut hides a parent on HEAD's history.
+def shallow_cut_links_history(cuts, head):
+    """Whether a shallow cut hides a parent on HEAD's history.
 
     A shallow cut stops git's traversal, but the commit object still
     names its raw parent. When that parent object is present and is an
-    ancestor of HEAD or of the selected fork point, the ref DOES share
-    history with this line — the merge base was only hidden by the graft,
-    so the ref can be a closer parent and must keep the depth guard.
+    ancestor of HEAD, the ref DOES share history with this line — the
+    merge base was only hidden by the graft — so the ref can be a closer
+    parent and must keep the depth guard.
     """
-    rc, walked = git("rev-list", tip)
-    if rc != 0 or not walked:
-        return False
-    cuts = set(walked.split("\n")) & shallow_roots()
     for cut in cuts:
         rc, raw = git("cat-file", "-p", cut)
         if rc != 0:
@@ -373,12 +358,42 @@ def shallow_cut_links_history(tip, head, selected):
             if not line.startswith("parent "):
                 continue
             parent = line[len("parent ") :].strip()
-            if (
-                git("cat-file", "-e", f"{parent}^{{commit}}")[0] == 0
-                and (is_ancestor(parent, head) or is_ancestor(parent, selected))
-            ):
+            if is_ancestor(parent, head):
                 return True
     return False
+
+
+def is_stale_unrelated_ref(tip, head, selected, selected_time):
+    """Whether an unreadable remote ref is an old unrelated line.
+
+    A remote branch whose whole fetched history predates the selected
+    fork point cannot hold a closer one: its fork point is an ancestor
+    of its tip, and a branch forked at or after `selected` carries a
+    descendant of it whose committer date is not older. These are the
+    old unrelated lines (long-dead feature/region branches) whose
+    merge-base sits deep in the trunk BELOW the selected candidate: they
+    are not this branch's parent and must not force the job to deepen the
+    whole history after them. The whole fetched history is checked — not
+    only the tip — so a backdated tip cannot hide newer commits behind
+    it; a shallow cut whose raw parent lies on HEAD's line proves the ref
+    DOES share history past the cut and is never dismissed. A ref whose
+    tip descends from HEAD or `selected`, or whose chain is cut at the
+    tip itself (depth 1), is likewise kept: both can still be a real
+    parent behind the fetch.
+
+    Known limitation: a real parent whose own commits are all backdated
+    before `selected` AND whose shallow cut lies exclusively on the
+    parent branch (raw parent object absent) is locally indistinguishable
+    from a stale unrelated line; the date is the only discriminator.
+    """
+    if is_shallow_root(tip) or is_ancestor(head, tip) or is_ancestor(selected, tip):
+        return False
+    if selected_time is None:
+        return False
+    newest, cuts = fetched_history(tip)
+    if newest is None or newest >= selected_time:
+        return False
+    return not shallow_cut_links_history(cuts, head)
 
 
 @functools.lru_cache(maxsize=1)

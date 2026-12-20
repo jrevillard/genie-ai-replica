@@ -5,7 +5,21 @@
 // is mocked because loading auth.js transitively loads jose (ESM-only under Jest).
 
 jest.mock('../shared-lib/keycloak-auth-service', () => ({ verifyToken: jest.fn() }));
-jest.mock('../services/repository-service');
+jest.mock('../src/domain/repository/service', () => ({
+  createRepositoryService: () => ({
+    catalogueVersion: jest.fn(),
+    create: jest.fn(),
+    cloneRepository: jest.fn(),
+    list: jest.fn(),
+    getById: jest.fn(),
+    update: jest.fn(),
+    remove: jest.fn(),
+    frontmatterHistory: jest.fn(),
+    revertFrontmatter: jest.fn(),
+    headTuningLedger: jest.fn(),
+    headTuningLedgerSince: jest.fn()
+  })
+}));
 jest.mock('../src/domain/audit/service', () => ({
   createAuditService: () => ({ writeAudit: jest.fn().mockResolvedValue(null) })
 }));
@@ -21,7 +35,9 @@ jest.mock('../services/crawl-conversion-service');
 // Auto-mock (no factory) so all exports become jest.fn() and tests can stub.
 jest.mock('../services/concept-meta-service');
 jest.mock('../services/llm-curation-service');
-jest.mock('../services/parser-service');
+jest.mock('../src/domain/repository/parser', () => ({
+  createOkfParser: () => ({ parseConcept: jest.fn() })
+}));
 // pii-service: auto-mocked — the concept PATCH now re-scans on save (David,
 // 2026-09-09: flags must be clearable by editing), so every patch test needs
 // the mock instead of the real Presidio sidecar call.
@@ -38,7 +54,7 @@ jest.mock('../services/pii-service');
 const request = require('supertest');
 const { createApp } = require('../src/host/main');
 const keycloakAuthService = require('../shared-lib/keycloak-auth-service');
-const repoService = require('../services/repository-service');
+const repoService = require('../src/host/composition').repoService;
 const dedupService = require('../src/host/composition').dedupService;
 for (const m of ['startAnalysis', 'getAnalysisJob', 'pruneDuplicates']) jest.spyOn(dedupService, m);
 
@@ -829,7 +845,7 @@ describe('POST /api/okf/repos/:source_id/clone (Story 4.8 — D-V5)', () => {
 // Three new admin-scope routes: PATCH concept, POST resplit, POST autocorrect.
 // HTTP-layer concerns only — services are mocked at module level above.
 
-const parserService = require('../services/parser-service');
+const parserService = require('../src/host/composition').parserService;
 const conceptMetaService = require('../services/concept-meta-service');
 
 describe('GET /api/okf/repos/:repo_id/links (editor graph projection)', () => {
@@ -2131,23 +2147,29 @@ describe('POST /api/okf/repos/convert-from-crawl', () => {
 
 // conformance-service hits the real DB — mock it for the metrics route tests
 // (hoisted by jest, colocated here with the metrics describe for readability).
-jest.mock('../services/conformance-service', () => ({
-  getRepoMetrics: jest.fn().mockResolvedValue({
-    concept_count: 0,
-    conformance_issue_count: 0,
-    stale_concept_count: 0,
-    has_reserved_index: false,
-    pii_hit_count: 0
-  }),
-  // #948 — the cross-repo debt aggregation the conformance-debt route calls.
-  getDebtByRepos: jest.fn().mockResolvedValue([])
-}));
+jest.mock('../src/domain/conformance/service', () => {
+  const real = jest.requireActual('../src/domain/conformance/service');
+  return {
+    HARD_ERROR_CODES: real.HARD_ERROR_CODES,
+    createConformanceService: () => ({
+      getRepoMetrics: jest.fn().mockResolvedValue({
+        concept_count: 0,
+        conformance_issue_count: 0,
+        stale_concept_count: 0,
+        has_reserved_index: false,
+        pii_hit_count: 0
+      }),
+      // #948 — the cross-repo debt aggregation the conformance-debt route calls.
+      getDebtByRepos: jest.fn().mockResolvedValue([])
+    })
+  };
+});
 
 describe('GET /api/okf/repos/:repo_id/metrics (wizard-idempotency directive, 2026-09-04)', () => {
   test('200 read scope — conformance block + index breakdown + lifecycle mirrors', async () => {
     authScoped(['okf:t1:r1:read']);
     repoService.getById.mockResolvedValue({ repo_id: 'r1', lifecycle_state: 'publish', version: 2 });
-    const conf = require('../services/conformance-service');
+    const conf = require('../src/host/composition').conformanceService;
     conf.getRepoMetrics.mockResolvedValue({
       concept_count: 9,
       conformance_issue_count: 0,
@@ -2647,7 +2669,7 @@ describe('POST /api/okf/repos/:repo_id/concepts/:concept_id/reingest', () => {
 describe('GET /api/okf/repos/conformance-debt (#948 route-order contract)', () => {
   test('reaches the debt aggregation, never the /:repo_id handler', async () => {
     authScoped(['okf:t1:r1:read']);
-    const conf = require('../services/conformance-service');
+    const conf = require('../src/host/composition').conformanceService;
     conf.getDebtByRepos.mockResolvedValueOnce([]);
     repoService.list.mockResolvedValueOnce({
       items: [{ repo_id: 'r1', name: 'R1', domain: 'social', lifecycle_state: 'publish' }],

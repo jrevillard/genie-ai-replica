@@ -87,7 +87,7 @@ const mockDb = require('../shared-lib/db-connection-service').__mockDb;
 const lifecycleService = require('../services/lifecycle-service');
 const { mintVersion, currentFingerprint, fingerprintOfCurrentVersion } = require('../services/version-service');
 const { exportBundle } = require('../src/host/composition').bundleExportService;
-const repoService = require('../services/repository-service');
+const repoService = require('../src/host/composition').repoService;
 const { writeAudit } = require('../src/host/composition').auditService;
 
 const REPO = 'aaaa1111-bbbb-4ccc-8ddd-eeeeeeee0001';

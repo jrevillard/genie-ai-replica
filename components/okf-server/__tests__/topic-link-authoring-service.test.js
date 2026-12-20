@@ -555,7 +555,7 @@ describe('callVllm — model-id resolution (!631 policy)', () => {
 
   beforeEach(() => {
     jest.resetModules();
-    cache = require('../services/vllm-model-cache');
+    cache = require('../src/host/composition').vllmModelCache;
     cache.clearModelCache();
     // The axios mock is shared across this file's tests — start clean.
     require('axios').get.mockReset();

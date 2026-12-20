@@ -9,9 +9,11 @@ jest.mock('../shared-lib/metrics', () => ({
   getMeter: jest.fn(() => ({ createCounter: jest.fn(() => ({ add: jest.fn() })) }))
 }));
 jest.mock('../shared-lib/db-connection-service', () => ({ getConnection: jest.fn() }));
-jest.mock('../services/repository-service', () => ({
-  getById: jest.fn(),
-  workingGraphName: jest.fn(() => 'OKF_repo-1_v1')
+jest.mock('../src/domain/repository/service', () => ({
+  createRepositoryService: () => ({
+    getById: jest.fn(),
+    workingGraphName: jest.fn(() => 'OKF_repo-1_v1')
+  })
 }));
 jest.mock('../services/concept-meta-service', () => ({
   deleteConceptMeta: jest.fn()
@@ -22,9 +24,9 @@ jest.mock('../src/domain/audit/service', () => ({
 jest.mock('../src/domain/service-token/client', () => ({
   createServiceTokenClient: () => ({ authedAxios: { post: jest.fn(), get: jest.fn() } })
 }));
-jest.mock('../services/parser-service', () => ({}));
+jest.mock('../src/domain/repository/parser', () => ({ createOkfParser: () => ({}) }));
 jest.mock('../services/pii-service', () => ({}));
-jest.mock('../services/conformance-service', () => ({}));
+jest.mock('../src/domain/conformance/service', () => ({ createConformanceService: () => ({}) }));
 jest.mock('../src/domain/repository/type-inference', () => ({}));
 jest.mock('../src/domain/repository/slug', () => ({ slugify: (s) => s }));
 jest.mock('../src/domain/concept-split/concept-splitter', () => ({ splitConceptBody: jest.fn(), partPath: jest.fn() }));
@@ -47,7 +49,7 @@ const mockMetaDoc = {
 };
 let mockRepoRow = { repo_id: 'repo-1', lifecycle_state: 'review', ingested_at: null };
 
-const repositoryService = require('../services/repository-service');
+const repositoryService = require('../src/host/composition').repoService;
 const conceptMetaService = require('../services/concept-meta-service');
 const dbService = require('../shared-lib/db-connection-service');
 const auditService = require('../src/host/composition').auditService;

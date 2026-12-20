@@ -16,8 +16,10 @@ jest.mock('../shared-lib/db-connection-service', () => {
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
 jest.mock('axios');
-jest.mock('../services/model-config-service', () => ({
-  resolveModelOverride: jest.fn(async () => null)
+jest.mock('../src/domain/model-config/service', () => ({
+  createModelConfigService: () => ({
+    resolveModelOverride: jest.fn(async () => null)
+  })
 }));
 
 const svc = require('../services/frontmatter-service');

@@ -80,7 +80,7 @@ async function main() {
   // 0. Cleanup prior runs (direct cascade remove).
   const prior = await aql('FOR r IN okf_repositories FILTER r.name == @n RETURN r.repo_id', { n: REPO_NAME });
   if (prior.length) {
-    const repoService = require('./services/repository-service');
+    const repoService = require('./src/host/composition').repoService;
     for (const pid of prior) {
       await repoService.remove(pid, { sub: 'smoke-run' }).catch((e) => console.log('  pre-clean: ' + pid + ' ' + e.message));
     }

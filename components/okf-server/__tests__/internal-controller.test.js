@@ -18,9 +18,15 @@ jest.mock('../services/concept-meta-service', () => ({
   getConceptMeta: jest.fn(async () => ({ repo_id: 'r1', concept_id: 'index', bundle_version: 1 })),
   countByIndexStatus: jest.fn(async (repo, st) => (st === 'parsed' ? 0 : 0))
 }));
-jest.mock('../services/edge-service', () => ({
-  writeRepoConceptEdges: jest.fn(async () => ({ written: 1, dropped: [] }))
-}));
+jest.mock('../src/domain/edge/service', () => {
+  const real = jest.requireActual('../src/domain/edge/service');
+  return {
+    normalizeConceptId: real.normalizeConceptId,
+    createEdge: () => ({
+      writeRepoConceptEdges: jest.fn(async () => ({ written: 1, dropped: [] }))
+    })
+  };
+});
 jest.mock('../src/domain/service-token/client', () => ({
   createServiceTokenClient: () => ({
     authedAxios: { get: jest.fn(), post: jest.fn(), patch: jest.fn(async () => ({ status: 200 })) }
@@ -42,7 +48,7 @@ jest.mock('../src/host/config', () => ({
 const request = require('supertest');
 const { createApp } = require('../src/host/main');
 const conceptMeta = require('../services/concept-meta-service');
-const edgeService = require('../services/edge-service');
+const edgeService = require('../src/host/composition').edgeService;
 
 describe('POST /api/okf/internal/concepts/:concept_id/status (Story 4.8-amend)', () => {
   beforeEach(() => jest.clearAllMocks());

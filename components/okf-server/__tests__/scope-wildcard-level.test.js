@@ -45,17 +45,19 @@ jest.mock('../src/domain/audit/service', () => ({
     listRepoLogs: jest.fn().mockResolvedValue([])
   })
 }));
-jest.mock('../services/repository-service', () => ({
-  getById: jest.fn().mockResolvedValue(null),
-  list: jest.fn().mockResolvedValue({ items: [], next_cursor: null }),
-  catalogueVersion: jest.fn().mockResolvedValue({ catalogue_version: 'cv-1' }),
-  RepoError: class RepoError extends Error {
-    constructor(code, message, status) {
-      super(message);
-      this.code = code;
-      this.status = status;
+jest.mock('../src/domain/repository/service', () => ({
+  createRepositoryService: () => ({
+    getById: jest.fn().mockResolvedValue(null),
+    list: jest.fn().mockResolvedValue({ items: [], next_cursor: null }),
+    catalogueVersion: jest.fn().mockResolvedValue({ catalogue_version: 'cv-1' }),
+    RepoError: class RepoError extends Error {
+      constructor(code, message, status) {
+        super(message);
+        this.code = code;
+        this.status = status;
+      }
     }
-  }
+  })
 }));
 jest.mock('../services/concept-meta-service', () => {
   const base = {
@@ -78,7 +80,7 @@ const retrievalConfigService = require('../src/host/composition').retrievalConfi
 const { deriveScopeAuthz, resolveGraphSet } = require('../services/authz-resolver-service');
 const { callerMayTraverseRepo } = require('../src/host/composition').aclGate;
 const controller = require('../src/host/composition').createRepositoryController();
-const repoService = require('../services/repository-service');
+const repoService = require('../src/host/composition').repoService;
 
 function servingRow(overrides) {
   return Object.assign(

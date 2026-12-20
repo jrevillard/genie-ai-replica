@@ -28,12 +28,12 @@
 const fs = require('fs');
 const path = require('path');
 const matter = require('gray-matter');
-const parserService = require('./services/parser-service');
-const conformanceService = require('./services/conformance-service');
+const parserService = require('./src/host/composition').parserService;
+const conformanceService = require('./src/host/composition').conformanceService;
 const piiService = require('./services/pii-service');
 const ingestService = require('./services/ingest-service');
 const versionService = require('./services/version-service');
-const repositoryService = require('./services/repository-service');
+const repositoryService = require('./src/host/composition').repoService;
 const dbService = require('./shared-lib/db-connection-service');
 
 const BUNDLE_DIR = process.env.OKF_SMOKE_BUNDLE_DIR || '/app/kenya-bundle-clean';

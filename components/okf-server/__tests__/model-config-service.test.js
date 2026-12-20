@@ -23,7 +23,7 @@ jest.mock('../src/domain/audit/service', () => ({
 jest.mock('axios', () => ({ post: jest.fn() }));
 
 const { captureEnv } = require('./fixtures/env');
-const svc = require('../services/model-config-service');
+const svc = require('../src/host/composition').modelConfigService;
 const axios = require('axios');
 const { __mockDb } = require('../shared-lib/db-connection-service');
 

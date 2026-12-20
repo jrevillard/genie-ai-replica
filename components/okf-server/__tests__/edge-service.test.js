@@ -23,7 +23,7 @@ jest.mock('../shared-lib/db-connection-service', () => {
 });
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
-const edgeService = require('../services/edge-service');
+const edgeService = require('../src/host/composition').edgeService;
 const { logger } = require('../shared-lib/logger');
 
 const REPO = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';

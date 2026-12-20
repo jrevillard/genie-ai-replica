@@ -20,7 +20,7 @@ jest.mock('../services/frontmatter-service', () => ({
 
 const dbService = require('../shared-lib/db-connection-service');
 const db = dbService.__mockDb;
-const repoService = require('../services/repository-service');
+const repoService = require('../src/host/composition').repoService;
 const frontmatterService = require('../services/frontmatter-service');
 const { RepoError } = repoService;
 

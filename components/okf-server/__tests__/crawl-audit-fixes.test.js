@@ -16,8 +16,10 @@ jest.mock('../shared-lib/logger', () => ({
 jest.mock('../shared-lib/tracing', () => ({
   withSpan: jest.fn((_name, fn) => fn({ setAttribute: jest.fn() }))
 }));
-jest.mock('../services/service-token', () => ({
-  authedAxios: { get: jest.fn() }
+jest.mock('../src/domain/service-token/client', () => ({
+  createServiceTokenClient: () => ({
+    authedAxios: { get: jest.fn() }
+  })
 }));
 jest.mock('../services/ingest-service', () => ({
   ingestRepoConcepts: jest.fn().mockResolvedValue({ accepted: 1, rejected: [] }),
@@ -30,7 +32,7 @@ jest.mock('../services/ingest-service', () => ({
 const { Readable } = require('stream');
 const conv = require('../services/crawl-conversion-service');
 const dbService = require('../shared-lib/db-connection-service');
-const { authedAxios } = require('../services/service-token');
+const { authedAxios } = require('../src/host/composition').serviceToken;
 const ingestService = require('../services/ingest-service');
 const mockDb = dbService.__mockDb;
 

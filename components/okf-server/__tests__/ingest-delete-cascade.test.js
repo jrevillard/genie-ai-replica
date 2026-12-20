@@ -16,12 +16,16 @@ jest.mock('../services/repository-service', () => ({
 jest.mock('../services/concept-meta-service', () => ({
   deleteConceptMeta: jest.fn()
 }));
-jest.mock('../services/audit-service', () => ({ writeAudit: jest.fn().mockResolvedValue({}) }));
-jest.mock('../services/service-token', () => ({ authedAxios: { post: jest.fn(), get: jest.fn() } }));
+jest.mock('../src/domain/audit/service', () => ({
+  createAuditService: () => ({ writeAudit: jest.fn().mockResolvedValue({}) })
+}));
+jest.mock('../src/domain/service-token/client', () => ({
+  createServiceTokenClient: () => ({ authedAxios: { post: jest.fn(), get: jest.fn() } })
+}));
 jest.mock('../services/parser-service', () => ({}));
 jest.mock('../services/pii-service', () => ({}));
 jest.mock('../services/conformance-service', () => ({}));
-jest.mock('../services/type-inference-service', () => ({}));
+jest.mock('../src/domain/repository/type-inference', () => ({}));
 jest.mock('../src/domain/repository/slug', () => ({ slugify: (s) => s }));
 jest.mock('../src/domain/concept-split/concept-splitter', () => ({ splitConceptBody: jest.fn(), partPath: jest.fn() }));
 jest.mock('../src/domain/concept-ceiling/service', () => ({
@@ -46,7 +50,7 @@ let mockRepoRow = { repo_id: 'repo-1', lifecycle_state: 'review', ingested_at: n
 const repositoryService = require('../services/repository-service');
 const conceptMetaService = require('../services/concept-meta-service');
 const dbService = require('../shared-lib/db-connection-service');
-const auditService = require('../services/audit-service');
+const auditService = require('../src/host/composition').auditService;
 
 let mockDb;
 let service;

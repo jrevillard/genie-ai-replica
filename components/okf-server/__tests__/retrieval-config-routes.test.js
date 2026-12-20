@@ -15,17 +15,32 @@ jest.mock('../shared-lib/db-connection-service', () => ({ getConnection: jest.fn
 jest.mock('../shared-lib/tracing', () => ({
   withSpan: jest.fn(async (name, fn) => fn({ setAttribute: jest.fn() }))
 }));
-jest.mock('../services/retrieval-config-service');
+jest.mock('../src/domain/retrieval-config/service', () => {
+  const validator = jest.requireActual('../src/host/http/validators/retrieval-config-validator');
+  return {
+    MODES: validator.MODES,
+    LIMITS: validator.LIMITS,
+    createRetrievalConfig: () => ({
+      servingRepos: jest.fn(),
+      getRetrievalConfig: jest.fn(),
+      putRetrievalConfig: jest.fn(),
+      listConfigAudit: jest.fn(),
+      SERVING_TTL_MS: 30000 // the domain constant (service.js) — the module exports only the factory
+    })
+  };
+});
 jest.mock('../services/authz-resolver-service');
-jest.mock('../services/audit-service', () => ({
-  writeAudit: jest.fn().mockResolvedValue(null),
-  listAuditLogsByAction: jest.fn().mockResolvedValue([])
+jest.mock('../src/domain/audit/service', () => ({
+  createAuditService: () => ({
+    writeAudit: jest.fn().mockResolvedValue(null),
+    listAuditLogsByAction: jest.fn().mockResolvedValue([])
+  })
 }));
 
 const request = require('supertest');
 const { createApp } = require('../src/host/main');
 const keycloakAuthService = require('../shared-lib/keycloak-auth-service');
-const retrievalConfigService = require('../services/retrieval-config-service');
+const retrievalConfigService = require('../src/host/composition').retrievalConfigService;
 const authzResolverService = require('../services/authz-resolver-service');
 
 const TOKEN = 'Bearer test-token';

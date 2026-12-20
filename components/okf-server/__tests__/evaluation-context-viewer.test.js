@@ -30,7 +30,9 @@ jest.mock('../shared-lib/db-connection-service', () => {
   const mockDb = require('./mocks/arango-mock').createMockDb();
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
-jest.mock('../services/audit-service', () => ({ writeAudit: jest.fn().mockResolvedValue(null) }));
+jest.mock('../src/domain/audit/service', () => ({
+  createAuditService: () => ({ writeAudit: jest.fn().mockResolvedValue(null) })
+}));
 
 jest.mock('../src/domain/keycloak-access/service', () => ({
   createKeycloakAccess: () => ({
@@ -71,7 +73,7 @@ jest.mock('../src/domain/keycloak-access/service', () => ({
 }));
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
-const retrievalConfigService = require('../services/retrieval-config-service');
+const retrievalConfigService = require('../src/host/composition').retrievalConfigService;
 const keycloakAccess = require('../src/host/composition').keycloakAccess;
 const evalCtx = require('../src/host/composition').evaluationContextService;
 const evalCtxController = require('../src/host/composition').createEvaluationContextController();

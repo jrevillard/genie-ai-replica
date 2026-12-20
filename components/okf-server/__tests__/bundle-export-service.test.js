@@ -19,18 +19,20 @@ jest.mock('../services/version-service', () => ({
   __esModule: true,
   linkBundleToVersion: jest.fn(async () => ({}))
 }));
-jest.mock('../services/service-token', () => {
-  const get = jest.fn().mockResolvedValue({ data: { data: [] } });
-  const post = jest.fn().mockResolvedValue({ data: { file_id: 'file-new-1' } });
-  const patch = jest.fn().mockResolvedValue({});
-  const _delete = jest.fn().mockResolvedValue({});
-  return { __esModule: true, authedAxios: { get, post, patch, delete: _delete }, getServiceToken: jest.fn() };
-});
+jest.mock('../src/domain/service-token/client', () => ({
+  createServiceTokenClient: () => {
+    const get = jest.fn().mockResolvedValue({ data: { data: [] } });
+    const post = jest.fn().mockResolvedValue({ data: { file_id: 'file-new-1' } });
+    const patch = jest.fn().mockResolvedValue({});
+    const _delete = jest.fn().mockResolvedValue({});
+    return { __esModule: true, authedAxios: { get, post, patch, delete: _delete }, getServiceToken: jest.fn() };
+  }
+}));
 
 const AdmZip = require('adm-zip');
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
-const { authedAxios } = require('../services/service-token');
-const bundleExportService = require('../services/bundle-export-service');
+const { authedAxios } = require('../src/host/composition').serviceToken;
+const bundleExportService = require('../src/host/composition').bundleExportService;
 const versionService = require('../services/version-service');
 
 const REPO = 'aaaa2222-bbbb-4ccc-8ddd-eeeeeeee0002';

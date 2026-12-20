@@ -12,8 +12,10 @@ jest.mock('../shared-lib/tracing', () => ({
 jest.mock('../shared-lib/metrics', () => ({
   getMeter: () => ({ createCounter: () => ({ add: jest.fn() }) })
 }));
-jest.mock('../services/audit-service', () => ({
-  writeAudit: jest.fn().mockResolvedValue(null)
+jest.mock('../src/domain/audit/service', () => ({
+  createAuditService: () => ({
+    writeAudit: jest.fn().mockResolvedValue(null)
+  })
 }));
 jest.mock('../shared-lib/db-connection-service', () => {
   const mockDb = require('./mocks/arango-mock').createMockDb();
@@ -259,7 +261,7 @@ describe('edgeService.writeRepoConceptEdges (Story 2.9.3)', () => {
 });
 
 describe('edgeService — review fixes (2026-08-17)', () => {
-  const { writeAudit } = require('../services/audit-service');
+  const { writeAudit } = require('../src/host/composition').auditService;
 
   test('P1: a legacy concepts/-prefixed LINK TARGET still resolves against the bare store', async () => {
     // The stored LINKS of an old (pre-2026-08-30) bundle may carry prefixed

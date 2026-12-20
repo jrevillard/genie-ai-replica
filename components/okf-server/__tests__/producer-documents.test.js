@@ -18,8 +18,10 @@ jest.mock('../shared-lib/db-connection-service', () => {
   const mockDb = require('./mocks/arango-mock').createMockDb();
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
-jest.mock('../services/service-token', () => ({
-  authedAxios: { get: jest.fn(), post: jest.fn(), patch: jest.fn(async () => ({ status: 200 })) }
+jest.mock('../src/domain/service-token/client', () => ({
+  createServiceTokenClient: () => ({
+    authedAxios: { get: jest.fn(), post: jest.fn(), patch: jest.fn(async () => ({ status: 200 })) }
+  })
 }));
 jest.mock('../services/ingest-service', () => ({
   ingestRepoConcepts: jest.fn(async (repo_id, payload) => ({ ok: true, count: payload.concepts.length })),
@@ -41,13 +43,13 @@ jest.mock('../src/host/config', () => ({
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
 const { captureEnv } = require('./fixtures/env');
-const { authedAxios } = require('../services/service-token');
+const { authedAxios } = require('../src/host/composition').serviceToken;
 const { ingestRepoConcepts, runImportCuration } = require('../services/ingest-service');
 const { Readable } = require('stream');
 const { logger } = require('../shared-lib/logger');
 
 const producer = require('../src/host/composition').producerService;
-const docRepoClient = require('../services/doc-repo-client');
+const docRepoClient = require('../src/host/composition').docRepoClient;
 const lifecycle = require('../services/lifecycle-service');
 const { convertXlsx } = require('../services/converters/xlsxSheetConverter');
 const XLSX = require('xlsx');

@@ -25,10 +25,14 @@ jest.mock('../services/pii-service', () => ({
   scanConcept: jest.fn(async () => ({ pii_state: 'clean', pii_hits_summary: {} })),
   discoverRepoFiles: jest.fn(async () => [])
 }));
-jest.mock('../services/service-token', () => ({
-  authedAxios: { get: jest.fn(), post: jest.fn(async () => ({ status: 202, data: { file_id: 'fx' } })) }
+jest.mock('../src/domain/service-token/client', () => ({
+  createServiceTokenClient: () => ({
+    authedAxios: { get: jest.fn(), post: jest.fn(async () => ({ status: 202, data: { file_id: 'fx' } })) }
+  })
 }));
-jest.mock('../services/audit-service', () => ({ writeAudit: jest.fn().mockResolvedValue(null) }));
+jest.mock('../src/domain/audit/service', () => ({
+  createAuditService: () => ({ writeAudit: jest.fn().mockResolvedValue(null) })
+}));
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
 const ingestService = require('../services/ingest-service');

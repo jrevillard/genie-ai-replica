@@ -18,7 +18,9 @@ jest.mock('../services/repository-service', () => ({
     ingested_at: null
   }))
 }));
-jest.mock('../services/audit-service', () => ({ writeAudit: jest.fn().mockResolvedValue({}) }));
+jest.mock('../src/domain/audit/service', () => ({
+  createAuditService: () => ({ writeAudit: jest.fn().mockResolvedValue({}) })
+}));
 jest.mock('adm-zip', () => jest.fn());
 
 function createMockCursor(rows) {
@@ -127,7 +129,7 @@ describe('renameConcept (#2231 — the id follows the filename, references follo
   });
 
   test('the audit row carries old id → new id and the actor', async () => {
-    const auditService = require('../services/audit-service');
+    const auditService = require('../src/host/composition').auditService;
     await service.renameConcept('repo-1', 'old-concept', 'new-concept', { actor: { sub: 'u1', name: 'U' } });
     expect(auditService.writeAudit).toHaveBeenCalled();
     const arg = auditService.writeAudit.mock.calls[0][0];

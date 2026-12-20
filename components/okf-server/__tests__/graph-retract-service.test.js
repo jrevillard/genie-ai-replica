@@ -19,12 +19,14 @@ jest.mock('../shared-lib/db-connection-service', () => {
   const mockDb = require('./mocks/arango-mock').createMockDb();
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
-jest.mock('../services/audit-service', () => ({
-  writeAudit: jest.fn().mockResolvedValue(null)
+jest.mock('../src/domain/audit/service', () => ({
+  createAuditService: () => ({
+    writeAudit: jest.fn().mockResolvedValue(null)
+  })
 }));
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
-const { retractRepoGraph, dropRepoGraphsForRepo } = require('../services/graph-retract-service');
+const { retractRepoGraph, dropRepoGraphsForRepo } = require('../src/host/composition').graphRetractService;
 
 const REPO = '99999999-9999-4999-8999-999999999999';
 const GRAPH = `OKF_${REPO}`;
@@ -121,7 +123,7 @@ describe('graph-retract-service.retractRepoGraph (bundle-level drop)', () => {
     expect(result.versions_removed).toBe(1);
     expect(result.manifest_removed).toBe(1);
     // writes the audit row (actor defaults to system when called from remove())
-    const { writeAudit } = require('../services/audit-service');
+    const { writeAudit } = require('../src/host/composition').auditService;
     expect(writeAudit).toHaveBeenCalledWith(expect.objectContaining({ action: 'repo.graph_retract', repo_id: REPO }));
   });
 });

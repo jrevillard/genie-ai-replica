@@ -21,13 +21,17 @@ jest.mock('../services/concept-meta-service', () => ({
 jest.mock('../services/edge-service', () => ({
   writeRepoConceptEdges: jest.fn(async () => ({ written: 1, dropped: [] }))
 }));
-jest.mock('../services/service-token', () => ({
-  authedAxios: { get: jest.fn(), post: jest.fn(), patch: jest.fn(async () => ({ status: 200 })) }
+jest.mock('../src/domain/service-token/client', () => ({
+  createServiceTokenClient: () => ({
+    authedAxios: { get: jest.fn(), post: jest.fn(), patch: jest.fn(async () => ({ status: 200 })) }
+  })
 }));
 jest.mock('../src/host/workers/ingestWorker', () => ({
   getBundleFileId: jest.fn(async () => 'bundle-file-1')
 }));
-jest.mock('../services/audit-service', () => ({ writeAudit: jest.fn().mockResolvedValue(null) }));
+jest.mock('../src/domain/audit/service', () => ({
+  createAuditService: () => ({ writeAudit: jest.fn().mockResolvedValue(null) })
+}));
 jest.mock('../src/host/config', () => ({
   piiService: { url: 'http://pii-service:8000', timeoutMs: 10000, retries: 2, scanPath: '/v1/pii/scan' },
   documentRepository: { url: 'http://document-repository:3001' },

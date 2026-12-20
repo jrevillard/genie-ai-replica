@@ -14,12 +14,14 @@ jest.mock('../shared-lib/db-connection-service', () => {
   const mockDb = require('./mocks/arango-mock').createMockDb();
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
-jest.mock('../services/audit-service', () => ({ writeAudit: jest.fn().mockResolvedValue(null) }));
+jest.mock('../src/domain/audit/service', () => ({
+  createAuditService: () => ({ writeAudit: jest.fn().mockResolvedValue(null) })
+}));
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
-const retrievalConfigService = require('../services/retrieval-config-service');
+const retrievalConfigService = require('../src/host/composition').retrievalConfigService;
 const { resolveGraphSet } = require('../services/authz-resolver-service');
-const { callerMayTraverseRepo, filterServingByAcl, scopeSatisfies } = require('../services/access-control-service');
+const { callerMayTraverseRepo, filterServingByAcl, scopeSatisfies } = require('../src/host/composition').aclGate;
 const { createSchema } = require('../src/host/http/validators/repository-validator');
 
 const REPO = { repo_id: 'r-bali', acl: { restricted: true, required_scopes: ['okf:t:island-tourism:admin'] } };

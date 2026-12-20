@@ -18,7 +18,9 @@ jest.mock('../shared-lib/db-connection-service', () => {
   const mockDb = require('./mocks/arango-mock').createMockDb();
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
-jest.mock('../services/audit-service', () => ({ writeAudit: jest.fn().mockResolvedValue(null) }));
+jest.mock('../src/domain/audit/service', () => ({
+  createAuditService: () => ({ writeAudit: jest.fn().mockResolvedValue(null) })
+}));
 jest.mock('../services/graph-lifecycle-service', () => ({
   renameForRepoNameChange: jest.fn().mockResolvedValue('OKF_new-name_v1'),
   promoteGraph: jest.fn(),
@@ -36,7 +38,7 @@ jest.mock('../services/graph-lifecycle-service', () => ({
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
 const repoService = require('../services/repository-service');
-const { writeAudit } = require('../services/audit-service');
+const { writeAudit } = require('../src/host/composition').auditService;
 const { renameForRepoNameChange } = require('../services/graph-lifecycle-service');
 
 const RID = '99988888-7777-4666-8555-444444444444';

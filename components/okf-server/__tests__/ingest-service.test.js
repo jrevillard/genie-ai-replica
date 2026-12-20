@@ -62,14 +62,20 @@ jest.mock('../services/concept-meta-service', () => ({
     }
   }))
 }));
-jest.mock('../services/pii-service', () => ({
-  scanConcept: jest.fn(async (repo_id, concept_id) => ({
-    repo_id,
-    concept_id,
-    pii_state: 'clean',
-    pii_hits_summary: {}
-  }))
-}));
+jest.mock('../src/domain/pii/service', () => {
+  const real = jest.requireActual('../src/domain/pii/service');
+  return {
+    subtractAccepted: real.subtractAccepted,
+    createPiiService: () => ({
+      scanConcept: jest.fn(async (repo_id, concept_id) => ({
+        repo_id,
+        concept_id,
+        pii_state: 'clean',
+        pii_hits_summary: {}
+      }))
+    })
+  };
+});
 jest.mock('../src/domain/service-token/client', () => ({
   createServiceTokenClient: () => ({
     authedAxios: { get: jest.fn(), post: jest.fn(async () => ({ status: 202, data: { file_id: 'file-x' } })) }
@@ -97,25 +103,31 @@ jest.mock('../src/domain/audit/service', () => ({
 // and does not touch this module). The default mirrors the real service's
 // mode rule (llm|hybrid pass through; anything else is heuristics) because
 // the audit row nests the pass summary under its METHOD key.
-jest.mock('../services/llm-curation-service', () => ({
-  curateRepoConcepts: jest.fn(async (repo, { classification } = {}) => ({
-    method: classification === 'llm' || classification === 'hybrid' ? classification : 'heuristics',
-    total: 0,
-    curated: 0,
-    pre_labelled: 0,
-    labeled: 0,
-    described: 0,
-    typed: 0,
-    fallbacks: 0
-  }))
-}));
+jest.mock('../src/domain/llm-curation/service', () => {
+  const real = jest.requireActual('../src/domain/llm-curation/service');
+  return {
+    TYPE_ENUM: real.TYPE_ENUM,
+    createLlmCuration: () => ({
+      curateRepoConcepts: jest.fn(async (repo, { classification } = {}) => ({
+        method: classification === 'llm' || classification === 'hybrid' ? classification : 'heuristics',
+        total: 0,
+        curated: 0,
+        pre_labelled: 0,
+        labeled: 0,
+        described: 0,
+        typed: 0,
+        fallbacks: 0
+      }))
+    })
+  };
+});
 
 const matter = require('gray-matter');
 const ingestService = require('../services/ingest-service');
 const parserService = require('../src/host/composition').parserService;
 const conformanceService = require('../src/host/composition').conformanceService;
 const conceptMeta = require('../services/concept-meta-service');
-const piiService = require('../services/pii-service');
+const piiService = require('../src/host/composition').piiService;
 const { logger } = require('../shared-lib/logger');
 
 const { authedAxios } = require('../src/host/composition').serviceToken;
@@ -871,7 +883,7 @@ describe('ingestService curation provenance (D-G #985)', () => {
     // import itself had succeeded server-side long before. The response must
     // no longer wait: rows stored -> 202 with curation flagged `running`;
     // the pass continues detached and the caller can await its tail.
-    const llmCuration = require('../services/llm-curation-service');
+    const llmCuration = require('../src/host/composition').llmCuration;
     let release;
     const gate = new Promise((r) => {
       release = r;
@@ -919,7 +931,7 @@ describe('ingestService curation provenance (D-G #985)', () => {
     // deleting `curationTail.then(closeZipRecord)` (the only writer of the
     // terminal `done` status on this path) turns this red, instead of leaving
     // every llm/hybrid zip import stuck on the Studio Building card forever.
-    const llmCuration = require('../services/llm-curation-service');
+    const llmCuration = require('../src/host/composition').llmCuration;
     llmCuration.curateRepoConcepts.mockRejectedValueOnce(new Error('vLLM down'));
     const AdmZip = require('adm-zip');
     const zip = new AdmZip();
@@ -956,7 +968,7 @@ describe('ingestService curation provenance (D-G #985)', () => {
     // rejection loud (logger.error) WITHOUT an unhandled rejection crashing
     // okf-server under Node 22 (round 3), and the zip record close must
     // still land after the rejection so the Studio card clears.
-    const llmCuration = require('../services/llm-curation-service');
+    const llmCuration = require('../src/host/composition').llmCuration;
     llmCuration.curateRepoConcepts.mockRejectedValueOnce(new Error('vLLM down'));
     const { logger } = require('../shared-lib/logger');
     const prevWarn = logger.warn.getMockImplementation();

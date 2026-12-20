@@ -50,7 +50,7 @@ const { logger } = require('../shared-lib/logger');
 
 const producer = require('../src/host/composition').producerService;
 const docRepoClient = require('../src/host/composition').docRepoClient;
-const lifecycle = require('../services/lifecycle-service');
+const lifecycle = require('../src/host/composition').lifecycleService;
 const { convertXlsx } = require('../services/converters/xlsxSheetConverter');
 const XLSX = require('xlsx');
 

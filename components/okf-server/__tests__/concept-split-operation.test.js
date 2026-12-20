@@ -97,10 +97,18 @@ beforeEach(() => {
     conceptIdsExist: (...a) => conceptIdsExist(...a),
     contentHash: (s) => `hash:${String(s).length}`
   }));
-  jest.doMock('../services/graph-lifecycle-service', () => ({
-    workingGraphName: (...a) => workingGraphName(...a)
+  jest.doMock('../src/domain/graph-lifecycle/service', () => {
+    const real = jest.requireActual('../src/domain/graph-lifecycle/service');
+    return {
+      GraphLifecycleError: real.GraphLifecycleError,
+      createGraphLifecycleService: () => ({
+        workingGraphName: (...a) => workingGraphName(...a)
+      })
+    };
+  });
+  jest.doMock('../src/domain/pii/service', () => ({
+    createPiiService: () => ({ scanConcept: (...a) => scanConcept(...a) })
   }));
-  jest.doMock('../services/pii-service', () => ({ scanConcept: (...a) => scanConcept(...a) }));
 });
 
 afterEach(() => {

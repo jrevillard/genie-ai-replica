@@ -29,7 +29,7 @@ const {
   versionedGraphName,
   workingGraphName,
   GraphLifecycleError
-} = require('../services/graph-lifecycle-service');
+} = require('../src/host/composition').graphLifecycleService;
 
 const RID = '11111111-2222-4333-8444-555555555555';
 const WORKING = 'OKF_' + RID;

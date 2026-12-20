@@ -25,7 +25,7 @@ jest.mock('axios', () => ({
 }));
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
-const piiService = require('../services/pii-service');
+const piiService = require('../src/host/composition').piiService;
 
 const REPO = 'b1111111-2222-4333-8444-555555555555';
 

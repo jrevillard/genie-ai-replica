@@ -52,21 +52,27 @@ jest.mock('../src/domain/audit/service', () => ({
     listRepoLogs: jest.fn().mockResolvedValue([])
   })
 }));
-jest.mock('../services/pii-service', () => ({
-  beginRepoConceptScan: jest.fn().mockResolvedValue({ scan_key: 'scan-1', done: Promise.resolve() }),
-  discoverRepoFiles: jest.fn().mockResolvedValue([]),
-  scanConcept: jest.fn().mockResolvedValue({ concept_id: 'c1', pii_state: 'clean' }),
-  recordIngestVersion: jest.fn().mockResolvedValue({ version: 7 }),
-  markRepoPiiScanned: jest.fn().mockResolvedValue(undefined),
-  assertPiiClean: jest.fn().mockResolvedValue({ blocked: false, reasons: [] }),
-  inspectConcept: jest.fn().mockResolvedValue({ state: 'clean' }),
-  remediatePii: jest.fn().mockResolvedValue({ ok: true }),
-  acceptPii: jest.fn().mockResolvedValue({ ok: true }),
-  fileActionPii: jest.fn().mockResolvedValue({ ok: true }),
-  redactWholeFile: jest.fn().mockResolvedValue({ ok: true }),
-  repoBulkAction: jest.fn().mockResolvedValue({ ok: true }),
-  acknowledgePii: jest.fn().mockResolvedValue({ ok: true, acknowledged: true })
-}));
+jest.mock('../src/domain/pii/service', () => {
+  const real = jest.requireActual('../src/domain/pii/service');
+  return {
+    subtractAccepted: real.subtractAccepted,
+    createPiiService: () => ({
+      beginRepoConceptScan: jest.fn().mockResolvedValue({ scan_key: 'scan-1', done: Promise.resolve() }),
+      discoverRepoFiles: jest.fn().mockResolvedValue([]),
+      scanConcept: jest.fn().mockResolvedValue({ concept_id: 'c1', pii_state: 'clean' }),
+      recordIngestVersion: jest.fn().mockResolvedValue({ version: 7 }),
+      markRepoPiiScanned: jest.fn().mockResolvedValue(undefined),
+      assertPiiClean: jest.fn().mockResolvedValue({ blocked: false, reasons: [] }),
+      inspectConcept: jest.fn().mockResolvedValue({ state: 'clean' }),
+      remediatePii: jest.fn().mockResolvedValue({ ok: true }),
+      acceptPii: jest.fn().mockResolvedValue({ ok: true }),
+      fileActionPii: jest.fn().mockResolvedValue({ ok: true }),
+      redactWholeFile: jest.fn().mockResolvedValue({ ok: true }),
+      repoBulkAction: jest.fn().mockResolvedValue({ ok: true }),
+      acknowledgePii: jest.fn().mockResolvedValue({ ok: true, acknowledged: true })
+    })
+  };
+});
 jest.mock('../src/adapters/doc-repo/client', () => ({
   createDocRepoClient: () => ({
     fetchDocMeta: jest.fn().mockResolvedValue({}),
@@ -110,10 +116,16 @@ jest.mock('../services/crawl-conversion-service', () => ({
 jest.mock('../src/domain/repository/type-inference', () => ({
   resolveStrategy: jest.fn().mockReturnValue({ strategy: 'heuristics' })
 }));
-jest.mock('../services/lifecycle-service', () => ({
-  assertWritable: jest.fn(),
-  transition: jest.fn().mockResolvedValue({ repo_id: 'r1' })
-}));
+jest.mock('../src/domain/lifecycle/service', () => {
+  const real = jest.requireActual('../src/domain/lifecycle/service');
+  return {
+    TRANSITIONS: real.TRANSITIONS,
+    createLifecycle: () => ({
+      assertWritable: jest.fn(),
+      transition: jest.fn().mockResolvedValue({ repo_id: 'r1' })
+    })
+  };
+});
 jest.mock('../src/domain/bundle-export/service', () => {
   const real = jest.requireActual('../src/domain/bundle-export/service');
   return {
@@ -133,19 +145,25 @@ jest.mock('../src/domain/head-test/service', () => ({
   })
 }));
 
-jest.mock('../services/llm-curation-service', () => ({
-  __esModule: true,
-  default: {
-    suggestLinks: jest.fn().mockResolvedValue({ suggestions: [] }),
-    acceptLink: jest.fn().mockResolvedValue({ ok: true }),
-    proposeLinks: jest.fn().mockResolvedValue({ suggestions: [] }),
-    proposeFrontmatter: jest.fn().mockResolvedValue([])
-  },
-  suggestLinks: jest.fn().mockResolvedValue({ suggestions: [] }),
-  acceptLink: jest.fn().mockResolvedValue({ ok: true }),
-  proposeLinks: jest.fn().mockResolvedValue({ suggestions: [] }),
-  proposeFrontmatter: jest.fn().mockResolvedValue([])
-}));
+jest.mock('../src/domain/llm-curation/service', () => {
+  const real = jest.requireActual('../src/domain/llm-curation/service');
+  return {
+    TYPE_ENUM: real.TYPE_ENUM,
+    createLlmCuration: () => ({
+      __esModule: true,
+      default: {
+        suggestLinks: jest.fn().mockResolvedValue({ suggestions: [] }),
+        acceptLink: jest.fn().mockResolvedValue({ ok: true }),
+        proposeLinks: jest.fn().mockResolvedValue({ suggestions: [] }),
+        proposeFrontmatter: jest.fn().mockResolvedValue([])
+      },
+      suggestLinks: jest.fn().mockResolvedValue({ suggestions: [] }),
+      acceptLink: jest.fn().mockResolvedValue({ ok: true }),
+      proposeLinks: jest.fn().mockResolvedValue({ suggestions: [] }),
+      proposeFrontmatter: jest.fn().mockResolvedValue([])
+    })
+  };
+});
 jest.mock('../src/domain/access/scope-authz', () => ({
   createScopeAuthz: () => {
     // The suite's standing assumption: every driven caller is privileged. The
@@ -233,7 +251,7 @@ jest.spyOn(validationService, 'wireCitationHub').mockResolvedValue({ wired: 2, h
 const topicLinks = require('../src/host/composition').topicLinkAuthoring;
 jest.spyOn(topicLinks, 'startTopicLinkRun').mockResolvedValue({ run_key: 'tk', dry_run: true });
 jest.spyOn(topicLinks, 'getTopicLinkRunState').mockResolvedValue({ status: 'idle' });
-const llmCuration = require('../services/llm-curation-service');
+const llmCuration = require('../src/host/composition').llmCuration;
 
 function fakeReq(over = {}) {
   return {
@@ -550,7 +568,7 @@ describe('repository-controller — next(err) forwarding', () => {
 });
 
 describe('repository-controller — pii / lifecycle / export / autocorrect surface', () => {
-  const piiService = require('../services/pii-service');
+  const piiService = require('../src/host/composition').piiService;
   const auditService = require('../src/host/composition').auditService;
   const bundleExport = require('../src/host/composition').bundleExportService;
   const conceptMetaService = require('../services/concept-meta-service');
@@ -570,7 +588,7 @@ describe('repository-controller — pii / lifecycle / export / autocorrect surfa
     llmCuration.proposeFrontmatter.mockReset().mockResolvedValue([]);
     auditService.listRepoLogs.mockReset().mockResolvedValue([]);
     auditService.writeAudit.mockReset().mockResolvedValue(null);
-    require('../services/lifecycle-service').transition.mockReset().mockResolvedValue({ repo_id: 'r1' });
+    require('../src/host/composition').lifecycleService.transition.mockReset().mockResolvedValue({ repo_id: 'r1' });
     bundleExport.buildBundleZip.mockReset().mockResolvedValue({ buffer: Buffer.from('zip-bytes') });
     piiService.beginRepoConceptScan.mockReset().mockResolvedValue({ scan_key: 'scan-1', done: Promise.resolve() });
     piiService.discoverRepoFiles.mockReset().mockResolvedValue([]);
@@ -864,7 +882,7 @@ describe('repository-controller — pii / lifecycle / export / autocorrect surfa
   });
 
   it('transitionLifecycle forwards action + frontmatter to lifecycleService', async () => {
-    const lifecycleService = require('../services/lifecycle-service');
+    const lifecycleService = require('../src/host/composition').lifecycleService;
     const { res } = await drive(controller.transitionLifecycle, {
       body: { action: 'publish', frontmatter: { topic: ['t'] } }
     });
@@ -942,7 +960,7 @@ describe('repository-controller — pii / lifecycle / export / autocorrect surfa
     const cases = [
       [controller.inspectPii, conceptMetaService.getConceptMeta],
       [controller.remediatePii, piiService.remediatePii],
-      [controller.transitionLifecycle, require('../services/lifecycle-service').transition],
+      [controller.transitionLifecycle, require('../src/host/composition').lifecycleService.transition],
       [controller.exportRepoZip, bundleExport.buildBundleZip],
       [controller.getRepoLogs, auditService.listRepoLogs],
       [controller.acknowledgePii, piiService.acknowledgePii]

@@ -27,7 +27,7 @@ jest.mock('../services/concept-meta-service', () => ({
 }));
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
-const versionService = require('../services/version-service');
+const versionService = require('../src/host/composition').versionService;
 const { writeAudit } = require('../src/host/composition').auditService;
 const { writeManifest } = require('../services/concept-meta-service');
 

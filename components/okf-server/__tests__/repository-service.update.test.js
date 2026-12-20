@@ -21,25 +21,31 @@ jest.mock('../shared-lib/db-connection-service', () => {
 jest.mock('../src/domain/audit/service', () => ({
   createAuditService: () => ({ writeAudit: jest.fn().mockResolvedValue(null) })
 }));
-jest.mock('../services/graph-lifecycle-service', () => ({
-  renameForRepoNameChange: jest.fn().mockResolvedValue('OKF_new-name_v1'),
-  promoteGraph: jest.fn(),
-  demoteGraph: jest.fn(),
-  versionedGraphName: jest.fn(),
-  workingGraphName: jest.fn(),
-  GraphLifecycleError: class extends Error {
-    constructor(code, message, status) {
-      super(message);
-      this.code = code;
-      this.status = status;
-    }
-  }
-}));
+jest.mock('../src/domain/graph-lifecycle/service', () => {
+  const real = jest.requireActual('../src/domain/graph-lifecycle/service');
+  return {
+    GraphLifecycleError: real.GraphLifecycleError,
+    createGraphLifecycleService: () => ({
+      renameForRepoNameChange: jest.fn().mockResolvedValue('OKF_new-name_v1'),
+      promoteGraph: jest.fn(),
+      demoteGraph: jest.fn(),
+      versionedGraphName: jest.fn(),
+      workingGraphName: jest.fn(),
+      GraphLifecycleError: class extends Error {
+        constructor(code, message, status) {
+          super(message);
+          this.code = code;
+          this.status = status;
+        }
+      }
+    })
+  };
+});
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
 const repoService = require('../src/host/composition').repoService;
 const { writeAudit } = require('../src/host/composition').auditService;
-const { renameForRepoNameChange } = require('../services/graph-lifecycle-service');
+const { renameForRepoNameChange } = require('../src/host/composition').graphLifecycleService;
 
 const RID = '99988888-7777-4666-8555-444444444444';
 

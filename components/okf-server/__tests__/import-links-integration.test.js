@@ -21,10 +21,16 @@ jest.mock('../shared-lib/db-connection-service', () => {
   const mockDb = require('./mocks/arango-mock').createMockDb();
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
-jest.mock('../services/pii-service', () => ({
-  scanConcept: jest.fn(async () => ({ pii_state: 'clean', pii_hits_summary: {} })),
-  discoverRepoFiles: jest.fn(async () => [])
-}));
+jest.mock('../src/domain/pii/service', () => {
+  const real = jest.requireActual('../src/domain/pii/service');
+  return {
+    subtractAccepted: real.subtractAccepted,
+    createPiiService: () => ({
+      scanConcept: jest.fn(async () => ({ pii_state: 'clean', pii_hits_summary: {} })),
+      discoverRepoFiles: jest.fn(async () => [])
+    })
+  };
+});
 jest.mock('../src/domain/service-token/client', () => ({
   createServiceTokenClient: () => ({
     authedAxios: { get: jest.fn(), post: jest.fn(async () => ({ status: 202, data: { file_id: 'fx' } })) }

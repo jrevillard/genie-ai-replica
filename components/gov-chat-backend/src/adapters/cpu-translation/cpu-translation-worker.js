@@ -12,6 +12,19 @@ let translator = null;
 let workerInitialized = false;
 
 /**
+ * Normalize a thrown value to a non-empty message. Non-Error throws
+ * (strings, plain objects, null/undefined) otherwise lose their cause:
+ * `.message` is undefined, or reading it throws inside the catch block.
+ */
+function describeError(error) {
+  if (error && typeof error.message === 'string' && error.message) {
+    return error.message;
+  }
+  const text = String(error);
+  return text || 'Unknown worker error';
+}
+
+/**
  * Initialize the worker (load model)
  */
 async function initWorker() {
@@ -52,8 +65,9 @@ async function initWorker() {
 
     return { success: true };
   } catch (error) {
-    logger.error(`[CPU-WORKER] Initialization failed: ${error.message}`, { stack: error.stack });
-    return { success: false, error: error.message };
+    const message = describeError(error);
+    logger.error(`[CPU-WORKER] Initialization failed: ${message}`, { stack: error?.stack });
+    return { success: false, error: message };
   }
 }
 
@@ -89,14 +103,15 @@ async function handleTranslate(messageId, texts, sourceCode, targetCode) {
       duration: duration
     };
   } catch (error) {
-    logger.error(`[CPU-WORKER] Translation failed: ${error.message}`, {
-      stack: error.stack
+    const message = describeError(error);
+    logger.error(`[CPU-WORKER] Translation failed: ${message}`, {
+      stack: error?.stack
     });
 
     return {
       messageId: messageId,
       success: false,
-      error: error.message
+      error: message
     };
   }
 }
@@ -137,27 +152,42 @@ parentPort.on('message', async (message) => {
       data: result
     });
   } catch (error) {
-    logger.error(`[CPU-WORKER] Message handler error: ${error.message}`, { stack: error.stack });
+    const message = describeError(error);
+    logger.error(`[CPU-WORKER] Message handler error: ${message}`, { stack: error?.stack });
 
     parentPort.postMessage({
       type: type,
       success: false,
-      error: error.message,
+      error: message,
       data: { messageId: data?.messageId } // Include messageId for error responses
     });
   }
 });
 
-// Handle uncaught errors
-process.on('uncaughtException', (error) => {
-  logger.error(`[CPU-WORKER] Uncaught exception: ${error.message}`, { stack: error.stack });
+/**
+ * Forward a fatal worker error to the parent so it latches the cause and
+ * drains pending translations instead of waiting for a timeout.
+ */
+function reportFatalError(label, error) {
+  const message = describeError(error);
+  logger.error(`[CPU-WORKER] ${label}: ${message}`, { stack: error?.stack });
   parentPort.postMessage({
     type: 'error',
     success: false,
-    error: error.message
+    error: message
   });
-});
+}
 
-process.on('unhandledRejection', (reason) => {
-  logger.error(`[CPU-WORKER] Unhandled rejection: ${reason}`);
-});
+// Handle uncaught errors
+process.on('uncaughtException', (error) => reportFatalError('Uncaught exception', error));
+process.on('unhandledRejection', (reason) => reportFatalError('Unhandled rejection', reason));
+
+// Exposed for the worker-side tests that pin the failure envelopes — the
+// real model load needs dynamic import, which Jest's CJS runtime cannot
+// intercept. Production code reads nothing here.
+module.exports._internals = {
+  setTranslator(instance) {
+    translator = instance;
+    workerInitialized = Boolean(instance);
+  }
+};

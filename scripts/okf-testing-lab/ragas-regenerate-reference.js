@@ -75,7 +75,7 @@ const JUDGE_BASE_URL = process.env.RAGAS_JUDGE_BASE_URL || '(unset)';
 // The judge call — the product's own client, the env judge.
 // ---------------------------------------------------------------------------
 async function judgeChat(messages) {
-  const { vllmChatCompletions } = require('/app/services/frontmatter-service');
+  const { vllmChatCompletions } = require('/app/src/host/composition').frontmatterService;
   const res = await vllmChatCompletions(messages, {
     config: null, // the env judge — the deployment default, and the judge the gate measures with
     maxTokens: 2000,
@@ -197,7 +197,7 @@ if (require.main === module) {
   }
 
   (async () => {
-    const svc = require('/app/services/ragas-suite-service');
+    const svc = require('/app/src/host/composition').ragasSuiteService;
     const db = await dbService.getConnection();
     const suiteDoc = await db.collection('okf_head_test_runs').document(suiteKey);
     const entries = suiteDoc?.payload?.entries || [];

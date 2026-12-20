@@ -22,6 +22,7 @@
 const { assertPort } = require('../port-check');
 
 const { PORT_MEMBERS } = require('../../ports/frontmatter-store');
+const { PORT_MEMBERS: TEI_EMBED_MEMBERS } = require('../../ports/tei-embed');
 
 // ---------- Constants ----------
 // Story 1.7 (2026-10-08, supersedes the Story 1.6 dedicated collection):
@@ -619,6 +620,7 @@ function createFrontmatterService(deps) {
     inconsistencyThreshold
   } = deps;
   assertPort(store, 'frontmatter-store', PORT_MEMBERS);
+  assertPort({ postEmbed }, 'tei-embed', TEI_EMBED_MEMBERS);
 
   // ---------- Retry (factory-scope: the logger and the transient-error
   // classifier arrive injected; sleep/MIN_ATTEMPT_BUDGET_MS are module-level).

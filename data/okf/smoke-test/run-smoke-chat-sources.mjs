@@ -87,7 +87,7 @@ async function makeRepo(repoId, withConcepts) {
     concepts: withConcepts
   });
   if (imported.status !== 202) throw new Error(`import ${id}: ${imported.status} ${imported.text.slice(0, 200)}`);
-  // The state machine ladder (lifecycle-service.js TRANSITIONS):
+  // The state machine ladder (src/domain/lifecycle/service.js TRANSITIONS):
   //   submit: draft->review · approve: review->approve · publish:
   //   approve->publish (mints v1) · ingest: publish->publish+serving —
   //   INGEST is the action that enqueues the dataprep drain. Caught live

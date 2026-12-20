@@ -18,9 +18,9 @@
 // crawl source-stream adapter (node builtins are adapter tools); the shared
 // doc-repo metadata client is the MR 4a hexagon (injected built); ingest
 // arrives as the sibling module (still legacy until its own slice); the
-// in-process registry, the FIFO semaphore and the sweep latch stay in the
-// shim and arrive INJECTED (reserveConversion/releaseConversion/
-// acquireSlot/releaseSlot/slotStats/claimSweep). The env knobs (dlog,
+// in-process registry, the FIFO semaphore and the sweep latch live in the
+// domain runtime module and arrive INJECTED (reserveConversion/
+// releaseConversion/acquireSlot/releaseSlot/slotStats/claimSweep). The env knobs (dlog,
 // maxSourceBytes) are injected for the same reason. Every op on the port
 // THROWS — the keep-soft (non-fatal) semantics are carried HERE.
 
@@ -252,7 +252,7 @@ function createCrawlConversionService(deps) {
    * One-time sweep: jobs interrupted by a server restart are marked failed.
    * Called at startup or lazily on the first startConversion call. In-process
    * live runners are never touched (a restarted process has an empty
-   * registry by definition). The once-per-process latch is the shim's
+   * registry by definition). The once-per-process latch is the runtime's
    * (claimSweep — claimed BEFORE the await, the legacy shape).
    *
    * The record it writes is the ONE failed-record vocabulary

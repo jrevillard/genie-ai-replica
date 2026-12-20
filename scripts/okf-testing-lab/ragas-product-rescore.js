@@ -20,7 +20,7 @@ if (!repoId || !suiteKey || !runKey) {
 }
 
 (async () => {
-  const svc = require('/app/services/ragas-suite-service');
+  const svc = require('/app/src/host/composition').ragasSuiteService;
   const db = await dbService.getConnection();
   // Which judge will this actually use? The env pick resolves to the
   // sidecar's own default — print what that is so the run doc can be

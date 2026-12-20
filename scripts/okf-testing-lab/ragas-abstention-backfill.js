@@ -33,7 +33,7 @@ const COLLECTION = 'okf_head_test_runs';
 const SENTINEL = '[no relevant documents found]';
 
 // The authoritative rule — mirrors servedIsAbstention() in
-// components/okf-server/services/ragas-suite-service.js.
+// components/okf-server/src/domain/ragas/suite.js.
 //
 // The old code stamped the reason, which makes the repair precise:
 //   'answer contract'          → the flag came from the TEXT heuristic → recompute

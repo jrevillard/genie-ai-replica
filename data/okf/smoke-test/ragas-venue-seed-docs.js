@@ -44,7 +44,7 @@ const SEED_KEY_PREFIX = 'e2e-seed-';
 // instant keeps the seeded history stable across re-seeds (the purge in the
 // afterAll removes every prior seed first).
 const CREATED_AT = '2026-11-17T00:00:00.000Z';
-// The four default metrics (ragas-suite-service DEFAULT_METRICS) — all
+// The four default metrics (src/domain/ragas/suite.js DEFAULT_METRICS) — all
 // known to rescoreRun's filter, all left UNMEASURED (no judge has scored
 // this fixture).
 const METRICS = ['faithfulness', 'context_precision', 'context_recall', 'answer_relevancy'];
@@ -64,7 +64,7 @@ function suiteDoc(repoId) {
     repo_id: repoId,
     kind: 'ragas_suite',
     // The suite carries its OWN key the way saveSuite() writes it
-    // (ragas-suite-service) — deleteSuite's cascade removes by
+    // (src/domain/ragas/suite.js) — deleteSuite's cascade removes by
     // `d.suite_key == suiteKey`, so a suite doc without the field survives
     // every purge (found live: the first cascade left exactly this
     // orphan).

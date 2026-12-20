@@ -30,9 +30,9 @@ const path = require('path');
 const matter = require('gray-matter');
 const parserService = require('./src/host/composition').parserService;
 const conformanceService = require('./src/host/composition').conformanceService;
-const piiService = require('./services/pii-service');
-const ingestService = require('./services/ingest-service');
-const versionService = require('./services/version-service');
+const piiService = require('./src/host/composition').piiService;
+const ingestService = require('./src/host/composition').ingestService;
+const versionService = require('./src/host/composition').versionService;
 const repositoryService = require('./src/host/composition').repoService;
 const dbService = require('./shared-lib/db-connection-service');
 

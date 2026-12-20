@@ -40,6 +40,7 @@ jest.mock('../../src/host/chat/history/chat-history-service', () => {
     deleteConversation: jest.fn(),
     getConversationMessages: jest.fn(),
     addMessage: jest.fn(),
+    deleteMessage: jest.fn(),
     markMessagesAsRead: jest.fn(),
     findMessagesForQuery: jest.fn(),
     findOriginatingQuery: jest.fn(),
@@ -204,6 +205,10 @@ describe('Auth guard (DW-119)', () => {
     );
     // The client renders this body: a stored message must not read as empty.
     expect(response.body.messageCount).toBe(1);
+    // The stored first question's key rides the response: the client never
+    // posted that message itself, so a retry of the first failed exchange
+    // deletes its saved half through this id.
+    expect(response.body.initialMessageId).toBe('m-1');
   });
 
   it('should return 401 on GET /api/chat/folders without token', async () => {
@@ -288,6 +293,30 @@ describe('POST /api/chat/conversations/:conversationId/messages', () => {
 
     expect(response.status).toBe(404);
     expect(chatHistoryService.addMessage).not.toHaveBeenCalled();
+  });
+});
+
+// ============================================================
+// DELETE /api/chat/conversations/:conversationId/messages/:messageId
+// ============================================================
+describe('DELETE /api/chat/conversations/:conversationId/messages/:messageId', () => {
+  it('deletes one message for a caller with an edge on the conversation', async () => {
+    chatHistoryService.deleteMessage.mockResolvedValue({ conversationId: 'conv-1', messageId: 'm-1', deleted: true });
+
+    const response = await authDelete('/api/chat/conversations/conv-1/messages/m-1');
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ conversationId: 'conv-1', messageId: 'm-1', deleted: true });
+    expect(chatHistoryService.deleteMessage).toHaveBeenCalledWith('conv-1', 'm-1', mockUser._key);
+  });
+
+  it('answers 404 and deletes nothing when the caller has no edge', async () => {
+    const { NotFoundError } = require('../../src/domain/errors');
+    chatHistoryService.deleteMessage.mockRejectedValue(new NotFoundError('Conversation conv-1 not found'));
+
+    const response = await authDelete('/api/chat/conversations/conv-1/messages/m-1');
+
+    expect(response.status).toBe(404);
   });
 });
 

@@ -53,6 +53,15 @@ void main() {
       // TODO
     });
 
+    // Delete one saved message
+    //
+    // Removes one saved message of the conversation (and the rows that hang off it). Idempotent: an already-gone message answers deleted=false. The caller must hold an edge on the conversation. 
+    //
+    //Future apiChatConversationsConversationIdMessagesMessageIdDelete(String conversationId, String messageId) async
+    test('test apiChatConversationsConversationIdMessagesMessageIdDelete', () async {
+      // TODO
+    });
+
     // Add message to conversation
     //
     // Adds a new message to a conversation

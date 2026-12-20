@@ -570,6 +570,29 @@ class ChatHistoryService {
   }
 
   /**
+   * Delete ONE saved message of a conversation (the stale half of a retried
+   * turn). The caller must hold an edge on the conversation; the
+   * (conversation, message) pair is the guard, so a foreign message id
+   * deletes nothing. Idempotent: an already-gone message reports
+   * deleted=false, and the caller's re-ask never depends on this succeeding.
+   * @param {String} conversationId - Conversation ID
+   * @param {String} messageId - The saved message's key
+   * @param {String} userKey - Caller's ArangoDB user key
+   * @returns {Promise<Object>} { conversationId, messageId, deleted }
+   */
+  async deleteMessage(conversationId, messageId, userKey) {
+    try {
+      await this.assertConversationAccess(conversationId, userKey);
+      const removed = await this.conversationStore.deleteMessageGraph(conversationId, messageId);
+      logger.info(`Message ${messageId} of conversation ${conversationId} deleted: ${removed > 0}`);
+      return { conversationId, messageId, deleted: removed > 0 };
+    } catch (error) {
+      logger.error(`Error deleting message ${messageId} of conversation ${conversationId}:`, error);
+      throw error;
+    }
+  }
+
+  /**
    * Find messages related to a specific query, enforcing ownership.
    * @param {String} queryId - Query ID
    * @param {String} userId - Caller userId (iss_sub) for ownership validation

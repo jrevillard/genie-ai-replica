@@ -574,7 +574,9 @@ export function isStorableTurn(message) {
   // transient (never persisted). Its queryId arrives with the pause now,
   // so without this guard a save would store the truncated text as if it
   // were final. The decision deletes the pause and the resumed answer
-  // becomes storable on its own.
+  // becomes storable on its own. A retry keeping the original saved pair
+  // as the server-side fallback must not save its replacement beside it.
+  if (Array.isArray(message._staleHalves) && message._staleHalves.length) return false;
   if (message.agentPause) return false;
   return message.sender === 'user' || (message.sender === 'bot' && message.queryId);
 }
@@ -807,6 +809,13 @@ function streamHandlers({ commit, state, dispatch }, targetOf, ownsConversation 
         const conversationId = resolvedTarget._staleConversationId ?? state.conversations[state.openId].conversationId;
         delete resolvedTarget._staleHalves;
         delete resolvedTarget._staleConversationId;
+        const list = state.conversations[state.openId].messages;
+        for (let i = list.indexOf(resolvedTarget) - 1; i >= 0; i--) {
+          if (list[i] && list[i].sender === 'user') {
+            delete list[i]._staleHalves;
+            break;
+          }
+        }
         deleteStaleSavedHalves(halves, conversationId);
       }
       // The answer is complete either way; only its language is affected,

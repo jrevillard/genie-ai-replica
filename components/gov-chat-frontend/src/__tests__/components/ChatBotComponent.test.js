@@ -2440,6 +2440,25 @@ describe('ChatBotComponent', () => {
       expect(chatHistoryService.deleteMessage).toHaveBeenCalledWith('conv-1', 'm-b');
     });
 
+    it('an onDone without queryId keeps the saved halves on the server', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      const chatHistoryService = require('../../services/chatHistoryService');
+      chatHistoryService.deleteMessage.mockClear().mockResolvedValue({ deleted: true });
+      vm.$store.commit('conversation/setConversationId', 'conv-1');
+      vm.$store.commit('conversation/setMessages', [
+        { sender: 'user', content: 'saved question', isSaved: true, serverId: 'm-u' },
+        { sender: 'bot', content: '', _query: 'saved question', isError: true, isSaved: true, serverId: 'm-b' }
+      ]);
+
+      await vm.retryAnswer(1);
+      capturedCallbacks.onDone({});
+      await flushPromises();
+      await flushPromises();
+
+      expect(chatHistoryService.deleteMessage).not.toHaveBeenCalled();
+    });
+
     it('an undecidable pause followed by done keeps the saved halves on the server', async () => {
       const wrapper = createChatBotWrapper();
       const vm = wrapper.vm;
@@ -2674,6 +2693,10 @@ describe('ChatBotComponent', () => {
       await vm.$nextTick();
       await flushPromises();
       expect(chatHistoryService.deleteMessage).not.toHaveBeenCalled();
+      const { isStorableTurn } = require('../../store/modules/conversation.js');
+      expect(isStorableTurn(vm.openMessages[0])).toBe(false);
+      expect(isStorableTurn(vm.openMessages[1])).toBe(false);
+      expect(vm.openMessages.slice(2).filter(isStorableTurn)).toHaveLength(2);
 
       vm.$store.dispatch('conversation/decideAgentPause', {
         queryId: 'q-p',
@@ -2693,6 +2716,7 @@ describe('ChatBotComponent', () => {
       expect(resumed.isError).toBeFalsy();
       expect(resumed.content).toBe('resumed answer');
       expect(vm.$store.state.conversation.conversations.open.isStreaming).toBe(false);
+      expect(vm.openMessages.filter(isStorableTurn).length).toBeGreaterThan(0);
       expect(chatHistoryService.deleteMessage).toHaveBeenCalledWith('conv-1', 'm-u');
       expect(chatHistoryService.deleteMessage).toHaveBeenCalledWith('conv-1', 'm-b');
     });

@@ -159,14 +159,23 @@ class _RestoredNonStreamingFailingMockClient extends ChatbotMockClient {
   _RestoredNonStreamingFailingMockClient(
     super.tree, {
     super.conversationMessages,
+    this.status = 500,
+    this.body = const <String, dynamic>{'message': 'boom'},
   });
 
+  final int status;
+  final Map<String, dynamic> body;
   final List<String> messageBodies = [];
+  final List<String> deletedPaths = [];
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     if (request.method == 'POST' && request.url.path.endsWith('/api/queries')) {
-      return httpResponseJson(<String, dynamic>{'message': 'boom'}, 500);
+      return httpResponseJson(body, status);
+    }
+    if (request.method == 'DELETE' && request.url.path.contains('/messages/')) {
+      deletedPaths.add(request.url.path);
+      return httpResponseJson(<String, dynamic>{'deleted': true}, 200);
     }
     if (request.method == 'POST' && request.url.path.contains('/messages')) {
       messageBodies.add((request as http.Request).body);
@@ -1293,6 +1302,62 @@ void main() {
           },
           {'_key': 'u-2', 'sender': 'user', 'content': 'later question'},
           {'_key': 'a-2', 'sender': 'assistant', 'content': 'later answer'},
+        ],
+      );
+      final chatKey = GlobalKey<ChatBotComponentState>();
+      usePhoneSurface(tester);
+      mockChatbotConfigAsset(tester, config);
+      await pumpChatBot(
+        tester,
+        mock,
+        chatKey: chatKey,
+        queriesApi: QueriesApi(ApiClient()..client = mock),
+      );
+      await chatKey.currentState!.loadConversation('conv-1');
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(
+        find.text('Retry'),
+        -120,
+        scrollable: find.byType(Scrollable).first,
+        maxScrolls: 100,
+      );
+      await tester.pump();
+      await tapRetry(tester);
+      await tester.pumpAndSettle();
+
+      final messages = chatKey.currentState!.messages;
+      final retriedQuestion = messages.firstWhere(
+        (m) => m['content'] == 'failed old question',
+      );
+      final laterQuestion = messages.firstWhere(
+        (m) => m['content'] == 'later question',
+      );
+      expect(retriedQuestion['isError'], isTrue);
+      expect(laterQuestion['isError'], isNot(isTrue));
+      expect(mock.deletedPaths, isEmpty);
+
+      await chatKey.currentState!.saveConversation();
+      await tester.pumpAndSettle();
+      expect(mock.messageBodies, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'a non-streaming retry without a queryId keeps the saved halves',
+    (tester) async {
+      final mock = _RestoredNonStreamingFailingMockClient(
+        tree,
+        status: 200,
+        body: const <String, dynamic>{'response': 'the new answer'},
+        conversationMessages: const [
+          {'_key': 'u-1', 'sender': 'user', 'content': 'saved question'},
+          {
+            '_key': 'a-1',
+            'sender': 'assistant',
+            'content': 'partial answer',
+            'metadata': {'answer_interrupted': true},
+          },
         ],
       );
       final chatKey = GlobalKey<ChatBotComponentState>();

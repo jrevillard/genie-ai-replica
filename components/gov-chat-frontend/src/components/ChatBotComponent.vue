@@ -3070,6 +3070,7 @@ export default {
         translationFailed: false
       };
       if (staleHalves.length) {
+        userMessage._staleHalves = staleHalves;
         botMessage._staleHalves = staleHalves;
         if (options.staleConversationId) botMessage._staleConversationId = options.staleConversationId;
       }

@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:genie_ai_mobile/components/chat/chatbot_component.dart';
 import 'package:http/http.dart' as http;
+import 'package:openapi/api.dart';
 
 import '../helpers/chatbot_harness.dart';
 
@@ -167,6 +168,52 @@ class _RetryDeletingMockClient extends _RetryStreamMockClient {
   }
 }
 
+/// The non-streaming queries mock: the harness's restore mock plus a
+/// configurable /api/queries answer (a backend failure by default) — the
+/// fallback lane's request, captured so the re-ask's wire is asserted.
+class _NonStreamingQueryMockClient extends ChatbotMockClient {
+  _NonStreamingQueryMockClient(
+    super.tree, {
+    super.conversationMessages,
+    this.status = 500,
+    this.body = const <String, dynamic>{'message': 'boom'},
+  });
+
+  final int status;
+  final Map<String, dynamic> body;
+  final List<String> queryBodies = [];
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.method == 'POST' && request.url.path.endsWith('/api/queries')) {
+      queryBodies.add((request as http.Request).body);
+      return httpResponseJson(body, status);
+    }
+    return super.send(request);
+  }
+}
+
+/// Holds a non-streaming request open until the test releases it, then
+/// answers [onRelease] — the in-flight window a transcript reset can
+/// happen inside.
+class _HeldNonStreamingMockClient extends QuickHelpTreeMockClient {
+  _HeldNonStreamingMockClient(super.tree, {required this.onRelease});
+
+  final http.StreamedResponse Function() onRelease;
+  final Completer<void> requestSeen = Completer<void>();
+  final Completer<void> release = Completer<void>();
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.method == 'POST' && request.url.path.endsWith('/api/queries')) {
+      if (!requestSeen.isCompleted) requestSeen.complete();
+      await release.future;
+      return onRelease();
+    }
+    return super.send(request);
+  }
+}
+
 /// The saved interrupted pair the deletion scenarios load: the question
 /// and the partial answer carrying the #2857 marker, with the server keys
 /// a retry deletes by.
@@ -279,6 +326,17 @@ void main() {
   Future<void> tapRetry(WidgetTester tester) async {
     await tester.tap(find.text('Retry'));
     await tester.pump();
+    await tester.pump();
+  }
+
+  /// Resets the chat while a non-streaming request is in flight. The
+  /// loading spinner keeps animating, so the confirm dialog opens without
+  /// pumpAndSettle.
+  Future<void> discardWhileBusy(WidgetTester tester) async {
+    await tester.tap(find.byIcon(Icons.add_circle_outline));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('Discard & New'));
     await tester.pump();
   }
 
@@ -416,6 +474,199 @@ void main() {
         find.text('The partial answer the stream delivered.'),
         findsNothing,
       );
+    },
+  );
+
+  testWidgets(
+    'a failed non-streaming retry inserts an errored answer with Retry',
+    (tester) async {
+      final mock = _NonStreamingQueryMockClient(
+        tree,
+        conversationMessages: const [
+          {'sender': 'user', 'content': 'permit question'},
+          {
+            'sender': 'assistant',
+            'content': 'The partial answer the stream delivered.',
+            'metadata': {'answer_interrupted': true},
+          },
+        ],
+      );
+      final chatKey = GlobalKey<ChatBotComponentState>();
+      usePhoneSurface(tester);
+      mockChatbotConfigAsset(tester, config);
+      await pumpChatBot(
+        tester,
+        mock,
+        chatKey: chatKey,
+        queriesApi: QueriesApi(ApiClient()..client = mock),
+      );
+
+      await chatKey.currentState!.loadConversation('conv-1');
+      await tester.pumpAndSettle();
+      expect(find.text('Retry'), findsOneWidget);
+
+      // No streaming client is configured: the re-ask rides the
+      // non-streaming POST and the backend fails it.
+      await tapRetry(tester);
+      await tester.pumpAndSettle();
+
+      expect(mock.queryBodies, hasLength(1));
+      final reask = jsonDecode(mock.queryBodies.single) as Map<String, dynamic>;
+      expect(reask['userQuestion'], 'permit question');
+      final reaskMessages = reask['messages'] as List<dynamic>;
+      expect(reaskMessages.last['content'], 'permit question');
+      final messages = chatKey.currentState!.messages;
+      expect(messages.last['role'], 'assistant');
+      expect(messages.last['isError'], isTrue);
+      expect(messages.last['errorKey'], 'chatbot.processingError');
+      expect(find.text('Error processing your request.'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.byKey(const ValueKey('streaming-indicator')), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'a failed first non-streaming send inserts an errored answer with Retry',
+    (tester) async {
+      final mock = _NonStreamingQueryMockClient(tree);
+      final chatKey = GlobalKey<ChatBotComponentState>();
+      usePhoneSurface(tester);
+      mockChatbotConfigAsset(tester, config);
+      await pumpChatBot(
+        tester,
+        mock,
+        chatKey: chatKey,
+        queriesApi: QueriesApi(ApiClient()..client = mock),
+      );
+      await sendQuestion(tester, 'permit question');
+      await tester.pumpAndSettle();
+
+      final messages = chatKey.currentState!.messages;
+      expect(messages.last['role'], 'assistant');
+      expect(messages.last['isError'], isTrue);
+      expect(find.text('Error processing your request.'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.byKey(const ValueKey('streaming-indicator')), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'a late non-streaming failure does not land in a replaced transcript',
+    (tester) async {
+      final mock = _HeldNonStreamingMockClient(
+        tree,
+        onRelease: () =>
+            httpResponseJson(<String, dynamic>{'message': 'boom'}, 500),
+      );
+      final chatKey = GlobalKey<ChatBotComponentState>();
+      usePhoneSurface(tester);
+      mockChatbotConfigAsset(tester, config);
+      await pumpChatBot(
+        tester,
+        mock,
+        chatKey: chatKey,
+        queriesApi: QueriesApi(ApiClient()..client = mock),
+      );
+      await sendQuestion(tester, 'permit question');
+      await mock.requestSeen.future;
+
+      await discardWhileBusy(tester);
+
+      mock.release.complete();
+      await tester.pumpAndSettle();
+
+      final messages = chatKey.currentState!.messages;
+      expect(
+        messages.where((m) => m['role'] == 'assistant' && m['isError'] == true),
+        isEmpty,
+      );
+      expect(find.text('Error processing your request.'), findsNothing);
+      expect(find.text('Retry'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'a late non-streaming success does not land in a replaced transcript',
+    (tester) async {
+      final mock = _HeldNonStreamingMockClient(
+        tree,
+        onRelease: () => httpResponseJson(<String, dynamic>{
+          'queryId': 'q-late',
+          'response': 'Late answer',
+          'metadata': <String, dynamic>{
+            'sources': <dynamic>[
+              {'id': 'doc-late', 'title': 'Late doc'},
+            ],
+          },
+        }, 201),
+      );
+      final chatKey = GlobalKey<ChatBotComponentState>();
+      final relatedUpdates = <List<dynamic>>[];
+      usePhoneSurface(tester);
+      mockChatbotConfigAsset(tester, config);
+      await pumpChatBot(
+        tester,
+        mock,
+        chatKey: chatKey,
+        queriesApi: QueriesApi(ApiClient()..client = mock),
+        onRelatedDocumentsUpdate: relatedUpdates.add,
+      );
+      await sendQuestion(tester, 'permit question');
+      await mock.requestSeen.future;
+
+      await discardWhileBusy(tester);
+      final int updatesAfterReset = relatedUpdates.length;
+
+      mock.release.complete();
+      await tester.pumpAndSettle();
+
+      expect(find.text('Late answer'), findsNothing);
+      expect(
+        chatKey.currentState!.messages.where(
+          (m) => m['content'] == 'Late answer',
+        ),
+        isEmpty,
+      );
+      expect(relatedUpdates.length, updatesAfterReset);
+      expect(
+        relatedUpdates
+            .expand((docs) => docs)
+            .where((d) => d is Map && d['id'] == 'doc-late'),
+        isEmpty,
+      );
+    },
+  );
+
+  testWidgets(
+    'a callback failure after the non-streaming answer commits adds no error bubble',
+    (tester) async {
+      final mock = _NonStreamingQueryMockClient(
+        tree,
+        status: 201,
+        body: <String, dynamic>{
+          'queryId': 'q-1',
+          'response': 'Answer text',
+          'metadata': <String, dynamic>{'sources': <dynamic>[]},
+        },
+      );
+      final chatKey = GlobalKey<ChatBotComponentState>();
+      usePhoneSurface(tester);
+      mockChatbotConfigAsset(tester, config);
+      await pumpChatBot(
+        tester,
+        mock,
+        chatKey: chatKey,
+        queriesApi: QueriesApi(ApiClient()..client = mock),
+        onRelatedDocumentsUpdate: (_) => throw StateError('parent failed'),
+      );
+      await sendQuestion(tester, 'permit question');
+      await tester.pumpAndSettle();
+
+      expect(find.text('Answer text'), findsOneWidget);
+      expect(find.text('Error processing your request.'), findsNothing);
+      expect(find.text('Retry'), findsNothing);
+      final messages = chatKey.currentState!.messages;
+      expect(messages.where((m) => m['isError'] == true), isEmpty);
     },
   );
 

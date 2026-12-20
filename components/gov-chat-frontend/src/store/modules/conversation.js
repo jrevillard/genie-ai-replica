@@ -976,12 +976,7 @@ const actions = {
     // in flight) and read by every frame after: writing to `.at(-1)` would
     // land the resumed answer on a turn started after the tap (#2922).
     let turnTarget = null;
-    let ownsDecision = false;
-    const handlers = streamHandlers(
-      { commit, state, dispatch },
-      () => turnTarget,
-      () => ownsDecision
-    );
+    const handlers = streamHandlers({ commit, state, dispatch }, () => turnTarget);
     const controller = chatbotService.submitDecisionStream(queryId, pauseId, decision, {
       ...handlers,
       onAccepted: () => {
@@ -990,9 +985,6 @@ const actions = {
         // lookup is keyed on.
         const entry = state.conversations[state.openId];
         turnTarget = pauseHolder(entry.messages, pauseId);
-        // The resumed run owns the conversation state unless a newer turn
-        // is still streaming beside it.
-        ownsDecision = turnTarget !== null && !entry.messages.some((m) => m !== turnTarget && m && m.isStreaming);
         commit('beginAgentResume', pauseId);
         commit('resetAgentActivity');
         activeStreamTarget = turnTarget;

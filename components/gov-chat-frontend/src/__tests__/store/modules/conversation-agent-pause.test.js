@@ -1006,7 +1006,8 @@ describe('conversation store — agent pause', () => {
     });
   });
 
-  describe('the abandoned pause', () => {    it('a resumed paused turn stays non-storable until its done succeeds', async () => {
+  describe('the abandoned pause', () => {
+    it('a resumed paused turn stays non-storable until its done succeeds', async () => {
       const store = createStoreWithConversation();
       await startPausedTurn(store);
       const messages = store.state.conversation.conversations[store.state.conversation.openId].messages;

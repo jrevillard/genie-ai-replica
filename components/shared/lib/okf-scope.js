@@ -8,9 +8,10 @@
 // role-granted callers as scope-less.
 'use strict';
 
-// Frozen: the barrel re-exports this array, and every parser in the process
-// closes over it - a consumer that mutated it would widen the scope grammar
-// for the whole deployment while okf-server's own copy stayed strict.
+// Frozen: the barrel re-exports this array, and this module's parsers (plus
+// every importer) close over it - a consumer that mutated it would widen the
+// grammar for them while okf-server's scope-grammar.js keeps its own copy and
+// stays strict.
 const LEVELS = Object.freeze(['read', 'admin']);
 
 /**

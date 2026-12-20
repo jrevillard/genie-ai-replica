@@ -126,6 +126,10 @@ test('dropGraphCascade answers false for an already-gone graph, and rethrows any
   const gone = fakeDb({ routeError: { errorNum: 1924, code: 404, message: 'graph not found' } });
   const store = createGraphRetractStore({ getDb: async () => gone });
   await expect(store.dropGraphCascade('g')).resolves.toBe(false);
+  // some drivers/proxies report errorNum as a numeric STRING - classified too
+  const goneStr = fakeDb({ routeError: { errorNum: '1924', code: 404, message: 'graph not found' } });
+  const storeStr = createGraphRetractStore({ getDb: async () => goneStr });
+  await expect(storeStr.dropGraphCascade('g')).resolves.toBe(false);
   const locked = fakeDb({ routeError: { errorNum: 1205, message: 'locked' } });
   const store2 = createGraphRetractStore({ getDb: async () => locked });
   await expect(store2.dropGraphCascade('g')).rejects.toMatchObject({ errorNum: 1205 });

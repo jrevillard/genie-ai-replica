@@ -379,6 +379,9 @@ module.exports = (queryService) => {
    *                       type: string
    *                     content:
    *                       type: string
+   *               userQuestion:
+   *                 type: string
+   *                 description: Visible text of the last user turn, when messages carries a different (hidden) prompt
    *               context:
    *                 $ref: '#/components/schemas/QueryContext'
    *     responses:
@@ -1310,6 +1313,9 @@ module.exports = (queryService) => {
    *                     content:
    *                       type: string
    *                 description: Full conversation history (required for conversation mode)
+   *               userQuestion:
+   *                 type: string
+   *                 description: Visible text of the last user turn, when messages carries a different (hidden) prompt
    *               context:
    *                 $ref: '#/components/schemas/QueryContext'
    *               contextOption:

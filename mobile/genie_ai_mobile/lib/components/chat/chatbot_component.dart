@@ -1554,16 +1554,21 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       return {'role': m['role'], 'content': m['actualContent'] ?? m['content']};
     }).toList();
 
+    // The visible text of the last user turn: the backend records it as the
+    // query text (pickUserText prefers userQuestion over the messages tail,
+    // which carries the hidden prompt for a Quick Help card).
+    final String userQuestion = text.trim();
     if (_canStream) {
-      _sendStreaming(sessionId, messagesForApi);
+      _sendStreaming(sessionId, messagesForApi, userQuestion);
     } else {
-      _sendNonStreaming(sessionId, messagesForApi);
+      _sendNonStreaming(sessionId, messagesForApi, userQuestion);
     }
   }
 
   void _sendStreaming(
     String sessionId,
     List<Map<String, dynamic>> messagesForApi,
+    String userQuestion,
   ) async {
     // Abandon any previous turn before starting a new one: its request is
     // aborted (not only unsubscribed) so it cannot stream into nobody.
@@ -1583,6 +1588,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
           'sessionId': sessionId,
           if (_currentConversationId != null)
             'conversationId': _currentConversationId,
+          'userQuestion': userQuestion,
           if (facts.hasContext) ...{
             'messages': messagesForApi,
             'context': {
@@ -2370,6 +2376,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   void _sendNonStreaming(
     String sessionId,
     List<Map<String, dynamic>> messagesForApi,
+    String userQuestion,
   ) async {
     try {
       final queriesApi = ref.read(queriesApiProvider);
@@ -2377,6 +2384,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       final facts = _wireScopeFacts;
       final request = ApiQueriesPostRequest(
         sessionId: sessionId,
+        userQuestion: userQuestion,
         messages: messagesForApi
             .map(
               (m) => ApiQueriesPostRequestMessagesInner(

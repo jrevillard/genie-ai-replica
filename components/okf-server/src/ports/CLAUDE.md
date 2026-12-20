@@ -31,13 +31,10 @@ assertPort(store, 'audit-store', PORT_MEMBERS);
 ```
 
 The gate (`__tests__/architecture.test.js`, test `PORT_MEMBERS`) fails on a
-port without a non-empty `PORT_MEMBERS` export or an `assertPort` call that
-names a port with an inline list. `assertPort` lives in `src/domain/` (the
+port without a non-empty `PORT_MEMBERS` declaration or an `assertPort` call
+that names a port with an inline list. `assertPort` lives in `src/domain/` (the
 domain owns the check); the `*-deps` mini-contracts assert a different object
 and label themselves `<port>-deps`, so they are exempt from the port rule.
-
-Each `src/ports/*.js` file is one port; the gate enforces its non-empty
-`PORT_MEMBERS` declaration.
 
 ## Adding a port
 

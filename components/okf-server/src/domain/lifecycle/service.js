@@ -1030,19 +1030,27 @@ function createLifecycle({
             //    edits the tags either via the chip UI or directly in the
             //    index.md YAML center pane; both routes persist to
             //    okf_repositories.frontmatter via the same write-through.
-            if (supplied) {
-              const topicCount = Array.isArray(supplied.topic) ? supplied.topic.length : 0;
-              const forbiddenCount = Array.isArray(supplied.forbidden) ? supplied.forbidden.length : 0;
+            //    ONE policy for both sources: a curator-supplied set and an
+            //    LLM-suggested one answer the same floor (#3014).
+            const assertRoutingFloors = (fm, remedy) => {
+              const topicCount = Array.isArray(fm.topic) ? fm.topic.length : 0;
+              const forbiddenCount = Array.isArray(fm.forbidden) ? fm.forbidden.length : 0;
               if (topicCount < 3 || forbiddenCount < 1) {
                 throw new LifecycleError(
                   'FRONTMATTER_REQUIRED',
                   'Frontmatter gate failed: need ≥3 topic, ≥1 forbidden ' +
                     `(have topic=${topicCount}, forbidden=${forbiddenCount}). ` +
-                    'Open the repo in the editor and add frontmatter to the index.md YAML ' +
-                    'before publish.',
+                    remedy,
                   409
                 );
               }
+              return { topicCount, forbiddenCount };
+            };
+            if (supplied) {
+              const { topicCount, forbiddenCount } = assertRoutingFloors(
+                supplied,
+                'Open the repo in the editor and add frontmatter to the index.md YAML before publish.'
+              );
               // 3. Write-through to okf_repositories.frontmatter (canonical
               //    store) — sets updated_at + updated_by. The retriever reads
               //    this on the next query; the index.md YAML is the curator's
@@ -1109,6 +1117,13 @@ function createLifecycle({
                   503
                 );
               }
+              // The floors are checked BEFORE validation spends LLM/TEI
+              // budget: an under-filled set is knowable from the counts, and
+              // validating it first let a validation verdict mask the floor.
+              assertRoutingFloors(
+                suggested,
+                'Open the repo in the editor and complete the index.md YAML before publish.'
+              );
               let validation;
               try {
                 const validationBudgetMs = Math.max(
@@ -1193,22 +1208,6 @@ function createLifecycle({
                     ' inconsistencies) — curator must review before publish. ' +
                     'Open the repo in the editor and approve the LLM-suggested ' +
                     'frontmatter in the index.md YAML.',
-                  409
-                );
-              }
-              // The same routing floors the SUPPLIED branch enforces apply to
-              // the LLM's set before it is pre-approved (#3014): validation
-              // only judges the tags it was given, so an under-filled
-              // suggestion ({topic: [], forbidden: []}) validated "true" and
-              // was written, bypassing the gate a curator-supplied set hits.
-              const suggestedTopicCount = Array.isArray(suggested.topic) ? suggested.topic.length : 0;
-              const suggestedForbiddenCount = Array.isArray(suggested.forbidden) ? suggested.forbidden.length : 0;
-              if (suggestedTopicCount < 3 || suggestedForbiddenCount < 1) {
-                throw new LifecycleError(
-                  'FRONTMATTER_REQUIRED',
-                  'Frontmatter gate failed: need ≥3 topic, ≥1 forbidden ' +
-                    `(auto-suggested topic=${suggestedTopicCount}, forbidden=${suggestedForbiddenCount}). ` +
-                    'Open the repo in the editor and complete the index.md YAML before publish.',
                   409
                 );
               }

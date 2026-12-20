@@ -1082,6 +1082,7 @@ function createFrontmatterService(deps) {
   }
 
   async function suggestTags(repoId, _opts = {}) {
+    _opts = _opts || {}; // a caller passing null used to be ignored; now it is read
     return withSpan('okf.frontmatter.suggest', async (span) => {
       span.setAttribute('okf.repo_id', repoId);
       // #3005: a caller may cap the sample (the migration script asks for 20).

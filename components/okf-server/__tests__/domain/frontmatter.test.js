@@ -279,6 +279,13 @@ describe('suggestTags', () => {
     expect(store.sampleConceptsByLabel).toHaveBeenCalledWith('repo-ncd', 2);
   });
 
+  test('a null options argument is treated as no options', async () => {
+    const store = seededStore();
+    const svc = createFrontmatterService(makeDeps({ store }));
+    await expect(svc.suggestTags('repo-ncd', null)).resolves.toMatchObject({ topic: expect.any(Array) });
+    expect(store.sampleConceptsByLabel).toHaveBeenCalledWith('repo-ncd', 4);
+  });
+
   test('an unusable sampleN option falls back to the deployment value (#3005)', async () => {
     const store = seededStore();
     const svc = createFrontmatterService(makeDeps({ store }));

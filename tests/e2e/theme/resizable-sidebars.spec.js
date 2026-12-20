@@ -563,13 +563,16 @@ test.describe('Resizable sidebars behind one handle', () => {
     // reads neither it nor any other late request. Each thing it reads
     // waits for itself below.
     await page.reload({ waitUntil: 'load', timeout: 30000 });
+    // The app is up before anything is read from it: `load` says the
+    // document arrived, not that main.js ran, and the adoption pin below
+    // reads a boot-time attribute.
+    await page.waitForSelector('[data-test-id="nav-right"] [data-test-id^="nav-icon-btn-"]', { timeout: 15000 });
     // The adoption pin (#1891): a deployment whose VUE_APP_AVAILABLE_LOCALES
     // whitelist drops 'fr' silently falls back to 'en', whose shorter
     // tooltips render — the overflow assert below would then measure
     // English geometry and pass vacuously, the exact hole #1874 closed in
     // welcome-banner. Prove the seed landed before measuring against it.
     await assertAdoptedLocale(page, 'french tooltip overflow', 'fr');
-    await page.waitForSelector('[data-test-id="nav-right"] [data-test-id^="nav-icon-btn-"]', { timeout: 15000 });
     // The tooltip labels are laid out by now, so the reach measured below
     // is the label's own — the overflow claim is about its width.
     await waitForFontsLoaded(page);

@@ -179,9 +179,9 @@ const AGENT_PAUSE_CARD = '[data-testid="agent-pause-card"]';
  * page's fetch to ADD the key to the outgoing stream POST's JSON body. Only
  * the outgoing request is touched: no route interception, no fulfillment,
  * every response passes through the app's own path untouched (the venue
- * premise the round-trip spec runs under). The wrapper is installed for the
- * page's lifetime — a spec that also sends plain questions sends them with
- * plain `sendMessage` BEFORE installing it.
+ * premise the round-trip spec runs under). The wrapper is ONE-SHOT: it
+ * restores the page's fetch on the first stream POST it rewrites, so a later
+ * plain `sendMessage` in the same page never inherits the plan.
  *
  * The wrapper matches the stream endpoint by path, so the decision POST
  * (a different URL, whose resume replays the stored plan) never carries a
@@ -196,12 +196,18 @@ async function sendMessageWithPlan(page, message, plan) {
   // and cannot close over Node scope): parse the outgoing JSON body, add
   // the key, re-stringify. The evaluator argument carries the endpoint path
   // and the plan — the same literals the Node side uses.
+  //
+  // The wrapper is ONE-SHOT: it restores `window.fetch` as it rewrites the
+  // first stream POST, so a later plain send in the same page can never
+  // inherit this plan (a leaked plan makes the backend route the plain turn
+  // into a pipeline it was never asked for).
   await page.evaluate(
     ({ streamPath, plan: planName }) => {
       const originalFetch = window.fetch.bind(window);
       window.fetch = (input, init) => {
         const url = typeof input === 'string' ? input : input && input.url;
         if (typeof url === 'string' && url.includes(streamPath) && init && typeof init.body === 'string') {
+          window.fetch = originalFetch;
           const parsed = JSON.parse(init.body);
           init = { ...init, body: JSON.stringify({ ...parsed, plan: planName }) };
         }
@@ -267,9 +273,22 @@ async function clickAgentPauseOption(page, index, options = {}) {
  *    `streaming-indicator` element exists only while the answer is
  *    still EMPTY), so the flag is read from the store the component
  *    renders from.
+ *
+ * @param {object} [options]
+ * @param {number} [options.timeout] - the hard bound in ms
+ * @param {number} [options.sinceCount] - the bot bubble count read BEFORE
+ *   the send: the wait then first requires one more bubble, the new turn's
+ *   own, before reading the last one
  */
 async function waitForBotResponse(page, options = {}) {
   const timeout = options.timeout || 60000;
+
+  if (options.sinceCount !== undefined) {
+    // The turn's OWN bubble first: the last-bubble read below can pass on the
+    // previous turn's bubble while the new placeholder has not mounted yet,
+    // and a reader right after would then read the empty placeholder.
+    await expect(page.locator(BOT_BUBBLE)).toHaveCount(options.sinceCount + 1, { timeout });
+  }
 
   await expect(page.locator(BOT_BUBBLE).last()).toContainText(/\S/, { timeout });
 
@@ -286,6 +305,10 @@ async function waitForBotResponse(page, options = {}) {
  *   before it, ...
  * @returns {Promise<string>} the bubble's trimmed text ('' when absent)
  */
+async function botBubbleCount(page) {
+  return page.locator(BOT_BUBBLE).count();
+}
+
 async function botBubbleTextAt(page, indexFromEnd) {
   const botMessages = page.locator(BOT_BUBBLE);
   const count = await botMessages.count();
@@ -764,6 +787,7 @@ module.exports = {
   waitForAgentPause,
   clickAgentPauseOption,
   waitForBotResponse,
+  botBubbleCount,
   botBubbleTextAt,
   waitForBotMessage,
   sseBody,

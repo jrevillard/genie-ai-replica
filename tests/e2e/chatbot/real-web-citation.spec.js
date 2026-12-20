@@ -50,6 +50,18 @@ test.describe('Chatbot — a real answer cites the web through the real agent ch
       timeout: 45000
     });
 
+    // The card list starts COLLAPSED for an ungrounded answer (#2366: no
+    // library document backs it), so the section being visible is not the
+    // cards being visible. The question is chosen to be unanswerable from
+    // the corpus, so the collapsed state is this spec's premise: it is
+    // asserted, then the toggle is the user's door that opens it.
+    const toggle = page.locator('[data-testid="answer-sources-toggle"]');
+    await expect(toggle, 'the sources list is collapsed for an ungrounded answer').toHaveAttribute(
+      'aria-expanded',
+      'false'
+    );
+    await toggle.click();
+
     // At least one projected source card renders. The card set is
     // handle-resolved; the count is not pinned to one — the agent may cite
     // corpus documents beside the web rows, and SearXNG's engines vary per

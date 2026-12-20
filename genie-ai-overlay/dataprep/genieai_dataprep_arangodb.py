@@ -5301,8 +5301,9 @@ class GenieArangoDataprep(OpeaArangoDataprep):
                 # The per-batch surface (#2844 requirement 4): an embed-cap
                 # rejection renders classified (class + cap + measured) in the
                 # WARN row, so PARTIAL failures are diagnosable too — not just
-                # the all-batches-failed refusal. The body goes through the
-                # SAME aggregation the per-doc retry path uses
+                # the all-batches-failed refusal. Unclassified errors render
+                # verbatim (behavior-preserving passthrough). The body goes
+                # through the SAME aggregation the per-doc retry path uses
                 # (_overflow_message_from_exc): str() drops openai/httpx
                 # exception bodies, and without it exactly those shapes keep
                 # rendering unclassified here. Unclassified errors render the

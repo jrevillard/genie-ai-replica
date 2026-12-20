@@ -31,10 +31,13 @@ describe('adapters/doc-repo producer-source', () => {
     const { authedAxios, store } = make();
     authedAxios.patch.mockResolvedValue({});
     await store.patchFileMeta('f 1/x', { okf_repo_id: 'r1' });
-    const [url, body, config] = authedAxios.patch.mock.calls[0];
-    expect(url).toBe('http://doc-repo:3001/api/files/f%201%2Fx');
-    expect(body).toEqual({ okf_repo_id: 'r1' });
-    expect(config.timeout).toBe(10000);
+    expect(authedAxios.patch).toHaveBeenCalledWith(
+      'http://doc-repo:3001/api/files/f%201%2Fx',
+      { okf_repo_id: 'r1' },
+      {
+        timeout: 10000
+      }
+    );
   });
 
   test('downloadBuffer concatenates the stream under the cap', async () => {
@@ -48,19 +51,23 @@ describe('adapters/doc-repo producer-source', () => {
     s.emit('end');
     const buf = await p;
     expect(buf.toString()).toBe('aaaabbbb');
-    const [url, config] = authedAxios.get.mock.calls[0];
-    expect(url).toBe('http://doc-repo:3001/api/files/f1/download');
-    expect(config.responseType).toBe('stream');
-    expect(config.maxContentLength).toBe(Infinity);
+    expect(authedAxios.get).toHaveBeenCalledWith('http://doc-repo:3001/api/files/f1/download', {
+      responseType: 'stream',
+      timeout: 120000,
+      maxContentLength: Infinity,
+      maxBodyLength: Infinity
+    });
   });
 
-  test('downloadBuffer refuses past the cap: DOC_SOURCE_TOO_LARGE, stream destroyed', async () => {
+  test('downloadBuffer enforces the cap on ACCUMULATED bytes, never on content-length', async () => {
     const { authedAxios, store } = make();
     const s = streamOf();
     authedAxios.get.mockResolvedValue({ data: s });
-    const p = store.downloadBuffer('f1', 5);
+    const p = store.downloadBuffer('f1', 9);
     await new Promise((r) => setImmediate(r));
-    s.emit('data', Buffer.from('1234567890')); // 10 bytes > cap 5
+    s.emit('data', Buffer.from('aaaa'));
+    s.emit('data', Buffer.from('bbbb')); // 8 bytes, under cap
+    s.emit('data', Buffer.from('cccc')); // 12 bytes > cap 9
     await expect(p).rejects.toMatchObject({
       code: 'DOC_SOURCE_TOO_LARGE',
       message: expect.stringContaining('OKF_MAX_CRAWL_SOURCE_MB')
@@ -88,10 +95,13 @@ describe('adapters/doc-repo producer-source', () => {
     expect(body).toEqual({ level: 'WARN', stage: 'OKF topics', message: 'converted' });
     expect(config.timeout).toBe(10000);
     const err = new Error('boom');
-    err.response = { status: 503, data: { error: 'down' } };
+    err.response = { status: 503, data: { detail: 'maintenance' } };
     authedAxios.post.mockRejectedValueOnce(err);
     await expect(store.mirrorIngestionLog('f1', 'again')).resolves.toBeUndefined();
-    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('Ingestion-log mirror failed'));
-    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('status=503'));
+    const msg = logger.warn.mock.calls[0][0];
+    expect(msg).toContain('Ingestion-log mirror failed');
+    expect(msg).toContain('[f1]');
+    expect(msg).toContain('status=503');
+    expect(msg).toContain('maintenance');
   });
 });

@@ -36,7 +36,7 @@ jest.mock('../shared-lib/tracing', () => ({
 const ARM_COLLECTION = 'okf_conversion_arms';
 const REPOS = 'okf_repositories';
 
-const runLease = require('../lib/run-lease');
+const runLease = require('../src/host/http/lib/run-lease');
 const {
   canonicalClauseSet,
   leasePredicate,
@@ -699,11 +699,10 @@ describe('the conversion strands', () => {
     });
 
     it('an arm write that hits a missing collection creates it and retries', async () => {
-      // ensureCollections runs ONCE, fire-and-forget, at boot: an Arango
-      // outage at boot leaves the arm collection uncreated and never
-      // retries, and the arm paths swallow their errors — the cross-replica
-      // arm would be inert until the next restart. They create the
-      // collection on their first failure instead.
+      // The boot DEMANDS the schema (it never creates it), and the arm
+      // paths swallow their errors: an arm collection missing at runtime
+      // would leave the cross-replica arm inert until the next restart.
+      // They create the collection on their first failure instead.
       const faults = { close: 2, wholesale: 0 };
       const { fresh, mockDb } = await withServer(faults);
       seedRepo(mockDb, 'r1', { status: 'adding', started_at: 'T1' });

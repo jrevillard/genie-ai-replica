@@ -96,6 +96,9 @@ describe('conversion sweep vocabulary', () => {
       // MR 4j: the crawl writer moved to the hexagon domain — the guard reads
       // BOTH addresses (the intent is unchanged: the writers still emit every
       // documented in-flight status).
+      // The writers live in the hexagon (MR 4l, #2711) and the producer shim
+      // still exists on this branch: BOTH addresses are read (the intent is
+      // unchanged — every documented in-flight status still emitted).
       const sources = [
         readSource('crawl-conversion-service.js'),
         readSource('producer-service.js'),
@@ -116,9 +119,9 @@ describe('conversion sweep vocabulary', () => {
       // Named explicitly, not derived: these four are the regression. If a future
       // refactor renames one, this test fails and forces a deliberate decision
       // rather than letting the vocabulary drift apart unnoticed.
-      // The writers moved to the hexagon (MR 4l, #2711): the shim + the domain
-      // file are BOTH read — the intent unchanged (every documented in-flight
-      // status still emitted by a writer).
+      // The DOMAIN file is the writer home; the producer shim still exists on
+      // this branch, so both are read (the intent unchanged: every documented
+      // in-flight status still emitted).
       const producer =
         readSource('producer-service.js') +
         fs.readFileSync(path.join(SERVICES, '..', 'src', 'domain', 'producer-documents', 'service.js'), 'utf8');

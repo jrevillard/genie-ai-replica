@@ -36,22 +36,24 @@ jest.mock('../services/frontmatter-service', () => ({
 jest.mock('../services/repository-service', () => ({
   getById: jest.fn()
 }));
-jest.mock('../services/head-test-service', () => ({
-  routingTest: jest.fn(),
-  guardSuggestions: jest.fn(),
-  loadSiblings: jest.fn(async () => []),
-  embedQueryBatch: jest.fn(async (queries) => ({
-    vectors: queries.map(() => [0.1, 0.2, 0.3]),
-    prefixed: true,
-    model: 'test-model'
-  })),
-  embedQuery: jest.fn(async () => ({ vector: [0.1, 0.2, 0.3], prefixed: true, model: 'test-model' }))
+jest.mock('../src/domain/head-test/service', () => ({
+  createHeadTest: () => ({
+    routingTest: jest.fn(),
+    guardSuggestions: jest.fn(),
+    loadSiblings: jest.fn(async () => []),
+    embedQueryBatch: jest.fn(async (queries) => ({
+      vectors: queries.map(() => [0.1, 0.2, 0.3]),
+      prefixed: true,
+      model: 'test-model'
+    })),
+    embedQuery: jest.fn(async () => ({ vector: [0.1, 0.2, 0.3], prefixed: true, model: 'test-model' }))
+  })
 }));
 
-const svc = require('../services/head-suite-service');
+const svc = require('../src/host/composition').headSuiteService;
 const frontmatterService = require('../services/frontmatter-service');
 const repositoryService = require('../services/repository-service');
-const headTestService = require('../services/head-test-service');
+const headTestService = require('../src/host/composition').headTestService;
 const { __mockDb } = require('../shared-lib/db-connection-service');
 
 const FM = {

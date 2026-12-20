@@ -53,7 +53,7 @@ accepted a body would be an unbounded read-and-parse for an unauthenticated
 caller. The derivation answers to its OWN dedicated budget instead
 (#2629: OKF_AUTHZ_RATE_LIMIT_MAX, default 20000 requests per CALLER per
 15 minutes per POD, keyed on the verified subject —
-components/okf-server/middleware/derivation-rate-limit.js). THIS PROBE
+components/okf-server/src/host/http/middleware/derivation-rate-limit.js). THIS PROBE
 MUST RUN WITH THAT BUDGET
 DISABLED — set OKF_AUTHZ_RATE_LIMIT_MAX=0 on the pod under test (compose
 carries the passthrough; on the chart path it needs the chart to wire the
@@ -63,7 +63,7 @@ the number it reports is the RESOLVER's own capacity under that
 concurrency — ONE pod's, not the deployment's (the fleet's ceiling is the
 sum over the pods behind the Service). The surface limit itself is a
 PER-POD budget (1000 requests per 15 minutes per client IP —
-components/okf-server/index.js), so a deployment of N replicas allows
+components/okf-server/src/host/main.js), so a deployment of N replicas allows
 N x that on the write surfaces.
 
 READ THE CENSUS BEFORE THE THROUGHPUT: a 429 (and every other 4xx) FAILS

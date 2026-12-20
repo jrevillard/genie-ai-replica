@@ -1,9 +1,10 @@
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
-// ADAPTER — THE doc-repo client (MR 4a of the okf-server hexagonal
-// carry-over, #2711; moved out of domain/ per #2901 — the BFF keeps such
-// HTTP clients under adapters/). One metadata GET + the envelope unwrap
-// (issue #1686).
+// ADAPTER (doc-repo tool dir) — THE doc-repo client (MR 4a of the
+// okf-server hexagonal carry-over, #2711; moved out of domain/ per #2901
+// — the BFF keeps such HTTP clients under adapters/). The HTTP GET lives
+// here, not in the domain: the domain only consumes fetchDocMeta/
+// docRepoFileFields. One metadata GET + the envelope unwrap (issue #1686).
 //
 // Three services read doc-repo metadata: the importer (producer-service), the
 // crawl provenance stamper (crawl-conversion-service) and the SOURCES-BUSY

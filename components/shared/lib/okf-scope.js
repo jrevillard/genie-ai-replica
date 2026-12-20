@@ -8,7 +8,11 @@
 // role-granted callers as scope-less.
 'use strict';
 
-const LEVELS = ['read', 'admin'];
+// Frozen: the barrel re-exports this array, and this module's parsers (plus
+// every importer) close over it - a consumer that mutated it would widen the
+// grammar for them while okf-server's scope-grammar.js keeps its own copy and
+// stays strict.
+const LEVELS = Object.freeze(['read', 'admin']);
 
 /**
  * Parse one `okf:{tenant}:{repo}:{read|admin}` scope string.

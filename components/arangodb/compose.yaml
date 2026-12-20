@@ -17,7 +17,9 @@ services:
       - SETUID
     security_opt:
       - no-new-privileges:true
-    image: arangodb/arangodb:3.12.4
+    # The SAME engine as the root compose, the chart and CI (one version
+    # everywhere - the CI integration gates prove AQL on it).
+    image: library/arangodb:3.12.14
     container_name: arango-vector-db
     ports:
       - "8529:8529"

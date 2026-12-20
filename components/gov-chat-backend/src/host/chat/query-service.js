@@ -2795,3 +2795,4 @@ module.exports.agentRunTurns = agentRunTurns;
 // Pure helper, no instance state — the production branch points are the two
 // request entries, which read it internally.
 module.exports.resolveQueryRoute = resolveQueryRoute;
+module.exports.QUERY_STORE_METHODS = QUERY_STORE_METHODS;

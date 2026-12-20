@@ -142,7 +142,8 @@ describe('adapters/arangodb producer-documents-store', () => {
     await store.repoDocExists('r1', db);
     await store.upsertSourceDocuments('r1', ['f1'], [{ file_id: 'f1' }], 'now');
     await store.fetchDuplicateContentRow('r1', ['h1'], db);
-    expect(issued).toHaveLength(4);
+    await store.closeConversionIfOwned('r1', 't0', { a: 1 }, false, 'now'); // mergeObjects bound from restore
+    expect(issued).toHaveLength(5);
     expectCovered(issued);
     expectDriven(called, PRODUCER_DOCUMENTS_MEMBERS);
   });

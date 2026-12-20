@@ -24,7 +24,7 @@ jest.mock('../shared-lib/logger', () => ({
 jest.mock('../shared-lib/db-connection-service', () => ({ getConnection: jest.fn() }));
 
 const request = require('supertest');
-const { createApp } = require('../index');
+const { createApp } = require('../src/host/main');
 
 const DERIVATION = '/api/okf/authz/graphs';
 const BUDGET = 1000; // the per-pod budget of the surface limit

@@ -4,7 +4,7 @@
 // Each consumer's exact grammar is preserved through the options — no stored
 // identity changes in the unification.
 
-const { slugify, nameFromSource } = require('../services/slug');
+const { slugify, nameFromSource } = require('../src/domain/repository/slug');
 
 describe('slugify — OKF slug SSOT', () => {
   test('default grammar: lowercase, runs of non-alphanumerics become one dash, trimmed', () => {
@@ -57,7 +57,7 @@ describe('nameFromSource — repo name from raw filename/URL', () => {
 });
 
 describe('consumer bindings — the per-consumer profiles are pinned (#1190)', () => {
-  const { slugFor } = require('../services/slug');
+  const { slugFor } = require('../src/domain/repository/slug');
   const tableConcepts = require('../services/converters/tableConcepts');
 
   test('tableConcepts binds the tabular grammar to cap 60', () => {
@@ -71,7 +71,7 @@ describe('consumer bindings — the per-consumer profiles are pinned (#1190)', (
 });
 
 describe('sameSlug — degenerate equality owned once (#1190)', () => {
-  const { sameSlug } = require('../services/slug');
+  const { sameSlug } = require('../src/domain/repository/slug');
 
   test("'' never equals '' — a degenerate input matches nothing", () => {
     expect(sameSlug('', '')).toBe(false);

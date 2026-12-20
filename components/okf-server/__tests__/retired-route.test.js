@@ -5,7 +5,7 @@
 // gate's own self-test (tests/okf-smoke-routes/check-smoke-routes.sh):
 // a retired(...) registration is named retired, a bare 410 is not.
 
-const { retired } = require('../lib/retired-route');
+const { retired } = require('../src/host/http/lib/retired-route');
 
 test('retired() refuses a non-handler at wiring time', () => {
   expect(() => retired(undefined)).toThrow(/expected an express handler/);

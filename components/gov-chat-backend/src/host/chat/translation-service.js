@@ -232,6 +232,7 @@ class TranslationService {
         // initialise would hand it to every later request for the life of the
         // process, with the service reporting itself ready.
         const readinessDeadline = Date.now() + AUTO_GPU_READINESS_WINDOW_MS;
+
         // One instance for the whole window, checked once before the first
         // attempt: the probe retries init() on the same backend (a failed
         // init is retried, not a fresh model load), and a wiring defect (a

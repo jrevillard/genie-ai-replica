@@ -5,7 +5,7 @@
 // comma lists match, and a changed body misses.
 'use strict';
 
-const sendConditional = require('../lib/conditional-get');
+const sendConditional = require('../src/host/http/lib/conditional-get');
 
 function harness(body) {
   const res = {

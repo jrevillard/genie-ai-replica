@@ -89,7 +89,9 @@ describe('#2340 — the lean getById mode', () => {
     // product (the editor response). The pin reads ZERO un-lean sites so a
     // future site added without the mode re-pays the envelope and the pin
     // says so.
-    for (const f of ['services/head-suite-service.js', 'services/head-test-service.js']) {
+    // D5b: head-suite's wiring dissolved onto the composition barrel —
+    // D5c: head-test's wiring followed, so the pin reads the domain factory.
+    for (const f of ['src/host/composition.js', 'src/domain/head-test/service.js']) {
       const src = fs.readFileSync(path.join(__dirname, '../', f), 'utf8');
       const unLean = src.match(/getById\((?:[^()]|\([^)]*\))*\{(?![^}]*lean)[^}]*\}/g) || [];
       expect(unLean.filter((s) => !/lean/.test(s))).toEqual([]);

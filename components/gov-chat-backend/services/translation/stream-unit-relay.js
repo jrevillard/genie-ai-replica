@@ -3,7 +3,7 @@
 const { logger } = require('../../shared-lib');
 const { extractCommittableUnit } = require('../../src/domain/translation/stream-boundary');
 const { languageForLog } = require('../../src/domain/translation/language-log');
-const { writeSSEFrame } = require('../sse-frame');
+const { writeSSEFrame } = require('../../src/domain/sse-frame');
 
 // The streaming-translation unit relay, extracted from the
 // query-routes streaming handler. ONE home, consumed by both

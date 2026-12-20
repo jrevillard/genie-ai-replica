@@ -25,6 +25,7 @@
  * patch, `restore=true` replaces the conversion object (mergeObjects).
  * True when the record was written, false when another writer owns it.
  * Throws on a real fault. */
+// closeConversionIfOwned(repoId, startedAt, patch, restore, now)
 
 /** The plain progress patch (the MERGE-write of the shared conversion
  * slot). Throws on a real fault. */
@@ -54,6 +55,7 @@
 // assertPort checks; the domain and the adapter both import it.
 const PORT_MEMBERS = [
   'patchConversionReturningOld',
+  'closeConversionIfOwned',
   'patchConversion',
   'fetchRepoDoc',
   'repoDocExists',

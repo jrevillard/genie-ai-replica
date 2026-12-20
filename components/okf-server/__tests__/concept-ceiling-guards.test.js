@@ -101,7 +101,7 @@ describe('R11 — the editor save refuses an over-ceiling body', () => {
     }));
     jest.doMock('../services/audit-service', () => ({ writeAudit: jest.fn().mockResolvedValue(null) }));
 
-    const controller = require('../controllers/repository-controller');
+    const controller = require('../src/host/composition').createRepositoryController();
     patchConcept = controller.patchConcept;
   });
 

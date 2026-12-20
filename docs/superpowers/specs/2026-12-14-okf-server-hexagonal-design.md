@@ -27,7 +27,7 @@ libraries in product code: arangojs x7, axios x5, express x6, fs/http/https.
 | Delivery | long branch `refactor/okf-hexagonal`, stacked MRs per domain                                                                                                                                                                                                                                           |
 | Layout   | global hexagon: `src/{domain,ports,adapters,host}`                                                                                                                                                                                                                                                     |
 | Interior | onion/DDD: use cases, domain model, domain services                                                                                                                                                                                                                                                    |
-| Gate     | the BFF's `architecture.test.js` carried over AS-IS (rules C1, R1, C2, C3, C4 + H1 + the dynamic-require ratchet); three deltas: the header comment, the seeded `LEGACY_ALLOWLIST`, and the walker assertion starting on the whole tree (`walk(ROOT) > 0` — src/ carried no .js until the first slice). The BFF's final-state half (`walk(src) > 0`) is restored now that src/ carries modules (#2902) |
+| Gate     | the BFF's `architecture.test.js` carried over AS-IS (rules C1, R1, C2, C3, C4 + H1 + the dynamic-require ratchet); three deltas: the header comment, the seeded `LEGACY_ALLOWLIST`, and the dropped final-state `walk(src)` assertion (src/ carries no .js until the first slice — commented in place) |
 | Ports    | one port per business need, owned by the consuming domain; `assertPort` (`src/domain/port-check.js`) at construction                                                                                                                                                                                   |
 | CQRS bus | not in v1                                                                                                                                                                                                                                                                                              |
 
@@ -40,7 +40,8 @@ libraries in product code: arangojs x7, axios x5, express x6, fs/http/https.
 | C2   | `ports/` imports nothing concrete                                                                                 |
 | C3   | an adapter imports only `ports/`, `domain/` and its own tool directory                                            |
 | C4   | `host/` reaches legacy only through the ratchet (equality-pinned, shrinks only)                                   |
-| H1   | only the composition root (`src/host/main.js`) requires `src/adapters`                                            |
+| H1   | only the composition roots (`src/host/main.js`, `src/host/composition.js`) require `src/adapters`                  |
+| S1   | a legacy service reaches the composition barrel only through the ceiling shim's lazy delegation                     |
 
 ## Non-regression — what the BFF run taught (#2660)
 
@@ -50,12 +51,12 @@ the refactor's regenerated store LOST #2603's fix (a deterministic
 `services/` is deleted, the loss becomes permanent. Rule for every
 okf-server slice: before moving a file, sweep its issue-citing comments
 (#NNNN) and the fixes they name; each fix lands in the `src/` replacement
-in the SAME MR, and the legacy suites (edited only as their surface
-changes — see the non-regression table) must pass against the new wiring.
+in the SAME MR, and the legacy suites (unchanged during migration) must
+pass against the new wiring.
 
 | Level            | Mechanism                                                                                              |
 | ---------------- | ------------------------------------------------------------------------------------------------------ |
-| Unit/integration | the existing jest suites travel with the migration. CORRECTED (#2902 — "the 125 existing jest suites, unchanged during migration" was the plan's promise, not what the migration did; legacy suites WERE edited in the merged series, e.g. repository-service, concept-rename, model-config): a suite MAY be edited when the module surface it drives changes (the deps-injected factories cannot keep a module-level surface); what must not change is its assertions' INTENT |
+| Unit/integration | the 125 existing jest suites keep their INTENT during migration; a suite MAY be edited when the module surface it drives changes (mock heads re-pointed at the deps-injected factory), never to weaken an assertion. 40 pre-existing suites were edited in the merged series - 35 of them by the host move alone (the require paths), the rest by the slices' mock re-pointing; new suites were added besides |
 | Architecture     | the gate's ratchets (equality-pinned: a new forbidden edge is red, a stale ratchet line is red)        |
 | Coverage         | never decreases (standing rule); a poorly covered domain gets a characterization test BEFORE its slice |
 | Review           | slice-by-slice diffs                                                                                   |

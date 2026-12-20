@@ -276,7 +276,8 @@ expect_route_match() {
   # The path value must be there, and the rule that carries it must be an
   # Exact one: a PathPrefix on the same value would NOT cover the
   # element, so the type is part of the assertion, not decoration.
-  if ! printf '%s' "${block}" | grep -qF "value: ${value}"; then
+  # Same in-process matcher as expect_fail (no pipe, no external grep).
+  if [[ "${block}" != *"value: ${value}"* ]]; then
     echo "FAIL: ${label} — the backend route rule does not route ${value}:"
     printf '%s\n' "${block}" | head -12
     fails=$((fails + 1))

@@ -4,7 +4,7 @@
 // #2711). Story 6-1c — the GRANT/REVOKE facility, built for enterprise scale.
 //
 // TWO grant mechanisms, both consumed by the same enforcement (the token's
-// okf-scopes list — middleware/auth.js merges all sources):
+// okf-scopes list — src/host/http/middleware/auth.js merges all sources):
 //   1. PER-USER attribute grants: `okf:{tenant}:{repo}:{level}` entries in
 //      the user's okf_scopes attribute (the realm's existing user-attribute
 //      protocol mapper ships them in the JWT). Auditable per user, visible

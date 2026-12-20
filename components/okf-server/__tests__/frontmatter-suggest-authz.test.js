@@ -15,7 +15,7 @@
 const fs = require('node:fs');
 
 describe('frontmatter/suggest routes carry per-repo authz (#80772, review 81272)', () => {
-  const routesPath = require.resolve('../routes/okf-routes');
+  const routesPath = require.resolve('../src/host/http/routers/okf-routes');
   let src;
   beforeAll(() => {
     src = fs.readFileSync(routesPath, 'utf8');

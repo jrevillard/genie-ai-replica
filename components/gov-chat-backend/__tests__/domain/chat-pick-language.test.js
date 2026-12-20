@@ -1,6 +1,6 @@
 // The pure chat-domain helper's own decisions: the undefined-vs-empty
 // convention and the warn contract. The normalization itself (trim, case,
-// length bound) is owned by __tests__/services/translation/language-request.
+// length bound) is owned by __tests__/src/domain/translation/language-request.
 const { pickLanguage } = require('../../src/domain/chat/pick-language');
 
 const logger = { warn: jest.fn() };

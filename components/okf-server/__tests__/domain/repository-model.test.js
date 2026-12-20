@@ -18,14 +18,6 @@ describe('repository model: the pure seams', () => {
     const enc = encodeCursor('2026-12-14T00:00:00.000Z', 'repo-1');
     expect(decodeCursor(enc)).toEqual({ ts: '2026-12-14T00:00:00.000Z', id: 'repo-1' });
     expect(() => decodeCursor('not-base64url!!')).toThrow(RepoError);
-    // The degenerate-cursor refusal (#2900): an empty ts or id is INVALID, not
-    // "no filter" — a cursor carrying '' would replay page 1 forever.
-    expect(() => decodeCursor(Buffer.from(JSON.stringify({ ts: '', id: 'x' })).toString('base64url'))).toThrow(
-      RepoError
-    );
-    expect(() => decodeCursor(Buffer.from(JSON.stringify({ ts: 'x', id: '' })).toString('base64url'))).toThrow(
-      RepoError
-    );
     try {
       decodeCursor(Buffer.from(JSON.stringify({ ts: 3, id: 'x' })).toString('base64url'));
       throw new Error('should have thrown');
@@ -33,6 +25,24 @@ describe('repository model: the pure seams', () => {
       expect(e).toBeInstanceOf(RepoError);
       expect(e.code).toBe('VALIDATION_ERROR');
       expect(e.message).toBe('Invalid cursor payload');
+    }
+  });
+
+  test('an empty ts or id is INVALID, not "no filter" (the replay-page-1 guard)', () => {
+    // A cursor carrying '' would make the adapter skip its cursor predicate
+    // and replay page 1 forever (the !1491 review round).
+    for (const payload of [
+      { ts: '', id: 'repo-1' },
+      { ts: '2026-12-14T00:00:00.000Z', id: '' }
+    ]) {
+      try {
+        decodeCursor(Buffer.from(JSON.stringify(payload)).toString('base64url'));
+        throw new Error('should have thrown');
+      } catch (e) {
+        expect(e).toBeInstanceOf(RepoError);
+        expect(e.code).toBe('VALIDATION_ERROR');
+        expect(e.message).toBe('Invalid cursor payload');
+      }
     }
   });
 

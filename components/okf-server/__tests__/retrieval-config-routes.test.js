@@ -23,7 +23,7 @@ jest.mock('../services/audit-service', () => ({
 }));
 
 const request = require('supertest');
-const { createApp } = require('../index');
+const { createApp } = require('../src/host/main');
 const keycloakAuthService = require('../shared-lib/keycloak-auth-service');
 const retrievalConfigService = require('../services/retrieval-config-service');
 const authzResolverService = require('../services/authz-resolver-service');

@@ -3,7 +3,7 @@
 // cap (6) made any add-all on a repo that already had 5 tags a guaranteed
 // 400. 24 is the new hard ceiling; the soft guidance lives in
 // frontmatter-service FIELD_RANGES.
-const { updateSchema } = require('../validators/repository-validator');
+const { updateSchema } = require('../src/host/http/validators/repository-validator');
 
 const base = {
   topic: ['cancer-screening'],

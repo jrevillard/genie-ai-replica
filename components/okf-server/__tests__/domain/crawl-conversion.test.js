@@ -70,7 +70,7 @@ function fullDeps(store) {
     claimSweep: () => true,
     releaseSweep: noop,
     heldRuns: () => [],
-    runLease: require('../../lib/run-lease'),
+    runLease: require('../../src/host/http/lib/run-lease'),
     maxSourceBytes: () => 10240 * 1024 * 1024,
     config: { documentRepository: { url: 'http://dr.example' } }
   };

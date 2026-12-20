@@ -10,7 +10,7 @@
 // has no live holder and may be reaped.
 
 const os = require('os');
-const runLease = require('../lib/run-lease');
+const runLease = require('../src/host/http/lib/run-lease');
 const {
   canonicalClauseSet,
   canonicalValue,

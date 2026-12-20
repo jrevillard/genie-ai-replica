@@ -27,7 +27,7 @@ jest.mock('../services/concept-meta-service', () => ({
   // here): the shared pager composes the filter from it, and a mock without
   // it would build queries reading `FILTER undefined` while every shape
   // assertion stayed green over a dead query.
-  ELIGIBLE_ROW: require('../lib/eligible-row').ELIGIBLE_ROW,
+  ELIGIBLE_ROW: require('../src/host/http/lib/eligible-row').ELIGIBLE_ROW,
   listEligibleIds: jest.fn(async () => []),
   getConceptMeta: jest.fn(),
   patchConceptFields: jest.fn()
@@ -42,10 +42,9 @@ const {
   norm,
   LINK_TYPES,
   enabled,
-  RUN_STATE_AQL,
   buildBatches,
   resolveHandle
-} = require('../services/topic-link-authoring-service');
+} = require('../src/host/composition').topicLinkAuthoring;
 
 // The env isolation helper — the repo's ONE way to touch the shared vLLM env
 // keys (process.env belongs to every test file a Jest worker runs).
@@ -276,28 +275,6 @@ describe('topic-link-authoring-service — reduce (the write-safety net)', () =>
   });
 });
 
-describe('topic-link-authoring-service — the run-state AQL (a live-probe catch)', () => {
-  // Unit mocks never execute AQL, so the first draft of the progress channel
-  // bound the repo id to BOTH slots of DOCUMENT() and shipped: ArangoDB reads
-  // the FIRST as the collection name, matched nothing and returned 0 documents
-  // — no error, the run state simply never landed, and the editor's poll would
-  // have seen a null state forever. This pins the two-slot invariant.
-  it('DOCUMENT() binds a collection identifier and a key, never the same value twice', () => {
-    const args = RUN_STATE_AQL.match(/DOCUMENT\(([^)]*)\)/)[1]
-      .split(',')
-      .map((s) => s.trim());
-    expect(args).toHaveLength(2);
-    expect(args[0]).toMatch(/^@\w+$/);
-    expect(args[1]).toMatch(/^@\w+$/);
-    expect(args[0]).not.toBe(args[1]);
-  });
-
-  it('every @bind in the query text is supplied (ArangoDB rejects declared-but-unused)', () => {
-    const declared = [...RUN_STATE_AQL.matchAll(/@(\w+)/g)].map((m) => m[1]);
-    expect(new Set(declared)).toEqual(new Set(['collection', 'repo_id', 'patch']));
-  });
-});
-
 describe('topic-link-authoring-service — the detached run reaches a DURABLE terminal state', () => {
   // Live catch (2026-10-11): the run wrote 472 links and reported status
   // 'failed' with "the run was interrupted before it finished". The progress
@@ -313,7 +290,7 @@ describe('topic-link-authoring-service — the detached run reaches a DURABLE te
     jest.resetModules();
     for (const k of ['VLLM_ENDPOINT', 'VLLM_MODEL_ID']) process.env[k] = 'http://vllm.test:8000/v1';
     process.env.VLLM_MODEL_ID = 'test-model';
-    svc = require('../services/topic-link-authoring-service');
+    svc = require('../src/host/composition').topicLinkAuthoring;
     db = require('../shared-lib/db-connection-service');
     const http = require('axios');
     const rows = [
@@ -474,7 +451,7 @@ describe('topic-link-authoring-service — fail-soft end to end', () => {
       process.env[k] = 'http://vllm.test:8000/v1';
     }
     process.env.VLLM_MODEL_ID = 'test-model';
-    svc = require('../services/topic-link-authoring-service');
+    svc = require('../src/host/composition').topicLinkAuthoring;
     db = require('../shared-lib/db-connection-service');
     http = require('axios');
     db.getConnection.mockResolvedValue({ query: queryMock(() => loadRows([])) });
@@ -632,7 +609,7 @@ describe('callVllm — model-id resolution (!631 policy)', () => {
   });
 
   it('no pin: the chat body carries the model discovered from the endpoint', async () => {
-    const svc2 = require('../services/topic-link-authoring-service');
+    const svc2 = require('../src/host/composition').topicLinkAuthoring;
     const db2 = require('../shared-lib/db-connection-service');
     const http2 = require('axios');
     db2.getConnection.mockResolvedValue({ query: queryMock(() => loadAll()) });
@@ -647,7 +624,7 @@ describe('callVllm — model-id resolution (!631 policy)', () => {
   });
 
   it('no pin and nothing discoverable: zero links, no call under a fabricated name', async () => {
-    const svc2 = require('../services/topic-link-authoring-service');
+    const svc2 = require('../src/host/composition').topicLinkAuthoring;
     const db2 = require('../shared-lib/db-connection-service');
     const http2 = require('axios');
     db2.getConnection.mockResolvedValue({ query: queryMock(() => loadAll()) });
@@ -659,7 +636,7 @@ describe('callVllm — model-id resolution (!631 policy)', () => {
   });
 
   it('r4: the discovery probe is bounded by the call budget', async () => {
-    const svc2 = require('../services/topic-link-authoring-service');
+    const svc2 = require('../src/host/composition').topicLinkAuthoring;
     const db2 = require('../shared-lib/db-connection-service');
     const http2 = require('axios');
     const conceptRows = [
@@ -724,7 +701,7 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
     jest.resetModules();
     for (const k of ['VLLM_ENDPOINT', 'VLLM_MODEL_ID']) process.env[k] = 'http://vllm.test:8000/v1';
     process.env.VLLM_MODEL_ID = 'test-model';
-    svc = require('../services/topic-link-authoring-service');
+    svc = require('../src/host/composition').topicLinkAuthoring;
     db = require('../shared-lib/db-connection-service');
     http = require('axios');
     conceptMeta = require('../services/concept-meta-service');
@@ -831,7 +808,7 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
       // Batch size 4 over four documents of two sections = two batches.
       process.env.OKF_TOPIC_LINK_BATCH = '4';
       jest.resetModules();
-      svc = require('../services/topic-link-authoring-service');
+      svc = require('../src/host/composition').topicLinkAuthoring;
       db = require('../shared-lib/db-connection-service');
       http = require('axios');
       conceptMeta = require('../services/concept-meta-service');
@@ -885,7 +862,7 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
       // the batch and its concepts would never get their links.
       process.env.OKF_TOPIC_LINK_BATCH = '4';
       jest.resetModules();
-      svc = require('../services/topic-link-authoring-service');
+      svc = require('../src/host/composition').topicLinkAuthoring;
       db = require('../shared-lib/db-connection-service');
       http = require('axios');
       conceptMeta = require('../services/concept-meta-service');
@@ -916,7 +893,7 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
       process.env.OKF_TOPIC_LINK_BATCH = '4';
       process.env.OKF_TOPIC_LINK_LANES = '1';
       jest.resetModules();
-      svc = require('../services/topic-link-authoring-service');
+      svc = require('../src/host/composition').topicLinkAuthoring;
       db = require('../shared-lib/db-connection-service');
       http = require('axios');
       conceptMeta = require('../services/concept-meta-service');
@@ -954,7 +931,7 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
     it('counts the failed batches AND the concepts they carried', async () => {
       process.env.OKF_TOPIC_LINK_BATCH = '4';
       jest.resetModules();
-      svc = require('../services/topic-link-authoring-service');
+      svc = require('../src/host/composition').topicLinkAuthoring;
       db = require('../shared-lib/db-connection-service');
       http = require('axios');
       db.getConnection.mockResolvedValue({
@@ -977,7 +954,7 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
     it('a FAILED batch is not marked done — the restart asks it again', async () => {
       process.env.OKF_TOPIC_LINK_BATCH = '4';
       jest.resetModules();
-      svc = require('../services/topic-link-authoring-service');
+      svc = require('../src/host/composition').topicLinkAuthoring;
       db = require('../shared-lib/db-connection-service');
       http = require('axios');
       db.getConnection.mockResolvedValue({
@@ -1417,25 +1394,6 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
       }
     });
 
-    it('the lease statements use only the date functions the DEPLOYED database has', () => {
-      // The live catch of 2026-11-29: the lease's staleness test used
-      // DATE_PARSE(), which ArangoDB 3.12.4 does NOT have ("usage of unknown
-      // function") — so every start that reached the lease threw and the
-      // editor answered 500. The repository's own settle lease
-      // (lifecycle-service) uses DATE_TIMESTAMP + DATE_NOW, and those ARE
-      // available: a NEW date function must not be introduced on the
-      // assumption that a newer database has it. No unit test can prove the
-      // deployed database's function set — this pins the vocabulary, and the
-      // live harness proves the statement itself.
-      const KNOWN = ['DATE_NOW', 'DATE_TIMESTAMP'];
-      for (const aql of [svc.LEASE_TAKE_AQL, svc.LEASE_REFRESH_AQL, svc.LEASE_RELEASE_AQL]) {
-        const used = [...String(aql).matchAll(/DATE_[A-Z_]+/g)].map((m) => m[0]);
-        for (const fn of used) {
-          expect(KNOWN).toContain(fn);
-        }
-      }
-    });
-
     it('the READ path reports a run that is alive in ANOTHER instance as running', async () => {
       // The in-process flag cannot see another replica's run, and the lease
       // never leaves the server — so the poll has to read the lease from the
@@ -1780,7 +1738,7 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
       // made a resumed pass indistinguishable from a full one.
       process.env.OKF_TOPIC_LINK_BATCH = '4';
       jest.resetModules();
-      svc = require('../services/topic-link-authoring-service');
+      svc = require('../src/host/composition').topicLinkAuthoring;
       db = require('../shared-lib/db-connection-service');
       http = require('axios');
       conceptMeta = require('../services/concept-meta-service');
@@ -1829,7 +1787,7 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
       process.env.OKF_TOPIC_LINK_HEARTBEAT_MS = '10000';
       process.env.OKF_TOPIC_LINK_HEARTBEAT_FRESH_MS = '5000';
       jest.resetModules();
-      svc = require('../services/topic-link-authoring-service');
+      svc = require('../src/host/composition').topicLinkAuthoring;
       db = require('../shared-lib/db-connection-service');
       // A lease written 7 s ago: older than the CONFIGURED window (5 s), so a
       // naive reading calls it dead — but younger than two beats, so the

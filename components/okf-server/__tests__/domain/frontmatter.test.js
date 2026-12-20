@@ -1,0 +1,576 @@
+'use strict';
+
+// The frontmatter domain seam tests (MR 4n of the hexagonal carry-over,
+// #2711). Only factory-introduced contracts live here: the store-port
+// assertion, the ONE FrontmatterError identity, the #2619 JSON salvage
+// gate, the pure combine/coverage helpers, the suggest pipeline shape
+// (forbidden screening + ceiling caps + flagged suggestions), the async
+// suggest job lifecycle, the repo-doc write/read seams, the TEI chunking +
+// credential scoping and the vectorized head build. The behavioural suites
+// (frontmatter-service.test.js, frontmatter-head-coverage.test.js, the
+// head-suite/ragas families) drive the real hexagon at the legacy path and
+// stay untouched.
+
+const { createFrontmatterService } = require('../../src/domain/frontmatter/service');
+const domain = require('../../src/domain/frontmatter/service');
+const { createFrontmatterStore } = require('../../src/adapters/arangodb/frontmatter-store');
+const { createTeiEmbed } = require('../../src/adapters/http/tei-embed');
+
+function fakeLogger() {
+  return { info: jest.fn(), error: jest.fn(), warn: jest.fn(), debug: jest.fn() };
+}
+const withSpan = async (name, fn) => fn({ setAttribute: jest.fn() });
+
+const STORE_OPS = [
+  'listCollectionNames',
+  'createCollection',
+  'collectionIndexes',
+  'ensureIndex',
+  'getRepoById',
+  'sampleConceptsByLabel',
+  'updateRepoField',
+  'readRepoFrontmatter',
+  'queryRetiredFrontmatterRows'
+];
+const FULL_STORE = {};
+for (const op of STORE_OPS) FULL_STORE[op] = jest.fn(async () => []);
+
+function fakeModelCache() {
+  return {
+    deploymentVllmBase: () => 'http://vllm:8000',
+    deploymentKey: () => 'dep-key',
+    envPin: () => null,
+    resolveCallModel: async () => ({ model: 'test/served-model', apiKey: null, remainingMs: 60000 })
+  };
+}
+
+const CHAT_CONTENT = JSON.stringify({
+  topic: ['non-communicable-disease', 'primary-care'],
+  entity: ['who'],
+  scope: 'health',
+  forbidden: ['urban-finance'],
+  summary: 'NCD management guidance.',
+  keyword: ['hypertension']
+});
+
+function cannedChat(content, finishReason) {
+  return {
+    data: {
+      choices: [{ message: { content: content || CHAT_CONTENT }, finish_reason: finishReason || 'stop' }],
+      usage: { total_tokens: 42 }
+    },
+    model: 'test/served-model',
+    host: 'http://vllm:8000'
+  };
+}
+
+function makeDeps(over) {
+  return Object.assign(
+    {
+      store: Object.assign({}, FULL_STORE),
+      postEmbed: async (url, body) => ({ data: { data: body.inputs.map(() => [0.1, 0.2, 0.3, 0.4]) } }),
+      withSpan,
+      logger: fakeLogger(),
+      modelCache: fakeModelCache(),
+      resolveModelOverride: async () => null,
+      openAiChatUrl: (host) => host + '/v1/chat/completions',
+      adaptiveChatCompletion: async () => cannedChat(),
+      isRetriableUpstreamError: () => false,
+      createJobRegistry: (opts) =>
+        require('../../src/host/jobs/job-registry').createJobRegistry({ ...opts, mintSuffix: () => 't0' }),
+      TAG_LIMITS: { topic: 8, entity: 20, keyword: 20, forbidden: 12, tagLength: 64 },
+      env: {},
+      teiEmbedHost: 'http://tei:80',
+      embeddingDim: 4,
+      validateBatchSize: 4,
+      suggestPerLabelRows: 4,
+      sampleN: 400,
+      promptChars: 20000,
+      validateSamplePct: 0.1,
+      inconsistencyThreshold: 0.3
+    },
+    over
+  );
+}
+
+const REPO_ROW = { _key: 'repo-ncd', repo_id: 'repo-ncd', name: 'NCD corpus' };
+const GROUPS = [
+  {
+    label: 'Health',
+    total: 12,
+    sample: [
+      {
+        concept_id: 'c1',
+        title: 'Diabetes care',
+        type: 'topic',
+        tags: ['diabetes'],
+        labels: ['Health'],
+        summary: 'NCD care'
+      },
+      { concept_id: 'c2', title: 'BP screening', type: 'topic', tags: ['hypertension'], labels: [], summary: 'BP' }
+    ]
+  },
+  {
+    label: 'Politics',
+    total: 5,
+    sample: [
+      {
+        concept_id: 'c3',
+        title: 'Health policy',
+        type: 'topic',
+        tags: ['policy'],
+        labels: ['Politics'],
+        summary: 'Policy'
+      }
+    ]
+  }
+];
+
+function seededStore(over) {
+  const base = Object.assign(
+    {},
+    FULL_STORE,
+    {
+      getRepoById: async () => [REPO_ROW],
+      sampleConceptsByLabel: async () => GROUPS
+    },
+    over
+  );
+  // every op a jest.fn — the seams assert calls (toHaveBeenCalledWith)
+  for (const k of Object.keys(base)) if (!jest.isMockFunction(base[k])) base[k] = jest.fn(base[k]);
+  return base;
+}
+
+function pollJob(svc, id) {
+  let final = null;
+  return (async () => {
+    for (let i = 0; i < 200; i += 1) {
+      final = await svc.getSuggestJob(id);
+      if (final && (final.status === 'done' || final.status === 'failed')) break;
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    return final;
+  })();
+}
+
+test('the factory asserts the full store port', () => {
+  const deps = makeDeps();
+  delete deps.store.queryRetiredFrontmatterRows;
+  expect(() => createFrontmatterService(deps)).toThrow(/queryRetiredFrontmatterRows/);
+});
+
+test('FrontmatterError is ONE class identity through the domain and the factory', () => {
+  const svc = createFrontmatterService(makeDeps());
+  expect(domain.FrontmatterError).toBe(svc.FrontmatterError);
+  const err = new domain.FrontmatterError('BAD', 'boom', 502);
+  expect(err).toBeInstanceOf(domain.FrontmatterError);
+  expect(err).toBeInstanceOf(svc.FrontmatterError);
+  expect(err.code).toBe('BAD');
+  expect(err.status).toBe(502);
+});
+
+describe('the #2619 JSON salvage', () => {
+  test('extractJson parses a complete object greedily; repair never engages without the flag', () => {
+    const svc = createFrontmatterService(makeDeps());
+    expect(svc.extractJson('pre {"topic":["a"]} post')).toEqual({ topic: ['a'] });
+    // A truncated object fails WITHOUT repair even when a salvage would find values.
+    expect(svc.extractJson('{"topic":["a","brok')).toBeNull();
+    // With repair the prefix is cut back to the last complete string and closed.
+    expect(svc.extractJson('{"topic":["a","brok', { repair: true })).toEqual({ topic: ['a'] });
+  });
+
+  test('parseLlmJson only repairs on a genuine length cut and reports whether it engaged', () => {
+    const svc = createFrontmatterService(makeDeps());
+    expect(svc.parseLlmJson('{"topic":["a"]}', 'stop')).toEqual({ parsed: { topic: ['a'] }, repaired: false });
+    expect(svc.parseLlmJson('{"topic":["a","br', 'length')).toEqual({ parsed: { topic: ['a'] }, repaired: true });
+    expect(svc.parseLlmJson('{"topic":["a","br', 'stop')).toEqual({ parsed: null, repaired: false });
+    expect(svc.parseLlmJson(null, 'length')).toEqual({ parsed: null, repaired: false });
+  });
+});
+
+describe('the pure helpers', () => {
+  test('frontmatterToHeadText renders the sections in order', () => {
+    const svc = createFrontmatterService(makeDeps());
+    const text = svc.frontmatterToHeadText({
+      topic: ['a', 'b'],
+      entity: ['who'],
+      scope: 'health',
+      forbidden: ['x'],
+      summary: 'S.',
+      keyword: ['k']
+    });
+    expect(text).toBe('Topics: a, b. Entities: who. Scope: health. Not about: x. Summary: S.. Keywords: k.');
+    expect(svc.frontmatterToHeadText({})).toBe('');
+  });
+
+  test('combinePerFieldVectors averages the present fields by weight and never includes forbidden', () => {
+    const svc = createFrontmatterService(makeDeps());
+    const v = svc.combinePerFieldVectors({ topic: [1, 0], entity: [0, 1] });
+    // topic weight 1.0, entity weight 0.7 → normalized blend
+    expect(v[0]).toBeCloseTo(1 / 1.7, 5);
+    expect(v[1]).toBeCloseTo(0.7 / 1.7, 5);
+    // forbidden-only (never in the combine list) → null
+    expect(svc.combinePerFieldVectors({ forbidden: [1, 1] })).toBeNull();
+    // no present field at all → null
+    expect(svc.combinePerFieldVectors({})).toBeNull();
+  });
+
+  test('screenForbiddenAgainstCorpus drops tags colliding with a well-attended label and keeps the rest', () => {
+    const { screenForbiddenAgainstCorpus } = domain._internals;
+    const histogram = [
+      { label: 'Politics', count: 133 },
+      { label: 'Culture', count: 99 },
+      { label: 'Kingdoms', count: 1 }
+    ];
+    // 'Kingdoms' sits below MIN_FORBIDDEN_LABEL_COUNT — not demonstrable corpus presence.
+    const { kept, rejected } = screenForbiddenAgainstCorpus(
+      ['modern-politics', 'bali-beach-tourism', 'Kingdoms'],
+      histogram
+    );
+    expect(kept).toEqual(['bali-beach-tourism', 'Kingdoms']);
+    expect(rejected).toEqual([{ value: 'modern-politics', label: 'Politics', label_count: 133 }]);
+  });
+
+  test('buildSuggestContext hands the flat per-label quota and honest coverage counters', () => {
+    const { buildSuggestContext } = domain._internals;
+    const { concepts, histogram, coverage } = buildSuggestContext(GROUPS, 20000, 4);
+    expect(coverage.concepts_total).toBe(17);
+    expect(coverage.concepts_sampled).toBe(concepts.length);
+    expect(histogram.map((h) => h.label)).toEqual(['Health', 'Politics']);
+    expect(concepts.length).toBe(3);
+    const labels = new Set(concepts.map((c) => c._sample_label));
+    expect([...labels].sort()).toEqual(['Health', 'Politics']);
+  });
+});
+
+describe('suggestTags', () => {
+  test('the happy path samples, screens forbidden, caps by TAG_LIMITS and flags suggestions', async () => {
+    const store = seededStore();
+    const chat = jest.fn(async () => cannedChat(CHAT_CONTENT));
+    const svc = createFrontmatterService(makeDeps({ store, adaptiveChatCompletion: chat }));
+    const out = await svc.suggestTags('repo-ncd');
+    expect(store.getRepoById).toHaveBeenCalledWith('repo-ncd');
+    expect(out.topic).toEqual(['non-communicable-disease', 'primary-care']);
+    expect(out.entity).toEqual(['who']);
+    expect(out.scope).toBe('health');
+    // forbidden survives screening (no 'urban-finance' label in the corpus)
+    expect(out.forbidden).toEqual(['urban-finance']);
+    // the routing-gate contract: flagged suggestions + the plain array
+    expect(out.forbidden_suggestions).toEqual([{ value: 'urban-finance', suggested: true }]);
+    expect(out.coverage.concepts_total).toBe(17);
+    expect(out.over_ceiling).toEqual([]);
+    expect(chat).toHaveBeenCalledTimes(1);
+    // the chat wire rides the injected adaptive primitive: maxTokens 1500, no override
+    expect(chat.mock.calls[0][0].body.max_tokens).toBe(1500);
+    expect(chat.mock.calls[0][0].disableThinking).toBe(false);
+    expect(Number.isFinite(chat.mock.calls[0][0].timeoutMs)).toBe(true);
+  });
+
+  test('a suggested forbidden tag the corpus contains is dropped and reported', async () => {
+    const store = seededStore();
+    const content = JSON.stringify({
+      topic: ['health'],
+      entity: [],
+      scope: 'health',
+      forbidden: ['politics', 'modern-politics'],
+      summary: 's',
+      keyword: []
+    });
+    const svc = createFrontmatterService(makeDeps({ store, adaptiveChatCompletion: async () => cannedChat(content) }));
+    const out = await svc.suggestTags('repo-ncd');
+    expect(out.forbidden).toEqual([]);
+    expect(out.forbidden_rejected).toHaveLength(2);
+    expect(out.forbidden_rejected[0].corpus_label).toBe('Politics');
+    expect(out.forbidden_rejected[0].reason).toMatch(/forbidding this would veto valid queries/);
+  });
+
+  test('a repo with no concepts is refused at 400 with the curator directive', async () => {
+    const store = seededStore({ sampleConceptsByLabel: async () => [] });
+    const svc = createFrontmatterService(makeDeps({ store }));
+    await expect(svc.suggestTags('repo-ncd')).rejects.toMatchObject({ code: 'NO_CONCEPTS', status: 400 });
+  });
+
+  test('an unknown repo is refused at 404', async () => {
+    const store = seededStore({ getRepoById: async () => null });
+    const svc = createFrontmatterService(makeDeps({ store }));
+    await expect(svc.suggestTags('nope')).rejects.toMatchObject({ code: 'REPO_NOT_FOUND', status: 404 });
+  });
+
+  test('an unparseable LLM answer is a 502 LLM_PARSE', async () => {
+    const svc = createFrontmatterService(
+      makeDeps({ store: seededStore(), adaptiveChatCompletion: async () => cannedChat('not json at all', 'stop') })
+    );
+    await expect(svc.suggestTags('repo-ncd')).rejects.toMatchObject({ code: 'LLM_PARSE', status: 502 });
+  });
+
+  test('a length-cut answer is salvaged and the truncation is logged, not fatal', async () => {
+    const logger = fakeLogger();
+    const content = JSON.stringify({
+      topic: ['health'],
+      entity: [],
+      scope: 'health',
+      forbidden: [],
+      summary: 's',
+      keyword: []
+    }).slice(0, -2);
+    const svc = createFrontmatterService(
+      makeDeps({ store: seededStore(), adaptiveChatCompletion: async () => cannedChat(content, 'length'), logger })
+    );
+    const out = await svc.suggestTags('repo-ncd');
+    expect(out.topic).toEqual(['health']);
+    expect(logger.warn).toHaveBeenCalledWith(
+      'frontmatter.suggest.truncated',
+      expect.objectContaining({ repo_id: 'repo-ncd' })
+    );
+  });
+
+  test('over-ceiling suggestions are capped with the dropped values reported', async () => {
+    const store = seededStore();
+    const many = Array.from({ length: 10 }, (_, i) => 'topic-' + i);
+    const content = JSON.stringify({
+      topic: many,
+      entity: [],
+      scope: 'health',
+      forbidden: [],
+      summary: 's',
+      keyword: []
+    });
+    const svc = createFrontmatterService(makeDeps({ store, adaptiveChatCompletion: async () => cannedChat(content) }));
+    const out = await svc.suggestTags('repo-ncd');
+    expect(out.topic).toHaveLength(8);
+    expect(out.over_ceiling).toEqual([expect.objectContaining({ field: 'topic', limit: 8, kept: 8, dropped: 2 })]);
+  });
+});
+
+describe('the suggest job lifecycle', () => {
+  test('startSuggestTags runs async, lands the suggestion + validation and finishes done', async () => {
+    const store = seededStore();
+    const svc = createFrontmatterService(makeDeps({ store, adaptiveChatCompletion: async () => cannedChat() }));
+    const job = svc.startSuggestTags('repo-ncd');
+    expect(job.status).toBe('running');
+    expect(job.job_id).toMatch(/^sg/);
+    const final = await pollJob(svc, job.job_id);
+    expect(final.status).toBe('done');
+    expect(final.suggested.topic).toEqual(['non-communicable-disease', 'primary-care']);
+    expect(final.validation).toEqual({ validated: true, inconsistencies: [] });
+    expect(typeof final.finished_at).toBe('string');
+  });
+
+  test('a failed suggest lands status failed with the error on the job', async () => {
+    const store = seededStore({ sampleConceptsByLabel: async () => [] });
+    const svc = createFrontmatterService(makeDeps({ store }));
+    const job = svc.startSuggestTags('repo-ncd');
+    const final = await pollJob(svc, job.job_id);
+    expect(final.status).toBe('failed');
+    expect(final.error).toMatch(/concept/i);
+  });
+});
+
+describe('the repo-doc seams', () => {
+  test('writeFrontmatterToRepoDoc writes the canonical shape through updateRepoField', async () => {
+    const store = seededStore();
+    const svc = createFrontmatterService(makeDeps({ store }));
+    const written = await svc.writeFrontmatterToRepoDoc(
+      'repo-ncd',
+      {
+        topic: ['a'],
+        entity: [],
+        scope: 'health',
+        forbidden: ['x'],
+        summary: 's',
+        keyword: [],
+        _approved: [{ field: 'topic', value: 'a', approved_at: 't', approved_by: 'u' }]
+      },
+      { version: 7, actor: { user_id: 'curator' } }
+    );
+    expect(store.updateRepoField).toHaveBeenCalledWith(
+      'repo-ncd',
+      'frontmatter',
+      expect.objectContaining({
+        topic: ['a'],
+        forbidden: ['x'],
+        _approved: [{ field: 'topic', value: 'a', approved_at: 't', approved_by: 'u' }],
+        version: 7,
+        updated_by: 'curator'
+      })
+    );
+    expect(written.updated_at).toMatch(/T/);
+  });
+
+  test('readFrontmatterFromRepoDoc returns the doc field or null', async () => {
+    const fm = { topic: ['a'], version: 3 };
+    const svc = createFrontmatterService(makeDeps({ store: seededStore({ readRepoFrontmatter: async () => [fm] }) }));
+    await expect(svc.readFrontmatterFromRepoDoc('repo-ncd')).resolves.toBe(fm);
+    const empty = createFrontmatterService(makeDeps({ store: seededStore({ readRepoFrontmatter: async () => null }) }));
+    await expect(empty.readFrontmatterFromRepoDoc('repo-ncd')).resolves.toBeNull();
+  });
+
+  test('getFrontmatter expands the doc field to the legacy per-row shape', async () => {
+    const fm = {
+      topic: ['a', 'b'],
+      forbidden: ['x'],
+      scope: 'health',
+      _approved: [{ field: 'topic', value: 'a', approved_at: 't1', approved_by: 'u1' }],
+      updated_at: 'at',
+      updated_by: 'by',
+      version: 9
+    };
+    const svc = createFrontmatterService(makeDeps({ store: seededStore({ readRepoFrontmatter: async () => [fm] }) }));
+    const rows = await svc.getFrontmatter('repo-ncd');
+    const topicA = rows.find((r) => r.field === 'topic' && r.value === 'a');
+    expect(topicA).toMatchObject({ _key: 'topic:a', repo_id: '', approved_at: 't1', version: 9, weight: 1.0 });
+    expect(rows.filter((r) => r.field === 'topic')).toHaveLength(2);
+    expect(rows.find((r) => r.field === 'scope').value).toBe('health');
+  });
+
+  test('getFrontmatter falls through to the retired collection when the doc field is empty', async () => {
+    const legacyRows = [{ field: 'topic', value: 'legacy' }];
+    const store = seededStore({
+      readRepoFrontmatter: async () => null,
+      listCollectionNames: async () => ['okf_repo_frontmatter'],
+      queryRetiredFrontmatterRows: async () => legacyRows
+    });
+    const svc = createFrontmatterService(makeDeps({ store }));
+    const rows = await svc.getFrontmatter('repo-ncd');
+    expect(store.queryRetiredFrontmatterRows).toHaveBeenCalled();
+    expect(rows).toBe(legacyRows);
+  });
+});
+
+describe('teiEmbed', () => {
+  test('batches above the 32-input client cap into chunked calls', async () => {
+    const postEmbed = jest.fn(async (url, body) => ({ data: { data: body.inputs.map(() => [1, 0, 0, 0]) } }));
+    const svc = createFrontmatterService(makeDeps({ postEmbed }));
+    const inputs = Array.from({ length: 33 }, (_, i) => 'tag-' + i);
+    const vectors = await svc.teiEmbed(inputs);
+    expect(postEmbed).toHaveBeenCalledTimes(2);
+    expect(vectors).toHaveLength(33);
+  });
+
+  test('an empty list is a clean no-op', async () => {
+    const postEmbed = jest.fn();
+    const svc = createFrontmatterService(makeDeps({ postEmbed }));
+    await expect(svc.teiEmbed([])).resolves.toEqual([]);
+    expect(postEmbed).not.toHaveBeenCalled();
+  });
+
+  test('credential scoping: explicit TEI creds win anywhere, the deployment bearer only on its own host', async () => {
+    const mk = (env, teiEmbedHost) => {
+      const seen = [];
+      const svc = createFrontmatterService(
+        makeDeps({
+          env,
+          teiEmbedHost,
+          postEmbed: async (url, body, opts) => {
+            seen.push(opts.headers);
+            return { data: { data: [[1, 0, 0, 0]] } };
+          }
+        })
+      );
+      return { seen, run: () => svc.teiEmbed(['x']) };
+    };
+    // explicit HF_TOKEN → that credential on ANY host
+    const hf = mk({ HF_TOKEN: 'hf-token' }, 'https://third-party.example');
+    await hf.run();
+    expect(hf.seen[0].Authorization).toBe('Bearer hf-token');
+    // third-party host WITHOUT explicit creds → NO deployment bearer
+    const third = mk({}, 'https://third-party.example');
+    await third.run();
+    expect(third.seen[0].Authorization).toBeUndefined();
+    // deployment-own host (origin of deploymentVllmBase) → the deployment key
+    const own = mk({}, 'http://vllm:8000');
+    await own.run();
+    expect(own.seen[0].Authorization).toBe('Bearer dep-key');
+    expect(typeof hf.seen[0]['Content-Type']).toBe('string');
+  });
+
+  test('an unexpected embed shape is EMBED_BAD_SHAPE at 502', async () => {
+    const svc = createFrontmatterService(makeDeps({ postEmbed: async () => ({ data: { garbage: true } }) }));
+    await expect(svc.teiEmbed(['x'])).rejects.toMatchObject({ code: 'EMBED_BAD_SHAPE', status: 502 });
+  });
+});
+
+describe('buildVectorizedHead', () => {
+  test('embeds the fields, averages per-field, stamps forbidden_vectors and writes the head', async () => {
+    const store = seededStore();
+    const svc = createFrontmatterService(makeDeps({ store }));
+    const head = await svc.buildVectorizedHead('repo-ncd', {
+      topic: ['a', 'b'],
+      entity: [],
+      scope: 'health',
+      forbidden: ['x'],
+      summary: 'S.',
+      keyword: []
+    });
+    expect(head.dim).toBe(4);
+    expect(head.vector).toHaveLength(4);
+    expect(head.per_field.forbidden_vectors).toEqual([{ tag: 'x', vector: [0.1, 0.2, 0.3, 0.4] }]);
+    expect(head.model).toBe('tei-embed'); // env.EMBEDDING_MODEL_ID unset fallback
+    expect(head.computed_by).toBe('auto-publish');
+    expect(store.updateRepoField).toHaveBeenCalledWith('repo-ncd', 'head', head);
+    expect(head.text).toMatch(/^Topics: a, b\./);
+  });
+
+  test('a wrong-dim vector is EMBED_DIM_MISMATCH at 502', async () => {
+    const svc = createFrontmatterService(
+      makeDeps({ postEmbed: async (url, body) => ({ data: { data: body.inputs.map(() => [1, 2]) } }) })
+    );
+    await expect(svc.buildVectorizedHead('repo-ncd', { topic: ['a'] })).rejects.toMatchObject({
+      code: 'EMBED_DIM_MISMATCH',
+      status: 502
+    });
+  });
+
+  test('an empty frontmatter is refused at 400', async () => {
+    const svc = createFrontmatterService(makeDeps());
+    await expect(svc.buildVectorizedHead('repo-ncd', null)).rejects.toMatchObject({ code: 'EMPTY', status: 400 });
+  });
+
+  test('a head with no vectorizable field is refused at 400', async () => {
+    const svc = createFrontmatterService(makeDeps());
+    await expect(
+      svc.buildVectorizedHead('repo-ncd', { topic: [], entity: [], scope: '', forbidden: [], summary: '', keyword: [] })
+    ).rejects.toMatchObject({ code: 'VALIDATION', status: 400 });
+  });
+});
+
+describe('validateFrontmatter', () => {
+  test('the chunk source is retired — the validation leg returns clean without any LLM call', async () => {
+    const chat = jest.fn();
+    const svc = createFrontmatterService(makeDeps({ adaptiveChatCompletion: chat }));
+    const out = await svc.validateFrontmatter('repo-ncd', { topic: ['a'] });
+    expect(out).toEqual({ validated: true, inconsistencies: [] });
+    expect(chat).not.toHaveBeenCalled();
+  });
+});
+
+describe('the adapters', () => {
+  test('the arangodb adapter asserts the port and rides getDb per call', async () => {
+    const getDb = jest.fn(async () => ({
+      listCollections: async () => [{ name: 'x' }],
+      createCollection: async () => {},
+      collection: () => ({ indexes: async () => [], ensureIndex: async () => {} }),
+      query: async () => ({ all: async () => [] })
+    }));
+    const store = createFrontmatterStore({ getDb });
+    for (const op of STORE_OPS) expect(typeof store[op]).toBe('function');
+    await store.getRepoById('r');
+    expect(getDb).toHaveBeenCalled();
+  });
+
+  test('the tei adapter posts to /embed and returns the response', async () => {
+    const axiosImpl = { post: jest.fn(async () => ({ data: { data: [[1]] } })) };
+    const tei = createTeiEmbed({ axiosImpl });
+    const resp = await tei.postEmbed(
+      'http://tei:80/embed',
+      { inputs: ['x'], truncate: true },
+      { headers: {}, timeout: 30000 }
+    );
+    expect(axiosImpl.post).toHaveBeenCalledWith(
+      'http://tei:80/embed',
+      { inputs: ['x'], truncate: true },
+      { headers: {}, timeout: 30000 }
+    );
+    expect(resp.data.data).toEqual([[1]]);
+  });
+});

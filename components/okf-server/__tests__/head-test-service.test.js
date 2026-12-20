@@ -43,7 +43,7 @@ jest.mock('../services/repository-service', () => ({
   getById: jest.fn()
 }));
 
-const svc = require('../services/head-test-service');
+const svc = require('../src/host/composition').headTestService;
 const frontmatterService = require('../services/frontmatter-service');
 const repositoryService = require('../services/repository-service');
 const { __mockDb } = require('../shared-lib/db-connection-service');
@@ -871,7 +871,7 @@ describe('gate v2 knobs are env-tunable', () => {
     const fm = require('../services/frontmatter-service');
     const repository = require('../services/repository-service');
     const db = require('../shared-lib/db-connection-service').__mockDb;
-    return { svc: require('../services/head-test-service'), fm, repository, db };
+    return { svc: require('../src/host/composition').headTestService, fm, repository, db };
   }
 
   function soloFreshSetup(head, fm, repository, db) {

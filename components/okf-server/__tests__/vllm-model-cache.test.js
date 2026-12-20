@@ -474,8 +474,8 @@ describe('soft probe failures stay quiet (provenance labels are best-effort)', (
   // a failing expect above must not skip the disarm).
   test('a non-discovery error on the soft path warns once and still resolves null', async () => {
     await jest.isolateModulesAsync(async () => {
-      jest.doMock('../services/llm-url', () => ({
-        ...jest.requireActual('../services/llm-url'),
+      jest.doMock('../src/domain/model-config/llm-url', () => ({
+        ...jest.requireActual('../src/domain/model-config/llm-url'),
         openAiModelsUrl: () => {
           throw new TypeError('cache-key construction bug');
         }
@@ -499,7 +499,7 @@ describe('soft probe failures stay quiet (provenance labels are best-effort)', (
         // unchanged by the classification.
         expect(isolatedLogger.warn.mock.calls.filter((c) => c[0] === 'vllm_model_cache.probe_failed')).toHaveLength(0);
       } finally {
-        jest.dontMock('../services/llm-url');
+        jest.dontMock('../src/domain/model-config/llm-url');
       }
     });
   });
@@ -512,8 +512,8 @@ describe('soft probe failures stay quiet (provenance labels are best-effort)', (
     [{ message: 'bad config', code: 'X' }, 'bad config']
   ])('a non-Error throw %p keeps its detail in the warn', async (thrown, expected) => {
     await jest.isolateModulesAsync(async () => {
-      jest.doMock('../services/llm-url', () => ({
-        ...jest.requireActual('../services/llm-url'),
+      jest.doMock('../src/domain/model-config/llm-url', () => ({
+        ...jest.requireActual('../src/domain/model-config/llm-url'),
         openAiModelsUrl: () => {
           throw thrown;
         }
@@ -529,7 +529,7 @@ describe('soft probe failures stay quiet (provenance labels are best-effort)', (
         expect(warns).toHaveLength(1);
         expect(warns[0][1]).toMatchObject({ url: 'http://vllm:8000', error: expected });
       } finally {
-        jest.dontMock('../services/llm-url');
+        jest.dontMock('../src/domain/model-config/llm-url');
       }
     });
   });
@@ -539,8 +539,8 @@ describe('soft probe failures stay quiet (provenance labels are best-effort)', (
   // emitted, so the next call retries it.
   test('a throwing logger keeps the null contract and its warn is retried', async () => {
     await jest.isolateModulesAsync(async () => {
-      jest.doMock('../services/llm-url', () => ({
-        ...jest.requireActual('../services/llm-url'),
+      jest.doMock('../src/domain/model-config/llm-url', () => ({
+        ...jest.requireActual('../src/domain/model-config/llm-url'),
         openAiModelsUrl: () => {
           throw new TypeError('cache-key construction bug');
         }
@@ -564,7 +564,7 @@ describe('soft probe failures stay quiet (provenance labels are best-effort)', (
         );
         expect(warns).toHaveLength(2);
       } finally {
-        jest.dontMock('../services/llm-url');
+        jest.dontMock('../src/domain/model-config/llm-url');
       }
     });
   });
@@ -574,8 +574,8 @@ describe('soft probe failures stay quiet (provenance labels are best-effort)', (
   // the oldest signature is evicted and re-warns at most once more.
   test('the signature set stays bounded — an evicted signature re-warns', async () => {
     await jest.isolateModulesAsync(async () => {
-      jest.doMock('../services/llm-url', () => ({
-        ...jest.requireActual('../services/llm-url'),
+      jest.doMock('../src/domain/model-config/llm-url', () => ({
+        ...jest.requireActual('../src/domain/model-config/llm-url'),
         openAiModelsUrl: () => {
           throw new TypeError('cache-key construction bug');
         }
@@ -599,7 +599,7 @@ describe('soft probe failures stay quiet (provenance labels are best-effort)', (
         await expect(isolatedCache.servedModelId('http://vllm:8000/base-0')).resolves.toBeNull();
         expect(softWarns()).toHaveLength(66);
       } finally {
-        jest.dontMock('../services/llm-url');
+        jest.dontMock('../src/domain/model-config/llm-url');
       }
     });
   });

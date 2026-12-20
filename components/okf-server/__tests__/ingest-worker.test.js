@@ -52,7 +52,7 @@ jest.mock('../services/audit-service', () => ({
 jest.mock('../services/service-token', () => ({
   authedAxios: { get: jest.fn(), post: jest.fn(async () => ({ status: 200 })) }
 }));
-jest.mock('../config', () => ({
+jest.mock('../src/host/config', () => ({
   documentRepository: { url: 'http://document-repository:3001' },
   dataprep: { url: 'http://dataprep-arango-service:5000', ingestPath: '/v1/dataprep/ingest_file' },
   internal: { secret: '' }
@@ -62,7 +62,7 @@ jest.mock('../services/edge-service', () => ({
 }));
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
-const worker = require('../workers/ingestWorker');
+const worker = require('../src/host/workers/ingestWorker');
 const conceptMeta = require('../services/concept-meta-service');
 const { authedAxios } = require('../services/service-token');
 const edgeService = require('../services/edge-service');
@@ -1193,7 +1193,7 @@ describe('ingestWorker fair claim strategy (spec #1020 §5.2 — OKF_CLAIM_STRAT
   });
 
   test('fair-claim indexes exist in the ensured schema (db/collections.js)', () => {
-    const { INDEXES } = require('../db/collections');
+    const { INDEXES } = require('../src/host/db/collections');
     const fields = (INDEXES.okf_concepts_meta || []).map((i) => i.fields.join(','));
     expect(fields).toContain('index_status,updated_at');
     expect(fields).toContain('repo_id,index_status,updated_at');

@@ -1,0 +1,113 @@
+// Copyright (C) 2026 International Telecommunication Union (ITU)
+// SPDX-License-Identifier: Apache-2.0
+// Giant wave L20 (#2711) — the DIRECT seam suite for the OKF concept
+// parser's domain factory (src/domain/repository/parser.js). The 235-test
+// legacy parity suite drives the shim and owns the behavior depth; this
+// suite pins the SEAM: the module-level pure identity surface, the
+// injected world (md/safeMatter/DateTime/withSpan/logger/recordOp), and
+// the ParseError identity rule. (The recordOp swallow-on-error contract
+// lives in the SHIM's recordOp composition — covered there, not here: the
+// domain propagates a throwing recordOp by design.)
+
+const domainParser = require('../../src/domain/repository/parser');
+const { createMarkdownIt } = require('../../src/adapters/markdown/markdown-it');
+const { safeMatter } = require('../../src/adapters/frontmatter/safe-frontmatter');
+const { DateTime } = require('luxon');
+
+function make(over = {}) {
+  const calls = { ops: [], spans: [], logs: [] };
+  const recordOp = over.recordOp || ((status) => calls.ops.push(status));
+  const deps = {
+    md: over.md || createMarkdownIt(),
+    safeMatter: over.safeMatter !== undefined ? over.safeMatter : safeMatter,
+    DateTime,
+    withSpan: async (name, fn) => {
+      calls.spans.push(name);
+      return fn({ setAttribute: jest.fn() });
+    },
+    logger: { info: jest.fn((...a) => calls.logs.push(a)), warn: jest.fn(), error: jest.fn(), debug: jest.fn() },
+    recordOp,
+    ...(over.deps || {})
+  };
+  return { svc: domainParser.createOkfParser(deps), calls, deps, recordOp };
+}
+
+const MD = [
+  '---',
+  'concept_id: demo-concept',
+  'title: Demo',
+  'verified:',
+  '  - by: human:alice',
+  '---',
+  '',
+  '# Demo',
+  '',
+  'See [[other-concept.md|the other one]].',
+  '',
+  '# Citations',
+  '',
+  '- Source: example.md'
+].join('\n');
+
+describe('parser domain factory (L20 seam)', () => {
+  test('pins the module-level pure identity surface (the shim re-exports the SAME objects)', () => {
+    expect(typeof domainParser.createOkfParser).toBe('function');
+    for (const k of [
+      'ParseError',
+      'deriveTrustTier',
+      'conceptIdFromPath',
+      'extractCitationsFromBody',
+      'extractWikiLinks'
+    ]) {
+      expect(domainParser[k]).toBeDefined();
+    }
+    expect(typeof domainParser.deriveTrustTier).toBe('function');
+    expect(typeof domainParser.conceptIdFromPath).toBe('function');
+    // ParseError is a class — identity-comparable through the shim
+    const err = new domainParser.ParseError('PARSE_ERROR', 'bad', 400);
+    expect(err).toBeInstanceOf(domainParser.ParseError);
+    expect(err.code).toBe('PARSE_ERROR');
+    expect(err.status).toBe(400);
+  });
+
+  test('the factory surface: the world-facing trio resolves', () => {
+    const { svc } = make();
+    for (const k of ['parseConcept', 'extractConceptLinks', 'extractLinks', 'normalizeFrontmatter']) {
+      expect(typeof svc[k]).toBe('function');
+    }
+  });
+
+  test('parseConcept end-to-end over the real adapter pieces: v0.2 families, links, citations, trust_tier', async () => {
+    const { svc, calls } = make();
+    const parsed = await svc.parseConcept(MD, { repo_id: 'r1', path: 'demo-concept.md' });
+    expect(parsed.concept_id).toBe('demo-concept');
+    expect(parsed.frontmatter.title).toBe('Demo');
+    expect(parsed.trust_tier).toBe('human-reviewed'); // human:alice — top-level on the result
+    expect(parsed.links.some((l) => l.to_concept_id === 'other-concept')).toBe(true); // the wiki link
+    expect(parsed.sources.length).toBe(1); // the citations block
+    expect(calls.spans).toContain('okf.parse.concept'); // withSpan rode the injected seam
+    expect(calls.ops).toEqual(['success']); // the MELT counter seam fired
+  });
+
+  test('malformed frontmatter raises the identity ParseError through the injected world', async () => {
+    const { svc } = make();
+    await expect(svc.parseConcept('---\nnot: [closed\n---\nbody', { repo_id: 'r1', path: 'x.md' })).rejects.toThrow(
+      domainParser.ParseError
+    );
+    const m2 = make();
+    await expect(
+      m2.svc.parseConcept('---\nnot: [closed\n---\nbody', { repo_id: 'r1', path: 'x.md' })
+    ).rejects.toMatchObject({
+      code: 'PARSE_ERROR',
+      status: 400
+    });
+  });
+
+  test('extractLinks rides the injected md instance (the adapter zero-config contract)', () => {
+    const { svc } = make();
+    const links = svc.extractLinks('Read [the doc](doc.md) and [skip](https://x).', 'self');
+    expect(links.length).toBeGreaterThan(0);
+    expect(links[0].to_concept_id).toBe('doc'); // the md link normalizes to the concept id
+    expect(links[0].label).toBe('the doc');
+  });
+});

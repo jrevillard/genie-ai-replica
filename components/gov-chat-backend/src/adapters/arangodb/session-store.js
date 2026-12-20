@@ -4,6 +4,7 @@ const { aql } = require('arangojs');
 const { literal } = require('arangojs/aql');
 const { SESSIONS_COLLECTION, USER_SESSIONS_COLLECTION, SESSION_QUERIES_COLLECTION } = require('./collections');
 const { drain } = require('./cursor');
+const { activeUserPredicate } = require('./active-user-predicate');
 
 // Collection names are inlined as trusted AQL text: a plain interpolation
 // would be bound as a string.
@@ -116,6 +117,58 @@ function createSessionStore({ getDb, logger = null }) {
           RETURN edge._id
       `);
       return (await cursor.all()).length;
+    },
+
+    async sessionStatistics(startDate, endDate) {
+      const cursor = await getDb().query(aql`
+        LET totalSessions = (
+          FOR session IN ${SESSIONS}
+            FILTER session.startTime >= ${startDate} && session.startTime <= ${endDate}
+            COLLECT WITH COUNT INTO count
+            RETURN count
+        )[0] || 0
+
+        LET activeSessions = (
+          FOR session IN ${SESSIONS}
+            FILTER session.active == true
+            COLLECT WITH COUNT INTO count
+            RETURN count
+        )[0] || 0
+
+        LET distinctUsers = (
+          FOR session IN ${SESSIONS}
+            FILTER session.startTime >= ${startDate} && session.startTime <= ${endDate}
+            FILTER ${literal(activeUserPredicate('session'))}
+            COLLECT userId = session.userId
+            RETURN 1
+        )
+
+        LET avgSessionDuration = (
+          FOR session IN ${SESSIONS}
+            FILTER session.startTime >= ${startDate} && session.startTime <= ${endDate}
+            FILTER session.endTime != null
+            LET duration = DATE_DIFF(session.startTime, session.endTime, "ms")
+            COLLECT AGGREGATE avgDuration = AVG(duration)
+            RETURN avgDuration
+        )[0]
+
+        LET sessionsByDevice = (
+          FOR session IN ${SESSIONS}
+            FILTER session.startTime >= ${startDate} && session.startTime <= ${endDate}
+            FILTER session.deviceInfo != null
+            COLLECT deviceType = session.deviceInfo.type WITH COUNT INTO count
+            RETURN { deviceType, count }
+        )
+
+        RETURN {
+          totalSessions,
+          activeSessions,
+          uniqueUsers: LENGTH(distinctUsers),
+          avgSessionDuration,
+          sessionsByDevice
+        }
+      `);
+      return cursor.next();
     }
   };
 }

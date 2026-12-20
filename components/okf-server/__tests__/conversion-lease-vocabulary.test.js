@@ -25,7 +25,7 @@
 //  - the strip is parameterised, and the staleness rule is holder-
 //    agnostic (a fresh lease of THIS process still protects the work).
 
-const runLease = require('../lib/run-lease');
+const runLease = require('../src/host/http/lib/run-lease');
 const { requireLeasePayload, requireLeasePredicate } = require('./mocks/lease-predicate');
 
 const FIELD = runLease.LEASE_FIELD.CONVERSION;

@@ -646,7 +646,7 @@ function createProducerDocumentsService(deps) {
                 : `Topics degraded — ${topics.reason}. No topic was applied to the concepts.`;
               entry.warning = warning;
               // NOT awaited: the mirror is best-effort (the same channel and the
-              // same call the ingest worker fires without await — workers/ingestWorker.js),
+              // same call the ingest worker fires without await — src/host/workers/ingestWorker.js),
               // and a doc-repo round trip per file has no business on the import's
               // critical path. The conversion report above carries the same fact.
               sourceHttp.mirrorIngestionLog(file_id, `[${repo_id}] ${warning}`);

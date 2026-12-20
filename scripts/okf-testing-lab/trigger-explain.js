@@ -9,7 +9,7 @@ if (!repoId || !suiteKey || !runKey) {
   console.error('usage: node trigger-explain.js <repo_id> <suite_key> <run_key>');
   process.exit(2);
 }
-const svc = require('/app/services/ragas-suite-service');
+const svc = require('/app/src/host/composition').ragasSuiteService;
 (async () => {
   const begun = await svc.beginExplainFailures(repoId, suiteKey, { run_key: runKey }, { actor: { user_id: 'repair' } });
   console.log('explain_key:', begun.explain_key);

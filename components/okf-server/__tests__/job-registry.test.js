@@ -3,7 +3,7 @@
 // #2481 — the detached Studio jobs survive a second replica: the job DOC in
 // ArangoDB is the cross-replica truth, the owner lease keeps a dead
 // replica's 'running' doc from running forever.
-const { createJobRegistry, LEASE_FRESH_MS, LEASE_HEARTBEAT_MS } = require('../services/job-registry');
+const { createJobRegistry, LEASE_FRESH_MS, LEASE_HEARTBEAT_MS } = require('../src/host/jobs/job-registry');
 
 function fakeDb() {
   const dbState = { outage: false, saveFails: false };
@@ -649,10 +649,10 @@ describe('#2832 — job docs expire', () => {
 
   test('the expired half is a schema fact on both sides of the migrate tier', () => {
     const path = require('path');
-    const { INDEXES } = require('../db/collections');
+    const { INDEXES } = require('../src/host/db/collections');
     const ddl = require(path.join(__dirname, '../../gov-chat-backend/scripts/provision/ddl/okf-server'));
     const ttl = INDEXES.okf_async_jobs;
-    expect(ttl).toEqual([{ type: 'ttl', fields: ['expires_at'], expireAfter: 0 }]);
+    expect(ttl).toEqual([{ type: 'ttl', fields: ['expires_at'], expireAfter: 0, sparse: true }]);
     // The transcription guard: the migrate tier carries the same definition.
     expect(ddl.INDEXES.okf_async_jobs).toEqual(ttl);
   });

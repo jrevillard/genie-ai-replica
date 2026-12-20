@@ -13,7 +13,7 @@ const fs = require('fs');
 const path = require('path');
 
 const matter = require('gray-matter');
-const { safeMatter, stringify, declaredLanguage } = require('../services/safe-frontmatter');
+const { safeMatter, stringify, declaredLanguage } = require('../src/adapters/frontmatter/safe-frontmatter');
 
 const COMPONENT_DIR = path.join(__dirname, '..');
 // Every import form gray-matter can be reached through: require, static
@@ -167,7 +167,7 @@ describe('the contract: gray-matter is reached through safe-frontmatter only', (
           continue;
         }
         if (!entry.name.endsWith('.js')) continue;
-        if (full.endsWith(path.join('services', 'safe-frontmatter.js'))) continue;
+        if (full.endsWith(path.join('src', 'adapters', 'frontmatter', 'safe-frontmatter.js'))) continue;
         if (DIRECT_IMPORT.test(fs.readFileSync(full, 'utf8'))) {
           offenders.push(path.relative(COMPONENT_DIR, full));
         }

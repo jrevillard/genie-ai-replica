@@ -34,6 +34,9 @@ function createCrawlConversionStore({ getDb }) {
 
     async stampSourceRow(repoId, fields) {
       const db = await getDb();
+      // Only the fields the AQL references: an unused bind is a server error,
+      // and the domain's stamp is fail-soft (the loss would be silent).
+      const { file_id, file_name, size_bytes, file_type, uploaded_date, url, crawl_job_id, generated_at } = fields;
       await db.query(
         `LET doc = DOCUMENT(${COLLECTION}, @repo_id)
        FILTER doc != null
@@ -51,7 +54,7 @@ function createCrawlConversionStore({ getDb }) {
          },
          updated_at: @generated_at
        } IN ${COLLECTION}`,
-        fields
+        { repo_id: repoId, file_id, file_name, size_bytes, file_type, uploaded_date, url, crawl_job_id, generated_at }
       );
     },
 

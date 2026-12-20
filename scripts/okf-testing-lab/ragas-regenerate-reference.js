@@ -197,7 +197,7 @@ if (require.main === module) {
   }
 
   (async () => {
-    const svc = require('/app/services/ragas-suite-service');
+    const svc = require('/app/src/host/composition').ragasSuiteService;
     const db = await dbService.getConnection();
     const suiteDoc = await db.collection('okf_head_test_runs').document(suiteKey);
     const entries = suiteDoc?.payload?.entries || [];

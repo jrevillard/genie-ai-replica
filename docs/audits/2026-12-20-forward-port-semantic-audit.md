@@ -4,10 +4,11 @@
 - Forward-port audited: !1690, squash commit `3ee534594f5`
   (`merge: forward-port origin/main into feat/agentic-foundations/prd (#2991)`)
 - Audit date: 2026-12-20
-- **Result: no semantic conflict in the 716-file both-sides audit** (0
-  lost-feature, 0 runtime wrong-behaviour; 4 latent wrong-behaviour findings in
-  dead legacy shims and 9 benign choices, 13 flagged rows in total). A supplementary check against
-  !1624's umbrella merge found **one lost test guard**, restored here.
+- **Result: no semantic conflict in production behaviour across the 716
+  both-sides files** (0 lost-feature, 0 runtime wrong-behaviour; 4 latent
+  wrong-behaviour findings in dead legacy shims; 9 benign choices). The
+  supplementary check, run against !1624's umbrella merge, found **one lost test
+  guard**, restored here (14 flagged rows in total).
 - Per-file ledger (716 rows): `2026-12-20-forward-port-semantic-audit-ledger.tsv`
 
 ## Premises verified
@@ -29,8 +30,10 @@ outside the name-based both-sides set and were audited separately: 0 flags.
 Of the 23, ten backend `src/domain/` entries are rename-side paths that exist at
 none of the named commits (the modules live under other names);
 `sse-frame.js` exists only at the merged result and the tip (the resolution
-created it); the twelve okf-server `src/host/...` entries are all present on
-main, and most also at the merged result and the tip.
+created it); of the twelve okf-server entries, seven are present on main (six
+`src/host` paths plus `src/domain/import/job-registry.js`); five `src/host`
+paths exist only at the merged result and the tip; `job-registry.js` is absent
+from both.
 
 The audited tip `db9fea8a4` (`origin/feat/agentic-foundations/prd`) is 1 commit
 past the forward-port; `origin/main` was 196 commits past it on 2026-12-20.
@@ -69,12 +72,13 @@ Cross-checks on top of the per-batch reading:
 
 ## Flags recorded
 
-None of these is a live behaviour loss.
+None of these is a live behaviour loss; the last row is a lost test guard,
+restored.
 
 | File | Severity | What happened | Disposition |
 |---|---|---|---|
 | `components/okf-server/services/producer-service.js` | latent wrong-behaviour | Dead legacy shim kept from prd while the merge took main's moves/deletions: `../config` and `./concept-splitter` were present at prd, moved by main (`src/host/config.js`, `src/domain/concept-split/`), absent at merged. | No fix: unreachable from `src/host/main.js` (nothing in the tree requires it). Cleanup candidate. |
-| `components/okf-server/services/ragas-suite-service.js` | latent wrong-behaviour | Dead shim: 9 requires of modules present at prd and moved by main; absent at merged. | Same. |
+| `components/okf-server/services/ragas-suite-service.js` | latent wrong-behaviour | Dead shim: 7 requires of modules present at prd and moved by main; absent at merged. | Same. |
 | `components/okf-server/services/topic-link-authoring-service.js` | latent wrong-behaviour | Dead shim: 4 requires of modules present at prd and moved by main; absent at merged. | Same. |
 | `components/okf-server/services/validation-service.js` | latent wrong-behaviour | Dead shim: `../lib/concept-meta-loader` present at prd, moved by main; absent at merged. | Same. |
 | `components/okf-server/services/head-suite-service.js` | benign-choice | Old-path duplicate kept beside main's `src/domain/head-suite/service.js` move; the live file carries prd's behaviour. | None. |
@@ -86,6 +90,7 @@ None of these is a live behaviour loss.
 | `mobile/genie_ai_mobile/lib/i18n/locales/man.dart` | benign-choice | prd re-translated the block; main's Mandinka wording superseded, key kept. | None. |
 | `docs/superpowers/specs/2026-12-14-okf-server-hexagonal-design.md` | benign-choice | Documentation only: main's revision kept, prd's later #2902 revisions absent. | None. |
 | `docs/superpowers/plans/2026-12-14-okf-server-hexagonal-mr2-repository.md` | benign-choice | Documentation only: main's one-line variant kept. | None. |
+| `tests/config-validator/__tests__/config-validation.test.js` | lost test guard (restored) | The `env.j2 emits each OKF var exactly once` guard existed at BASE and on main; prd removed it and the merge kept prd's file. | Restored the 5-line test; it passes (76 OKF vars, 0 duplicates at `db9fea8a4`). |
 
 ## Per-component counts (the 716 both-sides files)
 
@@ -103,7 +108,7 @@ deleted by both, which cannot lose a side); `flags` = rows above.
 | genie-ai-overlay | 14 | 8 | 0 | 6 |
 | (root) | 13 | 8 | 0 | 5 |
 | site | 11 | 4 | 0 | 7 |
-| tests | 7 | 6 | 0 | 1 |
+| tests | 7 | 6 | 1 | 1 |
 | charts | 6 | 6 | 0 | 0 |
 | deploy | 6 | 5 | 0 | 1 |
 | components/ragas-service | 4 | 1 | 0 | 3 |
@@ -114,17 +119,19 @@ deleted by both, which cannot lose a side); `flags` = rows above.
 | components/document-repository | 2 | 2 | 0 | 0 |
 | .agents | 1 | 0 | 0 | 1 |
 | configs | 1 | 0 | 0 | 1 |
-| **Total** | **716** | **339** | **13** | **377** |
+| **Total** | **716** | **339** | **14** | **377** |
 
 ## Supplementary check: !1600's fix lines vs !1624's umbrella merge
 
-!1624's branch `wave/bff-connector-suites` (tip `06a7d8ee3`, which has
-`feat/agentic-foundations/prd` at `db9fea8a4` in its history). Because the
-forward-port is a squash, ancestry cannot show whether main's `7e3d03344`
-(hexagonal migration review findings) survived. Its 4801 added non-blank lines
-were matched whitespace-normalized against the branch tip `06a7d8ee3`: 4411
-present, 390 absent across 36 files, and **every one of the 390 absent lines is
-also absent from `db9fea8a4` itself** (so !1624's merge is not the cause).
+!1624's branch `wave/bff-connector-suites` has
+`feat/agentic-foundations/prd` at `db9fea8a4` in its history (measured commit
+`06a7d8ee3`, an earlier tip of that branch). Because the forward-port is a
+squash, ancestry cannot show whether main's `7e3d03344` (hexagonal migration
+review findings) survived. Method: per file, `git diff --no-renames -U0
+7e3d03344^ 7e3d03344 -- <file>`, each added non-blank line whitespace-normalized
+and matched against `git show 06a7d8ee3:<file>`; result: 4801 lines, 4411
+present, 390 absent across 36 files. **Every one of the 390 absent lines is also
+absent from `db9fea8a4` itself** (so !1624's merge is not the cause).
 
 Verdict for all 36 affected files: legitimate evolution, except one.
 The absent lines are main's variant of files prd wrote independently
@@ -134,9 +141,10 @@ or prd adapters implementing the same intent another way
 (`repoDocOrNull`, canonical `isArangoNotFound`/`isGraphGone`, injected
 `deleteGraceHours` getter, deliberate no-runtime-DDL design #2457).
 **One real loss:** `tests/config-validator/__tests__/config-validation.test.js`
-had no equivalent of main's `env.j2 emits each OKF var exactly once` guard;
-restored here (env.j2 at `db9fea8a4` has 76 OKF vars and 0 duplicates, checked
-with the real parser).
+had no equivalent of the `env.j2 emits each OKF var exactly once` guard that
+existed at BASE and on main (prd had removed it); restored here (env.j2 at
+`db9fea8a4` has 76 OKF vars and 0 duplicates, checked with the real parser, and
+the restored test passes).
 
 ## What could not be judged
 

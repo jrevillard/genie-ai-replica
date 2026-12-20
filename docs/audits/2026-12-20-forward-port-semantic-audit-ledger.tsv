@@ -708,7 +708,7 @@ site	site/content/en/docs/rag-pipeline/choosing-models.md	no-overlap: both sides
 site	site/content/en/docs/rag-pipeline/streaming-translation.md	reviewed: no functional conflict		
 site	site/content/en/docs/reference/api-contracts.md	reviewed: no functional conflict		
 site	site/content/en/docs/reference/env-vars.md	reviewed: no functional conflict		
-tests	tests/config-validator/__tests__/config-validation.test.js	reviewed: no functional conflict		
+tests	ests/config-validator/__tests__/config-validation.test.js	flag: lost test guard (restored)	lost test guard	guard existed at BASE and main, removed by prd, absent at merged; 5-line test restored, passes
 tests	tests/config-validator/__tests__/route-knob-parity.test.js	reviewed: no functional conflict		
 tests	tests/config-validator/validators/js-files.js	reviewed: no functional conflict		
 tests	tests/config-validator/validators/validate-hardware.js	reviewed: no functional conflict		

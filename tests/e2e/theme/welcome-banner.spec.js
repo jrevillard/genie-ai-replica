@@ -537,8 +537,8 @@ async function scrimTopEdge(page) {
 // A footprint is the text's only if the box is the text's measure, so
 // that is asserted alongside it: the veil's width has to be the measure of
 // the widest text inside it plus the padding it carries on both sides.
-// The veil is fit-content, so the widest of the two decides — in Sesotho
-// and Portuguese that is the subtitle, not the title. Each text's measure
+// The veil is fit-content, so the widest of the two decides — in Portuguese
+// that is the subtitle, not the title. Each text's measure
 // is read as the union of its own line boxes, not as its element box —
 // the heading is a block child that fills the veil and grows with it, so
 // read off the same render its width says nothing about where the title
@@ -593,9 +593,8 @@ async function veilFootprintAndBlend(page) {
     const title = document.createRange();
     title.selectNodeContents(heading);
     // The subtitle's measure, for the same reason: the veil is fit-content,
-    // so it is as wide as its WIDEST child, and in two shipped locales that
-    // is the subtitle and not the title (Sesotho 515.0 against 390.4,
-    // Portuguese 438.6 against 419.7).
+    // so it is as wide as its WIDEST child, and in Portuguese that is the
+    // subtitle and not the title (438.6 against 419.7).
     const subtitleEl = document.querySelector('[data-testid="quick-help-subtitle"]');
     const subtitle = subtitleEl ? document.createRange() : null;
     if (subtitle) subtitle.selectNodeContents(subtitleEl);
@@ -1193,7 +1192,7 @@ test.describe('Welcome banner invariants', () => {
           // fills the veil and grows with it. Both widths here are the unions of
           // their own line boxes, and the veil is fit-content, so it is the
           // WIDEST of the two that sets its measure. Written against the title
-          // alone the check fails by 124.6px in Sesotho and 18.9px in
+          // alone the check fails by 18.9px in
           // Portuguese, where the subtitle is the wider child, while passing in
           // the English this loop runs — which is how it shipped.
           const textWidth = Math.max(m.titleWidth, m.subtitleWidth);

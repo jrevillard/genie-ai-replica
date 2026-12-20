@@ -6019,7 +6019,15 @@ chart:lint:
     # follows the DEEPEST chain the loop deepens — the merge request's
     # two chains each gain one step per round, the branch pipeline's
     # two deepens land on the checkout's own chain and it gains two.
-    CHART_HISTORY_MAX_DEPTH: "500"
+    #
+    # Raised from 500 on 2026-12-20 for feat/agentic-foundations/prd
+    # (tip cbec0f11f): the fork-point scan waits for every remote branch
+    # base, and the oldest sits at shallow depth 2802 (1226 first-parent
+    # commits) behind the tip — the PRD-vs-main fork point alone is 974
+    # commits back. The loop reached the oldest base when its counter
+    # stood at 1005 (initial 305 + doubled rounds 50/100/200); 2000
+    # also admits the next round (1805).
+    CHART_HISTORY_MAX_DEPTH: "2000"
   before_script:
     - apk add --no-cache curl bash tar python3 py3-yaml py3-pytest
     # python3 + py3-yaml run scripts/ci/strict-yaml.py, the strict-parse
@@ -6656,7 +6664,7 @@ chart:lint:
       # 552 reachable) and spend the bound before the loop starts.
       fetched_depth="$(git rev-list --first-parent --count HEAD 2>/dev/null || echo "${CHART_HISTORY_DEPTH:-200}")"
       step=50
-      max="${CHART_HISTORY_MAX_DEPTH:-500}"
+      max="${CHART_HISTORY_MAX_DEPTH:-}"
       case "$max" in
         '' | *[!0-9]*)
           echo "CHART_HISTORY_MAX_DEPTH must be a number of commits (got '$max')" >&2

@@ -168,33 +168,38 @@ class _RetryDeletingMockClient extends _RetryStreamMockClient {
   }
 }
 
-/// The non-streaming failure twin: the harness's restore mock plus a
-/// /api/queries POST that answers a backend failure — the fallback lane's
-/// request, captured so the re-ask's wire is asserted.
-class _RestoredNonStreamingFailingMockClient extends ChatbotMockClient {
-  _RestoredNonStreamingFailingMockClient(
+/// The non-streaming queries mock: the harness's restore mock plus a
+/// configurable /api/queries answer (a backend failure by default) — the
+/// fallback lane's request, captured so the re-ask's wire is asserted.
+class _NonStreamingQueryMockClient extends ChatbotMockClient {
+  _NonStreamingQueryMockClient(
     super.tree, {
     super.conversationMessages,
+    this.status = 500,
+    this.body = const <String, dynamic>{'message': 'boom'},
   });
 
+  final int status;
+  final Map<String, dynamic> body;
   final List<String> queryBodies = [];
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     if (request.method == 'POST' && request.url.path.endsWith('/api/queries')) {
       queryBodies.add((request as http.Request).body);
-      return httpResponseJson(<String, dynamic>{'message': 'boom'}, 500);
+      return httpResponseJson(body, status);
     }
     return super.send(request);
   }
 }
 
 /// Holds a non-streaming request open until the test releases it, then
-/// answers the backend failure — the in-flight window a transcript reset
-/// can happen inside.
-class _HeldNonStreamingFailingMockClient extends QuickHelpTreeMockClient {
-  _HeldNonStreamingFailingMockClient(super.tree);
+/// answers [onRelease] — the in-flight window a transcript reset can
+/// happen inside.
+class _HeldNonStreamingMockClient extends QuickHelpTreeMockClient {
+  _HeldNonStreamingMockClient(super.tree, {required this.onRelease});
 
+  final http.StreamedResponse Function() onRelease;
   final Completer<void> requestSeen = Completer<void>();
   final Completer<void> release = Completer<void>();
 
@@ -203,52 +208,7 @@ class _HeldNonStreamingFailingMockClient extends QuickHelpTreeMockClient {
     if (request.method == 'POST' && request.url.path.endsWith('/api/queries')) {
       if (!requestSeen.isCompleted) requestSeen.complete();
       await release.future;
-      return httpResponseJson(<String, dynamic>{'message': 'boom'}, 500);
-    }
-    return super.send(request);
-  }
-}
-
-/// Holds a non-streaming request open until the test releases it, then
-/// answers one successful response carrying a citation — the late success
-/// whose answer must not land in a replaced transcript.
-class _HeldNonStreamingAnswerMockClient extends QuickHelpTreeMockClient {
-  _HeldNonStreamingAnswerMockClient(super.tree);
-
-  final Completer<void> requestSeen = Completer<void>();
-  final Completer<void> release = Completer<void>();
-
-  @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) async {
-    if (request.method == 'POST' && request.url.path.endsWith('/api/queries')) {
-      if (!requestSeen.isCompleted) requestSeen.complete();
-      await release.future;
-      return httpResponseJson(<String, dynamic>{
-        'queryId': 'q-late',
-        'response': 'Late answer',
-        'metadata': <String, dynamic>{
-          'sources': <dynamic>[
-            {'id': 'doc-late', 'title': 'Late doc'},
-          ],
-        },
-      }, 201);
-    }
-    return super.send(request);
-  }
-}
-
-/// Answers the non-streaming request with one successful answer.
-class _NonStreamingAnswerMockClient extends QuickHelpTreeMockClient {
-  _NonStreamingAnswerMockClient(super.tree);
-
-  @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) async {
-    if (request.method == 'POST' && request.url.path.endsWith('/api/queries')) {
-      return httpResponseJson(<String, dynamic>{
-        'queryId': 'q-1',
-        'response': 'Answer text',
-        'metadata': <String, dynamic>{'sources': <dynamic>[]},
-      }, 201);
+      return onRelease();
     }
     return super.send(request);
   }
@@ -366,6 +326,17 @@ void main() {
   Future<void> tapRetry(WidgetTester tester) async {
     await tester.tap(find.text('Retry'));
     await tester.pump();
+    await tester.pump();
+  }
+
+  /// Resets the chat while a non-streaming request is in flight. The
+  /// loading spinner keeps animating, so the confirm dialog opens without
+  /// pumpAndSettle.
+  Future<void> discardWhileBusy(WidgetTester tester) async {
+    await tester.tap(find.byIcon(Icons.add_circle_outline));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.text('Discard & New'));
     await tester.pump();
   }
 
@@ -509,7 +480,7 @@ void main() {
   testWidgets(
     'a failed non-streaming retry inserts an errored answer with Retry',
     (tester) async {
-      final mock = _RestoredNonStreamingFailingMockClient(
+      final mock = _NonStreamingQueryMockClient(
         tree,
         conversationMessages: const [
           {'sender': 'user', 'content': 'permit question'},
@@ -557,7 +528,7 @@ void main() {
   testWidgets(
     'a failed first non-streaming send inserts an errored answer with Retry',
     (tester) async {
-      final mock = _RestoredNonStreamingFailingMockClient(tree);
+      final mock = _NonStreamingQueryMockClient(tree);
       final chatKey = GlobalKey<ChatBotComponentState>();
       usePhoneSurface(tester);
       mockChatbotConfigAsset(tester, config);
@@ -567,10 +538,7 @@ void main() {
         chatKey: chatKey,
         queriesApi: QueriesApi(ApiClient()..client = mock),
       );
-      await tester.tap(find.text('Births Card'));
-      await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField).first, 'permit question');
-      await tester.tap(find.byIcon(Icons.send));
+      await sendQuestion(tester, 'permit question');
       await tester.pumpAndSettle();
 
       final messages = chatKey.currentState!.messages;
@@ -585,7 +553,11 @@ void main() {
   testWidgets(
     'a late non-streaming failure does not land in a replaced transcript',
     (tester) async {
-      final mock = _HeldNonStreamingFailingMockClient(tree);
+      final mock = _HeldNonStreamingMockClient(
+        tree,
+        onRelease: () =>
+            httpResponseJson(<String, dynamic>{'message': 'boom'}, 500),
+      );
       final chatKey = GlobalKey<ChatBotComponentState>();
       usePhoneSurface(tester);
       mockChatbotConfigAsset(tester, config);
@@ -595,21 +567,10 @@ void main() {
         chatKey: chatKey,
         queriesApi: QueriesApi(ApiClient()..client = mock),
       );
-      await tester.tap(find.text('Births Card'));
-      await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField).first, 'permit question');
-      await tester.tap(find.byIcon(Icons.send));
-      await tester.pump();
+      await sendQuestion(tester, 'permit question');
       await mock.requestSeen.future;
 
-      // The user resets the chat while the non-streaming request is open.
-      // The loading spinner keeps animating, so the dialog opens without
-      // pumpAndSettle.
-      await tester.tap(find.byIcon(Icons.add_circle_outline));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-      await tester.tap(find.text('Discard & New'));
-      await tester.pump();
+      await discardWhileBusy(tester);
 
       mock.release.complete();
       await tester.pumpAndSettle();
@@ -627,7 +588,18 @@ void main() {
   testWidgets(
     'a late non-streaming success does not land in a replaced transcript',
     (tester) async {
-      final mock = _HeldNonStreamingAnswerMockClient(tree);
+      final mock = _HeldNonStreamingMockClient(
+        tree,
+        onRelease: () => httpResponseJson(<String, dynamic>{
+          'queryId': 'q-late',
+          'response': 'Late answer',
+          'metadata': <String, dynamic>{
+            'sources': <dynamic>[
+              {'id': 'doc-late', 'title': 'Late doc'},
+            ],
+          },
+        }, 201),
+      );
       final chatKey = GlobalKey<ChatBotComponentState>();
       final relatedUpdates = <List<dynamic>>[];
       usePhoneSurface(tester);
@@ -639,18 +611,10 @@ void main() {
         queriesApi: QueriesApi(ApiClient()..client = mock),
         onRelatedDocumentsUpdate: relatedUpdates.add,
       );
-      await tester.tap(find.text('Births Card'));
-      await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField).first, 'permit question');
-      await tester.tap(find.byIcon(Icons.send));
-      await tester.pump();
+      await sendQuestion(tester, 'permit question');
       await mock.requestSeen.future;
 
-      await tester.tap(find.byIcon(Icons.add_circle_outline));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-      await tester.tap(find.text('Discard & New'));
-      await tester.pump();
+      await discardWhileBusy(tester);
       final int updatesAfterReset = relatedUpdates.length;
 
       mock.release.complete();
@@ -676,7 +640,15 @@ void main() {
   testWidgets(
     'a callback failure after the non-streaming answer commits adds no error bubble',
     (tester) async {
-      final mock = _NonStreamingAnswerMockClient(tree);
+      final mock = _NonStreamingQueryMockClient(
+        tree,
+        status: 201,
+        body: <String, dynamic>{
+          'queryId': 'q-1',
+          'response': 'Answer text',
+          'metadata': <String, dynamic>{'sources': <dynamic>[]},
+        },
+      );
       final chatKey = GlobalKey<ChatBotComponentState>();
       usePhoneSurface(tester);
       mockChatbotConfigAsset(tester, config);
@@ -687,10 +659,7 @@ void main() {
         queriesApi: QueriesApi(ApiClient()..client = mock),
         onRelatedDocumentsUpdate: (_) => throw StateError('parent failed'),
       );
-      await tester.tap(find.text('Births Card'));
-      await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField).first, 'permit question');
-      await tester.tap(find.byIcon(Icons.send));
+      await sendQuestion(tester, 'permit question');
       await tester.pumpAndSettle();
 
       expect(find.text('Answer text'), findsOneWidget);

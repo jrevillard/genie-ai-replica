@@ -2226,6 +2226,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// state reset the opened-stream path produces.
   void _failOpenTurn(Object e) {
     if (!mounted) return;
+    final String errorKey = _failureErrorKey(e);
     setState(() {
       _messages.add({
         'id': 'stream_${DateTime.now().millisecondsSinceEpoch}',
@@ -2234,12 +2235,12 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         'timestamp': DateTime.now().toIso8601String(),
         'isSaved': false,
         'isError': true,
-        'errorKey': _failureErrorKey(e),
+        'errorKey': errorKey,
       });
     });
     _scrollToBottom();
     _releaseStreamingState();
-    NotificationService.error(_failureMessage(e));
+    NotificationService.error(tr(errorKey));
   }
 
   /// POSTs the pause decision and consumes the resumed run's SSE stream
@@ -2381,14 +2382,12 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     List<Map<String, dynamic>> messagesForApi,
     String userQuestion,
   ) async {
-    // The user turn this request answers: a reset or a conversation load
-    // replaces the transcript while the request is in flight, and the late
-    // outcome must not land in the new one. A failure after the answer is
-    // committed (a parent callback threw) must not stack an errored answer
-    // over the delivered one.
-    final Map<String, dynamic>? turn = _messages.isNotEmpty
-        ? _messages.last
-        : null;
+    // The transcript generation this request answers: a reset or a
+    // conversation load advances _loadSeq while the request is in flight,
+    // and the late outcome must not land in the new one. A failure after
+    // the answer is committed (a parent callback threw) must not stack an
+    // errored answer over the delivered one.
+    final int seq = _loadSeq;
     bool answerCommitted = false;
     try {
       final queriesApi = ref.read(queriesApiProvider);
@@ -2431,7 +2430,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       );
 
       final res = await queriesApi.apiQueriesPostWithHttpInfo(request);
-      if (!mounted || turn == null || !_messages.contains(turn)) return;
+      if (!mounted || seq != _loadSeq) return;
 
       if (res.statusCode != 200 && res.statusCode != 201) {
         // The backend refuses a language the deployment cannot answer in with
@@ -2525,7 +2524,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       }
     } catch (e) {
       debugPrint("[CHATBOT] Send error: $e");
-      if (!mounted || turn == null || !_messages.contains(turn)) return;
+      if (!mounted || seq != _loadSeq) return;
       if (!answerCommitted) _failOpenTurn(e);
     }
   }
@@ -3350,7 +3349,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       final bool isUser = msg['role'] == 'user';
       final String sender = isUser ? "You" : "Genie";
       final String content = _visibleContentOf(msg);
-      if (content.trim().isEmpty) continue;
+      if (content.isEmpty) continue;
 
       final PdfColor bgColor = isUser
           ? ColorUtils.toPdfColor(tokens.accent10)

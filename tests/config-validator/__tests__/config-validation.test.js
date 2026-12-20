@@ -711,7 +711,9 @@ describe('Configuration Validation Suite', () => {
       const timeout = okfConfig.match(/PII_TIMEOUT_MS\s*\|\|\s*'(\d+)'/);
       const retries = okfConfig.match(/PII_RETRIES\s*\|\|\s*'(\d+)'/);
       if (!url || !timeout || !retries)
-        throw new Error('PII_SERVICE_URL/PII_TIMEOUT_MS/PII_RETRIES defaults not found in okf-server src/host/config.js');
+        throw new Error(
+          'PII_SERVICE_URL/PII_TIMEOUT_MS/PII_RETRIES defaults not found in okf-server src/host/config.js'
+        );
       out.PII_SERVICE_URL = url[1];
       out.PII_TIMEOUT_MS = timeout[1];
       out.PII_RETRIES = retries[1];

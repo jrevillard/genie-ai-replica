@@ -26,7 +26,12 @@ jest.mock('@/services/conceptService', () => ({
 
 const { createStore } = require('vuex');
 const conversationModule = require('@/store/modules/conversation.js').default;
-const { persistConversation, rehydrateConversation, STORAGE_KEY } = require('@/store/modules/conversation.js');
+const {
+  persistConversation,
+  rehydrateConversation,
+  isStorableTurn,
+  STORAGE_KEY
+} = require('@/store/modules/conversation.js');
 // The REAL status module — sendStream's metadata path commits its
 // mutations, and the sibling conversation suite wires it the same way.
 const statusModule = require('@/store/modules/status.js').default;
@@ -1071,6 +1076,27 @@ describe('conversation store — agent pause', () => {
       rehydrateConversation(store.state.conversation);
       for (const msg of store.state.conversation.conversations[store.state.conversation.openId].messages) {
         expect(msg.agentPause).toBeUndefined();
+      }
+    });
+
+    it('a paused turn persists and rehydrates without the paused-exchange marker', async () => {
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      const openId = store.state.conversation.openId;
+      expect(store.state.conversation.conversations[openId].messages[0]._pausedExchange).toBe(true);
+
+      persistConversation(store.state.conversation);
+      const payload = JSON.parse(sessionStorage.getItem(STORAGE_KEY));
+      for (const msg of payload.conversations[openId].messages) {
+        expect(msg._pausedExchange).toBeUndefined();
+      }
+
+      const restored = createStoreWithConversation();
+      rehydrateConversation(restored.state.conversation);
+      const messages = restored.state.conversation.conversations[openId].messages;
+      for (const msg of messages) {
+        expect(msg._pausedExchange).toBeUndefined();
+        expect(isStorableTurn(msg)).toBe(true);
       }
     });
   });

@@ -414,14 +414,6 @@ const mutations = {
   resetAgentActivity(st) {
     st.agentActivity = freshAgentActivity();
   },
-  // The agent_pause frame: the turn's decision surface, carried on the
-  // STREAMING message. Transient by design (agentic-003, the reload
-  // posture): the pause lives on the queries record, and the persisted
-  // transcript never carries it — persistConversation strips it, so a
-  // reload loses the card while the endpoint stays valid. The payload's
-  // six fields are taken verbatim: the items stay the core's snake_case
-  // rows (the client never re-derives), the envelope fields arrive
-  // camelCase.
   clearStaleHalves(st, payload) {
     const { target } = payload || {};
     if (!target) return;
@@ -437,6 +429,14 @@ const mutations = {
       }
     }
   },
+  // The agent_pause frame: the turn's decision surface, carried on the
+  // STREAMING message. Transient by design (agentic-003, the reload
+  // posture): the pause lives on the queries record, and the persisted
+  // transcript never carries it — persistConversation strips it, so a
+  // reload loses the card while the endpoint stays valid. The payload's
+  // six fields are taken verbatim: the items stay the core's snake_case
+  // rows (the client never re-derives), the envelope fields arrive
+  // camelCase.
   agentPauseFrame(st, payload) {
     // Two shapes: the frame itself (a direct commit), or the stream's
     // { frame, target } envelope.
@@ -1226,7 +1226,7 @@ export const STORAGE_KEY = 'genie.conversation.v1';
 // The message-scoped transient keys the persisted payload never carries.
 // ONE list: the next message-scoped transient joins here — one entry, not
 // a second inline strip.
-const PERSISTENCE_STRIPPED_MESSAGE_KEYS = ['agentPause', '_staleConversationId', '_restoredError'];
+const PERSISTENCE_STRIPPED_MESSAGE_KEYS = ['agentPause', '_pausedExchange', '_staleConversationId', '_restoredError'];
 
 // The pause surface is transient by design (agentic-003, the reload
 // posture): the pause lives on the queries record and a paused turn's

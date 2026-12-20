@@ -152,11 +152,13 @@ class _SavingPauseMockClient extends _PauseMockClient {
   _SavingPauseMockClient(super.tree);
 
   final List<Map<String, dynamic>> savedMessageBodies = [];
+  int conversationPosts = 0;
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     if (request.method == 'POST' &&
         request.url.path.endsWith('/api/chat/conversations')) {
+      conversationPosts++;
       return httpResponseJson(<String, dynamic>{'_key': 'conv-save'}, 200);
     }
     if (request.method == 'POST' &&
@@ -906,6 +908,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(mock.savedMessageBodies, isEmpty);
+      expect(mock.conversationPosts, 0);
     },
   );
 
@@ -922,6 +925,7 @@ void main() {
 
     expect(mock.questionBodies, hasLength(2));
     final messages = mock.questionBodies.last['messages'] as List<dynamic>;
+    expect(messages, hasLength(2));
     expect(messages.last['content'], 'later question');
     expect(jsonEncode(messages).contains('book a slot'), isFalse);
   });

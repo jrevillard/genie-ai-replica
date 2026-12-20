@@ -1256,7 +1256,7 @@ export default {
 
     chatPreview() {
       // A failed exchange is never stored, so it is never the preview.
-      const userMessage = this.openMessages.find((msg) => msg.sender === 'user' && !msg.isError);
+      const userMessage = this.openMessages.find((msg) => isStorableTurn(msg) && msg.sender === 'user');
       if (userMessage) {
         return userMessage.content.length > 50 ? userMessage.content.substring(0, 47) + '...' : userMessage.content;
       }
@@ -3917,7 +3917,7 @@ export default {
 
     generateChatTitle() {
       // Consistent with the preview: failed exchanges are not metadata.
-      const userMessage = this.openMessages.find((msg) => msg.sender === 'user' && !msg.isError);
+      const userMessage = this.openMessages.find((msg) => isStorableTurn(msg) && msg.sender === 'user');
       if (userMessage) {
         return userMessage.content.length > 20 ? userMessage.content.substring(0, 17) + '...' : userMessage.content;
       }

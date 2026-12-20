@@ -8,9 +8,9 @@ The connector is ``DocRepoAdapter``'s metadata read (``GET /api/files/:id``):
 resolve", anything else is transient. This suite proves those mappings
 against the deployed service's actual answers instead of a fake transport.
 
-It SELF-SKIPS without ``AGENT_DOCREPO_TEST_URL``. This suite is not in the
-CI lane: the shared ``test:integration`` job is a Node job, so it runs
-where a real stack is provided (a developer's or the venue's). Optional
+It SELF-SKIPS without ``AGENT_DOCREPO_TEST_URL``. The unit lane collects it and always
+skips it (no URL there); the shared ``test:integration`` job is a Node job,
+so it runs where a real stack is provided (a developer's or the venue's). Optional
 knobs, each an individual skip when absent: ``AGENT_DOCREPO_TEST_BEARER``
 (a caller token) and ``AGENT_DOCREPO_TEST_FILE_ID`` (an existing file id).
 """

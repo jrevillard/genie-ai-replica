@@ -434,6 +434,17 @@ def test_verify_is_green_on_a_clean_run():
     assert verdict.rows_checked == 1 and verdict.expected_count == 1
 
 
+def test_verify_accepts_an_integral_double_count():
+    """The engine may answer the stored count as 1.0: it is the same number,
+    normalized before the MAC check - not "the run never finalized"."""
+    db = FakeDb()
+    _seed_run(db, count=1.0, count_mac=_count_mac(RUN_ID, 1))
+    _seed_row(db, rank=0)
+    verdict = asyncio.run(_store(db).verify_run_audit(RUN_ID))
+    assert verdict.ok, verdict.failures
+    assert verdict.expected_count == 1
+
+
 def test_verify_is_red_on_a_deleted_row():
     db = FakeDb()
     _seed_run(db, count=2)

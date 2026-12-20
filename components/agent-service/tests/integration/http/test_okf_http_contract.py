@@ -9,10 +9,10 @@ those mappings against the deployed service's actual answers instead of a
 fake transport.
 
 It SELF-SKIPS without ``AGENT_OKF_TEST_URL`` (a developer without a stack is
-not a failure). This suite is not in the CI lane: the shared
-``test:integration`` job is a Node job and serves no okf-server HTTP
-surface, so it runs where a real stack is provided (a developer's or the
-venue's). Optional knobs, each an individual skip when absent:
+not a failure). The unit lane collects it and always skips it (no URL there); the
+shared ``test:integration`` job is a Node job that serves no okf-server
+HTTP surface, so it runs where a real stack is provided (a developer's or
+the venue's). Optional knobs, each an individual skip when absent:
 ``AGENT_OKF_TEST_BEARER`` (a caller token), ``AGENT_OKF_TEST_CONCEPT``
 (``<repo_id>/<concept_id>`` that exists).
 """

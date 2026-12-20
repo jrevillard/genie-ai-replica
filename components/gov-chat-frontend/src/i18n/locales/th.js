@@ -3413,6 +3413,7 @@ export default {
       suggestingElapsed: 'กำลังจัดระเบียบ… {s}s',
       suggestEmpty: 'LLM ไม่ได้ส่งแท็กใดกลับมา ลองอีกครั้งหลังจากคลังข้อมูลเติบโตขึ้น',
       suggestCoverage: 'ได้มาจาก {sampled} จาก {total} แนวคิด ครอบคลุม {labels} ป้ายกำกับของลำดับชั้นความรู้',
+      suggestValidationIssues: 'การตรวจสอบพบปัญหาในแท็กที่แนะนำ — โปรดตรวจสอบก่อนบันทึก',
       suggestFailed: 'การเสนอแท็กล้มเหลว',
       suggestedTag: 'คำแนะนำจาก LLM — นำออกเพื่อปฏิเสธ',
       removeTag: 'นำแท็กออก',

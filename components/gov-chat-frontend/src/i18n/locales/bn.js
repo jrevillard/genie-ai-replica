@@ -3454,6 +3454,7 @@ export default {
       suggestingElapsed: 'সাজানো হচ্ছে… {s}s',
       suggestEmpty: 'LLM কোনো ট্যাগ ফেরত দেয়নি। কর্পাস বড় হলে আবার চেষ্টা করুন।',
       suggestCoverage: '{total}টির মধ্যে {sampled}টি ধারণা থেকে প্রাপ্ত, {labels}টি জ্ঞান-শ্রেণি লেবেলে।',
+      suggestValidationIssues: 'যাচাই প্রস্তাবিত ট্যাগে সমস্যা চিহ্নিত করেছে — সংরক্ষণের আগে সেগুলি পরীক্ষা করুন।',
       suggestFailed: 'পরামর্শ ব্যর্থ হয়েছে।',
       suggestedTag: 'LLM-এর পরামর্শ — বাতিল করতে সরান।',
       removeTag: 'ট্যাগ সরান',

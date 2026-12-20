@@ -3510,6 +3510,8 @@ export default {
       suggestingElapsed: 'Curating… {s}s',
       suggestEmpty: 'Das LLM hat keine Tags zurückgegeben. Versuchen Sie es erneut, wenn der Korpus gewachsen ist.',
       suggestCoverage: 'Abgeleitet aus {sampled} von {total} Konzepten, über {labels} Labels der Wissenshierarchie.',
+      suggestValidationIssues:
+        'Die Validierung hat Probleme bei den vorgeschlagenen Tags gemeldet — prüfen Sie sie vor dem Speichern.',
       suggestFailed: 'Suggest failed.',
       suggestedTag: 'LLM-Vorschlag — entfernen zum Verwerfen.',
       removeTag: 'Remove tag',

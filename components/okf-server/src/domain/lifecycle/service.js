@@ -1069,28 +1069,58 @@ function createLifecycle({
               } catch (validationErr) {
                 validation = {
                   validated: false,
-                  inconsistencies: [
-                    {
-                      reason: 'validation_error',
-                      message: validationErr && validationErr.message ? validationErr.message : String(validationErr)
-                    }
-                  ]
+                  inconsistencies: [],
+                  validation_error:
+                    validationErr && validationErr.message ? validationErr.message : String(validationErr)
                 };
               }
               if (!validation.validated) {
+                if (validation.validation_error) {
+                  logger.warn('[OKF-PUBLISH] frontmatter validation failed', {
+                    repo_id: repoId,
+                    error: validation.validation_error
+                  });
+                  throw new LifecycleError(
+                    'FRONTMATTER_VALIDATION_FAILED',
+                    'Auto-tagged frontmatter validation failed: ' + validation.validation_error,
+                    409
+                  );
+                }
+                const flagged = Array.isArray(validation.inconsistencies) ? validation.inconsistencies : [];
+                if (!flagged.length) {
+                  const unvalidated = Array.isArray(validation.unvalidated) ? validation.unvalidated.length : 0;
+                  logger.warn('[OKF-PUBLISH] frontmatter validation incomplete', {
+                    repo_id: repoId,
+                    unvalidated
+                  });
+                  throw new LifecycleError(
+                    'FRONTMATTER_VALIDATION_INCOMPLETE',
+                    'Auto-tagged frontmatter could not be validated — no tag received a verdict (' +
+                      unvalidated +
+                      ' unvalidated). Retry publish or review the suggested ' +
+                      'frontmatter in the index.md YAML.',
+                    409
+                  );
+                }
                 logger.warn('[OKF-PUBLISH] frontmatter validation flagged inconsistencies', {
                   repo_id: repoId,
-                  inconsistencies: validation.inconsistencies.length
+                  inconsistencies: flagged.length
                 });
                 throw new LifecycleError(
                   'FRONTMATTER_INCONSISTENT',
                   'Auto-tagged frontmatter failed consistency check (' +
-                    validation.inconsistencies.length +
+                    flagged.length +
                     ' inconsistencies) — curator must review before publish. ' +
                     'Open the repo in the editor and approve the LLM-suggested ' +
                     'frontmatter in the index.md YAML.',
                   409
                 );
+              }
+              if (Array.isArray(validation.unvalidated) && validation.unvalidated.length) {
+                logger.warn('[OKF-PUBLISH] frontmatter validation partial', {
+                  repo_id: repoId,
+                  unvalidated: validation.unvalidated.length
+                });
               }
               // Pre-approve the LLM output (the operator is opting in to
               // auto-suggest by going through the publish flow without
@@ -1145,7 +1175,13 @@ function createLifecycle({
               }
             }
           } catch (fmErr) {
-            if (fmErr && (fmErr.code === 'FRONTMATTER_INCONSISTENT' || fmErr.code === 'FRONTMATTER_REQUIRED')) {
+            if (
+              fmErr &&
+              (fmErr.code === 'FRONTMATTER_INCONSISTENT' ||
+                fmErr.code === 'FRONTMATTER_REQUIRED' ||
+                fmErr.code === 'FRONTMATTER_VALIDATION_FAILED' ||
+                fmErr.code === 'FRONTMATTER_VALIDATION_INCOMPLETE')
+            ) {
               throw fmErr;
             }
             logger.error('[OKF-PUBLISH] step=frontmatter gate FAILED', {

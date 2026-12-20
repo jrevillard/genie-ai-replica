@@ -426,6 +426,20 @@ export default {
         // the server's corpus guard removed, so nothing disappears silently.
         this.suggestionCoverage = suggested.coverage || null;
         this.suggestionRejected = Array.isArray(suggested.forbidden_rejected) ? suggested.forbidden_rejected : [];
+        const validation = res && res.validation;
+        const unvalidated = validation && Array.isArray(validation.unvalidated) ? validation.unvalidated : [];
+        if (validation && (validation.validated === false || unvalidated.length)) {
+          const inconsistencies =
+            validation && Array.isArray(validation.inconsistencies) ? validation.inconsistencies : [];
+          const tags = [...inconsistencies, ...unvalidated]
+            .map((entry) => (entry && entry.tag) || null)
+            .filter(Boolean);
+          this.suggestionError =
+            this.translate(
+              'okf.frontmatter.suggestValidationIssues',
+              'Validation flagged issues in the suggested tags — review them before saving.'
+            ) + (tags.length ? ` ${tags.join(', ')}` : '');
+        }
       } catch (e) {
         this.suggestionError =
           (e && e.response && e.response.data && e.response.data.message) || (e && e.message) || 'Suggest failed.';

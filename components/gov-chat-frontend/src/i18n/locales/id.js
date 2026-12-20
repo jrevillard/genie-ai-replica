@@ -3469,6 +3469,7 @@ export default {
       suggestingElapsed: 'Curating… {s}s',
       suggestEmpty: 'LLM tidak mengembalikan tag. Coba lagi setelah korpus bertambah.',
       suggestCoverage: 'Diturunkan dari {sampled} dari {total} konsep, pada {labels} label hierarki pengetahuan.',
+      suggestValidationIssues: 'Validasi menandai masalah pada tag yang disarankan — tinjau sebelum menyimpan.',
       suggestFailed: 'Suggest failed.',
       suggestedTag: 'Saran LLM — hapus untuk menutupnya.',
       removeTag: 'Remove tag',

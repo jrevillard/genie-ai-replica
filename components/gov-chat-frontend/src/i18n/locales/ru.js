@@ -3479,6 +3479,7 @@ export default {
       suggestingElapsed: 'Кураторинг… {s}s',
       suggestEmpty: 'LLM не вернул тегов. Попробуйте снова, когда корпус вырастет.',
       suggestCoverage: 'Получено из {sampled} из {total} концепций, по {labels} меткам иерархии знаний.',
+      suggestValidationIssues: 'Проверка отметила проблемы в предложенных тегах — проверьте их перед сохранением.',
       suggestFailed: 'Не удалось предложить теги.',
       suggestedTag: 'Предложение LLM — удалите, чтобы отклонить.',
       removeTag: 'Убрать тег',

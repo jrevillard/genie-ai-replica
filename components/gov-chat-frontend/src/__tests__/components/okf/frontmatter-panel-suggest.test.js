@@ -196,6 +196,23 @@ describe('FrontmatterPanel — Suggest tags (1-8g-m)', () => {
     expect(w.html()).not.toContain('okf-fmp__rejected');
   });
 
+  test('validation issues and unvalidated tags are surfaced before saving', async () => {
+    frontmatterService.suggestFrontmatter.mockResolvedValue({
+      suggested: SUGGESTION,
+      validation: {
+        validated: false,
+        inconsistencies: [{ tag: 'tourism', reason: 'corpus contains the forbidden domain' }],
+        unvalidated: [{ tag: 'religion', reason: 'truncated_sample' }]
+      }
+    });
+    const w = mountPanel();
+    await w.vm.onSuggestTags();
+    expect(w.vm.suggestionError).toBeTruthy();
+    expect(w.vm.suggestionError).toContain('tourism');
+    expect(w.vm.suggestionError).toContain('religion');
+    expect(w.html()).toContain('okf-fmp__error');
+  });
+
   test('a re-suggest clears the previous provenance notes', async () => {
     frontmatterService.suggestFrontmatter.mockResolvedValue({ suggested: SUGGESTION });
     const w = mountPanel();

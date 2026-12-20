@@ -3497,6 +3497,7 @@ export default {
       suggestCoverage:
         'Derivado de {sampled} de {total} conceptos, repartidos en {labels} etiquetas de la jerarquía del conocimiento.',
       suggestFailed: 'Suggest failed.',
+      suggestValidationIssues: 'La validación marcó problemas en las etiquetas sugeridas — revísalos antes de guardar.',
       suggestedTag: 'Sugerencia del LLM — quítela para descartarla.',
       removeTag: 'Remove tag',
       fieldEmpty: '—',

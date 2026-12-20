@@ -4687,6 +4687,7 @@ export default {
       suggestingElapsed: 'Curating… {s}s',
       suggestEmpty: 'The LLM returned no tags. Try again after the corpus grows.',
       suggestCoverage: 'Derived from {sampled} of {total} concepts across {labels} knowledge-hierarchy labels.',
+      suggestValidationIssues: 'Validation flagged issues in the suggested tags — review them before saving.',
       suggestFailed: 'Suggest failed.',
       suggestedTag: 'LLM suggestion — remove to dismiss.',
       removeTag: 'Remove tag',

@@ -3490,6 +3490,7 @@ export default {
       suggestCoverage:
         'E qobetiloe ho {sampled} ho {total} mohlopong, maphapalong {labels} le labelo tsa hierarchyla tsebohetsoeng.',
       suggestFailed: 'Suggest failed.',
+      suggestValidationIssues: 'Tlhatlhobo e supile mathata ho ditag tse sisintsweng — li hlahlobe pele o boloka.',
       suggestedTag: 'Khothaletso ea LLM — tlosa ho e hlakola.',
       removeTag: 'Remove tag',
       fieldEmpty: '—',

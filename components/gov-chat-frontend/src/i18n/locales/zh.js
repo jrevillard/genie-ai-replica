@@ -3340,6 +3340,7 @@ export default {
       suggestingElapsed: '正在整理… {s}s',
       suggestEmpty: 'LLM 未返回任何标签。请待语料库扩充后再试。',
       suggestCoverage: '基于 {total} 个概念中的 {sampled} 个生成，覆盖 {labels} 个知识层级标签。',
+      suggestValidationIssues: '验证发现建议标签存在问题——请在保存前检查。',
       suggestFailed: '建议失败。',
       suggestedTag: 'LLM 建议——移除即可忽略。',
       removeTag: '移除标签',

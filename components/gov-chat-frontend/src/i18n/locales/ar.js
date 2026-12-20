@@ -3407,6 +3407,7 @@ export default {
       suggestingElapsed: 'جارٍ التنسيق… {s}s',
       suggestEmpty: 'لم يُرجع LLM أي وسوم. حاول مجددًا بعد أن يكبر المتن.',
       suggestCoverage: 'مشتق من {sampled} من أصل {total} مفهومًا، عبر {labels} تسميات من هرمية المعرفة.',
+      suggestValidationIssues: 'رصد التحقق مشاكل في الوسوم المقترحة — راجعها قبل الحفظ.',
       suggestFailed: 'فشل الاقتراح.',
       suggestedTag: 'اقتراح LLM — أزِله للرفض.',
       removeTag: 'إزالة الوسم',

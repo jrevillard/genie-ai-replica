@@ -99,6 +99,17 @@ async function processRepo(repo, _opts) {
     const inconsistencies = await (async () => {
       try {
         const v = await frontmatterService.validateFrontmatter(rid, suggested);
+        if (v.validated === false && (!Array.isArray(v.inconsistencies) || !v.inconsistencies.length)) {
+          return [
+            {
+              tag: '*',
+              reason: v.unvalidated && v.unvalidated.length ? 'validation_incomplete' : 'validation_error'
+            }
+          ];
+        }
+        if (Array.isArray(v.unvalidated) && v.unvalidated.length) {
+          record(rid, 'WARN', `unvalidated=${v.unvalidated.length} (continuing)`);
+        }
         return v.inconsistencies || [];
       } catch (err) {
         return [{ tag: '*', reason: 'validation_error', message: err.message }];

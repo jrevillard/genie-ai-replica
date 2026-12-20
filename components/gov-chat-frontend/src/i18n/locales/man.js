@@ -3406,6 +3406,7 @@ export default {
       suggestingElapsed: 'Curating… {s}s',
       suggestEmpty: 'LLMoo tagu ti jaabi. Corpus damina koto a ñining tugung.',
       suggestCoverage: 'E qaqeeqeeq na {sampled} na {total} idee, ni {labels} wooqee hidin hibrid.',
+      suggestValidationIssues: 'Validation naata ñiimaa la tagu kendoolu kono — a ñininkaa ì la kaŋ fo i ye mara.',
       suggestFailed: 'Suggest failed.',
       suggestedTag: 'LLM nimalo — a bulu ka a dismiss.',
       removeTag: 'Remove tag',

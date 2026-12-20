@@ -501,6 +501,32 @@ describe('#2536 — the publish race: per-repo transition serialization', () => 
 });
 
 describe('publish — mint + bundle export + serving cleared', () => {
+  test('a validation fault is reported as FRONTMATTER_VALIDATION_FAILED with its message', async () => {
+    seedRepo({ lifecycle_state: 'approve', version: null });
+    mockDb.query.mockResolvedValueOnce({ all: async () => [7] }); // concept-count gate
+    require('../services/frontmatter-service').validateFrontmatter.mockRejectedValueOnce(
+      new Error('ArangoDB connection refused')
+    );
+    const err = await lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' }).catch((e) => e);
+    expect(err.code).toBe('FRONTMATTER_VALIDATION_FAILED');
+    expect(err.status).toBe(409);
+    expect(err.message).toContain('ArangoDB connection refused');
+  });
+
+  test('validation with no tag verdict is reported as FRONTMATTER_VALIDATION_INCOMPLETE', async () => {
+    seedRepo({ lifecycle_state: 'approve', version: null });
+    mockDb.query.mockResolvedValueOnce({ all: async () => [7] }); // concept-count gate
+    require('../services/frontmatter-service').validateFrontmatter.mockResolvedValueOnce({
+      validated: false,
+      inconsistencies: [],
+      unvalidated: [{ tag: 'topic-a', reason: 'validation_error' }]
+    });
+    await expect(lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' })).rejects.toMatchObject({
+      code: 'FRONTMATTER_VALIDATION_INCOMPLETE',
+      status: 409
+    });
+  });
+
   test('approve → publish: mints, exports the bundle, stamps the registry', async () => {
     seedRepo({ lifecycle_state: 'approve', version: null });
     mockDb.query.mockResolvedValueOnce({ all: async () => [7] }); // concept-count gate

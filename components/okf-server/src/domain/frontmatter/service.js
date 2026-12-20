@@ -213,10 +213,15 @@ Output ONLY a JSON object: {"results": [{"index": <chunk number>, "match": "yes"
 // synchronous publish request, so it takes a small representative sample
 // (never 1-4 bodies for a small repo), fits every sampled body in the
 // prompt, and stops starting new batches once its total deadline is spent.
+// These are fixed safety bounds, not deployment-sizing knobs: the prompt is
+// clamped to the served model window, and the corpus sample is tuned through
+// OKF_FRONTMATTER_SAMPLE_N / OKF_FRONTMATTER_VALIDATE_SAMPLE_PCT.
 const VALIDATE_MIN_SAMPLE = 5;
 const VALIDATE_MAX_SAMPLE = 20;
 const VALIDATE_SAMPLE_CHARS = 6000;
 const VALIDATE_DEFAULT_BUDGET_MS = 60000;
+const VALIDATE_INSTRUCTION_TOKENS = 256;
+const VALIDATE_FALLBACK_WINDOW_TOKENS = 2048;
 
 // When the model runs out of tokens mid-object the content is a valid JSON
 // PREFIX — the last value is half-written and every bracket is still open.
@@ -1298,25 +1303,47 @@ function createFrontmatterService(deps) {
       if (!chunks.length) return { validated: true, inconsistencies: [] };
       const sampleSize = Math.min(chunks.length, VALIDATE_MAX_SAMPLE);
       const sample = chunks.slice(0, sampleSize);
+      let servedWindowTokens = null;
+      try {
+        if (typeof modelCache.getServedWindow === 'function') {
+          const probed = await modelCache.getServedWindow(modelCache.deploymentVllmBase(), {
+            timeoutMs: 1500,
+            apiKey: modelCache.deploymentKey()
+          });
+          if (probed && Number.isFinite(probed.window) && probed.window > 0) servedWindowTokens = probed.window;
+        }
+      } catch {
+        servedWindowTokens = null;
+      }
+      const tokenWindow = servedWindowTokens || VALIDATE_FALLBACK_WINDOW_TOKENS;
+      const maxTokens = Math.min(1024, Math.max(256, sampleSize * 40));
+      const sampleCharBudget = Math.max(
+        600,
+        Math.min(VALIDATE_SAMPLE_CHARS, (tokenWindow - VALIDATE_INSTRUCTION_TOKENS - maxTokens) * 2)
+      );
       const chunkHeaders = sample.map((_, i) => `[chunk ${i + 1}]\n`);
       const separator = '\n\n---\n\n';
       const headersLen = chunkHeaders.reduce((sum, header) => sum + header.length, 0);
       const separatorsLen = Math.max(0, sample.length - 1) * separator.length;
-      const perBody = Math.max(1, Math.floor((VALIDATE_SAMPLE_CHARS - headersLen - separatorsLen) / sample.length));
+      const perBody = Math.max(1, Math.floor((sampleCharBudget - headersLen - separatorsLen) / sample.length));
+      const anyTruncated = sample.some((body) => body.length > perBody);
       const sampleText = sample
         .map((body, i) => `${chunkHeaders[i]}${body.slice(0, perBody)}`)
         .join(separator)
-        .slice(0, VALIDATE_SAMPLE_CHARS);
-      const batchSize = Number.isFinite(validateBatchSize) && validateBatchSize > 0 ? Math.floor(validateBatchSize) : 4;
-      const maxTokens = Math.max(600, sampleSize * 60);
+        .slice(0, sampleCharBudget);
+      const batchSize =
+        Number.isFinite(validateBatchSize) && Math.floor(validateBatchSize) >= 1 ? Math.floor(validateBatchSize) : 4;
       const maxDurationMs =
         Number.isFinite(opts.maxDurationMs) && opts.maxDurationMs > 0 ? opts.maxDurationMs : VALIDATE_DEFAULT_BUDGET_MS;
       const deadline = Date.now() + maxDurationMs;
       const batches = [];
       for (let i = 0; i < allTags.length; i += batchSize) batches.push(allTags.slice(i, i + batchSize));
-      const concurrentBatches = batchSize;
+      // Each batch issues at most batchSize concurrent calls and batches run
+      // sequentially: total in-flight calls never exceed batchSize.
+      const concurrentBatches = 1;
       const inconsistencies = [];
       const unvalidated = [];
+      let validatedCount = 0;
       let skipped = 0;
       let batchIndex = 0;
       while (batchIndex < batches.length) {
@@ -1354,7 +1381,10 @@ function createFrontmatterService(deps) {
             if (!Array.isArray(results)) return { tag, inconsistent: false, match_ratio: 0, reason: 'parse_failed' };
             const votes = new Map();
             for (const r of results) {
-              if (r && Number.isInteger(r.index) && r.index >= 1 && r.index <= sampleSize && !votes.has(r.index)) {
+              const rawIndex = r && r.index;
+              const index =
+                typeof rawIndex === 'string' && /^\d+$/.test(rawIndex.trim()) ? Number(rawIndex.trim()) : rawIndex;
+              if (Number.isInteger(index) && index >= 1 && index <= sampleSize && !votes.has(index)) {
                 const raw = r.match;
                 const match =
                   raw === true
@@ -1364,7 +1394,7 @@ function createFrontmatterService(deps) {
                       : String(raw ?? '')
                           .trim()
                           .toLowerCase();
-                if (match === 'yes' || match === 'no') votes.set(r.index, match);
+                if (match === 'yes' || match === 'no') votes.set(index, match);
               }
             }
             if (!votes.size) return { tag, inconsistent: false, match_ratio: 0, reason: 'parse_failed' };
@@ -1373,11 +1403,14 @@ function createFrontmatterService(deps) {
             if (votes.size < sampleSize) {
               return { tag, inconsistent: false, match_ratio, reason: 'partial_answer' };
             }
-            // A positive tag is contradicted only when no sampled concept
-            // supports it; a forbidden tag is contradicted when the corpus
-            // demonstrably matches the domain it is meant to exclude.
-            const inconsistent = forbidden ? match_ratio > inconsistencyThreshold : yes === 0;
-            return { tag, inconsistent, match_ratio };
+            if (forbidden) {
+              return { tag, inconsistent: match_ratio > inconsistencyThreshold, match_ratio };
+            }
+            if (yes === 0) {
+              if (anyTruncated) return { tag, inconsistent: false, match_ratio, reason: 'truncated_sample' };
+              return { tag, inconsistent: true, match_ratio };
+            }
+            return { tag, inconsistent: false, match_ratio };
           })
         );
         for (let i = 0; i < settled.length; i += 1) {
@@ -1392,23 +1425,29 @@ function createFrontmatterService(deps) {
                   reason: 'validation_error',
                   error: outcome.reason && outcome.reason.message ? outcome.reason.message : String(outcome.reason)
                 };
-          if (r.inconsistent) inconsistencies.push(r);
-          else if (r.reason) {
+          if (r.inconsistent) {
+            inconsistencies.push(r);
+            validatedCount += 1;
+          } else if (r.reason) {
             unvalidated.push({ tag: r.tag, reason: r.reason, ...(r.error ? { error: r.error } : {}) });
+          } else {
+            validatedCount += 1;
           }
         }
       }
       if (skipped) {
         unvalidated.push({ tag: null, reason: 'validation_budget_exhausted', skipped_tags: skipped });
       }
+      const noVerdict = validatedCount === 0 && allTags.length > 0;
       span.setAttribute('okf.inconsistencies', inconsistencies.length);
       logger.info('frontmatter.validate.done', {
         repo_id: repoId,
         inconsistencies: inconsistencies.length,
         unvalidated_tags: unvalidated.length,
-        skipped_tags: skipped
+        skipped_tags: skipped,
+        validated_tags: validatedCount
       });
-      const out = { validated: inconsistencies.length === 0, inconsistencies };
+      const out = { validated: inconsistencies.length === 0 && !noVerdict, inconsistencies };
       if (unvalidated.length) out.unvalidated = unvalidated;
       return out;
     });

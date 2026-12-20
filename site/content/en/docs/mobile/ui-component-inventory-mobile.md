@@ -27,7 +27,7 @@ For architectural concerns (how the layers compose, what each service is respons
 | Configuration (`lib/config/`) | **6** | root = 4, `flavors/` = 2 |
 | Riverpod providers (`lib/providers/`) | **1** | `api_providers.dart` |
 | Utilities (`lib/utils/`) | **4** | `theme_manager, chart_theme_utils, dialog_theme_utils, config_resolver` |
-| i18n locales (`lib/i18n/locales/`) | **14** | see [Locales](#locales) below |
+| i18n locales (`lib/i18n/locales/`) | **12** | see [Locales](#locales) below |
 
 > "Services = 18" is the count of `*.dart` files in `lib/services/`. The auth subdirectory contains 10 files (`app_auth, auth_interceptor, auth_logger, auth_notifier, auth_state, auth_providers, token_storage, connectivity_checker, network_error_classifier, insecure_http_client`). The keycloak subdirectory contains 1 (`keycloak_service`). The 7 top-level services are `connectivity_service, fallback_localizations, genie_ai_config, i18n_service, notification_service, sse_parser, user_service`.
 
@@ -179,7 +179,7 @@ For architectural concerns (how the layers compose, what each service is respons
 
 ## Locales
 
-`lib/i18n/locales/` ships 14 locale files, matched by `allSupportedLocaleCodes` in `lib/config/keycloak_config.dart`:
+`lib/i18n/locales/` ships 12 locale files, matched by `allSupportedLocaleCodes` in `lib/config/keycloak_config.dart`:
 
 | Locale | Language | File |
 |--------|----------|------|
@@ -190,15 +190,13 @@ For architectural concerns (how the layers compose, what each service is respons
 | `es` | Spanish | `es.dart` |
 | `fr` | French | `fr.dart` |
 | `id` | Indonesian | `id.dart` |
-| `man` | Mandarin (Pinyin) | `man.dart` |
 | `pt` | Portuguese | `pt.dart` |
 | `ru` | Russian | `ru.dart` |
-| `st` | Sesotho | `st.dart` |
 | `sw` | Swahili | `sw.dart` |
 | `th` | Thai | `th.dart` |
 | `zh` | Chinese (Simplified) | `zh.dart` |
 
-> Deployment-level locale whitelist is **config-driven**. All 14 files stay in the source; a flavor restricts the active set via `KeycloakConfig.supportedLocaleCodes` (see [Locale whitelist](/docs/configure/locale-whitelist/)).
+> Deployment-level locale whitelist is **config-driven**. All 12 files stay in the source; a flavor restricts the active set via `KeycloakConfig.supportedLocaleCodes` (see [Locale whitelist](/docs/configure/locale-whitelist/)).
 
 ## Tree
 
@@ -230,7 +228,7 @@ mobile/genie_ai_mobile/lib/
 ├── providers/                        # Riverpod providers (1)
 ├── utils/                            # Utilities (4)
 └── i18n/                             # Internationalization
-    └── locales/                      # Translation files (14)
+    └── locales/                      # Translation files (12)
 ```
 
 ## Related

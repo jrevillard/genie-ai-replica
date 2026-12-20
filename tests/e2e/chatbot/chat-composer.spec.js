@@ -67,7 +67,7 @@ const { BASE_URL } = require('../helpers/base-url');
  * gate is for.
  */
 const LOCALES_DIR = path.join(__dirname, '..', '..', '..', 'components', 'gov-chat-frontend', 'src', 'i18n', 'locales');
-const SHIPPED_LOCALES = 14;
+const SHIPPED_LOCALES = 12;
 
 function localeCodes() {
   return fs
@@ -780,7 +780,7 @@ test.describe('welcome bar measure', () => {
   }) => {
     // The third clause of the welcome composer's placeholder — the
     // "or start a task" half — pushed the rendered width past the
-    // 330 px field at a 1440 viewport in 10 of the 14 locales (en: 337,
+    // 330 px field at a 1440 viewport in 10 of the shipped locales (en: 337,
     // fr: 495, the longest), and even en overflowed by 7 px. Dropping it
     // was a UX-correctness bug, not a styling choice.
     //
@@ -904,7 +904,7 @@ test.describe('welcome bar measure', () => {
     }
 
     // Surface every locale's numbers in one summary so a failure can be
-    // cross-referenced against all 14 measurements in one block.
+    // cross-referenced against all 12 measurements in one block.
     const header = (vp) => `${vp}=rendered/content (field_h bar_h)`;
     for (const vp of VIEWPORTS) {
       const lines = LOCALES.map((l) => {

@@ -50,7 +50,7 @@
 //      text inside it. Both are properties of the locale rather than of the
 //      theme, and the loop above runs in English — the one locale whose
 //      title never wraps and whose subtitle is narrower than its title — so
-//      this runs in its own sweep over the extremes: `fr`, `man`, `st`.
+//      this runs in its own sweep over the extremes: `fr`, `pt`.
 //
 //   8. the app's own narrow-panel adaptation is the app's own: the panel is
 //      a query container and the two tokens the query steps resolve the same
@@ -248,17 +248,13 @@ const VIEWPORTS = [
  * in English, and English is the one locale that cannot fail either of
  * the two this file has to get right:
  *
- *   fr    the title that wraps first — 578.3 px, the third longest of the
- *         fourteen, and the one that wraps at the smallest panel
- *   man   the longest title shipped, 659.1 px, 268 px more than English
- *   st    the locale whose SUBTITLE is wider than its title (515.0 px
- *         against 390.4), so the veil is as wide as something other than
- *         the title
- *
- * `pt` carries the same property as `st` with a 18.9 px margin where
- * `st` has 124.6 px, so `st` carries it.
+ *   fr    the title that wraps first — 578.3 px, and the one that wraps
+ *         at the smallest panel
+ *   pt    the locale whose SUBTITLE is wider than its title, so the veil
+ *         is as wide as something other than the title (the property `st`
+ *         carried before it was removed with `man`, #3037)
  */
-const GEOMETRY_LOCALES = ['fr', 'man', 'st'];
+const GEOMETRY_LOCALES = ['fr', 'pt'];
 
 /*
  * The layer-off sweep: the narrow-panel window, and the two titles at the two
@@ -272,12 +268,11 @@ const GEOMETRY_LOCALES = ['fr', 'man', 'st'];
 const LAYER_OFF_VIEWPORTS = VIEWPORTS.filter((vp) => vp.label === '1440' || vp.label === '1400');
 
 /*
- * `fr`, `id` and `man` are the extremes of the shipped title range — the one
- * that wraps first, the one the narrow panel is next-tightest on, and the
- * longest of the fourteen — so the three are the whole range the adaptation
- * exists for, and all three are swept for the mechanism (the container, the
- * two tokens it steps, and the geometry those tokens drive), which is the
- * app's own in either state.
+ * `fr` and `id` are the extremes of the shipped title range that remain after
+ * `man` and `st` left the product (#3037) — the one that wraps first and the one
+ * the narrow panel is next-tightest on — so the two are swept for the
+ * mechanism (the container, the two tokens it steps, and the geometry those
+ * tokens drive), which is the app's own in either state.
  *
  * `fr` and `id` are also swept for the one-line consequence. The heading's
  * typography is declared by the app, so both titles measure the same in
@@ -288,19 +283,8 @@ const LAYER_OFF_VIEWPORTS = VIEWPORTS.filter((vp) => vp.label === '1440' || vp.l
  * 1400 and 606 px at 1440. `id` is the case the typography ownership buys:
  * it measures 583.6 px without it, 17.6 px over that cap at 1400, and
  * wraps there.
- *
- * `man` is NOT swept for the one-line consequence, and the reason is
- * measured rather than chosen. Its title is 659.1 px at 24 px — 606.3 px
- * once the scale has stepped the type — the longest of the fourteen
- * shipped, and the veil's cap is 566 px for it with the layer off. No scale
- * closes that: the scale exists to clear the veil's 32 px of padding, and
- * with the padding at 8 px the title is still 93 px over the cap. With the
- * layer on it does fit — the full bleed gives 48 px back, so the narrow
- * panel has 614 px at 1400 and 654 px at 1440 against its 606.3 px, the
- * tightest case in the shipped theme, and it holds — and that geometry is
- * the base theme's own, not the Living Intelligence layer's.
  */
-const LAYER_OFF_LOCALES = ['fr', 'id', 'man'];
+const LAYER_OFF_LOCALES = ['fr', 'id'];
 const ONE_LINE_WITH_LAYER_OFF = ['fr', 'id'];
 
 // Assertion 1: the scrim's alpha, read off the resolved custom property and
@@ -553,8 +537,8 @@ async function scrimTopEdge(page) {
 // A footprint is the text's only if the box is the text's measure, so
 // that is asserted alongside it: the veil's width has to be the measure of
 // the widest text inside it plus the padding it carries on both sides.
-// The veil is fit-content, so the widest of the two decides — in Sesotho
-// and Portuguese that is the subtitle, not the title. Each text's measure
+// The veil is fit-content, so the widest of the two decides — in Portuguese
+// that is the subtitle, not the title. Each text's measure
 // is read as the union of its own line boxes, not as its element box —
 // the heading is a block child that fills the veil and grows with it, so
 // read off the same render its width says nothing about where the title
@@ -609,9 +593,8 @@ async function veilFootprintAndBlend(page) {
     const title = document.createRange();
     title.selectNodeContents(heading);
     // The subtitle's measure, for the same reason: the veil is fit-content,
-    // so it is as wide as its WIDEST child, and in two shipped locales that
-    // is the subtitle and not the title (Sesotho 515.0 against 390.4,
-    // Portuguese 438.6 against 419.7).
+    // so it is as wide as its WIDEST child, and in Portuguese that is the
+    // subtitle and not the title (438.6 against 419.7).
     const subtitleEl = document.querySelector('[data-testid="quick-help-subtitle"]');
     const subtitle = subtitleEl ? document.createRange() : null;
     if (subtitle) subtitle.selectNodeContents(subtitleEl);
@@ -1209,7 +1192,7 @@ test.describe('Welcome banner invariants', () => {
           // fills the veil and grows with it. Both widths here are the unions of
           // their own line boxes, and the veil is fit-content, so it is the
           // WIDEST of the two that sets its measure. Written against the title
-          // alone the check fails by 124.6px in Sesotho and 18.9px in
+          // alone the check fails by 18.9px in
           // Portuguese, where the subtitle is the wider child, while passing in
           // the English this loop runs — which is how it shipped.
           const textWidth = Math.max(m.titleWidth, m.subtitleWidth);
@@ -1346,19 +1329,18 @@ test.describe('Welcome banner invariants', () => {
   // of it at a 1400 px viewport — the longest shipped title does not fit
   // inside 32 px of padding a side, and the veil stops hugging the title:
   // it becomes a band across the whole panel with the title wrapped
-  // inside it. Measured before this file's fix, `man` wrapped at 1440 and
-  // `fr`, `id` and `man` wrapped at 1400; `man` measures 659.1 px against
-  // the 566 px a 630 px panel has to give.
+  // inside it. Measured before this file's fix, `fr` and `id` wrapped at
+  // 1400.
   //
   // Its own test, and its own locale sweep, for three reasons: it is
-  // layout rather than paint, so each of its 36 sessions is a login and
+  // layout rather than paint, so each of its 24 sessions is a login and
   // one evaluate where the pixel test pays seven captures; a failure in
   // it leaves the pixel assertions reporting instead of all six going
   // quiet behind the first red; and the sweep is the point — the same
   // measurement in English is a check on a locale whose title never
   // wraps.
   test('7. the title holds one line in the narrow panel, and the veil is its measure', async ({ browser }) => {
-    // 36 sessions, each a login plus a reload, against the describe's
+    // 24 sessions, each a login plus a reload, against the describe's
     // 180s budget. This raises the ceiling for this test only.
     test.setTimeout(900000);
     for (const vp of VIEWPORTS) {
@@ -1438,9 +1420,9 @@ test.describe('Welcome banner invariants', () => {
   test("8. the narrow-panel adaptation is the app's own — with the Living Intelligence layer OFF the panel is still a query container and the tokens it steps are unchanged", async ({
     browser
   }) => {
-    // 12 sessions a pass (2 viewports x 2 themes x 3 locales), each a login
-    // plus a reload. The same shape as test 7's budget, scaled to the third
-    // locale: test 7 spends 900s on 36.
+    // 8 sessions a pass (2 viewports x 2 themes x 2 locales), each a login
+    // plus a reload. The same shape as test 7's budget: test 7 spends 900s
+    // on 24.
     test.setTimeout(420000);
     for (const vp of LAYER_OFF_VIEWPORTS) {
       for (const theme of ['light', 'dark']) {

@@ -309,7 +309,7 @@
            see that issue for why removal beat wiring persistence.) -->
 
       <div v-if="suggestFor && suggestion" class="okf-step-validate__suggestions">
-        <!-- Title reuses the existing action key (no new i18n key: the 14 locale
+        <!-- Title reuses the existing action key (no new i18n key: the 12 locale
              files must stay deep-key-identical). The page is identified by its
              concept id, which is an identifier rather than prose, so it is
              rendered as a code chip and not translated. -->

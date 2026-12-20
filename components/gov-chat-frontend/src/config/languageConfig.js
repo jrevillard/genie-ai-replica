@@ -9,10 +9,8 @@ export const localeNames = {
   es: 'Spanish',
   fr: 'Français',
   id: 'Indonesian',
-  man: 'Mandinka',
   pt: 'Portuguese',
   ru: 'Russian',
-  st: 'Sesotho',
   sw: 'Kiswahili',
   th: 'Thai',
   zh: 'Chinese'
@@ -26,10 +24,8 @@ export const availableLanguages = [
   { code: 'es', name: 'Spanish' },
   { code: 'fr', name: 'Français' },
   { code: 'id', name: 'Indonesian' },
-  { code: 'man', name: 'Mandinka' },
   { code: 'pt', name: 'Portuguese' },
   { code: 'ru', name: 'Russian' },
-  { code: 'st', name: 'Sesotho' },
   { code: 'sw', name: 'Kiswahili' },
   { code: 'th', name: 'Thai' },
   { code: 'zh', name: 'Chinese' }

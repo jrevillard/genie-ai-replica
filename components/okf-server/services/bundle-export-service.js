@@ -13,7 +13,7 @@ const dbService = require('../shared-lib/db-connection-service');
 const { logger } = require('../shared-lib/logger');
 const { withSpan } = require('../shared-lib/tracing');
 const config = require('../src/host/config');
-const { versionedGraphName } = require('./graph-lifecycle-service');
+const { versionedGraphName } = require('../src/host/composition').graphLifecycleService;
 const { slugFor } = require('../src/domain/repository/slug');
 
 const { ExportError } = require('../src/domain/bundle-export/service');
@@ -24,7 +24,7 @@ function build() {
   if (_svc) return _svc;
   const { createBundleExport } = require('../src/domain/bundle-export/service');
   const { createBundleRows } = require('../src/adapters/arangodb/bundle-rows');
-  const { authedAxios } = require('./service-token');
+  const { authedAxios } = require('../src/host/composition').serviceToken;
   _svc = createBundleExport({
     rows: createBundleRows({ getDb: () => dbService.getConnection('default') }),
     authedAxios,
@@ -35,7 +35,7 @@ function build() {
     stringify,
     versionedGraphName,
     slugFor,
-    linkBundle: (...args) => require('./version-service').linkBundleToVersion(...args)
+    linkBundle: (...args) => require('../src/host/composition').versionService.linkBundleToVersion(...args)
   });
   return _svc;
 }

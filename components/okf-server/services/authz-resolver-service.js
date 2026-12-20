@@ -25,9 +25,9 @@
 // that survives a future label-ACL source (Keycloak attribute or repo field).
 
 const { DateTime } = require('luxon');
-const { servingRepos, SERVING_TTL_MS } = require('./retrieval-config-service');
-const { deriveScopeAuthz, deriveReadAuthz, baseWithinMode } = require('./scope-authz-service');
-const { filterServingByAcl } = require('./access-control-service');
+const { servingRepos, SERVING_TTL_MS } = require('../src/host/composition').retrievalConfigService;
+const { deriveScopeAuthz, deriveReadAuthz, baseWithinMode } = require('../src/host/composition').scopeAuthz;
+const { filterServingByAcl } = require('../src/host/composition').aclGate;
 const { logger } = require('../shared-lib/logger');
 const { withSpan } = require('../shared-lib/tracing');
 

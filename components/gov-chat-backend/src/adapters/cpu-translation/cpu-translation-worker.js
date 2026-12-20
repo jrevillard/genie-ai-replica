@@ -1,5 +1,6 @@
 const { parentPort, workerData } = require('worker_threads');
 const { logger } = require('../../../shared-lib');
+const { loadTranslator } = require('./translator-loader');
 
 /**
  * CPU Translation Worker
@@ -9,7 +10,6 @@ const { logger } = require('../../../shared-lib');
  */
 
 let translator = null;
-let workerInitialized = false;
 
 /**
  * Normalize a thrown value to a non-empty message. Non-Error throws
@@ -32,10 +32,19 @@ function describeError(error) {
 }
 
 /**
+ * Log a worker failure and return its normalized message.
+ */
+function logWorkerError(label, error) {
+  const message = describeError(error);
+  logger.error(`[CPU-WORKER] ${label}: ${message}`, { stack: error?.stack });
+  return message;
+}
+
+/**
  * Initialize the worker (load model)
  */
 async function initWorker() {
-  if (workerInitialized) {
+  if (translator) {
     return { success: true };
   }
 
@@ -45,36 +54,13 @@ async function initWorker() {
     logger.info('[CPU-WORKER] Initializing worker thread...');
     logger.info(`[CPU-WORKER] Model: ${modelId}, Threads: ${threads}`);
 
-    // Import ONNX runtime first
-    const ort = await import('onnxruntime-web');
-    ort.env.logLevel = 'fatal';
-    ort.env.debug = false;
-    logger.debug('[CPU-WORKER] Set ONNX global log level to fatal');
+    translator = await loadTranslator({ modelId, threads }, logger);
 
-    // Dynamically import the ESM-only transformers.js library
-    const { pipeline } = await import('@xenova/transformers');
-    logger.debug('[CPU-WORKER] Loaded transformers.js pipeline');
-
-    // Load the quantized translation pipeline
-    translator = await pipeline('translation', modelId, {
-      quantized: true,
-      session_options: {
-        executionMode: 'parallel',
-        intraOpNumThreads: threads,
-        interOpNumThreads: 1,
-        graphOptimizationLevel: 'all',
-        logSeverityLevel: 4
-      }
-    });
-
-    workerInitialized = true;
     logger.info('[CPU-WORKER] Worker initialized successfully. Model loaded.');
 
     return { success: true };
   } catch (error) {
-    const message = describeError(error);
-    logger.error(`[CPU-WORKER] Initialization failed: ${message}`, { stack: error?.stack });
-    return { success: false, error: message };
+    return { success: false, error: logWorkerError('Initialization failed', error) };
   }
 }
 
@@ -82,7 +68,7 @@ async function initWorker() {
  * Handle translation request
  */
 async function handleTranslate(messageId, texts, sourceCode, targetCode) {
-  if (!workerInitialized || !translator) {
+  if (!translator) {
     return {
       messageId: messageId,
       success: false,
@@ -110,15 +96,10 @@ async function handleTranslate(messageId, texts, sourceCode, targetCode) {
       duration: duration
     };
   } catch (error) {
-    const message = describeError(error);
-    logger.error(`[CPU-WORKER] Translation failed: ${message}`, {
-      stack: error?.stack
-    });
-
     return {
       messageId: messageId,
       success: false,
-      error: message
+      error: logWorkerError('Translation failed', error)
     };
   }
 }
@@ -159,13 +140,10 @@ parentPort.on('message', async (message) => {
       data: result
     });
   } catch (error) {
-    const message = describeError(error);
-    logger.error(`[CPU-WORKER] Message handler error: ${message}`, { stack: error?.stack });
-
     parentPort.postMessage({
       type: type,
       success: false,
-      error: message,
+      error: logWorkerError('Message handler error', error),
       data: { messageId: data?.messageId } // Include messageId for error responses
     });
   }
@@ -176,27 +154,13 @@ parentPort.on('message', async (message) => {
  * drains pending translations instead of waiting for a timeout.
  */
 function reportFatalError(label, error) {
-  const message = describeError(error);
-  logger.error(`[CPU-WORKER] ${label}: ${message}`, { stack: error?.stack });
   parentPort.postMessage({
     type: 'error',
     success: false,
-    error: message
+    error: logWorkerError(label, error)
   });
 }
 
 // Handle uncaught errors
 process.on('uncaughtException', (error) => reportFatalError('Uncaught exception', error));
 process.on('unhandledRejection', (reason) => reportFatalError('Unhandled rejection', reason));
-
-// Exposed for the worker-side tests that pin the failure envelopes — the
-// real model load needs dynamic import, which Jest's CJS runtime cannot
-// intercept. Production code reads nothing here.
-if (process.env.NODE_ENV === 'test') {
-  module.exports._internals = {
-    setTranslator(instance) {
-      translator = instance;
-      workerInitialized = Boolean(instance);
-    }
-  };
-}

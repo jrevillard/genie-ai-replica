@@ -2218,11 +2218,12 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     }
   }
 
-  /// Fails a turn whose stream never opened (a connection error, a
-  /// pre-stream refusal): no placeholder exists yet — the streaming
-  /// placeholder is created inside [_beginTurnStream], after the stream
-  /// opens — so the failure bubble is created HERE, with the same
-  /// failure text and state reset the opened-stream path produces.
+  /// Fails a turn whose answer channel never opened (a streaming
+  /// connection error, a pre-stream refusal, or a failed non-streaming
+  /// request): no placeholder exists yet — the streaming placeholder is
+  /// created inside [_beginTurnStream], after the stream opens — so the
+  /// failure bubble is created HERE, with the same failure text and
+  /// state reset the opened-stream path produces.
   void _failOpenTurn(Object e) {
     if (!mounted) return;
     setState(() {
@@ -2507,8 +2508,8 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       _scrollToBottom();
       _updateQuickHelpVisibility();
     } catch (e) {
-      setState(() => _isLoading = false);
-      NotificationService.error(_failureMessage(e));
+      if (!mounted) return;
+      _failOpenTurn(e);
       debugPrint("[CHATBOT] Send error: $e");
     }
   }

@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:genie_ai_mobile/components/chat/chatbot_component.dart';
 import 'package:http/http.dart' as http;
+import 'package:openapi/api.dart';
 
 import '../helpers/chatbot_harness.dart';
 
@@ -162,6 +163,27 @@ class _RetryDeletingMockClient extends _RetryStreamMockClient {
     if (request.method == 'DELETE' && request.url.path.contains('/messages/')) {
       deletedPaths.add(request.url.path);
       return httpResponseJson(<String, dynamic>{'deleted': true}, 200);
+    }
+    return super.send(request);
+  }
+}
+
+/// The non-streaming failure twin: the harness's restore mock plus a
+/// /api/queries POST that answers a backend failure — the fallback lane's
+/// request, captured so the re-ask's wire is asserted.
+class _RestoredNonStreamingFailingMockClient extends ChatbotMockClient {
+  _RestoredNonStreamingFailingMockClient(
+    super.tree, {
+    super.conversationMessages,
+  });
+
+  final List<String> queryBodies = [];
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.method == 'POST' && request.url.path.endsWith('/api/queries')) {
+      queryBodies.add((request as http.Request).body);
+      return httpResponseJson(<String, dynamic>{'message': 'boom'}, 500);
     }
     return super.send(request);
   }
@@ -416,6 +438,50 @@ void main() {
         find.text('The partial answer the stream delivered.'),
         findsNothing,
       );
+    },
+  );
+
+  testWidgets(
+    'a failed non-streaming retry inserts an errored answer with Retry',
+    (tester) async {
+      final mock = _RestoredNonStreamingFailingMockClient(
+        tree,
+        conversationMessages: const [
+          {'sender': 'user', 'content': 'permit question'},
+          {
+            'sender': 'assistant',
+            'content': 'The partial answer the stream delivered.',
+            'metadata': {'answer_interrupted': true},
+          },
+        ],
+      );
+      final chatKey = GlobalKey<ChatBotComponentState>();
+      usePhoneSurface(tester);
+      mockChatbotConfigAsset(tester, config);
+      await pumpChatBot(
+        tester,
+        mock,
+        chatKey: chatKey,
+        queriesApi: QueriesApi(ApiClient()..client = mock),
+      );
+
+      await chatKey.currentState!.loadConversation('conv-1');
+      await tester.pumpAndSettle();
+      expect(find.text('Retry'), findsOneWidget);
+
+      // No streaming client is configured: the re-ask rides the
+      // non-streaming POST and the backend fails it.
+      await tapRetry(tester);
+      await tester.pumpAndSettle();
+
+      expect(mock.queryBodies, hasLength(1));
+      final messages = chatKey.currentState!.messages;
+      expect(messages.last['role'], 'assistant');
+      expect(messages.last['isError'], isTrue);
+      expect(messages.last['content'], 'Error processing your request.');
+      expect(find.text('Error processing your request.'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.byKey(const ValueKey('streaming-indicator')), findsNothing);
     },
   );
 

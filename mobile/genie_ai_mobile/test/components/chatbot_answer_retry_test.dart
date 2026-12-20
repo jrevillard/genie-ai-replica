@@ -1481,6 +1481,47 @@ void main() {
   );
 
   testWidgets(
+    'a done frame with an empty queryId keeps the saved halves and offers Retry',
+    (tester) async {
+      final c1 = StreamController<Uint8List>();
+      final c2 = StreamController<Uint8List>();
+      final mock = _RestoredDeletingMockClient(
+        tree,
+        controllers: [c1, c2],
+        conversationMessages: _savedInterruptedPair,
+      );
+      final chatKey = await mount(tester, mock);
+      await chatKey.currentState!.loadConversation('conv-1');
+      await tester.pumpAndSettle();
+
+      await tapRetry(tester);
+      c1.add(
+        frames([
+          {'type': 'chunk', 'content': 'partial empty id answer'},
+          {'type': 'done', 'queryId': ''},
+        ]),
+      );
+      await c1.close();
+      await tester.pumpAndSettle();
+
+      expect(mock.deletedPaths, isEmpty);
+      final errored = chatKey.currentState!.messages.firstWhere(
+        (m) => m['role'] == 'assistant',
+      );
+      expect(errored['isError'], isTrue);
+      expect(errored['errorKey'], 'chatbot.streamingError');
+      final retriedQuestion = chatKey.currentState!.messages.firstWhere(
+        (m) => m['role'] == 'user',
+      );
+      expect(retriedQuestion['isError'], isTrue);
+      expect(find.text('Retry'), findsWidgets);
+      await chatKey.currentState!.saveConversation();
+      await tester.pumpAndSettle();
+      expect(mock.messageBodies, isEmpty);
+    },
+  );
+
+  testWidgets(
     'a non-streaming retry without a queryId keeps the saved halves',
     (tester) async {
       final mock = _RestoredNonStreamingFailingMockClient(
@@ -1533,6 +1574,61 @@ void main() {
         find.text('Response was interrupted. Please try again.'),
         findsOneWidget,
       );
+      expect(find.text('Retry'), findsWidgets);
+      await chatKey.currentState!.saveConversation();
+      await tester.pumpAndSettle();
+      expect(mock.messageBodies, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'a non-streaming response with an empty queryId keeps the saved halves',
+    (tester) async {
+      final mock = _RestoredNonStreamingFailingMockClient(
+        tree,
+        status: 200,
+        body: const <String, dynamic>{
+          'response': 'the new answer',
+          'queryId': '',
+        },
+        conversationMessages: const [
+          {'_key': 'u-1', 'sender': 'user', 'content': 'saved question'},
+          {
+            '_key': 'a-1',
+            'sender': 'assistant',
+            'content': 'partial answer',
+            'metadata': {'answer_interrupted': true},
+          },
+        ],
+      );
+      final chatKey = GlobalKey<ChatBotComponentState>();
+      usePhoneSurface(tester);
+      mockChatbotConfigAsset(tester, config);
+      await pumpChatBot(
+        tester,
+        mock,
+        chatKey: chatKey,
+        queriesApi: QueriesApi(ApiClient()..client = mock),
+      );
+      await chatKey.currentState!.loadConversation('conv-1');
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(
+        find.text('Retry'),
+        -120,
+        scrollable: find.byType(Scrollable).first,
+        maxScrolls: 100,
+      );
+      await tester.pump();
+      await tapRetry(tester);
+      await tester.pumpAndSettle();
+
+      expect(mock.deletedPaths, isEmpty);
+      final errored = chatKey.currentState!.messages.firstWhere(
+        (m) => m['role'] == 'assistant',
+      );
+      expect(errored['isError'], isTrue);
+      expect(errored['errorKey'], 'chatbot.streamingError');
       expect(find.text('Retry'), findsWidgets);
       await chatKey.currentState!.saveConversation();
       await tester.pumpAndSettle();

@@ -361,6 +361,9 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// interrupted one the backend marked (#2857), and an answer the
   /// server never acknowledged (no done frame) is not either. ONE
   /// predicate for the save loop and the unsaved-changes read.
+  bool _hasQueryId(Object? queryId) =>
+      queryId != null && queryId.toString().isNotEmpty;
+
   bool _isStorableTurn(Map<String, dynamic> msg) {
     if (msg['isError'] == true && !_isInterruptedAnswer(msg)) return false;
     // A retry keeping the original saved pair as the server-side fallback
@@ -370,7 +373,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     if (carried is List && carried.isNotEmpty) return false;
     if (msg['agentPause'] is Map) return false;
     if (msg['_pausedExchange'] == true) return false;
-    return msg['role'] == 'user' || msg['queryId'] != null;
+    return msg['role'] == 'user' || _hasQueryId(msg['queryId']);
   }
 
   @override
@@ -2108,10 +2111,12 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       // A stream that ends without a server query id is not an
       // acknowledged answer: surface the failed state so Retry stays
       // reachable and save never treats it as completed.
+      final bool acknowledged =
+          streamQueryId != null && (streamQueryId ?? '').isNotEmpty;
       if (msg != null &&
           msg['isError'] != true &&
           turnPause == null &&
-          streamQueryId == null) {
+          !acknowledged) {
         setState(() {
           msg['isError'] = true;
           msg['errorKey'] = 'chatbot.streamingError';
@@ -2125,7 +2130,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       // non-error success (#3000); an interrupted answer keeps the retry
       // affordance and the fallback; a pause waits for its decision; a
       // clean EOF without a done frame is not a storable success.
-      if (msg != null && turnPause == null && streamQueryId != null) {
+      if (msg != null && turnPause == null && acknowledged) {
         final precedingUser = _precedingUserOf(msg);
         precedingUser?.remove('_pausedExchange');
         if (msg['isError'] != true) {
@@ -2733,7 +2738,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       // preceding user, not the last user of the whole transcript.
       _stampWireQuery(assistantMessage);
       if (assistantMessage['isError'] != true &&
-          assistantMessage['queryId'] == null) {
+          !_hasQueryId(assistantMessage['queryId'])) {
         setState(() {
           assistantMessage['isError'] = true;
           assistantMessage['errorKey'] = 'chatbot.streamingError';
@@ -2742,7 +2747,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       }
 
       if (assistantMessage['isError'] != true &&
-          assistantMessage['queryId'] != null) {
+          _hasQueryId(assistantMessage['queryId'])) {
         final precedingUser = _precedingUserOf(assistantMessage);
         assistantMessage.remove('_staleHalves');
         precedingUser?.remove('_pausedExchange');

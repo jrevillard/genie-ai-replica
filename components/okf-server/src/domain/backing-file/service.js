@@ -69,7 +69,7 @@
 
 const { assertPort } = require('../port-check');
 
-const { PORT_MEMBERS } = require('../../ports/backing-file-store.js');
+const { PORT_MEMBERS } = require('../../ports/backing-file-store');
 
 // doc-repo HTTP absence (axios 404) — DISTINCT from the arango absence twins:
 // the idempotent delete paths below catch the REST client's error shape, and

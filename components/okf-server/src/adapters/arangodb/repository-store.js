@@ -23,7 +23,7 @@
 const { aql } = require('arangojs');
 const dbService = require('../../../shared-lib/db-connection-service');
 const { assertPort } = require('../../domain/port-check');
-const { PORT_MEMBERS } = require('../../ports/repository-store.js');
+const { PORT_MEMBERS } = require('../../ports/repository-store');
 const { isArangoUniqueViolation: ARANGO_UNIQUE_VIOLATION } = require('./absence');
 
 const COLLECTION = 'okf_repositories';

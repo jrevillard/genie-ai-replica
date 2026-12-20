@@ -27,7 +27,7 @@
 const { assertPort } = require('../port-check');
 const { PORT_MEMBERS: STREAM_MEMBERS } = require('../../ports/crawl-source-stream');
 
-const { PORT_MEMBERS } = require('../../ports/crawl-conversion-store.js');
+const { PORT_MEMBERS } = require('../../ports/crawl-conversion-store');
 
 /** Serialized-bytes budget per import flush (mirrors the old client logic). */
 const BATCH_BYTES = 4 * 1024 * 1024;

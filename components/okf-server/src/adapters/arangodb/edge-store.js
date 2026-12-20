@@ -8,7 +8,7 @@
 // saves. Absence via the adapter-local twin (./absence.js — the C3 rule).
 
 const { assertPort } = require('../../domain/port-check');
-const { PORT_MEMBERS } = require('../../ports/edge-store.js');
+const { PORT_MEMBERS } = require('../../ports/edge-store');
 const { fetchDocOrNull } = require('./absence');
 
 function createEdgeStore({ getDb }) {

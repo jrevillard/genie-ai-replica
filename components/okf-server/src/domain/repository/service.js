@@ -57,7 +57,7 @@ const {
 function createRepositoryService(deps) {
   const { store } = deps;
   const assertPort = require('../port-check').assertPort;
-  const { PORT_MEMBERS } = require('../../ports/repository-store.js');
+  const { PORT_MEMBERS } = require('../../ports/repository-store');
   assertPort(store, 'repository-store', PORT_MEMBERS);
 
   // MELT — OKF business operations counter (no-op when observability is off).

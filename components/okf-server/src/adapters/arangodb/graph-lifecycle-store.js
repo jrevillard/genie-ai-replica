@@ -9,7 +9,7 @@
 // import carried now travel here).
 
 const { assertPort } = require('../../domain/port-check');
-const { PORT_MEMBERS } = require('../../ports/graph-lifecycle-store.js');
+const { PORT_MEMBERS } = require('../../ports/graph-lifecycle-store');
 const { isArangoNotFound, isArangoCollectionNotFound, isGraphGone } = require('./absence');
 
 function createGraphLifecycleStore({ getDb }) {

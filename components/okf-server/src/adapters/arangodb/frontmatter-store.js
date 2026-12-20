@@ -11,7 +11,7 @@
 // vocabulary (FrontmatterError).
 
 const { assertPort } = require('../../domain/port-check');
-const { PORT_MEMBERS } = require('../../ports/frontmatter-store.js');
+const { PORT_MEMBERS } = require('../../ports/frontmatter-store');
 
 function createFrontmatterStore({ getDb }) {
   async function listCollectionNames() {

@@ -8,7 +8,7 @@
 // classification (the self-heal key) travels as Error{code:'STORE_CONFLICT'}.
 
 const { assertPort } = require('../../domain/port-check');
-const { PORT_MEMBERS } = require('../../ports/version-store.js');
+const { PORT_MEMBERS } = require('../../ports/version-store');
 const { isArangoNotFound, isArangoUniqueViolation, fetchDocOrNull } = require('./absence');
 
 const VERSIONS = 'okf_versions';

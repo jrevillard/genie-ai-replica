@@ -14,7 +14,7 @@
 // domain carries).
 
 const { assertPort } = require('../../domain/port-check');
-const { PORT_MEMBERS } = require('../../ports/concept-meta-store.js');
+const { PORT_MEMBERS } = require('../../ports/concept-meta-store');
 const { isArangoNotFound } = require('./absence');
 
 function createConceptMetaStore({ getDb, aql }) {

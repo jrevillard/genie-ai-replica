@@ -10,7 +10,7 @@
 // _SOURCE/_ENTITY/_LINKS_TO suffixed collections.
 
 const { assertPort } = require('../../domain/port-check');
-const { PORT_MEMBERS } = require('../../ports/concept-rename-store.js');
+const { PORT_MEMBERS } = require('../../ports/concept-rename-store');
 
 function createConceptRenameStore({ getDb }) {
   const store = {

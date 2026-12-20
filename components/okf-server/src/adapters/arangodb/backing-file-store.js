@@ -9,7 +9,7 @@
 // services/arango-errors, same body, see the twin rule there).
 
 const { assertPort } = require('../../domain/port-check');
-const { PORT_MEMBERS } = require('../../ports/backing-file-store.js');
+const { PORT_MEMBERS } = require('../../ports/backing-file-store');
 const { fetchDocOrNull } = require('./absence');
 
 const COLLECTION = 'okf_repositories';

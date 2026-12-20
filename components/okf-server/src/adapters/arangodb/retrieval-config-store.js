@@ -6,7 +6,7 @@
 // via the adapter-local twins (./absence.js — the C3 tool-dir rule).
 
 const { assertPort } = require('../../domain/port-check');
-const { PORT_MEMBERS } = require('../../ports/retrieval-config-store.js');
+const { PORT_MEMBERS } = require('../../ports/retrieval-config-store');
 const { isArangoConflict, fetchDocOrNull } = require('./absence');
 
 const COLLECTION = 'okf_system_config';

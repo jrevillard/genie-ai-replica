@@ -9,7 +9,7 @@
 // keep-soft policy is the domain's.
 
 const { assertPort } = require('../../domain/port-check');
-const { PORT_MEMBERS } = require('../../ports/crawl-conversion-store.js');
+const { PORT_MEMBERS } = require('../../ports/crawl-conversion-store');
 const { fetchDocOrNull } = require('./absence');
 
 const COLLECTION = 'okf_repositories';

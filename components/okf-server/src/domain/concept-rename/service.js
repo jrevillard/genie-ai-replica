@@ -49,7 +49,7 @@ function deriveConceptId(slugify, newName) {
   return slug || null;
 }
 
-const { PORT_MEMBERS } = require('../../ports/concept-rename-store.js');
+const { PORT_MEMBERS } = require('../../ports/concept-rename-store');
 
 function createConceptRename(deps) {
   const { store, repoFacet, audit, logger, withSpan, slugify, workingGraphName } = deps;

@@ -21,7 +21,7 @@
 
 const { assertPort } = require('../port-check');
 
-const { PORT_MEMBERS } = require('../../ports/concept-meta-store.js');
+const { PORT_MEMBERS } = require('../../ports/concept-meta-store');
 
 // THE canonical drain-claim reset (the #1020 contract, one spelling instead
 // of four): a row whose CONTENT changed must be CLAIMABLE NOW — a stale

@@ -302,8 +302,11 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
     const portFiles = fs.readdirSync(portDir).filter((f) => f.endsWith('.js'));
     for (const f of portFiles) {
       const code = fs.readFileSync(path.join(portDir, f), 'utf8');
-      if (!code.includes('PORT_MEMBERS') || !/module\.exports\s*=\s*\{[^}]*PORT_MEMBERS/.test(code)) {
+      const listMatch = code.match(/const PORT_MEMBERS = \[([^\]]*)\]/);
+      if (!code.includes('PORT_MEMBERS') || !listMatch) {
         v.push('ports/' + f + ' (no exported PORT_MEMBERS)');
+      } else if (!/\S/.test(listMatch[1])) {
+        v.push('ports/' + f + ' (EMPTY PORT_MEMBERS list)');
       }
     }
     const portNames = new Set(portFiles.map((f) => f.replace(/\.js$/, '')));
@@ -574,6 +577,7 @@ describe('architecture: import boundaries', () => {
     // list — both must be flagged; the legal import+identifier shape must not be.
     const dir = fixture({
       'src/ports/aa-store.js': 'module.exports = {};\n',
+      'src/ports/cc-store.js': 'const PORT_MEMBERS = [];\nmodule.exports = { PORT_MEMBERS };\n',
       'src/domain/aa/service.js': [
         "const { assertPort } = require('../../domain/port-check');",
         "assertPort(x, 'aa-store', ['one', 'two']);"
@@ -588,6 +592,7 @@ describe('architecture: import boundaries', () => {
     try {
       expect(makeGate(dir).portMembers().sort()).toEqual([
         'ports/aa-store.js (no exported PORT_MEMBERS)',
+        'ports/cc-store.js (EMPTY PORT_MEMBERS list)',
         "src/domain/aa/service.js (assertPort 'aa-store' carries an inline list)"
       ]);
     } finally {

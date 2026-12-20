@@ -55,7 +55,7 @@ const AUDIT_REPO = '_system';
 // reads back — Story 10.7).
 const CONFIG_AUDIT_ACTION = 'system.retrieval_config.update';
 
-const { PORT_MEMBERS } = require('../../ports/retrieval-config-store.js');
+const { PORT_MEMBERS } = require('../../ports/retrieval-config-store');
 
 /**
  * Env boot defaults → raw wire-shape (then sanitized like every other source).

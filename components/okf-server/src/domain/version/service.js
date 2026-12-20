@@ -34,7 +34,7 @@
 
 const { assertPort } = require('../port-check');
 
-const { PORT_MEMBERS } = require('../../ports/version-store.js');
+const { PORT_MEMBERS } = require('../../ports/version-store');
 
 const TRIGGERS = ['manual', 'publish', 'crawl'];
 

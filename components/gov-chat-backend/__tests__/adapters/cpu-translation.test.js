@@ -155,7 +155,11 @@ describe('adapters/cpu-translation worker supervisor (#2851, #2842)', () => {
 
   it('terminates a worker whose init failed during boot and never re-spawns before the backend served (#2851)', async () => {
     const first = currentWorker();
-    first.emit('message', { type: 'init', success: false, error: 'model file unreadable' });
+    first.emit('message', {
+      type: 'init',
+      success: false,
+      data: { success: false, error: 'model file unreadable' }
+    });
 
     // The unusable thread is gone — it holds no model memory until process exit.
     expect(first.terminate).toHaveBeenCalledTimes(1);
@@ -186,7 +190,11 @@ describe('adapters/cpu-translation worker supervisor (#2851, #2842)', () => {
     // rides the same death path (drain + bounded re-spawn) instead of
     // stranding a live-but-unusable thread.
     const respawned = currentWorker();
-    respawned.emit('message', { type: 'init', success: false, error: 'unreadable after reload' });
+    respawned.emit('message', {
+      type: 'init',
+      success: false,
+      data: { success: false, error: 'unreadable after reload' }
+    });
     expect(respawned.terminate).toHaveBeenCalledTimes(1);
     respawned.emit('exit', 1);
     expect(mockWorkerCtor).toHaveBeenCalledTimes(3);
@@ -238,7 +246,11 @@ describe('adapters/cpu-translation worker supervisor (#2851, #2842)', () => {
     // #2851 path — but any death shape feeds the same bound.
     for (let death = 0; death < 4; death++) {
       const worker = currentWorker();
-      worker.emit('message', { type: 'init', success: false, error: 'still unreadable' });
+      worker.emit('message', {
+        type: 'init',
+        success: false,
+        data: { success: false, error: 'still unreadable' }
+      });
       worker.emit('exit', 1);
     }
 
@@ -269,7 +281,11 @@ describe('adapters/cpu-translation worker supervisor (#2851, #2842)', () => {
     const first = currentWorker();
     first.terminate.mockImplementationOnce(() => Promise.reject(new Error('thread already gone')));
 
-    first.emit('message', { type: 'init', success: false, error: 'unreadable' });
+    first.emit('message', {
+      type: 'init',
+      success: false,
+      data: { success: false, error: 'unreadable' }
+    });
     await flushMicrotasks();
 
     expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('Worker terminate failed: thread already gone'));

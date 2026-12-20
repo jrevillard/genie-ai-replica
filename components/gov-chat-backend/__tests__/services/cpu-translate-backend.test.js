@@ -462,9 +462,31 @@ describe('CpuTranslateBackend', () => {
       expect(backend.workerReady).toBe(true);
     });
 
-    it('should handle init failure message', () => {
+    it('should handle init failure message carrying its cause in data', () => {
+      messageHandler({ type: 'init', success: false, data: { success: false, error: 'Load failed' } });
+      expect(backend.workerReady).toBe(false);
+      expect(backend.workerError.message).toBe('[CPU-BACKEND] Worker initialization failed: Load failed');
+    });
+
+    it('should handle init failure message carrying a top-level error', () => {
       messageHandler({ type: 'init', success: false, error: 'Load failed' });
       expect(backend.workerReady).toBe(false);
+      expect(backend.workerError.message).toBe('[CPU-BACKEND] Worker initialization failed: Load failed');
+    });
+
+    it('should prefer the init failure cause from data when both error fields are present', () => {
+      messageHandler({
+        type: 'init',
+        success: false,
+        error: 'Top-level failure',
+        data: { success: false, error: 'Data failure' }
+      });
+      expect(backend.workerError.message).toBe('[CPU-BACKEND] Worker initialization failed: Data failure');
+    });
+
+    it('should use an explicit fallback when an init failure carries no cause', () => {
+      messageHandler({ type: 'init', success: false, data: { success: false } });
+      expect(backend.workerError.message).toBe('[CPU-BACKEND] Worker initialization failed: unknown error');
     });
 
     it('should handle fatal worker error message and reject pending translations', () => {
@@ -495,20 +517,64 @@ describe('CpuTranslateBackend', () => {
       expect(backend.messageQueue.has(1)).toBe(false);
     });
 
-    it('should reject pending promise on translate failure', () => {
+    it('should reject pending promise with the translate failure cause from data', () => {
+      const reject = jest.fn();
       backend.messageQueue.set(2, {
         resolve: jest.fn(),
-        reject: jest.fn()
+        reject
       });
 
       messageHandler({
         type: 'translate',
         success: false,
-        error: 'Translation failed',
+        data: { messageId: 2, success: false, error: 'Translation runtime failed' }
+      });
+
+      expect(backend.messageQueue.has(2)).toBe(false);
+      expect(reject).toHaveBeenCalledWith(expect.any(Error));
+      expect(reject.mock.calls[0][0].message).toBe('Translation runtime failed');
+    });
+
+    it('should reject pending promise with a top-level translate failure error', () => {
+      const reject = jest.fn();
+      backend.messageQueue.set(2, {
+        resolve: jest.fn(),
+        reject
+      });
+
+      messageHandler({
+        type: 'translate',
+        success: false,
+        error: 'Top-level translation failure',
         data: { messageId: 2 }
       });
 
       expect(backend.messageQueue.has(2)).toBe(false);
+      expect(reject).toHaveBeenCalledWith(expect.any(Error));
+      expect(reject.mock.calls[0][0].message).toBe('Top-level translation failure');
+    });
+
+    it('should prefer the translate failure cause from data when both error fields are present', () => {
+      const reject = jest.fn();
+      backend.messageQueue.set(2, { resolve: jest.fn(), reject });
+
+      messageHandler({
+        type: 'translate',
+        success: false,
+        error: 'Top-level failure',
+        data: { messageId: 2, success: false, error: 'Data failure' }
+      });
+
+      expect(reject.mock.calls[0][0].message).toBe('Data failure');
+    });
+
+    it('should use the generic translate failure when the worker sends no cause', () => {
+      const reject = jest.fn();
+      backend.messageQueue.set(2, { resolve: jest.fn(), reject });
+
+      messageHandler({ type: 'translate', success: false, data: { messageId: 2 } });
+
+      expect(reject.mock.calls[0][0].message).toBe('Translation failed');
     });
 
     it('should log warning for unknown message type', () => {
@@ -940,7 +1006,11 @@ describe('CpuTranslateBackend', () => {
       // init() polls to its 20-minute default and reports a timeout
       // instead of the model's own error. The message goes through the
       // LIVE worker's handler (a stale one is ignored by identity).
-      lastHandler('message')({ type: 'init', success: false, error: 'model weights not found' });
+      lastHandler('message')({
+        type: 'init',
+        success: false,
+        data: { success: false, error: 'model weights not found' }
+      });
 
       const error = await settled;
       expect(error.message).toMatch(/Worker initialization failed: model weights not found/);
@@ -956,7 +1026,11 @@ describe('CpuTranslateBackend', () => {
       // live worker's failure — the current truth — not the stale thread
       // error the poll tick would otherwise report.
       lastHandler('error')(new Error('thread-level failure'));
-      lastHandler('message')({ type: 'init', success: false, error: 'model weights not found' });
+      lastHandler('message')({
+        type: 'init',
+        success: false,
+        data: { success: false, error: 'model weights not found' }
+      });
 
       const error = await settled;
       expect(error.message).toMatch(/Worker initialization failed: model weights not found/);

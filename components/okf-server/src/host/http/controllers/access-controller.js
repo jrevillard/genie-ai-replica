@@ -18,9 +18,10 @@
 // The toggle writes `acl.restricted` DIRECTLY on the repo doc (a serving
 // maintenance write — repository-service.update() only accepts frontmatter
 // patches while serving, and access restriction must work on LIVE repos).
-// Enforcement (access-control-service) reads whatever scope entries the
-// token carries — attribute grants and role/group grants are identical to
-// it; grants take effect at the user's next login in both cases.
+// Enforcement (src/domain/access/scope-authz.js + acl-gate.js) reads whatever
+// scope entries the token carries — attribute grants and role/group grants
+// are identical to it; grants take effect at the user's next login in both
+// cases.
 
 // Carried VERBATIM from the same path @ 8531ed8f7 (dissolution wave D1, #2711):
 // the handlers moved INSIDE the createAccessController factory — the six

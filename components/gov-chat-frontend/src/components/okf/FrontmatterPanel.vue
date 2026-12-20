@@ -179,6 +179,17 @@ import { suggestFrontmatter } from '../../services/frontmatterService';
 // topicCount / forbiddenCount read).
 const FIELDS = ['topic', 'entity', 'scope', 'forbidden', 'summary', 'keyword'];
 
+// Validation reasons returned by the server, mapped to translated UI labels.
+const VALIDATION_REASONS = {
+  truncated_sample: ['suggestValidationReasonTruncated', 'sample truncated'],
+  validation_budget_exhausted: ['suggestValidationReasonBudget', 'validation time budget exhausted'],
+  partial_answer: ['suggestValidationReasonPartial', 'incomplete answer'],
+  parse_failed: ['suggestValidationReasonParse', 'unreadable answer'],
+  validation_error: ['suggestValidationReasonError', 'validation error'],
+  window_too_small: ['suggestValidationReasonWindowTooSmall', 'model window too small for the sample'],
+  window_unknown: ['suggestValidationReasonWindowUnknown', 'model context window unknown']
+};
+
 // Build an empty shape for the local view.
 function emptyShape() {
   return {
@@ -343,6 +354,7 @@ export default {
       }
       // #2240 — the edit lands in the SHARED state, not panel-local.
       this.updateFrontmatterShape({ repoId: this.repoId, shape: next });
+      this.suggestionError = null;
       this.addDrafts[field] = '';
     },
     removeValue(field, idx) {
@@ -361,6 +373,7 @@ export default {
         }
       }
       this.updateFrontmatterShape({ repoId: this.repoId, shape: next });
+      this.suggestionError = null;
     },
     // UX-4 (#1514): the suggest job is ONE sampled LLM call server-side
     // (202 + poll inside the service) — there is no fractional progress to
@@ -426,6 +439,43 @@ export default {
         // the server's corpus guard removed, so nothing disappears silently.
         this.suggestionCoverage = suggested.coverage || null;
         this.suggestionRejected = Array.isArray(suggested.forbidden_rejected) ? suggested.forbidden_rejected : [];
+        const validation = res && res.validation;
+        const unvalidated = validation && Array.isArray(validation.unvalidated) ? validation.unvalidated : [];
+        if (validation && (validation.validated === false || unvalidated.length)) {
+          const inconsistencies = Array.isArray(validation.inconsistencies) ? validation.inconsistencies : [];
+          const reasonLabel = (reason) => {
+            const mapped = VALIDATION_REASONS[reason];
+            if (!mapped) return String(reason);
+            return this.translate(`okf.frontmatter.${mapped[0]}`, mapped[1]);
+          };
+          const issues = [...inconsistencies, ...unvalidated]
+            .map((entry) => {
+              if (!entry) return null;
+              if (entry.tag) {
+                return entry.reason ? `${entry.tag} (${reasonLabel(entry.reason)})` : String(entry.tag);
+              }
+              if (entry.reason) {
+                const label = reasonLabel(entry.reason);
+                if (entry.skipped_tags) {
+                  const skipped = this.translate('okf.frontmatter.suggestValidationSkipped', '{count} tags skipped', {
+                    count: entry.skipped_tags
+                  });
+                  return `${label} (${skipped})`;
+                }
+                return label;
+              }
+              return null;
+            })
+            .filter(Boolean);
+          const detail = validation.validation_error ? String(validation.validation_error) : '';
+          this.suggestionError =
+            this.translate(
+              'okf.frontmatter.suggestValidationIssues',
+              'Validation flagged issues in the suggested tags — review them before saving.'
+            ) +
+            (issues.length ? ` ${issues.join(', ')}` : '') +
+            (detail ? ` (${detail})` : '');
+        }
       } catch (e) {
         this.suggestionError =
           (e && e.response && e.response.data && e.response.data.message) || (e && e.message) || 'Suggest failed.';
@@ -458,6 +508,7 @@ export default {
           this.$emit('error', { phase: 'patch', error: res });
           return;
         }
+        this.suggestionError = null;
         this.$emit('saved', res);
         // #2240 — the store already stamped savedAt + dirty:false on the
         // shared entry; this reload adopts the server's normalized shape

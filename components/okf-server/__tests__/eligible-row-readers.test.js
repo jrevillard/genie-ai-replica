@@ -61,6 +61,10 @@ const ALLOWED = new Map([
     'the topic-link authoring read: bounded keyset pages over the eligible rows (the store owns its AQL)'
   ],
   [
+    path.join('src', 'adapters', 'arangodb', 'frontmatter-store.js'),
+    'the frontmatter validation body sample: bounded hash-ordered LIMIT over the eligible rows (the store owns its AQL)'
+  ],
+  [
     path.join('services', 'concept-meta-service.js'),
     'legacy shim: re-exports the domain constant beside the collection it filters'
   ],

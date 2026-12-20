@@ -392,11 +392,20 @@ are added).
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `OKF_FRONTMATTER_VALIDATE_BATCH_SIZE` | `4` | Chunks per tag-validation LLM call. |
+| `OKF_FRONTMATTER_VALIDATE_BATCH_SIZE` | `4` | Maximum concurrent tag-validation LLM calls per batch (batches run sequentially within the 60 s validation budget). |
+| `OKF_FRONTMATTER_VALIDATE_SAMPLE_PCT` | `0.1` | Validation sample: fetches `ceil(OKF_FRONTMATTER_SAMPLE_N × pct)` concept bodies (minimum 5, at most 20 sampled), sized to the served model window. |
 | `OKF_FRONTMATTER_PER_LABEL_ROWS` | `4` | Sample rows shown per label when drafting suggestions. |
-| `OKF_FRONTMATTER_SAMPLE_N` | `400` | Maximum concepts sampled into the suggestion prompt. |
+| `OKF_FRONTMATTER_SAMPLE_N` | `400` | Maximum concepts sampled into the suggestion prompt; also scales the validation sample. |
 | `OKF_FRONTMATTER_PROMPT_CHARS` | `20000` | Character budget of the suggestion prompt. |
-| `OKF_FRONTMATTER_INCONSISTENCY_THRESHOLD` | `0.3` | Match-ratio slack before a suggested tag is flagged inconsistent with the corpus. |
+| `OKF_FRONTMATTER_INCONSISTENCY_THRESHOLD` | `0.3` | Forbidden-tag match-ratio slack: a forbidden tag matched by more than this share of sampled concepts is flagged inconsistent; a positive tag is flagged only when no sampled concept matches it. |
+
+Validation sizes its prompt to the served model window; `DATAPREP_MAX_MODEL_LEN`
+(already delivered to okf-server) is the explicit override when a strict
+OpenAI-compatible provider exposes no `max_model_len`, and an unknown window
+fails closed as unvalidated rather than guessing. Only
+`OKF_FRONTMATTER_VALIDATE_BATCH_SIZE` is passed through the shipped Compose,
+Helm and Ansible templates; the other `OKF_FRONTMATTER_*` knobs are service
+defaults unless your deployment wires them.
 
 ## Access control mode (`OKF_SCOPE_MODE`)
 

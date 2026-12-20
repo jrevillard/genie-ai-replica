@@ -58,6 +58,24 @@ describeWithDatabase('the small stores against a real ArangoDB', () => {
     expect(policy.sample[0].extra).toBeUndefined();
     const unlabeled = groups.find((g) => g.label === '(unlabeled)');
     expect(unlabeled.total).toBe(2);
+    await meta.save({ _key: 's5', repo_id: 'fm1', concept_id: 'c5', title: 'T5', body: 'Concept body text.' });
+    await meta.save({ _key: 's6', repo_id: 'fm1', concept_id: 'c6', title: 'T6', body: '' });
+    await meta.save({ _key: 's7', repo_id: 'other', concept_id: 'c7', title: 'T7', body: 'Other repo body.' });
+    await meta.save({
+      _key: 's8',
+      repo_id: 'fm1',
+      concept_id: 'c8',
+      title: 'T8',
+      index_status: 'rejected',
+      body: 'Rejected concept body.'
+    });
+    const groupsWithRejected = await fm.sampleConceptsByLabel('fm1', 10);
+    const unlabeledAfter = groupsWithRejected.find((g) => g.label === '(unlabeled)');
+    expect(unlabeledAfter.total).toBe(4);
+    expect(unlabeledAfter.sample.every((row) => row.concept_id !== 'c8')).toBe(true);
+    await expect(fm.sampleConceptBodies('fm1', 10)).resolves.toEqual([
+      expect.objectContaining({ body: 'Concept body text.', truncated: false, title: 'T5' })
+    ]);
 
     await db.collection('fm_retired').save({ _key: 'r1', repo_id: 'fm1' });
     await db.collection('fm_retired').save({ _key: 'r2', repo_id: 'other' });

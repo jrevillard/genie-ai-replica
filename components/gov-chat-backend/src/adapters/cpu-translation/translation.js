@@ -309,7 +309,7 @@ class CpuTranslateBackend {
           this.respawnAttempts = 0;
           resolve(data.translations);
         } else {
-          reject(new Error(error || 'Translation failed'));
+          reject(new Error(data?.error || error || 'Translation failed'));
         }
       } else {
         logger.error(

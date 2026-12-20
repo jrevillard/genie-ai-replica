@@ -502,10 +502,29 @@ describe('CpuTranslateBackend', () => {
       expect(backend.messageQueue.has(1)).toBe(false);
     });
 
-    it('should reject pending promise on translate failure', () => {
+    it('should reject pending promise with the translate failure cause from data', () => {
+      const reject = jest.fn();
       backend.messageQueue.set(2, {
         resolve: jest.fn(),
-        reject: jest.fn()
+        reject
+      });
+
+      messageHandler({
+        type: 'translate',
+        success: false,
+        data: { messageId: 2, success: false, error: 'Translation runtime failed' }
+      });
+
+      expect(backend.messageQueue.has(2)).toBe(false);
+      expect(reject).toHaveBeenCalledWith(expect.any(Error));
+      expect(reject.mock.calls[0][0].message).toBe('Translation runtime failed');
+    });
+
+    it('should reject pending promise with a top-level translate failure error', () => {
+      const reject = jest.fn();
+      backend.messageQueue.set(2, {
+        resolve: jest.fn(),
+        reject
       });
 
       messageHandler({
@@ -516,6 +535,8 @@ describe('CpuTranslateBackend', () => {
       });
 
       expect(backend.messageQueue.has(2)).toBe(false);
+      expect(reject).toHaveBeenCalledWith(expect.any(Error));
+      expect(reject.mock.calls[0][0].message).toBe('Translation failed');
     });
 
     it('should log warning for unknown message type', () => {

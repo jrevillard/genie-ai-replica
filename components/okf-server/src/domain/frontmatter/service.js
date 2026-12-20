@@ -810,7 +810,14 @@ function createFrontmatterService(deps) {
         url,
         headers,
         body,
-        timeoutMs: chatTimeoutMs,
+        // #3015: the transport clock fits the REMAINING phase budget, not the
+        // original grant. Before, every retry re-granted the full chatTimeoutMs
+        // while budgetMs shrank, so a transient error followed by a hung
+        // attempt could outlive the phase (and Kong's cutoff). Floored at
+        // MIN_ATTEMPT_BUDGET_MS: axios reads timeout 0 as "no timeout".
+        timeoutMs: Number.isFinite(remainingMs)
+          ? Math.min(chatTimeoutMs, Math.max(MIN_ATTEMPT_BUDGET_MS, remainingMs))
+          : chatTimeoutMs,
         // THIS SINGLE CALL may not hold the wire past the budget it was
         // granted (#1725). #1816: the phase deadline now lives in
         // withVllmRetry — the closure receives the REMAINING phase budget
@@ -955,7 +962,7 @@ function createFrontmatterService(deps) {
     _frontmatterEnsured = true;
   }
 
-  async function sampleConceptsFromRepo(repoId) {
+  async function sampleConceptsFromRepo(repoId, sampleNCap = sampleN) {
     // Per David 2026-10-08: per-repo frontmatter tags originate ONLY from
     // concept-meta rows. Chunks are NOT a permitted source — at the moment
     // suggestTags runs (inside the publish hook, BEFORE the lifecycle ingest
@@ -1011,7 +1018,7 @@ function createFrontmatterService(deps) {
     // Culture 99 / Economics 68 / Religion 29 / Prehistory 9 / Kingdoms 1).
     // (the grouped COLLECT AQL rides the store adapter verbatim — the AQL
     // text is the contract the legacy comment above documents)
-    const groups = await store.sampleConceptsByLabel(repoId, Math.max(1, Math.min(suggestPerLabelRows, sampleN)));
+    const groups = await store.sampleConceptsByLabel(repoId, Math.max(1, Math.min(suggestPerLabelRows, sampleNCap)));
     return { repo, groups };
   }
 
@@ -1077,7 +1084,13 @@ function createFrontmatterService(deps) {
   async function suggestTags(repoId, _opts = {}) {
     return withSpan('okf.frontmatter.suggest', async (span) => {
       span.setAttribute('okf.repo_id', repoId);
-      const { groups } = await sampleConceptsFromRepo(repoId);
+      // #3005: a caller may cap the sample (the migration script asks for 20).
+      // Same validation as the env knob's wiring: a non-positive / non-finite
+      // value falls back to the deployment value rather than reaching the
+      // AQL as a meaningless cap.
+      const requestedSampleN =
+        Number.isFinite(_opts.sampleN) && _opts.sampleN > 0 ? Math.floor(_opts.sampleN) : sampleN;
+      const { groups } = await sampleConceptsFromRepo(repoId, requestedSampleN);
       // 1-8g-n: the builder's second arg is the PROMPT BUDGET (chars), not a
       // row count — the row count is now derived from the label surface and
       // this budget, per David's "can we make it dynamic".

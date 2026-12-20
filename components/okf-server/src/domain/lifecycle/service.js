@@ -1196,6 +1196,22 @@ function createLifecycle({
                   409
                 );
               }
+              // The same routing floors the SUPPLIED branch enforces apply to
+              // the LLM's set before it is pre-approved (#3014): validation
+              // only judges the tags it was given, so an under-filled
+              // suggestion ({topic: [], forbidden: []}) validated "true" and
+              // was written, bypassing the gate a curator-supplied set hits.
+              const suggestedTopicCount = Array.isArray(suggested.topic) ? suggested.topic.length : 0;
+              const suggestedForbiddenCount = Array.isArray(suggested.forbidden) ? suggested.forbidden.length : 0;
+              if (suggestedTopicCount < 3 || suggestedForbiddenCount < 1) {
+                throw new LifecycleError(
+                  'FRONTMATTER_REQUIRED',
+                  'Frontmatter gate failed: need ≥3 topic, ≥1 forbidden ' +
+                    `(auto-suggested topic=${suggestedTopicCount}, forbidden=${suggestedForbiddenCount}). ` +
+                    'Open the repo in the editor and complete the index.md YAML before publish.',
+                  409
+                );
+              }
               // Pre-approve the LLM output (the operator is opting in to
               // auto-suggest by going through the publish flow without
               // supplying frontmatter) and write to the repo doc.

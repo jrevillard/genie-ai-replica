@@ -24,7 +24,7 @@ jest.mock('../shared-lib/metrics', () => ({
 }));
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
-const conceptMeta = require('../services/concept-meta-service');
+const conceptMeta = require('../src/host/composition').conceptMetaService;
 const { persistConformanceIssues, getRepoMetrics } = require('../src/host/composition').conformanceService;
 
 // A parseConcept-shaped input (parser-service.js:182+).
@@ -899,7 +899,7 @@ describe("concept-meta-service.listOverCeiling (the publish gate's backstop)", (
 
 // ── AUTHOR-GRAPH LINK DEDUPE (2026-09-08 crawl audit) ──
 describe('dedupeLinksForStorage (2026-09-08 crawl audit)', () => {
-  const { dedupeLinksForStorage } = require('../services/concept-meta-service');
+  const { dedupeLinksForStorage } = require('../src/host/composition').conceptMetaService;
 
   test('one entry per target; the labeled copy wins over the empty-label duplicate', () => {
     expect(
@@ -1345,7 +1345,7 @@ describe('#1647: countByIndexStatus ensures the repo_id read index', () => {
   beforeEach(() => {
     jest.resetModules();
     coldDb = require('../shared-lib/db-connection-service').__mockDb;
-    coldMeta = require('../services/concept-meta-service');
+    coldMeta = require('../src/host/composition').conceptMetaService;
     coldDb._reset();
   });
 

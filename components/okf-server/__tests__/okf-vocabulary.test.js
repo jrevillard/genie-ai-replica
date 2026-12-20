@@ -20,7 +20,7 @@ const {
   STATUS_VALUES
 } = require('../src/domain/repository/okf-vocabulary');
 
-const { planAutocorrectForConcept } = require('../services/concept-meta-service');
+const { planAutocorrectForConcept } = require('../src/host/composition').conceptMetaService;
 
 describe('okf-vocabulary', () => {
   test('content types are the five the inference services may choose', () => {
@@ -79,7 +79,7 @@ describe('okf-vocabulary', () => {
 
   describe('no consumer restates the vocabulary', () => {
     const consumers = {
-      'concept-meta-service': '../services/concept-meta-service',
+      'concept-meta-service': '../src/host/composition.js',
       // L15: the curation consumer IS the domain factory now — the shim
       // re-exports its statics and restates nothing.
       'llm-curation-service': '../src/domain/llm-curation/service',

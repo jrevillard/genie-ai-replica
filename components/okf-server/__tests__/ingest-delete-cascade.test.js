@@ -15,9 +15,15 @@ jest.mock('../src/domain/repository/service', () => ({
     workingGraphName: jest.fn(() => 'OKF_repo-1_v1')
   })
 }));
-jest.mock('../services/concept-meta-service', () => ({
-  deleteConceptMeta: jest.fn()
-}));
+jest.mock('../src/domain/concept-meta/service', () => {
+  const real = jest.requireActual('../src/domain/concept-meta/service');
+  return {
+    DRAIN_CLAIM_RESET: real.DRAIN_CLAIM_RESET,
+    createConceptMetaService: () => ({
+      deleteConceptMeta: jest.fn()
+    })
+  };
+});
 jest.mock('../src/domain/audit/service', () => ({
   createAuditService: () => ({ writeAudit: jest.fn().mockResolvedValue({}) })
 }));
@@ -50,7 +56,7 @@ const mockMetaDoc = {
 let mockRepoRow = { repo_id: 'repo-1', lifecycle_state: 'review', ingested_at: null };
 
 const repositoryService = require('../src/host/composition').repoService;
-const conceptMetaService = require('../services/concept-meta-service');
+const conceptMetaService = require('../src/host/composition').conceptMetaService;
 const dbService = require('../shared-lib/db-connection-service');
 const auditService = require('../src/host/composition').auditService;
 
@@ -77,7 +83,7 @@ beforeEach(() => {
   };
   dbService.getConnection.mockResolvedValue(mockDb);
 
-  service = require('../services/ingest-service');
+  service = require('../src/host/composition').ingestService;
 });
 
 describe('deleteConcept cascade extension (#2230)', () => {

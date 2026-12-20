@@ -21,7 +21,7 @@ jest.mock('../shared-lib/metrics', () => ({
 }));
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
-const conceptMeta = require('../services/concept-meta-service');
+const conceptMeta = require('../src/host/composition').conceptMetaService;
 const config = require('../src/host/config');
 
 const ISSUE = {

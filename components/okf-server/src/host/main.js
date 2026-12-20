@@ -73,8 +73,8 @@ if (require.main === module) {
       // (David, 2026-09-04) stale conversions self-heal on EVERY restart —
       // the sweep was lazy (first startConversion) and dead jobs sat in the
       // UI lanes until someone started a new conversion. Boot-time, one-shot.
-      require('../../services/crawl-conversion-service')
-        .sweepInterruptedOnce()
+      require('./composition')
+        .crawlConversionService.sweepInterruptedOnce()
         .catch((err) => logger.error('Conversion boot sweep failed (non-fatal)', { error: err.message }));
       // 1-8g-w (2026-10-11): same self-heal for async suite runs — the
       // in-memory run lock dies with the process, so every 'running'

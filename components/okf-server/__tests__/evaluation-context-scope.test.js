@@ -21,11 +21,17 @@ jest.mock('../shared-lib/db-connection-service', () => {
   const mockDb = require('./mocks/arango-mock').createMockDb();
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
-jest.mock('../services/frontmatter-service', () => ({
-  readFrontmatterFromRepoDoc: jest.fn(),
-  vllmChatCompletions: jest.fn(),
-  teiEmbed: jest.fn(async () => [[0.1, 0.2, 0.3]])
-}));
+jest.mock('../src/domain/frontmatter/service', () => {
+  const real = jest.requireActual('../src/domain/frontmatter/service');
+  return {
+    FrontmatterError: real.FrontmatterError,
+    createFrontmatterService: () => ({
+      readFrontmatterFromRepoDoc: jest.fn(),
+      vllmChatCompletions: jest.fn(),
+      teiEmbed: jest.fn(async () => [[0.1, 0.2, 0.3]])
+    })
+  };
+});
 jest.mock('../src/domain/repository/service', () => ({ createRepositoryService: () => ({ getById: jest.fn() }) }));
 
 const { __mockDb } = require('../shared-lib/db-connection-service');

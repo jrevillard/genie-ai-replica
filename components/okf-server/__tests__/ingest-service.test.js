@@ -46,22 +46,28 @@ jest.mock('../src/domain/conformance/service', () => {
     })
   };
 });
-jest.mock('../services/concept-meta-service', () => ({
-  // Real contentHash is exported by the 2.9.2 writer; the mock is
-  // body-dependent so the slug-collision tests are deterministic.
-  contentHash: jest.fn((body) => `H${String(body).length}`),
-  getConceptMeta: jest.fn(async () => null),
-  upsertConceptMeta: jest.fn(async (repo_id, parsed, opts) => ({
-    action: 'created',
-    doc: {
-      repo_id,
-      concept_id: parsed.concept_id,
-      content_hash: `hash-${parsed.concept_id}`,
-      index_status: 'parsed',
-      ...opts
-    }
-  }))
-}));
+jest.mock('../src/domain/concept-meta/service', () => {
+  const real = jest.requireActual('../src/domain/concept-meta/service');
+  return {
+    DRAIN_CLAIM_RESET: real.DRAIN_CLAIM_RESET,
+    createConceptMetaService: () => ({
+      // Real contentHash is exported by the 2.9.2 writer; the mock is
+      // body-dependent so the slug-collision tests are deterministic.
+      contentHash: jest.fn((body) => `H${String(body).length}`),
+      getConceptMeta: jest.fn(async () => null),
+      upsertConceptMeta: jest.fn(async (repo_id, parsed, opts) => ({
+        action: 'created',
+        doc: {
+          repo_id,
+          concept_id: parsed.concept_id,
+          content_hash: `hash-${parsed.concept_id}`,
+          index_status: 'parsed',
+          ...opts
+        }
+      }))
+    })
+  };
+});
 jest.mock('../src/domain/pii/service', () => {
   const real = jest.requireActual('../src/domain/pii/service');
   return {
@@ -123,10 +129,10 @@ jest.mock('../src/domain/llm-curation/service', () => {
 });
 
 const matter = require('gray-matter');
-const ingestService = require('../services/ingest-service');
+const ingestService = require('../src/host/composition').ingestService;
 const parserService = require('../src/host/composition').parserService;
 const conformanceService = require('../src/host/composition').conformanceService;
-const conceptMeta = require('../services/concept-meta-service');
+const conceptMeta = require('../src/host/composition').conceptMetaService;
 const piiService = require('../src/host/composition').piiService;
 const { logger } = require('../shared-lib/logger');
 

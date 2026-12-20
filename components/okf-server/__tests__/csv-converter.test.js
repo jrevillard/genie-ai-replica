@@ -255,7 +255,6 @@ describe('csvSheetConverter — topics (David: tabular data WITH topics)', () =>
   // This describe exercises the DEFAULT topics leg (no opts.deriveTopics):
   // it needs the barrel-resolving thunks (the real opt-in gate), not the
   // file-top throwing pair the other describes' injected stubs bypass.
-  // eslint-disable-next-line no-shadow
   const { convertCsv } = createCsvSheetConverter({ topicsService: makeTopicsService() });
   it('stamps the topic set and purpose on EVERY concept', async () => {
     const rows = ['Region,Amount', ...Array.from({ length: 25 }, (_, i) => `R${i},${i}`)].join('\n');
@@ -395,7 +394,9 @@ describe('csvTopicsService — response handling', () => {
     // two different answers.
     delete process.env.VLLM_ENDPOINT;
     const called = jest.fn();
-    jest.doMock('../services/frontmatter-service', () => ({ vllmChatCompletions: called }));
+    jest.doMock('../src/domain/frontmatter/service', () => ({
+      createFrontmatterService: () => ({ vllmChatCompletions: called })
+    }));
     const svc = makeTopicsService();
     await expect(
       svc.deriveTopics({ columns: [{ name: 'a', type: 'text', sample: 'x' }], fileName: 'x.csv' })
@@ -405,11 +406,17 @@ describe('csvTopicsService — response handling', () => {
 
   it('degrades to the filename slug when the LLM call throws', async () => {
     process.env.VLLM_ENDPOINT = 'https://gpu.example:444/llm';
-    jest.doMock('../services/frontmatter-service', () => ({
-      vllmChatCompletions: jest.fn(async () => {
-        throw new Error('ECONNREFUSED');
-      })
-    }));
+    jest.doMock('../src/domain/frontmatter/service', () => {
+      const real = jest.requireActual('../src/domain/frontmatter/service');
+      return {
+        FrontmatterError: real.FrontmatterError,
+        createFrontmatterService: () => ({
+          vllmChatCompletions: jest.fn(async () => {
+            throw new Error('ECONNREFUSED');
+          })
+        })
+      };
+    });
     const svc = makeTopicsService();
     const out = await svc.deriveTopics({ columns: [{ name: 'a', type: 'text', sample: 'x' }], fileName: 'yields.csv' });
     expect(out.source).toBe('fallback-llm-error');
@@ -418,18 +425,24 @@ describe('csvTopicsService — response handling', () => {
 
   it('returns LLM topics when the remote engine answers', async () => {
     process.env.VLLM_ENDPOINT = 'https://gpu.example:444/llm';
-    jest.doMock('../services/frontmatter-service', () => ({
-      vllmChatCompletions: jest.fn(async () => ({
-        data: {
-          choices: [
-            {
-              finish_reason: 'stop',
-              message: { content: '{"topics":["maize-production"],"purpose":"Records maize output."}' }
+    jest.doMock('../src/domain/frontmatter/service', () => {
+      const real = jest.requireActual('../src/domain/frontmatter/service');
+      return {
+        FrontmatterError: real.FrontmatterError,
+        createFrontmatterService: () => ({
+          vllmChatCompletions: jest.fn(async () => ({
+            data: {
+              choices: [
+                {
+                  finish_reason: 'stop',
+                  message: { content: '{"topics":["maize-production"],"purpose":"Records maize output."}' }
+                }
+              ]
             }
-          ]
-        }
-      }))
-    }));
+          }))
+        })
+      };
+    });
     const svc = makeTopicsService();
     const out = await svc.deriveTopics({ columns: [{ name: 'Region', type: 'text', sample: 'N' }], fileName: 'm.csv' });
     expect(out).toMatchObject({ topics: ['maize-production'], purpose: 'Records maize output.', source: 'llm' });

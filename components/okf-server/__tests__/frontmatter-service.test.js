@@ -27,8 +27,7 @@ jest.mock('../src/domain/model-config/service', () => ({
   })
 }));
 
-const svc = require('../services/frontmatter-service');
-const path = require('path');
+const svc = require('../src/host/composition').frontmatterService;
 const axios = require('axios');
 const modelCache = require('../src/host/composition').vllmModelCache;
 const { isolateVllmEnv } = require('./vllm-env-helper');
@@ -721,8 +720,7 @@ describe('teiEmbed credential scoping (#1201) — the deployment bearer never le
     let out;
     jest.isolateModules(() => {
       const axiosFresh = require('axios');
-      // absolute path: the sandbox's relative resolution differs on Windows
-      const service = require(path.join(__dirname, '..', 'services', 'frontmatter-service'));
+      const service = require('../src/host/composition').frontmatterService;
       out = { axios: axiosFresh, service };
     });
     return out;

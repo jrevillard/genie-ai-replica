@@ -29,18 +29,32 @@ jest.mock('../shared-lib/logger', () => ({
 jest.mock('../shared-lib/db-connection-service', () => ({ getConnection: jest.fn() }));
 // Crawl→OKF conversion job is mocked wholesale (the 202 trigger is the
 // HTTP-layer concern; the job itself is unit-tested in crawl-conversion-service.test.js).
-jest.mock('../services/crawl-conversion-service');
+jest.mock('../src/domain/crawl-conversion/service', () => {
+  // The old bare automock's observable shape: every member a stable jest.fn
+  // answering undefined (a factory automock returns undefined from createCrawlConversionService,
+  // which breaks the composer).
+  const members = {};
+  const svc = new Proxy({}, { get: (t, p) => (p === 'then' ? undefined : members[p] || (members[p] = jest.fn())) });
+  return { createCrawlConversionService: () => svc };
+});
 // Story 10.5 — the wizard draft handlers are a thin HTTP pass-through;
 // the service itself is unit-tested in studio-draft-service.test.js.
 // Auto-mock (no factory) so all exports become jest.fn() and tests can stub.
-jest.mock('../services/concept-meta-service');
+jest.mock('../src/domain/concept-meta/service', () => {
+  // The old bare automock's observable shape: every member a stable jest.fn
+  // answering undefined (a factory automock returns undefined from createConceptMetaService,
+  // which breaks the composer).
+  const members = {};
+  const svc = new Proxy({}, { get: (t, p) => (p === 'then' ? undefined : members[p] || (members[p] = jest.fn())) });
+  return { createConceptMetaService: () => svc };
+});
 jest.mock('../src/domain/llm-curation/service', () => {
   // The old bare automock's observable shape: every member a stable jest.fn
   // answering undefined (the factory automock cannot do that — it returns
   // undefined from createLlmCuration and breaks the composer).
   const real = jest.requireActual('../src/domain/llm-curation/service');
   const members = {};
-  const svc = new Proxy({}, { get: (t, p) => members[p] || (members[p] = jest.fn()) });
+  const svc = new Proxy({}, { get: (t, p) => (p === 'then' ? undefined : members[p] || (members[p] = jest.fn())) });
   return {
     createLlmCuration: () => svc,
     TYPE_ENUM: real.TYPE_ENUM,
@@ -58,7 +72,7 @@ jest.mock('../src/domain/pii/service', () => {
   // answering undefined (the factory automock cannot do that — it returns
   // undefined from createPiiService and breaks the composer).
   const members = {};
-  const svc = new Proxy({}, { get: (t, p) => members[p] || (members[p] = jest.fn()) });
+  const svc = new Proxy({}, { get: (t, p) => (p === 'then' ? undefined : members[p] || (members[p] = jest.fn())) });
   return {
     createPiiService: () => svc,
     subtractAccepted: jest.fn(),
@@ -448,12 +462,18 @@ describe('getRepo denial audit (AC7 review fix)', () => {
 
 // ─── Story 2.9.1: POST /api/okf/repos/:repo_id/ingest ─────────────────────────
 
-jest.mock('../services/ingest-service', () => ({
-  ingestRepoConcepts: jest.fn(),
-  resplitRepo: jest.fn(), // Story #978 — Editor "Re-split from source"
-  deleteConcept: jest.fn(), // Story #978 — delete one concept (meta+chunks+edges)
-  maxConceptsFromEnv: jest.fn(() => 200)
-}));
+jest.mock('../src/domain/ingest/service', () => {
+  const real = jest.requireActual('../src/domain/ingest/service');
+  return {
+    IngestError: real.IngestError,
+    createIngestService: () => ({
+      ingestRepoConcepts: jest.fn(),
+      resplitRepo: jest.fn(), // Story #978 — Editor "Re-split from source"
+      deleteConcept: jest.fn(), // Story #978 — delete one concept (meta+chunks+edges)
+      maxConceptsFromEnv: jest.fn(() => 200)
+    })
+  };
+});
 jest.mock('../src/domain/version/service', () => {
   const real = jest.requireActual('../src/domain/version/service');
   return {
@@ -473,12 +493,12 @@ jest.mock('../src/domain/version/service', () => {
     })
   };
 });
-const ingestService = require('../services/ingest-service');
+const ingestService = require('../src/host/composition').ingestService;
 const splitOperation = require('../src/host/composition').splitOperation;
 for (const m of ['splitConcept', 'previewConceptSplit']) jest.spyOn(splitOperation, m);
 const auditService = require('../src/host/composition').auditService;
 const versionService = require('../src/host/composition').versionService;
-const crawlConversionService = require('../services/crawl-conversion-service');
+const crawlConversionService = require('../src/host/composition').crawlConversionService;
 
 describe('POST /api/okf/repos/:repo_id/import (Story 2.9.1; /import since David 2026-09-04)', () => {
   beforeEach(() => {
@@ -876,7 +896,7 @@ describe('POST /api/okf/repos/:source_id/clone (Story 4.8 — D-V5)', () => {
 // HTTP-layer concerns only — services are mocked at module level above.
 
 const parserService = require('../src/host/composition').parserService;
-const conceptMetaService = require('../services/concept-meta-service');
+const conceptMetaService = require('../src/host/composition').conceptMetaService;
 
 describe('GET /api/okf/repos/:repo_id/links (editor graph projection)', () => {
   beforeEach(() => {
@@ -1367,7 +1387,7 @@ describe('GET /api/okf/repos/:repo_id/concepts/:concept_id (CAP-2 serving-read r
 // the CAP-2 block: deleting the registration line leaves every other suite
 // green (controller tests bypass routing), so it is pinned here.
 describe('GET /api/okf/repos/:repo_id/concept-tree (W9 serving-read registration)', () => {
-  const conceptMetaService = require('../services/concept-meta-service');
+  const conceptMetaService = require('../src/host/composition').conceptMetaService;
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -1425,7 +1445,7 @@ describe('GET /api/okf/repos/:repo_id/concept-tree (W9 serving-read registration
 });
 
 describe('POST /api/okf/concepts/resolve-repos (#2412 resolve-repos registration)', () => {
-  const conceptMetaService = require('../services/concept-meta-service');
+  const conceptMetaService = require('../src/host/composition').conceptMetaService;
 
   beforeEach(() => {
     jest.clearAllMocks();
@@ -2207,7 +2227,7 @@ describe('GET /api/okf/repos/:repo_id/metrics (wizard-idempotency directive, 202
       has_reserved_index: true,
       pii_hit_count: 0
     });
-    const conceptMeta = require('../services/concept-meta-service');
+    const conceptMeta = require('../src/host/composition').conceptMetaService;
     conceptMeta.countByIndexStatus.mockImplementation(async (_r, st) => {
       return { parsed: 3, indexed: 5, failed: 1, rejected: 0 }[st] || 0;
     });

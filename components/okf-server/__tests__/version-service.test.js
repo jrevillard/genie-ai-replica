@@ -22,14 +22,20 @@ jest.mock('../src/domain/audit/service', () => ({
     writeAudit: jest.fn().mockResolvedValue(null)
   })
 }));
-jest.mock('../services/concept-meta-service', () => ({
-  writeManifest: jest.fn().mockResolvedValue(null)
-}));
+jest.mock('../src/domain/concept-meta/service', () => {
+  const real = jest.requireActual('../src/domain/concept-meta/service');
+  return {
+    DRAIN_CLAIM_RESET: real.DRAIN_CLAIM_RESET,
+    createConceptMetaService: () => ({
+      writeManifest: jest.fn().mockResolvedValue(null)
+    })
+  };
+});
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
 const versionService = require('../src/host/composition').versionService;
 const { writeAudit } = require('../src/host/composition').auditService;
-const { writeManifest } = require('../services/concept-meta-service');
+const { writeManifest } = require('../src/host/composition').conceptMetaService;
 
 const REPO = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
 

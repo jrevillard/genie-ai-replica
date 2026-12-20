@@ -22,7 +22,7 @@ jest.mock('../src/domain/model-config/service', () => ({
   })
 }));
 
-const svc = require('../services/frontmatter-service');
+const svc = require('../src/host/composition').frontmatterService;
 const axios = require('axios');
 const { __mockDb } = require('../shared-lib/db-connection-service');
 

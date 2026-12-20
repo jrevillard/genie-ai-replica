@@ -8,9 +8,15 @@ jest.mock('../shared-lib/db-connection-service', () => ({ getConnection: jest.fn
 jest.mock('../src/domain/audit/service', () => ({
   createAuditService: () => ({ writeAudit: jest.fn().mockResolvedValue({}) })
 }));
-jest.mock('../services/ingest-service', () => ({
-  deleteConcept: jest.fn(async () => ({ meta: 1, chunks: 2, has_source: 1, links_to: 1, entity: 1 }))
-}));
+jest.mock('../src/domain/ingest/service', () => {
+  const real = jest.requireActual('../src/domain/ingest/service');
+  return {
+    IngestError: real.IngestError,
+    createIngestService: () => ({
+      deleteConcept: jest.fn(async () => ({ meta: 1, chunks: 2, has_source: 1, links_to: 1, entity: 1 }))
+    })
+  };
+});
 
 // A base paragraph long enough for the near-dup machinery (>= DUP_MIN_BODY 400).
 const PARA =
@@ -121,7 +127,7 @@ describe('groupDuplicates (#2232 — detect before publish)', () => {
 });
 
 describe('pruneDuplicates (#2232 — the cascade, one audit row per group)', () => {
-  const { deleteConcept } = require('../services/ingest-service');
+  const { deleteConcept } = require('../src/host/composition').ingestService;
   const { writeAudit } = require('../src/host/composition').auditService;
 
   test('prunes exactly the selection with the single-concept cascade, keeper untouched', async () => {

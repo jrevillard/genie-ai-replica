@@ -24,10 +24,16 @@ jest.mock('../src/domain/audit/service', () => ({
 // #2196 — the resume cursor certifies batches whose links are ON DISK, so the
 // write path is mocked: a test that let every write fail would prove nothing
 // about the cursor (no batch would ever be certifiable).
-jest.mock('../services/concept-meta-service', () => ({
-  getConceptMeta: jest.fn(),
-  patchConceptFields: jest.fn()
-}));
+jest.mock('../src/domain/concept-meta/service', () => {
+  const real = jest.requireActual('../src/domain/concept-meta/service');
+  return {
+    DRAIN_CLAIM_RESET: real.DRAIN_CLAIM_RESET,
+    createConceptMetaService: () => ({
+      getConceptMeta: jest.fn(),
+      patchConceptFields: jest.fn()
+    })
+  };
+});
 jest.mock('axios');
 
 const {
@@ -664,7 +670,7 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
     svc = require('../src/host/composition').topicLinkAuthoring;
     db = require('../shared-lib/db-connection-service');
     http = require('axios');
-    conceptMeta = require('../services/concept-meta-service');
+    conceptMeta = require('../src/host/composition').conceptMetaService;
     written = [];
     runState = { topic_links: null, heartbeat: null };
     db.getConnection.mockResolvedValue({
@@ -771,7 +777,7 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
       svc = require('../src/host/composition').topicLinkAuthoring;
       db = require('../shared-lib/db-connection-service');
       http = require('axios');
-      conceptMeta = require('../services/concept-meta-service');
+      conceptMeta = require('../src/host/composition').conceptMetaService;
       written = [];
       db.getConnection.mockResolvedValue({
         query: queryMock((q, bind) => {
@@ -825,7 +831,7 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
       svc = require('../src/host/composition').topicLinkAuthoring;
       db = require('../shared-lib/db-connection-service');
       http = require('axios');
-      conceptMeta = require('../services/concept-meta-service');
+      conceptMeta = require('../src/host/composition').conceptMetaService;
       db.getConnection.mockResolvedValue({
         query: queryMock((q) => {
           if (String(q).includes('okf_concepts_meta')) return { all: async () => rows };
@@ -856,7 +862,7 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
       svc = require('../src/host/composition').topicLinkAuthoring;
       db = require('../shared-lib/db-connection-service');
       http = require('axios');
-      conceptMeta = require('../services/concept-meta-service');
+      conceptMeta = require('../src/host/composition').conceptMetaService;
       db.getConnection.mockResolvedValue({
         query: queryMock((q) => {
           if (String(q).includes('okf_concepts_meta')) return { all: async () => rows };
@@ -1701,7 +1707,7 @@ describe('topic-link-authoring-service — the resume cursor and the fail-soft t
       svc = require('../src/host/composition').topicLinkAuthoring;
       db = require('../shared-lib/db-connection-service');
       http = require('axios');
-      conceptMeta = require('../services/concept-meta-service');
+      conceptMeta = require('../src/host/composition').conceptMetaService;
       const batches = svc.buildBatches(rows, 4);
       expect(batches.length).toBe(2);
       runState = {

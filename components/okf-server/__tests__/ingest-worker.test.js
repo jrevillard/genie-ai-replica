@@ -29,13 +29,19 @@ jest.mock('../shared-lib/db-connection-service', () => {
   const mockDb = require('./mocks/arango-mock').createMockDb();
   return { getConnection: jest.fn(() => Promise.resolve(mockDb)), __mockDb: mockDb };
 });
-jest.mock('../services/concept-meta-service', () => ({
-  upsertConceptMeta: jest.fn(async (repo_id, parsed, opts) => ({
-    action: 'updated',
-    doc: { repo_id, ...parsed, ...opts }
-  })),
-  countByIndexStatus: jest.fn(mockCountByIndexStatusFromStore)
-}));
+jest.mock('../src/domain/concept-meta/service', () => {
+  const real = jest.requireActual('../src/domain/concept-meta/service');
+  return {
+    DRAIN_CLAIM_RESET: real.DRAIN_CLAIM_RESET,
+    createConceptMetaService: () => ({
+      upsertConceptMeta: jest.fn(async (repo_id, parsed, opts) => ({
+        action: 'updated',
+        doc: { repo_id, ...parsed, ...opts }
+      })),
+      countByIndexStatus: jest.fn(mockCountByIndexStatusFromStore)
+    })
+  };
+});
 jest.mock('../src/domain/graph-lifecycle/service', () => {
   const real = jest.requireActual('../src/domain/graph-lifecycle/service');
   return {
@@ -73,7 +79,7 @@ jest.mock('../src/domain/edge/service', () => {
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
 const worker = require('../src/host/workers/ingestWorker');
-const conceptMeta = require('../services/concept-meta-service');
+const conceptMeta = require('../src/host/composition').conceptMetaService;
 const { authedAxios } = require('../src/host/composition').serviceToken;
 const edgeService = require('../src/host/composition').edgeService;
 

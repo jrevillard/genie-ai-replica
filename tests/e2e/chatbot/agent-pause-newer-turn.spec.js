@@ -171,9 +171,7 @@ test.describe('Chatbot — a pause survives a newer turn and the resumed answer 
     // the newer turn's bubble stays exactly the answer it served. The
     // pre-fix client streamed the resumed chunks into the newer turn's
     // placeholder instead.
-    await expect
-      .poll(() => botBubbleTextAt(page, 1), { timeout: ANSWER_BUDGET_MS })
-      .toContain(CONFIRM_VERDICT_PREFIX); // the resumed-answer leg
+    await expect.poll(() => botBubbleTextAt(page, 1), { timeout: ANSWER_BUDGET_MS }).toContain(CONFIRM_VERDICT_PREFIX); // the resumed-answer leg
     const newerAfterResumption = await botBubbleTextAt(page, 0);
     expect(
       newerAfterResumption,

@@ -22,6 +22,23 @@ const { logger } = require('../../shared-lib/logger');
 const { withSpan } = require('../../shared-lib/tracing');
 const { createAccessHolders } = require('../domain/access/holders');
 const { parsePositiveInt } = require('../../shared-lib/validation-utils');
+
+// The LIVE env view the domain services read: a Proxy over process.env, read
+// per key on every access (a deployment retune takes effect on the next read,
+// no restart).
+function liveEnv() {
+  return new Proxy(
+    {},
+    {
+      get(_, key) {
+        return process.env[key];
+      },
+      has(_, key) {
+        return key in process.env;
+      }
+    }
+  );
+}
 const { createBudgetMirror } = require('../domain/concept-ceiling/budget-mirror');
 const { createConceptCeiling } = require('../domain/concept-ceiling/service');
 const { createLlmWindowService } = require('../domain/model-config/llm-window-service');
@@ -49,17 +66,7 @@ function headSuiteService() {
     const headFailureClasses = require('../domain/head/failure-classes');
     const { rerankTexts } = require('../adapters/http/rerank-client');
     const { sidecar } = require('../adapters/http/ragas-sidecar-client');
-    const LIVE_ENV = new Proxy(
-      {},
-      {
-        get(_, key) {
-          return process.env[key];
-        },
-        has(_, key) {
-          return key in process.env;
-        }
-      }
-    );
+    const LIVE_ENV = liveEnv();
     _headSuite = require('../domain/head-suite/service').createHeadSuite({
       getDb: (
         (d) => async () =>
@@ -98,17 +105,7 @@ function ragasSuiteService() {
     const nodeCrypto = require('node:crypto');
     const { rerankTexts } = require('../adapters/http/rerank-client');
     const { sidecar } = require('../adapters/http/ragas-sidecar-client');
-    const LIVE_ENV = new Proxy(
-      {},
-      {
-        get(_, key) {
-          return process.env[key];
-        },
-        has(_, key) {
-          return key in process.env;
-        }
-      }
-    );
+    const LIVE_ENV = liveEnv();
     _ragasSuite = require('../domain/ragas/suite').createRagasSuite({
       getDb: (
         (d) => async () =>
@@ -199,50 +196,19 @@ function topicLinkAuthoring() {
   }
   return _topicLink;
 }
-// producer: the #1744 content-claim registry moves INTACT (the DUPLICATE-
-// CONTENT gate's check-then-act window closer); the conversion registry is
-// the crawl shim's ('live' — producer requires the crawl service, never the
-// reverse); MAX_FILES reads env at the builder (the shim's module-load
-// moment = the barrel's first-touch moment).
+// producer: the #1744 content-claim registry (one per process, built with
+// the producer); the conversion registry is the crawl conversion service's
+// ('live' — producer requires the crawl service, never the reverse);
+// MAX_FILES reads env at the builder (first-touch moment).
 let _producer = null;
-const contentClaims = new Map(); // claim key -> owning repo_id
-function claimContent(repoId, kind, values) {
-  const keys = values.map((value) => `${kind}:${value}`);
-  for (const key of keys) {
-    const owner = contentClaims.get(key);
-    if (owner !== undefined && owner !== repoId) {
-      logger.warn('Content claim refused — the same content is in flight into another repository', {
-        repo_id: repoId,
-        claimed_by: owner
-      });
-      // Its own code: DUPLICATE_CONTENT means "already imported — retract or
-      // delete that repository", and that remedy is WRONG for a run that is
-      // still in flight. The message says "in flight" so the web client
-      // shows its wait-for-the-run advice instead.
-      throw Object.assign(
-        new Error('the same content is in flight into another OKF repository — wait for that import to finish'),
-        { code: 'DUPLICATE_CONTENT_IN_FLIGHT', status: 409 }
-      );
-    }
-  }
-  for (const key of keys) contentClaims.set(key, repoId);
-  return keys;
-}
-function resetContentClaims() {
-  contentClaims.clear();
-}
-function releaseContent(repoId, keys) {
-  if (!keys) return;
-  for (const key of keys) {
-    if (contentClaims.get(key) === repoId) contentClaims.delete(key);
-  }
-}
 function producerService() {
   if (!_producer) {
     const config = require('../host/config');
     const { authedAxios } = serviceTokenSvc();
     const crawlConv = crawlConversionService();
     const { MAX_PARTS } = require('../domain/concept-split/concept-splitter');
+    const { createContentClaims } = require('../domain/producer-documents/content-claims');
+    const claims = createContentClaims({ warn: (message, meta) => logger.warn(message, meta) });
     const MAX_FILES = Math.max(1, parseInt(process.env.OKF_MAX_IMPORT_FILES, 10) || 100);
     const dbService = require('../../shared-lib/db-connection-service');
     const { createProducerDocumentsStore } = require('../adapters/arangodb/producer-documents-store');
@@ -262,7 +228,7 @@ function producerService() {
       ingest: ingestService(),
       topicLinkAuthoring: topicLinkAuthoring(),
       crawlConversion: crawlConv,
-      claims: { claimContent, releaseContent },
+      claims,
       // lazy thunk — the legacy loaded gray-matter on the first frontmatter-bearing .md
       safeMatter: (...a) => require('../adapters/frontmatter/safe-frontmatter').safeMatter(...a),
       logger,
@@ -275,7 +241,7 @@ function producerService() {
     Object.assign(_producer, {
       MAX_FILES,
       live: crawlConv.live,
-      __resetContentClaims: resetContentClaims,
+      __resetContentClaims: claims.resetContentClaims,
       structurePlainText: domain.structurePlainText,
       isHeadingCandidate: domain.isHeadingCandidate,
       resolveCrossFileLinks: domain.resolveCrossFileLinks
@@ -441,17 +407,7 @@ function headTestService() {
   if (!_headTest) {
     const fm = frontmatterService();
     const rk = routeKnobsService();
-    const LIVE_ENV = new Proxy(
-      {},
-      {
-        get(_, key) {
-          return process.env[key];
-        },
-        has(_, key) {
-          return key in process.env;
-        }
-      }
-    );
+    const LIVE_ENV = liveEnv();
     _headTest = require('../domain/head-test/service').createHeadTest({
       // dbService binds at BUILD time (the legacy module-load moment) — a
       // deferred require here resolves a POST-resetModules module in suites
@@ -714,12 +670,6 @@ function edgeSvc() {
       hash24: (v) => createHash('sha256').update(String(v)).digest('hex').slice(0, 24)
     });
     Object.assign(svc, { normalizeConceptId: domain.normalizeConceptId });
-    // LEGACY SIGNATURE (db, repo_id): concept-meta-service still calls it
-    // with the db handle first (its own slice lands later). The hexagon owns
-    // the connection through the store — the first arg is ignored (the
-    // deleted shim served exactly this adapter).
-    const rawGraphNameForRepo = svc.graphNameForRepo;
-    svc.graphNameForRepo = (db, repo_id) => rawGraphNameForRepo(repo_id);
     _edge = svc;
   }
   return _edge;
@@ -891,17 +841,7 @@ function vllmModelCacheSvc() {
     // A LIVE VIEW over process.env, never the object itself: suites (and a
     // config reload) can REPLACE process.env wholesale — a captured reference
     // would read the stale snapshot forever. The view re-resolves per access.
-    const LIVE_ENV = new Proxy(
-      {},
-      {
-        get(_, key) {
-          return process.env[key];
-        },
-        has(_, key) {
-          return key in process.env;
-        }
-      }
-    );
+    const LIVE_ENV = liveEnv();
     const svc = domain.createVllmModelCache({
       get: (...args) => require('axios').get(...args),
       sha256Hex: (key) => nodeCrypto.createHash('sha256').update(key).digest('hex'),
@@ -929,17 +869,7 @@ function lifecycleService() {
     // A LIVE VIEW over process.env, never the object itself: suites may
     // replace process.env wholesale — a captured reference would read the
     // stale snapshot forever. The view re-resolves per access.
-    const LIVE_ENV = new Proxy(
-      {},
-      {
-        get(_, key) {
-          return process.env[key];
-        },
-        has(_, key) {
-          return key in process.env;
-        }
-      }
-    );
+    const LIVE_ENV = liveEnv();
     const svc = domain.createLifecycle({
       getDb: async () => require('../../shared-lib/db-connection-service').getConnection('default'),
       logger,
@@ -1073,17 +1003,7 @@ let _llmCuration = null;
 function llmCuration() {
   if (!_llmCuration) {
     const domain = require('../domain/llm-curation/service');
-    const LIVE_ENV = new Proxy(
-      {},
-      {
-        get(_, key) {
-          return process.env[key];
-        },
-        has(_, key) {
-          return key in process.env;
-        }
-      }
-    );
+    const LIVE_ENV = liveEnv();
     const svc = domain.createLlmCuration({
       getDb: (...args) => require('../../shared-lib/db-connection-service').getConnection(...args),
       logger,
@@ -1220,8 +1140,7 @@ function conceptMetaService() {
       isArangoUniqueViolation,
       isArangoNotFound,
       recordOp,
-      graphNameForRepo: (repoId) =>
-        dbService.getConnection('default').then((db) => edgeSvc().graphNameForRepo(db, repoId)),
+      graphNameForRepo: (repoId) => edgeSvc().graphNameForRepo(repoId),
       composeIngestLabels: (repoDoc, labels) => ingestService().composeIngestLabels(repoDoc, labels),
       validateConcept: (parsed) => conformanceService().validateConcept(parsed),
       adaptiveChatCompletion: (arg) => adaptiveLlmCall().adaptiveChatCompletion(arg),
@@ -1315,76 +1234,13 @@ function crawlConversionService() {
     const config = require('./config');
     const identity = require('../domain/repository/crawl-identity');
     const domain = require('../domain/crawl-conversion/service');
-    // The CONVERSION-RUNTIME state stays here (the in-process registry, the
-    // FIFO semaphore, the once-per-process sweep latch — process-level, like
-    // the edge counter). The composer's memo holds it ONCE per process.
-    //
-    // The SHARED registry: the documents importer registers its conversion
-    // here too (producer-service re-exports this same Map as producer.live),
-    // so ONE repo is converted at a time whichever path started it. The
-    // RESERVATION is the guard — claimed synchronously, before the awaited
-    // stages (issue #1684).
-    const live = new Map();
-    const waiting = [];
-    let running = 0;
-    let swept = false;
-    /** DEBUG LOGGING (David, 2026-09-02): OKF_CONVERSION_DEBUG=1 — values are
-     * embedded IN THE MESSAGE STRING (winston strips structured metadata in
-     * this deployment), so msg-only is what actually reaches the logs. */
-    const DEBUG = process.env.OKF_CONVERSION_DEBUG === '1';
-    const dlog = (msg) => {
-      if (DEBUG) logger.info(`[conv:debug] ${msg}`);
-    };
-    /** Per-file source cap (the deployment knob, authoritative here). */
-    const DEFAULT_MAX_CRAWL_SOURCE_MB = 10240;
-    /** Max conversions running at once (heavy jobs). */
-    const MAX_CONCURRENT = Math.max(1, parseInt(process.env.OKF_MAX_CONCURRENT_CONVERSIONS || '2', 10) || 2);
-    function reserveConversion(repoId) {
-      if (live.has(repoId)) {
-        const e = new Error('a conversion is already running for this repository — wait for it to finish');
-        e.code = 'CONVERSION_IN_FLIGHT';
-        e.status = 409;
-        throw e;
-      }
-      let settle;
-      const inFlight = new Promise((resolve) => {
-        settle = resolve;
-      });
-      live.set(repoId, inFlight);
-      return settle;
-    }
-    function releaseConversion(repoId, settle) {
-      settle();
-      live.delete(repoId);
-    }
-    function maxSourceBytesFromEnv() {
-      const parsed = parseInt(process.env.OKF_MAX_CRAWL_SOURCE_MB || '', 10);
-      return Number.isFinite(parsed) && parsed > 0 ? parsed * 1024 * 1024 : DEFAULT_MAX_CRAWL_SOURCE_MB * 1024 * 1024;
-    }
-    function acquireSlot() {
-      return new Promise((resolve) => {
-        if (running < MAX_CONCURRENT) {
-          running += 1;
-          resolve();
-        } else {
-          waiting.push(resolve);
-        }
-      });
-    }
-    function releaseSlot() {
-      running -= 1;
-      const next = waiting.shift();
-      if (next) {
-        running += 1;
-        next();
-      }
-    }
-    /** The once-per-process sweep latch — claimed BEFORE the await. */
-    function claimSweep() {
-      if (swept) return false;
-      swept = true;
-      return true;
-    }
+    // The CONVERSION-RUNTIME state (the in-process registry, the FIFO
+    // semaphore, the once-per-process sweep latch) lives in its domain
+    // module; composition builds ONE instance per process (the memo below).
+    const runtime = require('../domain/crawl-conversion/runtime').createConversionRuntime({
+      env: liveEnv(),
+      logger
+    });
     const { createCrawlConversionStore } = require('../adapters/arangodb/crawl-conversion-store');
     const { createCrawlSourceStream } = require('../adapters/crawl/source-stream');
     const { createDocRepoClient } = require('../adapters/doc-repo/client');
@@ -1396,14 +1252,14 @@ function crawlConversionService() {
       identity,
       logger,
       withSpan,
-      dlog,
-      reserveConversion,
-      releaseConversion,
-      acquireSlot,
-      releaseSlot,
-      slotStats: () => ({ running, max: MAX_CONCURRENT, waiting: waiting.length }),
-      claimSweep,
-      maxSourceBytes: maxSourceBytesFromEnv,
+      dlog: runtime.dlog,
+      reserveConversion: runtime.reserveConversion,
+      releaseConversion: runtime.releaseConversion,
+      acquireSlot: runtime.acquireSlot,
+      releaseSlot: runtime.releaseSlot,
+      slotStats: runtime.slotStats,
+      claimSweep: runtime.claimSweep,
+      maxSourceBytes: runtime.maxSourceBytes,
       config
     });
     if (svc.TERMINAL_STATES === undefined) svc.TERMINAL_STATES = domain.TERMINAL_STATES;
@@ -1411,12 +1267,12 @@ function crawlConversionService() {
     if (svc.sanitizeCrawlBody === undefined) svc.sanitizeCrawlBody = domain.sanitizeCrawlBody;
     if (svc.failedConversionRecord === undefined) svc.failedConversionRecord = domain.failedConversionRecord;
     if (svc.isTerminal === undefined) svc.isTerminal = domain.isTerminal;
-    if (svc.live === undefined) svc.live = live;
-    if (svc.reserveConversion === undefined) svc.reserveConversion = reserveConversion;
-    if (svc.releaseConversion === undefined) svc.releaseConversion = releaseConversion;
-    if (svc.acquireSlot === undefined) svc.acquireSlot = acquireSlot;
-    if (svc.releaseSlot === undefined) svc.releaseSlot = releaseSlot;
-    if (svc.maxSourceBytesFromEnv === undefined) svc.maxSourceBytesFromEnv = maxSourceBytesFromEnv;
+    if (svc.live === undefined) svc.live = runtime.live;
+    if (svc.reserveConversion === undefined) svc.reserveConversion = runtime.reserveConversion;
+    if (svc.releaseConversion === undefined) svc.releaseConversion = runtime.releaseConversion;
+    if (svc.acquireSlot === undefined) svc.acquireSlot = runtime.acquireSlot;
+    if (svc.releaseSlot === undefined) svc.releaseSlot = runtime.releaseSlot;
+    if (svc.maxSourceBytesFromEnv === undefined) svc.maxSourceBytesFromEnv = runtime.maxSourceBytes;
     if (svc.deriveTitleFromUrl === undefined) svc.deriveTitleFromUrl = identity.deriveTitleFromUrl;
     if (svc.deriveTitleFromBody === undefined) svc.deriveTitleFromBody = identity.deriveTitleFromBody;
     if (svc.cleanTitle === undefined) svc.cleanTitle = identity.cleanTitle;

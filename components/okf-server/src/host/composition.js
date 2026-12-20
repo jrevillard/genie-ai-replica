@@ -699,10 +699,8 @@ function edgeSvc() {
       hash24: (v) => createHash('sha256').update(String(v)).digest('hex').slice(0, 24)
     });
     Object.assign(svc, { normalizeConceptId: domain.normalizeConceptId });
-    // LEGACY SIGNATURE (db, repo_id): concept-meta-service still calls it
-    // with the db handle first (its own slice lands later). The hexagon owns
-    // the connection through the store — the first arg is ignored (the
-    // deleted shim served exactly this adapter).
+    // One-arg signature (repo_id): the hexagon owns the connection through
+    // the store, so no db handle crosses the domain boundary.
     _edge = svc;
   }
   return _edge;

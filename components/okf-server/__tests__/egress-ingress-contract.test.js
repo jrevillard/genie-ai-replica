@@ -91,10 +91,10 @@ const BASE_MARKERS = ['${config.documentRepository.url}', '${config.dataprep.url
 
 describe('egress contract: every authedAxios call targets a configured internal service (#1358)', () => {
   test('the sweep is not vacuous — the drain call sites are all seen', () => {
-    // The doc-repo calls consolidated into ONE adapter (wave W-A177), so the
-    // raw site count fell; the floor is the measured post-refactor count and
-    // only guards against a vacuous sweep (lower it deliberately when a
-    // refactor consolidates more sites).
+    // The doc-repo calls consolidated into ONE adapter (wave W-A177): the
+    // raw site count is 18. The floor is that measured count and only guards
+    // against a vacuous sweep (lower it deliberately when a refactor
+    // consolidates more sites).
     expect(callSites.length).toBeGreaterThanOrEqual(18);
     const drain = callSites.filter((c) => /dataprep\.url/.test(c.url));
     expect(drain.length).toBeGreaterThanOrEqual(3); // probe, retract, ingest POST

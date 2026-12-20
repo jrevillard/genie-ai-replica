@@ -59,10 +59,10 @@ function createModelConfigService(deps) {
     withSpan,
     env
   } = deps;
-  // the HTTP leg: one read point over the injected http-client port
-  const httpFetch = fetchClient.fetch;
   assertPort(store, 'model-config-store', PORT_MEMBERS);
   assertPort(fetchClient, 'http-client', HTTP_CLIENT_MEMBERS);
+  // the HTTP leg: one read point over the injected http-client port
+  const httpFetch = fetchClient.fetch;
 
   /** Strip the key for ANY read path — the UI sees a hint, never the secret.
    *

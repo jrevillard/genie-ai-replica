@@ -311,7 +311,8 @@ describe('the arangodb studio-draft adapter', () => {
         update: jest.fn(async () => 1),
         save: jest.fn(async () => 1),
         remove: jest.fn(async () => 1),
-        indexes: jest.fn(async () => [{ fields: ['updated_at'] }])
+        indexes: jest.fn(async () => [{ fields: ['updated_at'] }]),
+        ensureIndex: jest.fn(async () => ({}))
       });
     return {
       collection: (n) => col(n),
@@ -351,10 +352,16 @@ describe('the arangodb studio-draft adapter', () => {
 
   test('ensureCollection is memoized; a fresh module graph re-ensures', async () => {
     const db = fakeDb();
+    db.collection('okf_studio_drafts').indexes = jest.fn(async () => []);
     const store = createStudioDraftStore({ getDb: async () => db, logger });
     await store.getDraftDoc('r1');
     await store.getDraftDoc('r1');
     expect(db.createCollection).not.toHaveBeenCalled(); // exists already
+    expect(db.collection('okf_studio_drafts').ensureIndex).toHaveBeenCalledWith({
+      type: 'persistent',
+      fields: ['updated_at']
+    });
+    expect(db.collection('okf_studio_drafts').ensureIndex).toHaveBeenCalledTimes(1); // exactly ONE index
     expect(db.collection('okf_studio_drafts').indexes).toHaveBeenCalledTimes(1); // memo
   });
 

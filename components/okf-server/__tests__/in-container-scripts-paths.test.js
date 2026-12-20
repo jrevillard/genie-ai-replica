@@ -21,11 +21,11 @@ const SCANNED_DIRS = [SMOKE_DIR, path.join(REPO, 'scripts', 'okf-testing-lab')];
 // Sibling files a smoke script is docker-cp'd with, next to /app/<script>.
 const COPIED_SIBLINGS = new Set(['ragas-venue-seed-docs.js']);
 const LITERAL_RE = /(?:require|import)\s*\(\s*['"]([^'"]+)['"]\s*\)/g;
-const STATIC_ESM_RE = /\b(?:import|export)\s+(?:[^'"]*\s+from\s+)?['"]([^'"]+)['"]/g;
+const STATIC_ESM_RE = /(?:^|\n)\s*(?:import|export)\s+[^\n'"]*(?:\s+from\s+)?['"]([^'"]+)['"]/g;
 const COMPOSITION_GETTER_RE =
   /require\s*\(\s*['"](?:\.\/|\/app\/)?src\/host\/composition(?:\.js)?['"]\s*\)\s*\.\s*([A-Za-z_$][\w$]*)/g;
 const COMPOSITION_DESTRUCTURE_RE =
-  /const\s*\{([^}]*)\}\s*=\s*require\s*\(\s*['"](?:\.\/|\/app\/)?src\/host\/composition(?:\.js)?['"]\s*\)(?!\s*\.)/g;
+  /(?:const|let|var)\s*\{([^}]*)\}\s*=\s*require\s*\(\s*['"](?:\.\/|\/app\/)?src\/host\/composition(?:\.js)?['"]\s*\)(?!\s*\.)/g;
 
 function walk(dir) {
   const out = [];
@@ -39,34 +39,44 @@ function walk(dir) {
 
 function existsAsModule(base, tail) {
   const p = path.resolve(base, tail);
-  if (fs.existsSync(p) && fs.statSync(p).isFile()) return true;
+  if (fs.statSync(p, { throwIfNoEntry: false })?.isFile()) return true;
   return ['.js', '.json', '.cjs', '.mjs', '/index.js'].some((s) => fs.existsSync(p + s));
 }
 
-function sharedLibResolves(tail) {
+function appRootResolves(tail) {
   if (tail === 'shared-lib') return existsAsModule(SHARED_LIB, 'index');
   if (tail.startsWith('shared-lib/')) return existsAsModule(SHARED_LIB, tail.slice('shared-lib/'.length));
-  return false;
+  return existsAsModule(ROOT, tail);
 }
 
 function resolves(spec, file) {
-  if (spec.startsWith('/app/')) {
-    const tail = spec.slice('/app/'.length);
-    if (tail === 'shared-lib' || tail.startsWith('shared-lib/')) return sharedLibResolves(tail);
-    return existsAsModule(ROOT, tail);
-  }
+  if (spec.startsWith('/app/')) return appRootResolves(spec.slice('/app/'.length));
   if (!spec.startsWith('.')) return true; // bare package or a runtime /tmp path
   if (path.dirname(file) === SMOKE_DIR) {
     // Copied to /app/<name>: ./x resolves against the image root (the
     // component tree) plus the declared sibling copies — never against the
     // repo directory, which does not exist in the image.
     const tail = spec.replace(/^\.\//, '');
-    if (tail === 'shared-lib' || tail.startsWith('shared-lib/')) return sharedLibResolves(tail);
-    if (existsAsModule(ROOT, spec)) return true;
+    if (appRootResolves(tail)) return true;
     const sibling = tail.split('/')[0].replace(/\.(c|m)?js$/, '') + '.js';
     return COPIED_SIBLINGS.has(sibling) && existsAsModule(path.dirname(file), spec);
   }
   return existsAsModule(path.dirname(file), spec);
+}
+
+function literalSpecs(text) {
+  return [LITERAL_RE, STATIC_ESM_RE].flatMap((re) => [...text.matchAll(re)].map((m) => m[1]));
+}
+
+function compositionRefs(text) {
+  const names = [...text.matchAll(COMPOSITION_GETTER_RE)].map((m) => m[1]);
+  for (const m of text.matchAll(COMPOSITION_DESTRUCTURE_RE)) {
+    for (const part of m[1].split(',')) {
+      const name = part.trim().split(/[:=]/)[0].trim();
+      if (name) names.push(name);
+    }
+  }
+  return names;
 }
 
 // Top-level property names of the composition barrel (module.exports = {...}).
@@ -90,21 +100,12 @@ describe('in-container scripts: static require/import literals resolve against t
   for (const file of files) {
     const text = fs.readFileSync(file, 'utf8');
     const rel = path.relative(REPO, file);
-    for (const re of [LITERAL_RE, STATIC_ESM_RE]) {
-      for (const m of text.matchAll(re)) {
-        const spec = m[1];
-        if (spec.startsWith('.') || spec.startsWith('/app/')) checked.push(rel + ' -> ' + spec);
-        if (!resolves(spec, file)) unresolved.push(rel + ' -> ' + spec);
-      }
+    for (const spec of literalSpecs(text)) {
+      if (spec.startsWith('.') || spec.startsWith('/app/')) checked.push(rel + ' -> ' + spec);
+      if (!resolves(spec, file)) unresolved.push(rel + ' -> ' + spec);
     }
-    for (const m of text.matchAll(COMPOSITION_GETTER_RE)) {
-      if (!exports.has(m[1])) missingGetters.push(rel + ' -> composition.' + m[1]);
-    }
-    for (const m of text.matchAll(COMPOSITION_DESTRUCTURE_RE)) {
-      for (const part of m[1].split(',')) {
-        const name = part.trim().split(/[:=]/)[0].trim();
-        if (name && !exports.has(name)) missingGetters.push(rel + ' -> composition.' + name);
-      }
+    for (const name of compositionRefs(text)) {
+      if (!exports.has(name)) missingGetters.push(rel + ' -> composition.' + name);
     }
   }
 
@@ -126,6 +127,17 @@ describe('in-container scripts: static require/import literals resolve against t
   it('rejects a literal naming a dissolved shim (self-test against a fake script path)', () => {
     expect(resolves('./services/pii-service', path.join(SMOKE_DIR, 'x.js'))).toBe(false);
     expect(resolves('/app/services/ragas-suite-service', path.join(ROOT, 'scripts', 'x.js'))).toBe(false);
+  });
+
+  it('extracts ESM static imports and destructured composition getters', () => {
+    const esm = literalSpecs("import x from './services/pii-service';\n");
+    expect(esm).toEqual(['./services/pii-service']);
+    expect(resolves(esm[0], path.join(SMOKE_DIR, 'x.mjs'))).toBe(false);
+    expect(compositionRefs("const { piiService, gone } = require('./src/host/composition');")).toEqual([
+      'piiService',
+      'gone'
+    ]);
+    expect(compositionRefs("let { x } = require('./src/host/composition').piiService;")).toEqual(['piiService']);
   });
 
   it('resolves a smoke-script sibling only when it is a declared copy', () => {

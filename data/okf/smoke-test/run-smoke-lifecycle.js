@@ -24,7 +24,8 @@
 
 const AdmZip = require('adm-zip');
 const dbService = require('./shared-lib/db-connection-service');
-const piiService = require('./src/host/composition').piiService;
+const composition = require('./src/host/composition');
+const piiService = composition.piiService;
 
 const BASE = process.env.OKF_SMOKE_BASE_URL || 'http://localhost:3002';
 const TOKEN = process.env.OKF_SMOKE_TOKEN_ADMIN;
@@ -80,7 +81,7 @@ async function main() {
   // 0. Cleanup prior runs (direct cascade remove).
   const prior = await aql('FOR r IN okf_repositories FILTER r.name == @n RETURN r.repo_id', { n: REPO_NAME });
   if (prior.length) {
-    const repoService = require('./src/host/composition').repoService;
+    const repoService = composition.repoService;
     for (const pid of prior) {
       await repoService.remove(pid, { sub: 'smoke-run' }).catch((e) => console.log('  pre-clean: ' + pid + ' ' + e.message));
     }

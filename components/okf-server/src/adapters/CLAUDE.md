@@ -10,10 +10,8 @@ One directory per TOOL; inside, one file per port implemented.
   it still needs would be listed in the gate's `KNOWN_ADAPTER_IMPORTERS`
   ratchet (shrink-only; empty today).
 
-## Tools
-
-`arangodb` · `crawl` · `csv` · `doc-repo` · `documents` · `frontmatter` ·
-`http` · `markdown` · `pii` · `xlsx` · `zip`
+Tool directories live under `src/adapters/` (the current list is in the
+`../CLAUDE.md` layer table).
 
 ## C3-P: adapter packages are pinned
 

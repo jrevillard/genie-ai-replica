@@ -36,17 +36,8 @@ names a port with an inline list. `assertPort` lives in `src/domain/` (the
 domain owns the check); the `*-deps` mini-contracts assert a different object
 and label themselves `<port>-deps`, so they are exempt from the port rule.
 
-## Existing ports
-
-`access-directory`, `audit-store`, `backing-file-store`, `bundle-rows`,
-`concept-dedup-store`, `concept-meta-store`, `concept-rename-store`,
-`conformance-store`, `crawl-conversion-store`, `crawl-source-stream`,
-`edge-store`, `evaluation-context-store`, `frontmatter-store`,
-`graph-lifecycle-store`, `graph-retract-store`, `ingest-store`,
-`keycloak-admin`, `model-config-store`, `pii-store`,
-`producer-documents-store`, `repository-store`, `retrieval-config-store`,
-`studio-draft-store`, `tei-embed`, `token-mint`, `topic-link-store`,
-`version-store`.
+Each `src/ports/*.js` file is one port; the gate enforces its `PORT_MEMBERS`
+export.
 
 ## Adding a port
 

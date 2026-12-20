@@ -3049,10 +3049,10 @@ test:agent-service:
         paths: *agent_service_seam_changes
 
 # The agent's real-service connector lane: ArangoDB as a CI service container
-# (the test:backend-arango / test:okf-server-arango model). The ArangoDB-backed
-# suites self-skip without ARANGO_TEST_URL, so the report check refuses a run
-# where everything skipped - a service that failed to start must never let the
-# job go green having run nothing.
+# (the shared test:integration job / tests/integration-helpers model). The
+# ArangoDB-backed suites self-skip without ARANGO_TEST_URL, so the report check
+# refuses a run where everything skipped - a service that failed to start must
+# never let the job go green having run nothing.
 test:agent-service-arango:
   # After build, like the shared test:integration job: the agent's integration
   # suites are real-service work, not unit work.
@@ -3063,9 +3063,10 @@ test:agent-service-arango:
     # (docker-compose.yaml and the chart carry library/arangodb:3.12.14).
     - name: library/arangodb:3.12.14
       alias: arangodb
-      variables:
-        ARANGO_NO_AUTH: "1"
   variables:
+    # Job level, not services:variables: that is the channel proven to reach
+    # the service containers (the shared job's note).
+    ARANGO_NO_AUTH: "1"
     ARANGO_TEST_URL: "http://arangodb:8529"
     ARANGO_TEST_USER: "root"
     # The service runs with auth disabled; the value only fills the suites'

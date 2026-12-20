@@ -341,6 +341,41 @@ def test_a_cursorless_answer_at_finish_is_the_store_outage():
         )
 
 
+class _SinglePassRows:
+    """A cursor-shaped answer iterable ONCE: a real driver cursor is
+    consumed, so a second iteration yields nothing."""
+
+    def __init__(self, rows):
+        self._rows = list(rows)
+        self._consumed = False
+
+    def __iter__(self):
+        if self._consumed:
+            return iter(())
+        self._consumed = True
+        return iter(self._rows)
+
+
+def test_the_run_record_match_is_read_once_from_the_cursor():
+    """finish_run reads the matched count ONCE: re-iterating the consumed
+    cursor would read empty and raise a false store outage."""
+    db = FakeDb()
+    store = _store(db)
+    asyncio.run(store.start_run(_run_record()))
+    execute = db.aql.execute
+    db.aql.execute = lambda *args, **kwargs: _SinglePassRows(execute(*args, **kwargs))
+    asyncio.run(
+        store.finish_run(
+            RUN_ID,
+            outcome="answered",
+            finished_at=1010.0,
+            last_seq=4,
+            execution_versions={"runtime": "loop"},
+            audit_call_count=0,
+        )
+    )
+
+
 # --- finalize + the named reader -------------------------------------------
 
 

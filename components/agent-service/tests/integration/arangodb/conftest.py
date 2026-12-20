@@ -28,8 +28,10 @@ from repo_layout import discover_repo_root
 
 # The throwaway database: never the deployment's own name. The lifecycle is
 # the shared integration model (tests/integration-helpers/CLAUDE.md): a
-# checked stale-drop, a fresh create, a drop at the end.
-ARANGO_TEST_DB = "agent-integration-test"
+# checked stale-drop, a fresh create, a drop at the end. The name is fixed by
+# default (the model assumes a per-job service container); a local run beside
+# another one on the same server sets ARANGO_TEST_DB to its own name.
+ARANGO_TEST_DB = os.environ.get("ARANGO_TEST_DB") or "agent-integration-test"
 
 # The CI service container is RUNNING long before ArangoDB serves.
 WAIT_BUDGET_S = 120

@@ -339,6 +339,33 @@ function resetQuickHelpButtons() {
 // Tests
 // ---------------------------------------------------------------------------
 
+// A restored interrupted turn loaded through the real restore path: the
+// shared preamble the restored-retry tests drive.
+async function mountRestoredInterruptedTurn({ userContent, metadata }) {
+  const chatHistoryService = require('../../services/chatHistoryService');
+  chatHistoryService.getConversation.mockResolvedValueOnce({
+    _key: 'conv-1',
+    messages: [
+      { _key: 'm-u', sender: 'user', content: userContent },
+      {
+        _key: 'm-b',
+        sender: 'assistant',
+        content: 'partial ans',
+        queryId: 'q-9',
+        metadata: { answer_interrupted: true, ...metadata }
+      }
+    ]
+  });
+  const wrapper = createChatBotWrapper();
+  const vm = wrapper.vm;
+  await flushPromises();
+  await vm.loadExistingConversation('conv-1');
+  await flushPromises();
+  mockSubmitQueryStream.mockClear();
+  const failedIndex = vm.openMessages.findIndex((m) => m.sender === 'bot' && m.isError);
+  return { wrapper, vm, failedIndex };
+}
+
 describe('ChatBotComponent', () => {
   beforeEach(() => {
     jest.clearAllMocks();
@@ -2048,6 +2075,53 @@ describe('ChatBotComponent', () => {
       expect(vm.selectedContextItems[0].service).toBe('Tomate');
     });
 
+    it('a restored transcript renders only once its scope is restored (#2990)', async () => {
+      // The Retry affordance rides the restored answer; committing the
+      // transcript before the scope wait opens a window where Retry sends
+      // an unscoped query. The transcript and its scope commit together.
+      let resolveTree;
+      const treePromise = new Promise((resolve) => {
+        resolveTree = resolve;
+      });
+      const serviceTreeService = require('../../services/serviceTreeService');
+      serviceTreeService.getAllCategories.mockReturnValue(treePromise);
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      const chatHistoryService = require('../../services/chatHistoryService');
+      chatHistoryService.getConversation.mockResolvedValueOnce({
+        _key: 'c1',
+        title: 'Saved chat',
+        messages: [
+          { _key: 'm-u', sender: 'user', content: 'restored q' },
+          {
+            _key: 'm-b',
+            sender: 'assistant',
+            content: 'partial',
+            queryId: 'q-1',
+            metadata: { answer_interrupted: true }
+          }
+        ],
+        tags: ['Tomato']
+      });
+
+      mockSubmitQueryStream.mockClear();
+      const restoring = vm.loadExistingConversation('c1');
+      await flushPromises();
+      expect(vm.openMessages).toHaveLength(0);
+      // The composer refuses a send during the restore wait instead of
+      // sending it unscoped into the transcript the restore will replace.
+      await vm.sendMessageFromText('too early');
+      expect(mockSubmitQueryStream).not.toHaveBeenCalled();
+
+      resolveTree([
+        { catKey: '2', name: 'Cultivos', nameEN: 'Crops', children: [{ name: 'Tomate', nameEN: 'Tomato' }] }
+      ]);
+      await restoring;
+
+      expect(vm.openMessages).toHaveLength(2);
+      expect(vm.selectedContextItems[0].serviceKey).toBe('Tomato');
+    });
+
     it('restores a Quick Help button when the config has not loaded yet', async () => {
       // The configuration is fetched asynchronously. A conversation restored
       // before the fetch resolved would find no button for its tag, fall
@@ -2261,6 +2335,58 @@ describe('ChatBotComponent', () => {
       const payload = mockSubmitQueryStream.mock.calls.at(-1)[0];
       expect(payload.context.categoryLabel).toBe('Beta');
       expect(payload.context.serviceLabels).toEqual(['Label2']);
+    });
+
+    it('a retry of a restored interrupted turn re-asks the preceding user message content (#2990)', async () => {
+      const { wrapper, vm, failedIndex } = await mountRestoredInterruptedTurn({
+        userContent: 'the restored question',
+        metadata: {}
+      });
+      expect(failedIndex).toBeGreaterThan(0);
+      await vm.retryAnswer(failedIndex);
+
+      // The restored turn has no _query; the retry falls back to the
+      // preceding user message's content instead of sending undefined.
+      expect(mockSubmitQueryStream).toHaveBeenCalledTimes(1);
+      expect(capturedQueryData.userQuestion).toBe('the restored question');
+      expect(vm.openMessages.map((m) => m.sender)).toEqual(['user', 'bot']);
+      wrapper.unmount();
+    });
+
+    it('a retry of a restored hidden-prompt turn re-asks the persisted wire query (#2990)', async () => {
+      const { wrapper, vm, failedIndex } = await mountRestoredInterruptedTurn({
+        userContent: 'Ask about births',
+        metadata: { wire_query: 'the hidden births prompt' }
+      });
+      await vm.retryAnswer(failedIndex);
+
+      // The restored answer's metadata carries the wire query; the wire
+      // gets the hidden prompt while userQuestion and the bubble show the
+      // visible text.
+      expect(mockSubmitQueryStream).toHaveBeenCalledTimes(1);
+      expect(capturedQueryData.text).toBe('the hidden births prompt');
+      expect(capturedQueryData.userQuestion).toBe('Ask about births');
+      expect(vm.openMessages.find((m) => m.sender === 'user').content).toBe('Ask about births');
+      // The replacement answer keeps the wire query for a later save/restore.
+      const retriedBot = vm.openMessages.filter((m) => m.sender === 'bot').at(-1);
+      expect(vm.storableMetadata(retriedBot).wire_query).toBe('the hidden births prompt');
+      wrapper.unmount();
+    });
+
+    it('a hidden-prompt send persists its wire query in the saved answer metadata (#2990)', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      vm.hiddenPromptForNextMessage = 'the hidden prompt';
+      vm.hiddenPromptForText = 'visible question';
+
+      await vm.sendMessageFromText('visible question');
+
+      const bot = vm.openMessages.filter((m) => m.sender === 'bot').at(-1);
+      expect(vm.storableMetadata(bot).wire_query).toBe('the hidden prompt');
+      // An ordinary send carries no _query and saves no duplicate.
+      const ordinary = { metadata: {}, _query: null };
+      expect(vm.storableMetadata(ordinary).wire_query).toBeUndefined();
+      wrapper.unmount();
     });
 
     it('a retry deletes the saved halves of the failed turn from the server (#2983)', async () => {

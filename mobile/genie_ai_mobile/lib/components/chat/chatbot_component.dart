@@ -1030,9 +1030,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   int? _restoredScopeEpoch;
 
   Future<void> _loadConversationDirect(String conversationId) async {
-    final seq = ++_loadSeq;
-    setState(() => _isLoading = true);
+    // The reset advances _loadSeq; this load claims the value its own
+    // reset produced, so any later reset or load invalidates it.
     _resetChat(keepLoading: true);
+    final seq = _loadSeq;
+    setState(() => _isLoading = true);
 
     try {
       final cleanId = conversationId.replaceFirst('conversations/', '');
@@ -1091,13 +1093,6 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         }).toList();
       }
 
-      setState(() {
-        _currentConversationId = conv['_id'] ?? conv['_key'];
-        _conversationTitle = conv['title'] ?? tr('chatbot.newChatTitle');
-        _titleController.text = _conversationTitle;
-        _messages = loadedMessages;
-      });
-
       // The scope the conversation was asked in: its category, and the
       // labels it was narrowed by. The hierarchy NAMES the scope, so the
       // tree is awaited first — a scope that cannot be named must not
@@ -1113,26 +1108,39 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
           : null;
       final restoredCategoryKey = _conversationCategoryKey(conv);
       await Future.wait([_ensureEnTree(), _ensureQuickHelpConfig()]);
-      // BOTH guards: a NEWER load replaced this one, or the USER set a
-      // scope while the fetches were pending — either way this restore
-      // no longer owns the view.
-      if (!mounted || seq != _loadSeq || scopeEpoch != _scopeEpoch) return;
-      // The outage resolver answers when the tree is DOWN — the same
-      // precedence the grid reads (_treeUnavailable first, never
-      // "resolver exists means healthy") — so a restore can never
-      // resolve against a stale tree.
-      final hierarchy = _treeUnavailable || _scopeResolver == null
-          ? QuickHelpScopeResolver.unavailable()
-          : _scopeResolver!;
-      final scope = ConversationScopeResolver(
-        hierarchy: hierarchy,
-        quickHelpButtons: _quickHelpButtons,
-      ).resolve(tags: restoredTags, categoryKey: restoredCategoryKey);
+      // A NEWER load replaced this one: it owns the view.
+      if (!mounted || seq != _loadSeq) return;
+      // A USER scope action while the fetches were pending keeps that
+      // scope: the transcript still restores, the saved scope does not
+      // override the one the user chose.
+      ConversationScope? scope;
+      if (scopeEpoch == _scopeEpoch) {
+        // The outage resolver answers when the tree is DOWN — the same
+        // precedence the grid reads (_treeUnavailable first, never
+        // "resolver exists means healthy") — so a restore can never
+        // resolve against a stale tree.
+        final hierarchy = _treeUnavailable || _scopeResolver == null
+            ? QuickHelpScopeResolver.unavailable()
+            : _scopeResolver!;
+        scope = ConversationScopeResolver(
+          hierarchy: hierarchy,
+          quickHelpButtons: _quickHelpButtons,
+        ).resolve(tags: restoredTags, categoryKey: restoredCategoryKey);
+      }
+      // The transcript commits WITH the scope, after the scope wait: a
+      // restored turn's Retry must never render before the scope it
+      // rides is restored (the web restore's rule).
       setState(() {
-        _restoredTags = restoredTags;
-        _restoredCategoryKey = restoredCategoryKey;
-        _restoredScopeEpoch = scopeEpoch;
-        _applyRestoredScope(scope);
+        _currentConversationId = conv['_id'] ?? conv['_key'];
+        _conversationTitle = conv['title'] ?? tr('chatbot.newChatTitle');
+        _titleController.text = _conversationTitle;
+        _messages = loadedMessages;
+        if (scope != null) {
+          _restoredTags = restoredTags;
+          _restoredCategoryKey = restoredCategoryKey;
+          _restoredScopeEpoch = scopeEpoch;
+          _applyRestoredScope(scope);
+        }
       });
 
       List<dynamic> accumulatedDocs = [];
@@ -1179,7 +1187,10 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
 
   void _resetChat({bool keepLoading = false}) {
     // The reset is a termination site too: an opening request and its
-    // silence watch are abandoned with the transcript.
+    // silence watch are abandoned with the transcript. A restore in
+    // flight loses ownership the same way: the loader's own reset runs
+    // BEFORE it claims its seq, so it invalidates only older loads.
+    _loadSeq++;
     _abandonTurn();
     setState(() {
       _resetAgentActivityLine();
@@ -1251,6 +1262,33 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     msg['errorKey'] = 'chatbot.answerInterrupted';
   }
 
+  /// Persists the current turn's hidden wire query on [msg]'s metadata
+  /// when it differed from the visible text (a Quick Help card): a
+  /// restored retry re-asks the hidden prompt. No-op for an ordinary send.
+  void _stampWireQuery(Map<String, dynamic> msg) {
+    final String? wireQuery = _pendingWireQuery();
+    if (wireQuery == null) return;
+    final Map<String, dynamic> metadata =
+        _metadataOf(msg['metadata']) ?? <String, dynamic>{};
+    metadata['wire_query'] = wireQuery;
+    msg['metadata'] = metadata;
+  }
+
+  /// The wire query of the turn being sent, when it differed from the
+  /// visible text (a Quick Help card's hidden prompt): stamped on the
+  /// answer's metadata so a restored retry re-asks the hidden prompt.
+  /// Null for an ordinary send.
+  String? _pendingWireQuery() {
+    for (int i = _messages.length - 1; i >= 0; i--) {
+      final m = _messages[i];
+      if (m['role'] != 'user') continue;
+      final String display = m['content']?.toString() ?? '';
+      final String? wire = m['actualContent']?.toString();
+      return wire != null && wire.isNotEmpty && wire != display ? wire : null;
+    }
+    return null;
+  }
+
   /// The answer-level Retry (the web `retryAnswer`'s twin, #2961):
   /// re-asks a failed or interrupted turn's question through the
   /// existing send path. The failed pair — the question and its errored
@@ -1264,9 +1302,9 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// on the answer: `actualContent` is the wire text a quick-help card
   /// rode and `content` the visible text, so the re-ask sends the wire
   /// question while the new bubble shows what the user saw. A restored
-  /// interrupted answer re-asks its VISIBLE text: the save persists
-  /// `content`, not `actualContent`, so a restored card turn has no
-  /// wire-query stamp to send instead.
+  /// hidden-prompt turn reads the wire query the answer's metadata
+  /// persisted (`wire_query`); a turn saved before that key existed
+  /// re-asks its VISIBLE text, the save persists `content`.
   ///
   /// The re-ask rides the FAILED TURN'S scope: the user message carries
   /// the scope it was sent with (`_captureScope`), and the retry installs
@@ -1295,7 +1333,15 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     final int start = userIdx;
     final user = _messages[start];
     final String displayText = user['content']?.toString() ?? '';
-    final String wireText = user['actualContent']?.toString() ?? displayText;
+    final Object? persistedWire = _metadataOf(
+      _messages[index]['metadata'],
+    )?['wire_query'];
+    final String? savedWire =
+        persistedWire is String && persistedWire.trim().isNotEmpty
+        ? persistedWire
+        : null;
+    final String wireText =
+        user['actualContent']?.toString() ?? savedWire ?? displayText;
     // An unwireable question refuses HERE, before the pair leaves the
     // transcript: the send path refuses an empty display text and the
     // quick-help press refuses an empty prompt, but _sendMessage never
@@ -1893,6 +1939,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
             // read the restore arm makes on the persisted record.
             'answer_interrupted': ?metadataInterrupted,
           }..removeWhere((key, value) => value == null);
+          _stampWireQuery(msg);
           _stampInterruptedAnswer(msg);
           // The turn's pause, beside the message's fields — the
           // card renders from it and the decision POST reads it.
@@ -2435,8 +2482,9 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         'isSaved': false,
       };
       // The non-streaming response keeps the backend's metadata map
-      // verbatim, marker included: the shared stamp derives the
-      // interrupted state from it like the other two arms (#2857).
+      // verbatim, marker included: the shared stamps derive the
+      // interrupted state and hidden wire query from it like the stream.
+      _stampWireQuery(assistantMessage);
       _stampInterruptedAnswer(assistantMessage);
 
       final List<dynamic> newDocs = responseSources;

@@ -26,6 +26,7 @@ class _RetryStreamMockClient extends QuickHelpTreeMockClient {
 
   final List<StreamController<Uint8List>> controllers;
   final List<String> streamBodies = [];
+  final List<String> messageBodies = [];
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
@@ -41,6 +42,7 @@ class _RetryStreamMockClient extends QuickHelpTreeMockClient {
     // The messages route first: its path also contains the conversations
     // prefix.
     if (request.method == 'POST' && request.url.path.contains('/messages')) {
+      messageBodies.add((request as http.Request).body);
       return httpResponseJson(<String, dynamic>{'_id': 'm-saved'}, 201);
     }
     if (request.method == 'POST' &&
@@ -85,6 +87,28 @@ class _RestoredRetryMockClient extends ChatbotMockClient {
     }
     if (request.method == 'POST' && request.url.path.contains('/messages')) {
       return httpResponseJson(<String, dynamic>{'_id': 'm-saved'}, 201);
+    }
+    return super.send(request);
+  }
+}
+
+/// The restore mock whose hierarchy fetch is held until [treeGate]
+/// completes — the pending-tree window the restore ordering pins.
+class _HeldTreeRestoreMockClient extends _RestoredRetryMockClient {
+  _HeldTreeRestoreMockClient(
+    super.tree, {
+    required super.controllers,
+    super.conversationTags,
+    super.conversationMessages,
+    required this.treeGate,
+  });
+
+  final Completer<void> treeGate;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.url.path.contains('/api/service-categories/categories')) {
+      await treeGate.future;
     }
     return super.send(request);
   }
@@ -258,6 +282,25 @@ void main() {
     await tester.pump();
   }
 
+  /// Mounts the restore mock with the hierarchy fetch held open: the
+  /// pending-scope window the restore ordering tests drive.
+  Future<({GlobalKey<ChatBotComponentState> chatKey, Completer<void> treeGate})>
+  mountHeldTree(WidgetTester tester) async {
+    final treeGate = Completer<void>();
+    final mock = _HeldTreeRestoreMockClient(
+      tree,
+      controllers: [
+        StreamController<Uint8List>(),
+        StreamController<Uint8List>(),
+      ],
+      conversationTags: const ['Births'],
+      conversationMessages: _restoredInterruptedPair,
+      treeGate: treeGate,
+    );
+    final chatKey = await mount(tester, mock);
+    return (chatKey: chatKey, treeGate: treeGate);
+  }
+
   testWidgets(
     'a failed live answer offers Retry and re-asks the question in place',
     (tester) async {
@@ -373,6 +416,142 @@ void main() {
         find.text('The partial answer the stream delivered.'),
         findsNothing,
       );
+    },
+  );
+
+  testWidgets('a restored transcript renders only once its scope is restored', (
+    tester,
+  ) async {
+    final (:chatKey, :treeGate) = await mountHeldTree(tester);
+
+    final load = chatKey.currentState!.loadConversation('conv-1');
+    await tester.pump();
+    await tester.pump();
+    // The scope wait is pending: the transcript and its Retry are not
+    // on screen, so a tap cannot send an unscoped query.
+    expect(find.text('permit question'), findsNothing);
+    expect(find.text('Retry'), findsNothing);
+
+    treeGate.complete();
+    await load;
+    await tester.pumpAndSettle();
+    expect(find.text('permit question'), findsOneWidget);
+    expect(find.text('Retry'), findsOneWidget);
+  });
+
+  testWidgets(
+    'a user scope action during the scope wait keeps the restored transcript',
+    (tester) async {
+      final (:chatKey, :treeGate) = await mountHeldTree(tester);
+
+      final load = chatKey.currentState!.loadConversation('conv-1');
+      await tester.pump();
+      await tester.pump();
+      // The user changes scope while the scope wait is pending: the saved
+      // scope must not override theirs, but the transcript still restores.
+      chatKey.currentState!.setCategoryContext('9', 'User Choice');
+      treeGate.complete();
+      await load;
+      await tester.pumpAndSettle();
+      expect(find.text('permit question'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.textContaining('User Choice'), findsOneWidget);
+      expect(find.textContaining('Civil Registry'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'a new chat during the scope wait is not overwritten by the restore',
+    (tester) async {
+      final (:chatKey, :treeGate) = await mountHeldTree(tester);
+
+      final load = chatKey.currentState!.loadConversation('conv-1');
+      await tester.pump();
+      await tester.pump();
+      chatKey.currentState!.startNewChat();
+      await tester.pumpAndSettle();
+      treeGate.complete();
+      await load;
+      await tester.pumpAndSettle();
+
+      // The new chat keeps its welcome screen: the stale restore lands nothing.
+      expect(find.text('permit question'), findsNothing);
+      expect(find.text('Retry'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'a restored hidden-prompt answer re-asks the persisted wire query',
+    (tester) async {
+      final c1 = StreamController<Uint8List>();
+      final c2 = StreamController<Uint8List>();
+      final mock = _RestoredRetryMockClient(
+        tree,
+        controllers: [c1, c2],
+        conversationMessages: const [
+          {'sender': 'user', 'content': 'Ask about births'},
+          {
+            'sender': 'assistant',
+            'content': 'The partial answer the stream delivered.',
+            'metadata': {
+              'answer_interrupted': true,
+              'wire_query': 'the hidden births prompt',
+            },
+          },
+        ],
+      );
+      final chatKey = await mount(tester, mock);
+
+      await chatKey.currentState!.loadConversation('conv-1');
+      await tester.pumpAndSettle();
+
+      expect(find.text('Retry'), findsOneWidget);
+      await tapRetry(tester);
+
+      // The restored answer's metadata carries the wire query; the wire
+      // gets the hidden prompt while the bubble shows the visible text.
+      final first = jsonDecode(mock.streamBodies.first) as Map<String, dynamic>;
+      final messages = first['messages'] as List<dynamic>;
+      expect(messages.last['content'], 'the hidden births prompt');
+      expect(find.text('Ask about births'), findsOneWidget);
+      expect(find.text('the hidden births prompt'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'a quick-help completed turn saves its hidden wire query in the answer metadata',
+    (tester) async {
+      final c1 = StreamController<Uint8List>();
+      final mock = _RetryStreamMockClient(tree, [c1]);
+      final chatKey = await mount(tester, mock, withConfig: autoSendConfig);
+
+      await tester.tap(find.text('Births Card'));
+      await tester.pump();
+
+      c1.add(
+        frames([
+          {'type': 'chunk', 'content': 'the answer'},
+          {
+            'type': 'metadata',
+            'source_documents': <dynamic>[],
+            'confidence_score': 0.9,
+            'is_grounded': true,
+          },
+          {'type': 'done', 'queryId': 'q-1'},
+        ]),
+      );
+      await c1.close();
+      await tester.pumpAndSettle();
+
+      expect(find.text('the answer'), findsOneWidget);
+      await chatKey.currentState!.saveConversation();
+      await tester.pumpAndSettle();
+
+      final answer = mock.messageBodies
+          .map((b) => jsonDecode(b) as Map<String, dynamic>)
+          .firstWhere((m) => m['sender'] == 'assistant');
+      final metadata = answer['metadata'] as Map<String, dynamic>;
+      expect(metadata['wire_query'], 'the hidden births prompt');
     },
   );
 

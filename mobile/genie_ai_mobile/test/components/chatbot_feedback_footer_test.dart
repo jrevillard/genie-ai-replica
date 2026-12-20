@@ -130,6 +130,7 @@ void main() {
     // The failure bubble exists (its Retry proves it), and no bubble
     // offers the footer's feedback button.
     expect(find.text('Retry'), findsOneWidget);
+    expect(find.byKey(const ValueKey('feedback-footer')), findsNothing);
     expect(find.byIcon(Icons.thumb_up_alt_outlined), findsNothing);
   });
 

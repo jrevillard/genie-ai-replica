@@ -5445,14 +5445,17 @@ test:integration:
     # (service containers keep the YAML ones - the asymmetry that broke the
     # admin grant while the Keycloak admin was correct all along).
     OKF_IT_KC_ADMIN_USER: "admin"
-    OKF_IT_KC_ADMIN_PASSWORD: "ci-keycloak-placeholder"
+    # Anchored: the three Keycloak passwords below are ONE literal, so they
+    # cannot drift apart (the admin grant and the suite's master-token mint
+    # must agree).
+    OKF_IT_KC_ADMIN_PASSWORD: &kc_bootstrap_pw "ci-keycloak-placeholder"
     DOCREPO_URL: "http://doc-repo:3001"
     DOCREPO_EXPECTED_ISSUER: "http://keycloak:8080/realms/genie"
     # Keycloak's bootstrap creds; async bootstrap off so the ports open only
     # after initialization (otherwise the master realm answers WHILE
     # bootstrapping and the admin grant is invalid_grant for minutes).
     KC_BOOTSTRAP_ADMIN_USERNAME: admin
-    KC_BOOTSTRAP_ADMIN_PASSWORD: "ci-keycloak-placeholder"
+    KC_BOOTSTRAP_ADMIN_PASSWORD: *kc_bootstrap_pw
     KC_SERVER_ASYNC_BOOTSTRAP: "false"
     # doc-repo's OIDC verifier defaults to a 5s discovery budget: a cold
     # Keycloak on a shared runner can exceed it (503 AUTH_SERVICE_UNAVAILABLE)
@@ -5467,9 +5470,9 @@ test:integration:
     # The suite is realm-relative on top of whatever base it gets.
     KEYCLOAK_TEST_URL: "http://keycloak:8080"
     KEYCLOAK_TEST_ADMIN_USER: "admin"
-    # Must stay the KC_BOOTSTRAP_ADMIN_PASSWORD literal above, or the
-    # master-token mint fails the suite.
-    KEYCLOAK_TEST_ADMIN_PASSWORD: "ci-keycloak-placeholder"
+    # The anchored literal (see OKF_IT_KC_ADMIN_PASSWORD): must stay the
+    # Keycloak bootstrap password, or the master-token mint fails the suite.
+    KEYCLOAK_TEST_ADMIN_PASSWORD: *kc_bootstrap_pw
     REDIS_TEST_URL: "redis://redis:6379"
     # The doc-repo stub's gate: presence runs it, absence self-skips. The
     # value IS the address the strict stub binds - port 0 = an ephemeral
@@ -5526,8 +5529,10 @@ test:integration:
     # to test:doc-repo, which runs the whole tree).
     - JEST_JUNIT_OUTPUT_NAME=jest-integration-dataprep.xml npx jest src/__tests__/integration/dataprep-client.test.js --maxWorkers=2 --workerIdleMemoryLimit=500MB --coverage=false --json --outputFile=reports/jest-integration-dataprep.json
     # The suite SKIPS itself when DATAPREP_TEST_URL is unset: a job that lost
-    # the variable would go green having run nothing.
-    - node -e "const r = require('./reports/jest-integration-dataprep.json'); if (!r.numPassedTests) { console.error('no dataprep-client test ran (' + r.numPassedTests + ' passed) - the suite was skipped'); process.exit(1); }"
+    # the variable would go green having run nothing. numPendingTests matters:
+    # the file carries one UNGATED passing test (the stub's close() leg), so
+    # numPassedTests alone stays 1 when every wire test skipped.
+    - node -e "const r = require('./reports/jest-integration-dataprep.json'); if (!r.numPassedTests || r.numPendingTests) { console.error('integration run incomplete - passed=' + r.numPassedTests + ' pending=' + r.numPendingTests); process.exit(1); }"
   artifacts:
     when: always
     expire_in: *retention_short

@@ -4459,10 +4459,9 @@ describe('the jest worker-memory cap contract (#1419)', () => {
   };
 
   test('every product-component jest invocation carries both cap flags', () => {
-    // The guard must SEE the class it protects: seven capped jobs today,
-    // the three integration-shaped ones (arango, keycloak, redis) among
-    // them (a job deleted from the CI file would otherwise shrink this
-    // set without failing anything).
+    // The guard must SEE the class it protects: the capped jobs today,
+    // test:integration's three runs among them (a job deleted from the
+    // CI file would otherwise shrink this set without failing anything).
     // A silent-empty pass here would mean the extraction broke, not that
     // the pipeline is compliant.
     const invocations = toInvocations(ciBlocks());
@@ -4593,7 +4592,7 @@ describe('the jest worker-memory cap contract (#1419)', () => {
     // The guard must SEE the class it protects: today's population is the
     // four materialized template lines, test:integration's three npx jest
     // lines (okf-server, BFF, doc-repo), config:validate's two lines and
-    // its three pinned readers (13 commands).
+    // its three pinned readers (12 commands).
     // The floor guards catastrophic extraction breakage, not per-line
     // drift — individual lines are pinned by the owner-set and exempt-jobs
     // inventories above.

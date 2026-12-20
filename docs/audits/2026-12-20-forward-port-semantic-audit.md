@@ -90,7 +90,6 @@ None of these is a live behaviour loss.
 | `mobile/genie_ai_mobile/lib/i18n/locales/man.dart` | benign-choice | prd re-translated the block; main's Mandinka wording superseded, key kept. | None. |
 | `docs/superpowers/specs/2026-12-14-okf-server-hexagonal-design.md` | benign-choice | Documentation only: main's revision kept, prd's later #2902 revisions absent. | None. |
 | `docs/superpowers/plans/2026-12-14-okf-server-hexagonal-mr2-repository.md` | benign-choice | Documentation only: main's one-line variant kept. | None. |
-| `tests/config-validator/__tests__/config-validation.test.js` | benign-choice | The OKF exactly-once guard existed at BASE and on main and was removed on prd, but the general #2272 gate (`env.j2 renders no key twice outside the profile guards`) already covers the invariant at the tip. | None: a narrower stricter copy was considered and deliberately not added (it would fail legitimate conditional emissions). |
 
 ## Per-component counts (the 716 both-sides files)
 
@@ -144,10 +143,11 @@ or prd adapters implementing the same intent another way
 **No real loss:** `tests/config-validator/__tests__/config-validation.test.js`
 lost the OKF exactly-once guard that existed at BASE and on main (removed on
 prd), but the general #2272 gate in the same file (`env.j2 renders no key twice
-outside the profile guards`) already covers the invariant at the tip (76 OKF
-vars, 0 duplicates at `db9fea8a4`, checked with the real parser). A narrower
-OKF-only copy was considered and deliberately not added: it would fail on the
-legitimate conditional profile emissions #2272 exempts.
+outside the profile guards`) already covers unconditional duplicates at the tip
+(env.j2 at `db9fea8a4`: 76 OKF vars, 0 duplicates, checked with the real
+parser); the conditional case is exempted by design. A narrower OKF-only copy
+was considered and deliberately not added: it would false-positive if an OKF
+key is ever emitted on mutually exclusive guarded branches.
 
 ## What could not be judged
 

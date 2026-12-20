@@ -9,7 +9,6 @@ const {
   waitForAgentPause,
   clickAgentPauseOption,
   waitForBotResponse,
-  getLastBotMessage,
   botBubbleCount,
   botBubbleTextAt,
   AGENT_PAUSE_CARD
@@ -121,7 +120,7 @@ test.describe('Chatbot — a pause survives a newer turn and the resumed answer 
 
   test.describe.configure({ timeout: LOGIN_BUDGET_TIMEOUT_MS });
 
-  test('a newer plain turn completes under a pending pause; the card stays decidable; the resumed answer is its own bubble', async ({
+  test('a newer plain turn completes under a pending pause; the card stays decidable; the resumed answer lands in the turn it resumes', async ({
     page
   }) => {
     // The login's worst case, the pause leg, the newer turn, the resumed
@@ -166,18 +165,14 @@ test.describe('Chatbot — a pause survives a newer turn and the resumed answer 
     await clickAgentPauseOption(page, 0);
     await expect(card, 'the decision dismisses the surviving pause card').toHaveCount(0, { timeout: 5000 });
 
-    // THE RESUMED ANSWER lands as its OWN new bubble BELOW the newer turn:
-    // the last bot bubble is the confirm verdict, and the newer turn's
-    // bubble — now the second from the end — still carries exactly the
-    // answer it served before the decision. The pre-fix client streamed
-    // the resumed chunks into the newer turn's placeholder instead.
-    await waitForBotResponse(page, { timeout: ANSWER_BUDGET_MS }); // the resumed-answer leg
-    const resumed = await getLastBotMessage(page);
-    expect(
-      resumed,
-      `the resumed answer settles the booking with the confirm step's verdict (raw answer: ${JSON.stringify(resumed)})`
-    ).toContain(CONFIRM_VERDICT_PREFIX);
-    const newerAfterResumption = await botBubbleTextAt(page, 1);
+    // THE RESUMED ANSWER lands in the turn it RESUMES (#2922), never in a
+    // newer bubble: the pause-holding message is the second bot bubble from
+    // the end now, and it streams the confirm verdict to completion while
+    // the newer turn's bubble stays exactly the answer it served. The
+    // pre-fix client streamed the resumed chunks into the newer turn's
+    // placeholder instead.
+    await expect.poll(() => botBubbleTextAt(page, 1), { timeout: ANSWER_BUDGET_MS }).toContain(CONFIRM_VERDICT_PREFIX); // the resumed-answer leg
+    const newerAfterResumption = await botBubbleTextAt(page, 0);
     expect(
       newerAfterResumption,
       `the newer turn's answer is untouched by the resumed stream (observed: ${JSON.stringify(newerAfterResumption)})`

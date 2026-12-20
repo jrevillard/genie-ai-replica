@@ -444,8 +444,15 @@ const mutations = {
     target.isError = false;
     target.content = '';
     target.translationFailed = false;
-    entry.isStreaming = true;
-    entry.streamingQueryId = null;
+    // The conversation-level streaming state belongs to the NEWEST turn
+    // (ownsNewestTurn): a resumed turn running under a newer one neither
+    // latches nor clears it. Latching here would stick it true forever —
+    // the resumed stream's terminal does not own the newest turn, so nothing
+    // would ever clear the flag it set.
+    if (ownsNewestTurn(entry, target)) {
+      entry.isStreaming = true;
+      entry.streamingQueryId = null;
+    }
   },
   // A decision refusal the endpoint wrote a reason for (409/410/404 on the
   // decision path): the reason renders ON the card — the card stays (the
@@ -461,10 +468,10 @@ const mutations = {
   setAgentPauseDeciding(st, value) {
     st.agentPauseDeciding = Boolean(value);
   },
-  // A pending pause the user walked away from: a fresh send or an abort
-  // abandons the card (the endpoint stays valid server-side — the BFF's
-  // single-use and lifetime checks own the pause's truth, a client flag
-  // never did).
+  // A pending pause the user walked away from: an explicit abort abandons
+  // the card (the endpoint stays valid server-side — the BFF's single-use
+  // and lifetime checks own the pause's truth, a client flag never did).
+  // A fresh send is NOT such a walk-away: it keeps the card (sendStream).
   abandonAgentPause(st) {
     const entry = st.conversations[st.openId];
     // The synchronous reading of the identity rule: the message HOLDING the
@@ -786,10 +793,13 @@ const actions = {
     // A fresh turn owns a fresh line: the previous turn's activity state
     // never leaks into it.
     commit('resetAgentActivity');
-    // A pause left pending by the previous turn is abandoned with it: the
-    // new turn replaces the decision surface (the endpoint stays valid
-    // server-side — the BFF owns the pause's truth).
-    commit('abandonAgentPause');
+    // A pause left pending by an earlier turn SURVIVES the newer one: the
+    // card stays on the message holding it and stays decidable, and the
+    // decision's resumed stream is bound to that message by identity (see
+    // beginAgentResume / turnMessage) — so it can never write into the
+    // newer turn's placeholder. Abandoning a still-valid server-side pause
+    // just because another turn started would delete the only surface that
+    // can decide it.
     const controller = chatbotService.submitQueryStream(
       queryData,
       streamHandlers({ commit, state, dispatch }, () => undefined)
@@ -874,7 +884,7 @@ const actions = {
     });
     activeController = controller;
   },
-  abortStream({ commit }) {
+  abortStream({ commit }, { keepPause = false } = {}) {
     if (!activeController) return;
     const controller = activeController;
     activeController = null;
@@ -884,8 +894,11 @@ const actions = {
     // the retry affordance replaces the eternal spinner.
     commit('markInterrupted');
     // A pending pause the user abandoned by stopping the turn is not a
-    // surface worth keeping on a dead stream.
-    commit('abandonAgentPause');
+    // surface worth keeping on a dead stream. The send flow's pre-turn
+    // abort passes keepPause: it replaces the previous stream to start a
+    // NEWER turn, and the pending pause belongs to an older turn that stays
+    // decidable across it (sendStream keeps the card for the same reason).
+    if (!keepPause) commit('abandonAgentPause');
     // An abort initiated here is one the service cannot report: its catch
     // swallows the AbortError before any callback, so the decision stream's
     // onAccepted and onError both stay silent, and this is the only terminal

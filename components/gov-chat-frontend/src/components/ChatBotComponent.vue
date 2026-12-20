@@ -3031,7 +3031,9 @@ export default {
       // A previous stream still running is replaced by the new one —
       // aborted BEFORE the new turns are pushed, so the interruption
       // marks the turn the old fetch was writing, not the new one.
-      this.$store.dispatch('conversation/abortStream');
+      // keepPause: a pending pause card from an earlier turn survives the
+      // newer one (its decision stays bindable to its own message).
+      this.$store.dispatch('conversation/abortStream', { keepPause: true });
 
       this.$store.commit('conversation/appendUserMessage', {
         sender: 'user',

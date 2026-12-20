@@ -274,7 +274,9 @@ class CpuTranslateBackend {
         // always carries THIS worker's failure, never a predecessor's
         // latched error (the live worker reporting its own init failure
         // is the current truth).
-        const failure = new Error(`[CPU-BACKEND] Worker initialization failed: ${error}`);
+        const failure = new Error(
+          `[CPU-BACKEND] Worker initialization failed: ${data?.error || error || 'unknown error'}`
+        );
         logger.error(failure.message);
         this.workerReady = false;
         // The worker will never serve: init() throws this instead of
@@ -309,7 +311,7 @@ class CpuTranslateBackend {
           this.respawnAttempts = 0;
           resolve(data.translations);
         } else {
-          reject(new Error(error || 'Translation failed'));
+          reject(new Error(data?.error || error || 'Translation failed'));
         }
       } else {
         logger.error(

@@ -92,6 +92,28 @@ class _RestoredRetryMockClient extends ChatbotMockClient {
   }
 }
 
+/// The restore mock whose hierarchy fetch is held until [treeGate]
+/// completes — the pending-tree window the restore ordering pins.
+class _HeldTreeRestoreMockClient extends _RestoredRetryMockClient {
+  _HeldTreeRestoreMockClient(
+    super.tree, {
+    required super.controllers,
+    super.conversationTags,
+    super.conversationMessages,
+    required this.treeGate,
+  });
+
+  final Completer<void> treeGate;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.url.path.contains('/api/service-categories/categories')) {
+      await treeGate.future;
+    }
+    return super.send(request);
+  }
+}
+
 /// Captures the saved-half deletes a retry chains: the restored mock's
 /// conversation plus the DELETE route, answering [failFirstDelete]
 /// requests with a 500 (a half whose delete fails must not stop the
@@ -377,6 +399,36 @@ void main() {
       );
     },
   );
+
+  testWidgets('a restored transcript renders only once its scope is restored', (
+    tester,
+  ) async {
+    final c1 = StreamController<Uint8List>();
+    final c2 = StreamController<Uint8List>();
+    final treeGate = Completer<void>();
+    final mock = _HeldTreeRestoreMockClient(
+      tree,
+      controllers: [c1, c2],
+      conversationTags: const ['Births'],
+      conversationMessages: _restoredInterruptedPair,
+      treeGate: treeGate,
+    );
+    final chatKey = await mount(tester, mock);
+
+    final load = chatKey.currentState!.loadConversation('conv-1');
+    await tester.pump();
+    await tester.pump();
+    // The scope wait is pending: the transcript and its Retry are not
+    // on screen, so a tap cannot send an unscoped query.
+    expect(find.text('permit question'), findsNothing);
+    expect(find.text('Retry'), findsNothing);
+
+    treeGate.complete();
+    await load;
+    await tester.pumpAndSettle();
+    expect(find.text('permit question'), findsOneWidget);
+    expect(find.text('Retry'), findsOneWidget);
+  });
 
   testWidgets(
     'a restored hidden-prompt answer re-asks the persisted wire query',

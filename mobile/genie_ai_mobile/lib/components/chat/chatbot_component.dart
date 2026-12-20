@@ -1091,13 +1091,6 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         }).toList();
       }
 
-      setState(() {
-        _currentConversationId = conv['_id'] ?? conv['_key'];
-        _conversationTitle = conv['title'] ?? tr('chatbot.newChatTitle');
-        _titleController.text = _conversationTitle;
-        _messages = loadedMessages;
-      });
-
       // The scope the conversation was asked in: its category, and the
       // labels it was narrowed by. The hierarchy NAMES the scope, so the
       // tree is awaited first — a scope that cannot be named must not
@@ -1128,7 +1121,14 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         hierarchy: hierarchy,
         quickHelpButtons: _quickHelpButtons,
       ).resolve(tags: restoredTags, categoryKey: restoredCategoryKey);
+      // The transcript commits WITH the scope, after the scope wait: a
+      // restored turn's Retry must never render before the scope it
+      // rides is restored (the web restore's rule).
       setState(() {
+        _currentConversationId = conv['_id'] ?? conv['_key'];
+        _conversationTitle = conv['title'] ?? tr('chatbot.newChatTitle');
+        _titleController.text = _conversationTitle;
+        _messages = loadedMessages;
         _restoredTags = restoredTags;
         _restoredCategoryKey = restoredCategoryKey;
         _restoredScopeEpoch = scopeEpoch;
@@ -1251,6 +1251,21 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     msg['errorKey'] = 'chatbot.answerInterrupted';
   }
 
+  /// The wire query of the turn being sent, when it differed from the
+  /// visible text (a Quick Help card's hidden prompt): stamped on the
+  /// answer's metadata so a restored retry re-asks the hidden prompt.
+  /// Null for an ordinary send.
+  String? _pendingWireQuery() {
+    for (int i = _messages.length - 1; i >= 0; i--) {
+      final m = _messages[i];
+      if (m['role'] != 'user') continue;
+      final String display = m['content']?.toString() ?? '';
+      final String? wire = m['actualContent']?.toString();
+      return wire != null && wire.isNotEmpty && wire != display ? wire : null;
+    }
+    return null;
+  }
+
   /// The answer-level Retry (the web `retryAnswer`'s twin, #2961):
   /// re-asks a failed or interrupted turn's question through the
   /// existing send path. The failed pair — the question and its errored
@@ -1278,22 +1293,6 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// (review round 1): the state guards and the same scope predicate the
   /// composer reads — a bounced send must not take the failed question
   /// with it.
-  ///
-  /// The wire query of the turn being sent, when it differed from the
-  /// visible text (a Quick Help card's hidden prompt): stamped on the
-  /// answer's metadata so a restored retry re-asks the hidden prompt.
-  /// Null for an ordinary send.
-  String? _pendingWireQuery() {
-    for (int i = _messages.length - 1; i >= 0; i--) {
-      final m = _messages[i];
-      if (m['role'] != 'user') continue;
-      final String display = m['content']?.toString() ?? '';
-      final String? wire = m['actualContent']?.toString();
-      return wire != null && wire.isNotEmpty && wire != display ? wire : null;
-    }
-    return null;
-  }
-
   void _retryAnswer(int index) {
     if (index < 0 || index >= _messages.length) return;
     if (_messages[index]['isError'] != true) return;

@@ -11,7 +11,7 @@
  * ephemeral curator working state is not governed content (FR-12);
  * structured logger.info instead.
  *
- * Injected: the studio-draft store port (7 ops — the collection
+ * Injected: the studio-draft store port (6 ops — the collection
  * bootstrap + the ensure-first self-heal ride the adapter), the absence
  * classifier (strict: a transient outage must surface, never mask as
  * "no draft yet"), the repository existence pre-gate thunk

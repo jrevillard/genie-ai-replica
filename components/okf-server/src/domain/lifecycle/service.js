@@ -66,6 +66,10 @@
 // DOMAIN-INTERNAL import (C1-legal): the ONE keyed promise-chain gate
 // (src/domain/import/keyed-gate.js — the mechanism’s single home).
 const { withKeyedGate } = require('../import/keyed-gate');
+// DOMAIN-INTERNAL import (C1-legal): the ONE routing-floor policy lives with
+// the frontmatter domain that owns the tag vocabulary (#3032) — the publish
+// gate here and the migration script share it instead of counting twice.
+const { routingFloorVerdict } = require('../frontmatter/service');
 
 // The Kong okf-server service cuts the request at 60 s. The synchronous
 // publish auto-tag path (suggestTags + validateFrontmatter) bounds itself by
@@ -99,9 +103,8 @@ class LifecycleError extends Error {
 // the set (#3014) — a curator-supplied one and an LLM-suggested one answer the
 // same floor.
 function assertRoutingFloors(fm, remedy) {
-  const topicCount = Array.isArray(fm.topic) ? fm.topic.length : 0;
-  const forbiddenCount = Array.isArray(fm.forbidden) ? fm.forbidden.length : 0;
-  if (topicCount < 3 || forbiddenCount < 1) {
+  const { ok, topicCount, forbiddenCount } = routingFloorVerdict(fm);
+  if (!ok) {
     throw new LifecycleError(
       'FRONTMATTER_REQUIRED',
       'Frontmatter gate failed: need ≥3 topic, ≥1 forbidden ' +
@@ -1248,10 +1251,13 @@ function createLifecycle({
                 { ...suggested, _approved: approved },
                 { actor, version: bundle.bundle_version }
               );
+              // The counts come from the SAME verdict the gate above used, so
+              // the log can never disagree with what was enforced (#3032).
+              const approvedFloor = routingFloorVerdict(suggested);
               logger.info('[OKF-PUBLISH] auto-suggested + auto-approved frontmatter', {
                 repo_id: repoId,
-                topic: Array.isArray(suggested.topic) ? suggested.topic.length : 0,
-                forbidden: Array.isArray(suggested.forbidden) ? suggested.forbidden.length : 0
+                topic: approvedFloor.topicCount,
+                forbidden: approvedFloor.forbiddenCount
               });
               // 4a. Story 1.7a — same head build as the supplied path
               //     (see comment block above). Best-effort.

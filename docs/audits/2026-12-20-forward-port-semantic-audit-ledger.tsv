@@ -1,0 +1,717 @@
+component	path	category	severity	note
+.agents	.agents/skills/bmad-issue-tracking-setup/scripts/close-trace-mr/README.md	no-overlap: both sides identical, merged keeps it		
+.claude	.claude/rules/ENVIRONMENT.md	reviewed: no functional conflict		
+.claude	.claude/rules/OKF-SIZING.md	reviewed: no functional conflict		
+(root)	.dockerignore	reviewed: no functional conflict		
+(root)	.gitignore	reviewed: no functional conflict		
+(root)	.gitlab-ci.yml	reviewed: no functional conflict		
+(root)	CHANGELOG.md	reviewed: no functional conflict		
+(root)	CLA.md	no-overlap: both sides identical, merged keeps it		
+(root)	CLAUDE.md	reviewed: no functional conflict		
+(root)	CONTRIBUTING.md	no-overlap: both sides identical, merged keeps it		
+(root)	ITU-Genie-AI Code Management Process.md	no-overlap: both sides identical, merged keeps it		
+(root)	README.md	no-overlap: both sides identical, merged keeps it		
+(root)	THIRD_PARTY.md	reviewed: no functional conflict		
+(root)	UNICC-ITU-Genie-AI Code Management Process.md	no-overlap: both sides deleted		
+_bmad-output	_bmad-output/implementation-artifacts/2589-hollow-suite-story.md	no-overlap: both sides identical, merged keeps it		
+_bmad-output	_bmad-output/specs/spec-okf-ragas-benchmarking/model-requirements.md	no-overlap: both sides identical, merged keeps it		
+_bmad-output	_bmad-output/specs/spec-okf-ragas-benchmarking/stack.md	no-overlap: both sides identical, merged keeps it		
+charts	charts/genieai-umbrella/Chart.yaml	reviewed: no functional conflict		
+charts	charts/genieai-umbrella/README.md	reviewed: no functional conflict		
+charts	charts/genieai-umbrella/templates/opea/dataprep.yaml	reviewed: no functional conflict		
+charts	charts/genieai-umbrella/templates/opea/okf-server.yaml	reviewed: no functional conflict		
+charts	charts/genieai-umbrella/templates/opea/ragas-service.yaml	reviewed: no functional conflict		
+charts	charts/genieai-umbrella/values.yaml	reviewed: no functional conflict		
+components/document-repository	components/document-repository/src/__tests__/unit/controllers/fileController.test.js	reviewed: no functional conflict		
+components/document-repository	components/document-repository/src/controllers/fileController.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/Dockerfile	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/DocumentTranslationServiceConfigurationGuide.md	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/_t4b_no_dead_tests.test.js	no-overlap: both sides deleted		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/adapters/arangodb-active-users.test.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/adapters/arangodb-analytics-store.test.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/adapters/arangodb-catalog-store.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/adapters/arangodb-chat-history.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/adapters/arangodb-collection-usage.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/adapters/arangodb-conversation-store.test.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/adapters/arangodb-database-maintenance.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/adapters/arangodb-document-key.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/adapters/arangodb-query-discovery.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/adapters/arangodb-query-edges.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/adapters/arangodb-query-store.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/adapters/arangodb-scope-catalog.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/adapters/arangodb-session-store.test.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/adapters/arangodb-user-deletion-store.test.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/adapters/arangodb-user-directory.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/adapters/arangodb-user-profile-store.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/adapters/arangodb-user-provisioning-store.test.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/adapters/cpu-translation-worker.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/adapters/cpu-translation.test.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/adapters/keycloak-token-verifier.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/adapters/local-fs-file-store.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/adapters/okf-retrieval-config.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/adapters/opea-llm-chat.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/adapters/opea-worker.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/adapters/open-meteo-weather-provider.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/adapters/redis-cache-client.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/adapters/self-probe-http-client.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/adapters/victorialogs-log-reader.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/architecture.test.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/authController.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/compat-shims.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/controllers/adminController.test.js	no-overlap: both sides deleted		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/controllers/analyticsController.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/createApp.test.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/domain/carrier-limit.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/domain/catalog-locale.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/domain/chat-history-conversation-fields.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/domain/chat-pick-language.test.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/domain/chat-pick-user-text.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/domain/errors.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/domain/translation/language-registry-guards.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/domain/translation/markdown-units.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/domain/translation/unsupported-language.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/e2e-fanout.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/erasure-tombstone-aql.test.js	no-overlap: both sides deleted		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/fixtures/fixtures.test.js	no-overlap: both sides deleted		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/helpers/tz-window-probe.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/husk-user-docs.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/integration/husk-report.db.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/integration/tree-display-names.db.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/keycloak-auth-middleware.test.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/keycloak-auth-service.test.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/keycloak-proxy-service.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/logs-no-vl-transport.test.js	no-overlap: both sides deleted		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/metrics-pii.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/middleware/error-handler.test.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/middleware/security-middleware.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/mocks/shared-lib.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/mr-round2-fixes.test.js	no-overlap: both sides deleted		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/opea-continuity.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/query-service-fanout.test.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/reset-preserve-aql.test.js	no-overlap: both sides deleted		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/retrieval-config-client.test.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/routes/admin-inspector.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/routes/admin.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/routes/analytics.test.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/routes/auth.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/routes/categories.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/routes/chat-history-routes.test.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/routes/chat.test.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/routes/database-operations-routes.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/routes/query-routes.test.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/routes/service-routes.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/routes/translation-routes.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/routes/user-routes.test.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/routes/weather-routes.test.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/scripts/translation-locale-normalization.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/services/admin-dashboard-service.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/services/analytics-service.test.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/services/cache-client-port.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/services/chat-history-service.test.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/services/cpu-translate-backend.test.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/services/database-operations-service.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/services/keycloak-auth-service.audience.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/services/keycloak-auth-service.split-url.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/services/logs-service-filter-regressions.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/services/logs-service-no-vlfilter.test.js	no-overlap: both sides deleted		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/services/logs-service-timezone.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/services/logs-service-vl.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/services/logs-service.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/services/logs-vl-degradation.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/services/path-sanitizer.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/services/query-service-inspector.test.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/services/query-service-llm-chat-port.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/services/query-service-query-discovery-port.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/services/query-service-query-edges-port.test.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/services/query-service-query-store-port.test.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/services/query-service-scope-catalog-port.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/services/query-service.test.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/services/security-scan-service.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/services/service-category-service.test.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/services/translation-backend-port.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/services/translation-service.test.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/services/translation/backend-selection.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/services/translation/gpu-translate-backend.test.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/services/translation/language-log.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/services/translation/language-registry.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/services/translation/language-request.test.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/services/translation/language-resolution.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/services/translation/language-whitelist.test.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/services/translation/markdown-normalize.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/services/translation/markdown-units.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/services/translation/stream-boundary.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/services/translation/text-edges.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/services/translation/translation-cache-key.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/services/user-profile-service.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/services/user-provisioning-service.test.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/services/weather-service.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/session-service.test.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/swagger-config.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/swagger-definition.oauth2-urls.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/swagger-parse-regression.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/trace-propagation.test.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/tracing-backend-logs.test.js	no-overlap: both sides deleted		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/tracing-db.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/tracing.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/__tests__/user-provisioning-service.test.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/controllers/adminController.js	no-overlap: both sides deleted		
+components/gov-chat-backend	components/gov-chat-backend/design/TRANSLATION-SERVICE-ARCHITECTURE.md	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/metrics.js	no-overlap: both sides deleted		
+components/gov-chat-backend	components/gov-chat-backend/middleware/metrics-middleware.js	no-overlap: both sides deleted		
+components/gov-chat-backend	components/gov-chat-backend/package.json	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/routes/README.md	no-overlap: both sides deleted		
+components/gov-chat-backend	components/gov-chat-backend/scripts/report-husk-user-docs.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/services/README.md	no-overlap: both sides deleted		
+components/gov-chat-backend	components/gov-chat-backend/services/chat-history-service.js	no-overlap: both sides deleted		
+components/gov-chat-backend	components/gov-chat-backend/services/keycloak-auth-service.js	no-overlap: both sides deleted		
+components/gov-chat-backend	components/gov-chat-backend/services/service-category-service.js	no-overlap: both sides deleted		
+components/gov-chat-backend	components/gov-chat-backend/services/translation/CLAUDE.md	no-overlap: both sides deleted		
+components/gov-chat-backend	components/gov-chat-backend/src/AGENTS.md	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/CLAUDE.md	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/adapters/AGENTS.md	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/adapters/CLAUDE.md	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/adapters/arangodb/absence.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/adapters/arangodb/active-users.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/src/adapters/arangodb/analytics-store.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/src/adapters/arangodb/catalog-store.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/src/adapters/arangodb/chat-history.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/adapters/arangodb/collection-usage.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/adapters/arangodb/collections.js	flag: benign-choice	benign-choice	merged kept main; prd's removal of unused CATEGORY_TRANSLATIONS not applied (zero refs)
+components/gov-chat-backend	components/gov-chat-backend/src/adapters/arangodb/conversation-store.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/src/adapters/arangodb/cursor.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/adapters/arangodb/database-maintenance.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/adapters/arangodb/document-key.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/adapters/arangodb/like-pattern.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/adapters/arangodb/query-discovery.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/adapters/arangodb/query-document.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/adapters/arangodb/query-edges.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/adapters/arangodb/query-store.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/src/adapters/arangodb/scope-catalog.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/adapters/arangodb/session-store.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/src/adapters/arangodb/transaction.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/adapters/arangodb/user-deletion-store.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/src/adapters/arangodb/user-directory.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/adapters/arangodb/user-profile-store.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/adapters/arangodb/user-provisioning-store.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/src/adapters/cpu-translation/cpu-translation-worker.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/adapters/cpu-translation/translation.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/src/adapters/keycloak/token-verifier.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/adapters/local-fs/file-store.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/adapters/okf/retrieval-config.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/adapters/opea/llm-chat.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/adapters/opea/worker.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/adapters/open-meteo/weather-provider.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/adapters/redis/cache-client.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/adapters/self-probe/http-client.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/adapters/victorialogs/log-reader.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/adapters/vllm/translation.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/src/domain/AGENTS.md	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/domain/CLAUDE.md	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/domain/analytics/satisfaction-periods.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/domain/catalog/locale.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/domain/chat/carrier-limit.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/domain/chat/history/conversation-fields.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/domain/chat/pick-language.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/domain/chat/pick-user-text.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/domain/errors.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/domain/pagination.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/domain/port-check.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/domain/security/path-sanitizer.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/domain/translation/AGENTS.md	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/domain/translation/CLAUDE.md	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/domain/translation/backend-selection.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/domain/translation/language-log.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/domain/translation/language-map-lookup.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/domain/translation/language-maps/gemma-3-map.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/domain/translation/language-maps/language-registry.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/domain/translation/language-maps/language-registry.json	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/domain/translation/language-maps/nllb-200-map.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/domain/translation/language-maps/translategemma-map.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/domain/translation/language-request.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/src/domain/translation/markdown-normalize.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/domain/translation/markdown-units.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/domain/translation/preserve-instruction.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/domain/translation/stream-boundary.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/domain/translation/text-edges.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/domain/translation/translation-cache-key.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/domain/translation/unsupported-language.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/domain/user/jit-fields.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/domain/user/keycloak-roles.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/host/AGENTS.md	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/host/CLAUDE.md	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/host/admin/admin-dashboard-service.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/src/host/admin/analytics-service.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/host/admin/database-operations-service.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/src/host/admin/logs-service.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/host/admin/security-scan-service.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/host/catalog/service-category-service.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/src/host/chat/history/chat-history-service.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/src/host/chat/query-service.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/src/host/chat/retrieval-config-client.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/src/host/chat/translation-service.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/src/host/config.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/host/http/controllers/analyticsController.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/host/http/controllers/authController.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/host/http/middleware/keycloak-auth-middleware.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/src/host/http/routers/admin-routes.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/host/http/routers/analytics-routes.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/src/host/http/routers/auth-routes.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/host/http/routers/chat-history-routes.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/src/host/http/routers/database-operations-routes.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/host/http/routers/query-routes.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/src/host/http/routers/service-category-routes.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/host/http/routers/service-routes.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/host/http/routers/translation-routes.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/host/http/routers/user-routes.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/src/host/http/routers/weather-routes.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/src/host/http/swagger/definition.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/host/http/swagger/oauth2-base.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/host/http/swagger/schemas.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/host/identity/keycloak-proxy-service.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/host/identity/session-service.js	flag: benign-choice	benign-choice	merged kept main; prd's dead-code cleanup not applied (no production caller)
+components/gov-chat-backend	components/gov-chat-backend/src/host/identity/user-profile-service.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/src/host/identity/user-provisioning-service.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/src/host/main.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/src/host/observability/db-tracing.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/host/tracing.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/src/host/weather/weather-service.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/ports/AGENTS.md	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/ports/CLAUDE.md	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/src/ports/active-users.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/ports/analytics-store.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/ports/cache-client.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/ports/catalog-store.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/ports/chat-history.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/ports/collection-usage.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/ports/conversation-store.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/src/ports/database-maintenance.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/ports/file-store.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/ports/http-client.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/ports/llm-chat.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/ports/log-reader.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/ports/query-discovery.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/ports/query-edges.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/ports/query-store.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/src/ports/retrieval-config.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/ports/scope-catalog.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/ports/session-store.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/src/ports/token-verifier.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/ports/translation.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/src/ports/user-deletion-store.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/src/ports/user-directory.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/ports/user-profile-store.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/src/ports/user-provisioning-store.js	reviewed: no functional conflict		
+components/gov-chat-backend	components/gov-chat-backend/src/ports/weather-provider.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-backend	components/gov-chat-backend/tests/verify-integration.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/CLAUDE.md	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/jest.config.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/adapters/http/api-client.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/adapters/http/axios-instance.test.js	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/adminDashboardService-inspector.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/components/AdminDashboard.test.js	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/components/ChatBotComponent.test.js	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/components/RightSideBarComponent.test.js	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/components/charts/UsageTrendChart.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/components/okf/concept-browser-dialog.test.js	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/components/okf/eval-context-surfaces.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/components/okf/head-test-shortfall.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/components/okf/pii-panel-rescan.test.js	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/components/okf/repoOkfService-pii-rescan.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/components/okf/retrieval-card.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/components/okf/steps/input.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/components/okf/steps/publish.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/components/okf/testing-lab-dialog.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/helpers/httpAdapterMock.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/httpService-401-retry.test.js	no-overlap: both sides deleted		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/httpService.test.js	no-overlap: both sides deleted		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/mocks/axios.js	no-overlap: both sides deleted		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/services/adminDashboardService.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/services/analyticsService.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/services/chatHistoryService.test.js	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/services/chatbotService.test.js	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/services/conceptService.test.js	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/services/crawlerToOkfService.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/services/databaseOperationsService.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/services/documentFileService-coverage.test.js	no-overlap: both sides deleted		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/services/documentFileService.test.js	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/services/fileService.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/services/labelService.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/services/modelConfigService.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/services/okf-services-coverage.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/services/okfRepoOps.test.js	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/services/okfTranslationService.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/services/ragasService.silent.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/services/repoOkfService-coverage.test.js	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/services/repoOkfService.test.js	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/services/satisfactionPeriodContract.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/services/serviceTreeService.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/services/serviceTreeServiceTimeout.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/services/studioService.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/services/userProfileService.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/services/userService.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/store/modules/okf-actions-coverage.test.js	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/store/modules/okf-browser.test.js	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/__tests__/store/modules/okf-wizard-idempotency.test.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/adapters/http/api-client.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/adapters/http/axios-instance.js	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/adapters/http/base-url.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/adapters/http/index.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/components/AdminDashboard.vue	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/components/FileDetailsDialog.vue	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/components/RightSideBarComponent.vue	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/components/SideBarComponent.vue	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/components/UnifiedAnalytics.vue	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/components/admin/OperationWaitOverlay.vue	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/components/charts/UsageTrendChart.vue	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/components/okf/ConceptBrowserDialog.vue	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/components/okf/ConformanceDebtPanel.vue	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/components/okf/RetrievalCard.vue	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/components/okf/editor/TestingLabDialog.vue	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/components/okf/steps/Input.vue	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/components/okf/steps/Publish.vue	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/components/okf/steps/failureMessages.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/i18n/locales/ar.js	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/i18n/locales/bn.js	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/i18n/locales/de.js	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/i18n/locales/en.js	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/i18n/locales/es.js	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/i18n/locales/fr.js	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/i18n/locales/id.js	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/i18n/locales/man.js	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/i18n/locales/pt.js	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/i18n/locales/ru.js	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/i18n/locales/st.js	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/i18n/locales/sw.js	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/i18n/locales/th.js	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/i18n/locales/zh.js	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/ports/api-client.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/services/adminDashboardService.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/services/analyticsService.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/services/chatHistoryService.js	flag: benign-choice	benign-choice	prd deleted dead getConversationFolder; main migrated it (moot)
+components/gov-chat-frontend	components/gov-chat-frontend/src/services/chatbotService.js	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/services/conceptService.js	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/services/crawlerToOkfService.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/services/databaseOperationsService.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/services/documentFileService.js	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/services/evalContextService.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/services/faqService.js	flag: benign-choice	benign-choice	main's translateMarkdown superseded by okfTranslationService.translateFaq (dk caller switched)
+components/gov-chat-frontend	components/gov-chat-frontend/src/services/fileService.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/services/frontmatterService.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/services/headTestService.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/services/httpService.js	no-overlap: both sides deleted		
+components/gov-chat-frontend	components/gov-chat-frontend/src/services/labelService.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/services/modelConfigService.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/services/okfRepoOps.js	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/services/okfTranslationService.js	flag: benign-choice	benign-choice	prd's shared-helper refactor kept; main's inline twin equivalent
+components/gov-chat-frontend	components/gov-chat-frontend/src/services/operationWaitService.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/services/ragasService.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/services/repoOkfService.js	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/services/serviceTreeService.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/services/studioService.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/services/userProfileService.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/services/userService.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/services/weatherService.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/store/modules/okf.js	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/utils/displayPrefKeys.js	no-overlap: both sides identical, merged keeps it		
+components/gov-chat-frontend	components/gov-chat-frontend/src/utils/document-opener.js	reviewed: no functional conflict		
+components/gov-chat-frontend	components/gov-chat-frontend/src/utils/satisfactionPeriods.js	no-overlap: both sides identical, merged keeps it		
+components/okf-server	components/okf-server/__tests__/access-controller-coverage.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/adapters/absence.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/adapters/audit-bundle-stores.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/adapters/concept-stores.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/adapters/crawl-conversion-store.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/adapters/edge-store.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/adapters/evaluation-context-store.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/adapters/extractors.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/adapters/graph-retract-store.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/adapters/keycloak-admin.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/adapters/producer-source.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/adapters/retrieval-config-store.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/adapters/token-transport.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/adapters/zip-intake.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/arango-errors.test.js	no-overlap: both sides identical, merged keeps it		
+components/okf-server	components/okf-server/__tests__/architecture.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/bundle-export-service.test.js	no-overlap: both sides identical, merged keeps it		
+components/okf-server	components/okf-server/__tests__/concept-dedup.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/concept-rename.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/conversion-terminal-states.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/crawl-split-identity-1172.test.js	no-overlap: both sides identical, merged keeps it		
+components/okf-server	components/okf-server/__tests__/domain/access-holders.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/domain/audit.test.js	no-overlap: both sides identical, merged keeps it		
+components/okf-server	components/okf-server/__tests__/domain/backing-file.test.js	no-overlap: both sides identical, merged keeps it		
+components/okf-server	components/okf-server/__tests__/domain/bundle-export.test.js	no-overlap: both sides identical, merged keeps it		
+components/okf-server	components/okf-server/__tests__/domain/concept-dedup.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/domain/concept-rename.test.js	no-overlap: both sides identical, merged keeps it		
+components/okf-server	components/okf-server/__tests__/domain/crawl-conversion.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/domain/edge.test.js	no-overlap: both sides identical, merged keeps it		
+components/okf-server	components/okf-server/__tests__/domain/evaluation-context.test.js	no-overlap: both sides identical, merged keeps it		
+components/okf-server	components/okf-server/__tests__/domain/graph-lifecycle.test.js	no-overlap: both sides identical, merged keeps it		
+components/okf-server	components/okf-server/__tests__/domain/graph-retract.test.js	no-overlap: both sides identical, merged keeps it		
+components/okf-server	components/okf-server/__tests__/domain/ingest.test.js	no-overlap: both sides identical, merged keeps it		
+components/okf-server	components/okf-server/__tests__/domain/keycloak-access.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/domain/port-check.test.js	no-overlap: both sides identical, merged keeps it		
+components/okf-server	components/okf-server/__tests__/domain/producer-documents.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/domain/repository-model.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/domain/retrieval-config.test.js	no-overlap: both sides identical, merged keeps it		
+components/okf-server	components/okf-server/__tests__/domain/scope-authz.test.js	no-overlap: both sides identical, merged keeps it		
+components/okf-server	components/okf-server/__tests__/domain/scope-grammar-parity.test.js	no-overlap: both sides identical, merged keeps it		
+components/okf-server	components/okf-server/__tests__/domain/service-token.test.js	no-overlap: both sides identical, merged keeps it		
+components/okf-server	components/okf-server/__tests__/domain/version.test.js	no-overlap: both sides identical, merged keeps it		
+components/okf-server	components/okf-server/__tests__/draft-route-contract.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/egress-ingress-contract.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/error-handler.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/frontmatter-service.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/head-suite-context-bind.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/head-suite-context-generation.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/head-suite-context-run.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/head-suite-generation-failure.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/head-suite-positive-pivots.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/head-suite-service.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/head-suite-sibling-bind.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/ingest-worker.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/keycloak-access-unit.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/keyed-gate.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/lifecycle-service.test.js	no-overlap: both sides identical, merged keeps it		
+components/okf-server	components/okf-server/__tests__/llm-window-discovery.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/model-config-controller-surface.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/model-config-service.test.js	no-overlap: both sides identical, merged keeps it		
+components/okf-server	components/okf-server/__tests__/pii-service.test.js	no-overlap: both sides identical, merged keeps it		
+components/okf-server	components/okf-server/__tests__/producer-documents.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/ragas-suite-service.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/repos-routes.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/repository-controller-surface.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/repository-service.history-keys.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/repository-service.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/retrieval-config-service.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/safe-frontmatter.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/scope-wildcard-level.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/studio-draft-service.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/topic-link-authoring-service.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/validation-service.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/__tests__/vllm-model-cache.test.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/controllers/access-controller.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/controllers/repository-controller.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/services/access-control-service.js	no-overlap: both sides identical, merged keeps it		
+components/okf-server	components/okf-server/services/access-holders-service.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/services/arango-errors.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/services/audit-service.js	no-overlap: both sides identical, merged keeps it		
+components/okf-server	components/okf-server/services/backing-file-service.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/services/bundle-export-service.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/services/concept-dedup-service.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/services/concept-meta-service.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/services/concept-rename-service.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/services/conformance-service.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/services/crawl-conversion-service.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/services/doc-repo-client.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/services/edge-service.js	no-overlap: both sides identical, merged keeps it		
+components/okf-server	components/okf-server/services/evaluation-context-service.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/services/frontmatter-service.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/services/graph-lifecycle-service.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/services/graph-retract-service.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/services/head-suite-service.js	flag: benign-choice	benign-choice	old-path duplicate kept; live code uses src/domain/head-suite/service.js; prd behaviour carried into the live file
+components/okf-server	components/okf-server/services/head-test-service.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/services/ingest-service.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/services/keycloak-access-service.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/services/lifecycle-service.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/services/llm-curation-service.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/services/llm-window.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/services/model-config-service.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/services/pii-service.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/services/producer-service.js	flag: latent wrong-behaviour	latent wrong-behaviour	dead legacy shim: requires ../config (prd had it, main moved it to src/host/config.js) and ./concept-splitter (already absent at prd); unreachable from src/host/main.js
+components/okf-server	components/okf-server/services/ragas-suite-service.js	flag: latent wrong-behaviour	latent wrong-behaviour	dead legacy shim: 7 requires of modules main moved; several already absent at prd; unreachable from src/host/main.js
+components/okf-server	components/okf-server/services/repository-service.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/services/retrieval-config-service.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/services/safe-frontmatter.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/services/scope-authz-service.js	no-overlap: both sides identical, merged keeps it		
+components/okf-server	components/okf-server/services/service-token.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/services/studio-draft-service.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/services/topic-link-authoring-service.js	flag: latent wrong-behaviour	latent wrong-behaviour	dead legacy shim: 4 requires of modules main moved; unreachable from src/host/main.js
+components/okf-server	components/okf-server/services/validation-service.js	flag: latent wrong-behaviour	latent wrong-behaviour	dead legacy shim: ../lib/concept-meta-loader moved by main (already absent at prd); unreachable
+components/okf-server	components/okf-server/services/version-service.js	no-overlap: both sides identical, merged keeps it		
+components/okf-server	components/okf-server/services/vllm-model-cache.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/adapters/README.md	no-overlap: both sides identical, merged keeps it		
+components/okf-server	components/okf-server/src/adapters/arangodb/absence.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/adapters/arangodb/audit-store.js	no-overlap: both sides identical, merged keeps it		
+components/okf-server	components/okf-server/src/adapters/arangodb/backing-file-store.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/adapters/arangodb/bundle-rows.js	no-overlap: both sides identical, merged keeps it		
+components/okf-server	components/okf-server/src/adapters/arangodb/concept-dedup-store.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/adapters/arangodb/concept-rename-store.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/adapters/arangodb/crawl-conversion-store.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/adapters/arangodb/edge-store.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/adapters/arangodb/evaluation-context-store.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/adapters/arangodb/graph-lifecycle-store.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/adapters/arangodb/graph-retract-store.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/adapters/arangodb/ingest-store.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/adapters/arangodb/producer-documents-store.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/adapters/arangodb/repository-store.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/adapters/arangodb/retrieval-config-store.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/adapters/arangodb/version-store.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/adapters/crawl/source-stream.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/adapters/doc-repo/client.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/adapters/doc-repo/producer-source.js	no-overlap: both sides identical, merged keeps it		
+components/okf-server	components/okf-server/src/adapters/documents/extractors.js	no-overlap: both sides identical, merged keeps it		
+components/okf-server	components/okf-server/src/adapters/http/keycloak-admin.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/adapters/http/token-transport.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/adapters/zip/zip-intake.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/domain/README.md	no-overlap: both sides identical, merged keeps it		
+components/okf-server	components/okf-server/src/domain/access/acl-gate.js	no-overlap: both sides identical, merged keeps it		
+components/okf-server	components/okf-server/src/domain/access/holders.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/domain/access/scope-authz.js	no-overlap: both sides identical, merged keeps it		
+components/okf-server	components/okf-server/src/domain/access/scope-grammar.js	no-overlap: both sides identical, merged keeps it		
+components/okf-server	components/okf-server/src/domain/audit/service.js	no-overlap: both sides identical, merged keeps it		
+components/okf-server	components/okf-server/src/domain/backing-file/service.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/domain/bundle-export/service.js	no-overlap: both sides identical, merged keeps it		
+components/okf-server	components/okf-server/src/domain/concept-dedup/service.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/domain/concept-rename/service.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/domain/crawl-conversion/service.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/domain/edge/service.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/domain/evaluation-context/service.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/domain/graph-lifecycle/service.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/domain/graph-retract/service.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/domain/ingest/service.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/domain/keycloak-access/service.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/domain/port-check.js	no-overlap: both sides identical, merged keeps it		
+components/okf-server	components/okf-server/src/domain/producer-documents/service.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/domain/repository/model.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/domain/repository/service.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/domain/retrieval-config/service.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/domain/service-token/client.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/domain/version/service.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/host/README.md	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/ports/README.md	no-overlap: both sides identical, merged keeps it		
+components/okf-server	components/okf-server/src/ports/access-directory.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/ports/audit-store.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/ports/backing-file-store.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/ports/bundle-rows.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/ports/concept-dedup-store.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/ports/concept-rename-store.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/ports/crawl-conversion-store.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/ports/edge-store.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/ports/evaluation-context-store.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/ports/graph-lifecycle-store.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/ports/graph-retract-store.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/ports/ingest-store.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/ports/keycloak-admin.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/ports/producer-documents-store.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/ports/repository-store.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/ports/retrieval-config-store.js	reviewed: no functional conflict		
+components/okf-server	components/okf-server/src/ports/token-mint.js	no-overlap: both sides identical, merged keeps it		
+components/okf-server	components/okf-server/src/ports/version-store.js	reviewed: no functional conflict		
+components/pii-service	components/pii-service/app.py	no-overlap: both sides identical, merged keeps it		
+components/pii-service	components/pii-service/tests/test_placeholder_precision.py	no-overlap: both sides identical, merged keeps it		
+components/pii-service	components/pii-service/tests/test_scan.py	no-overlap: both sides identical, merged keeps it		
+components/ragas-service	components/ragas-service/app.py	no-overlap: both sides identical, merged keeps it		
+components/ragas-service	components/ragas-service/ragas_engine.py	reviewed: no functional conflict		
+components/ragas-service	components/ragas-service/tests/test_app.py	no-overlap: both sides identical, merged keeps it		
+components/ragas-service	components/ragas-service/tests/test_ragas_engine.py	no-overlap: both sides identical, merged keeps it		
+components/shared	components/shared/lib/__tests__/helpers/run-tracing-boot-probe.js	reviewed: no functional conflict		
+components/shared	components/shared/lib/__tests__/helpers/tracing-boot-probe.js	reviewed: no functional conflict		
+components/shared	components/shared/lib/__tests__/shared-lib-import-contract.test.js	reviewed: no functional conflict		
+components/shared	components/shared/lib/aql-to-sql.js	no-overlap: both sides deleted		
+components/shared	components/shared/lib/arango-to-arcade-graph.js	no-overlap: both sides deleted		
+components/shared	components/shared/lib/db-connection-service-original.js	no-overlap: both sides deleted		
+components/shared	components/shared/lib/db-connection-service-polyglot.js	no-overlap: both sides deleted		
+components/shared	components/shared/lib/db-connection-service.js	no-overlap: both sides identical, merged keeps it		
+components/shared	components/shared/lib/index.js	reviewed: no functional conflict		
+components/shared	components/shared/lib/okf-scope.js	reviewed: no functional conflict		
+components/shared	components/shared/lib/tests/package.json	no-overlap: both sides identical, merged keeps it		
+components/shared	components/shared/lib/tests/stress-test.js	no-overlap: both sides identical, merged keeps it		
+components/shared	components/shared/lib/tests/test-aql-regex-hardening.js	no-overlap: both sides deleted		
+components/shared	components/shared/lib/tests/test-aql-sql-translator-full.js	no-overlap: both sides deleted		
+components/shared	components/shared/lib/tests/test-aql-sql-translator.js	no-overlap: both sides deleted		
+components/shared	components/shared/lib/tests/test-db-connect.sh	no-overlap: both sides identical, merged keeps it		
+components/shared	components/shared/lib/tests/test-worker.js	no-overlap: both sides identical, merged keeps it		
+components/shared	components/shared/lib/translation/aql-parser.js	no-overlap: both sides deleted		
+components/shared	components/shared/lib/translation/ir.js	no-overlap: both sides deleted		
+components/shared	components/shared/lib/translation/tests/aql-filter-parser-test.js	no-overlap: both sides deleted		
+components/shared	components/shared/lib/translation/tests/aql-for-parser-test.js	no-overlap: both sides deleted		
+components/shared	components/shared/lib/translation/tests/aql-let-parser-test.js	no-overlap: both sides deleted		
+components/shared	components/shared/lib/translation/tests/aql-limit-parser-test.js	no-overlap: both sides deleted		
+components/shared	components/shared/lib/translation/tests/aql-parser-test-suite.js	no-overlap: both sides deleted		
+components/shared	components/shared/lib/translation/tests/aql-sort-parser-test.js	no-overlap: both sides deleted		
+configs	configs/otel/README.md	no-overlap: both sides identical, merged keeps it		
+deploy	deploy/ansible/GITLAB-RUNNER.md	reviewed: no functional conflict		
+deploy	deploy/ansible/README.md	reviewed: no functional conflict		
+deploy	deploy/ansible/group_vars/all.yml	reviewed: no functional conflict		
+deploy	deploy/ansible/templates/env.j2	reviewed: no functional conflict		
+deploy	deploy/demo-seed/README.md	no-overlap: both sides identical, merged keeps it		
+deploy	deploy/demo-seed/genie-demo-seed.py	reviewed: no functional conflict		
+(root)	docker-compose.yaml	reviewed: no functional conflict		
+docs/site	docs/UPGRADE.md	reviewed: no functional conflict		
+docs/site	docs/adr/0001-gitlab-registry-build-scan-pipeline.md	no-overlap: both sides identical, merged keeps it		
+docs/site	docs/adr/okf-045-no-transparent-database-driver.md	no-overlap: both sides identical, merged keeps it		
+docs/site	docs/charts/helm-charts-design.md	no-overlap: both sides identical, merged keeps it		
+docs/site	docs/presentations/genie-ai-overview/src/build_deck.py	reviewed: no functional conflict		
+docs/site	docs/presentations/v2.0.0-release.md	no-overlap: both sides identical, merged keeps it		
+docs/site	docs/security/cve-triage-2026q3.md	reviewed: no functional conflict		
+docs/site	docs/superpowers/plans/2026-10-16-issue-1090-tracing-gaps.md	no-overlap: both sides identical, merged keeps it		
+docs/site	docs/superpowers/plans/2026-12-07-bff-hexagonal-mr1-skeleton.md	no-overlap: both sides identical, merged keeps it		
+docs/site	docs/superpowers/plans/2026-12-14-okf-server-hexagonal-mr2-repository.md	flag: benign-choice	benign-choice	doc only: main's line kept
+docs/site	docs/superpowers/specs/2026-10-16-issue-1090-tracing-gaps-design.md	no-overlap: both sides identical, merged keeps it		
+docs/site	docs/superpowers/specs/2026-10-16-theme-runtime-config-design.md	no-overlap: both sides identical, merged keeps it		
+docs/site	docs/superpowers/specs/2026-12-07-bff-hexagonal-refactor-design.md	no-overlap: both sides identical, merged keeps it		
+docs/site	docs/superpowers/specs/2026-12-07-bff-hexagonal-refactor-design.md.worker-process.md	no-overlap: both sides identical, merged keeps it		
+docs/site	docs/superpowers/specs/2026-12-14-okf-server-hexagonal-design.md	flag: benign-choice	benign-choice	doc only: main's revision kept, prd's later #2902 revisions absent
+(root)	env	reviewed: no functional conflict		
+genie-ai-overlay	genie-ai-overlay/chatqna/Dockerfile-chatqna_genie-ai	reviewed: no functional conflict		
+genie-ai-overlay	genie-ai-overlay/chatqna/README.md	no-overlap: both sides identical, merged keeps it		
+genie-ai-overlay	genie-ai-overlay/chatqna/genieai_chatqna.py	reviewed: no functional conflict		
+genie-ai-overlay	genie-ai-overlay/chatqna/language-registry.json	no-overlap: both sides identical, merged keeps it		
+genie-ai-overlay	genie-ai-overlay/core/embedding_backend.py	no-overlap: both sides identical, merged keeps it		
+genie-ai-overlay	genie-ai-overlay/dataprep/genieai_dataprep_arangodb.py	reviewed: no functional conflict		
+genie-ai-overlay	genie-ai-overlay/dataprep/genieai_dataprep_microservice.py	reviewed: no functional conflict		
+genie-ai-overlay	genie-ai-overlay/tests/conftest.py	no-overlap: both sides identical, merged keeps it		
+genie-ai-overlay	genie-ai-overlay/tests/test_chatqna.py	reviewed: no functional conflict		
+genie-ai-overlay	genie-ai-overlay/tests/test_chatqna_language_boundary.py	no-overlap: both sides identical, merged keeps it		
+genie-ai-overlay	genie-ai-overlay/tests/test_dataprep.py	reviewed: no functional conflict		
+genie-ai-overlay	genie-ai-overlay/tests/test_dataprep_embed_window.py	reviewed: no functional conflict		
+genie-ai-overlay	genie-ai-overlay/tests/test_dataprep_graph_name.py	reviewed: no functional conflict		
+genie-ai-overlay	genie-ai-overlay/tests/test_dataprep_tracing.py	no-overlap: both sides identical, merged keeps it		
+mobile	mobile/genie_ai_mobile/lib/components/sidebar/chat_folders_panel.dart	no-overlap: both sides identical, merged keeps it		
+mobile	mobile/genie_ai_mobile/lib/i18n/locales/ar.dart	reviewed: no functional conflict		
+mobile	mobile/genie_ai_mobile/lib/i18n/locales/bn.dart	reviewed: no functional conflict		
+mobile	mobile/genie_ai_mobile/lib/i18n/locales/de.dart	reviewed: no functional conflict		
+mobile	mobile/genie_ai_mobile/lib/i18n/locales/en.dart	reviewed: no functional conflict		
+mobile	mobile/genie_ai_mobile/lib/i18n/locales/es.dart	reviewed: no functional conflict		
+mobile	mobile/genie_ai_mobile/lib/i18n/locales/fr.dart	reviewed: no functional conflict		
+mobile	mobile/genie_ai_mobile/lib/i18n/locales/id.dart	reviewed: no functional conflict		
+mobile	mobile/genie_ai_mobile/lib/i18n/locales/man.dart	flag: benign-choice	benign-choice	prd re-translated the block; main's Mandinka wording superseded, key kept
+mobile	mobile/genie_ai_mobile/lib/i18n/locales/pt.dart	reviewed: no functional conflict		
+mobile	mobile/genie_ai_mobile/lib/i18n/locales/ru.dart	reviewed: no functional conflict		
+mobile	mobile/genie_ai_mobile/lib/i18n/locales/st.dart	reviewed: no functional conflict		
+mobile	mobile/genie_ai_mobile/lib/i18n/locales/sw.dart	reviewed: no functional conflict		
+mobile	mobile/genie_ai_mobile/lib/i18n/locales/th.dart	reviewed: no functional conflict		
+mobile	mobile/genie_ai_mobile/lib/i18n/locales/zh.dart	reviewed: no functional conflict		
+mobile	mobile/genie_ai_mobile/lib/okf/concept_browser_controller.dart	reviewed: no functional conflict		
+mobile	mobile/genie_ai_mobile/lib/okf/concept_browser_screen.dart	reviewed: no functional conflict		
+mobile	mobile/genie_ai_mobile/lib/providers/api_providers.dart	no-overlap: both sides identical, merged keeps it		
+mobile	mobile/genie_ai_mobile/lib/services/auth/auth_providers.dart	no-overlap: both sides identical, merged keeps it		
+mobile	mobile/genie_ai_mobile/lib/services/http/timeout_client.dart	no-overlap: both sides identical, merged keeps it		
+mobile	mobile/genie_ai_mobile/lib/services/okf_translation_service.dart	no-overlap: both sides identical, merged keeps it		
+mobile	mobile/genie_ai_mobile/test/components/chat_folders_panel_item_keys_test.dart	no-overlap: both sides identical, merged keeps it		
+mobile	mobile/genie_ai_mobile/test/okf/concept_browser_controller_translation_test.dart	no-overlap: both sides identical, merged keeps it		
+mobile	mobile/genie_ai_mobile/test/okf/concept_browser_screen_translation_test.dart	no-overlap: both sides identical, merged keeps it		
+mobile	mobile/genie_ai_mobile/test/okf/helpers/browser_fakes.dart	reviewed: no functional conflict		
+mobile	mobile/genie_ai_mobile/test/okf/okf_translation_service_test.dart	no-overlap: both sides identical, merged keeps it		
+mobile	mobile/genie_ai_mobile/test/services/http/timeout_client_test.dart	no-overlap: both sides identical, merged keeps it		
+scripts	scripts/build-openapi-spec.js	reviewed: no functional conflict		
+scripts	scripts/ci/config-parity-allowlist.json	reviewed: no functional conflict		
+scripts	scripts/ci/render-guards-check.sh	reviewed: no functional conflict		
+docs/site	site/content/en/docs/architecture/architecture.md	no-overlap: both sides identical, merged keeps it		
+docs/site	site/content/en/docs/configure/okf-variables.md	no-overlap: both sides identical, merged keeps it		
+docs/site	site/content/en/docs/contribute/how-to-mr.md	no-overlap: both sides identical, merged keeps it		
+docs/site	site/content/en/docs/get-started/quickstart-contributor.md	no-overlap: both sides identical, merged keeps it		
+docs/site	site/content/en/docs/observe/alerting.md	no-overlap: both sides identical, merged keeps it		
+docs/site	site/content/en/docs/operate/okf-large-repositories.md	reviewed: no functional conflict		
+docs/site	site/content/en/docs/operate/tracing-howto.md	no-overlap: both sides identical, merged keeps it		
+docs/site	site/content/en/docs/rag-pipeline/choosing-models.md	no-overlap: both sides identical, merged keeps it		
+docs/site	site/content/en/docs/rag-pipeline/streaming-translation.md	reviewed: no functional conflict		
+docs/site	site/content/en/docs/reference/api-contracts.md	reviewed: no functional conflict		
+docs/site	site/content/en/docs/reference/env-vars.md	reviewed: no functional conflict		
+tests	tests/config-validator/__tests__/config-validation.test.js	reviewed: no functional conflict		
+tests	tests/config-validator/__tests__/route-knob-parity.test.js	reviewed: no functional conflict		
+tests	tests/config-validator/validators/js-files.js	reviewed: no functional conflict		
+tests	tests/config-validator/validators/validate-hardware.js	reviewed: no functional conflict		
+tests	tests/config-validator/validators/validate-route-knob-parity.js	reviewed: no functional conflict		
+tests	tests/e2e/chatbot/narrow-drawers.spec.js	reviewed: no functional conflict		
+tests	tests/e2e/theme/responsive-layout.spec.js	no-overlap: both sides identical, merged keeps it		

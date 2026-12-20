@@ -172,6 +172,29 @@ class ChatHistoryService {
   }
 
   /**
+   * Delete ONE saved message of a conversation. Idempotent server-side: a
+   * message already gone answers deleted=false.
+   * @param {String} conversationId - ID of the conversation
+   * @param {String} messageId - Key of the message
+   * @returns {Promise} { conversationId, messageId, deleted }
+   */
+  async deleteMessage(conversationId, messageId) {
+    if (!conversationId) {
+      throw new Error('Conversation ID is required');
+    }
+    if (!messageId) {
+      throw new Error('Message ID is required');
+    }
+    try {
+      const response = await apiClient.remove(`/chat/conversations/${conversationId}/messages/${messageId}`);
+      return response.data;
+    } catch (error) {
+      console.error(`Error deleting message ${messageId} of conversation ${conversationId}:`, error);
+      throw error;
+    }
+  }
+
+  /**
    * Get all folders for the authenticated user
    * @param {Object} options - Filter options
    * @param {Boolean} options.includeArchived - Whether to include archived folders

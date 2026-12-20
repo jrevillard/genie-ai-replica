@@ -189,9 +189,6 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   http.Client? get httpClient => widget.httpClient;
   String? get streamBaseUrl => widget.streamBaseUrl;
 
-  // Dirty State Tracking
-  int _lastSavedMessageCount = 0;
-
   // Inputs
   final ScrollController _scrollController = ScrollController();
   final TextEditingController _inputController = TextEditingController();
@@ -349,11 +346,21 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   // all.
   _RestoredTitleSource? _restoredTitleSource;
 
-  bool get _hasUnsavedChanges {
-    if (_currentConversationId == null) {
-      return _messages.length > 1;
-    }
-    return _messages.length > _lastSavedMessageCount;
+  // Per-message, like the web twin: a length watermark counts messages
+  // the save loop skips (or that a cleanup delete removed) as saved. One
+  // predicate for both cases: a brand-new chat has no saved message
+  // either.
+  bool get _hasUnsavedChanges =>
+      _messages.any((m) => m['isSaved'] != true && _isStorableTurn(m));
+
+  /// Whether a turn belongs in the saved history (the web's
+  /// isStorableTurn): a failed turn is not history, except the
+  /// interrupted one the backend marked (#2857), and an answer the
+  /// server never acknowledged (no done frame) is not either. ONE
+  /// predicate for the save loop and the unsaved-changes read.
+  bool _isStorableTurn(Map<String, dynamic> msg) {
+    if (msg['isError'] == true && !_isInterruptedAnswer(msg)) return false;
+    return msg['role'] == 'user' || msg['queryId'] != null;
   }
 
   @override
@@ -374,7 +381,6 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     _titleController.text = _conversationTitle;
 
     _messages.add(_buildWelcomeMessage());
-    _lastSavedMessageCount = 1;
   }
 
   /// The transcript's opening bubble. ONE literal for both add sites (the
@@ -1058,6 +1064,9 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
             'content': m['content'],
             'timestamp': m['timestamp'],
             'isSaved': true,
+            // The stored record's key: a retry of this turn deletes the
+            // saved half through it.
+            'serverId': m['_key'],
             'confidence': m['confidence'],
             'metadata': metadata,
             // Whatever the live path sets, the restore sets too — the
@@ -1087,7 +1096,6 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         _conversationTitle = conv['title'] ?? tr('chatbot.newChatTitle');
         _titleController.text = _conversationTitle;
         _messages = loadedMessages;
-        _lastSavedMessageCount = loadedMessages.length;
       });
 
       // The scope the conversation was asked in: its category, and the
@@ -1195,7 +1203,6 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     _inputController.clear();
 
     _messages.add(_buildWelcomeMessage());
-    _lastSavedMessageCount = 1;
     _updateQuickHelpVisibility();
   }
 
@@ -1248,21 +1255,24 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// re-asks a failed or interrupted turn's question through the
   /// existing send path. The failed pair — the question and its errored
   /// answer — is replaced, not stacked under a second attempt, so no
-  /// half of it leaks into the re-ask's context. The replacement is
-  /// LOCAL: the server copy of a SAVED interrupted pair stays until the
-  /// server-side follow-up exists, so a reload shows the old pair above
-  /// the retry attempt — the transcript never loses data over it.
+  /// half of it leaks into the re-ask's context. The saved halves of a
+  /// persisted pair are deleted from the server after the re-ask is out,
+  /// so a reload cannot show the old pair beside its replacement unless
+  /// the cleanup delete itself fails.
   ///
   /// The question is read off the turn's OWN user message, not a stamp
   /// on the answer: `actualContent` is the wire text a quick-help card
   /// rode and `content` the visible text, so the re-ask sends the wire
-  /// question while the new bubble shows what the user saw — and a
-  /// restored interrupted answer (whose persisted record carries no
-  /// wire-query stamp) re-asks exactly like a live one. The re-ask rides
-  /// the CURRENT composer scope — the web's sendMessageFromText reads
-  /// the same current state, so a card-scoped question whose scope left
-  /// the composer answers over the changed scope on BOTH arms (the
-  /// turn-scoped stamp is a shared follow-up, not a mobile divergence).
+  /// question while the new bubble shows what the user saw. A restored
+  /// interrupted answer re-asks its VISIBLE text: the save persists
+  /// `content`, not `actualContent`, so a restored card turn has no
+  /// wire-query stamp to send instead.
+  ///
+  /// The re-ask rides the FAILED TURN'S scope: the user message carries
+  /// the scope it was sent with (`_captureScope`), and the retry installs
+  /// that stamp for the send, then puts the composer's own scope back
+  /// (the web retry's twin). A turn saved before the stamp existed has
+  /// none, and the re-ask falls back to the composer's current scope.
   ///
   /// The send path's refusals run BEFORE the pair leaves the transcript
   /// (review round 1): the state guards and the same scope predicate the
@@ -1272,11 +1282,6 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     if (index < 0 || index >= _messages.length) return;
     if (_messages[index]['isError'] != true) return;
     if (_isLoading || _isStreaming || _agentPauseDeciding) return;
-    final String? scopeRefusal = _scopeRefusalCaption();
-    if (scopeRefusal != null) {
-      NotificationService.error(scopeRefusal);
-      return;
-    }
     int? userIdx;
     for (int i = index - 1; i >= 0; i--) {
       if (_messages[i]['role'] == 'user') {
@@ -1298,10 +1303,39 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     // would go OUT as actualContent ''. No producer creates one today,
     // and this guard is the direct defense if one ever does.
     if (displayText.trim().isEmpty || wireText.isEmpty) return;
-    setState(() {
-      _messages.removeRange(start, index + 1);
-    });
-    _sendMessage(displayText, hiddenPrompt: wireText);
+    final Map<String, dynamic>? stamp = user['scope'] is Map
+        ? (user['scope'] as Map).cast<String, dynamic>()
+        : null;
+    final Map<String, dynamic> previous = _captureScope();
+    late List<Map<String, dynamic>> removed;
+    // No path may return between the assignment and the read below.
+    late int afterSplice;
+    if (stamp != null) setState(() => _installScopeFields(stamp));
+    try {
+      final String? scopeRefusal = _scopeRefusalCaption();
+      if (scopeRefusal != null) {
+        NotificationService.error(scopeRefusal);
+        return;
+      }
+      removed = _messages.sublist(start, index + 1);
+      setState(() {
+        _messages.removeRange(start, index + 1);
+      });
+      afterSplice = _messages.length;
+      // The send reads the wire facts in its synchronous prefix; the
+      // composer's scope goes back in the finally below.
+      _sendMessage(displayText, hiddenPrompt: wireText);
+    } finally {
+      setState(() => _installScopeFields(previous));
+    }
+    // A send that appended nothing (a guard refused it) keeps the turn:
+    // restoring is the web twin's contract, and deleting the halves of a
+    // turn that was never re-asked would lose it for good.
+    if (_messages.length == afterSplice) {
+      setState(() => _messages.insertAll(start, removed));
+      return;
+    }
+    unawaited(_deleteSavedHalves(removed));
   }
 
   /// Whether the message carries the backend's truncated-stream marker
@@ -1450,6 +1484,10 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       'content': text.trim(),
       'actualContent': hiddenPrompt ?? text.trim(),
       'timestamp': DateTime.now().toIso8601String(),
+      // The scope this question is ASKED with: a retry of this turn
+      // re-installs it instead of answering over whatever the composer
+      // shows later (the web retry's twin).
+      'scope': _captureScope(),
       'isSaved': false,
     };
 
@@ -2543,6 +2581,48 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     _deadScopeTags = const [];
   }
 
+  /// The scope a question is sent with, as one plain value: what a retry
+  /// re-installs before re-asking. The field list is the one the wire
+  /// facts, the send guard and the context bar read; [_installScopeFields]
+  /// writes exactly these back.
+  Map<String, dynamic> _captureScope() => {
+    'categoryId': _selectedCategoryId,
+    'categoryName': _selectedCategoryName,
+    'categoryNameEn': _selectedCategoryNameEn,
+    'serviceLabels': List<String>.of(_activeServiceLabels),
+    'sidebarLabels': List<String>.of(_sidebarServiceLabelsEn),
+    'sidebarCount': _sidebarServiceCount,
+    // A copy, like the lists: the resolver's state map must not be
+    // aliased by a snapshot that outlives it.
+    'quickHelpScope': _activeQuickHelpScope == null
+        ? null
+        : Map<String, dynamic>.of(_activeQuickHelpScope!),
+    'quickHelpIdentity': _activeQuickHelpIdentity,
+  };
+
+  /// Installs a captured scope. A restore, not a user selection: the
+  /// title-source flags and the dead-tags caption belong to whoever
+  /// selected the scope, so they stay with the composer's own state —
+  /// and the scope epoch is left alone, or a retry would disown the
+  /// restored scope's outage recovery.
+  void _installScopeFields(Map<String, dynamic> scope) {
+    _selectedCategoryId = scope['categoryId'] as String?;
+    _selectedCategoryName = (scope['categoryName'] as String?) ?? '';
+    _selectedCategoryNameEn = (scope['categoryNameEn'] as String?) ?? '';
+    _activeServiceLabels = List<String>.of(
+      (scope['serviceLabels'] as List?)?.cast<String>() ?? const [],
+    );
+    _sidebarServiceLabelsEn = List<String>.of(
+      (scope['sidebarLabels'] as List?)?.cast<String>() ?? const [],
+    );
+    _sidebarServiceCount = (scope['sidebarCount'] as int?) ?? 0;
+    final quickHelpScope = scope['quickHelpScope'];
+    _activeQuickHelpScope = quickHelpScope is Map
+        ? Map<String, dynamic>.of(quickHelpScope.cast<String, dynamic>())
+        : null;
+    _activeQuickHelpIdentity = scope['quickHelpIdentity'] as String?;
+  }
+
   /// The icon a Quick Help card shows: the warning of a broken scope,
   /// the card's own inline SVG markup, the card's bundled asset, or the
   /// neutral help icon (no icon at all, an asset still loading, or an
@@ -2914,19 +2994,14 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
 
       for (int i = 0; i < _messages.length; i++) {
         final msg = _messages[i];
-        if (msg['isSaved'] == true) continue;
-        // A failed turn is not history (the web's isStorableTurn refuses an
-        // errored message): saving it used to reload as a normal answer.
-        // The interrupted turn is the exception (#2857): its metadata
-        // carries the backend's honesty marker, the restore derives the
-        // interrupted state from it, and on a mobile-created conversation
-        // this loop is the answer's ONLY persistence path — the query that
-        // carried it named no conversation yet. Skipping it lost the
-        // partial answer for good.
-        if (msg['isError'] == true && !_isInterruptedAnswer(msg)) continue;
-        // Nor is an answer the server never acknowledged (no done frame):
-        // the same web predicate requires a bot message's queryId.
-        if (msg['role'] != 'user' && msg['queryId'] == null) continue;
+        // A failed turn is not history: saving it used to reload as a
+        // normal answer. The interrupted turn is the exception (#2857):
+        // its metadata carries the backend's honesty marker, the restore
+        // derives the interrupted state from it, and on a mobile-created
+        // conversation this loop is the answer's ONLY persistence path —
+        // the query that carried it named no conversation yet. Skipping
+        // it lost the partial answer for good.
+        if (msg['isSaved'] == true || !_isStorableTurn(msg)) continue;
 
         // CRITICAL: We save msg['content'] (Visible prompt), NOT actualContent (hidden prompt).
         // This ensures the user sees exactly what they clicked in history.
@@ -2952,12 +3027,29 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
           if (res.statusCode != 200 && res.statusCode != 201) {
             throw Exception("Add message failed: ${res.statusCode}");
           }
+          // The stored message's key: a retry of this turn deletes the
+          // saved half through it (the client has no other way to name
+          // the server copy). Decoded BEFORE the flag is set: a 2xx body
+          // that is not JSON must not leave a half marked saved with no
+          // key, half-way through the update.
+          String? serverId;
+          try {
+            final saved = jsonDecode(res.body);
+            if (saved is Map) {
+              serverId =
+                  saved['_key']?.toString() ??
+                  saved['_id']?.toString().split('/').last;
+            }
+          } catch (_) {
+            // Saved, key unknown: nothing to delete it by later.
+          }
           setState(() {
             // The MAP reference, not _messages[i]: the awaited POST lets
             // the transcript mutate (the answer-level Retry removes a
             // failed pair), and an index read after the gap would mark a
             // shifted row — the map itself cannot shift.
             msg['isSaved'] = true;
+            if (serverId != null) msg['serverId'] = serverId;
           });
         } catch (msgError) {
           debugPrint("[SAVE] Error saving message index $i: $msgError");
@@ -2968,7 +3060,6 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         _currentConversationId =
             conversationResponse['_id'] ?? _currentConversationId;
         _showSaveDialog = false;
-        _lastSavedMessageCount = _messages.length;
       });
 
       NotificationService.success(tr('chatbot.chatSaved'));
@@ -2976,6 +3067,41 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     } catch (e) {
       debugPrint("[SAVE] ERROR: $e");
       NotificationService.error(tr('chatbot.errorUpdatingChat'));
+    }
+  }
+
+  /// The bare key of the open conversation: `conversations/` stripped, the
+  /// id shape the chat-history API paths take.
+  String? get _conversationKey =>
+      _currentConversationId?.replaceFirst('conversations/', '');
+
+  /// Deletes the server copies of saved halves a retry removed from the
+  /// transcript, one at a time: each delete runs its own multi-collection
+  /// transaction on the conversation, and two concurrent ones abort each
+  /// other. An unsaved half has no server copy, and one failure stays its
+  /// own (the other half is still tried).
+  Future<void> _deleteSavedHalves(List<Map<String, dynamic>> halves) async {
+    final String? conversationId = _conversationKey;
+    if (conversationId == null) return;
+    final chatHistoryApi = ref.read(chatHistoryApiProvider);
+    for (final half in halves) {
+      final serverId = half['serverId']?.toString();
+      if (half['isSaved'] != true || serverId == null) continue;
+      try {
+        final res = await chatHistoryApi
+            .apiChatConversationsConversationIdMessagesMessageIdDeleteWithHttpInfo(
+              conversationId,
+              serverId,
+            );
+        if (res.statusCode != 200 && res.statusCode != 204) {
+          throw Exception("Delete message failed: ${res.statusCode}");
+        }
+      } catch (e) {
+        // Best effort, like the web twin: the pair is gone locally and the
+        // re-ask is out; a failed cleanup only leaves the server copy to
+        // reappear on the next reload.
+        debugPrint('[RETRY] Could not delete saved message $serverId: $e');
+      }
     }
   }
 

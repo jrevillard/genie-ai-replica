@@ -688,6 +688,82 @@ describe('ChatHistoryService', () => {
     });
   });
 
+  describe('deleteMessage', () => {
+    function commitTrx() {
+      const trx = {
+        step: jest.fn().mockImplementation(async (fn) => fn()),
+        commit: jest.fn().mockResolvedValue(undefined),
+        abort: jest.fn().mockResolvedValue(undefined)
+      };
+      mockDb.beginTransaction.mockResolvedValue(trx);
+      return trx;
+    }
+
+    it('removes the saved message in one committed transaction', async () => {
+      mockDb.query
+        .mockResolvedValueOnce(createMockCursor([{ _key: 'edge-1' }])) // access edge
+        .mockResolvedValueOnce(createMockCursor(['m-1'])) // the pair-guarded removal
+        .mockResolvedValue(createMockCursor([])); // the graph cleanup's queries
+      const trx = commitTrx();
+
+      const result = await chatHistoryService.deleteMessage('conv-1', 'm-1', 'user-1');
+
+      // The pair is the guard AND the removal: both filters must stay in the
+      // one statement, or a caller with an edge on one conversation could
+      // delete a message of another.
+      const removal = mockDb.query.mock.calls[1][0];
+      expect(removal.values).toEqual(['m-1', 'conv-1']);
+      // ANDed, not merely both present: an OR would delete every message of
+      // the conversation.
+      expect(removal.strings.join('')).toMatch(/msg\._key ==\s+AND msg\.conversationId ==/);
+      // access + removal + query edges + file rows + stats
+      expect(mockDb.query).toHaveBeenCalledTimes(5);
+      // The stats write keeps both halves of the projection.
+      const stats = mockDb.query.mock.calls[4][0].strings.join('');
+      expect(stats).toContain('messageCount: doc.messageCount');
+      expect(stats).toContain('lastMessage:');
+      expect(stats).toContain('SORT msg.sequence DESC');
+      expect(trx.commit).toHaveBeenCalled();
+      expect(result).toEqual({ conversationId: 'conv-1', messageId: 'm-1', deleted: true });
+    });
+
+    it('deletes nothing when the message belongs to another conversation', async () => {
+      // The removal's own AQL filter is the guard: a foreign id removes no
+      // row, so it answers an empty cursor and nothing follows.
+      mockDb.query
+        .mockResolvedValueOnce(createMockCursor([{ _key: 'edge-1' }]))
+        .mockResolvedValue(createMockCursor([]));
+      const trx = commitTrx();
+
+      const result = await chatHistoryService.deleteMessage('conv-1', 'foreign', 'user-1');
+
+      // Nothing after the removal ran: no edge/file cleanup, no stats write.
+      expect(mockDb.query).toHaveBeenCalledTimes(2);
+      expect(trx.commit).toHaveBeenCalled();
+      expect(result.deleted).toBe(false);
+    });
+
+    it('is idempotent: an already-gone message reports deleted=false', async () => {
+      mockDb.query
+        .mockResolvedValueOnce(createMockCursor([{ _key: 'edge-1' }]))
+        .mockResolvedValue(createMockCursor([]));
+      commitTrx();
+
+      const result = await chatHistoryService.deleteMessage('conv-1', 'm-gone', 'user-1');
+
+      expect(mockDb.query).toHaveBeenCalledTimes(2);
+      expect(result.deleted).toBe(false);
+    });
+
+    it('refuses without an edge on the conversation, before any deletion', async () => {
+      mockDb.query.mockResolvedValue(createMockCursor([]));
+
+      await expect(chatHistoryService.deleteMessage('conv-1', 'm-1', 'stranger')).rejects.toThrow();
+
+      expect(mockDb.beginTransaction).not.toHaveBeenCalled();
+    });
+  });
+
   describe('folder CRUD', () => {
     describe('createFolder', () => {
       it('should create folder and user edge', async () => {

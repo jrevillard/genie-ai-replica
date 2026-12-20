@@ -131,6 +131,13 @@
 //   Removes, in one transaction, the conversation's messages and message-query
 //   edges, its ownership, category and folder edges, its file mappings and
 //   the document itself. Returns the number of messages removed.
+// @property {(conversationId: string, messageId: string) => Promise<number>} deleteMessageGraph
+//   Removes, in one transaction, ONE message of the conversation: the
+//   message-query edges pointing at it, its reference-document rows, the
+//   document itself, and one from the conversation's message count. A
+//   message that is not in that conversation removes nothing (returns 0) —
+//   the pair is the guard, so a foreign id can never delete across
+//   conversations.
 // @property {(queryId: string) => Promise<Object>} findQuery
 //   The stored query document. Rejects when it does not exist.
 // @property {(graph: {folderId: string, reparentChildren?: boolean}) => Promise<void>} deleteFolderGraph
@@ -193,7 +200,8 @@ const CONVERSATION_STORE_METHODS = Object.freeze([
   'saveConversationCategory',
   'updateConversationFields',
   'replaceConversationCategory',
-  'deleteConversationGraph'
+  'deleteConversationGraph',
+  'deleteMessageGraph'
 ]);
 
 module.exports = { CONVERSATION_STORE_METHODS };

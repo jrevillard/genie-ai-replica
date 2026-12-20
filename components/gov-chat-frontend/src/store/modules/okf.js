@@ -252,7 +252,7 @@ async function pollJob(p) {
  * so a rename touched each duplicate pair by hand and a miss drifted the
  * two families apart. The registry is the single owner; the locale tree
  * keeps exactly one leaf per key (localeConsistency's deep-key parity owns
- * the other 13 locales).
+ * the other 11 locales).
  *
  * ONE CODE, ONE KEY (#80928): the Lab's suite run used to answer the SAME
  * code RUN_FAILED the RAGAS run answers, with a DIFFERENT key — a consumer

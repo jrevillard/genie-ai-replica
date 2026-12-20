@@ -296,7 +296,7 @@ void main() {
 
   group('equality & locale whitelist', () {
     test('allSupportedLocaleCodes lists every shipped locale', () {
-      expect(allSupportedLocaleCodes, hasLength(14));
+      expect(allSupportedLocaleCodes, hasLength(12));
       expect(
         allSupportedLocaleCodes,
         containsAll(<String>[
@@ -307,10 +307,8 @@ void main() {
           'fr',
           'de',
           'id',
-          'man',
           'pt',
           'ru',
-          'st',
           'es',
           'sw',
           'th',

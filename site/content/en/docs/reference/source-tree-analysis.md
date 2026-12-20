@@ -141,9 +141,7 @@ components/gov-chat-frontend/
 │   │       ├── zh.js              # Chinese
 │   │       ├── th.js              # Thai
 │   │       ├── bn.js              # Bengali
-│   │       ├── id.js              # Indonesian
-│   │       ├── st.js              # Sesotho
-│   │       └── man.js             # Manipuri
+│   │       └── id.js              # Indonesian
 │   ├── services/                  # API service layer
 │   │   ├── httpService.js         # Axios instance with interceptors
 │   │   ├── keycloakAuthService.js # Keycloak OIDC integration
@@ -409,9 +407,7 @@ mobile/genie_ai_mobile/
 │   │       ├── zh.dart           # Chinese
 │   │       ├── th.dart           # Thai
 │   │       ├── bn.dart           # Bengali
-│   │       ├── id.dart           # Indonesian
-│   │       ├── st.dart           # Sesotho
-│   │       └── man.dart          # Manipuri
+│   │       └── id.dart           # Indonesian
 │   ├── providers/                # State management (Provider pattern)
 │   ├── services/                 # Business logic layer
 │   │   ├── auth/                 # Authentication services

@@ -147,7 +147,7 @@ describe('StudioDashboard — the info-icon vocabulary (#2257 wave 1)', () => {
   it('every locale carries the tip keys (tipTitle, six action tips, five laneTips)', () => {
     const dir = path.join(__dirname, '../../../i18n/locales');
     const locales = fs.readdirSync(dir).filter((f) => /^[a-z]{2,3}\.js$/.test(f));
-    expect(locales.length).toBeGreaterThanOrEqual(14);
+    expect(locales.length).toBeGreaterThanOrEqual(12);
     const keys = [
       'tipTitle:',
       'tipLifecycle:',

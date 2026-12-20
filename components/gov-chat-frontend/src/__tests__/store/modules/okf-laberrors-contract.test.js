@@ -26,7 +26,7 @@ const { deepGet } = require('../../helpers/i18nKeys');
 //      its EXACT size (the old >=20 floor could not trip on one dropped
 //      key).
 //
-// localeConsistency keeps the OTHER 13 locales key-identical to en, so
+// localeConsistency keeps the OTHER 11 locales key-identical to en, so
 // owning en's side owns all locales.
 
 const fs = require('node:fs');

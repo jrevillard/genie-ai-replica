@@ -3,10 +3,10 @@
 // helpers/i18nKeys.js): every catalogue key referenced through a LITERAL
 // translate()/$t() call in the admin dashboard and its file dialog MUST
 // exist in the shipped en catalogue. Before this test existed, a key renamed
-// in the component but not in the 14 locale files rendered the English
+// in the component but not in the 12 locale files rendered the English
 // fallback in every locale with the whole suite green (review round, P1 —
 // the first run of this suite exposed 22 such keys and this wave catalogued
-// them). localeConsistency keeps the other 13 locales key-identical to en,
+// them). localeConsistency keeps the other 11 locales key-identical to en,
 // so owning en owns all.
 //
 // The extraction is prefix-free on purpose: these surfaces may reference

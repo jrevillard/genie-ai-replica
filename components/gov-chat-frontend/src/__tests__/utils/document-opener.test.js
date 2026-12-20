@@ -272,7 +272,7 @@ describe('OKF concept flows (document-opener)', () => {
   });
 
   // Review fix (2026-11-07): the ASCII \w sanitizer turned any non-Latin
-  // title into all-underscores — the UI ships 14 locales.
+  // title into all-underscores — the UI ships 12 locales.
   it('downloadOkfConcept keeps non-Latin titles readable in the filename', async () => {
     conceptService.get.mockResolvedValueOnce({ frontmatter: { title: '采购指南' }, body: '# Body' });
     URL.createObjectURL = jest.fn(() => 'blob:dl');

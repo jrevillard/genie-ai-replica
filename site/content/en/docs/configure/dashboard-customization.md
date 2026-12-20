@@ -227,7 +227,7 @@ if the tab should be ready before the user clicks it.
 
 ### Step 5 — translate the labels
 
-Add entries to all 14 locale files under
+Add entries to all 12 locale files under
 `components/gov-chat-frontend/src/i18n/locales/`:
 
 ```javascript
@@ -269,7 +269,7 @@ For local dev with hot reload see [Local development workflow](#local-developmen
 Reversing the recipe: remove (in order) the data loader branch in
 `loadDataForTab`, the content block inside `DsTabs`, the entry in the
 `tabs` array, and the sidebar nav-link. Then delete the i18n keys from all
-14 locale files.
+12 locale files.
 
 If the tab has a backend dependency (for example the Query Inspector tab
 calls `/api/admin/queries/inspect/*` endpoints), audit call sites of those

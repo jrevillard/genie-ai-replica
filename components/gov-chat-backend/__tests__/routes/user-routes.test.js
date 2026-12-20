@@ -197,7 +197,8 @@ describe('GET /api/me', () => {
     const response = await authGet('/api/me');
 
     expect(response.status).toBe(500);
-    expect(response.body.message).toBe('DB error');
+    // The raw message stays in the catch's log line, never in the body.
+    expect(response.body.message).toBe('Internal server error');
   });
 });
 
@@ -466,6 +467,8 @@ describe('PUT /api/me', () => {
 
     expect(response.status).toBe(500);
     expect(response.body.success).toBe(false);
+    // The raw message stays in the catch's log line, never in the body.
+    expect(response.body.message).toBe('Internal server error');
   });
 
   it('should return 404 when user not found', async () => {
@@ -477,6 +480,7 @@ describe('PUT /api/me', () => {
 
     expect(response.status).toBe(404);
     expect(response.body.success).toBe(false);
+    expect(response.body.message).toContain('not found');
   });
 
   it('should return 403 when forbidden', async () => {
@@ -488,6 +492,7 @@ describe('PUT /api/me', () => {
 
     expect(response.status).toBe(403);
     expect(response.body.success).toBe(false);
+    expect(response.body.message).toBe('Forbidden');
   });
 });
 

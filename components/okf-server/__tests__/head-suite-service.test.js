@@ -3053,6 +3053,109 @@ describe('beginRunSuite — async run lifecycle (1-8g-v/w)', () => {
     expect(stored.error.code).toBe('RUN_INTERRUPTED');
   });
 
+  /** A running doc whose lease aged: the in-process map is the truth then. */
+  function markStaleLease(runKey) {
+    __mockDb._stores.okf_head_test_runs[runKey].liveness = {
+      instance: 'other-replica-host',
+      at: LEASE_AT_STALE()
+    };
+  }
+
+  /** Program the two sweep legs' reads; returns the previous implementation. */
+  function programSweepReads({ run = [], explain = [] }) {
+    const prev = __mockDb.query.getMockImplementation();
+    __mockDb.query.mockImplementation(async (aql, vars) => {
+      if (RUN_LEG.test(aql)) return { all: async () => run };
+      if (EXPLAIN_LEG.test(aql)) return { all: async () => explain };
+      return prev ? prev(aql, vars) : { all: async () => [] };
+    });
+    return prev;
+  }
+
+  function restoreQueryMock(prev) {
+    __mockDb.query.mockImplementation(prev || (() => Promise.resolve({ all: async () => [] })));
+  }
+
+  it('#2701 — each sweep leg consults its OWN in-flight map (a live run is never reaped)', async () => {
+    // The two legs write the SAME error code, so a reaped doc cannot say
+    // which leg consumed it: swapping the legs in the boot sweep kept every
+    // test green. The discriminating effect is the MAP each leg consults.
+    // The in-process map is the truth when the doc-borne lease is stale
+    // (heartbeat lag): the run is alive HERE, the lease just aged. A run
+    // leg reading the run rows and consulting the explain map finds no
+    // in-flight entry and reaps a live run.
+    const suite = await seedSuite({ positive: 1 });
+    // ONE gate for every row: the run's workers all wait on it, so the run
+    // stays in flight while the sweep runs.
+    let releaseRouting;
+    const routingGate = new Promise((resolve) => {
+      releaseRouting = resolve;
+    });
+    const prevRouting = headTestService.routingTest.getMockImplementation();
+    headTestService.routingTest.mockImplementation(() => routingGate.then(() => fakeResult(true, 0.5, 0)));
+    const { run_key, done } = await svc.beginRunSuite('me', suite._key, {});
+    markStaleLease(run_key);
+    const prev = programSweepReads({ run: [{ ...__mockDb._stores.okf_head_test_runs[run_key] }] });
+    try {
+      await svc.sweepInterruptedRuns();
+      expect(__mockDb._stores.okf_head_test_runs[run_key].status).toBe('running');
+    } finally {
+      restoreQueryMock(prev);
+      // The implementation is restored too: clearAllMocks clears calls, not
+      // implementations, so a leaked gate would answer every later test.
+      if (prevRouting) headTestService.routingTest.mockImplementation(prevRouting);
+      else headTestService.routingTest.mockReset();
+      releaseRouting();
+      // This run completes: a rejection here is a real failure, not noise.
+      await done;
+    }
+  });
+
+  it('#2701 — the EXPLAIN leg consults its OWN in-flight map too (a live explain is never reaped)', async () => {
+    // The symmetric half of the pin above: the run leg alone would stay
+    // green if the explain leg read the run map.
+    const suite = await seedSuite({ positive: 1 });
+    await runHandle().save({
+      _key: 'rPrior',
+      repo_id: 'me',
+      kind: 'run',
+      status: 'done',
+      suite_key: suite._key,
+      created_at: '2026-10-11T00:00:00.000Z',
+      payload: { results: [] }
+    });
+    // The explain work parks on its first query, so the explain map stays
+    // SET while the sweep runs.
+    let releaseExplain;
+    const explainGate = new Promise((resolve) => {
+      releaseExplain = resolve;
+    });
+    const prev = __mockDb.query.getMockImplementation();
+    __mockDb.query.mockImplementation(async (aql, vars) => {
+      // The work query is ANCHORED at its end, so it cannot be confused with
+      // begin's own query (which ends "RETURN r._key") however the two are
+      // ordered or reformatted.
+      if (/LIMIT 1\s+RETURN\s+r\s*$/.test(aql.trim())) {
+        await explainGate;
+        return { all: async () => [] };
+      }
+      if (aql.includes('RETURN r._key')) return { all: async () => [{ _key: 'rPrior' }] };
+      return prev ? prev(aql, vars) : { all: async () => [] };
+    });
+    const { run_key, done } = await svc.beginExplainFailures('me', suite._key, {});
+    markStaleLease(run_key);
+    programSweepReads({ explain: [{ ...__mockDb._stores.okf_head_test_runs[run_key] }] });
+    try {
+      await svc.sweepInterruptedRuns();
+      expect(__mockDb._stores.okf_head_test_runs[run_key].status).toBe('running');
+    } finally {
+      restoreQueryMock(prev);
+      releaseExplain();
+      // The parked work may fail once released: that is not this pin's subject.
+      await done.catch(() => {});
+    }
+  });
+
   it('#2373 — the run-poll lazy reap SKIPS a fresh-foreign-lease explain (the cross-replica fix on the read path)', async () => {
     const suite = await seedSuite({ positive: 1 });
     await seed2373Doc('xFreshForeign', { instance: 'other-replica-host', at: LEASE_AT_NOW() });

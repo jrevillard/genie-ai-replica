@@ -251,7 +251,7 @@ module.exports = (chatHistoryService) => {
       const conversation = await chatHistoryService.createConversation(conversationData);
 
       if (initialMessage) {
-        await chatHistoryService.addMessage({
+        const initial = await chatHistoryService.addMessage({
           conversationId: conversation._key,
           content: initialMessage,
           sender: 'user',
@@ -261,6 +261,10 @@ module.exports = (chatHistoryService) => {
         // message, not an empty conversation. The count comes from the write
         // above, not from a re-read the background stats touch would race.
         conversation.messageCount = (conversation.messageCount ?? 0) + 1;
+        // The stored first question's key: a retry of the first failed
+        // exchange deletes that saved half through it (the client never
+        // posted this message itself, so it has no other way to know it).
+        conversation.initialMessageId = initial._key;
       }
 
       res.status(201).json(conversation);
@@ -569,6 +573,60 @@ module.exports = (chatHistoryService) => {
       logger.error(`Error adding message to conversation ${req.params.conversationId}: ${error.message}`, {
         stack: error.stack
       });
+      next(error);
+    }
+  });
+
+  /**
+   * @swagger
+   * "/api/chat/conversations/{conversationId}/messages/{messageId}":
+   *   delete:
+   *     summary: Delete one saved message
+   *     description: >
+   *       Removes one saved message of the conversation (and the rows that hang
+   *       off it). Idempotent: an already-gone message answers deleted=false.
+   *       The caller must hold an edge on the conversation.
+   *     tags: [Chat History]
+   *     parameters:
+   *       - in: path
+   *         name: conversationId
+   *         required: true
+   *         schema:
+   *           type: string
+   *         description: ID of the conversation
+   *       - in: path
+   *         name: messageId
+   *         required: true
+   *         schema:
+   *           type: string
+   *         description: ID (key) of the message
+   *     responses:
+   *       200:
+   *         description: Deletion result (deleted is false when the message was already gone)
+   *       401:
+   *         description: Unauthorized
+   *       404:
+   *         description: Conversation not found, or the caller has no access to it
+   *       500:
+   *         description: Server error
+   */
+  router.delete('/conversations/:conversationId/messages/:messageId', async (req, res, next) => {
+    try {
+      const { conversationId, messageId } = req.params;
+
+      const userId = callerIdOr401(req, res);
+
+      if (userId === null) return;
+
+      logger.info(`Deleting message ${messageId} of conversation ${conversationId} for user ${userId}`);
+
+      const result = await chatHistoryService.deleteMessage(conversationId, messageId, req.user._key);
+      res.json(result);
+    } catch (error) {
+      logger.error(
+        `Error deleting message ${req.params.messageId} of conversation ${req.params.conversationId}:`,
+        error
+      );
       next(error);
     }
   });

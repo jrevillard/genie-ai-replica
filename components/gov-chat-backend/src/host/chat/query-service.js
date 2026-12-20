@@ -807,11 +807,15 @@ class QueryService {
    * request itself is invalid).
    *
    * @param {Object} authHeaders - {authorization: 'Bearer ...'} of the caller.
-   * @param {Object} opts - { queryId, sessionId, userId, correlationId } for
-   *   correlation + sticky. A caller that owns the correlation id (the
-   *   carrier generates one before the resolution, so its fail-closed catch
-   *   can still log it) passes it in; absent, one is generated here. The
-   *   sticky lookup binds the caller's userId with its sessionId.
+   * @param {Object} opts - { queryId, correlationId, queryData }. The first
+   *   two are the frame's fields for correlation; `queryData` is the
+   *   caller's validated request object, and it is the ONE home the sticky
+   *   binding reads `sessionId`/`userId` from (the carrier's shape) — a
+   *   per-field signature let a caller thread one without the other and
+   *   silently null-bind the lookup (#2082, #2874, #2974). A caller that
+   *   owns the correlation id (the carrier generates one before the
+   *   resolution, so its fail-closed catch can still log it) passes it in;
+   *   absent, one is generated here.
    * @returns {Promise<Object>} The posture:
    *   `{ available, mode, engaged, warnings, postureUnknown,
    *      postureFromLastKnownGood, authorizedGraphs, authz, stickyGraphs,
@@ -822,12 +826,18 @@ class QueryService {
    *   the client's last-known-good copy (the deployment's own mode, read at
    *   its last successful upstream read) rather than from a local default.
    */
-  async resolveFanoutPosture(authHeaders, { queryId, sessionId = null, userId = null, correlationId = null } = {}) {
+  async resolveFanoutPosture(authHeaders, { queryId, correlationId = null, queryData = {} } = {}) {
     // The legacy graph the GRAPH-injection rule prepends — one computation
     // for both returns of this resolution (and the one `_fanoutGraphSet`
     // reads back — the carrier's `_fanoutGraphSet` and the agent's
     // `_agentGraphSet` both derive from it).
     const legacyGraph = process.env.ARANGO_GRAPH_NAME || 'GRAPH';
+    // The sticky binding's two halves, read from the ONE validated object
+    // both entry points hold (the carrier's shape): a caller cannot thread
+    // one without the other, so the half-binding miss class (#2082, #2874)
+    // has no way back in.
+    const sessionId = queryData?.sessionId || null;
+    const userId = queryData?.userId || null;
     const bearer = authHeaders?.authorization;
     if (!bearer) {
       return {
@@ -895,19 +905,29 @@ class QueryService {
 
     // Per-call authz — only when the server engaged the fan-out (the carrier
     // is empty regardless when engaged is false).
-    // The sticky lookup (below) needs only engaged+sessionId and
+    // The sticky lookup (below) needs engaged+sessionId+userId and
     // is INDEPENDENT of the authz call, so both start together: one fewer
     // sequential ArangoDB round-trip per engaged chat query (review
-    // 2026-10-29).
+    // 2026-10-29). The userId is part of the gate because the lookup BINDS
+    // it: a session-only binding can never match a persisted query document
+    // (`q.userId == null`), so it would pay the indexed read for a set that
+    // is silently empty (#2973, the #2874 shape).
     let stickyGraphs = [];
-    const stickyPromise =
-      engaged && sessionId
-        ? this._loadStickyGraphs(sessionId, userId, queryId).catch((stickyErr) => {
-            // Sticky is an optimization — a lookup problem must never break the query.
-            logger.warn('QueryService.sticky_load_failed', { queryId, correlationId, error: stickyErr?.message });
-            return [];
-          })
-        : null;
+    const stickyBinding = engaged && sessionId && userId;
+    const stickyPromise = stickyBinding
+      ? this._loadStickyGraphs(sessionId, userId, queryId).catch((stickyErr) => {
+          // Sticky is an optimization — a lookup problem must never break the query.
+          logger.warn('QueryService.sticky_load_failed', { queryId, correlationId, error: stickyErr?.message });
+          return [];
+        })
+      : null;
+    if (engaged && sessionId && !stickyBinding) {
+      // The lookup binds the userId, so an incomplete binding is skipped
+      // instead of run against a set it can never match. Named, so an
+      // operator debugging a lost sticky set can tell a skip from an empty
+      // result (#2973).
+      logger.debug('QueryService.sticky_skipped_incomplete_binding', { queryId, correlationId });
+    }
 
     let authorizedGraphs = [];
     let authz = null;
@@ -1135,12 +1155,10 @@ class QueryService {
    */
   async _attachFanoutCarrier(opeaPayload, authHeaders, queryId, queryData = {}) {
     // #2082 review round — the caller's whole queryData rides in, so a new
-    // carrier-relevant field can never be half-threaded: the sessionId/userId
-    // the sticky lookup binds are read HERE, from the same validated object
-    // both entry points hold (the loose-optional signature let createQuery
+    // carrier-relevant field can never be half-threaded: it is handed whole
+    // to resolveFanoutPosture, whose sticky binding reads sessionId/userId
+    // from it in ONE home (the loose-optional signature let createQuery
     // miss the userId and silently kill non-stream sticky).
-    const sessionId = queryData?.sessionId || null;
-    const userId = queryData?.userId || null;
     const context = opeaPayload && opeaPayload.context;
     // single-message mode has no context object — nothing to carry.
     if (!context) {
@@ -1159,7 +1177,7 @@ class QueryService {
     // generating inside, so an early failure logged null).
     const correlationId = crypto.randomUUID();
     try {
-      const posture = await this.resolveFanoutPosture(authHeaders, { queryId, sessionId, userId, correlationId });
+      const posture = await this.resolveFanoutPosture(authHeaders, { queryId, correlationId, queryData });
       const { mode, engaged, warnings, postureUnknown, authorizedGraphs, stickyGraphs, legacyGraph } = posture;
 
       if (mode === 'hybrid' || mode === 'okf_only') {

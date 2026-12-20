@@ -136,6 +136,22 @@ describe('chatHistoryService', () => {
   // Messages
   // =========================================================================
   describe('Messages', () => {
+    describe('deleteMessage', () => {
+      it('deletes one saved message of the conversation', async () => {
+        mockDelete.mockResolvedValue({ data: { conversationId: 'conv-1', messageId: 'm-1', deleted: true } });
+
+        const result = await chatHistoryService.deleteMessage('conv-1', 'm-1');
+
+        expect(mockDelete).toHaveBeenCalledWith('/chat/conversations/conv-1/messages/m-1');
+        expect(result).toEqual({ conversationId: 'conv-1', messageId: 'm-1', deleted: true });
+      });
+
+      it('throws when the conversation or the message id is missing', async () => {
+        await expect(chatHistoryService.deleteMessage('', 'm-1')).rejects.toThrow('Conversation ID is required');
+        await expect(chatHistoryService.deleteMessage('conv-1', '')).rejects.toThrow('Message ID is required');
+      });
+    });
+
     describe('getConversationMessages', () => {
       it('fetches messages with default pagination', async () => {
         mockGet.mockResolvedValue({ data: { messages: [], pagination: { total: 0 } } });

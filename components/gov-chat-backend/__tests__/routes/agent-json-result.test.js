@@ -371,16 +371,19 @@ describe('POST /api/queries — the agentic success contract', () => {
 
     await postQuery();
 
-    // #2874: the posture resolution carries the persisted userId (the
-    // caller's iss_sub, the identity the queries doc carries) like the
-    // carrier path does — a null binding can never match a persisted query
-    // document, and the sticky leg would always report an empty set.
+    // #2874/#2974: the posture resolution receives the caller's validated
+    // queryData whole (the carrier's shape), carrying the persisted userId
+    // (the caller's iss_sub, the identity the queries doc carries) with the
+    // sessionId — a null binding can never match a persisted query document,
+    // and the sticky leg would always report an empty set.
     expect(queryService.resolveFanoutPosture).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({
         queryId: 'q1',
-        sessionId: 's1',
-        userId: 'http://localhost:8080/realms/genie#user-123'
+        queryData: expect.objectContaining({
+          sessionId: 's1',
+          userId: 'http://localhost:8080/realms/genie#user-123'
+        })
       })
     );
   });
@@ -1163,6 +1166,12 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
     );
   });
 
+  // The error the BFF's own abort really produces on the response stream:
+  // axios's CanceledError (the class itself, not a hand-built shape) — the
+  // identity the entry attributes a teardown by (#2970). A plain Error
+  // would be the transport's.
+  const bffAbortError = () => new (jest.requireActual('axios').CanceledError)();
+
   // The wall-clock-abort driver: one chunk trickles in, the deadline fires,
   // the leg is aborted — then `terminate` emits the stream's end-of-life
   // event (a real adapter errors an aborted socket; a destroyed one can
@@ -1194,7 +1203,10 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
   }
 
   it('a stream error after the headers arrived answers 504 too (the wall-clock bound)', async () => {
-    const response = await driveWallClockAbort((stream) => stream.emit('error', new Error('aborted')));
+    // The shape the BFF's own abort produces on the stream: axios's
+    // CanceledError. A different error identity is the transport's own
+    // failure and answers 502 (pinned by the concurrent-death test below).
+    const response = await driveWallClockAbort((stream) => stream.emit('error', bffAbortError()));
 
     expect(response.status).toBe(504);
     expect(response.body.error).toBe('AGENT_SERVICE_UNAVAILABLE');
@@ -1211,6 +1223,27 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
     // the latch keeps the fact that actually ended the run (the write is
     // the server-side patch — the tail update never runs).
     expect(collections.update).not.toHaveBeenCalled();
+    expect(relayPatch().relay_outcome).toBe('timed_out');
+  });
+
+  it('a transport death concurrent with the wall-clock abort keeps its own 502', async () => {
+    // The deadline aborted the leg and the socket died on its own in the
+    // same window: the abort flag is set, but the error is the transport's
+    // (ECONNRESET), not the BFF's CanceledError. It answers 502, the
+    // upstream failure, never the 504 a retry policy reads as a caller
+    // timeout (#2970).
+    const response = await driveWallClockAbort((stream) =>
+      stream.emit('error', Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }))
+    );
+
+    expect(response.status).toBe(502);
+    expect(response.body).toEqual({
+      error: 'AGENT_SERVICE_UNAVAILABLE',
+      message: 'the agent stream terminated'
+    });
+    expect(collections.update).not.toHaveBeenCalled();
+    // The relay outcome stays the deadline's: it fired first, and the
+    // one-shot latch is never overwritten by the later teardown.
     expect(relayPatch().relay_outcome).toBe('timed_out');
   });
 
@@ -1277,7 +1310,7 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
       // The bound still fires — the teardown window is not unbounded.
       jest.advanceTimersByTime(40000);
       expect(capturedSignal.aborted).toBe(true);
-      mockStream.emit('error', new Error('aborted'));
+      mockStream.emit('error', bffAbortError());
 
       const response = await responsePromise;
       expect(response.status).toBe(504);
@@ -1317,7 +1350,7 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
       // is in hand — the abort is not a timeout, and not a transport failure.
       jest.advanceTimersByTime(40000);
       expect(capturedSignal.aborted).toBe(true);
-      mockStream.emit('error', new Error('aborted'));
+      mockStream.emit('error', bffAbortError());
 
       const response = await responsePromise;
       expect(response.status).toBe(201);
@@ -1363,7 +1396,7 @@ describe('POST /api/queries — genuine failures keep the JSON error contract, t
       // The bound fires: the teardown window is not unbounded.
       jest.advanceTimersByTime(40000);
       expect(capturedSignal.aborted).toBe(true);
-      mockStream.emit('error', new Error('aborted'));
+      mockStream.emit('error', bffAbortError());
 
       const response = await responsePromise;
       expect(response.status).toBe(201);

@@ -37,7 +37,12 @@ jest.mock('axios', () => ({
 
 const piiService = require('../services/pii-service');
 const runLease = require('../src/host/http/lib/run-lease');
-const { requireCandidateFilter, requireLeasePayload, requireLeasePredicate } = require('./mocks/lease-predicate');
+const {
+  requireCandidateFilter,
+  requireLeasePayload,
+  requireLeasePredicate,
+  runningLeaseLocator
+} = require('./mocks/lease-predicate');
 const conceptMetaService = require('../services/concept-meta-service');
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
 
@@ -406,12 +411,14 @@ describe('repo-wide CONCEPT PII rescan (the pii_state=error unblock)', () => {
     // regression behind a green count.
     /**
      * The sweep's own shape: the statement that filters the running scans
-     * and updates them. The lease heartbeat's statements touch the same
-     * collection, and the failure vocabulary is outside the contract.
+     * AND judges them by the lease. Located by its CLAUSES, not by needles
+     * on the raw text: a future statement that merely mentions a status and
+     * updates something else (a progress write, a remediation backfill)
+     * would pass a needle check and then be contract-checked as the sweep.
+     * The lease heartbeat's statements touch the same collection but state
+     * no running-status filter.
      */
-    function isSweepStatement(text) {
-      return text.includes('d.status') && text.includes('UPDATE');
-    }
+    const { test: isSweepStatement } = runningLeaseLocator('d.liveness');
 
     function programLeaseAwareSweep() {
       mockDb.query.mockImplementation(async (q, bind) => {
@@ -437,6 +444,11 @@ describe('repo-wide CONCEPT PII rescan (the pii_state=error unblock)', () => {
           'boot sweep'
         );
         requireLeasePayload(text, 'liveness', 'null', 'boot sweep');
+        // The TERMINAL status the sweep writes is the reap's effect: the
+        // mock below models it, so an unpinned payload let the mock model a
+        // statement that writes another state (mutation: 'error' kept every
+        // test green).
+        requireLeasePayload(text, 'status', "'failed'", 'boot sweep');
         const staleBefore = Date.parse(bind.staleBefore);
         const scans = Object.values(mockDb._stores.okf_pii_scan_runs || {});
         const reaped = [];

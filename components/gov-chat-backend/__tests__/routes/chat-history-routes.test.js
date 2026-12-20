@@ -40,6 +40,7 @@ jest.mock('../../src/host/chat/history/chat-history-service', () => {
     deleteConversation: jest.fn(),
     getConversationMessages: jest.fn(),
     addMessage: jest.fn(),
+    deleteMessage: jest.fn(),
     markMessagesAsRead: jest.fn(),
     findMessagesForQuery: jest.fn(),
     findOriginatingQuery: jest.fn(),
@@ -204,6 +205,10 @@ describe('Auth guard (DW-119)', () => {
     );
     // The client renders this body: a stored message must not read as empty.
     expect(response.body.messageCount).toBe(1);
+    // The stored first question's key rides the response: the client never
+    // posted that message itself, so a retry of the first failed exchange
+    // deletes its saved half through this id.
+    expect(response.body.initialMessageId).toBe('m-1');
   });
 
   it('should return 401 on GET /api/chat/folders without token', async () => {
@@ -288,6 +293,30 @@ describe('POST /api/chat/conversations/:conversationId/messages', () => {
 
     expect(response.status).toBe(404);
     expect(chatHistoryService.addMessage).not.toHaveBeenCalled();
+  });
+});
+
+// ============================================================
+// DELETE /api/chat/conversations/:conversationId/messages/:messageId
+// ============================================================
+describe('DELETE /api/chat/conversations/:conversationId/messages/:messageId', () => {
+  it('deletes one message for a caller with an edge on the conversation', async () => {
+    chatHistoryService.deleteMessage.mockResolvedValue({ conversationId: 'conv-1', messageId: 'm-1', deleted: true });
+
+    const response = await authDelete('/api/chat/conversations/conv-1/messages/m-1');
+
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ conversationId: 'conv-1', messageId: 'm-1', deleted: true });
+    expect(chatHistoryService.deleteMessage).toHaveBeenCalledWith('conv-1', 'm-1', mockUser._key);
+  });
+
+  it('answers 404 and deletes nothing when the caller has no edge', async () => {
+    const { NotFoundError } = require('../../src/domain/errors');
+    chatHistoryService.deleteMessage.mockRejectedValue(new NotFoundError('Conversation conv-1 not found'));
+
+    const response = await authDelete('/api/chat/conversations/conv-1/messages/m-1');
+
+    expect(response.status).toBe(404);
   });
 });
 
@@ -1192,5 +1221,37 @@ describe('global error middleware: statusCode-carrying faults', () => {
       error: 'vl_unreachable',
       message: 'VictoriaLogs is currently unreachable'
     });
+  });
+
+  it('a generic fault answers the masked 500 sentence, and only development exposes its message', async () => {
+    chatHistoryService.getConversation.mockRejectedValue(new Error('secret details'));
+    const origEnv = process.env.NODE_ENV;
+    try {
+      process.env.NODE_ENV = 'production';
+      const production = await authGet('/api/chat/conversations/conv-1');
+      expect(production.status).toBe(500);
+      expect(production.body).toEqual({ message: 'An unexpected error occurred' });
+
+      process.env.NODE_ENV = 'development';
+      const development = await authGet('/api/chat/conversations/conv-1');
+      expect(development.status).toBe(500);
+      expect(development.body).toEqual({ message: 'An unexpected error occurred', error: 'secret details' });
+      // The response masks the text in production, but the log keeps the
+      // message and the stack: that payload is what an incident reads.
+      const { logger } = require('../../shared-lib');
+      expect(logger.error).toHaveBeenCalledWith(
+        expect.stringContaining('Error processing'),
+        expect.objectContaining({ error: 'secret details', stack: expect.any(String) })
+      );
+    } finally {
+      process.env.NODE_ENV = origEnv;
+    }
+  });
+
+  it('an unmatched route answers the terminal 404 handler', async () => {
+    const response = await request(app).get('/api/this-route-does-not-exist');
+
+    expect(response.status).toBe(404);
+    expect(response.body).toEqual({ message: 'Resource not found' });
   });
 });

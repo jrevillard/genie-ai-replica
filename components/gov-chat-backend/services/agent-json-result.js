@@ -75,6 +75,12 @@ class AgentJsonTurnError extends Error {
 const unavailable = (message, statusCode = 504) =>
   new AgentJsonTurnError(statusCode, { error: 'AGENT_SERVICE_UNAVAILABLE', message });
 
+// The error shapes the BFF's OWN abort produces on the response stream:
+// axios's CanceledError (the http adapter emits it when the signal fires)
+// or a native AbortError. Anything else is the transport's own failure,
+// whatever the abort flag says (#2970).
+const isOwnAbort = (error) => error?.name === 'AbortError' || error?.name === 'CanceledError';
+
 /**
  * The V05-derived abstention overlay — a small pure function over the
  * verdict, so a later change that surfaces abstention on the streaming path
@@ -213,15 +219,14 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
   try {
     const posture = await queryService.resolveFanoutPosture(headers, {
       queryId,
-      sessionId: queryData.sessionId ?? null,
-      // The caller's identity rides the resolution like the carrier path's
-      // does (#2874): the sticky lookup binds the sessionId WITH the userId,
-      // and a null binding can never match a persisted query document.
-      // The binding is preparatory: the agent CallerContext does not consume
-      // posture.stickyGraphs yet (attaching sticky to the agent scope is a
-      // decision owned agent-side) — the threading keeps the resolution
-      // honest without changing the cost.
-      userId: queryData.userId ?? null
+      // The caller's validated request rides whole (the carrier's shape):
+      // the sticky binding reads the sessionId WITH the userId from it, and
+      // a null binding can never match a persisted query document (#2874,
+      // #2974). The binding is preparatory: the agent CallerContext does
+      // not consume posture.stickyGraphs yet (attaching sticky to the agent
+      // scope is a decision owned agent-side) — the threading keeps the
+      // resolution honest without changing the cost.
+      queryData
     });
     callerContext = queryService.buildAgentCallerContext(queryData, posture);
   } catch (error) {
@@ -514,8 +519,13 @@ async function runAgentJsonTurn({ queryService, queryData, queryId, headers, tar
     // caused (the deadline teardown of an answered run) is NOT one — the
     // flush still runs there, like the sibling's destroyed-stream ending.
     // Set BEFORE the answer-in-hand branch below, which returns without
-    // touching the failure slot.
-    if (!controller.signal.aborted) {
+    // touching the failure slot. Attributed by the ERROR's identity, not by
+    // the abort flag alone (#2970): the BFF's own teardown carries the
+    // abort shape (isOwnAbort), while a genuine transport death keeps its
+    // own code (ECONNRESET, EPIPE, ...) even when it lands in the same tick
+    // as the abort — keying on the flag alone answered it as the
+    // caller-attributed 504.
+    if (!controller.signal.aborted || !isOwnAbort(error)) {
       transportFailed = true;
     }
     if (failure) {

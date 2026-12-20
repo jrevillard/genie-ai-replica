@@ -1254,6 +1254,76 @@ function createConversationStore({ getDb }) {
           return messagesDeleted;
         }
       );
+    },
+
+    // ONE saved message leaves its conversation: the edges and rows that
+    // hang off it go with it, in the same transaction. The (conversation,
+    // message) pair is the guard — a message of another conversation is
+    // answered 0, never deleted.
+    async deleteMessageGraph(conversationId, messageId) {
+      const db = getDb();
+      const convKey = documentKey(conversationId);
+      const msgKey = documentKey(messageId);
+      const msgFullId = `messages/${msgKey}`;
+      return inTransaction(
+        db,
+        [COLLECTIONS.MESSAGES, COLLECTIONS.QUERY_MESSAGES, COLLECTIONS.CONVERSATION_FILES, COLLECTIONS.CONVERSATIONS],
+        async (trx) => {
+          // The (conversation, message) pair is the guard AND the removal, in
+          // one statement: a message of another conversation removes nothing.
+          const removed = await trx.step(async () => {
+            const cursor = await db.query(aql`
+              FOR msg IN messages
+                FILTER msg._key == ${msgKey} AND msg.conversationId == ${convKey}
+                REMOVE msg IN messages
+                RETURN OLD._key
+            `);
+            return cursor.next();
+          });
+          if (!removed) return 0;
+
+          await trx.step(() =>
+            db.query(aql`
+              FOR edge IN queryMessages
+                FILTER edge._to == ${msgFullId}
+                REMOVE edge IN queryMessages
+            `)
+          );
+          // The snapshot rows carry the message id as the service stored it
+          // (the bare key today); the full id stays accepted for a legacy row.
+          await trx.step(() =>
+            db.query(aql`
+              FOR doc IN conversationFiles
+                FILTER doc.messageId IN ${[msgKey, msgFullId]}
+                REMOVE doc IN conversationFiles
+            `)
+          );
+          // The stats projection follows the append: the count is
+          // decremented, and lastMessage is re-derived from the remaining
+          // messages so the preview and the search snippet cannot name a
+          // message that no longer exists. The remaining content is stored
+          // in FULL (the append's snippet rule lives in the service and is
+          // not duplicated here); the empty string is the no-message truth.
+          await trx.step(() =>
+            db.query(aql`
+              FOR doc IN conversations
+                FILTER doc._key == ${convKey}
+                LET lastContent = (
+                  FOR msg IN messages
+                    FILTER msg.conversationId == ${convKey}
+                    SORT msg.sequence DESC
+                    LIMIT 1
+                    RETURN msg.content
+                )
+                UPDATE doc WITH {
+                  messageCount: doc.messageCount > 0 ? doc.messageCount - 1 : 0,
+                  lastMessage: LENGTH(lastContent) > 0 ? lastContent[0] : ''
+                } IN conversations
+            `)
+          );
+          return 1;
+        }
+      );
     }
   };
 }

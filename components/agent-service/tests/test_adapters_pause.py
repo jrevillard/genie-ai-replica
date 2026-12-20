@@ -311,6 +311,18 @@ def test_a_driver_failure_at_consume_is_the_store_outage():
         asyncio.run(_store(db).consume(PAUSE_ID, NONCE))
 
 
+def test_a_cursorless_answer_at_consume_is_the_store_outage():
+    """A driver that answers None instead of a cursor (a future driver, a
+    double) is the store's outage, never a bare TypeError escaping the
+    classifier."""
+    db = FakeDb()
+    store = _store(db)
+    asyncio.run(store.save(_record()))
+    db.aql.execute = lambda *args, **kwargs: None
+    with pytest.raises(PauseUnavailable):
+        asyncio.run(store.consume(PAUSE_ID, NONCE))
+
+
 # ---------------------------------------------------------------------
 # unconsume: the cancellation re-arm (ADR-017 D3, one conditional flip)
 # ---------------------------------------------------------------------

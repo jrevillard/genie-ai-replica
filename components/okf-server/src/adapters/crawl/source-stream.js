@@ -17,6 +17,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { assertPort } = require('../../domain/port-check');
+const { PORT_MEMBERS: STREAM_MEMBERS } = require('../../ports/crawl-source-stream');
 
 function createCrawlSourceStream({ authedAxios, config }) {
   const streamApi = {
@@ -117,13 +118,7 @@ function createCrawlSourceStream({ authedAxios, config }) {
       await fs.promises.unlink(tmpPath).catch(() => {});
     }
   };
-  assertPort(streamApi, 'crawl-source-stream', [
-    'open',
-    'downloadToTempFile',
-    'iteratePages',
-    'readFile',
-    'unlinkQuiet'
-  ]);
+  assertPort(streamApi, 'crawl-source-stream', STREAM_MEMBERS);
   return streamApi;
 }
 

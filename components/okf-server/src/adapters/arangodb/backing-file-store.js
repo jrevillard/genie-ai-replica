@@ -9,6 +9,7 @@
 // services/arango-errors, same body, see the twin rule there).
 
 const { assertPort } = require('../../domain/port-check');
+const { PORT_MEMBERS } = require('../../ports/backing-file-store.js');
 const { fetchDocOrNull } = require('./absence');
 
 const COLLECTION = 'okf_repositories';
@@ -83,14 +84,7 @@ function createBackingFileStore({ getDb }) {
       return updated ? updated.length : 0;
     }
   };
-  assertPort(store, 'backing-file-store', [
-    'listFilesByRepoId',
-    'listFilesByOkfRepoId',
-    'fetchRepoDoc',
-    'findFileById',
-    'otherLiveRepo',
-    'clearOkfRepoStamp'
-  ]);
+  assertPort(store, 'backing-file-store', PORT_MEMBERS);
   return store;
 }
 

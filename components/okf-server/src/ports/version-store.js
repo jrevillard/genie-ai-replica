@@ -59,4 +59,17 @@
  * {absent:true} (best-effort by contract); a real fault THROWS. */
 // updateManifest(key, patch)
 
-module.exports = {};
+const PORT_MEMBERS = [
+  'fetchRepoDoc',
+  'fetchCurrentFingerprintRows',
+  'fetchManifest',
+  'hasPendingBundles',
+  'snapshotConcepts',
+  'collectLedgerRows',
+  'saveManifest',
+  'bumpRepoCounter',
+  'listManifests',
+  'updateManifest'
+];
+
+module.exports = { PORT_MEMBERS };

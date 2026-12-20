@@ -21,17 +21,7 @@
 
 const { assertPort } = require('../port-check');
 
-const PORT_MEMBERS = [
-  'listCollectionNames',
-  'createCollection',
-  'collectionIndexes',
-  'ensureIndex',
-  'getRepoById',
-  'sampleConceptsByLabel',
-  'updateRepoField',
-  'readRepoFrontmatter',
-  'queryRetiredFrontmatterRows'
-];
+const { PORT_MEMBERS } = require('../../ports/frontmatter-store.js');
 
 // ---------- Constants ----------
 // Story 1.7 (2026-10-08, supersedes the Story 1.6 dedicated collection):

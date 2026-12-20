@@ -21,38 +21,7 @@
 
 const { assertPort } = require('../port-check');
 
-const PORT_MEMBERS = [
-  'findConceptDoc',
-  'updateRow',
-  'saveRow',
-  'removeRow',
-  'getRepoDoc',
-  'requeueRepoForRedrain',
-  'requeueFailedForReingest',
-  'stampRepoGraphName',
-  'listConceptsMetaAll',
-  'countRepoConcepts',
-  'listConceptsMetaPage',
-  'ensureTreeIndex',
-  'collectionExists',
-  'conceptTreePage',
-  'getConceptMetaFromAnyRepo',
-  'listReposForConcept',
-  'purgeConceptIngestionLogs',
-  'conceptIdsExist',
-  'listOverCeilingCount',
-  'listOverCeilingOffenders',
-  'countByIndexStatus',
-  'repoLinkSummary',
-  'repoLinkRows',
-  'metaRowsForManifest',
-  'repoIdentFields',
-  'readManifestRow',
-  'updateManifestSummary',
-  'saveManifest',
-  'listManifests',
-  'listRepoMetaRows'
-];
+const { PORT_MEMBERS } = require('../../ports/concept-meta-store.js');
 
 // THE canonical drain-claim reset (the #1020 contract, one spelling instead
 // of four): a row whose CONTENT changed must be CLAIMABLE NOW — a stale

@@ -51,4 +51,13 @@
  */
 // clearOkfRepoStamp(repoId, fileId)
 
-module.exports = {};
+const PORT_MEMBERS = [
+  'listFilesByRepoId',
+  'listFilesByOkfRepoId',
+  'fetchRepoDoc',
+  'findFileById',
+  'otherLiveRepo',
+  'clearOkfRepoStamp'
+];
+
+module.exports = { PORT_MEMBERS };

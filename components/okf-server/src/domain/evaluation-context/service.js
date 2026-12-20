@@ -14,16 +14,7 @@
 
 const { assertPort } = require('../port-check');
 
-const PORT_MEMBERS = [
-  'saveDoc',
-  'getDoc',
-  'replaceDoc',
-  'removeDoc',
-  'listDocs',
-  'headVersions',
-  'fetchRepoDocs',
-  'fetchBoundSuites'
-];
+const { PORT_MEMBERS } = require('../../ports/evaluation-context-store.js');
 
 const SUPERADMIN_REALM_ROLE = 'tools-admin';
 // The suite KINDS that can carry a context binding — minted by

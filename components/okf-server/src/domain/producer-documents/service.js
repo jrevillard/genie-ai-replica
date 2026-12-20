@@ -16,15 +16,7 @@
 
 const { assertPort } = require('../port-check');
 
-const PORT_MEMBERS = [
-  'patchConversionReturningOld',
-  'closeConversionIfOwned',
-  'patchConversion',
-  'fetchRepoDoc',
-  'repoDocExists',
-  'upsertSourceDocuments',
-  'fetchDuplicateContentRow'
-];
+const { PORT_MEMBERS } = require('../../ports/producer-documents-store.js');
 
 const MIN_SEGMENT_CHARS = 200; // smaller sections merge into the previous one
 

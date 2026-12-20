@@ -57,25 +57,8 @@ const {
 function createRepositoryService(deps) {
   const { store } = deps;
   const assertPort = require('../port-check').assertPort;
-  assertPort(store, 'repository-store', [
-    'findDoc',
-    'findByExample',
-    'insert',
-    'updateFields',
-    'removeDoc',
-    'listPage',
-    'catalogueMarker',
-    'metaCounts',
-    'conceptsByRepo',
-    'insertConceptMetaRow',
-    'purgeConceptMeta',
-    'removeStudioDraft',
-    'nameOf',
-    'ledgerRowsForRepo',
-    'ledgerRowsSince',
-    'repoNames',
-    'appendLedgerRows'
-  ]);
+  const { PORT_MEMBERS } = require('../../ports/repository-store.js');
+  assertPort(store, 'repository-store', PORT_MEMBERS);
 
   // MELT — OKF business operations counter (no-op when observability is off).
   const opsCounter = deps.meter.createCounter('okf_repo_operations_total', {

@@ -11,6 +11,7 @@
 
 const { aql } = require('arangojs');
 const { assertPort } = require('../../domain/port-check');
+const { PORT_MEMBERS } = require('../../ports/graph-retract-store.js');
 const { isArangoNotFound, isArangoCollectionNotFound, isGraphGone, fetchDocOrNull } = require('./absence');
 
 function createGraphRetractStore({ getDb }) {
@@ -110,16 +111,7 @@ function createGraphRetractStore({ getDb }) {
       return removed.length;
     }
   };
-  assertPort(store, 'graph-retract-store', [
-    'fetchRepoDoc',
-    'listGraphs',
-    'dropGraphCascade',
-    'dropCollection',
-    'removeMetaByRepo',
-    'removeFilesByRepo',
-    'removeVersionsByRepo',
-    'removeBundleManifestByKey'
-  ]);
+  assertPort(store, 'graph-retract-store', PORT_MEMBERS);
   return store;
 }
 

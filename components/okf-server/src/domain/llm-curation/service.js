@@ -1,5 +1,5 @@
 /**
- * services/llm-curation-service.js
+ * src/domain/llm-curation/service.js
  *
  * OKF import-time curation engine — Stage-1 fix D-B (issue #980) and the
  * autocorrect PROPOSE endpoint (D-L, issue #990). David's acceptance bar:

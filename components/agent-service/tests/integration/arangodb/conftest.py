@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """The real-ArangoDB scaffolding of the agent's store suites.
 
-The model is the fleet's (``test:backend-arango`` / ``test:okf-server-arango``):
-a service container runs the suites against a real engine, and the suites
-SKIP themselves without ``ARANGO_TEST_URL`` so a bare local run stays green.
-The CI job refuses a run where everything skipped (its report check).
+The model is the fleet's (the shared ``test:integration`` job and its
+``tests/integration-helpers/`` scaffolding): a service container runs the
+suites against a real engine, and the suites SKIP themselves without
+``ARANGO_TEST_URL`` so a bare local run stays green. The CI job refuses a run
+where everything skipped (its report check).
 
 The database is a throwaway recreated per session and dropped at the end;
 the collections and TTL indexes are provisioned HERE from the migrate tier's
@@ -19,20 +20,16 @@ does not declare (they live in the script).
 import json
 import os
 import time
-import uuid
 from pathlib import Path
 
 import pytest
 
 from repo_layout import discover_repo_root
 
-# The throwaway database, UNIQUE per run: two integration runs against the
-# same server (two worktrees, a local run beside an agent) must not delete
-# each other's database on entry. Never the deployment's own name. A run
-# killed before its teardown leaves an orphan ``agent-integration-test-*``
-# database on a long-lived shared server - sweep those by hand (CI's service
-# containers are ephemeral, so CI is unaffected).
-ARANGO_TEST_DB = f"agent-integration-test-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+# The throwaway database: never the deployment's own name. The lifecycle is
+# the shared integration model (tests/integration-helpers/CLAUDE.md): a
+# checked stale-drop, a fresh create, a drop at the end.
+ARANGO_TEST_DB = "agent-integration-test"
 
 # The CI service container is RUNNING long before ArangoDB serves.
 WAIT_BUDGET_S = 120
@@ -115,6 +112,18 @@ def arango_db():
                     f"ArangoDB at {url} did not answer within {WAIT_BUDGET_S}s: {type(failure).__name__}: {failure}"
                 ) from failure
             time.sleep(1)
+    # Drop a database left behind by an interrupted run, CHECKED: only its
+    # absence is tolerated. A silently failed drop would surface later as an
+    # opaque duplicate error, and any create error is fatal by design.
+    from arango.exceptions import DatabaseDeleteError
+
+    try:
+        system.delete_database(ARANGO_TEST_DB)
+    except DatabaseDeleteError as failure:
+        if failure.http_code != 404:
+            raise RuntimeError(
+                f"dropping a stale {ARANGO_TEST_DB} failed (HTTP {failure.http_code}) - remove it by hand on {url}"
+            ) from failure
     system.create_database(ARANGO_TEST_DB)
     db = _connect(client, ARANGO_TEST_DB, user, password)
     _provision(db, collections, ttl_collections)

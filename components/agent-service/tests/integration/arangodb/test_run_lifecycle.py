@@ -13,7 +13,6 @@ import asyncio
 import time
 
 from agent.run_store import RunAudit, RunRecord
-from capabilities.adapters.arangodb.cursor import materialize
 from capabilities.adapters.arangodb.run_store import ArangoRunStore
 from capabilities.model import ToolCallRequest
 
@@ -66,11 +65,12 @@ def test_the_open_dispatch_finalize_finish_cycle_is_green(arango_db):
     )
     verdict = asyncio.run(store.verify_run_audit(RUN))
     assert verdict.ok, verdict.failures
-    rows = materialize(
-        arango_db.aql.execute(
+    rows = [
+        row
+        for row in arango_db.aql.execute(
             "FOR d IN agentToolAudit FILTER d.run_id == @run SORT d.rank RETURN d", bind_vars={"run": RUN}
         )
-    )
+    ]
     assert [row["outcome"] for row in rows] == ["ok", "error"]
     assert rows[1]["error_code"] == "TIMEOUT"
 

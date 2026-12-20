@@ -3054,14 +3054,14 @@ test:agent-service:
 # where everything skipped - a service that failed to start must never let the
 # job go green having run nothing.
 test:agent-service-arango:
-  stage: test
+  # After build, like the shared test:integration job: the agent's integration
+  # suites are real-service work, not unit work.
+  stage: e2e
   image: python:3.11-slim
   services:
-    # The same engine tag test:backend-arango runs: 3.12.4 is the last public
-    # 3.12 patch (arangodb/arangodb has no 3.12.14 tag), while the deployed
-    # engine is the mirrored library/arangodb:3.12.14 pinned by
-    # docker-compose.yaml and the chart (issue #2241).
-    - name: arangodb/arangodb:3.12.4
+    # The production pin, the same engine the shared test:integration job runs
+    # (docker-compose.yaml and the chart carry library/arangodb:3.12.14).
+    - name: library/arangodb:3.12.14
       alias: arangodb
       variables:
         ARANGO_NO_AUTH: "1"

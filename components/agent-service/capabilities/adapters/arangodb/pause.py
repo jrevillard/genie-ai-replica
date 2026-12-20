@@ -238,7 +238,6 @@ class ArangoPauseStore:
         does not declare is an error (ERR 1552) on the real engine, so each
         query gets exactly the variables it uses."""
         try:
-        try:
             rows = await asyncio.to_thread(self._db.aql.execute, query, bind_vars=bind_vars)
             # Iteration, never len: a count-less Cursor raises from __len__.
             # Inside the classifier on purpose: a page fetch can fail too,

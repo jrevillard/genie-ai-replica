@@ -343,5 +343,5 @@ class ArangoRunStore:
             matched = any(True for _ in rows)
         except Exception as failure:  # noqa: BLE001 - classified to the outage
             raise RunStoreUnavailable(f"the store {verb} failed: {type(failure).__name__}: {failure}") from failure
-        if not any(True for _ in rows):
+        if not matched:
             raise RunStoreUnavailable(f"the store {verb} matched nothing (the run record is absent)")

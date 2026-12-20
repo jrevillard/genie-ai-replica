@@ -312,6 +312,18 @@ describe('adaptiveChatCompletion', () => {
       expect(axios.post).toHaveBeenCalledTimes(2);
     });
 
+    test('a rung failing for a NON-timeout reason still propagates (#3033)', async () => {
+      nowSpy([0, 0, 800]);
+      axios.post
+        .mockResolvedValueOnce(ok('', { finish: 'length', reasoning: 200, completion: 201 }))
+        .mockRejectedValueOnce(Object.assign(new Error('socket hang up'), { code: 'ECONNRESET' }));
+      const body = { model: 'm', messages: [], max_tokens: 200 };
+      await expect(
+        adaptiveChatCompletion({ url: ENDPOINT, headers: HEADERS, body, timeoutMs: 5000, budgetMs: 5000 })
+      ).rejects.toMatchObject({ code: 'ECONNRESET' });
+      expect(axios.post).toHaveBeenCalledTimes(2);
+    });
+
     test('a negotiation retry below a usable attempt is refused, never posted (#3034)', async () => {
       nowSpy([0, 0, 4500]); // 500 ms left after the 400
       axios.post.mockRejectedValueOnce(err400("Unrecognized request argument: 'thinking'"));

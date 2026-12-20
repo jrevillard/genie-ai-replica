@@ -263,7 +263,8 @@ function createAdaptiveLlmCall({ post: transport, logger }) {
         // already in hand: its partial content feeds the caller's JSON-repair
         // or best-effort path, exactly as a declined rung left it before
         // #3033. Only a timeout is absorbed; any other transport failure
-        // still propagates.
+        // still propagates. `body.max_tokens` keeps the raised value: that
+        // IS what was last sent (the caller's error logging contract).
         if (!(e && (e.code === 'ECONNABORTED' || e.code === 'ETIMEDOUT'))) throw e;
         logger.warn('adaptive_llm.rung_timeout', { url, timeout_ms: timeout, budget_ms: budgetMs });
         break;

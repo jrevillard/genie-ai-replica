@@ -77,7 +77,7 @@ function harvestAuthedAxiosCallSites(dir, acc = []) {
       while ((m = re.exec(src)) !== null) {
         const line = src.slice(0, m.index).split('\n').length;
         const window = src.slice(m.index, m.index + 300);
-        acc.push({ file: path.relative(ROOT, full), line, url: window });
+        acc.push({ file: path.relative(ROOT, full).split(path.sep).join('/'), line, url: window });
       }
     }
   }

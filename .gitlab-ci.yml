@@ -305,8 +305,8 @@ workflow:
 # extends this template: the capped line lives here once, and dropping the
 # flags anywhere means editing this template — which the config-validator
 # contract suite sees (#1419) and which the template-usage pin forces per
-# job (#1670). test:backend-arango keeps its own (integration-shaped,
-# json-report) invocation and stays under the textual sweep.
+# job (#1670). test:integration keeps its own (integration-shaped,
+# json-report) invocations and stays under the textual sweep.
 .test_capped_jest:
   extends: .test_node
   script:
@@ -5202,308 +5202,6 @@ test:backend:
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
       when: on_success
 
-# The husk report script (scripts/report-husk-user-docs.js) decides which
-# user documents the deletion wave removes. The unit suite pins the AQL
-# TEMPLATE's substrings and the JS predicate — but a template edit that
-# keeps its substrings, or a constant edit BOTH sides share, passes it
-# green while the query selects the wrong documents (issue #1501). This job
-# runs that AQL against a REAL ArangoDB.
-#
-# The service container is a throwaway on the runner's private network:
-# ARANGO_NO_AUTH gives it no credentials (there is nothing to protect — it
-# is discarded with the job) and the suite creates and drops its OWN
-# database, so no application database is ever touched.
-test:backend-arango:
-  extends: .test_node
-  services:
-    # The engine version TRACKS the production pin (docker-compose.yaml and
-    # components/arangodb/compose.yaml): the gate proves the AQL against
-    # the engine that will run it, so a production bump must bump this tag
-    # too — the two production pin files are in the changes filter below.
-    - name: library/arangodb:3.12.14
-      alias: arangodb
-      variables:
-        ARANGO_NO_AUTH: "1"
-  variables:
-    ARANGO_TEST_URL: "http://arangodb:8529"
-    ARANGO_TEST_USER: "root"
-    # The script's own operator gate requires a password; this database
-    # ignores it (ARANGO_NO_AUTH above).
-    ARANGO_TEST_PASSWORD: "ci-husk-gate-placeholder"
-    # jest-junit's env options override the package.json ones: the report
-    # of THIS job must not overwrite the backend suite's report name.
-    JEST_JUNIT_OUTPUT_NAME: "jest-integration-arango.xml"
-  before_script:
-    # Only the backend's node_modules: the husk gate loads the script and
-    # the driver; the tree suite's virtual shared-lib mock intercepts the
-    # service's '../shared-lib' require (same resolved path as the mock's
-    # '../../shared-lib'), so no real shared/lib dependency is exercised
-    # in this job — that coupling lives in the Docker runtime image (see
-    # components/CLAUDE.md), not here.
-    - cd "$CI_PROJECT_DIR/components/gov-chat-backend" && npm ci
-  script:
-    # before_script and script share one shell; this pins the cwd of the
-    # script section explicitly instead of depending on that.
-    - cd "$CI_PROJECT_DIR/components/gov-chat-backend"
-    - mkdir -p reports
-    # The whole integration directory: the husk gate, the sibling tree suite,
-    # the dashboard aggregate suite and the provisioning lookups suite, plus
-    # (#2909) the Keycloak and Redis connector suites — the latter two skip
-    # without their URL variables but share the lifecycle discipline (the
-    # checked stale-drop) and the same wait-for-server safety.
-    # Capped like every other jest invocation (the worker-memory contract):
-    # the directory's files run in the two workers the cap allows — a worker
-    # whose heap crosses --workerIdleMemoryLimit is recycled, so the file
-    # count does not raise the cap.
-    - npx jest __tests__/integration --maxWorkers=2 --workerIdleMemoryLimit=500MB --json --outputFile=reports/jest-integration-arango.json
-    # The suites SKIP themselves when ARANGO_TEST_URL is unset: a job that
-    # lost the variable would go green having run nothing. LOAD-BEARING
-    # ASSUMPTION: every file in the directory gates itself the same way —
-    # a self-running (non-skipping) file would satisfy this count without
-    # any ArangoDB-backed test. The JSON report says how many tests ran.
-    - node -e "const r = require('./reports/jest-integration-arango.json'); if (!r.numPassedTests) { console.error('no ArangoDB-backed test ran (' + r.numPassedTests + ' passed) — the suites were skipped'); process.exit(1); }"
-  artifacts:
-    when: always
-    expire_in: *retention_short
-    reports:
-      junit: components/gov-chat-backend/reports/jest-integration-arango.xml
-  rules:
-    # MR pipelines: the gate matters when the script, its suites, the driver
-    # version, the engine pin or the job itself changes — and when the
-    # service whose queries a suite proves changes: the dashboard suite
-    # reads analytics-service.js's AQL, the provisioning suite reads
-    # user-provisioning-service.js's AQL and the tree suite reads
-    # service-category-service.js's AQL, so an edit to any of those files must
-    # run the gate. The suites' own stubs count too: they carry the shape the
-    # suites assert, so an edit to one of them must run the gate as well.
-    # MRs touching none of these skip it.
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-      changes:
-        - "components/gov-chat-backend/scripts/report-husk-user-docs.js"
-        - "components/gov-chat-backend/__tests__/integration/**/*"
-        # The AQL this gate exercises now lives here too.
-        - "components/gov-chat-backend/src/adapters/arangodb/**/*"
-        - "components/gov-chat-backend/src/host/catalog/service-category-service.js"
-        - "components/gov-chat-backend/src/host/admin/analytics-service.js"
-        - "components/gov-chat-backend/src/host/identity/user-provisioning-service.js"
-        - "components/gov-chat-backend/__tests__/mocks/**/*"
-        - "components/gov-chat-backend/package.json"
-        - "components/gov-chat-backend/package-lock.json"
-        - "docker-compose.yaml"
-        - "components/arangodb/compose.yaml"
-        - ".gitlab-ci.yml"
-      when: on_success
-    # Branch pipelines (main / release/*): run it on every push, like every
-    # sibling test job — the AQL that decides what the deletion wave
-    # removes must be green on the ref that ships it, whatever moved.
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
-      when: on_success
-
-# The BFF's Keycloak connector (the admin DELETE of the GDPR erasure and the
-# self-service Account API update, #2909) is only unit-tested against a
-# mocked fetch. This job runs the real-Keycloak suite against a REAL Keycloak
-# and a REAL ArangoDB: the deleteUser boundary is the real erasure flow, so
-# both services ride along. The suite bootstraps its own throwaway realm
-# (checked stale-drop, dropped after) mirroring the production
-# genie-proxy-client shape — including the KC 26.x `kc-admin-api` default
-# client scope WITHOUT which every admin call from a custom service client
-# answers 401 (measured live on 26.8.2; see configs/keycloak/genie-realm.yaml).
-# The image is the compose pin: a production bump must bump this tag too.
-test:backend-keycloak:
-  extends: .test_node
-  services:
-    - name: quay.io/keycloak/keycloak:26.8.2
-      alias: keycloak
-      # Dev-mode boot: no database provisioning needed for a throwaway
-      # server that dies with the job.
-      command: ["start-dev"]
-      variables:
-        KC_BOOTSTRAP_ADMIN_USERNAME: "admin"
-        # Anchored: the job's KEYCLOAK_TEST_ADMIN_PASSWORD below must stay
-        # the same literal, or the master-token mint fails the suite.
-        KC_BOOTSTRAP_ADMIN_PASSWORD: &kc_bootstrap_pw "ci-keycloak-placeholder"
-        KC_HTTP_RELATIVE_PATH: "/auth"
-    - name: arangodb/arangodb:3.12.14
-      alias: arangodb
-      variables:
-        ARANGO_NO_AUTH: "1"
-  variables:
-    # The full base URL, exactly what the service's KEYCLOAK_URL carries in
-    # a deployment with the /auth path prefix — the suite is realm-relative
-    # on top of it either way.
-    KEYCLOAK_TEST_URL: "http://keycloak:8080/auth"
-    KEYCLOAK_TEST_ADMIN_USER: "admin"
-    KEYCLOAK_TEST_ADMIN_PASSWORD: *kc_bootstrap_pw
-    ARANGO_TEST_URL: "http://arangodb:8529"
-    ARANGO_TEST_USER: "root"
-    ARANGO_TEST_PASSWORD: "ci-husk-gate-placeholder"
-    JEST_JUNIT_OUTPUT_NAME: "jest-integration-keycloak.xml"
-  before_script:
-    # The REAL shared-lib barrel is exercised here (the suite re-exports the
-    # real minter and tombstone), unlike test:backend-arango whose tree suite
-    # dodges it with a virtual mock — so shared/lib's own dependencies must
-    # be installed first (the CI install order, see .claude/rules/TESTING.md).
-    - cd "$CI_PROJECT_DIR/components/shared/lib" && npm ci
-    - cd "$CI_PROJECT_DIR/components/gov-chat-backend" && npm ci
-  script:
-    - cd "$CI_PROJECT_DIR/components/gov-chat-backend"
-    - mkdir -p reports
-    - npx jest --testPathPatterns "integration/keycloak-admin-api" --maxWorkers=2 --workerIdleMemoryLimit=500MB --json --outputFile=reports/jest-integration-keycloak.json
-    # The suite SKIPs itself when KEYCLOAK_TEST_URL is unset: a job that
-    # lost the variable would go green having run nothing.
-    - node -e "const r = require('./reports/jest-integration-keycloak.json'); if (!r.numPassedTests) { console.error('no Keycloak-backed test ran (' + r.numPassedTests + ' passed) — the suite was skipped'); process.exit(1); }"
-  artifacts:
-    when: always
-    expire_in: *retention_short
-    reports:
-      junit: components/gov-chat-backend/reports/jest-integration-keycloak.xml
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-      changes:
-        - "components/gov-chat-backend/src/host/identity/**/*"
-        - "components/gov-chat-backend/src/adapters/arangodb/**/*"
-        # The file store the erasure flow wires for its uploads cleanup.
-        - "components/gov-chat-backend/src/adapters/local-fs/**/*"
-        # The JIT whitelist whose shape updateOwnProfile forwards.
-        - "components/gov-chat-backend/src/domain/user/**/*"
-        # Its own suite file (the arango job keeps the whole-directory glob;
-        # this job needs only its own suite self-triggering) and the shared
-        # helpers it imports.
-        - "components/gov-chat-backend/__tests__/integration/keycloak-admin-api.test.js"
-        - "components/gov-chat-backend/__tests__/integration/helpers/**/*"
-        # The suite virtual-mocks the shared ioredis stub; the arango job
-        # carries the same glob.
-        - "components/gov-chat-backend/__tests__/mocks/**/*"
-        - "configs/keycloak/**/*"
-        - "components/shared/**/*"
-        - "components/gov-chat-backend/package.json"
-        - "components/gov-chat-backend/package-lock.json"
-        - "docker-compose.yaml"
-        - ".gitlab-ci.yml"
-      when: on_success
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
-      when: on_success
-
-test:docrepo-dataprep:
-  extends: .test_node
-  variables:
-    # The suite's gate: presence runs it, absence self-skips. The value IS
-    # the address the strict stub binds — port 0 = an ephemeral loopback
-    # port, so co-scheduled runs never collide on a fixed one.
-    DATAPREP_TEST_URL: "http://127.0.0.1:0"
-    # jest-junit's env options override the jest.config.js ones: the report
-    # of THIS job must not overwrite the doc-repo suite's report name.
-    JEST_JUNIT_OUTPUT_NAME: "jest-integration-dataprep.xml"
-  before_script:
-    # Only the doc-repo's node_modules: the suite stands in for the
-    # component's own storage services and loads the shared wire contracts
-    # through the mock barrel and the deep-mapped real files (see
-    # jest.config.js's moduleNameMapper) — no shared/lib install is
-    # exercised here; that coupling lives in the Docker runtime image (see
-    # components/CLAUDE.md).
-    - cd "$CI_PROJECT_DIR/components/document-repository" && npm ci
-  script:
-    # before_script and script share one shell; this pins the cwd of the
-    # script section explicitly instead of depending on that.
-    - cd "$CI_PROJECT_DIR/components/document-repository"
-    - mkdir -p reports
-    # One suite, one worker: the strict stub is IN-PROCESS (its per-test
-    # scripted answers — 429-then-200, the 409 idempotency guard, the
-    # alive/dead probe — are the behavior under test). Jest distributes
-    # FILES across workers, so the single file runs in one worker whatever
-    # the cap says; the invocation carries the same cap flags as every
-    # other capped jest invocation (the #1419 contract pins --maxWorkers=2
-    # and --workerIdleMemoryLimit=500MB). --coverage=false: this is a
-    # single-FILE run of a component whose jest.config.js collects coverage
-    # with global thresholds — the unloaded src files would report 0% and
-    # fail the threshold check on a run whose nine tests all passed
-    # (coverage belongs to test:doc-repo, which runs the whole tree).
-    - npx jest src/__tests__/integration/dataprep-client.test.js --maxWorkers=2 --workerIdleMemoryLimit=500MB --coverage=false --json --outputFile=reports/jest-integration-dataprep.json
-    # The suite SKIPS itself when DATAPREP_TEST_URL is unset: a job that
-    # lost the variable would go green having run nothing (the same
-    # anti-skip guard test:backend-arango carries).
-    - node -e "const r = require('./reports/jest-integration-dataprep.json'); if (!r.numPassedTests) { console.error('no dataprep-client test ran (' + r.numPassedTests + ' passed) — the suite was skipped'); process.exit(1); }"
-  artifacts:
-    when: always
-    expire_in: *retention_short
-    reports:
-      junit: components/document-repository/reports/jest-integration-dataprep.xml
-  rules:
-    # MR pipelines: the gate matters when the client code moves
-    # (fileController.js), when its config surface moves (appConfig.js),
-    # when the suite or its stub moves, when the shared wire contracts the
-    # client answers move (the producer pins them), or when the job itself
-    # changes. MRs touching none of these skip it.
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-      changes:
-        - "components/document-repository/src/controllers/fileController.js"
-        - "components/document-repository/src/config/appConfig.js"
-        - "components/document-repository/src/__tests__/integration/**/*"
-        - "components/document-repository/src/__tests__/mocks/**/*"
-        - "components/document-repository/src/__tests__/__mocks__/**/*"
-        - "components/document-repository/jest.config.js"
-        - "components/document-repository/babel.config.js"
-        # The whole shared/lib, not an enumeration: the suite loads these
-        # transitively (mock barrel re-exports, jest.config real mappings)
-        # and a per-file list silently skipped a newly required module.
-        - "components/shared/lib/**/*"
-        - "components/document-repository/package.json"
-        - "components/document-repository/package-lock.json"
-        - ".gitlab-ci.yml"
-      when: on_success
-    # Branch pipelines (main / release/*): run it on every push, like every
-    # sibling test job — the wire contract must stay green on the ref that
-    # ships it, whatever moved.
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
-      when: on_success
-
-# The BFF's Redis connector (the translation cache and the provisioning
-# invalidation pub/sub, wired in main.js) is only unit-tested against a
-# mocked ioredis. This job runs the real-Redis suite against a REAL Redis —
-# the resilience contract (no offline queue, bounded retries) and the
-# pub/sub delivery are exactly what a mock cannot prove (#2909). The image
-# is the compose pin: a production bump must bump this tag too.
-test:backend-redis:
-  extends: .test_node
-  services:
-    - name: redis:7.2-alpine
-      alias: redis
-  variables:
-    REDIS_TEST_URL: "redis://redis:6379"
-    JEST_JUNIT_OUTPUT_NAME: "jest-integration-redis.xml"
-  before_script:
-    - cd "$CI_PROJECT_DIR/components/gov-chat-backend" && npm ci
-  script:
-    - cd "$CI_PROJECT_DIR/components/gov-chat-backend"
-    - mkdir -p reports
-    - npx jest --testPathPatterns "integration/cache-client.redis" --maxWorkers=2 --workerIdleMemoryLimit=500MB --json --outputFile=reports/jest-integration-redis.json
-    # The suite SKIPs itself when REDIS_TEST_URL is unset: a job that lost
-    # the variable would go green having run nothing.
-    - node -e "const r = require('./reports/jest-integration-redis.json'); if (!r.numPassedTests) { console.error('no Redis-backed test ran (' + r.numPassedTests + ' passed) — the suite was skipped'); process.exit(1); }"
-  artifacts:
-    when: always
-    expire_in: *retention_short
-    reports:
-      junit: components/gov-chat-backend/reports/jest-integration-redis.xml
-  rules:
-    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
-      changes:
-        - "components/gov-chat-backend/src/adapters/redis/**/*"
-        - "components/gov-chat-backend/src/host/chat/translation-service.js"
-        - "components/gov-chat-backend/src/domain/translation/translation-cache-key.js"
-        # The invalidation publisher: the suite pins its channel, its
-        # payload shape and the delivery itself.
-        - "components/gov-chat-backend/src/host/identity/user-provisioning-service.js"
-        # Its own suite file (the arango job keeps the whole-directory glob).
-        - "components/gov-chat-backend/__tests__/integration/cache-client.redis.test.js"
-        - "components/gov-chat-backend/package.json"
-        - "components/gov-chat-backend/package-lock.json"
-        - "docker-compose.yaml"
-        - ".gitlab-ci.yml"
-      when: on_success
-    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
-      when: on_success
-
 test:frontend:
   extends: .test_capped_jest
   before_script:
@@ -5581,15 +5279,6 @@ test:okf-server:
       when: on_success
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
       when: on_success
-
-# The okf-server real-ArangoDB integration suites (the BFF's
-# test:backend-arango model): the adapter statements are proven against the
-# engine that will run them - the driver's bind rules, the two-slot DOCUMENT
-# bind and the lease's conditional writes are things a fake db cannot see.
-# The service container is a throwaway on the runner's private network
-# (ARANGO_NO_AUTH: nothing to protect, discarded with the job) and the suite
-# creates and drops its OWN database.
-
 
 # Resolves the doc-repo service image to a DIGEST for this pipeline.
 # `if-not-present` is the only pull policy the runner allows, so a warm cache
@@ -5674,22 +5363,37 @@ resolve:docrepo-image:
   rules: &docrepo_integration_rules
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
-        - "components/okf-server/src/adapters/**/*"
-        - "components/okf-server/src/ports/**/*"
-        - "components/okf-server/__tests__/integration/**/*"
-        - "components/okf-server/__tests__/adapters/keycloak-admin-real.test.js"
-        - "components/okf-server/__tests__/adapters/doc-repo-client-real.test.js"
-        - "components/okf-server/scripts/ci-bootstrap-docrepo.js"
-        # a doc-repo change rebuilds the candidate this job then tests
+        # Every component whose integration suites run in the job (the
+        # BFF connectors, okf-server, doc-repo) and everything they load:
+        # source, suites, helpers, mocks, package files, the realm config
+        # and the service pins. Broad on purpose: one job means one rule
+        # set, and a missed path is a suite that never runs.
+        - "components/gov-chat-backend/**/*"
         - "components/document-repository/**/*"
-        - "components/okf-server/package.json"
+        - "components/okf-server/**/*"
         - "components/shared/**/*"
+        - "tests/integration-helpers/**/*"
+        - "configs/keycloak/**/*"
+        - "docker-compose.yaml"
+        - "components/arangodb/compose.yaml"
         - ".gitlab-ci.yml"
       when: on_success
     - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_BRANCH =~ /^release\/*/'
       when: on_success
 
-test:okf-server-integration:
+# ONE real-service integration job for every component (#2909): the
+# test:backend-arango model, generalized. A component's integration suite is
+# gated on its service's <SERVICE>_TEST_URL and SKIPS itself when it is
+# unset; this job supplies every service and refuses a run where a gated
+# suite skipped. ONE stack serves the BFF connector suites, the okf-server
+# suites and the doc-repo dataprep suite - one job per connector multiplied
+# the same services, the same install order and the same guard.
+#
+# The service containers are throwaways on the runner's private network:
+# ARANGO_NO_AUTH gives ArangoDB no credentials (nothing to protect, the
+# container is discarded with the job) and every suite creates and drops its
+# OWN database, so no application database is ever touched.
+test:integration:
   extends: .test_node
   # After build: the doc-repo service may be this branch's candidate image.
   stage: e2e
@@ -5706,6 +5410,8 @@ test:okf-server-integration:
     - name: quay.io/keycloak/keycloak:26.8.2
       alias: keycloak
       command: ["start-dev", "--http-port=8080"]
+    - name: redis:7.2-alpine
+      alias: redis
     - name: $DOCREPO_IMAGE_DIGEST
       alias: doc-repo
       # The runner allows only if-not-present; the name is a digest (resolved
@@ -5722,25 +5428,11 @@ test:okf-server-integration:
     # networking; it must stay set for as long as the stack has a service
     # that talks to another one.
     FF_NETWORK_PER_BUILD: "1"
-    # DOCREPO_IMAGE_DIGEST comes from resolve:docrepo-image's dotenv artifact:
-    # the branch candidate's digest when one was built, the current main's
-    # otherwise (operator ruling: always the CURRENT main, never a pin).
-    ARANGO_TEST_URL: "http://arangodb:8529"
-    # Job-level variables are the channel PROVEN to reach the service
-    # containers (KC_HOSTNAME moved the master realm issuer). The Keycloak
-    # bootstrap creds live here for that reason; async bootstrap is off so the
-    # ports open only after initialization (otherwise the master realm answers
-    # WHILE bootstrapping and the admin grant is invalid_grant for minutes).
-    KC_BOOTSTRAP_ADMIN_USERNAME: admin
-    KC_BOOTSTRAP_ADMIN_PASSWORD: ci-keycloak-placeholder
-    KC_SERVER_ASYNC_BOOTSTRAP: "false"
-    # doc-repo's OIDC verifier defaults to a 5s discovery budget: a cold
-    # Keycloak on a shared runner can exceed it (503 AUTH_SERVICE_UNAVAILABLE)
-    KEYCLOAK_DISCOVERY_TIMEOUT_MS: "30000"
     # Everything the SERVICE containers need lives here, at job level: that
     # is the channel proven to reach them (KC_HOSTNAME moved an issuer). The
     # services:variables channel is not relied on.
     ARANGO_NO_AUTH: "1"
+    # --- okf-server's stack ---
     ARANGO_URL: "http://arangodb:8529"
     ARANGO_DB: "_system"
     ARANGO_USER: "root"
@@ -5756,10 +5448,44 @@ test:okf-server-integration:
     OKF_IT_KC_ADMIN_PASSWORD: "ci-keycloak-placeholder"
     DOCREPO_URL: "http://doc-repo:3001"
     DOCREPO_EXPECTED_ISSUER: "http://keycloak:8080/realms/genie"
+    # Keycloak's bootstrap creds; async bootstrap off so the ports open only
+    # after initialization (otherwise the master realm answers WHILE
+    # bootstrapping and the admin grant is invalid_grant for minutes).
+    KC_BOOTSTRAP_ADMIN_USERNAME: admin
+    KC_BOOTSTRAP_ADMIN_PASSWORD: "ci-keycloak-placeholder"
+    KC_SERVER_ASYNC_BOOTSTRAP: "false"
+    # doc-repo's OIDC verifier defaults to a 5s discovery budget: a cold
+    # Keycloak on a shared runner can exceed it (503 AUTH_SERVICE_UNAVAILABLE)
+    KEYCLOAK_DISCOVERY_TIMEOUT_MS: "30000"
+    # --- the BFF connector suites' gates (presence runs, absence skips:
+    # the guards below refuse a run where a gated suite skipped) ---
+    ARANGO_TEST_URL: "http://arangodb:8529"
+    ARANGO_TEST_USER: "root"
+    # The husk gate's own operator gate requires a password; the database
+    # ignores it (ARANGO_NO_AUTH above).
+    ARANGO_TEST_PASSWORD: "ci-husk-gate-placeholder"
+    # The suite is realm-relative on top of whatever base it gets.
+    KEYCLOAK_TEST_URL: "http://keycloak:8080"
+    KEYCLOAK_TEST_ADMIN_USER: "admin"
+    # Must stay the KC_BOOTSTRAP_ADMIN_PASSWORD literal above, or the
+    # master-token mint fails the suite.
+    KEYCLOAK_TEST_ADMIN_PASSWORD: "ci-keycloak-placeholder"
+    REDIS_TEST_URL: "redis://redis:6379"
+    # The doc-repo stub's gate: presence runs it, absence self-skips. The
+    # value IS the address the strict stub binds - port 0 = an ephemeral
+    # loopback port, so co-scheduled runs never collide on a fixed one.
+    DATAPREP_TEST_URL: "http://127.0.0.1:0"
   before_script:
+    # The CI install order (.claude/rules/TESTING.md): shared/lib first, then
+    # the components. The BFF and okf-server suites exercise the REAL
+    # shared-lib barrel (unlike the arango tree suite's virtual mock), so its
+    # own dependencies must be installed.
     - cd components/shared/lib && npm ci
+    - cd - && cd components/gov-chat-backend && npm ci
     - cd - && cd components/okf-server && npm ci
+    - cd - && cd components/document-repository && npm ci
   script:
+    # ---- okf-server: its integration suites + the two real adapters ----
     - cd "$CI_PROJECT_DIR/components/okf-server"
     - mkdir -p reports
     # The schema, from the SAME runner the compose stack and the chart apply
@@ -5772,14 +5498,48 @@ test:okf-server-integration:
     # file; writes docrepo.env with the *_TEST_* variables.
     - node scripts/ci-bootstrap-docrepo.js
     - . ./docrepo.env
-    - npx jest __tests__/integration __tests__/adapters/keycloak-admin-real.test.js __tests__/adapters/doc-repo-client-real.test.js --maxWorkers=2 --workerIdleMemoryLimit=500MB --json --outputFile=reports/jest-integration-all.json
+    - JEST_JUNIT_OUTPUT_NAME=jest-integration-all.xml npx jest __tests__/integration __tests__/adapters/keycloak-admin-real.test.js __tests__/adapters/doc-repo-client-real.test.js --maxWorkers=2 --workerIdleMemoryLimit=500MB --json --outputFile=reports/jest-integration-all.json
     # Every suite must have RUN: a silently skipped one (lost env) proves nothing.
     - node -e "const r = require('./reports/jest-integration-all.json'); if (!r.numPassedTests || r.numPendingTests) { console.error('integration run incomplete - passed=' + r.numPassedTests + ' pending=' + r.numPendingTests); process.exit(1); }"
+    # ---- BFF: the whole integration directory (husk gate, tree, dashboard,
+    # provisioning, folders, and the Keycloak/Redis connector suites) ----
+    - cd "$CI_PROJECT_DIR/components/gov-chat-backend"
+    - mkdir -p reports
+    - JEST_JUNIT_OUTPUT_NAME=jest-integration-backend.xml npx jest __tests__/integration --maxWorkers=2 --workerIdleMemoryLimit=500MB --json --outputFile=reports/jest-integration-backend.json
+    # The suites SKIP themselves when their URL is unset; every gate is set
+    # in this job, so a pending test means one was lost (or a suite grew a
+    # gate this job does not serve) - either way the run is incomplete.
+    - node -e "const r = require('./reports/jest-integration-backend.json'); if (!r.numPassedTests || r.numPendingTests) { console.error('integration run incomplete - passed=' + r.numPassedTests + ' pending=' + r.numPendingTests); process.exit(1); }"
+    # ---- document-repository: the dataprep client against its strict stub ----
+    - cd "$CI_PROJECT_DIR/components/document-repository"
+    - mkdir -p reports
+    # One suite, one worker: the strict stub is IN-PROCESS (its per-test
+    # scripted answers - 429-then-200, the 409 idempotency guard, the
+    # alive/dead probe - are the behavior under test). Jest distributes
+    # FILES across workers, so the single file runs in one worker whatever
+    # the cap says; the invocation carries the same cap flags as every other
+    # capped jest invocation (the #1419 contract pins --maxWorkers=2 and
+    # --workerIdleMemoryLimit=500MB). --coverage=false: this is a single-FILE
+    # run of a component whose jest.config.js collects coverage with global
+    # thresholds - the unloaded src files would report 0% and fail the
+    # threshold check on a run whose nine tests all passed (coverage belongs
+    # to test:doc-repo, which runs the whole tree).
+    - JEST_JUNIT_OUTPUT_NAME=jest-integration-dataprep.xml npx jest src/__tests__/integration/dataprep-client.test.js --maxWorkers=2 --workerIdleMemoryLimit=500MB --coverage=false --json --outputFile=reports/jest-integration-dataprep.json
+    # The suite SKIPS itself when DATAPREP_TEST_URL is unset: a job that lost
+    # the variable would go green having run nothing.
+    - node -e "const r = require('./reports/jest-integration-dataprep.json'); if (!r.numPassedTests) { console.error('no dataprep-client test ran (' + r.numPassedTests + ' passed) - the suite was skipped'); process.exit(1); }"
   artifacts:
     when: always
     expire_in: *retention_short
     paths:
       - components/okf-server/reports/jest-integration-all.json
+      - components/gov-chat-backend/reports/jest-integration-backend.json
+      - components/document-repository/reports/jest-integration-dataprep.json
+    reports:
+      junit:
+        - components/okf-server/reports/jest-integration-all.xml
+        - components/gov-chat-backend/reports/jest-integration-backend.xml
+        - components/document-repository/reports/jest-integration-dataprep.xml
   rules: *docrepo_integration_rules
 
 # --- Contract jobs ---

@@ -4499,14 +4499,10 @@ describe('the jest worker-memory cap contract (#1419)', () => {
     expect(owners).toEqual([
       'config:validate',
       'test:backend',
-      'test:backend-arango',
-      'test:backend-keycloak',
-      'test:backend-redis',
       'test:doc-repo',
-      'test:docrepo-dataprep',
       'test:frontend',
-      'test:okf-server',
-      'test:okf-server-integration'
+      'test:integration',
+      'test:okf-server'
     ]);
   });
 
@@ -4581,14 +4577,13 @@ describe('the jest worker-memory cap contract (#1419)', () => {
     /\bjest\b|(^|\s)(npm|yarn|pnpm)(( +--?[\w-]+)(=[^\s]+)?( +[^-\s][^\s]*)?)* +(test|run test)\b/;
   // A command that merely READS a jest-produced report is not an
   // invocation: it runs node, not jest. The predicate serves the
-  // numPassedTests readers of the three integration jobs (arango,
-  // keycloak, redis) — a new jest-touching node -e command matches
+  // numPassedTests readers of test:integration's three runs (okf-server,
+  // BFF, doc-repo) — a new jest-touching node -e command matches
   // TEST_RUNNER_LOOKING but not this predicate, so it fails the
   // accounting below. The node -e token may carry a prefix
   // (`timeout 300 node -e ...`), so the match is position-independent.
-  // The new test:okf-server-integration reader writes
-  // reports/jest-integration-all.json, which the integration prefix
-  // already covers - keep the predicate as narrow as its reason.
+  // The readers write reports/jest-integration-*.json, which the
+  // integration prefix covers - keep the predicate as narrow as its reason.
   const isJestReportReader = (cmd) => /(^|\s)node -e\b/.test(cmd) && cmd.includes('reports/jest-integration');
   // Every command of the given shell blocks — no JEST_INVOCATION filter.
   const commandsOf = (blocks) => blocks.flatMap((b) => splitCommands(b.text));
@@ -4596,10 +4591,9 @@ describe('the jest worker-memory cap contract (#1419)', () => {
   test('every test-runner-looking CI command is matched or pinned (#1676)', () => {
     const looking = commandsOf(ciBlocks()).filter((cmd) => TEST_RUNNER_LOOKING.test(cmd));
     // The guard must SEE the class it protects: today's population is the
-    // four materialized template lines, the four integration npx jest
-    // lines (arango, docrepo-dataprep, keycloak, redis), config:validate's
-    // two lines, the okf-server-integration npx jest line and the pinned
-    // readers (16 commands).
+    // four materialized template lines, test:integration's three npx jest
+    // lines (okf-server, BFF, doc-repo), config:validate's two lines and
+    // its three pinned readers (13 commands).
     // The floor guards catastrophic extraction breakage, not per-line
     // drift — individual lines are pinned by the owner-set and exempt-jobs
     // inventories above.
@@ -4607,9 +4601,9 @@ describe('the jest worker-memory cap contract (#1419)', () => {
     // Nothing outside the matcher's vocabulary except the pinned readers.
     expect(looking.filter((cmd) => !JEST_INVOCATION.test(cmd) && !isJestReportReader(cmd))).toEqual([]);
     // The pin is not vacuous: exactly the numPassedTests report readers
-    // of the integration jobs ride the exemption today (arango,
-    // docrepo-dataprep, okf-server-integration, keycloak, redis).
-    expect(looking.filter((cmd) => isJestReportReader(cmd))).toHaveLength(5);
+    // of test:integration's three runs ride the exemption today (the
+    // okf-server one, the BFF one, and the doc-repo dataprep one).
+    expect(looking.filter((cmd) => isJestReportReader(cmd))).toHaveLength(3);
   });
 
   test('an exotic runner spelling is looking-but-unmatched (#1676)', () => {
@@ -4823,7 +4817,7 @@ describe('the backing-service images are version-aligned across compose, chart a
 
 // --- The ArangoDB integration directory's self-skip gate ---
 describe('every integration suite gates itself on ARANGO_TEST_URL', () => {
-  // The test:backend-arango anti-skip gate counts numPassedTests across
+  // The test:integration anti-skip gates count numPassedTests across
   // the whole integration directory: it proves an ArangoDB-backed test
   // ran ONLY while every file in the directory skips itself when
   // ARANGO_TEST_URL is unset. A self-running file would satisfy the

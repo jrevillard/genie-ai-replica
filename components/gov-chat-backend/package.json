@@ -26,6 +26,9 @@
     "testPathIgnorePatterns": [
       "/node_modules/"
     ],
+    "modulePaths": [
+      "<rootDir>/node_modules"
+    ],
     "moduleNameMapper": {
       "^winston$": "<rootDir>/node_modules/winston",
       "^winston-daily-rotate-file$": "<rootDir>/node_modules/winston-daily-rotate-file",

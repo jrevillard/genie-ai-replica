@@ -12,7 +12,7 @@ The suites keep importing `./helpers/arango`; the logic lives here once. The
 okf-server copy grew during its hexagonal migration (!1600), the BFF copy
 before it, and #2909 merged them rather than keeping two parallel copies.
 
-## The model (the `test:backend-arango` convention)
+## The model (the `test:integration` convention)
 
 - A suite is **gated on its service's `<SERVICE>_TEST_URL`** and SKIPS itself
   when unset (`const describeWithDatabase = TEST_URL ? describe : describe.skip`):

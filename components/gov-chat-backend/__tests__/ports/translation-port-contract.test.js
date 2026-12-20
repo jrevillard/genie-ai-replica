@@ -29,6 +29,12 @@ describe('translation port contract — mutation gate', () => {
     expect(() => assertPortShape(broken)).toThrow();
   });
 
+  test('port shape rejects a non-function port member', () => {
+    const broken = createFakeTranslationBackend();
+    broken.translate = 'not-a-function';
+    expect(() => assertPortShape(broken)).toThrow();
+  });
+
   test('identity rejects a backend without a model id', () => {
     const broken = createFakeTranslationBackend();
     broken.getBackendInfo = () => ({ model: '' });
@@ -39,6 +45,13 @@ describe('translation port contract — mutation gate', () => {
     const broken = createFakeTranslationBackend();
     const original = broken.getLanguageCode.bind(broken);
     broken.getLanguageCode = (code) => (code === '__not_a_language__' ? 'eng_Latn' : original(code));
+    expect(() => assertLanguageLookup(broken)).toThrow();
+  });
+
+  test('language lookup rejects a backend that answers the wrong code for a supported language', () => {
+    const broken = createFakeTranslationBackend();
+    const original = broken.getLanguageCode.bind(broken);
+    broken.getLanguageCode = (code) => (original(code) ? 'wrong_code' : original(code));
     expect(() => assertLanguageLookup(broken)).toThrow();
   });
 
@@ -57,6 +70,14 @@ describe('translation port contract — mutation gate', () => {
   test('translate contract rejects a backend that returns the inputs untranslated', async () => {
     const broken = createFakeTranslationBackend();
     broken.translate = async (texts) => texts;
+    await expect(assertTranslateContract(broken)).rejects.toThrow();
+  });
+
+  test('translate contract rejects a backend that answers non-empty output for empty input', async () => {
+    const broken = createFakeTranslationBackend();
+    const original = broken.translate.bind(broken);
+    broken.translate = async (texts, source, target) =>
+      texts.length === 0 ? ['unexpected'] : original(texts, source, target);
     await expect(assertTranslateContract(broken)).rejects.toThrow();
   });
 

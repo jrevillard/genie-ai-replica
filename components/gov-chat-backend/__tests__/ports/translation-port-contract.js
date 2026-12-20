@@ -78,8 +78,8 @@ async function assertTranslateRejectsBeforeInit(backend) {
   // itself ready without init() being called), so the rejection proves
   // init() gates translate rather than a transient not-ready state.
   await new Promise((resolve) => setImmediate(resolve));
-  const [source, target] = pickLanguagePair(backend);
-  await expect(backend.translate(['beta', 'alpha'], source, target)).rejects.toThrow();
+  // No language-map read here: the port does not promise the map before init.
+  await expect(backend.translate(['beta', 'alpha'], 'en', 'fr')).rejects.toThrow();
 }
 
 async function assertInitRejectsWhenUnavailable(backend) {
@@ -87,8 +87,8 @@ async function assertInitRejectsWhenUnavailable(backend) {
 }
 
 async function assertTranslateContract(backend) {
-  const [source, target] = pickLanguagePair(backend);
   await backend.init();
+  const [source, target] = pickLanguagePair(backend);
   await expect(backend.translate([], source, target)).resolves.toEqual([]);
   // Non-alphabetical input: an adapter that sorts its answers fails the
   // order assertion, and the tagged codes expose a swapped or hardcoded
@@ -100,8 +100,9 @@ async function assertTranslateContract(backend) {
 }
 
 async function withCreated(create, teardown, options, run) {
-  const instance = create(options);
+  let instance;
   try {
+    instance = create(options);
     await run(instance);
   } finally {
     await teardown(instance);
@@ -112,12 +113,11 @@ function describeTranslationPortContract(name, { create, teardown = async () => 
   describe(`translation port contract — ${name}`, () => {
     let backend = null;
     const getBackend = () => {
-      backend ??= create();
+      if (!backend) backend = create();
       return backend;
     };
 
     afterEach(async () => {
-      if (!backend) return;
       const instance = backend;
       backend = null;
       await teardown(instance);
@@ -131,7 +131,8 @@ function describeTranslationPortContract(name, { create, teardown = async () => 
       assertBackendInfo(getBackend());
     });
 
-    test('resolves a supported language to its model code and an unknown one to null', () => {
+    test('resolves a supported language to its model code and an unknown one to null', async () => {
+      await getBackend().init();
       assertLanguageLookup(getBackend());
     });
 

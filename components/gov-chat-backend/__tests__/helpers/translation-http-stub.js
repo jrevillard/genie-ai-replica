@@ -62,9 +62,13 @@ function serveTranslationHttp({ health = {}, models = {}, chat = {} } = {}) {
   http.request.mockImplementation((opts, cb) => {
     calls.push(opts);
     const path = String(opts.path);
+    let requestBody = null;
     const { req, res } = createRequestDouble({
       captureWrite: (chunk) => {
-        if (path.includes('/chat/completions')) chatWrites.push(JSON.parse(chunk));
+        if (path.includes('/chat/completions')) {
+          requestBody = JSON.parse(chunk);
+          chatWrites.push(requestBody);
+        }
       }
     });
     req.end = jest.fn();
@@ -108,11 +112,19 @@ function serveTranslationHttp({ health = {}, models = {}, chat = {} } = {}) {
         return;
       }
       res.statusCode = chat.status || 200;
-      cb(res);
       if (chat.respond) {
-        res.emit('data', JSON.stringify(chat.respond(chatWrites[chatWrites.length - 1])));
-      } else if (chat.json !== undefined) {
-        res.emit('data', JSON.stringify(chat.json));
+        let reply;
+        try {
+          reply = chat.respond(requestBody);
+        } catch (error) {
+          req.emit('error', error);
+          return;
+        }
+        cb(res);
+        res.emit('data', JSON.stringify(reply));
+      } else {
+        cb(res);
+        if (chat.json !== undefined) res.emit('data', JSON.stringify(chat.json));
       }
       res.emit('end');
       if (chat.afterResponse) chat.afterResponse();

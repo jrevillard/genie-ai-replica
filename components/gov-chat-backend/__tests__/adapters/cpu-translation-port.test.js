@@ -23,10 +23,13 @@ function createWorkerDouble({ unhealthy }) {
   const worker = new EventEmitter();
   worker.postMessage = jest.fn((message) => {
     if (message?.type === 'init') {
-      // The adapter registers its message handler before sending init.
+      // The adapter registers its message handler before sending init. A
+      // failure rides `data`, the shape the real worker posts.
       worker.emit(
         'message',
-        unhealthy ? { type: 'init', success: false, error: 'model load failed' } : { type: 'init', success: true }
+        unhealthy
+          ? { type: 'init', success: false, data: { success: false, error: 'model load failed' } }
+          : { type: 'init', success: true }
       );
     } else if (message?.type === 'translate') {
       const { messageId, texts, sourceCode, targetCode } = message.data;
@@ -59,7 +62,7 @@ function createBackend({ unhealthy = false, mapDefect } = {}) {
 }
 
 async function teardownBackend(backend) {
-  await backend.terminate(100);
+  if (backend) await backend.terminate(100);
   Worker.mockReset();
 }
 

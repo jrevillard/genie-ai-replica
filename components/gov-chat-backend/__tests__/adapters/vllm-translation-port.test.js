@@ -12,7 +12,6 @@ jest.mock('../../shared-lib', () => require('../mocks/shared-lib'), { virtual: t
 
 const http = require('http');
 const https = require('https');
-const GpuTranslateBackend = require('../../src/adapters/vllm/translation');
 const { serveTranslationHttp } = require('../helpers/translation-http-stub');
 const {
   describeTranslationPortContract,
@@ -23,6 +22,7 @@ const {
 const MODEL_ID = 'google/translategemma-4b-it';
 const ENV_KEYS = ['VLLM_TRANSLATION_MODEL_ID', 'VLLM_TRANSLATION_ENDPOINT', 'VLLM_API_KEY'];
 const savedEnv = {};
+let GpuTranslateBackend;
 
 beforeAll(() => {
   for (const key of ENV_KEYS) savedEnv[key] = process.env[key];
@@ -32,6 +32,8 @@ beforeAll(() => {
   https.request.mockImplementation(() => {
     throw new Error('the conformance transport serves plain http only');
   });
+  // Required after the env is set: the adapter captures VLLM_API_KEY at load.
+  GpuTranslateBackend = require('../../src/adapters/vllm/translation');
 });
 
 afterAll(() => {

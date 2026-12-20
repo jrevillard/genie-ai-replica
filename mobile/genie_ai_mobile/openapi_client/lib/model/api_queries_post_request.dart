@@ -16,6 +16,7 @@ class ApiQueriesPostRequest {
     required this.sessionId,
     this.text,
     this.messages = const [],
+    this.userQuestion,
     this.context,
     this.contextOption = const ApiQueriesPostRequestContextOptionEnum._('single-message'),
     this.categoryId,
@@ -37,6 +38,15 @@ class ApiQueriesPostRequest {
 
   /// Full conversation history (required for conversation mode)
   List<ApiQueriesPostRequestMessagesInner> messages;
+
+  /// Visible text of the last user turn, when messages carries a different (hidden) prompt
+  ///
+  /// Please note: This property should have been non-nullable! Since the specification file
+  /// does not include a default value (using the "default:" property), however, the generated
+  /// source code must fall back to having a nullable type.
+  /// Consider adding a "default:" property in the specification file to hide this note.
+  ///
+  String? userQuestion;
 
   ///
   /// Please note: This property should have been non-nullable! Since the specification file
@@ -81,6 +91,7 @@ class ApiQueriesPostRequest {
     other.sessionId == sessionId &&
     other.text == text &&
     _deepEquality.equals(other.messages, messages) &&
+    other.userQuestion == userQuestion &&
     other.context == context &&
     other.contextOption == contextOption &&
     other.categoryId == categoryId &&
@@ -93,6 +104,7 @@ class ApiQueriesPostRequest {
     (sessionId.hashCode) +
     (text == null ? 0 : text!.hashCode) +
     (messages.hashCode) +
+    (userQuestion == null ? 0 : userQuestion!.hashCode) +
     (context == null ? 0 : context!.hashCode) +
     (contextOption.hashCode) +
     (categoryId == null ? 0 : categoryId!.hashCode) +
@@ -100,7 +112,7 @@ class ApiQueriesPostRequest {
     (timestamp == null ? 0 : timestamp!.hashCode);
 
   @override
-  String toString() => 'ApiQueriesPostRequest[sessionId=$sessionId, text=$text, messages=$messages, context=$context, contextOption=$contextOption, categoryId=$categoryId, serviceId=$serviceId, timestamp=$timestamp]';
+  String toString() => 'ApiQueriesPostRequest[sessionId=$sessionId, text=$text, messages=$messages, userQuestion=$userQuestion, context=$context, contextOption=$contextOption, categoryId=$categoryId, serviceId=$serviceId, timestamp=$timestamp]';
 
   Map<String, dynamic> toJson() {
     final json = <String, dynamic>{};
@@ -111,6 +123,11 @@ class ApiQueriesPostRequest {
       json[r'text'] = null;
     }
       json[r'messages'] = this.messages;
+    if (this.userQuestion != null) {
+      json[r'userQuestion'] = this.userQuestion;
+    } else {
+      json[r'userQuestion'] = null;
+    }
     if (this.context != null) {
       json[r'context'] = this.context;
     } else {
@@ -155,6 +172,7 @@ class ApiQueriesPostRequest {
         sessionId: mapValueOfType<String>(json, r'sessionId')!,
         text: mapValueOfType<String>(json, r'text'),
         messages: ApiQueriesPostRequestMessagesInner.listFromJson(json[r'messages']),
+        userQuestion: mapValueOfType<String>(json, r'userQuestion'),
         context: QueryContext.fromJson(json[r'context']),
         contextOption: ApiQueriesPostRequestContextOptionEnum.fromJson(json[r'contextOption']) ?? const ApiQueriesPostRequestContextOptionEnum._('single-message'),
         categoryId: mapValueOfType<String>(json, r'categoryId'),

@@ -513,6 +513,7 @@ void main() {
       final first = jsonDecode(mock.streamBodies.first) as Map<String, dynamic>;
       final messages = first['messages'] as List<dynamic>;
       expect(messages.last['content'], 'the hidden births prompt');
+      expect(first['userQuestion'], 'Ask about births');
       expect(find.text('Ask about births'), findsOneWidget);
       expect(find.text('the hidden births prompt'), findsNothing);
     },
@@ -527,6 +528,15 @@ void main() {
 
       await tester.tap(find.text('Births Card'));
       await tester.pump();
+
+      // The card's hidden prompt rides the messages tail; the visible text
+      // rides userQuestion so the backend records what the user saw.
+      final send = jsonDecode(mock.streamBodies.single) as Map<String, dynamic>;
+      expect(
+        (send['messages'] as List<dynamic>).last['content'],
+        'the hidden births prompt',
+      );
+      expect(send['userQuestion'], 'Ask about births');
 
       c1.add(
         frames([
@@ -580,6 +590,7 @@ void main() {
       final second = jsonDecode(mock.streamBodies[1]) as Map<String, dynamic>;
       final messages = second['messages'] as List<dynamic>;
       expect(messages.last['content'], 'the hidden births prompt');
+      expect(second['userQuestion'], 'Ask about births');
       expect(find.text('Ask about births'), findsOneWidget);
       expect(find.text('the hidden births prompt'), findsNothing);
     },

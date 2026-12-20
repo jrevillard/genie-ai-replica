@@ -11,6 +11,7 @@ Name | Type | Description | Notes
 **sessionId** | **String** | ID of the current session | 
 **text** | **String** | The query text (required for single-message mode) | [optional] 
 **messages** | [**List<ApiQueriesPostRequestMessagesInner>**](ApiQueriesPostRequestMessagesInner.md) | Full conversation history (required for conversation mode) | [optional] [default to const []]
+**userQuestion** | **String** | Visible text of the last user turn, when messages carries a different (hidden) prompt | [optional] 
 **context** | [**QueryContext**](QueryContext.md) |  | [optional] 
 **contextOption** | **String** | Query mode (defaults to env or single-message) | [optional] [default to 'single-message']
 **categoryId** | **String** | Category ID for the query | [optional] 

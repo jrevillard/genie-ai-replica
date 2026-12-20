@@ -58,7 +58,8 @@ function createFrontmatterStore({ getDb }) {
     const cq = await db.query(
       `FOR m IN okf_concepts_meta FILTER ${ELIGIBLE_ROW} AND m.body != null AND LENGTH(m.body) > 0
        SORT MD5(m.concept_id) LIMIT @n
-       RETURN { body: LEFT(m.body, 1500), truncated: LENGTH(m.body) > 1500 }`,
+       RETURN { body: LEFT(m.body, 1500), truncated: LENGTH(m.body) > 1500,
+                title: m.title, tags: m.tags, labels: m.labels, summary: m.summary }`,
       { r: repoId, n }
     );
     return cq.all();

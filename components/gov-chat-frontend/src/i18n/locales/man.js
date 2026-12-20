@@ -3415,7 +3415,6 @@ export default {
       suggestValidationReasonWindowTooSmall: 'modeli fenɛtɛ dɔgɔya sample ye',
       suggestValidationReasonWindowUnknown: 'modeli kɔnɔkow fenɛtɛ tɛ dɔn',
       suggestValidationReasonIncomplete: 'walisa tɛ faaba',
-      suggestValidationReasonOther: 'walisa ma se ka baara la',
       suggestValidationIssues: 'Validation naata ñiimaa la tagu kendoolu kono — a ñininkaa ì la kaŋ fo i ye mara.',
       suggestFailed: 'Suggest failed.',
       suggestedTag: 'LLM nimalo — a bulu ka a dismiss.',

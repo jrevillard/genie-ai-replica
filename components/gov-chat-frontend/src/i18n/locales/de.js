@@ -3519,7 +3519,6 @@ export default {
       suggestValidationReasonWindowTooSmall: 'Modellfenster zu klein für die Stichprobe',
       suggestValidationReasonWindowUnknown: 'Kontextfenster des Modells unbekannt',
       suggestValidationReasonIncomplete: 'Validierung unvollständig',
-      suggestValidationReasonOther: 'Validierung konnte nicht abgeschlossen werden',
       suggestValidationIssues:
         'Die Validierung hat Probleme bei den vorgeschlagenen Tags gemeldet — prüfen Sie sie vor dem Speichern.',
       suggestFailed: 'Suggest failed.',

@@ -551,6 +551,16 @@ describe('publish — mint + bundle export + serving cleared', () => {
     expect(err.message).toContain('DATAPREP_MAX_MODEL_LEN');
   });
 
+  test('an unparseable LLM answer (LLM_PARSE 502) maps to FRONTMATTER_SUGGEST_FAILED 503', async () => {
+    seedRepo({ lifecycle_state: 'approve', version: null });
+    mockDb.query.mockResolvedValueOnce({ all: async () => [7] }); // concept-count gate
+    const fs = require('../services/frontmatter-service');
+    fs.suggestTags.mockRejectedValueOnce(new fs.FrontmatterError('LLM_PARSE', 'LLM returned unparseable JSON', 502));
+    const err = await lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' }).catch((e) => e);
+    expect(err.code).toBe('FRONTMATTER_SUGGEST_FAILED');
+    expect(err.status).toBe(503);
+  });
+
   test('an upstream error carrying a code and status is still FRONTMATTER_SUGGEST_FAILED', async () => {
     seedRepo({ lifecycle_state: 'approve', version: null });
     mockDb.query.mockResolvedValueOnce({ all: async () => [7] }); // concept-count gate

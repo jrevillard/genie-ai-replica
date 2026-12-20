@@ -1348,9 +1348,19 @@ function createFrontmatterService(deps) {
         Math.min(VALIDATE_MAX_SAMPLE, Math.min(safeSampleN, Math.ceil(safeSampleN * pct)))
       );
       const fetched = await store.sampleConceptBodies(repoId, fetchN);
-      const chunks = (Array.isArray(fetched) ? fetched : []).filter(
-        (row) => row && typeof row.body === 'string' && row.body.length > 0
-      );
+      const chunks = (Array.isArray(fetched) ? fetched : [])
+        .filter((row) => row && typeof row.body === 'string' && row.body.length > 0)
+        .map((row) => {
+          const metaParts = [];
+          if (row.title) metaParts.push(String(row.title));
+          if (Array.isArray(row.tags) && row.tags.length) metaParts.push(row.tags.join(', '));
+          if (Array.isArray(row.labels) && row.labels.length) metaParts.push(row.labels.join(', '));
+          if (row.summary) metaParts.push(String(row.summary));
+          return {
+            text: (metaParts.length ? metaParts.join(' | ') + '\n' : '') + row.body,
+            truncated: Boolean(row.truncated)
+          };
+        });
       if (!chunks.length) return { validated: true, inconsistencies: [] };
       const sampleCandidates = chunks.slice(0, Math.min(chunks.length, VALIDATE_MAX_SAMPLE));
       // Resolve the effective okf_tagging target once. DATAPREP_MAX_MODEL_LEN
@@ -1364,7 +1374,12 @@ function createFrontmatterService(deps) {
       } catch {
         chatTarget = null;
       }
-      const overrideActive = Boolean(chatTarget && (chatTarget.viaOverride || chatTarget.model));
+      const deploymentBase = modelCache.deploymentVllmBase();
+      const targetBase = chatTarget && chatTarget.host ? chatTarget.host : deploymentBase;
+      const sameDeploymentEndpoint =
+        typeof modelCache.sameOrigin === 'function'
+          ? modelCache.sameOrigin(targetBase, deploymentBase)
+          : String(targetBase).replace(/\/+$/, '') === String(deploymentBase).replace(/\/+$/, '');
       const coerceWindow =
         typeof modelCache.coerceWindow === 'function'
           ? modelCache.coerceWindow
@@ -1375,7 +1390,7 @@ function createFrontmatterService(deps) {
               const n = Number(text);
               return Number.isInteger(n) && n > 0 && n <= 10000000 ? n : null;
             };
-      let servedWindowTokens = overrideActive ? null : coerceWindow(env && env.DATAPREP_MAX_MODEL_LEN);
+      let servedWindowTokens = sameDeploymentEndpoint ? coerceWindow(env && env.DATAPREP_MAX_MODEL_LEN) : null;
       if (servedWindowTokens === null) {
         const probeRemainingMs = deadline - Date.now();
         if (probeRemainingMs < MIN_ATTEMPT_BUDGET_MS) return budgetExhaustedResult(allTags.length);
@@ -1444,7 +1459,7 @@ function createFrontmatterService(deps) {
           sample,
           perBody: candidatePerBody,
           maxTokens: candidateMaxTokens,
-          sampleText: sample.map((chunk, i) => `${headers[i]}${chunk.body.slice(0, candidatePerBody)}`).join(separator)
+          sampleText: sample.map((chunk, i) => `${headers[i]}${chunk.text.slice(0, candidatePerBody)}`).join(separator)
         };
       };
       // Prefer the largest sample whose bodies are fully visible (not cut by
@@ -1454,10 +1469,10 @@ function createFrontmatterService(deps) {
       // sample whose prompt fits the served window; truncation is then reported
       // as unvalidated.
       let chosen = null;
-      for (let k = sampleCandidates.length; k >= VALIDATE_MIN_SAMPLE; k -= 1) {
+      for (let k = sampleCandidates.length; k >= 1; k -= 1) {
         const fit = fitSample(k);
         if (!fit) continue;
-        if (fit.sample.every((chunk) => !chunk.truncated && chunk.body.length <= fit.perBody)) {
+        if (fit.sample.every((chunk) => !chunk.truncated && chunk.text.length <= fit.perBody)) {
           chosen = fit;
           break;
         }
@@ -1483,7 +1498,7 @@ function createFrontmatterService(deps) {
       }
       const { sample, perBody, maxTokens, sampleText } = chosen;
       const sampleSize = sample.length;
-      const anyTruncated = sample.some((chunk) => chunk.truncated || chunk.body.length > perBody);
+      const anyTruncated = sample.some((chunk) => chunk.truncated || chunk.text.length > perBody);
       const batchSize =
         Number.isFinite(validateBatchSize) && Math.floor(validateBatchSize) >= 1 ? Math.floor(validateBatchSize) : 4;
       const batches = [];
@@ -1604,7 +1619,10 @@ function createFrontmatterService(deps) {
         skipped_tags: skipped,
         validated_tags: validatedCount
       });
-      const out = { validated: inconsistencies.length === 0 && !noVerdict, inconsistencies };
+      const out = {
+        validated: inconsistencies.length === 0 && !noVerdict && unvalidated.length === 0,
+        inconsistencies
+      };
       if (unvalidated.length) out.unvalidated = unvalidated;
       return out;
     });

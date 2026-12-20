@@ -3474,7 +3474,6 @@ export default {
       suggestValidationReasonWindowTooSmall: 'dirisha la modeli ni dogo mno kwa sampuli',
       suggestValidationReasonWindowUnknown: 'dirisha la muktadha la modeli halijulikani',
       suggestValidationReasonIncomplete: 'uthibitishaji haujakamilika',
-      suggestValidationReasonOther: 'uthibitishaji haukuweza kukamilika',
       suggestValidationIssues:
         'Uthibitishaji umeonyesha matatizo kwenye lebo zilizopendekezwa — zikague kabla ya kuhifadhi.',
       suggestFailed: 'Suggest failed.',

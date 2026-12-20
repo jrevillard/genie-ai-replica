@@ -1094,10 +1094,11 @@ function createLifecycle({
                   error: message,
                   status: suggestErr && suggestErr.status
                 });
+                const deterministicSuggestCodes = new Set(['NO_CONCEPTS', 'REPO_NOT_FOUND']);
                 if (
                   frontmatterService.FrontmatterError &&
                   suggestErr instanceof frontmatterService.FrontmatterError &&
-                  suggestErr.code &&
+                  deterministicSuggestCodes.has(suggestErr.code) &&
                   Number.isInteger(suggestErr.status)
                 ) {
                   throw new LifecycleError(suggestErr.code, message, suggestErr.status);

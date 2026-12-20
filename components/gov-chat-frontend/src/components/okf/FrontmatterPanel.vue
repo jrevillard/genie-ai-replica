@@ -355,6 +355,7 @@ export default {
       }
       // #2240 — the edit lands in the SHARED state, not panel-local.
       this.updateFrontmatterShape({ repoId: this.repoId, shape: next });
+      this.suggestionError = null;
       this.addDrafts[field] = '';
     },
     removeValue(field, idx) {
@@ -373,6 +374,7 @@ export default {
         }
       }
       this.updateFrontmatterShape({ repoId: this.repoId, shape: next });
+      this.suggestionError = null;
     },
     // UX-4 (#1514): the suggest job is ONE sampled LLM call server-side
     // (202 + poll inside the service) — there is no fractional progress to
@@ -445,9 +447,7 @@ export default {
             validation && Array.isArray(validation.inconsistencies) ? validation.inconsistencies : [];
           const reasonLabel = (reason) => {
             const mapped = VALIDATION_REASONS[reason];
-            if (!mapped) {
-              return this.translate('okf.frontmatter.suggestValidationReasonOther', 'validation could not complete');
-            }
+            if (!mapped) return String(reason);
             return this.translate(`okf.frontmatter.${mapped[0]}`, mapped[1]);
           };
           const issues = [...inconsistencies, ...unvalidated]
@@ -510,6 +510,7 @@ export default {
           this.$emit('error', { phase: 'patch', error: res });
           return;
         }
+        this.suggestionError = null;
         this.$emit('saved', res);
         // #2240 — the store already stamped savedAt + dirty:false on the
         // shared entry; this reload adopts the server's normalized shape

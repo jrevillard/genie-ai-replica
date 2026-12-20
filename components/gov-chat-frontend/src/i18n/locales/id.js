@@ -3478,7 +3478,6 @@ export default {
       suggestValidationReasonWindowTooSmall: 'jendela model terlalu kecil untuk sampel',
       suggestValidationReasonWindowUnknown: 'jendela konteks model tidak diketahui',
       suggestValidationReasonIncomplete: 'validasi tidak lengkap',
-      suggestValidationReasonOther: 'validasi tidak dapat diselesaikan',
       suggestValidationIssues: 'Validasi menandai masalah pada tag yang disarankan — tinjau sebelum menyimpan.',
       suggestFailed: 'Suggest failed.',
       suggestedTag: 'Saran LLM — hapus untuk menutupnya.',

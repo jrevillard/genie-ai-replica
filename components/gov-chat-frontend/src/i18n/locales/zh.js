@@ -3349,7 +3349,6 @@ export default {
       suggestValidationReasonWindowTooSmall: '模型窗口对于样本过小',
       suggestValidationReasonWindowUnknown: '未知模型上下文窗口',
       suggestValidationReasonIncomplete: '验证未完成',
-      suggestValidationReasonOther: '无法完成验证',
       suggestValidationIssues: '验证发现建议标签存在问题——请在保存前检查。',
       suggestFailed: '建议失败。',
       suggestedTag: 'LLM 建议——移除即可忽略。',

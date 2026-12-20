@@ -70,7 +70,7 @@ describeWithDatabase('the small stores against a real ArangoDB', () => {
       body: 'Rejected concept body.'
     });
     await expect(fm.sampleConceptBodies('fm1', 10)).resolves.toEqual([
-      { body: 'Concept body text.', truncated: false }
+      expect.objectContaining({ body: 'Concept body text.', truncated: false, title: 'T5' })
     ]);
 
     await db.collection('fm_retired').save({ _key: 'r1', repo_id: 'fm1' });

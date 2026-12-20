@@ -3514,7 +3514,6 @@ export default {
       suggestValidationReasonWindowTooSmall: 'fenêtre du modèle trop petite pour l’échantillon',
       suggestValidationReasonWindowUnknown: 'fenêtre de contexte du modèle inconnue',
       suggestValidationReasonIncomplete: 'validation incomplète',
-      suggestValidationReasonOther: 'la validation n’a pas pu aboutir',
       suggestValidationIssues:
         "La validation a signalé des problèmes dans les tags suggérés — vérifiez-les avant d'enregistrer.",
       suggestedTag: 'Suggestion du LLM — retirez-la pour ignorer.',

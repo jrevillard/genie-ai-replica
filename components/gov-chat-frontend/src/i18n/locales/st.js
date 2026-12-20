@@ -3499,7 +3499,6 @@ export default {
       suggestValidationReasonWindowTooSmall: 'fesetere ya mokgwa e nyenyane haholo bakeng sa sampole',
       suggestValidationReasonWindowUnknown: 'fesetere ya bohlokwa ya mokgwa ha e tsejwe',
       suggestValidationReasonIncomplete: 'tlhatlhobo ha e a fella',
-      suggestValidationReasonOther: 'tlhatlhobo ha e a kgona ho phethwa',
       suggestValidationIssues: 'Tlhatlhobo e supile mathata ho ditag tse sisintsweng — li hlahlobe pele o boloka.',
       suggestedTag: 'Khothaletso ea LLM — tlosa ho e hlakola.',
       removeTag: 'Remove tag',

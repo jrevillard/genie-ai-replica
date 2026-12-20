@@ -209,6 +209,7 @@ describe('FrontmatterPanel — Suggest tags (1-8g-m)', () => {
     await w.vm.onSuggestTags();
     expect(w.vm.suggestionError).toBeTruthy();
     expect(w.vm.suggestionError).toContain('tourism');
+    expect(w.vm.suggestionError).toContain('corpus contains the forbidden domain');
     expect(w.vm.suggestionError).toContain('religion');
     expect(w.html()).toContain('okf-fmp__error');
   });
@@ -243,6 +244,21 @@ describe('FrontmatterPanel — Suggest tags (1-8g-m)', () => {
     expect(w.vm.suggestionError).toContain('religion');
     expect(w.vm.suggestionError).toContain('sample truncated');
     expect(w.vm.suggestionError).not.toContain('truncated_sample');
+  });
+
+  test('editing the tags clears the previous validation warning', async () => {
+    frontmatterService.suggestFrontmatter.mockResolvedValue({
+      suggested: SUGGESTION,
+      validation: {
+        validated: false,
+        inconsistencies: [{ tag: 'tourism', reason: 'not supported' }]
+      }
+    });
+    const w = mountPanel();
+    await w.vm.onSuggestTags();
+    expect(w.vm.suggestionError).toBeTruthy();
+    w.vm.removeValue('topic', 0);
+    expect(w.vm.suggestionError).toBeNull();
   });
 
   test('a validation_error message from suggest is surfaced before saving', async () => {

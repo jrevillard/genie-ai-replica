@@ -3416,7 +3416,6 @@ export default {
       suggestValidationReasonWindowTooSmall: 'نافذة النموذج صغيرة جدًا للعينة',
       suggestValidationReasonWindowUnknown: 'نافذة سياق النموذج غير معروفة',
       suggestValidationReasonIncomplete: 'التحقق غير مكتمل',
-      suggestValidationReasonOther: 'تعذر إكمال التحقق',
       suggestValidationIssues: 'رصد التحقق مشاكل في الوسوم المقترحة — راجعها قبل الحفظ.',
       suggestFailed: 'فشل الاقتراح.',
       suggestedTag: 'اقتراح LLM — أزِله للرفض.',

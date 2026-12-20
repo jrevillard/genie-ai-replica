@@ -3463,7 +3463,6 @@ export default {
       suggestValidationReasonWindowTooSmall: 'নমুনার জন্য মডেল উইন্ডো খুব ছোট',
       suggestValidationReasonWindowUnknown: 'মডেলের প্রসঙ্গ উইন্ডো অজানা',
       suggestValidationReasonIncomplete: 'যাচাই অসম্পূর্ণ',
-      suggestValidationReasonOther: 'যাচাই সম্পন্ন করা যায়নি',
       suggestValidationIssues: 'যাচাই প্রস্তাবিত ট্যাগে সমস্যা চিহ্নিত করেছে — সংরক্ষণের আগে সেগুলি পরীক্ষা করুন।',
       suggestFailed: 'পরামর্শ ব্যর্থ হয়েছে।',
       suggestedTag: 'LLM-এর পরামর্শ — বাতিল করতে সরান।',

@@ -717,7 +717,7 @@ describe('validateFrontmatter', () => {
   });
 
   test('a truncated body sample never flags a positive tag inconsistent', async () => {
-    const bodies = Array.from({ length: 20 }, (_, i) => `concept-${i + 1}-` + 'x'.repeat(3000));
+    const bodies = Array.from({ length: 20 }, (_, i) => `concept-${i + 1}-` + 'x'.repeat(5000));
     const results = Array.from({ length: 20 }, (_, i) => ({
       index: i + 1,
       match: 'no',
@@ -778,6 +778,64 @@ describe('validateFrontmatter', () => {
         adaptiveChatCompletion: chat,
         modelCache,
         env: { DATAPREP_MAX_MODEL_LEN: '8192' }
+      })
+    );
+    const out = await svc.validateFrontmatter('repo-ncd', { topic: ['health'] });
+    expect(getServedWindow).not.toHaveBeenCalled();
+    expect(out).toEqual({ validated: true, inconsistencies: [] });
+  });
+
+  test('the fallback sample prefers full visibility even down to one chunk', async () => {
+    const bodies = Array.from({ length: 20 }, (_, i) => `concept-${i + 1}-` + 'x'.repeat(1000));
+    const results = Array.from({ length: 20 }, (_, i) => ({ index: i + 1, match: 'no', reason: 'not present' }));
+    const svc = createFrontmatterService(
+      makeDeps({ store: BODY_STORE(bodies), adaptiveChatCompletion: validationChat(results) })
+    );
+    const out = await svc.validateFrontmatter('repo-ncd', { topic: ['urban-finance'] });
+    expect(out.validated).toBe(false);
+    expect(out.inconsistencies).toEqual([expect.objectContaining({ tag: 'urban-finance' })]);
+    expect(out.unvalidated).toBeUndefined();
+  });
+
+  test('validation prompts include concept metadata so metadata-only tags can match', async () => {
+    const bodies = [
+      {
+        body: 'General guidance without the acronym.',
+        truncated: false,
+        title: 'WHO guidance',
+        tags: ['who'],
+        labels: ['Health'],
+        summary: 'World Health Organization note'
+      }
+    ];
+    const chat = jest.fn(async (arg) => {
+      const prompt = arg.body.messages[0].content;
+      expect(prompt).toContain('WHO guidance');
+      expect(prompt).toContain('who');
+      expect(prompt).toContain('World Health Organization note');
+      return cannedChat(JSON.stringify({ results: [{ index: 1, match: 'yes', reason: 'metadata matches' }] }));
+    });
+    const svc = createFrontmatterService(makeDeps({ store: BODY_STORE(bodies), adaptiveChatCompletion: chat }));
+    const out = await svc.validateFrontmatter('repo-ncd', { entity: ['who'] });
+    expect(out).toEqual({ validated: true, inconsistencies: [] });
+  });
+
+  test('an override on the deployment endpoint still honors DATAPREP_MAX_MODEL_LEN', async () => {
+    const getServedWindow = jest.fn(async () => ({ window: null, stale: false }));
+    const chat = validationChat('yes');
+    const modelCache = { ...fakeModelCache(), getServedWindow, deploymentVllmBase: () => 'http://vllm:8000' };
+    const svc = createFrontmatterService(
+      makeDeps({
+        store: BODY_STORE(),
+        adaptiveChatCompletion: chat,
+        modelCache,
+        env: { DATAPREP_MAX_MODEL_LEN: '8192' },
+        resolveModelOverride: async () => ({
+          provider: 'openai',
+          base_url: 'http://vllm:8000/',
+          model: 'same-endpoint-model',
+          api_key: 'override-key'
+        })
       })
     );
     const out = await svc.validateFrontmatter('repo-ncd', { topic: ['health'] });
@@ -1117,7 +1175,7 @@ describe('validateFrontmatter', () => {
     );
     const out = await svc.validateFrontmatter('repo-ncd', { topic: ['a', 'b'] });
     expect(chat).toHaveBeenCalledTimes(2);
-    expect(out.validated).toBe(true);
+    expect(out.validated).toBe(false);
     expect(out.inconsistencies).toEqual([]);
     expect(out.unvalidated).toEqual([expect.objectContaining({ tag: 'b', reason: 'validation_error' })]);
   });
@@ -1182,7 +1240,7 @@ describe('validateFrontmatter', () => {
       expect(chat).toHaveBeenCalledTimes(1);
       expect(chat.mock.calls[0][0].timeoutMs).toBeLessThanOrEqual(5000);
       expect(out).toEqual({
-        validated: true,
+        validated: false,
         inconsistencies: [],
         unvalidated: [expect.objectContaining({ reason: 'validation_budget_exhausted', skipped_tags: 1 })]
       });

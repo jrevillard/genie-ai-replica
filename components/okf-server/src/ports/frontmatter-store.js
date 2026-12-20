@@ -32,10 +32,11 @@
  * a bounded per-label sample in one pass (the 1-8g-m contract). */
 // sampleConceptsByLabel(repoId, perLabel)
 
-/** A deterministic spread sample of up to n concept-meta bodies (hash-ordered
- * by concept_id) for the frontmatter consistency check: [{ body, truncated }],
- * body capped at 1500 chars and `truncated` true when the stored body was
- * longer. Rows without a body are skipped. */
+/** A deterministic spread sample of up to n concept-meta rows (hash-ordered
+ * by concept_id) for the frontmatter consistency check:
+ * [{ body, truncated, title, tags, labels, summary }], body capped at 1500
+ * chars and `truncated` true when the stored body was longer. Rows without a
+ * body are skipped. */
 // sampleConceptBodies(repoId, n)
 
 /** The plain update of ONE top-level field on the okf_repositories doc

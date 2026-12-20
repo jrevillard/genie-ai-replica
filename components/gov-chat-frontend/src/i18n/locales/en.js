@@ -4696,7 +4696,6 @@ export default {
       suggestValidationReasonWindowTooSmall: 'model window too small for the sample',
       suggestValidationReasonWindowUnknown: 'model context window unknown',
       suggestValidationReasonIncomplete: 'validation incomplete',
-      suggestValidationReasonOther: 'validation could not complete',
       suggestValidationIssues: 'Validation flagged issues in the suggested tags — review them before saving.',
       suggestFailed: 'Suggest failed.',
       suggestedTag: 'LLM suggestion — remove to dismiss.',

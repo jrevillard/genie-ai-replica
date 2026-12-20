@@ -3422,7 +3422,6 @@ export default {
       suggestValidationReasonWindowTooSmall: 'หน้าต่างโมเดลเล็กเกินไปสำหรับตัวอย่าง',
       suggestValidationReasonWindowUnknown: 'ไม่ทราบหน้าต่างบริบทของโมเดล',
       suggestValidationReasonIncomplete: 'การตรวจสอบไม่สมบูรณ์',
-      suggestValidationReasonOther: 'ไม่สามารถดำเนินการตรวจสอบให้เสร็จได้',
       suggestValidationIssues: 'การตรวจสอบพบปัญหาในแท็กที่แนะนำ — โปรดตรวจสอบก่อนบันทึก',
       suggestFailed: 'การเสนอแท็กล้มเหลว',
       suggestedTag: 'คำแนะนำจาก LLM — นำออกเพื่อปฏิเสธ',

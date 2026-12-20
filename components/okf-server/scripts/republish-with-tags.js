@@ -118,10 +118,15 @@ async function processRepo(repo, _opts) {
             }
           ];
         }
+        const flagged = Array.isArray(v.inconsistencies) ? v.inconsistencies : [];
         if (Array.isArray(v.unvalidated) && v.unvalidated.length) {
-          record(rid, 'WARN', `unvalidated=${countUnvalidatedTags(v.unvalidated)} (continuing)`);
+          record(
+            rid,
+            'WARN',
+            `unvalidated=${countUnvalidatedTags(v.unvalidated)}${flagged.length ? '' : ' (continuing)'}`
+          );
         }
-        return v.inconsistencies || [];
+        return flagged;
       } catch (err) {
         return [{ tag: '*', reason: 'validation_error', message: err.message }];
       }

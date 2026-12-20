@@ -3488,7 +3488,6 @@ export default {
       suggestValidationReasonWindowTooSmall: 'окно модели слишком мало для выборки',
       suggestValidationReasonWindowUnknown: 'окно контекста модели неизвестно',
       suggestValidationReasonIncomplete: 'проверка не завершена',
-      suggestValidationReasonOther: 'не удалось завершить проверку',
       suggestValidationIssues: 'Проверка отметила проблемы в предложенных тегах — проверьте их перед сохранением.',
       suggestFailed: 'Не удалось предложить теги.',
       suggestedTag: 'Предложение LLM — удалите, чтобы отклонить.',

@@ -28,6 +28,7 @@ const PORT_MEMBERS = [
   'ensureIndex',
   'getRepoById',
   'sampleConceptsByLabel',
+  'sampleConceptBodies',
   'updateRepoField',
   'readRepoFrontmatter',
   'queryRetiredFrontmatterRows'
@@ -1268,32 +1269,30 @@ function createFrontmatterService(deps) {
 
   async function validateFrontmatter(repoId, frontmatter, _opts = {}) {
     return withSpan('okf.frontmatter.validate', async (span) => {
-      // TODO (post-Story 1.6): switch the consistency-check source to
-      // concept-meta too, for symmetry with suggestTags. Today this still
-      // samples chunks from the working graph — at publish time those may be
-      // stale or absent, so this check is best-effort. The hard publish
-      // gate is the concept-meta existence check above; the validate stage
-      // is a quality signal only.
-      // (sampleChunksFromRepo was removed 2026-10-08 along with the chunk-based
-      // suggest path. The validate stage is a separate scope change.)
-      const chunks = [];
+      // The consistency check reads concept-meta bodies — the same source
+      // suggestTags uses. At publish time the working graph may not exist yet
+      // or may hold stale rows from a previous retract/republish cycle, while
+      // okf_concepts_meta holds the curator's current concepts. This stage is
+      // a quality signal; the hard publish gate is the concept-meta existence
+      // check above.
+      const chunks = await store.sampleConceptBodies(repoId, sampleN);
       if (!chunks.length) return { validated: true, inconsistencies: [] };
       const sampleSize = Math.max(1, Math.ceil(chunks.length * validateSamplePct));
       const sample = chunks.slice(0, sampleSize);
       const sampleText = sample.join('\n\n---\n\n').slice(0, 6000);
       const allTags = [
-        ...(frontmatter.topic || []),
-        ...(frontmatter.entity || []),
-        ...(frontmatter.keyword || []),
-        ...(frontmatter.forbidden || [])
-      ].filter(Boolean);
+        ...(frontmatter.topic || []).map((tag) => ({ tag, forbidden: false })),
+        ...(frontmatter.entity || []).map((tag) => ({ tag, forbidden: false })),
+        ...(frontmatter.keyword || []).map((tag) => ({ tag, forbidden: false })),
+        ...(frontmatter.forbidden || []).map((tag) => ({ tag, forbidden: true }))
+      ].filter(({ tag }) => tag);
       const inconsistencies = [];
       let cursor = 0;
       while (cursor < allTags.length) {
         const slice = allTags.slice(cursor, cursor + validateBatchSize);
         cursor += slice.length;
         const results = await Promise.all(
-          slice.map(async (tag) => {
+          slice.map(async ({ tag, forbidden }) => {
             const resp = await vllmChatCompletions([{ role: 'user', content: VALIDATE_PROMPT(tag, sampleText) }], {
               maxTokens: 600
             });
@@ -1312,7 +1311,13 @@ function createFrontmatterService(deps) {
             if (!Array.isArray(results)) return { tag, inconsistent: false, match_ratio: 0, reason: 'parse_failed' };
             const yes = results.filter((r) => r.match === 'yes').length;
             const match_ratio = results.length ? yes / results.length : 0;
-            return { tag, inconsistent: match_ratio < 1 - inconsistencyThreshold, match_ratio };
+            // A positive tag is consistent when most concepts match it; a
+            // forbidden tag is the inverse — inconsistent when the corpus
+            // demonstrably matches the domain it is meant to exclude.
+            const inconsistent = forbidden
+              ? match_ratio > inconsistencyThreshold
+              : match_ratio < 1 - inconsistencyThreshold;
+            return { tag, inconsistent, match_ratio };
           })
         );
         for (const r of results) {

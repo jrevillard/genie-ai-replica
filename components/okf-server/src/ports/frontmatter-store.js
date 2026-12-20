@@ -32,6 +32,11 @@
  * a bounded per-label sample in one pass (the 1-8g-m contract). */
 // sampleConceptsByLabel(repoId, perLabel)
 
+/** A random sample of up to n concept-meta bodies (each truncated to 1500
+ * chars) for the frontmatter consistency check. Chunks/body text only;
+ * rows without a body are skipped. */
+// sampleConceptBodies(repoId, n)
+
 /** The plain update of ONE top-level field on the okf_repositories doc
  * (frontmatter — Story 1.7 — and head — Story 1.7a). Throws on a real
  * fault. */

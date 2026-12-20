@@ -52,6 +52,16 @@ function createFrontmatterStore({ getDb }) {
     return cq.all();
   }
 
+  async function sampleConceptBodies(repoId, n) {
+    const db = await getDb();
+    const cq = await db.query(
+      `FOR m IN okf_concepts_meta FILTER m.repo_id == @rid AND m.body != null AND LENGTH(m.body) > 0
+       SORT RAND() LIMIT @n RETURN LEFT(m.body, 1500)`,
+      { rid: repoId, n }
+    );
+    return cq.all();
+  }
+
   async function updateRepoField(repoId, field, value) {
     const db = await getDb();
     return db.collection('okf_repositories').update(repoId, { [field]: value });
@@ -76,6 +86,7 @@ function createFrontmatterStore({ getDb }) {
     ensureIndex,
     getRepoById,
     sampleConceptsByLabel,
+    sampleConceptBodies,
     updateRepoField,
     readRepoFrontmatter,
     queryRetiredFrontmatterRows
@@ -87,6 +98,7 @@ function createFrontmatterStore({ getDb }) {
     'ensureIndex',
     'getRepoById',
     'sampleConceptsByLabel',
+    'sampleConceptBodies',
     'updateRepoField',
     'readRepoFrontmatter',
     'queryRetiredFrontmatterRows'

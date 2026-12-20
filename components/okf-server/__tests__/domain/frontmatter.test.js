@@ -28,6 +28,7 @@ const STORE_OPS = [
   'ensureIndex',
   'getRepoById',
   'sampleConceptsByLabel',
+  'sampleConceptBodies',
   'updateRepoField',
   'readRepoFrontmatter',
   'queryRetiredFrontmatterRows'
@@ -535,10 +536,63 @@ describe('buildVectorizedHead', () => {
 });
 
 describe('validateFrontmatter', () => {
-  test('the chunk source is retired — the validation leg returns clean without any LLM call', async () => {
+  function validationChat(match) {
+    return jest.fn(async () =>
+      cannedChat(JSON.stringify({ results: [{ index: 0, match, reason: 'checked against the concept bodies' }] }))
+    );
+  }
+  const BODY_STORE = () =>
+    seededStore({ sampleConceptBodies: jest.fn(async () => ['Hypertension is managed with diet and exercise.']) });
+
+  test('samples concept-meta bodies and flags a positive tag the corpus contradicts', async () => {
+    const store = BODY_STORE();
+    const chat = validationChat('no');
+    const svc = createFrontmatterService(makeDeps({ store, adaptiveChatCompletion: chat }));
+    const out = await svc.validateFrontmatter('repo-ncd', { topic: ['urban-finance'] });
+    expect(store.sampleConceptBodies).toHaveBeenCalledWith('repo-ncd', 400);
+    expect(chat).toHaveBeenCalledTimes(1);
+    const prompt = chat.mock.calls[0][0].body.messages[0].content;
+    expect(prompt).toContain('urban-finance');
+    expect(prompt).toContain('Hypertension is managed with diet and exercise.');
+    expect(out).toEqual({
+      validated: false,
+      inconsistencies: [expect.objectContaining({ tag: 'urban-finance', match_ratio: 0 })]
+    });
+  });
+
+  test('a positive tag matching the corpus validates clean', async () => {
+    const chat = validationChat('yes');
+    const svc = createFrontmatterService(makeDeps({ store: BODY_STORE(), adaptiveChatCompletion: chat }));
+    const out = await svc.validateFrontmatter('repo-ncd', { topic: ['health'] });
+    expect(chat).toHaveBeenCalledTimes(1);
+    expect(out).toEqual({ validated: true, inconsistencies: [] });
+  });
+
+  test('a forbidden tag the corpus matches is flagged inconsistent', async () => {
+    const svc = createFrontmatterService(
+      makeDeps({ store: BODY_STORE(), adaptiveChatCompletion: validationChat('yes') })
+    );
+    const out = await svc.validateFrontmatter('repo-ncd', { forbidden: ['health'] });
+    expect(out).toEqual({
+      validated: false,
+      inconsistencies: [expect.objectContaining({ tag: 'health', match_ratio: 1 })]
+    });
+  });
+
+  test('a forbidden tag absent from the corpus validates clean', async () => {
+    const chat = validationChat('no');
+    const svc = createFrontmatterService(makeDeps({ store: BODY_STORE(), adaptiveChatCompletion: chat }));
+    const out = await svc.validateFrontmatter('repo-ncd', { forbidden: ['travel'] });
+    expect(chat).toHaveBeenCalledTimes(1);
+    expect(out).toEqual({ validated: true, inconsistencies: [] });
+  });
+
+  test('a repo with no concept bodies returns clean without an LLM call', async () => {
+    const store = seededStore({ sampleConceptBodies: jest.fn(async () => []) });
     const chat = jest.fn();
-    const svc = createFrontmatterService(makeDeps({ adaptiveChatCompletion: chat }));
+    const svc = createFrontmatterService(makeDeps({ store, adaptiveChatCompletion: chat }));
     const out = await svc.validateFrontmatter('repo-ncd', { topic: ['a'] });
+    expect(store.sampleConceptBodies).toHaveBeenCalledWith('repo-ncd', 400);
     expect(out).toEqual({ validated: true, inconsistencies: [] });
     expect(chat).not.toHaveBeenCalled();
   });

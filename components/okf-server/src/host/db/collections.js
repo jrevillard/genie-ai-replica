@@ -177,4 +177,66 @@ async function ensureCollections() {
   });
 }
 
-module.exports = { ensureCollections, ensureCollection, COLLECTIONS, EXTRA_COLLECTIONS, INDEXES, EXTERNAL_INDEXES };
+/**
+ * Demand the OKF schema (collections AND control-plane indexes) without
+ * creating anything: the migrate tier is its only creator (#2457 - a runtime
+ * ensure needs DDL rights the serving credential does not hold), so a missing
+ * collection or index is a MISPROVISIONED deployment and the boot must say so
+ * by name instead of half-working.
+ *
+ * The INDEX check compares the DEFINITION, not the fields (the DDL's own
+ * comparison): a non-unique index where the service relies on uniqueness
+ * boots green and silently loses the guarantee.
+ *
+ * EXTERNAL collections are indexed, not owned: checked only when the owning
+ * service has created them.
+ *
+ * @returns {Promise<string[]>} the demanded collection names
+ */
+async function assertSchema() {
+  const db = await getDb();
+  const existing = new Set((await db.listCollections()).map((c) => c.name));
+  const missing = [...COLLECTIONS, ...EXTRA_COLLECTIONS].filter((name) => !existing.has(name));
+  if (missing.length) {
+    throw new Error(
+      `the OKF schema is not provisioned (missing: ${missing.join(', ')}): ` +
+        "the deployment's migrate tier provisions it (ADR-018 T15) - run the migrations for this deployment before starting okf-server"
+    );
+  }
+  const shape = (i) => JSON.stringify({ type: i.type, fields: i.fields || [], unique: !!i.unique, sparse: !!i.sparse });
+  for (const [name, idxs] of Object.entries(INDEXES)) {
+    const have = new Set(((await db.collection(name).indexes()) || []).map(shape));
+    for (const idx of idxs) {
+      if (!have.has(shape(idx))) {
+        throw new Error(
+          `the OKF schema is not provisioned: index ${name}(${idx.fields.join(',')}) is missing - ` +
+            "the deployment's migrate tier creates it (ADR-018 T15)"
+        );
+      }
+    }
+  }
+  for (const [name, idxs] of Object.entries(EXTERNAL_INDEXES)) {
+    const col = db.collection(name);
+    if (!(await col.exists())) continue;
+    const have = new Set((await col.indexes()).map((i) => (i.fields || []).join(',')));
+    for (const idx of idxs) {
+      if (!have.has(idx.fields.join(','))) {
+        throw new Error(
+          `the OKF schema is not provisioned: index ${name}(${idx.fields.join(',')}) is missing - ` +
+            "the deployment's migrate tier creates it (ADR-018 T15)"
+        );
+      }
+    }
+  }
+  return [...COLLECTIONS, ...EXTRA_COLLECTIONS];
+}
+
+module.exports = {
+  ensureCollections,
+  ensureCollection,
+  assertSchema,
+  COLLECTIONS,
+  EXTRA_COLLECTIONS,
+  INDEXES,
+  EXTERNAL_INDEXES
+};

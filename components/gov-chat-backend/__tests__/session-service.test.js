@@ -833,15 +833,3 @@ describe('the session-store port shape', () => {
     });
   });
 });
-
-describe('the session-store port shape', () => {
-  it('refuses a connector that misses a port member at injection', async () => {
-    await jest.isolateModulesAsync(async () => {
-      const service = require('../src/host/identity/session-service');
-
-      expect(() => service.setSessionStore({ findActiveSession: jest.fn() })).toThrow(
-        /session-store does not implement the port \(findUserSessions\)/
-      );
-    });
-  });
-});

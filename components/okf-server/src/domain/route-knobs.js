@@ -28,7 +28,8 @@
 // numeric thresholds: ROUTE_ENABLED, ROUTE_HEADS_SUPERSEDE and
 // ROUTE_HEAD_WEIGHT change the routing OUTCOME, so a Lab that ignored
 // them would report a gated verdict for a deployment that does not gate.
-// routeParity() says when the Lab's verdict does not stand for production.//
+// routeParity() says when the Lab's verdict does not stand for production.
+//
 // Leaf wave L12 (#2711): the loader leaves services/ as a pure domain
 // factory. The logger and the ENVIRONMENT inject at first touch (#2901
 // — the factory reads nothing of the world itself; the env object is

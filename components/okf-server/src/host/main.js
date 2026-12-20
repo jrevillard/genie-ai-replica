@@ -62,13 +62,31 @@ function createApp() {
 if (require.main === module) {
   const app = createApp();
   const PORT = process.env.PORT || 3002;
-  const { ensureCollections } = require('./db/collections.js');
-  // Ensure the four OKF control-plane collections exist BEFORE accepting requests
-  // (settles first; non-fatal — logged on failure so boot doesn't hang). The shared
-  // db-connection-service retries transient failures.
-  ensureCollections()
-    .catch((err) => logger.error('OKF collection ensure failed (non-fatal)', { error: err.message }))
-    .finally(() => {
+  const { assertSchema } = require('./db/collections.js');
+  // Demand the OKF schema BEFORE accepting requests: the migrate tier is its
+  // only creator (#2457 - a runtime ensure needs DDL rights the serving
+  // credential does not hold), so a missing collection is a misprovisioned
+  // deployment and the boot REFUSES with it named - exit 1, never listen.
+  // A process that listens without its schema answers /health OK and then
+  // fails request after request; the deploy's restart policy retries the
+  // exit, and the log names the gap. An ArangoDB that is momentarily down at
+  // boot takes the same path (the shared service's own error is the cause).
+  // Bounded retry first: a cluster restart brings ArangoDB up after this pod,
+  // and the shared service's own retry only covers request-time reconnects -
+  // a hard exit on the first refusal would crash-loop through the database's
+  // startup. After the window the refusal is real (a misprovisioned schema
+  // does not heal) and the exit names it.
+  const demand = (attempt = 1) =>
+    assertSchema().catch((err) => {
+      // Five attempts (~30 s of backoff) stay inside the 80 s liveness
+      // window, so the named exit is reachable instead of a liveness kill.
+      if (attempt >= 5) throw err;
+      logger.warn('OKF schema not reachable yet, retrying', { attempt, error: err.message });
+      return new Promise((resolve) => setTimeout(resolve, 3000 * attempt)).then(() => demand(attempt + 1));
+    });
+  demand().then(
+    (collections) => {
+      logger.info('OKF control-plane schema present', { collections });
       app.listen(PORT, () => logger.info(`OKF Server listening on port ${PORT}`));
       // Story 2.9.4: the ingestion worker drains Pending OKF files docs
       // (crawlWorker pattern). Opt-out via OKF_INGEST_WORKER_ENABLED=false.
@@ -121,7 +139,12 @@ if (require.main === module) {
       windowRefresh.ready.catch((err) =>
         logger.error('OKF ceiling window probe failed (non-fatal)', { error: err.message })
       );
-    });
+    },
+    (err) => {
+      logger.error('OKF schema not provisioned', { error: err.message });
+      process.exit(1);
+    }
+  );
 }
 
 module.exports = { createApp };

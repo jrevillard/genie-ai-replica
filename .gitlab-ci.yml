@@ -5158,8 +5158,8 @@ lint:smoke-routes:
     - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
       changes:
         - "data/okf/smoke-test/**/*"
-        - "components/okf-server/routes/**/*"
-        - "components/okf-server/index.js"
+        - "components/okf-server/src/host/http/routers/**/*"
+        - "components/okf-server/src/host/main.js"
         - "tests/okf-smoke-routes/**/*"
         - ".gitlab-ci.yml"
       when: on_success
@@ -8203,7 +8203,7 @@ config:validate:
         # pins above guard: an MR that neuters it must run those pins in
         # its own pipeline.
         - ".husky/pre-commit"
-        - "tests/fixtures/config/**/*"
+        - "tests/config-validator/__tests__/fixtures/**/*"
         - "api-gateway-solution/new-config/**/*"
         - "components/gov-chat-frontend/public/config/**/*"
         - "components/gov-chat-frontend/scripts/validate-config-schema.js"

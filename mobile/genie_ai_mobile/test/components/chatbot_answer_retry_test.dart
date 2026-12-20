@@ -38,12 +38,17 @@ class _RetryStreamMockClient extends QuickHelpTreeMockClient {
         headers: {'content-type': 'text/event-stream'},
       );
     }
-    if (request.method == 'POST' &&
-        request.url.path.contains('/api/chat/conversations')) {
-      return httpResponseJson(<String, dynamic>{'_key': 'conv-new'}, 201);
-    }
+    // The messages route first: its path also contains the conversations
+    // prefix.
     if (request.method == 'POST' && request.url.path.contains('/messages')) {
       return httpResponseJson(<String, dynamic>{'_id': 'm-saved'}, 201);
+    }
+    if (request.method == 'POST' &&
+        request.url.path.contains('/api/chat/conversations')) {
+      return httpResponseJson(<String, dynamic>{
+        '_key': 'conv-new',
+        '_id': 'conversations/conv-new',
+      }, 201);
     }
     return super.send(request);
   }
@@ -639,5 +644,46 @@ void main() {
       mock.deletedPaths[1],
       endsWith('/conversations/conv-1/messages/a-1'),
     );
+  });
+
+  testWidgets('a half-saved pair still counts as unsaved after its retry', (
+    tester,
+  ) async {
+    // The save persists the question and skips the failed answer: the
+    // retried pair is half saved, the shape a length watermark reads as
+    // clean. The per-message predicate must still ask before a switch.
+    final c1 = StreamController<Uint8List>();
+    final c2 = StreamController<Uint8List>();
+    final mock = _RetryDeletingMockClient(tree, [c1, c2]);
+    final chatKey = await mount(tester, mock);
+    await sendQuestion(tester, 'permit question');
+    c1.addError(Exception('transport died'));
+    await tester.pumpAndSettle();
+
+    await chatKey.currentState!.saveConversation();
+    await tester.pumpAndSettle();
+    expect(mock.deletedPaths, isEmpty);
+
+    await tapRetry(tester);
+    // The saved question half is deleted; the answer half was never saved.
+    expect(mock.deletedPaths, hasLength(1));
+    expect(
+      mock.deletedPaths.single,
+      endsWith('/conversations/conv-new/messages/m-saved'),
+    );
+
+    c2.add(
+      frames([
+        {'type': 'chunk', 'content': 'the new answer'},
+        {'type': 'done', 'queryId': 'q-2'},
+      ]),
+    );
+    // Not awaited: the done future waits for a listener to drain.
+    c2.close();
+    await tester.pumpAndSettle();
+
+    chatKey.currentState!.loadConversation('conv-2');
+    await tester.pumpAndSettle();
+    expect(find.text('Load Conversation?'), findsOneWidget);
   });
 }

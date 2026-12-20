@@ -1310,6 +1310,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         : null;
     final Map<String, dynamic> previous = _captureScope();
     late List<Map<String, dynamic>> removed;
+    // No path may return between the assignment and the read below.
     late int afterSplice;
     if (stamp != null) setState(() => _installScopeFields(stamp));
     try {

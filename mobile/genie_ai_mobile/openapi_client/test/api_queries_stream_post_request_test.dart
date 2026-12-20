@@ -26,6 +26,12 @@ void main() {
       // TODO
     });
 
+    // Visible text of the last user turn, when messages carries a different (hidden) prompt
+    // String userQuestion
+    test('to test the property `userQuestion`', () async {
+      // TODO
+    });
+
     // QueryContext context
     test('to test the property `context`', () async {
       // TODO

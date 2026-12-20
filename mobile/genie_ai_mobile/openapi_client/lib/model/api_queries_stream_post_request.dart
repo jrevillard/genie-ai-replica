@@ -15,12 +15,22 @@ class ApiQueriesStreamPostRequest {
   ApiQueriesStreamPostRequest({
     required this.sessionId,
     this.messages = const [],
+    this.userQuestion,
     this.context,
   });
 
   String sessionId;
 
   List<ApiQueriesStreamPostRequestMessagesInner> messages;
+
+  /// Visible text of the last user turn, when messages carries a different (hidden) prompt
+  ///
+  /// Please note: This property should have been non-nullable! Since the specification file
+  /// does not include a default value (using the "default:" property), however, the generated
+  /// source code must fall back to having a nullable type.
+  /// Consider adding a "default:" property in the specification file to hide this note.
+  ///
+  String? userQuestion;
 
   ///
   /// Please note: This property should have been non-nullable! Since the specification file
@@ -34,6 +44,7 @@ class ApiQueriesStreamPostRequest {
   bool operator ==(Object other) => identical(this, other) || other is ApiQueriesStreamPostRequest &&
     other.sessionId == sessionId &&
     _deepEquality.equals(other.messages, messages) &&
+    other.userQuestion == userQuestion &&
     other.context == context;
 
   @override
@@ -41,15 +52,21 @@ class ApiQueriesStreamPostRequest {
     // ignore: unnecessary_parenthesis
     (sessionId.hashCode) +
     (messages.hashCode) +
+    (userQuestion == null ? 0 : userQuestion!.hashCode) +
     (context == null ? 0 : context!.hashCode);
 
   @override
-  String toString() => 'ApiQueriesStreamPostRequest[sessionId=$sessionId, messages=$messages, context=$context]';
+  String toString() => 'ApiQueriesStreamPostRequest[sessionId=$sessionId, messages=$messages, userQuestion=$userQuestion, context=$context]';
 
   Map<String, dynamic> toJson() {
     final json = <String, dynamic>{};
       json[r'sessionId'] = this.sessionId;
       json[r'messages'] = this.messages;
+    if (this.userQuestion != null) {
+      json[r'userQuestion'] = this.userQuestion;
+    } else {
+      json[r'userQuestion'] = null;
+    }
     if (this.context != null) {
       json[r'context'] = this.context;
     } else {
@@ -77,6 +94,7 @@ class ApiQueriesStreamPostRequest {
       return ApiQueriesStreamPostRequest(
         sessionId: mapValueOfType<String>(json, r'sessionId')!,
         messages: ApiQueriesStreamPostRequestMessagesInner.listFromJson(json[r'messages']),
+        userQuestion: mapValueOfType<String>(json, r'userQuestion'),
         context: QueryContext.fromJson(json[r'context']),
       );
     }

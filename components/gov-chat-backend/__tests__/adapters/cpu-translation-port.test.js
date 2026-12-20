@@ -3,7 +3,8 @@
 // The CPU (worker-thread) translation adapter runs the shared translation-port
 // conformance suite (__tests__/ports/translation-port-contract.js). The worker
 // is a double: init answers success (or a failure for the unhealthy fixture)
-// and each translate request echoes upper-cased texts in order.
+// and each translate request echoes the model-specific codes it received with
+// the upper-cased texts in order.
 
 const { EventEmitter } = require('events');
 
@@ -25,25 +26,34 @@ function createWorkerDouble({ unhealthy }) {
         )
       );
     } else if (message?.type === 'translate') {
-      const { messageId, texts } = message.data;
+      const { messageId, texts, sourceCode, targetCode } = message.data;
       process.nextTick(() =>
         worker.emit('message', {
           type: 'translate',
           success: true,
-          data: { messageId, translations: texts.map((text) => text.toUpperCase()) }
+          data: {
+            messageId,
+            translations: texts.map((text) => `${sourceCode}>${targetCode}:${text.toUpperCase()}`)
+          }
         })
       );
     } else if (message?.type === 'terminate') {
       process.nextTick(() => worker.emit('exit', 0));
     }
   });
-  worker.terminate = jest.fn(() => Promise.resolve(0));
+  worker.terminate = jest.fn(() => {
+    process.nextTick(() => worker.emit('exit', 0));
+    return Promise.resolve(0);
+  });
   return worker;
 }
 
-function createBackend({ unhealthy = false } = {}) {
+function createBackend({ unhealthy = false, mapDefect } = {}) {
   Worker.mockImplementation(() => createWorkerDouble({ unhealthy }));
-  return new CpuTranslateBackend();
+  const backend = new CpuTranslateBackend();
+  if (mapDefect === 'unloaded') backend.languageMap = null;
+  else if (mapDefect === 'empty') backend.languageMap = { ...backend.languageMap, languageMap: { en: '' } };
+  return backend;
 }
 
 async function teardownBackend(backend) {

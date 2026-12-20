@@ -7,14 +7,18 @@
 //
 // - create(options?) builds a fresh, uninitialized backend instance.
 //   `options.unhealthy` asks the fixture for a backend whose upstream cannot
-//   serve, so the suite can assert init() rejects.
+//   serve, so the suite can assert init() rejects. `options.mapDefect`
+//   ('unloaded' | 'empty') asks for a backend whose language map is missing
+//   or maps a language to an empty code, so the suite can assert
+//   getLanguageCode throws on a server-side defect.
 // - teardown(backend) releases what the instance holds (timers, workers,
 //   mocked transports, environment).
 //
 // The fixture owns the transport double and answers every translation with
-// the text upper-cased. That deterministic convention is how the suite
-// asserts the order mapping without knowing how the adapter talks to its
-// model.
+// `${sourceCode}>${targetCode}:${text.toUpperCase()}` — the model-specific
+// codes it was actually handed, the text upper-cased. That deterministic
+// convention lets the suite assert order and language codes without knowing
+// how the adapter talks to its model.
 
 const { BACKEND_PORT_MEMBERS } = require('../../src/host/chat/translation-service');
 
@@ -55,9 +59,17 @@ function assertLanguageLookup(backend) {
   expect(backend.getLanguageCode('constructor')).toBeNull();
 }
 
+function assertBrokenMapLookupThrows(backend) {
+  expect(() => backend.getLanguageCode('en')).toThrow();
+}
+
 async function assertTranslateRejectsBeforeInit(backend) {
+  // Let the fixture's asynchronous setup settle (a worker double can report
+  // itself ready without init() being called), so the rejection proves
+  // init() gates translate rather than a transient not-ready state.
+  await new Promise((resolve) => setImmediate(resolve));
   const [source, target] = pickLanguagePair(backend);
-  await expect(backend.translate(['alpha'], source, target)).rejects.toThrow();
+  await expect(backend.translate(['beta', 'alpha'], source, target)).rejects.toThrow();
 }
 
 async function assertInitRejectsWhenUnavailable(backend) {
@@ -68,7 +80,22 @@ async function assertTranslateContract(backend) {
   const [source, target] = pickLanguagePair(backend);
   await backend.init();
   await expect(backend.translate([], source, target)).resolves.toEqual([]);
-  await expect(backend.translate(['alpha', 'beta'], source, target)).resolves.toEqual(['ALPHA', 'BETA']);
+  // Non-alphabetical input: an adapter that sorts its answers fails the
+  // order assertion, and the tagged codes expose a swapped or hardcoded
+  // language pair.
+  await expect(backend.translate(['beta', 'alpha'], source, target)).resolves.toEqual([
+    `${source}>${target}:BETA`,
+    `${source}>${target}:ALPHA`
+  ]);
+}
+
+async function withCreated(create, teardown, options, run) {
+  const instance = create(options);
+  try {
+    await run(instance);
+  } finally {
+    if (teardown) await teardown(instance);
+  }
 }
 
 function describeTranslationPortContract(name, { create, teardown }) {
@@ -95,17 +122,24 @@ function describeTranslationPortContract(name, { create, teardown }) {
       assertLanguageLookup(backend);
     });
 
+    test('throws when the language map is not loaded', async () => {
+      await withCreated(create, teardown, { mapDefect: 'unloaded' }, (defective) => {
+        assertBrokenMapLookupThrows(defective);
+      });
+    });
+
+    test('throws when the language map maps a language to an empty code', async () => {
+      await withCreated(create, teardown, { mapDefect: 'empty' }, (defective) => {
+        assertBrokenMapLookupThrows(defective);
+      });
+    });
+
     test('rejects translate before init', async () => {
       await assertTranslateRejectsBeforeInit(backend);
     });
 
     test('rejects init when the backend cannot serve', async () => {
-      const failing = create({ unhealthy: true });
-      try {
-        await assertInitRejectsWhenUnavailable(failing);
-      } finally {
-        if (teardown) await teardown(failing);
-      }
+      await withCreated(create, teardown, { unhealthy: true }, assertInitRejectsWhenUnavailable);
     });
 
     test('init makes translate serve every input in order', async () => {
@@ -119,6 +153,7 @@ module.exports = {
   assertPortShape,
   assertBackendInfo,
   assertLanguageLookup,
+  assertBrokenMapLookupThrows,
   assertTranslateRejectsBeforeInit,
   assertInitRejectsWhenUnavailable,
   assertTranslateContract

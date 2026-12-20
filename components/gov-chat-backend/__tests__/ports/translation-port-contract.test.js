@@ -8,6 +8,7 @@ const {
   assertPortShape,
   assertBackendInfo,
   assertLanguageLookup,
+  assertBrokenMapLookupThrows,
   assertTranslateRejectsBeforeInit,
   assertInitRejectsWhenUnavailable,
   assertTranslateContract
@@ -36,8 +37,21 @@ describe('translation port contract — mutation gate', () => {
 
   test('language lookup rejects a backend that resolves an unknown language', () => {
     const broken = createFakeTranslationBackend();
-    broken.getLanguageCode = () => 'eng_Latn';
+    const original = broken.getLanguageCode.bind(broken);
+    broken.getLanguageCode = (code) => (code === '__not_a_language__' ? 'eng_Latn' : original(code));
     expect(() => assertLanguageLookup(broken)).toThrow();
+  });
+
+  test('language lookup rejects a backend that resolves an inherited key', () => {
+    const broken = createFakeTranslationBackend();
+    const original = broken.getLanguageCode.bind(broken);
+    broken.getLanguageCode = (code) => (code === 'constructor' ? 'eng_Latn' : original(code));
+    expect(() => assertLanguageLookup(broken)).toThrow();
+  });
+
+  test('broken-map lookup rejects a backend that answers instead of throwing', () => {
+    const healthy = createFakeTranslationBackend();
+    expect(() => assertBrokenMapLookupThrows(healthy)).toThrow();
   });
 
   test('translate contract rejects a backend that returns the inputs untranslated', async () => {
@@ -46,9 +60,23 @@ describe('translation port contract — mutation gate', () => {
     await expect(assertTranslateContract(broken)).rejects.toThrow();
   });
 
+  test('translate contract rejects a backend that ignores the requested language codes', async () => {
+    const broken = createFakeTranslationBackend();
+    broken.translate = async (texts) => texts.map((text) => `eng_Latn>fra_Latn:${text.toUpperCase()}`);
+    await expect(assertTranslateContract(broken)).rejects.toThrow();
+  });
+
+  test('translate contract rejects a backend that sorts the translations', async () => {
+    const broken = createFakeTranslationBackend();
+    broken.translate = async (texts, source, target) =>
+      [...texts].sort().map((text) => `${source}>${target}:${text.toUpperCase()}`);
+    await expect(assertTranslateContract(broken)).rejects.toThrow();
+  });
+
   test('translate contract rejects a backend that reverses the input order', async () => {
     const broken = createFakeTranslationBackend();
-    broken.translate = async (texts) => texts.map((text) => text.toUpperCase()).reverse();
+    broken.translate = async (texts, source, target) =>
+      texts.map((text) => `${source}>${target}:${text.toUpperCase()}`).reverse();
     await expect(assertTranslateContract(broken)).rejects.toThrow();
   });
 

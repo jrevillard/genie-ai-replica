@@ -343,7 +343,7 @@ describe('the CI lanes install the pinned trees, not a floating pin list', () =>
     const tests = readPins('requirements-test.txt');
     // The compiled test lock must carry every runtime pin unchanged.
     for (const [name, version] of runtime) {
-      if (tests.has(name)) expect({ name, testVersion: tests.get(name) }).toEqual({ name, testVersion: version });
+      expect({ name, testVersion: tests.get(name) }).toEqual({ name, testVersion: version });
     }
     const pins = fs
       .readFileSync(path.join(AGENT_DIR, 'requirements-integration.txt'), 'utf-8')

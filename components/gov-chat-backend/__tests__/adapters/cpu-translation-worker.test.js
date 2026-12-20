@@ -86,7 +86,8 @@ describe('adapters/cpu-translation worker failure envelopes', () => {
   it.each([
     [new Error('model file unreadable'), 'model file unreadable'],
     ['plain model failure', 'plain model failure'],
-    [null, 'null']
+    [{ code: 'ENOMEM' }, '{"code":"ENOMEM"}'],
+    [null, 'Unknown worker error']
   ])('posts the init failure envelope for a thrown %p', async (thrown, expected) => {
     const { handler } = loadWorker();
     mockLogger.info.mockImplementationOnce(() => {
@@ -102,10 +103,44 @@ describe('adapters/cpu-translation worker failure envelopes', () => {
     });
   });
 
+  it('posts a stable fallback when the thrown value cannot be coerced to a string', async () => {
+    const { handler } = loadWorker();
+    const throwing = {};
+    Object.defineProperty(throwing, 'message', {
+      get() {
+        throw new Error('unreadable message');
+      }
+    });
+    mockLogger.info.mockImplementationOnce(() => {
+      throw throwing;
+    });
+
+    await handler({ type: 'init' });
+
+    expect(mockParentPort.postMessage).toHaveBeenCalledWith({
+      type: 'init',
+      success: false,
+      data: { success: false, error: 'Unknown worker error' }
+    });
+
+    const { handler: handler2 } = loadWorker();
+    mockLogger.info.mockImplementationOnce(() => {
+      throw Object.create(null);
+    });
+
+    await handler2({ type: 'init' });
+
+    expect(mockParentPort.postMessage).toHaveBeenCalledWith({
+      type: 'init',
+      success: false,
+      data: { success: false, error: 'Unknown worker error' }
+    });
+  });
+
   it.each([
     [new Error('translation runtime failed'), 'translation runtime failed'],
     ['plain translation failure', 'plain translation failure'],
-    [undefined, 'undefined']
+    [undefined, 'Unknown worker error']
   ])('posts the translate failure envelope for a thrown %p', async (thrown, expected) => {
     const { handler, workerModule } = loadWorker();
     workerModule._internals.setTranslator(async () => {

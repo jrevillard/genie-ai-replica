@@ -17,11 +17,18 @@ let workerInitialized = false;
  * `.message` is undefined, or reading it throws inside the catch block.
  */
 function describeError(error) {
-  if (error && typeof error.message === 'string' && error.message) {
-    return error.message;
+  if (error == null) {
+    return 'Unknown worker error';
   }
-  const text = String(error);
-  return text || 'Unknown worker error';
+  try {
+    if (typeof error === 'object' && error.message) {
+      return String(error.message);
+    }
+    const text = typeof error === 'object' ? JSON.stringify(error) : String(error);
+    return text && text !== '{}' ? text : 'Unknown worker error';
+  } catch {
+    return 'Unknown worker error';
+  }
 }
 
 /**
@@ -185,9 +192,11 @@ process.on('unhandledRejection', (reason) => reportFatalError('Unhandled rejecti
 // Exposed for the worker-side tests that pin the failure envelopes — the
 // real model load needs dynamic import, which Jest's CJS runtime cannot
 // intercept. Production code reads nothing here.
-module.exports._internals = {
-  setTranslator(instance) {
-    translator = instance;
-    workerInitialized = Boolean(instance);
-  }
-};
+if (process.env.NODE_ENV === 'test') {
+  module.exports._internals = {
+    setTranslator(instance) {
+      translator = instance;
+      workerInitialized = Boolean(instance);
+    }
+  };
+}

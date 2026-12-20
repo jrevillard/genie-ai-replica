@@ -1379,7 +1379,7 @@ function createFrontmatterService(deps) {
       // truncated_sample.
       const samplePool =
         completeChunks.length >= VALIDATE_MIN_SAMPLE ? completeChunks : [...completeChunks, ...truncatedChunks];
-      const sampleCandidates = samplePool.slice(0, Math.min(samplePool.length, VALIDATE_MAX_SAMPLE));
+      const sampleCandidates = samplePool.slice(0, VALIDATE_MAX_SAMPLE);
       // Resolve the effective okf_tagging target once. DATAPREP_MAX_MODEL_LEN
       // is the shared operator-stated window for the DEPLOYMENT endpoint; an
       // active model override can point at another endpoint/model, so its own
@@ -1408,13 +1408,14 @@ function createFrontmatterService(deps) {
               return Number.isInteger(n) && n > 0 && n <= 10000000 ? n : null;
             };
       const overrideActive = Boolean(chatTarget && (chatTarget.viaOverride || chatTarget.model));
-      let servedWindowTokens = overrideActive ? null : coerceWindow(env && env.DATAPREP_MAX_MODEL_LEN);
+      const envWindow = coerceWindow(env && env.DATAPREP_MAX_MODEL_LEN);
+      let servedWindowTokens = overrideActive ? null : envWindow;
       if (servedWindowTokens === null) {
         const probeRemainingMs = deadline - Date.now();
         if (probeRemainingMs < MIN_ATTEMPT_BUDGET_MS) return budgetExhaustedResult(allTags.length);
         try {
-          if (typeof modelCache.getServedWindow === 'function') {
-            const target = chatTarget || (await resolveChatTarget({ service: 'okf_tagging' }));
+          if (typeof modelCache.getServedWindow === 'function' && chatTarget) {
+            const target = chatTarget;
             let apiKey;
             let probeModel = target.model;
             const probeTimeoutMs = Math.max(1, Math.min(1500, Math.floor(probeRemainingMs / 2)));
@@ -1449,7 +1450,7 @@ function createFrontmatterService(deps) {
         }
       }
       if (servedWindowTokens === null && sameDeploymentEndpoint) {
-        servedWindowTokens = coerceWindow(env && env.DATAPREP_MAX_MODEL_LEN);
+        servedWindowTokens = envWindow;
       }
       if (servedWindowTokens === null) {
         const unvalidated = allTags.map(({ tag }) => ({ tag, reason: 'window_unknown' }));
@@ -1524,10 +1525,8 @@ function createFrontmatterService(deps) {
       for (let i = 0; i < allTags.length; i += batchSize) batches.push(allTags.slice(i, i + batchSize));
       // Each batch issues at most batchSize concurrent calls and batches run
       // sequentially: total in-flight calls never exceed batchSize.
-      const concurrentBatches = 1;
       const inconsistencies = [];
       const unvalidated = [];
-      let validatedCount = 0;
       let skipped = 0;
       let batchIndex = 0;
       while (batchIndex < batches.length) {
@@ -1536,14 +1535,13 @@ function createFrontmatterService(deps) {
           skipped = batches.slice(batchIndex).reduce((sum, batch) => sum + batch.length, 0);
           break;
         }
-        const remainingWaves = Math.ceil((batches.length - batchIndex) / concurrentBatches);
-        const wave = batches.slice(batchIndex, batchIndex + concurrentBatches);
-        batchIndex += wave.length;
+        const remainingBatches = batches.length - batchIndex;
+        const tasks = batches[batchIndex];
+        batchIndex += 1;
         const batchTimeoutMs = Math.min(
           remainingMs,
-          Math.max(MIN_ATTEMPT_BUDGET_MS, Math.floor(remainingMs / remainingWaves))
+          Math.max(MIN_ATTEMPT_BUDGET_MS, Math.floor(remainingMs / remainingBatches))
         );
-        const tasks = wave.flat();
         const settled = await Promise.allSettled(
           tasks.map(async ({ tag, forbidden }) => {
             const resp = await vllmChatCompletions([{ role: 'user', content: VALIDATE_PROMPT(tag, sampleText) }], {
@@ -1614,22 +1612,19 @@ function createFrontmatterService(deps) {
                 };
           if (r.inconsistent) {
             inconsistencies.push(r);
-            validatedCount += 1;
           } else if (r.reason) {
             unvalidated.push({ tag: r.tag, reason: r.reason, ...(r.error ? { error: r.error } : {}) });
-          } else {
-            validatedCount += 1;
           }
         }
       }
       if (skipped) {
         unvalidated.push({ tag: null, reason: 'validation_budget_exhausted', skipped_tags: skipped });
       }
-      const noVerdict = validatedCount === 0 && allTags.length > 0;
       const unvalidatedTags = unvalidated.reduce(
         (sum, entry) => sum + (entry.tag ? 1 : Number(entry.skipped_tags) || 0),
         0
       );
+      const validatedCount = allTags.length - unvalidatedTags;
       span.setAttribute('okf.inconsistencies', inconsistencies.length);
       logger.info('frontmatter.validate.done', {
         repo_id: repoId,
@@ -1639,7 +1634,7 @@ function createFrontmatterService(deps) {
         validated_tags: validatedCount
       });
       const out = {
-        validated: inconsistencies.length === 0 && !noVerdict && unvalidated.length === 0,
+        validated: inconsistencies.length === 0 && unvalidated.length === 0,
         inconsistencies
       };
       if (unvalidated.length) out.unvalidated = unvalidated;

@@ -3473,7 +3473,6 @@ export default {
       suggestValidationReasonError: 'hitilafu ya uthibitishaji',
       suggestValidationReasonWindowTooSmall: 'dirisha la modeli ni dogo mno kwa sampuli',
       suggestValidationReasonWindowUnknown: 'dirisha la muktadha la modeli halijulikani',
-      suggestValidationReasonIncomplete: 'uthibitishaji haujakamilika',
       suggestValidationIssues:
         'Uthibitishaji umeonyesha matatizo kwenye lebo zilizopendekezwa — zikague kabla ya kuhifadhi.',
       suggestFailed: 'Suggest failed.',

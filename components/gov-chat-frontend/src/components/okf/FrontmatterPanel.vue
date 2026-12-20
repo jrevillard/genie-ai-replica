@@ -187,8 +187,7 @@ const VALIDATION_REASONS = {
   parse_failed: ['suggestValidationReasonParse', 'unreadable answer'],
   validation_error: ['suggestValidationReasonError', 'validation error'],
   window_too_small: ['suggestValidationReasonWindowTooSmall', 'model window too small for the sample'],
-  window_unknown: ['suggestValidationReasonWindowUnknown', 'model context window unknown'],
-  validation_incomplete: ['suggestValidationReasonIncomplete', 'validation incomplete']
+  window_unknown: ['suggestValidationReasonWindowUnknown', 'model context window unknown']
 };
 
 // Build an empty shape for the local view.
@@ -443,8 +442,7 @@ export default {
         const validation = res && res.validation;
         const unvalidated = validation && Array.isArray(validation.unvalidated) ? validation.unvalidated : [];
         if (validation && (validation.validated === false || unvalidated.length)) {
-          const inconsistencies =
-            validation && Array.isArray(validation.inconsistencies) ? validation.inconsistencies : [];
+          const inconsistencies = Array.isArray(validation.inconsistencies) ? validation.inconsistencies : [];
           const reasonLabel = (reason) => {
             const mapped = VALIDATION_REASONS[reason];
             if (!mapped) return String(reason);

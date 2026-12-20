@@ -1339,4 +1339,53 @@ void main() {
       );
     },
   );
+
+  testWidgets('an in-place retry keeps the view on the replaced turn', (
+    tester,
+  ) async {
+    final restored = <Map<String, dynamic>>[
+      {'_key': 'u-0', 'sender': 'user', 'content': 'failed question'},
+      {
+        '_key': 'a-0',
+        'sender': 'assistant',
+        'content': 'partial answer',
+        'metadata': {'answer_interrupted': true},
+      },
+      for (int i = 1; i <= 10; i++) ...[
+        {'_key': 'u-$i', 'sender': 'user', 'content': 'question $i'},
+        {'_key': 'a-$i', 'sender': 'assistant', 'content': 'answer $i'},
+      ],
+    ];
+    final c1 = StreamController<Uint8List>();
+    final mock = _RestoredRetryMockClient(
+      tree,
+      controllers: [c1],
+      conversationMessages: restored,
+    );
+    final chatKey = await mount(tester, mock);
+    await chatKey.currentState!.loadConversation('conv-1');
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('Retry'),
+      -120,
+      scrollable: find.byType(Scrollable).first,
+      maxScrolls: 100,
+    );
+    await tester.pump();
+    await tapRetry(tester);
+    c1.add(
+      frames([
+        {'type': 'chunk', 'content': 'retried answer'},
+        {'type': 'done', 'queryId': 'q-2'},
+      ]),
+    );
+    await c1.close();
+    await tester.pumpAndSettle();
+
+    final position = tester
+        .state<ScrollableState>(find.byType(Scrollable).first)
+        .position;
+    expect(position.pixels, lessThan(position.maxScrollExtent));
+  });
 }

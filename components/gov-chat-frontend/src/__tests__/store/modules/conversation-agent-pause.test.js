@@ -722,6 +722,8 @@ describe('conversation store — agent pause', () => {
       const entry = store.state.conversation.conversations[store.state.conversation.openId];
       expect(entry.relatedDocuments).toEqual([]);
       expect(store.state.conversation.agentActivity.collapsed).toBe(false);
+      expect(entry.isStreaming).toBe(false);
+      expect(entry.streamingQueryId).not.toBe('q-x');
     });
 
     it('a send inside the decision window is refused by the store (#2923)', async () => {
@@ -758,13 +760,17 @@ describe('conversation store — agent pause', () => {
           isStreaming: false
         }
       ]);
+      store.commit('conversation/setStreaming', { isStreaming: true, streamingQueryId: 'q-b' });
       callbacks.onMetadata({
         confidence_score: 0.1,
         source_documents: [{ document_id: 'd-1', document_name: 'Doc', url: 'd-1.pdf' }]
       });
+      callbacks.onDone({ queryId: 'q-x' });
       const entry = store.state.conversation.conversations[store.state.conversation.openId];
       expect(entry.messages.at(-1).content).toBe('B’s answer');
       expect(entry.relatedDocuments).toEqual([]);
+      expect(entry.isStreaming).toBe(true);
+      expect(entry.streamingQueryId).toBe('q-b');
     });
 
     it('aborting the decision POST clears the in-flight window (the abort is its only terminal)', async () => {

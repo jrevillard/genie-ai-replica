@@ -2400,8 +2400,12 @@ describe('ChatBotComponent', () => {
         { sender: 'user', content: 'saved question', isSaved: true, serverId: 'm-u' },
         { sender: 'bot', content: '', _query: 'saved question', isError: true, isSaved: true, serverId: 'm-b' }
       ]);
+      const scrollSpy = jest.spyOn(vm, 'scrollToBottom');
 
       await vm.retryAnswer(1);
+      await vm.$nextTick();
+      // A tail replacement still autoscrolls to its streaming answer.
+      expect(scrollSpy).toHaveBeenCalled();
       // The replacement stream has not settled yet: the saved halves stay
       // the fallback until it succeeds.
       expect(chatHistoryService.deleteMessage).not.toHaveBeenCalled();
@@ -2518,18 +2522,24 @@ describe('ChatBotComponent', () => {
         { sender: 'user', content: 'later question' },
         { sender: 'bot', content: 'later answer', queryId: 'q-3' }
       ]);
+      const scrollSpy = jest.spyOn(vm, 'scrollToBottom');
 
       await vm.retryAnswer(3);
+      await vm.$nextTick();
 
       expect(vm.openMessages.map((m) => m.sender)).toEqual(['user', 'bot', 'user', 'bot', 'user', 'bot']);
       expect(vm.openMessages[2].content).toBe('failed question');
       expect(vm.openMessages[3]).not.toBe(failedBot);
       expect(vm.openMessages[4].content).toBe('later question');
       expect(vm.openMessages[5].content).toBe('later answer');
+      // An in-place mid-transcript retry never jumps to the tail.
+      expect(scrollSpy).not.toHaveBeenCalled();
 
       // The stream writes to the inserted placeholder, not to the later
       // turn that stays at the tail.
       capturedCallbacks.onChunk('new answer');
+      await vm.$nextTick();
+      expect(scrollSpy).not.toHaveBeenCalled();
       expect(vm.openMessages[3].content).toBe('new answer');
       expect(vm.openMessages[5].content).toBe('later answer');
       capturedCallbacks.onDone({ queryId: 'q-2' });

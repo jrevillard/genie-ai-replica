@@ -3293,8 +3293,7 @@ export default {
           if (!state.completed) return;
           delete replacement._staleHalves;
           this.deleteSavedHalves(halves, conversationId);
-        },
-        { immediate: true }
+        }
       );
     },
 

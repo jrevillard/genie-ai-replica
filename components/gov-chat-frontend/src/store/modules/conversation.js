@@ -658,7 +658,8 @@ function graftOkfIdentityOntoRestored(entry) {
 // nothing and keeps the newest-message rule.
 function streamHandlers({ commit, state, dispatch }, targetOf, ownsConversation = false) {
   const ownsTarget = () => (typeof ownsConversation === 'function' ? ownsConversation() : ownsConversation);
-  const ownsEntry = (entry) => ownsTarget() || ownsNewestTurn(entry, targetOf());
+  const ownsLiveTarget = () => ownsTarget() && targetInOpenConversation(state, targetOf());
+  const ownsEntry = (entry) => ownsLiveTarget() || ownsNewestTurn(entry, targetOf());
   return {
     onChunk: (content) => {
       const target = targetOf();
@@ -745,7 +746,7 @@ function streamHandlers({ commit, state, dispatch }, targetOf, ownsConversation 
       if (ownsEntry(state.conversations[state.openId])) commit('agentActivityFrame', frame);
     },
     onAgentPause: (frame) => {
-      commit('agentPauseFrame', { frame, target: targetOf(), owns: ownsTarget() });
+      commit('agentPauseFrame', { frame, target: targetOf(), owns: ownsLiveTarget() });
       // An undecidable frame interrupted the turn: kill the stream the way
       // the abort does, so its terminal (`done` follows the pause on the
       // wire) can never commit onto a turn the user starts in the gap the
@@ -760,12 +761,12 @@ function streamHandlers({ commit, state, dispatch }, targetOf, ownsConversation 
     },
     onDone: (data) => {
       const target = targetOf();
-      commit('finishStream', { queryId: data.queryId, target, owns: ownsTarget() });
+      commit('finishStream', { queryId: data.queryId, target, owns: ownsLiveTarget() });
       if (data.queryId) commit('setLastBotProperty', ['queryId', data.queryId, target]);
       // A paused run's done settles its stream without succeeding: the
       // marker arms only once a resumed run completes without a pause case.
       const resolvedTarget = turnMessage(state, target);
-      if (resolvedTarget && resolvedTarget.sender === 'bot') {
+      if (resolvedTarget && resolvedTarget.sender === 'bot' && resolvedTarget._staleHalves) {
         commit('setLastBotProperty', ['_streamCompleted', !resolvedTarget.agentPause, target]);
       }
       // The answer is complete either way; only its language is affected,
@@ -811,7 +812,7 @@ function streamHandlers({ commit, state, dispatch }, targetOf, ownsConversation 
       } else {
         commit('status/setOffline', message, { root: true });
       }
-      commit('failStream', { message, errorKey, target: targetOf(), owns: ownsTarget() });
+      commit('failStream', { message, errorKey, target: targetOf(), owns: ownsLiveTarget() });
     }
   };
 }
@@ -863,6 +864,7 @@ const actions = {
     // any response): the card's buttons disable over it and the composer's
     // send guard refuses inside it. Cleared on EVERY terminal of the POST.
     commit('setAgentPauseDeciding', true);
+    activeStreamTarget = null;
     // The turn this decision's stream owns, by identity. It is resolved at
     // the SERVER's acceptance (the card can be replaced while the POST is
     // in flight) and read by every frame after: writing to `.at(-1)` would
@@ -884,7 +886,7 @@ const actions = {
         turnTarget = pauseHolder(entry.messages, pauseId);
         // The resumed run owns the conversation state unless a newer turn
         // is still streaming beside it.
-        ownsDecision = !entry.messages.some((m) => m !== turnTarget && m && m.isStreaming);
+        ownsDecision = turnTarget !== null && !entry.messages.some((m) => m !== turnTarget && m && m.isStreaming);
         commit('beginAgentResume', pauseId);
         commit('resetAgentActivity');
         activeStreamTarget = turnTarget;
@@ -1142,7 +1144,7 @@ export const STORAGE_KEY = 'genie.conversation.v1';
 // The message-scoped transient keys the persisted payload never carries.
 // ONE list: the next message-scoped transient joins here — one entry, not
 // a second inline strip.
-const PERSISTENCE_STRIPPED_MESSAGE_KEYS = ['agentPause'];
+const PERSISTENCE_STRIPPED_MESSAGE_KEYS = ['agentPause', '_streamCompleted'];
 
 // The pause surface is transient by design (agentic-003, the reload
 // posture): the pause lives on the queries record and a paused turn's

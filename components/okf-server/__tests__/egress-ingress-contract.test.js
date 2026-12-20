@@ -108,7 +108,7 @@ describe('egress contract: every authedAxios call targets a configured internal 
   });
 
   test.each(callSites.map((c) => [`${c.file}:${c.line}`, c]))(
-    '%s names a configured internal service as its base (config.* or the docRepoUrl thunk)',
+    '%s names a configured internal service as its base (a BASE_MARKERS origin)',
     (_label, site) => {
       const ok = BASE_MARKERS.some((marker) => site.url.includes(marker));
       // A one-line reason IN the failure: the guard admits exactly these two

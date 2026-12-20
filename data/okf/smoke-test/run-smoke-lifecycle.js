@@ -24,7 +24,8 @@
 
 const AdmZip = require('adm-zip');
 const dbService = require('./shared-lib/db-connection-service');
-const piiService = require('./src/host/composition').piiService;
+const composition = require('./src/host/composition');
+const piiService = composition.piiService;
 
 const BASE = process.env.OKF_SMOKE_BASE_URL || 'http://localhost:3002';
 const TOKEN = process.env.OKF_SMOKE_TOKEN_ADMIN;
@@ -80,7 +81,7 @@ async function main() {
   // 0. Cleanup prior runs (direct cascade remove).
   const prior = await aql('FOR r IN okf_repositories FILTER r.name == @n RETURN r.repo_id', { n: REPO_NAME });
   if (prior.length) {
-    const repoService = require('./src/host/composition').repoService;
+    const repoService = composition.repoService;
     for (const pid of prior) {
       await repoService.remove(pid, { sub: 'smoke-run' }).catch((e) => console.log('  pre-clean: ' + pid + ' ' + e.message));
     }
@@ -427,7 +428,7 @@ async function main() {
   }
   await call('POST', `/api/okf/repos/${REPO_ID}/lifecycle`, { action: 'retract' });
   r = await call('POST', `/api/okf/repos/${REPO_ID}/lifecycle`, { action: 'submit' });
-  // 'retracted' IS the edit state for out-of-service content (src/domain/lifecycle/service.js
+  // 'retracted' IS the edit state for out-of-service content (lifecycle-service
   // TRANSITIONS: submit from ['draft','register','validate','retracted']) —
   // re-entry via submit is the DESIGNED loop, not a violation.
   r.status === 200

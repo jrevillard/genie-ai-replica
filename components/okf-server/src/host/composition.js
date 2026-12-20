@@ -1,11 +1,13 @@
 'use strict';
 
-// The COMPOSITION BARREL (#2711) — the per-process composition root for the
-// okf-server hexagon: it builds each domain service from its ports, wires the
-// adapters, and owns the process-level singletons.
+// The COMPOSITION BARREL (#2711) — the per-process composition of every
+// OKF service. Each composition is built LAZILY, a memoized build on first
+// access: composing at module load would run assertPort before a consumer's
+// jest.mock lands. The dissolution waves D1-D5k moved the wiring here; the
+// only remaining services/ edge is the deferred authz-resolver shim (#2997).
 //
-// SINGLE-INSTANCE RULE: a per-process state is composed ONCE here and shared
-// by identity. The stateful pieces live in their domain modules (the
+// SINGLE-INSTANCE RULE: a per-process state is composed ONCE and shared by
+// identity. The stateful pieces live in their domain modules (the
 // content-claim registry, the conversion runtime); this file composes one
 // instance of each and hands it to every consumer. Keycloak's token cache is
 // the one memoized composition that stays local (_keycloakAccess). A
@@ -48,13 +50,6 @@ const { parsePositiveInt } = require('../../shared-lib/validation-utils');
 const { createBudgetMirror } = require('../domain/concept-ceiling/budget-mirror');
 const { createConceptCeiling } = require('../domain/concept-ceiling/service');
 const { createLlmWindowService } = require('../domain/model-config/llm-window-service');
-// The five surviving ACCESS shims (D1) require lazily, inside the factories
-// that consume them — see the load-hygiene note above. Each is a lazy Proxy
-// itself, so requiring it at factory-call time is the same first-touch
-// moment the legacy wiring had.
-// D4 (#2711): the repository surface's shims — same lazy-accessor doctrine.
-// Each is a lazy Proxy itself; requiring it at factory-call time is the
-// same first-touch moment the legacy wiring had.
 // ── D5b fresh compositions (the wave-1 wires) ────────────────────────────
 // head-suite: the domain factories' closure state (in-flight Maps, cancel
 // sets, AsyncJobGate) makes ONE instance per process load-bearing; the lease
@@ -492,6 +487,7 @@ function evaluationContextService() {
   }
   return _evalCtx;
 }
+// Residual services/ shim not yet dissolved (#2997).
 const authzResolverSvc = () => require('../../services/authz-resolver-service');
 const safeFrontmatterSvc = () => require('../adapters/frontmatter/safe-frontmatter');
 

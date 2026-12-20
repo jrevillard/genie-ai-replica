@@ -45,8 +45,8 @@ function findDuplicateEntryNames(entryNames) {
 }
 
 /**
- * The ingest service factory (MR 4m). One factory per process; the shim at
- * services/ingest-service.js owns the wiring.
+ * The ingest service factory (MR 4m). One factory per process;
+ * src/host/composition.js owns the wiring.
  */
 function createIngestService(deps) {
   const {

@@ -1,7 +1,7 @@
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0
 /**
- * services/validation-service.js
+ * src/domain/validation/service.js
  *
  * Step-7 VALIDATION REPORT (David, 2026-10-02 — issues #1030 + #1036): the
  * wizard's Validate step must LIST every issue with concept, severity and the

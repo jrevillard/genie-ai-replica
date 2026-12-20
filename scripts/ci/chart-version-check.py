@@ -159,7 +159,10 @@ def branch_fork_point():
     Returns None when even the fallback has no usable base (the caller's
     last-resort path). Returns OUT_OF_REACH when the fork point lies
     beyond the fetched history — a depth bound, not a fact about the
-    branch, and a deeper fetch resolves it. A ref whose merge base is
+    branch, and a deeper fetch resolves it. Returns UNREADABLE when a
+    NAMED base (CHART_BASE_REF) exists but is not in this change's line
+    and no shallow cut hides it: no depth resolves that, and the scan
+    must not answer in its place. A ref whose merge base is
     unreadable but whose tip predates the selected fork point cannot be
     a closer parent (its fork point is an ancestor of its tip): it is an
     old unrelated branch and is skipped rather than forcing OUT_OF_REACH.
@@ -188,16 +191,20 @@ def branch_fork_point():
                 "checkout; falling back to the fork-point scan",
                 file=sys.stderr,
             )
-        elif is_shallow() and not head_is_grafted() and not is_disjoint_history(
-            explicit
+        elif (
+            is_shallow()
+            and not head_is_grafted()
+            and (not is_disjoint_history(explicit) or head_history_is_cut())
         ):
-            # The base's chain is cut: its merge base may sit beyond the
-            # cut, and a deeper fetch resolves it.
+            # The base's chain is cut, or HEAD's is: the merge base may sit
+            # beyond either cut, and a deeper fetch resolves it. A
+            # complete-but-disjoint base only proves disjointness once
+            # HEAD's own chain is complete too.
             return OUT_OF_REACH
         else:
-            # The named base is not in this change's line (or is complete
-            # and shares nothing with it): no depth resolves that, and
-            # the scan must not answer in its place.
+            # The named base is not in this change's line, and no cut hides
+            # it: no depth resolves that, and the scan must not answer in
+            # its place.
             return UNREADABLE
     candidates = set()
     # A candidate whose merge-base cannot be READ is a candidate whose
@@ -239,10 +246,7 @@ def branch_fork_point():
             # on a missing origin/main is not a shallow proximity failure,
             # and asking for more history after it loops the job until its
             # depth budget fails naming a knob that cannot help (#3031).
-            if is_disjoint_history("origin/main"):
-                skipped.append("origin/main")
-            else:
-                unreadable.append(None)
+            unreadable.append(None)
     if not candidates:
         if unreadable and is_shallow():
             # The checkout carries this change's own history — HEAD is
@@ -466,6 +470,23 @@ def is_stale_unrelated_ref(tip, head, selected, selected_time):
     if newest is None or newest >= selected_time:
         return False
     return not shallow_cut_links_history(cuts, head, selected)
+
+
+@functools.lru_cache(maxsize=1)
+def head_history_is_cut():
+    """True when HEAD's own chain reaches a shallow cut.
+
+    A cut on HEAD's line hides its ancestors from every ancestry query, so
+    a merge base that cannot be read is not yet a fact: the shared commit
+    may sit below the cut, and only a deeper fetch settles it.
+    """
+    roots = shallow_roots()
+    if not roots:
+        return False
+    rc, out = git("log", "--format=%H", "HEAD")
+    if rc != 0:
+        return True
+    return bool(set(out.split("\n")) & roots)
 
 
 @functools.lru_cache(maxsize=1)
@@ -707,7 +728,10 @@ def main():
             "pipeline would launder a missing version bump.\n"
             "  The chart:lint job fetches a bounded history before this step; "
             "a range that outgrows that bound needs the bound raised — run "
-            "the gate on a full checkout to see the real verdict."
+            "the gate on a full checkout to see the real verdict.\n"
+            "  A NAMED base (CHART_BASE_REF) that is not in this change's "
+            "line is the other cause: no depth of history puts it there, so "
+            "point it at the branch this change was actually made against."
         )
         return 1
     if commits is None:

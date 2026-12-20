@@ -6671,8 +6671,9 @@ chart:lint:
             # default branch declares it there. Naming the default
             # branch is an ASSUMPTION (a PRD stacked on another PRD is
             # over-included: its parent's stack enters the range and the
-            # verdict can be about an older pair) — the declared base is
-            # the way to correct it per pipeline.
+            # verdict can be about an older pair) — a declared base (a
+            # project CI variable, or a pipeline-level one) is the way to
+            # correct it.
             CHART_BASE_REF="${CHART_BASE_REF:-refs/remotes/origin/${CI_DEFAULT_BRANCH:-main}}"
             export CHART_BASE_REF
             ;;

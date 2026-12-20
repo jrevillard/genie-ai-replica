@@ -1089,8 +1089,14 @@ describe('conversation store — agent pause', () => {
       await startPausedTurn(store);
       expect(isStorableTurn(lastMessage(store))).toBeFalsy();
       store.commit('conversation/beginAgentResume', 'pause-1');
+      // The resumed stream has not completed yet (#3001): it stays
+      // non-storable until its done supplies the acknowledged answer.
+      expect(isStorableTurn(lastMessage(store))).toBeFalsy();
+      store.commit('conversation/setLastBotProperty', ['queryId', 'q-resumed', lastMessage(store)]);
+      store.commit('conversation/finishStream', { queryId: 'q-resumed', target: lastMessage(store) });
       expect(isStorableTurn(lastMessage(store))).toBeTruthy();
     });
+
     it('rehydrating an in-place retry mid-stream interrupts its placeholder, not only the tail', () => {
       const store = createStoreWithConversation();
       const openId = store.state.conversation.openId;
@@ -1112,7 +1118,8 @@ describe('conversation store — agent pause', () => {
       expect(messages[0].isError).toBe(true);
       expect(messages[3].isStreaming).toBeFalsy();
       expect(messages[3].isError).toBeUndefined();
-    });    it('the stored payload never carries the pause surface', async () => {
+    });
+    it('the stored payload never carries the pause surface', async () => {
       // Production mutation flipped red: dropping the agentPause strip from
       // persistConversation puts the card back after a reload — exactly the
       // persistence the posture forbids.

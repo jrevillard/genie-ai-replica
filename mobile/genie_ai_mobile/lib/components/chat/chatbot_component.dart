@@ -2218,25 +2218,29 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     }
   }
 
-  /// Fails a turn whose stream never opened (a connection error, a
-  /// pre-stream refusal): no placeholder exists yet — the streaming
-  /// placeholder is created inside [_beginTurnStream], after the stream
-  /// opens — so the failure bubble is created HERE, with the same
-  /// failure text and state reset the opened-stream path produces.
+  /// Fails a turn whose answer channel never opened (a streaming
+  /// connection error, a pre-stream refusal, or a failed non-streaming
+  /// request): no placeholder exists yet — the streaming placeholder is
+  /// created inside [_beginTurnStream], after the stream opens — so the
+  /// failure bubble is created HERE, with the same failure text and
+  /// state reset the opened-stream path produces.
   void _failOpenTurn(Object e) {
     if (!mounted) return;
+    final String errorKey = _failureErrorKey(e);
     setState(() {
       _messages.add({
         'id': 'stream_${DateTime.now().millisecondsSinceEpoch}',
         'role': 'assistant',
-        'content': _failureMessage(e),
+        'content': '',
         'timestamp': DateTime.now().toIso8601String(),
         'isSaved': false,
         'isError': true,
+        'errorKey': errorKey,
       });
     });
+    _scrollToBottom();
     _releaseStreamingState();
-    NotificationService.error(_failureMessage(e));
+    NotificationService.error(tr(errorKey));
   }
 
   /// POSTs the pause decision and consumes the resumed run's SSE stream
@@ -2378,6 +2382,13 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     List<Map<String, dynamic>> messagesForApi,
     String userQuestion,
   ) async {
+    // The transcript generation this request answers: a reset or a
+    // conversation load advances _loadSeq while the request is in flight,
+    // and the late outcome must not land in the new one. A failure after
+    // the answer is committed (a parent callback threw) must not stack an
+    // errored answer over the delivered one.
+    final int seq = _loadSeq;
+    bool answerCommitted = false;
     try {
       final queriesApi = ref.read(queriesApiProvider);
 
@@ -2419,6 +2430,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       );
 
       final res = await queriesApi.apiQueriesPostWithHttpInfo(request);
+      if (!mounted || seq != _loadSeq) return;
 
       if (res.statusCode != 200 && res.statusCode != 201) {
         // The backend refuses a language the deployment cannot answer in with
@@ -2499,17 +2511,21 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
 
       setState(() {
         _messages.add(assistantMessage);
+        answerCommitted = true;
         _relatedDocuments = _mergeUniqueDocs(newDocs, _relatedDocuments);
         _isLoading = false;
       });
 
-      widget.onRelatedDocumentsUpdate(_relatedDocuments);
       _scrollToBottom();
-      _updateQuickHelpVisibility();
+      try {
+        _updateQuickHelpVisibility();
+      } finally {
+        widget.onRelatedDocumentsUpdate(_relatedDocuments);
+      }
     } catch (e) {
-      setState(() => _isLoading = false);
-      NotificationService.error(_failureMessage(e));
       debugPrint("[CHATBOT] Send error: $e");
+      if (!mounted || seq != _loadSeq) return;
+      if (!answerCommitted) _failOpenTurn(e);
     }
   }
 
@@ -2518,11 +2534,25 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// A refused language is the caller's side of the boundary: the deployment
   /// cannot answer in that language, and saying so is more useful than a
   /// generic failure. Every other failure is shown as the generic one.
-  String _failureMessage(Object error) {
-    if (error is LanguageRefusal && error.code == unsupportedLanguageCode) {
-      return tr('chatbot.unsupportedLanguage');
-    }
-    return tr('chatbot.processingError');
+  String _failureMessage(Object error) => tr(_failureErrorKey(error));
+
+  /// The i18n key a failed query maps to: a refused language is the
+  /// caller's side of the boundary, every other failure is the generic
+  /// caption. The errored bubble carries the KEY so a locale change
+  /// re-renders the caption at build time, like the streaming
+  /// error-frame path.
+  String _failureErrorKey(Object error) =>
+      error is LanguageRefusal && error.code == unsupportedLanguageCode
+      ? 'chatbot.unsupportedLanguage'
+      : 'chatbot.processingError';
+
+  /// The text a message shows the reader: its body, or the localized
+  /// caption when an errored answer carries only its `errorKey`.
+  String _visibleContentOf(Map<String, dynamic> msg) {
+    final String content = msg['content']?.toString() ?? '';
+    if (content.trim().isNotEmpty) return content;
+    final key = msg['errorKey'];
+    return key is String ? tr(key) : '';
   }
 
   /// The identity a citation row is deduplicated by.
@@ -3318,8 +3348,8 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     for (final msg in _messages) {
       final bool isUser = msg['role'] == 'user';
       final String sender = isUser ? "You" : "Genie";
-      final String content = msg['content'] ?? '';
-      if (content.trim().isEmpty) continue;
+      final String content = _visibleContentOf(msg);
+      if (content.isEmpty) continue;
 
       final PdfColor bgColor = isUser
           ? ColorUtils.toPdfColor(tokens.accent10)
@@ -3418,7 +3448,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       // Skip system/welcome messages if desired, or keep them all
       final String role = msg['role'] == 'user' ? "Me" : "Genie";
       // Share visible content
-      final String content = msg['content'] ?? "";
+      final String content = _visibleContentOf(msg);
 
       // clear formatting for cleaner text sharing if needed
       buffer.writeln("*$role*: $content\n");

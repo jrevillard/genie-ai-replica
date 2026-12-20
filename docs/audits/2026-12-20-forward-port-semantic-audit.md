@@ -6,7 +6,7 @@
 - Audit date: 2026-12-20
 - **Result: no semantic conflict in the 716-file both-sides audit** (0
   lost-feature, 0 runtime wrong-behaviour; 4 latent wrong-behaviour findings in
-  dead legacy shims, 13 benign choices in total). A supplementary check against
+  dead legacy shims and 9 benign choices, 13 flagged rows in total). A supplementary check against
   !1624's umbrella merge found **one lost test guard**, restored here.
 - Per-file ledger (716 rows): `2026-12-20-forward-port-semantic-audit-ledger.tsv`
 
@@ -25,11 +25,12 @@ conflict resolutions cannot be read from the commit. The conflict set was
 reproduced with
 `git merge-tree --write-tree --name-only 402f333e3d 0cedb1952`: **246 files**
 (the issue says 241; git-version/rename-detection drift). 23 of them fall
-outside the name-based both-sides set (add/add and moved-module cases) and
-were audited separately: 0 flags. Ten backend `src/domain/` entries are
-rename-side paths that exist at none of the four named commits (the modules
-live under other names); the okf-server ones (`src/host/...`) are add/add or
-moved-module cases whose behaviour is preserved in the merged tree.
+outside the name-based both-sides set and were audited separately: 0 flags.
+Of the 23, ten backend `src/domain/` entries are rename-side paths that exist at
+none of the named commits (the modules live under other names);
+`sse-frame.js` exists only at the merged result and the tip (the resolution
+created it); the twelve okf-server `src/host/...` entries are all present on
+main, and most also at the merged result and the tip.
 
 The audited tip `db9fea8a4` (`origin/feat/agentic-foundations/prd`) is 1 commit
 past the forward-port; `origin/main` was 196 commits past it on 2026-12-20.
@@ -117,10 +118,12 @@ deleted by both, which cannot lose a side); `flags` = rows above.
 
 ## Supplementary check: !1600's fix lines vs !1624's umbrella merge
 
-!1624 (`wave/bff-connector-suites`) merged the umbrella at `db9fea8a4`. Because
-the forward-port is a squash, ancestry cannot show whether main's `7e3d03344`
-(hexagonal migration review findings) survived. Its added lines were measured
-against the branch tip: 4434 present, ~360 absent, and **every absent line is
+!1624's branch `wave/bff-connector-suites` (tip `06a7d8ee3`, which has
+`feat/agentic-foundations/prd` at `db9fea8a4` in its history). Because the
+forward-port is a squash, ancestry cannot show whether main's `7e3d03344`
+(hexagonal migration review findings) survived. Its 4801 added non-blank lines
+were matched whitespace-normalized against the branch tip `06a7d8ee3`: 4411
+present, 390 absent across 36 files, and **every one of the 390 absent lines is
 also absent from `db9fea8a4` itself** (so !1624's merge is not the cause).
 
 Verdict for all 36 affected files: legitimate evolution, except one.
@@ -132,8 +135,8 @@ or prd adapters implementing the same intent another way
 `deleteGraceHours` getter, deliberate no-runtime-DDL design #2457).
 **One real loss:** `tests/config-validator/__tests__/config-validation.test.js`
 had no equivalent of main's `env.j2 emits each OKF var exactly once` guard;
-restored here (env.j2 has 74 OKF vars and 0 duplicates, checked with the real
-parser).
+restored here (env.j2 at `db9fea8a4` has 76 OKF vars and 0 duplicates, checked
+with the real parser).
 
 ## What could not be judged
 

@@ -7,8 +7,9 @@
 // shim silently breaks them (the 2026-12-20 audit found the smoke harness and
 // the RAGAS e2e venue seed requiring deleted services/* shims).
 //
-// This guard resolves every static require/import literal of those two
-// directories against the component tree and fails on any that cannot resolve.
+// This guard resolves every static require/dynamic-import and ESM import/export
+// literal of those two directories against the component tree and fails on any
+// that cannot resolve.
 const fs = require('fs');
 const path = require('path');
 
@@ -20,8 +21,11 @@ const SCANNED_DIRS = [SMOKE_DIR, path.join(REPO, 'scripts', 'okf-testing-lab')];
 // Sibling files a smoke script is docker-cp'd with, next to /app/<script>.
 const COPIED_SIBLINGS = new Set(['ragas-venue-seed-docs.js']);
 const LITERAL_RE = /(?:require|import)\s*\(\s*['"]([^'"]+)['"]\s*\)/g;
+const STATIC_ESM_RE = /\b(?:import|export)\s+(?:[^'"]*\s+from\s+)?['"]([^'"]+)['"]/g;
 const COMPOSITION_GETTER_RE =
   /require\s*\(\s*['"](?:\.\/|\/app\/)?src\/host\/composition(?:\.js)?['"]\s*\)\s*\.\s*([A-Za-z_$][\w$]*)/g;
+const COMPOSITION_DESTRUCTURE_RE =
+  /const\s*\{([^}]*)\}\s*=\s*require\s*\(\s*['"](?:\.\/|\/app\/)?src\/host\/composition(?:\.js)?['"]\s*\)(?!\s*\.)/g;
 
 function walk(dir) {
   const out = [];
@@ -86,13 +90,21 @@ describe('in-container scripts: static require/import literals resolve against t
   for (const file of files) {
     const text = fs.readFileSync(file, 'utf8');
     const rel = path.relative(REPO, file);
-    for (const m of text.matchAll(LITERAL_RE)) {
-      const spec = m[1];
-      if (spec.startsWith('.') || spec.startsWith('/app/')) checked.push(rel + ' -> ' + spec);
-      if (!resolves(spec, file)) unresolved.push(rel + ' -> ' + spec);
+    for (const re of [LITERAL_RE, STATIC_ESM_RE]) {
+      for (const m of text.matchAll(re)) {
+        const spec = m[1];
+        if (spec.startsWith('.') || spec.startsWith('/app/')) checked.push(rel + ' -> ' + spec);
+        if (!resolves(spec, file)) unresolved.push(rel + ' -> ' + spec);
+      }
     }
     for (const m of text.matchAll(COMPOSITION_GETTER_RE)) {
       if (!exports.has(m[1])) missingGetters.push(rel + ' -> composition.' + m[1]);
+    }
+    for (const m of text.matchAll(COMPOSITION_DESTRUCTURE_RE)) {
+      for (const part of m[1].split(',')) {
+        const name = part.trim().split(/[:=]/)[0].trim();
+        if (name && !exports.has(name)) missingGetters.push(rel + ' -> composition.' + name);
+      }
     }
   }
 

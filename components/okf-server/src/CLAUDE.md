@@ -7,12 +7,12 @@ The okf-server is organized in four layers. The legacy flat tree
 
 ## The four layers and the one dependency rule
 
-| Layer | Contents | May import |
-| --- | --- | --- |
-| `domain/` | pure core: use cases, domain services, errors, vocabularies | only `domain/` and `ports/` |
-| `ports/` | one JSDoc contract per capability the domain names; each file exports `PORT_MEMBERS` | nothing concrete |
-| `adapters/` | one directory per tool: arangodb, crawl, csv, doc-repo, documents, frontmatter, http, markdown, pii, xlsx, zip | `ports/`, `domain/` and its own tool directory |
-| `host/` | composition root (`main.js`, `composition.js`), config/tracing/db, HTTP driving adapters (`http/routers`, `http/controllers`, `http/middleware`), `workers/` | anything (`C4` ratchet for legacy edges) |
+| Layer       | Contents                                                                                                                                             | May import                                     |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| `domain/`   | pure core: use cases, domain services, errors, vocabularies                                                                                          | only `domain/` and `ports/`                    |
+| `ports/`    | one JSDoc contract per capability the domain names; each file exports `PORT_MEMBERS`                                                                 | nothing concrete                               |
+| `adapters/` | one directory per tool: arangodb, crawl, csv, doc-repo, documents, frontmatter, http, markdown, pii, xlsx, zip                                       | `ports/`, `domain/` and its own tool directory |
+| `host/`     | composition root (`main.js`, `composition.js`), config/db, HTTP driving adapters (`http/routers`, `http/controllers`, `http/middleware`), `workers/` | anything (`C4` ratchet for legacy edges)       |
 
 Dependencies point inward: domain knows nobody, ports know no implementation,
 adapters know ports and the pure core, the host wires everything.

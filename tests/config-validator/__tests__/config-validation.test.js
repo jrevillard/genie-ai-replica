@@ -684,19 +684,8 @@ describe('Configuration Validation Suite', () => {
       const repo = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
       const dockerfile = repo('components/pii-service/Dockerfile');
       const appPy = repo('components/pii-service/app.py');
-      // The host move (MR 4cleanup, #2711) relocated config.js into
-      // src/host/ — read whichever layout this tree carries (the same
-      // convergence doctrine the okfPii probe below applies).
-      const okfConfig =
-        ['components/okf-server/src/host/config.js', 'components/okf-server/config.js']
-          .map((p) => {
-            try {
-              return fs.readFileSync(path.join(ROOT, p), 'utf8');
-            } catch {
-              return '';
-            }
-          })
-          .find((probe) => /PII_SERVICE_URL\s*\|\|\s*'[^']+'/.test(probe)) || '';
+      // The host move (MR 4cleanup, #2711) relocated config.js into src/host/.
+      const okfConfig = repo('components/okf-server/src/host/config.js');
       // The PII default moved into the hexagon (MR 4pi, #2711) and its
       // services/ shim is gone — the domain file is the one home.
       const okfPii = repo('components/okf-server/src/domain/pii/service.js');
@@ -717,12 +706,12 @@ describe('Configuration Validation Suite', () => {
       if (!pause) throw new Error('PII_CONCEPT_RETRY_PAUSE_MS default not found in okf-server pii-service.js');
       out.PII_CONCEPT_RETRY_PAUSE_MS = pause[1];
 
-      // okf-server config.js (src/host or legacy root): url || '...', parseInt(env || '...', 10)
+      // okf-server src/host/config.js: url || '...', parseInt(env || '...', 10)
       const url = okfConfig.match(/PII_SERVICE_URL\s*\|\|\s*'([^']+)'/);
       const timeout = okfConfig.match(/PII_TIMEOUT_MS\s*\|\|\s*'(\d+)'/);
       const retries = okfConfig.match(/PII_RETRIES\s*\|\|\s*'(\d+)'/);
       if (!url || !timeout || !retries)
-        throw new Error('PII_SERVICE_URL/PII_TIMEOUT_MS/PII_RETRIES defaults not found in okf-server config.js');
+        throw new Error('PII_SERVICE_URL/PII_TIMEOUT_MS/PII_RETRIES defaults not found in okf-server src/host/config.js');
       out.PII_SERVICE_URL = url[1];
       out.PII_TIMEOUT_MS = timeout[1];
       out.PII_RETRIES = retries[1];

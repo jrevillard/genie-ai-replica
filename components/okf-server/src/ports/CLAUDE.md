@@ -1,8 +1,9 @@
 # src/ports/ — the contracts
 
 One file per capability the domain names, written from the CONSUMER's point
-of view. JSDoc typedefs only; each port file exports ONE runtime value: its
-`PORT_MEMBERS` list.
+of view. JSDoc typedefs only; each port file exports `PORT_MEMBERS` (and,
+where the contract owns one, its domain constant — e.g. `studio-draft-store`
+exports `DRAFTS_COLLECTION`).
 
 - **Import nothing concrete** (gate C2). No adapter, no library, no host.
 - A port never mirrors the tool's API: `query`, `aggregate`, `rawRequest`,
@@ -12,7 +13,8 @@ of view. JSDoc typedefs only; each port file exports ONE runtime value: its
 
 ## PORT_MEMBERS and assertPort (#2998)
 
-Every `src/ports/*.js` file declares and exports its store member names:
+Every `src/ports/*.js` file declares and exports its store member names
+(alongside any domain constant the contract owns):
 
 ```js
 const PORT_MEMBERS = ['append', 'listByRepo', 'listByAction'];

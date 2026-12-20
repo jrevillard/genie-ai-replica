@@ -20,8 +20,8 @@
 // drop fault, the both-absence-spellings continue on the rewrite, the
 // best-effort drain-authority read) is carried HERE verbatim. The legacy
 // module and its services/ shim are gone; src/host/composition.js owns the
-// wiring (graphExists keeps its LEGACY (db, name) signature —
-// src/host/workers/ingestWorker.js:963 passes the db handle first).
+// wiring. graphExists(name) takes one argument, the graph name —
+// src/host/workers/ingestWorker.js:963 passes expectedGraph.
 
 const { assertPort } = require('../port-check');
 

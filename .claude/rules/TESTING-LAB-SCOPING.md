@@ -5,9 +5,10 @@ the deployment's. This rule is the model, the tiers, and the traps — for an ag
 who has to change this code without breaking a promise a curator relies on.
 
 The authority is `resolveGraphSet({ okfScopes, isSuperAdmin })`
-(`components/okf-server/src/domain/access/scope-authz.js`). **One** authority:
-scope grammar `okf:{tenant}:{repo}:{read|admin}`, plus the per-repo
-`acl.restricted` fence. Never re-derive a caller's reach by hand.
+(`components/okf-server/services/authz-resolver-service.js`, which consumes
+the scope verdict from `components/okf-server/src/domain/access/scope-authz.js`).
+**One** authority: scope grammar `okf:{tenant}:{repo}:{read|admin}`, plus the
+per-repo `acl.restricted` fence. Never re-derive a caller's reach by hand.
 
 ## The objects
 

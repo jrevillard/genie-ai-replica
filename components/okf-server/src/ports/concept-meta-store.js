@@ -122,4 +122,37 @@
  * collection handle, verbatim. */
 // listRepoMetaRows(repoId)
 
-module.exports = {};
+const PORT_MEMBERS = [
+  'findConceptDoc',
+  'updateRow',
+  'saveRow',
+  'removeRow',
+  'getRepoDoc',
+  'requeueRepoForRedrain',
+  'requeueFailedForReingest',
+  'stampRepoGraphName',
+  'listConceptsMetaAll',
+  'countRepoConcepts',
+  'listConceptsMetaPage',
+  'ensureTreeIndex',
+  'collectionExists',
+  'conceptTreePage',
+  'getConceptMetaFromAnyRepo',
+  'listReposForConcept',
+  'purgeConceptIngestionLogs',
+  'conceptIdsExist',
+  'listOverCeilingCount',
+  'listOverCeilingOffenders',
+  'countByIndexStatus',
+  'repoLinkSummary',
+  'repoLinkRows',
+  'metaRowsForManifest',
+  'repoIdentFields',
+  'readManifestRow',
+  'updateManifestSummary',
+  'saveManifest',
+  'listManifests',
+  'listRepoMetaRows'
+];
+
+module.exports = { PORT_MEMBERS };

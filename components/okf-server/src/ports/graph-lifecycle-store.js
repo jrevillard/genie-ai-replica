@@ -65,4 +65,17 @@
 /** Re-point every meta row's graph_name after a transition. Throws. */
 // refreshMetaGraphNames(repoId, graphName)
 
-module.exports = {};
+const PORT_MEMBERS = [
+  'collectionExists',
+  'dropGraphDefinition',
+  'renameCollection',
+  'dropCollection',
+  'rewriteEdgeEndpoints',
+  'createGraph',
+  'graphDefinitionExists',
+  'dropGraphCascade',
+  'drainedGraphNames',
+  'refreshMetaGraphNames'
+];
+
+module.exports = { PORT_MEMBERS };

@@ -9,6 +9,7 @@
 // keep-soft policy is the domain's.
 
 const { assertPort } = require('../../domain/port-check');
+const { PORT_MEMBERS } = require('../../ports/crawl-conversion-store');
 const { fetchDocOrNull } = require('./absence');
 
 const COLLECTION = 'okf_repositories';
@@ -79,12 +80,7 @@ function createCrawlConversionStore({ getDb }) {
       return fetchDocOrNull(db, COLLECTION, repoId);
     }
   };
-  assertPort(store, 'crawl-conversion-store', [
-    'patchConversionRecord',
-    'stampSourceRow',
-    'sweepInterrupted',
-    'fetchRepoDoc'
-  ]);
+  assertPort(store, 'crawl-conversion-store', PORT_MEMBERS);
   return store;
 }
 

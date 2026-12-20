@@ -10,6 +10,7 @@
 // _SOURCE/_ENTITY/_LINKS_TO suffixed collections.
 
 const { assertPort } = require('../../domain/port-check');
+const { PORT_MEMBERS } = require('../../ports/concept-rename-store');
 
 function createConceptRenameStore({ getDb }) {
   const store = {
@@ -135,19 +136,7 @@ function createConceptRenameStore({ getDb }) {
       return ((await r.all()) || []).length;
     }
   };
-  assertPort(store, 'concept-rename-store', [
-    'fetchRow',
-    'countCollisions',
-    'moveRow',
-    'followReverseLinks',
-    'findChunkIds',
-    'moveChunks',
-    'findVertex',
-    'rewireLinksToEdges',
-    'insertEntity',
-    'removeEntity',
-    'followIngestionLog'
-  ]);
+  assertPort(store, 'concept-rename-store', PORT_MEMBERS);
   return store;
 }
 

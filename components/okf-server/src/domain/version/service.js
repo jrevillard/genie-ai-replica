@@ -34,18 +34,7 @@
 
 const { assertPort } = require('../port-check');
 
-const PORT_MEMBERS = [
-  'fetchRepoDoc',
-  'fetchCurrentFingerprintRows',
-  'fetchManifest',
-  'hasPendingBundles',
-  'snapshotConcepts',
-  'collectLedgerRows',
-  'saveManifest',
-  'bumpRepoCounter',
-  'listManifests',
-  'updateManifest'
-];
+const { PORT_MEMBERS } = require('../../ports/version-store');
 
 const TRIGGERS = ['manual', 'publish', 'crawl'];
 

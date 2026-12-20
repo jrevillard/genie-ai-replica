@@ -75,4 +75,18 @@
  */
 // followIngestionLog(repoId, oldId, newId)
 
-module.exports = {};
+const PORT_MEMBERS = [
+  'fetchRow',
+  'countCollisions',
+  'moveRow',
+  'followReverseLinks',
+  'findChunkIds',
+  'moveChunks',
+  'findVertex',
+  'rewireLinksToEdges',
+  'insertEntity',
+  'removeEntity',
+  'followIngestionLog'
+];
+
+module.exports = { PORT_MEMBERS };

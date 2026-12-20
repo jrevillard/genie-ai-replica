@@ -15,3 +15,7 @@
 // - request(method, url, body, opts) → the raw HTTP call (the authedAxios
 //   verbs' inner leg). Errors REJECT — the domain inspects 401s for the
 //   retry-once contract.
+
+const PORT_MEMBERS = ['mintAt', 'request'];
+
+module.exports = { PORT_MEMBERS };

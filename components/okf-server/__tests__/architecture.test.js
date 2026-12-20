@@ -291,7 +291,49 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
     return [...new Set(v)].sort();
   }
 
-  return { c1, r1, c2, c3, c4, dynamicRequires, adapterLegacyEdges, adapterPackages, serviceBarrelEdges, scan };
+  // PORT_MEMBERS single-homing (#2998): every port file owns its member
+  // list (exports it), and every port-labeled assertPort passes the
+  // imported identifier — an inline array literal is the drift this rule
+  // kills. The deps mini-contracts assert a DIFFERENT object and label
+  // themselves <port>-deps; they are exempt by their label.
+  function portMembers() {
+    const v = [];
+    const portDir = path.join(src, 'ports');
+    const portFiles = fs.readdirSync(portDir).filter((f) => f.endsWith('.js'));
+    for (const f of portFiles) {
+      const code = fs.readFileSync(path.join(portDir, f), 'utf8');
+      const listMatch = code.match(/const PORT_MEMBERS = \[([^\]]*)\]/);
+      if (!code.includes('PORT_MEMBERS') || !listMatch) {
+        v.push('ports/' + f + ' (no exported PORT_MEMBERS)');
+      } else if (!/\S/.test(listMatch[1])) {
+        v.push('ports/' + f + ' (EMPTY PORT_MEMBERS list)');
+      }
+    }
+    const portNames = new Set(portFiles.map((f) => f.replace(/\.js$/, '')));
+    for (const file of walk(src)) {
+      const { code } = scan(file);
+      const re = /assertPort\([^,]+,\s*'([^']+)',\s*(\[[^\]]*\])/g;
+      let m;
+      while ((m = re.exec(code))) {
+        if (portNames.has(m[1])) v.push(relRoot(file) + " (assertPort '" + m[1] + "' carries an inline list)");
+      }
+    }
+    return v.sort();
+  }
+
+  return {
+    c1,
+    r1,
+    c2,
+    c3,
+    c4,
+    dynamicRequires,
+    adapterLegacyEdges,
+    adapterPackages,
+    serviceBarrelEdges,
+    portMembers,
+    scan
+  };
 }
 
 const gate = makeGate(ROOT);
@@ -524,6 +566,35 @@ describe('architecture: import boundaries', () => {
     const dir = fixture({ 'services/other.js': "require('../src/host/composition');\n" });
     try {
       expect(makeGate(dir).serviceBarrelEdges()).toEqual(['services/other.js']);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('PORT_MEMBERS: every port exports its list; no inline assertPort lists', () => {
+    expect(gate.portMembers()).toEqual([]);
+    // planted: a port WITHOUT the export + a consumer asserting an INLINE
+    // list — both must be flagged; the legal import+identifier shape must not be.
+    const dir = fixture({
+      'src/ports/aa-store.js': 'module.exports = {};\n',
+      'src/ports/cc-store.js': 'const PORT_MEMBERS = [];\nmodule.exports = { PORT_MEMBERS };\n',
+      'src/domain/aa/service.js': [
+        "const { assertPort } = require('../../domain/port-check');",
+        "assertPort(x, 'aa-store', ['one', 'two']);"
+      ].join('\n'),
+      'src/domain/bb/service.js': [
+        "const { assertPort } = require('../../domain/port-check');",
+        "const { PORT_MEMBERS } = require('../../ports/bb-store');",
+        "assertPort(y, 'bb-store', PORT_MEMBERS);"
+      ].join('\n'),
+      'src/ports/bb-store.js': "const PORT_MEMBERS = ['one', 'two'];\nmodule.exports = { PORT_MEMBERS };\n"
+    });
+    try {
+      expect(makeGate(dir).portMembers().sort()).toEqual([
+        'ports/aa-store.js (no exported PORT_MEMBERS)',
+        'ports/cc-store.js (EMPTY PORT_MEMBERS list)',
+        "src/domain/aa/service.js (assertPort 'aa-store' carries an inline list)"
+      ]);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

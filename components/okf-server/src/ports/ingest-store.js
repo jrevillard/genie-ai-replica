@@ -76,4 +76,23 @@
  * the same concept_id keep their log); the purged row count. */
 // purgeConceptLogRows(repoId, conceptId)
 
-module.exports = {};
+const PORT_MEMBERS = [
+  'countConceptMeta',
+  'countUnscannedConceptMeta',
+  'updateRepoDoc',
+  'mergeConversionRecord',
+  'updateRepoClassification',
+  'updateRepoCuration',
+  'collectRowGraphNames',
+  'removeRepoConceptRows',
+  'truncateGraphCollections',
+  'fetchConceptChunkIds',
+  'removeHasSourceEdges',
+  'removeSourceChunks',
+  'removeLinksToEdges',
+  'removeEntityVertex',
+  'sweepReverseLinks',
+  'purgeConceptLogRows'
+];
+
+module.exports = { PORT_MEMBERS };

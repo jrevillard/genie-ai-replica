@@ -35,4 +35,6 @@
  * still throws). Feeds the REPO-GONE guard and the curation read. */
 // fetchRepoDoc(repoId)
 
-module.exports = {};
+const PORT_MEMBERS = ['patchConversionRecord', 'stampSourceRow', 'sweepInterrupted', 'fetchRepoDoc'];
+
+module.exports = { PORT_MEMBERS };

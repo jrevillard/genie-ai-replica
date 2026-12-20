@@ -47,4 +47,15 @@
  * LIMIT-50 KEEP query, verbatim) — the delete guard's input. */
 // fetchBoundSuites(id, kinds)
 
-module.exports = {};
+const PORT_MEMBERS = [
+  'saveDoc',
+  'getDoc',
+  'replaceDoc',
+  'removeDoc',
+  'listDocs',
+  'headVersions',
+  'fetchRepoDocs',
+  'fetchBoundSuites'
+];
+
+module.exports = { PORT_MEMBERS };

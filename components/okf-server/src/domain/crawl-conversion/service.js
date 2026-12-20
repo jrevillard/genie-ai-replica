@@ -25,8 +25,9 @@
 // THROWS — the keep-soft (non-fatal) semantics are carried HERE.
 
 const { assertPort } = require('../port-check');
+const { PORT_MEMBERS: STREAM_MEMBERS } = require('../../ports/crawl-source-stream');
 
-const PORT_MEMBERS = ['patchConversionRecord', 'stampSourceRow', 'sweepInterrupted', 'fetchRepoDoc'];
+const { PORT_MEMBERS } = require('../../ports/crawl-conversion-store');
 
 /** Serialized-bytes budget per import flush (mirrors the old client logic). */
 const BATCH_BYTES = 4 * 1024 * 1024;
@@ -245,7 +246,7 @@ function createCrawlConversionService(deps) {
     config
   } = deps;
   assertPort(store, 'crawl-conversion-store', PORT_MEMBERS);
-  assertPort(stream, 'crawl-source-stream', ['open', 'downloadToTempFile', 'iteratePages', 'readFile', 'unlinkQuiet']);
+  assertPort(stream, 'crawl-source-stream', STREAM_MEMBERS);
 
   /**
    * One-time sweep: jobs interrupted by a server restart are marked failed.

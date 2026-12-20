@@ -14,6 +14,7 @@
 // domain carries).
 
 const { assertPort } = require('../../domain/port-check');
+const { PORT_MEMBERS } = require('../../ports/concept-meta-store');
 const { isArangoNotFound } = require('./absence');
 
 function createConceptMetaStore({ getDb, aql }) {
@@ -368,38 +369,7 @@ function createConceptMetaStore({ getDb, aql }) {
     listManifests,
     listRepoMetaRows
   };
-  assertPort(port, 'concept-meta-store', [
-    'findConceptDoc',
-    'updateRow',
-    'saveRow',
-    'removeRow',
-    'getRepoDoc',
-    'requeueRepoForRedrain',
-    'requeueFailedForReingest',
-    'stampRepoGraphName',
-    'listConceptsMetaAll',
-    'countRepoConcepts',
-    'listConceptsMetaPage',
-    'ensureTreeIndex',
-    'collectionExists',
-    'conceptTreePage',
-    'getConceptMetaFromAnyRepo',
-    'listReposForConcept',
-    'purgeConceptIngestionLogs',
-    'conceptIdsExist',
-    'listOverCeilingCount',
-    'listOverCeilingOffenders',
-    'countByIndexStatus',
-    'repoLinkSummary',
-    'repoLinkRows',
-    'metaRowsForManifest',
-    'repoIdentFields',
-    'readManifestRow',
-    'updateManifestSummary',
-    'saveManifest',
-    'listManifests',
-    'listRepoMetaRows'
-  ]);
+  assertPort(port, 'concept-meta-store', PORT_MEMBERS);
   return port;
 }
 

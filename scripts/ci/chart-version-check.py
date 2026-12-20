@@ -220,7 +220,7 @@ def branch_fork_point():
     # HEAD's own chain is cut, "no shared commit visible" is not yet a
     # fact though: the shared one may sit below the cut. With no other
     # candidate left, those refs still earn the deepen.
-    skipped = []
+    skipped = False
     rc, refs = git(
         "for-each-ref", "--format=%(objectname) %(refname)", "refs/remotes/origin/"
     )
@@ -234,7 +234,7 @@ def branch_fork_point():
                 candidates.add(base)
             elif rc != 0:
                 if is_disjoint_history(tip):
-                    skipped.append(tip)
+                    skipped = True
                 else:
                     unreadable.append(tip)
     if not candidates:
@@ -480,13 +480,8 @@ def head_history_is_cut():
     a merge base that cannot be read is not yet a fact: the shared commit
     may sit below the cut, and only a deeper fetch settles it.
     """
-    roots = shallow_roots()
-    if not roots:
-        return False
-    rc, out = git("log", "--format=%H", "HEAD")
-    if rc != 0:
-        return True
-    return bool(set(out.split("\n")) & roots)
+    newest, cuts = fetched_history("HEAD")
+    return newest is None or bool(cuts)
 
 
 @functools.lru_cache(maxsize=1)

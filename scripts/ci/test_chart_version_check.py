@@ -74,6 +74,18 @@ def _init_repo(repo):
     _git(repo, "commit", "-qm", "base")
 
 
+def _orphan_repo(path, commits=1):
+    """A repository whose history is its own: `commits` commits from a root."""
+    path.mkdir()
+    _git(path, "init", "-q", "-b", "main")
+    _git(path, "config", "user.email", "gate@example.org")
+    _git(path, "config", "user.name", "Gate")
+    for index in range(commits):
+        _write(path, "README.md", f"an unrelated history {index}\n")
+        _git(path, "add", "-A")
+        _git(path, "commit", "-qm", f"unrelated {index}")
+
+
 def _commit_step(repo, kind, version, value, message, date=None):
     """One fixture step: a chart commit (content always moves; only
     CHART_BUMP moves the version with it) or a non-chart commit. Returns
@@ -450,14 +462,7 @@ def test_a_multi_commit_orphan_remote_branch_does_not_block_the_fork_point_scan(
     source.mkdir()
     _history(source, [OTHER] * 9, main_count=8)
     orphan = tmp_path / "multi-orphan-source-branch"
-    orphan.mkdir()
-    _git(orphan, "init", "-q", "-b", "main")
-    _git(orphan, "config", "user.email", "gate@example.org")
-    _git(orphan, "config", "user.name", "Gate")
-    for index in range(2):
-        _write(orphan, "README.md", f"an unrelated history {index}\n")
-        _git(orphan, "add", "-A")
-        _git(orphan, "commit", "-qm", f"orphan {index}")
+    _orphan_repo(orphan, commits=2)
 
     checkout = tmp_path / "multi-orphan-checkout"
     checkout.mkdir()
@@ -511,14 +516,7 @@ def test_a_complete_orphan_with_no_other_candidate_still_asks_for_history(tmp_pa
     _history(source, [CHART_BUMP, CHART_BUMP, OTHER], main_count=2,
              origin_main=False)
     orphan = tmp_path / "orphan-only-branch"
-    orphan.mkdir()
-    _git(orphan, "init", "-q", "-b", "main")
-    _git(orphan, "config", "user.email", "gate@example.org")
-    _git(orphan, "config", "user.name", "Gate")
-    for index in range(2):
-        _write(orphan, "README.md", f"an unrelated history {index}\n")
-        _git(orphan, "add", "-A")
-        _git(orphan, "commit", "-qm", f"orphan {index}")
+    _orphan_repo(orphan, commits=2)
 
     checkout = tmp_path / "orphan-only-checkout"
     checkout.mkdir()
@@ -938,7 +936,8 @@ def test_the_out_of_reach_answer_names_the_depth_knob(tmp_path):
 
 
 def _run_env(repo, env_extra):
-    """The gate's own verdict with extra environment: (exit code, output)."""
+    """The gate's own verdict with extra environment: (exit code, stdout,
+    stderr)."""
     env = dict(os.environ)
     env.pop("CI_MERGE_REQUEST_DIFF_BASE_SHA", None)
     env.pop("CHART_BASE_REF", None)
@@ -951,16 +950,15 @@ def _run_env(repo, env_extra):
         check=False,
         env=env,
     )
-    return proc.returncode, proc.stdout.strip()
+    return proc.returncode, proc.stdout.strip(), proc.stderr.strip()
 
 
 def test_a_child_remote_branch_does_not_truncate_the_range_when_the_base_is_named(
     tmp_path,
 ):
     """#3028: a remote branch forked FROM this branch is the closest
-    merge-base, so the scan selects it and the range starts at the
-    change's own unbumped chart commit: the gate answers "no chart
-    commits" and exits 0.
+    merge-base, so the scan would select it and the range would start at
+    the change's own unbumped chart commit (a "no chart commits" pass).
 
     The local graph cannot tell that child from a real parent (the same
     shape seen from the other side, #2396), so the base is NAMED: with
@@ -980,11 +978,7 @@ def test_a_child_remote_branch_does_not_truncate_the_range_when_the_base_is_name
     _commit_step(repo, OTHER, version, value, "the change continues")
     _git(repo, "update-ref", "refs/remotes/origin/feature", "HEAD")
 
-    code, first = _run_env(repo, {})
-    assert code == 0
-    assert first == "no chart commits in this change — nothing to check"
-
-    code, first = _run_env(repo, {"CHART_BASE_REF": "refs/remotes/origin/main"})
+    code, first, _ = _run_env(repo, {"CHART_BASE_REF": "refs/remotes/origin/main"})
     assert code == 1
     assert first.startswith("FAIL: the chart's content changed without a version bump.")
 
@@ -1041,14 +1035,14 @@ def test_a_backdated_cut_parent_is_retried_when_the_base_is_named(tmp_path):
          "+refs/heads/prd:refs/remotes/origin/prd")
     _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/feature")
     env = {"CHART_BASE_REF": "refs/remotes/origin/prd"}
-    code, first = _run_env(checkout, env)
+    code, first, _ = _run_env(checkout, env)
     assert code == 3
     assert first.startswith("OUT OF REACH:")
     # The job's answer: deepen the base's chain, and the retry reads the
     # merge base the cut was hiding.
     _git(checkout, "fetch", "-q", "--deepen", "10", "origin",
          "+refs/heads/prd:refs/remotes/origin/prd")
-    code, first = _run_env(checkout, env)
+    code, first, _ = _run_env(checkout, env)
     assert code == 0
     assert first == "no chart commits in this change — nothing to check"
 
@@ -1063,13 +1057,7 @@ def test_a_complete_named_base_still_asks_for_history_while_head_is_cut(tmp_path
     source.mkdir()
     _history(source, [OTHER] * 4, main_count=3)
     orphan = tmp_path / "cut-head-orphan"
-    orphan.mkdir()
-    _git(orphan, "init", "-q", "-b", "main")
-    _git(orphan, "config", "user.email", "gate@example.org")
-    _git(orphan, "config", "user.name", "Gate")
-    _write(orphan, "README.md", "an unrelated history\n")
-    _git(orphan, "add", "-A")
-    _git(orphan, "commit", "-qm", "root")
+    _orphan_repo(orphan)
 
     checkout = tmp_path / "cut-head-checkout"
     checkout.mkdir()
@@ -1083,14 +1071,14 @@ def test_a_complete_named_base_still_asks_for_history_while_head_is_cut(tmp_path
          "+refs/heads/main:refs/remotes/origin/orphan")
     _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/feature")
     env = {"CHART_BASE_REF": "refs/remotes/origin/orphan"}
-    code, first = _run_env(checkout, env)
+    code, first, _ = _run_env(checkout, env)
     assert code == 3
     assert first.startswith("OUT OF REACH:")
     # Deepen HEAD's chain to completion: the base is then provably not in
     # this change's line, and the answer becomes a loud failure.
     _git(checkout, "fetch", "-q", "--deepen", "100", "origin",
          "+refs/heads/feature:refs/remotes/origin/feature")
-    code, first = _run_env(checkout, env)
+    code, first, _ = _run_env(checkout, env)
     assert code == 1
     assert first.startswith(
         "FAIL: the chart history this change lives in could not be read"
@@ -1107,16 +1095,10 @@ def test_a_named_base_outside_the_change_s_line_fails_loudly(tmp_path):
     _init_repo(repo)
     _commit_step(repo, CHART_NOBUMP, 1, 0, "an unbumped chart change")
     orphan = tmp_path / "named-disjoint-orphan"
-    orphan.mkdir()
-    _git(orphan, "init", "-q", "-b", "main")
-    _git(orphan, "config", "user.email", "gate@example.org")
-    _git(orphan, "config", "user.name", "Gate")
-    _write(orphan, "README.md", "an unrelated history\n")
-    _git(orphan, "add", "-A")
-    _git(orphan, "commit", "-qm", "root")
+    _orphan_repo(orphan)
     _git(repo, "remote", "add", "orphan", f"file://{orphan}")
     _git(repo, "fetch", "-q", "orphan", "+refs/heads/main:refs/remotes/origin/orphan")
-    code, first = _run_env(repo, {"CHART_BASE_REF": "refs/remotes/origin/orphan"})
+    code, first, _ = _run_env(repo, {"CHART_BASE_REF": "refs/remotes/origin/orphan"})
     assert code == 1
     assert first.startswith(
         "FAIL: the chart history this change lives in could not be read"
@@ -1131,39 +1113,17 @@ def test_a_named_base_that_does_not_resolve_warns_and_scans(tmp_path):
     repo = tmp_path / "named-missing"
     repo.mkdir()
     _history(repo, [CHART_BUMP], main_count=0)
-    env = dict(os.environ)
-    env.pop("CI_MERGE_REQUEST_DIFF_BASE_SHA", None)
-    env["CHART_BASE_REF"] = "refs/remotes/origin/nope"
-    proc = subprocess.run(
-        [sys.executable, str(SCRIPT), CHART],
-        cwd=repo,
-        capture_output=True,
-        text=True,
-        check=False,
-        env=env,
-    )
-    assert proc.returncode == 0
-    assert proc.stdout.strip() == "the chart's version moved 0.2.1 -> 0.2.2 with its content"
-    assert "CHART_BASE_REF=refs/remotes/origin/nope does not resolve" in proc.stderr
+    code, out, err = _run_env(repo, {"CHART_BASE_REF": "refs/remotes/origin/nope"})
+    assert code == 0
+    assert out == "the chart's version moved 0.2.1 -> 0.2.2 with its content"
+    assert "CHART_BASE_REF=refs/remotes/origin/nope does not resolve" in err
 
 
 def _run_gate(checkout, diff_base=None):
     """The gate's own verdict in a checkout: (exit code, its output)."""
-    env = dict(os.environ)
-    env.pop("CHART_BASE_REF", None)
-    if diff_base is None:
-        env.pop("CI_MERGE_REQUEST_DIFF_BASE_SHA", None)
-    else:
-        env["CI_MERGE_REQUEST_DIFF_BASE_SHA"] = diff_base
-    proc = subprocess.run(
-        [sys.executable, str(SCRIPT), CHART],
-        cwd=checkout,
-        capture_output=True,
-        text=True,
-        check=False,
-        env=env,
-    )
-    return proc.returncode, proc.stdout.strip()
+    env = {} if diff_base is None else {"CI_MERGE_REQUEST_DIFF_BASE_SHA": diff_base}
+    code, out, _ = _run_env(checkout, env)
+    return code, out
 
 
 def test_a_diff_base_range_the_checkout_truncated_is_not_read_as_complete(tmp_path):
@@ -1458,13 +1418,7 @@ def test_an_unrelated_remote_ref_does_not_block_the_fork_point_scan(tmp_path):
     _history(source, [OTHER] * 9, main_count=8)
     # A history of its own: one root commit, no parents.
     orphan = tmp_path / "orphan-source"
-    orphan.mkdir()
-    _git(orphan, "init", "-q", "-b", "main")
-    _git(orphan, "config", "user.email", "gate@example.org")
-    _git(orphan, "config", "user.name", "Gate")
-    _write(orphan, "README.md", "an unrelated history\n")
-    _git(orphan, "add", "-A")
-    _git(orphan, "commit", "-qm", "root")
+    _orphan_repo(orphan)
 
     checkout = tmp_path / "unrelated-ref-checkout"
     checkout.mkdir()

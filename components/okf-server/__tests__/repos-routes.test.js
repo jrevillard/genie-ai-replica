@@ -34,14 +34,38 @@ jest.mock('../services/crawl-conversion-service');
 // the service itself is unit-tested in studio-draft-service.test.js.
 // Auto-mock (no factory) so all exports become jest.fn() and tests can stub.
 jest.mock('../services/concept-meta-service');
-jest.mock('../services/llm-curation-service');
+jest.mock('../src/domain/llm-curation/service', () => {
+  // The old bare automock's observable shape: every member a stable jest.fn
+  // answering undefined (the factory automock cannot do that — it returns
+  // undefined from createLlmCuration and breaks the composer).
+  const real = jest.requireActual('../src/domain/llm-curation/service');
+  const members = {};
+  const svc = new Proxy({}, { get: (t, p) => members[p] || (members[p] = jest.fn()) });
+  return {
+    createLlmCuration: () => svc,
+    TYPE_ENUM: real.TYPE_ENUM,
+    NO_LABEL: real.NO_LABEL
+  };
+});
 jest.mock('../src/domain/repository/parser', () => ({
   createOkfParser: () => ({ parseConcept: jest.fn() })
 }));
 // pii-service: auto-mocked — the concept PATCH now re-scans on save (David,
 // 2026-09-09: flags must be clearable by editing), so every patch test needs
 // the mock instead of the real Presidio sidecar call.
-jest.mock('../services/pii-service');
+jest.mock('../src/domain/pii/service', () => {
+  // The old bare automock's observable shape: every member a stable jest.fn
+  // answering undefined (the factory automock cannot do that — it returns
+  // undefined from createPiiService and breaks the composer).
+  const members = {};
+  const svc = new Proxy({}, { get: (t, p) => members[p] || (members[p] = jest.fn()) });
+  return {
+    createPiiService: () => svc,
+    subtractAccepted: jest.fn(),
+    getDocumentReference: jest.fn(),
+    flattenFrontmatter: jest.fn()
+  };
+});
 // #1577 story 1 — the per-concept split operation is auto-mocked: the route
 // test is an HTTP-layer concern (scope chain + pass-through shape); the
 // operation itself is unit-tested in concept-split-operation.test.js.
@@ -430,24 +454,30 @@ jest.mock('../services/ingest-service', () => ({
   deleteConcept: jest.fn(), // Story #978 — delete one concept (meta+chunks+edges)
   maxConceptsFromEnv: jest.fn(() => 200)
 }));
-jest.mock('../services/version-service', () => ({
-  mintVersion: jest.fn(),
-  listVersions: jest.fn(),
-  getVersion: jest.fn(),
-  VersionError: class VersionError extends Error {
-    constructor(code, message, status) {
-      super(message);
-      this.code = code;
-      this.status = status;
-    }
-  },
-  TRIGGERS: ['manual', 'publish', 'crawl']
-}));
+jest.mock('../src/domain/version/service', () => {
+  const real = jest.requireActual('../src/domain/version/service');
+  return {
+    TRIGGERS: real.TRIGGERS,
+    createVersionService: () => ({
+      mintVersion: jest.fn(),
+      listVersions: jest.fn(),
+      getVersion: jest.fn(),
+      VersionError: class VersionError extends Error {
+        constructor(code, message, status) {
+          super(message);
+          this.code = code;
+          this.status = status;
+        }
+      },
+      TRIGGERS: ['manual', 'publish', 'crawl']
+    })
+  };
+});
 const ingestService = require('../services/ingest-service');
 const splitOperation = require('../src/host/composition').splitOperation;
 for (const m of ['splitConcept', 'previewConceptSplit']) jest.spyOn(splitOperation, m);
 const auditService = require('../src/host/composition').auditService;
-const versionService = require('../services/version-service');
+const versionService = require('../src/host/composition').versionService;
 const crawlConversionService = require('../services/crawl-conversion-service');
 
 describe('POST /api/okf/repos/:repo_id/import (Story 2.9.1; /import since David 2026-09-04)', () => {
@@ -1702,7 +1732,7 @@ describe('POST /api/okf/repos/:repo_id/autocorrect (Story #978)', () => {
     // mechanical scan into per-concept LLM proposals (gateway timeout).
     repoService.getById.mockResolvedValue({ repo_id: 'repoA', classification: 'llm' });
     conceptMetaService.autocorrectRepo.mockResolvedValue({ changes: [], warnings: [], applied: 0, total_concepts: 0 });
-    const llmCuration = require('../services/llm-curation-service');
+    const llmCuration = require('../src/host/composition').llmCuration;
     const res = await request(createApp())
       .post('/api/okf/repos/repoA/autocorrect')
       .set('Authorization', TOKEN)
@@ -1832,7 +1862,7 @@ describe('POST /api/okf/repos/:repo_id/autocorrect (Story #978)', () => {
     // concept(s)" — an apply that changed nothing.
     authScoped(['okf:t1:repoA:admin']);
     repoService.getById.mockResolvedValue({ repo_id: 'repoA', classification: 'llm' });
-    const llmCuration = require('../services/llm-curation-service');
+    const llmCuration = require('../src/host/composition').llmCuration;
     llmCuration.proposeFrontmatter.mockResolvedValue([
       { concept_id: 'conceptA', changes: [], after: { type: 'topic' } }
     ]);
@@ -1903,7 +1933,7 @@ describe('POST /api/okf/repos/:repo_id/autocorrect (Story #978)', () => {
     // scan on BOTH branches.
     authScoped(['okf:t1:repoA:admin']);
     repoService.getById.mockResolvedValue({ repo_id: 'repoA', classification: 'llm' });
-    const llmCuration = require('../services/llm-curation-service');
+    const llmCuration = require('../src/host/composition').llmCuration;
     llmCuration.proposeFrontmatter.mockResolvedValue([
       { concept_id: 'conceptA', changes: [{ field: 'type' }], after: { type: 'topic' } }
     ]);
@@ -1924,7 +1954,7 @@ describe('POST /api/okf/repos/:repo_id/autocorrect (Story #978)', () => {
   test('the curated apply isolates per-concept failures and still writes the audit row (#1066)', async () => {
     authScoped(['okf:t1:repoA:admin']);
     repoService.getById.mockResolvedValue({ repo_id: 'repoA', classification: 'llm' });
-    const llmCuration = require('../services/llm-curation-service');
+    const llmCuration = require('../src/host/composition').llmCuration;
     llmCuration.proposeFrontmatter.mockResolvedValue([
       { concept_id: 'conceptA', changes: [{ field: 'type' }], after: { type: 'topic' } },
       { concept_id: 'conceptB', changes: [{ field: 'type' }], after: { type: 'topic' } },
@@ -2448,7 +2478,7 @@ describe('studio draft routes (Story 10.5)', () => {
 // this, /pii-scan had ZERO frontend callers).
 
 describe('POST /api/okf/repos/:repo_id/pii-scan {"scope":"concepts"} + poll', () => {
-  const piiService = require('../services/pii-service');
+  const piiService = require('../src/host/composition').piiService;
 
   test('202 + {scan_key, status:"running"} — the async rescan is reachable', async () => {
     authScoped(['okf:t1:r1:admin']);
@@ -2535,7 +2565,7 @@ describe('POST /api/okf/repos/:repo_id/reingest-failed', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     authzAwareServiceMock();
-    lifecycleService = require('../services/lifecycle-service');
+    lifecycleService = require('../src/host/composition').lifecycleService;
     assertSpy = jest.spyOn(lifecycleService, 'assertReingestable').mockImplementation(() => {});
     reingestSpy = jest
       .spyOn(lifecycleService, 'reingestFailed')
@@ -2624,7 +2654,7 @@ describe('POST /api/okf/repos/:repo_id/concepts/:concept_id/reingest', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     authzAwareServiceMock();
-    const lifecycleService = require('../services/lifecycle-service');
+    const lifecycleService = require('../src/host/composition').lifecycleService;
     assertSpy = jest.spyOn(lifecycleService, 'assertReingestable').mockImplementation(() => {});
     reingestSpy = jest
       .spyOn(lifecycleService, 'reingestFailed')

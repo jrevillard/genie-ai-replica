@@ -98,9 +98,15 @@ describe('R11 — the editor save refuses an over-ceiling body', () => {
         getById: jest.fn().mockResolvedValue({ repo_id: 'r1', lifecycle_state: 'draft' })
       })
     }));
-    jest.doMock('../services/pii-service', () => ({
-      scanConcept: jest.fn().mockResolvedValue({ pii_state: 'clean', occurrences: [] })
-    }));
+    jest.doMock('../src/domain/pii/service', () => {
+      const real = jest.requireActual('../src/domain/pii/service');
+      return {
+        subtractAccepted: real.subtractAccepted,
+        createPiiService: () => ({
+          scanConcept: jest.fn().mockResolvedValue({ pii_state: 'clean', occurrences: [] })
+        })
+      };
+    });
     jest.doMock('../src/domain/audit/service', () => ({
       createAuditService: () => ({ writeAudit: jest.fn().mockResolvedValue(null) })
     }));

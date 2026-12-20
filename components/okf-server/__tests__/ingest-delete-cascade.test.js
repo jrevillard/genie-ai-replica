@@ -25,7 +25,7 @@ jest.mock('../src/domain/service-token/client', () => ({
   createServiceTokenClient: () => ({ authedAxios: { post: jest.fn(), get: jest.fn() } })
 }));
 jest.mock('../src/domain/repository/parser', () => ({ createOkfParser: () => ({}) }));
-jest.mock('../services/pii-service', () => ({}));
+jest.mock('../src/domain/pii/service', () => ({ createPiiService: () => ({}) }));
 jest.mock('../src/domain/conformance/service', () => ({ createConformanceService: () => ({}) }));
 jest.mock('../src/domain/repository/type-inference', () => ({}));
 jest.mock('../src/domain/repository/slug', () => ({ slugify: (s) => s }));

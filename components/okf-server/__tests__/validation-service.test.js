@@ -364,7 +364,7 @@ describe('proposeLinks (llm-curation-service)', () => {
       }
     });
 
-    const { proposeLinks } = require('../services/llm-curation-service');
+    const { proposeLinks } = require('../src/host/composition').llmCuration;
     const result = await proposeLinks(repo, 'lonely');
     expect(result.proposals).toEqual([{ to_concept_id: 'who-pen', label: 'PEN package', title: 'PEN package' }]);
   });
@@ -377,7 +377,7 @@ describe('proposeLinks (llm-curation-service)', () => {
       return { all: async () => [{ id: 'p1', title: 'P1' }] };
     });
     axios.post.mockRejectedValueOnce(new Error('llm down'));
-    const { proposeLinks } = require('../services/llm-curation-service');
+    const { proposeLinks } = require('../src/host/composition').llmCuration;
     const result = await proposeLinks({ repo_id: 'r1' }, 'l');
     expect(result.proposals).toEqual([]);
     expect(result.error).toContain('llm down');

@@ -33,9 +33,7 @@ const { createLlmWindowService } = require('../domain/model-config/llm-window-se
 // Each is a lazy Proxy itself; requiring it at factory-call time is the
 // same first-touch moment the legacy wiring had.
 const conceptMetaService = () => require('../../services/concept-meta-service');
-const piiService = () => require('../../services/pii-service');
 const ingestService = () => require('../../services/ingest-service');
-const lifecycleService = () => require('../../services/lifecycle-service');
 const crawlConversionService = () => require('../../services/crawl-conversion-service');
 // ── D5b fresh compositions (the wave-1 wires) ────────────────────────────
 // head-suite: the domain factories' closure state (in-flight Maps, cancel
@@ -669,9 +667,6 @@ function retrievalConfigSvc() {
 const frontmatterService = () => require('../../services/frontmatter-service');
 const convertersXlsx = () => require('../../services/converters/xlsxSheetConverter');
 const convertersCsv = () => require('../../services/converters/csvSheetConverter');
-const llmCuration = () => require('../../services/llm-curation-service');
-const versionService = () => require('../../services/version-service');
-const graphLifecycleService = () => require('../../services/graph-lifecycle-service');
 
 // ── D5h (#2711): the second eight wires compose FRESH (byte-parity to the
 // deleted shims' build(); the getters call THESE now).
@@ -908,6 +903,248 @@ function vllmModelCacheSvc() {
     _vllm = svc;
   }
   return _vllm;
+}
+
+// ── D5i (#2711): the five heavy shims hand-transcribed (byte-parity to the
+// deleted shims' build(); the promote() indirection retires — the composed
+// object IS the service, so a spy on a member is the spy the old promote
+// wrapper only approximated; the static vocabulary rides absence-guarded).
+let _lifecycle = null;
+function lifecycleService() {
+  if (!_lifecycle) {
+    const { parsePositiveInt } = require('../../shared-lib/validation-utils');
+    const domain = require('../domain/lifecycle/service');
+    // A LIVE VIEW over process.env, never the object itself: suites may
+    // replace process.env wholesale — a captured reference would read the
+    // stale snapshot forever. The view re-resolves per access.
+    const LIVE_ENV = new Proxy(
+      {},
+      {
+        get(_, key) {
+          return process.env[key];
+        },
+        has(_, key) {
+          return key in process.env;
+        }
+      }
+    );
+    const svc = domain.createLifecycle({
+      getDb: async () => require('../../shared-lib/db-connection-service').getConnection('default'),
+      logger,
+      withSpan,
+      isArangoNotFound: arangoErrors().isArangoNotFound,
+      isArangoLockTimeout: arangoErrors().isArangoLockTimeout,
+      nowIso: () => require('luxon').DateTime.now().toUTC().toISO(),
+      now: () => Date.now(),
+      parsePositiveInt,
+      auditService: auditService(),
+      versionService: versionService(),
+      ackCurrency: require('../adapters/arangodb/pii-ack-currency'),
+      bundleExportService: bundleExportService(),
+      graphLifecycle: graphLifecycleService(),
+      graphRetract: graphRetractSvc(),
+      backingFileService: backingFileSvc(),
+      conceptMetaService: conceptMetaService(),
+      effectiveCeiling: ceilingService().effectiveCeiling,
+      crawlConversion: () => crawlConversionService(),
+      docRepoClient: () => docRepoClient(),
+      frontmatter: () => frontmatterService(),
+      env: LIVE_ENV
+    });
+    // The state-machine table, the action list and the error class rode the
+    // legacy module view — absence-guarded (a suite's factory mock may
+    // pre-seed a static; the real vocabulary only fills the gaps).
+    if (svc.TRANSITIONS === undefined) svc.TRANSITIONS = domain.TRANSITIONS;
+    if (svc.ACTIONS === undefined) svc.ACTIONS = domain.ACTIONS;
+    if (svc.LifecycleError === undefined) svc.LifecycleError = domain.LifecycleError;
+    _lifecycle = svc;
+  }
+  return _lifecycle;
+}
+let _graphLifecycle = null;
+function graphLifecycleService() {
+  if (!_graphLifecycle) {
+    const dbService = require('../../shared-lib/db-connection-service');
+    const { slugFor } = require('../domain/repository/slug');
+    const domain = require('../domain/graph-lifecycle/service');
+    // The slug SSOT's three pure NAME functions — the deleted shim derived
+    // them at module scope and injected the same functions as deps.
+    const versionedGraphName = (repo) => `OKF_${slugFor(repo && repo.name)}_v${(repo && repo.version) || 1}`;
+    const workingGraphName = (repo) => {
+      const servingLike = !!(repo && (repo.ingested_at || repo.lifecycle_state === 'publish'));
+      const n = servingLike ? (repo && repo.version) || 1 : ((repo && repo.version) || 0) + 1;
+      return `OKF_${slugFor(repo && repo.name)}_v${n}`;
+    };
+    const draftGraphName = (repo) => `OKF_${slugFor(repo && repo.name)}_v${((repo && repo.version) || 0) + 1}`;
+    const svc = domain.createGraphLifecycleService({
+      store: require('../adapters/arangodb/graph-lifecycle-store').createGraphLifecycleStore({
+        getDb: () => dbService.getConnection('default')
+      }),
+      logger,
+      withSpan,
+      audit: auditService(),
+      versionedGraphName,
+      workingGraphName,
+      draftGraphName
+    });
+    if (svc.versionedGraphName === undefined) svc.versionedGraphName = versionedGraphName;
+    if (svc.workingGraphName === undefined) svc.workingGraphName = workingGraphName;
+    if (svc.draftGraphName === undefined) svc.draftGraphName = draftGraphName;
+    if (svc.GraphLifecycleError === undefined) svc.GraphLifecycleError = domain.GraphLifecycleError;
+    _graphLifecycle = svc;
+  }
+  return _graphLifecycle;
+}
+let _version = null;
+function versionService() {
+  if (!_version) {
+    const { DateTime } = require('luxon');
+    const { createHash } = require('node:crypto');
+    const { getMeter } = require('../../shared-lib/metrics');
+    const domain = require('../domain/version/service');
+    // The fp:2 format prefix (#1650) — the module-scope per-process hasher.
+    const FINGERPRINT_FORMAT = 'fp:2';
+    const fingerprintOf = (concepts) => {
+      const sig = (issues) =>
+        (Array.isArray(issues) ? issues : [])
+          .filter((i) => i && i.code)
+          .map((i) => `${i.code}:${i.severity || 'warning'}`)
+          .sort()
+          .join(',');
+      const summarySig = (summary) => {
+        if (!summary || typeof summary !== 'object' || Array.isArray(summary)) return '';
+        return Object.keys(summary)
+          .sort()
+          .map((k) => `${k}:${summary[k]}`)
+          .join(',');
+      };
+      const parts = (concepts || [])
+        .map(
+          (c) =>
+            `${c.concept_id}:${c.content_hash || ''}:${c.pii_state || 'unknown'}:${sig(c.conformance_issues)}:${summarySig(c.pii_hits_summary)}`
+        )
+        .sort();
+      return `${FINGERPRINT_FORMAT}:${createHash('sha256').update(parts.join('\n')).digest('hex')}`;
+    };
+    // The module-scope per-process counter (the legacy shape).
+    const opsCounter = getMeter().createCounter('okf_version_operations_total', {
+      description: 'OKF version mint operations'
+    });
+    const recordOp = (operation, status) => {
+      try {
+        opsCounter.add(1, { operation, status });
+      } catch {
+        /* meter no-op when observability off */
+      }
+    };
+    const svc = domain.createVersionService({
+      store: require('../adapters/arangodb/version-store').createVersionStore({
+        getDb: () => require('../../shared-lib/db-connection-service').getConnection('default')
+      }),
+      logger,
+      withSpan,
+      audit: auditService(),
+      conceptMeta: conceptMetaService(),
+      backingFiles: backingFileSvc(),
+      recordOp,
+      nowIso: () => DateTime.now().toUTC().toISO(),
+      fingerprintOf
+    });
+    if (svc.fingerprintOf === undefined) svc.fingerprintOf = fingerprintOf;
+    if (svc.VersionError === undefined) svc.VersionError = domain.VersionError;
+    if (svc.TRIGGERS === undefined) svc.TRIGGERS = domain.TRIGGERS;
+    _version = svc;
+  }
+  return _version;
+}
+let _llmCuration = null;
+function llmCuration() {
+  if (!_llmCuration) {
+    const domain = require('../domain/llm-curation/service');
+    const LIVE_ENV = new Proxy(
+      {},
+      {
+        get(_, key) {
+          return process.env[key];
+        },
+        has(_, key) {
+          return key in process.env;
+        }
+      }
+    );
+    const svc = domain.createLlmCuration({
+      getDb: (...args) => require('../../shared-lib/db-connection-service').getConnection(...args),
+      logger,
+      withSpan,
+      modelCache: vllmModelCacheSvc(),
+      resolveModelOverride: (...args) => modelConfigSvc().resolveModelOverride(...args),
+      adaptiveChatCompletion: (...args) => adaptiveLlmCall().adaptiveChatCompletion(...args),
+      composeIngestLabels: (...args) => ingestService().composeIngestLabels(...args),
+      env: LIVE_ENV,
+      now: () => Date.now()
+    });
+    // The shared vocabulary pair rode the legacy module view.
+    if (svc.TYPE_ENUM === undefined) svc.TYPE_ENUM = domain.TYPE_ENUM;
+    if (svc.NO_LABEL === undefined) svc.NO_LABEL = domain.NO_LABEL;
+    _llmCuration = svc;
+  }
+  return _llmCuration;
+}
+let _pii = null;
+function piiService() {
+  if (!_pii) {
+    const dbService = require('../../shared-lib/db-connection-service');
+    const { aql } = require('arangojs');
+    const { getMeter } = require('../../shared-lib/metrics');
+    const piiClient = require('../../services/pii/pii-client');
+    const ackCurrency = require('../adapters/arangodb/pii-ack-currency');
+    const domain = require('../domain/pii/service');
+    const { createJobRegistry } = require('../domain/import/job-registry');
+    const { createPiiStore } = require('../adapters/arangodb/pii-store');
+    // NFR-P2: the ops counter — the recorder rides the meter no-op when
+    // observability is off (the try/catch is INSIDE the injected fn).
+    const meter = getMeter();
+    const opsCounter = meter.createCounter('okf_pii_operations_total', {
+      description: 'OKF PII scan/gate/version operations'
+    });
+    const recordOp = (operation, status) => {
+      try {
+        opsCounter.add(1, { operation, status });
+      } catch {
+        /* meter no-op when observability off */
+      }
+    };
+    const store = createPiiStore({ getDb: () => dbService.getConnection('default'), aql });
+    const svc = domain.createPiiService({
+      store,
+      createHash: require('node:crypto').createHash,
+      randomUUID: () => require('node:crypto').randomUUID(),
+      recordOp,
+      isArangoNotFound: arangoErrors().isArangoNotFound,
+      piiClient,
+      ackCurrency,
+      auditService: auditService(),
+      conceptMeta: () => conceptMetaService(),
+      bulkPiiJobs: createJobRegistry({
+        prefix: 'bp',
+        mintSuffix: () => require('node:crypto').randomUUID().slice(0, 6)
+      }),
+      // Bracket access is deliberate: the #1358 egress sweep harvests dotted
+      // call sites and pins their base expression, and this forwarder has no
+      // base of its own (the URL comes from the caller).
+      authedAxiosGet: (url, opts) => serviceTokenSvc().authedAxios['get'](url, opts),
+      docRepoUrl: () => require('./config').documentRepository.url,
+      withSpan,
+      logger,
+      env: process.env
+    });
+    // The domain pures that rode the legacy module surface verbatim.
+    if (svc.subtractAccepted === undefined) svc.subtractAccepted = domain.subtractAccepted;
+    if (svc.getDocumentReference === undefined) svc.getDocumentReference = domain.getDocumentReference;
+    if (svc.flattenFrontmatter === undefined) svc.flattenFrontmatter = domain.flattenFrontmatter;
+    _pii = svc;
+  }
+  return _pii;
 }
 
 let _holders = null;

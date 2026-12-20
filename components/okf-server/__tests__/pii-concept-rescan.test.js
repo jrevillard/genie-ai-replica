@@ -35,7 +35,7 @@ jest.mock('axios', () => ({
   create: jest.fn(() => ({ post: mockSidecarPost }))
 }));
 
-const piiService = require('../services/pii-service');
+const piiService = require('../src/host/composition').piiService;
 const conceptMetaService = require('../services/concept-meta-service');
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
 

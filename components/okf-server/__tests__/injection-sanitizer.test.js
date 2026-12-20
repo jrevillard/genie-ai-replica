@@ -15,7 +15,7 @@ jest.mock('../shared-lib/logger', () => ({
 const fs = require('fs');
 const path = require('path');
 const sanitizer = require('../src/domain/llm-curation/injection-sanitizer');
-const curation = require('../services/llm-curation-service');
+const curation = require('../src/host/composition').llmCuration;
 
 const FIXTURES = JSON.parse(
   fs.readFileSync(path.join(__dirname, '..', '..', '..', 'data', 'okf', 'injection-eval', 'fixtures.json'), 'utf8')

@@ -43,11 +43,35 @@ jest.mock('../shared-lib/logger', () => ({
 jest.mock('../shared-lib/db-connection-service', () => ({ getConnection: jest.fn() }));
 jest.mock('../services/crawl-conversion-service');
 jest.mock('../services/concept-meta-service');
-jest.mock('../services/llm-curation-service');
+jest.mock('../src/domain/llm-curation/service', () => {
+  // The old bare automock's observable shape: every member a stable jest.fn
+  // answering undefined (the factory automock cannot do that — it returns
+  // undefined from createLlmCuration and breaks the composer).
+  const real = jest.requireActual('../src/domain/llm-curation/service');
+  const members = {};
+  const svc = new Proxy({}, { get: (t, p) => members[p] || (members[p] = jest.fn()) });
+  return {
+    createLlmCuration: () => svc,
+    TYPE_ENUM: real.TYPE_ENUM,
+    NO_LABEL: real.NO_LABEL
+  };
+});
 jest.mock('../src/domain/repository/parser', () => ({
   createOkfParser: () => ({ parseConcept: jest.fn() })
 }));
-jest.mock('../services/pii-service');
+jest.mock('../src/domain/pii/service', () => {
+  // The old bare automock's observable shape: every member a stable jest.fn
+  // answering undefined (the factory automock cannot do that — it returns
+  // undefined from createPiiService and breaks the composer).
+  const members = {};
+  const svc = new Proxy({}, { get: (t, p) => members[p] || (members[p] = jest.fn()) });
+  return {
+    createPiiService: () => svc,
+    subtractAccepted: jest.fn(),
+    getDocumentReference: jest.fn(),
+    flattenFrontmatter: jest.fn()
+  };
+});
 jest.mock('../services/ingest-service', () => ({
   ingestRepoConcepts: jest.fn(),
   resplitRepo: jest.fn(),

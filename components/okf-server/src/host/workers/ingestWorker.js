@@ -960,7 +960,7 @@ async function _processOneJob() {
     .document(job.repo_id)
     .catch(() => null);
   const hasProgress = !!(repoDoc && repoDoc.rag_ingestion && Number(repoDoc.rag_ingestion.concepts_done) > 0);
-  const graphMissing = !(await graphLifecycle.graphExists(db, expectedGraph));
+  const graphMissing = !(await graphLifecycle.graphExists(expectedGraph));
   if (graphMissing && hasProgress) {
     logger.warn('[INGEST-WORKER] graph missing mid-drain with recorded progress — resetting drain', {
       repo_id: job.repo_id,

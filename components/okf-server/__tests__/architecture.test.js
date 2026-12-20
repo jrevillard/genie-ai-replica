@@ -36,19 +36,14 @@ const KNOWN_HOST_LEGACY_IMPORTS = [
   // ratchet shrinks as the deferred-leaf wave dissolves them.
   'src/host/http/controllers/authz-resolver-controller.js -> services/authz-resolver-service',
   'src/host/composition.js -> services/concept-meta-service',
-  'src/host/composition.js -> services/pii-service',
   'src/host/composition.js -> services/ingest-service',
-  'src/host/composition.js -> services/lifecycle-service',
   'src/host/composition.js -> services/crawl-conversion-service',
-  'src/host/composition.js -> services/llm-curation-service',
-  'src/host/composition.js -> services/version-service',
-  'src/host/composition.js -> services/graph-lifecycle-service',
   'src/host/composition.js -> services/authz-resolver-service',
   'src/host/composition.js -> services/frontmatter-service',
   'src/host/composition.js -> services/converters/xlsxSheetConverter',
   'src/host/composition.js -> services/converters/csvSheetConverter',
   'src/host/main.js -> services/crawl-conversion-service',
-  'src/host/main.js -> services/pii-service'
+  'src/host/composition.js -> services/pii/pii-client'
 ];
 // Non-literal requires (deliberate plugin-style loading of routes and
 // services by name) that exist under src today, one file per line. Shrinks
@@ -536,12 +531,7 @@ describe('architecture: import boundaries', () => {
       'services/converters/csvTopicsService.js',
       'services/crawl-conversion-service.js',
       'services/frontmatter-service.js',
-      'services/graph-lifecycle-service.js',
-      'services/ingest-service.js',
-      'services/lifecycle-service.js',
-      'services/llm-curation-service.js',
-      'services/pii-service.js',
-      'services/version-service.js'
+      'services/ingest-service.js'
     ]);
     const dir = fixture({ 'services/other.js': "require('../src/host/composition');\n" });
     try {

@@ -152,7 +152,7 @@ describe('the graph wiring (the composed rename service → the repository facet
     await service.renameConcept('repo-1', 'old-concept', 'new-concept', {});
     // the REAL late-bound target exists (the MR4a wiring-watch lesson:
     // a mock-provided member proves nothing about production)
-    expect(typeof require('../services/graph-lifecycle-service').workingGraphName).toBe('function');
+    expect(typeof require('../src/host/composition').graphLifecycleService.workingGraphName).toBe('function');
     expect(binds).toContain('OKF_repo-1_v1_SOURCE');
   });
 });

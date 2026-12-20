@@ -99,8 +99,8 @@ if (require.main === module) {
       // Same self-heal for async repo-wide PII concept rescans: the in-memory
       // scan lock dies with the process, so every 'running' placeholder after
       // a restart is an orphan whose poll would otherwise spin forever.
-      require('../../services/pii-service')
-        .sweepInterruptedScans()
+      require('./composition')
+        .piiService.sweepInterruptedScans()
         .catch((err) => logger.error('PII scan boot sweep failed (non-fatal)', { error: err.message }));
       // #1205: the concept-document CEILING is derived from the serving-model
       // window the same endpoint dataprep reads (/v1/models). The discovery

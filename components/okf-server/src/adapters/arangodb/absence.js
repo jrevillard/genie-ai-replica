@@ -4,12 +4,14 @@
 // ArangoDB error-class helpers for the adapter tool dir (MR 4c founded this
 // file with the STRICT absence classifier; MR 4e adds the conflict class).
 // C3 forbids an adapter importing anything beyond ports/, domain/ and its
-// own tool directory, so the classifiers legacy modules took from the old
-// control-flow module live here.
+// own tool directory — so the classifiers live here as the adapter tool
+// dir's copy of the canonical rules in shared/lib/arango-absence.js.
 //
-// LOCKSTEP RULE: shared/lib/arango-absence.js is canonical for the two
-// primitives this file composes (isExpectedAbsence / hasNotFoundStatus); a
-// semantic change to either must be found-and-fixed there and here.
+// LOCKSTEP RULE: shared/lib/arango-absence.js is canonical; this file is the
+// adapter-local copy for src/adapters/arangodb/* (the domain services take
+// the control-flow predicates by injection from the composition barrel). A
+// semantic change must land in both; the adapter stores all classify absence
+// through this file.
 
 function isExpectedAbsence(error) {
   if (!error) return false;
@@ -43,7 +45,7 @@ function hasNotFoundStatus(error) {
  * arangojs "not found" — the row simply is not there. This is a NORMAL
  * application outcome, not a fault. The errorNum'd verdict delegates to
  * isExpectedAbsence (the canonical's body, inlined); the no-errorNum arm
- * falls back to the bare status, exactly as shared/lib/arango-absence.js does.
+ * falls back to the bare status.
  */
 function isArangoNotFound(err) {
   if (!err) return false;
@@ -67,7 +69,6 @@ function isArangoConflict(err) {
  * Deliberately NOT part of isArangoNotFound (a missing collection is a FAULT
  * for the document-absent call sites); the graph endpoint rewrite is the call
  * site where collection absence is EXPECTED (a fresh / never-ingested repo).
- * (MR 4h adds it to this tool dir.)
  */
 function isArangoCollectionNotFound(err) {
   return !!(err && err.errorNum === 1203);
@@ -75,9 +76,7 @@ function isArangoCollectionNotFound(err) {
 
 /**
  * Unique-constraint violation (errorNum 1210/1185 or HTTP 409) — the
- * unique-index race guard. Verbatim twin of src/domain/arango-errors.js
- * isArangoUniqueViolation (MR 4i adds it to this tool dir; the twin rule
- * above applies).
+ * unique-index race guard.
  */
 function isArangoUniqueViolation(err) {
   if (!err) return false;
@@ -93,10 +92,9 @@ function isArangoUniqueViolation(err) {
 /**
  * Duplicate collection (errorNum 1207, which rides HTTP 409 - a bare 409
  * without 1207 is NOT treated as a duplicate) on a createCollection
- * race: another request created it first, which is fine. NO twin exists in
- * shared/lib today - this is the adapter tool dir's own rule (the
- * ensure-first stores share it). Any other error is real and must
- * propagate.
+ * race: another request created it first, which is fine. This is the adapter
+ * tool dir's own rule (the ensure-first stores share it). Any other error is
+ * real and must propagate.
  */
 function isDuplicateCollection(err) {
   return !!(err && Number(err.errorNum || err.code) === 1207);

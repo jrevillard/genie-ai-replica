@@ -44,6 +44,7 @@ function fetchClient() {
 const { withSpan } = require('../../shared-lib/tracing');
 const { createAccessHolders } = require('../domain/access/holders');
 const { parsePositiveInt } = require('../../shared-lib/validation-utils');
+
 const { createBudgetMirror } = require('../domain/concept-ceiling/budget-mirror');
 const { createConceptCeiling } = require('../domain/concept-ceiling/service');
 const { createLlmWindowService } = require('../domain/model-config/llm-window-service');
@@ -216,21 +217,19 @@ function topicLinkAuthoring() {
   }
   return _topicLink;
 }
-// producer: the #1744 content-claim registry lives in its domain module and
-// is composed ONCE here (the DUPLICATE-CONTENT gate's check-then-act window
-// closer); the conversion registry is the crawl shim's ('live' — producer
-// requires the crawl service, never the reverse); MAX_FILES reads env at the
-// builder (the shim's module-load moment = the barrel's first-touch moment).
+// producer: the #1744 content-claim registry (one per process, built with
+// the producer); the conversion registry is the crawl conversion service's
+// ('live' — producer requires the crawl service, never the reverse);
+// MAX_FILES reads env at the builder (first-touch moment).
 let _producer = null;
-const contentClaims = require('../domain/producer-documents/content-claims').createContentClaims({ logger });
-const { claimContent, releaseContent, resetContentClaims } = contentClaims;
-
 function producerService() {
   if (!_producer) {
     const config = require('../host/config');
     const { authedAxios } = serviceTokenSvc();
     const crawlConv = crawlConversionService();
     const { MAX_PARTS } = require('../domain/concept-split/concept-splitter');
+    const { createContentClaims } = require('../domain/producer-documents/content-claims');
+    const claims = createContentClaims({ warn: (message, meta) => logger.warn(message, meta) });
     const MAX_FILES = Math.max(1, parseInt(process.env.OKF_MAX_IMPORT_FILES, 10) || 100);
     const dbService = require('../../shared-lib/db-connection-service');
     const { createProducerDocumentsStore } = require('../adapters/arangodb/producer-documents-store');
@@ -250,7 +249,7 @@ function producerService() {
       ingest: ingestService(),
       topicLinkAuthoring: topicLinkAuthoring(),
       crawlConversion: crawlConv,
-      claims: { claimContent, releaseContent },
+      claims,
       // lazy thunk — the legacy loaded gray-matter on the first frontmatter-bearing .md
       safeMatter: (...a) => require('../adapters/frontmatter/safe-frontmatter').safeMatter(...a),
       logger,
@@ -263,7 +262,7 @@ function producerService() {
     Object.assign(_producer, {
       MAX_FILES,
       live: crawlConv.live,
-      __resetContentClaims: resetContentClaims,
+      __resetContentClaims: claims.resetContentClaims,
       structurePlainText: domain.structurePlainText,
       isHeadingCandidate: domain.isHeadingCandidate,
       resolveCrossFileLinks: domain.resolveCrossFileLinks
@@ -1269,40 +1268,13 @@ function crawlConversionService() {
     const config = require('./config');
     const identity = require('../domain/repository/crawl-identity');
     const domain = require('../domain/crawl-conversion/service');
-    // The CONVERSION-RUNTIME state stays here (the in-process registry, the
-    // FIFO semaphore, the once-per-process sweep latch — process-level, like
-    // the edge counter). The composer's memo holds it ONCE per process.
-    //
-    // The SHARED registry: the documents importer registers its conversion
-    // here too (producer-service re-exports this same Map as producer.live),
-    // so ONE repo is converted at a time whichever path started it. The
-    // RESERVATION is the guard — claimed synchronously, before the awaited
-    // stages (issue #1684).
-    /** DEBUG LOGGING (David, 2026-09-02): OKF_CONVERSION_DEBUG=1 — values are
-     * embedded IN THE MESSAGE STRING (winston strips structured metadata in
-     * this deployment), so msg-only is what actually reaches the logs. */
-    const DEBUG = process.env.OKF_CONVERSION_DEBUG === '1';
-    const dlog = (msg) => {
-      if (DEBUG) logger.info(`[conv:debug] ${msg}`);
-    };
-    /** Max conversions running at once (heavy jobs). */
-    const MAX_CONCURRENT = Math.max(1, parseInt(process.env.OKF_MAX_CONCURRENT_CONVERSIONS || '2', 10) || 2);
-    /** Per-file source cap (the deployment knob, authoritative here). */
-    const DEFAULT_MAX_CRAWL_SOURCE_MB = 10240;
-    function maxSourceBytesFromEnv() {
-      const parsed = parseInt(process.env.OKF_MAX_CRAWL_SOURCE_MB || '', 10);
-      return Number.isFinite(parsed) && parsed > 0 ? parsed * 1024 * 1024 : DEFAULT_MAX_CRAWL_SOURCE_MB * 1024 * 1024;
-    }
-    // The registry, the FIFO slot semaphore and the sweep latch live in the
-    // domain's runtime module (process-level state, composed ONCE here). The
-    // SHARED registry is what the documents importer registers in too
-    // (producer-service re-exports this same Map as producer.live), so ONE
-    // repo is converted at a time whichever path started it.
+    // The CONVERSION-RUNTIME state (the in-process registry, the FIFO
+    // semaphore, the once-per-process sweep latch) lives in its domain
+    // module; composition builds ONE instance per process (the memo below).
     const runtime = require('../domain/crawl-conversion/runtime').createConversionRuntime({
-      maxConcurrent: MAX_CONCURRENT,
-      maxSourceBytes: maxSourceBytesFromEnv
+      env: liveEnv(),
+      logger
     });
-    const { live } = runtime;
     const { createCrawlConversionStore } = require('../adapters/arangodb/crawl-conversion-store');
     const { createCrawlSourceStream } = require('../adapters/crawl/source-stream');
     const { createDocRepoClient } = require('../adapters/doc-repo/client');
@@ -1314,7 +1286,7 @@ function crawlConversionService() {
       identity,
       logger,
       withSpan,
-      dlog,
+      dlog: runtime.dlog,
       reserveConversion: runtime.reserveConversion,
       releaseConversion: runtime.releaseConversion,
       acquireSlot: runtime.acquireSlot,
@@ -1329,7 +1301,7 @@ function crawlConversionService() {
     if (svc.sanitizeCrawlBody === undefined) svc.sanitizeCrawlBody = domain.sanitizeCrawlBody;
     if (svc.failedConversionRecord === undefined) svc.failedConversionRecord = domain.failedConversionRecord;
     if (svc.isTerminal === undefined) svc.isTerminal = domain.isTerminal;
-    if (svc.live === undefined) svc.live = live;
+    if (svc.live === undefined) svc.live = runtime.live;
     if (svc.reserveConversion === undefined) svc.reserveConversion = runtime.reserveConversion;
     if (svc.releaseConversion === undefined) svc.releaseConversion = runtime.releaseConversion;
     if (svc.acquireSlot === undefined) svc.acquireSlot = runtime.acquireSlot;

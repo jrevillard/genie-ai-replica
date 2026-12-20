@@ -1,7 +1,7 @@
 'use strict';
 
 // The studio-draft domain seam tests (MR 4studio of the hexagonal
-// carry-over, #2711). Factory-introduced contracts: the 7-op port
+// carry-over, #2711). Factory-introduced contracts: the 6-op port
 // assertion, the injected absence classifier (a transient outage must
 // surface, never mask as "no draft yet"), the repositoryGetById pre-gate
 // carrying the caller authz, the env knob parsing, the wire/storage

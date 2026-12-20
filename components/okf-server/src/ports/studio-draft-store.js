@@ -4,8 +4,9 @@
  * The studio-draft store port (MR 4studio, #2711) — the server half of
  * the OKF Studio wizard's resumable curation draft. ONE DRAFT PER REPO
  * IS STRUCTURAL (_key === repo_id, unique constraint enforced). The
- * collection + updated_at index bootstrap is the adapter's own lazy
- * concern (memoised; every op ensures before it runs). Absence is the CALLER's classification: the read/remove ops THROW the
+ * collection + updated_at index bootstrap is the adapter's internal
+ * ensure-first self-heal (memoised once per process; not a port member).
+ * Absence is the CALLER's classification: the read/remove ops THROW the
  * Arango not-found — the domain catches through the injected absence
  * classifier, so a transient outage never masks as "no draft yet".
  *
@@ -20,4 +21,15 @@ const PORT_MEMBERS = ['getDraftDoc', 'insertDraft', 'updateDraft', 'removeDraft'
  * exports it to the wire surface. */
 const DRAFTS_COLLECTION = 'okf_studio_drafts';
 
+/**
+ * @callback getDraftDoc — the raw stored document (throws not-found).
+ * @callback insertDraft — save() the new draft doc (_key === repo_id).
+ * @callback updateDraft — update() (not save(), not replace()) so
+ *   created_at is preserved server-side.
+ * @callback removeDraft — remove() by key; throws not-found when absent.
+ * @callback listAgedKeys — pass 1: FOR d IN okf_studio_drafts FILTER
+ *   d.updated_at < @cutoff RETURN d._key.
+ * @callback listOrphanKeys — pass 2: drafts whose _key has no live row in
+ *   okf_repositories (one anti-join, bounded by repo count).
+ */
 module.exports = { PORT_MEMBERS, DRAFTS_COLLECTION };

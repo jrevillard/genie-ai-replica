@@ -1,7 +1,7 @@
 'use strict';
 
-const { PORT_MEMBERS } = require('../../ports/ingest-store');
 const { assertPort } = require('../../domain/port-check');
+const { PORT_MEMBERS } = require('../../ports/ingest-store');
 
 // Copyright (C) 2026 International Telecommunication Union (ITU)
 // SPDX-License-Identifier: Apache-2.0

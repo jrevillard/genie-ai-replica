@@ -24,8 +24,8 @@
 //   docker exec -e OKF_SMOKE_TOKEN_ADMIN=<...> <container> node /app/run-smoke-ceiling.js
 
 const dbService = require('./shared-lib/db-connection-service');
-const conceptMetaService = require('./services/concept-meta-service');
-const piiService = require('./services/pii-service');
+const conceptMetaService = require('./src/host/composition').conceptMetaService;
+const piiService = require('./src/host/composition').piiService;
 
 const BASE = process.env.OKF_SMOKE_BASE_URL || 'http://localhost:3002';
 const TOKEN = process.env.OKF_SMOKE_TOKEN_ADMIN;

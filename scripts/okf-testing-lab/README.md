@@ -21,7 +21,7 @@ query-instruction prefix. Production chatqna embeds WITH the prefix
 are therefore not byte-faithful to production routing.
 
 The productized version of these experiments lives in
-`components/okf-server/services/head-test-service.js`
+`components/okf-server/src/domain/head-test/service.js`
 (POST `/api/okf/repos/:id/routing-test`).
 
 ## Story 8-6 — RAGAS benchmarking lab

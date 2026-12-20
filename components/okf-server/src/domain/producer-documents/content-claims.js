@@ -1,12 +1,17 @@
+// Copyright (C) 2026 International Telecommunication Union (ITU)
+// SPDX-License-Identifier: Apache-2.0
+//
+// The #1744 content-claim registry — the DUPLICATE-CONTENT gate's
+// check-then-act window closer. One registry per process (composition builds
+// it once): producer-documents claims the content keys before writing and
+// releases them when the run settles; a second repository claiming the same
+// key while the first is in flight gets DUPLICATE_CONTENT_IN_FLIGHT (409).
+//
+// Every key is `<kind>:<value>`; the owning repo_id is the value.
+
 'use strict';
 
-// The in-process CONTENT-CLAIM registry (wave W-A177, #3011): one claim key
-// (`<kind>:<value>`) maps to the repository importing it, closing the
-// duplicate-content gate's check-then-act window. It moved out of the
-// composition barrel into its owning domain; the barrel composes the ONE
-// instance so the import and the duplicate check share it.
-
-function createContentClaims({ logger }) {
+function createContentClaims({ warn }) {
   const claims = new Map(); // claim key -> owning repo_id
 
   function claimContent(repoId, kind, values) {
@@ -14,7 +19,7 @@ function createContentClaims({ logger }) {
     for (const key of keys) {
       const owner = claims.get(key);
       if (owner !== undefined && owner !== repoId) {
-        logger.warn('Content claim refused — the same content is in flight into another repository', {
+        warn('Content claim refused — the same content is in flight into another repository', {
           repo_id: repoId,
           claimed_by: owner
         });
@@ -32,15 +37,15 @@ function createContentClaims({ logger }) {
     return keys;
   }
 
+  function resetContentClaims() {
+    claims.clear();
+  }
+
   function releaseContent(repoId, keys) {
     if (!keys) return;
     for (const key of keys) {
       if (claims.get(key) === repoId) claims.delete(key);
     }
-  }
-
-  function resetContentClaims() {
-    claims.clear();
   }
 
   return { claimContent, releaseContent, resetContentClaims };

@@ -50,9 +50,8 @@
 // injected). This file keeps only its
 // no-errorNum arm, the STATUS fallback, where it deliberately diverges from
 // the canonical (there, a bare 404 without the server's 'no match' message
-// stays a fault). repository-service.js ARANGO_NOT_FOUND / notFoundAsNull
-// remains the OLDER, LAXER control-flow twin (bare 404 and /not found/i
-// count), kept deliberately for the registry CRUD paths.
+// stays a fault). The repository-store adapter classifies absence through
+// its ./absence copy of the same canonical rules.
 //
 // Leaf wave L13 (#2711): the classifier family leaves services/ as a pure
 // domain factory. The canonical absence pair (shared-lib/arango-absence —

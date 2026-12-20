@@ -34,6 +34,11 @@ const LEDGER_COLLECTION = 'okf_head_tuning_ledger';
 // covers them too, or a 304 would certify a body whose counts moved.
 const META_COLLECTION = 'okf_concepts_meta';
 
+// ArangoDB error codes used for control flow. Absence goes through the ONE
+// classifier of this tool directory (`./absence` → canonical
+// shared/lib/arango-absence.js): a missing collection (1203) and a missing
+// route stay faults.
+
 /** firstExample that treats a no-match as null (real arangojs + the shared db
  * wrapper THROW "no match"; the unit mock returns null). API smoke test caught
  * this divergence in repo-create's dup-check — a no-match caused a 500. */
@@ -151,12 +156,12 @@ function createRepositoryStore(deps = {}) {
         await db.collection(COLLECTION).remove(repoId);
         return { existed: true };
       } catch (err) {
-        // notFoundAsNull = this file's 404-class predicate (codes AND
-        // message-only shapes — the DB wrapper rethrows plain Errors that
-        // lost statusCode). The racing-delete is an idempotent success —
-        // classified to {existed:false} so the DOMAIN can log it (the
-        // legacy info line: "registry entry already gone (racing delete)
-        // — idempotent success"); real failures rethrow.
+        // notFoundAsNull = the canonical absence classifier (./absence →
+        // shared/lib/arango-absence.js); a missing collection (1203) stays a
+        // FAULT. The racing-delete is an idempotent success — classified to
+        // {existed:false} so the DOMAIN can log it (the legacy info line:
+        // "registry entry already gone (racing delete) — idempotent
+        // success"); real failures rethrow.
         if (!notFoundAsNull(err)) throw err;
         return { existed: false };
       }

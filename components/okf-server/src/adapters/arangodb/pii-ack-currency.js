@@ -14,9 +14,9 @@
 
 const dbService = require('../../../shared-lib/db-connection-service');
 
-// The connection is the shared singleton's (it caches); a local memo would
-// be a no-op that reads like it does something.
-const getDb = () => dbService.getConnection('default');
+async function getDb() {
+  return dbService.getConnection('default');
+}
 
 /** The repo's current pii_state='hit' row count (the same COLLECT the
  * acknowledge endpoint reports). */

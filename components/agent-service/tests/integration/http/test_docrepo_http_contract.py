@@ -44,13 +44,12 @@ def read(file_id, bearer):
 
 def test_an_unauthenticated_read_never_returns_metadata():
     """The fail-closed shape: without a caller token the real service refuses
-    with its auth answer - never a file record. An existing file is targeted
-    so a 404 cannot pass as a refusal; a transport failure or a 5xx is not an
-    acceptable pass either: it would prove nothing about the mapping."""
-    if not FILE_ID:
-        pytest.skip("AGENT_DOCREPO_TEST_FILE_ID is unset: no existing file to prove the rejection against")
+    with its auth answer - never a file record. The configured file is
+    targeted when known so an existing record cannot leak; a 404 does not pass
+    as a refusal, and a transport failure or a 5xx is not an acceptable pass:
+    it would prove nothing about the mapping."""
     try:
-        read(FILE_ID, None)
+        read(FILE_ID or "no-such-file", None)
     except TransientError as failure:
         assert "status 401" in str(failure) or "status 403" in str(failure), failure
         return

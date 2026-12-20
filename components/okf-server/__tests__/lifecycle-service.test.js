@@ -501,6 +501,164 @@ describe('#2536 — the publish race: per-repo transition serialization', () => 
 });
 
 describe('publish — mint + bundle export + serving cleared', () => {
+  test('auto-tagging on publish bounds suggest and validation by the remaining request budget', async () => {
+    seedRepo({ lifecycle_state: 'approve', version: null });
+    mockDb.query.mockResolvedValueOnce({ all: async () => [7] }); // concept-count gate
+    const fs = require('../services/frontmatter-service');
+    let now = 1000000;
+    const spy = jest.spyOn(Date, 'now').mockImplementation(() => now);
+    fs.suggestTags.mockImplementationOnce(async () => {
+      now += 40000;
+      return {
+        topic: ['alpha', 'beta', 'gamma'],
+        entity: [],
+        scope: 'demo',
+        forbidden: ['excluded-topic'],
+        summary: 'demo summary',
+        keyword: []
+      };
+    });
+    try {
+      await lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' });
+      const suggestOpts = fs.suggestTags.mock.calls.at(-1)[1];
+      expect(suggestOpts.llmTimeoutMs).toBeGreaterThan(0);
+      expect(suggestOpts.llmTimeoutMs).toBeLessThanOrEqual(50000);
+      const validateOpts = fs.validateFrontmatter.mock.calls.at(-1)[2];
+      expect(validateOpts.maxDurationMs).toBeGreaterThan(0);
+      expect(validateOpts.maxDurationMs).toBeLessThanOrEqual(10000);
+      const headOpts = fs.buildVectorizedHead.mock.calls.at(-1)[2];
+      expect(headOpts.budgetMs).toBeGreaterThanOrEqual(0);
+      expect(headOpts.budgetMs).toBeLessThanOrEqual(15000);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test('the incomplete message lists affected tags and keeps the window hint for window_unknown only', async () => {
+    seedRepo({ lifecycle_state: 'approve', version: null });
+    mockDb.query.mockResolvedValueOnce({ all: async () => [7] }); // concept-count gate
+    require('../services/frontmatter-service').validateFrontmatter.mockResolvedValueOnce({
+      validated: false,
+      inconsistencies: [],
+      unvalidated: [{ tag: 'topic-b', reason: 'truncated_sample' }]
+    });
+    const err = await lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' }).catch((e) => e);
+    expect(err.code).toBe('FRONTMATTER_VALIDATION_INCOMPLETE');
+    expect(err.message).toContain('1 unvalidated tag(s)');
+    expect(err.message).toContain('topic-b:truncated_sample');
+    expect(err.message).not.toContain('DATAPREP_MAX_MODEL_LEN');
+
+    mockDb.query.mockResolvedValueOnce({ all: async () => [7] }); // concept-count gate
+    require('../services/frontmatter-service').validateFrontmatter.mockResolvedValueOnce({
+      validated: false,
+      inconsistencies: [],
+      unvalidated: [{ tag: 'topic-a', reason: 'window_too_small' }]
+    });
+    const err2 = await lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' }).catch((e) => e);
+    expect(err2.message).toContain('window_too_small: 1');
+    expect(err2.message).not.toContain('DATAPREP_MAX_MODEL_LEN');
+    expect(err2.message).toContain('larger context window');
+  });
+
+  test('the incomplete message names unvalidated reasons and the window override for window faults', async () => {
+    seedRepo({ lifecycle_state: 'approve', version: null });
+    mockDb.query.mockResolvedValueOnce({ all: async () => [7] }); // concept-count gate
+    require('../services/frontmatter-service').validateFrontmatter.mockResolvedValueOnce({
+      validated: false,
+      inconsistencies: [],
+      unvalidated: [
+        { tag: 'topic-a', reason: 'window_unknown' },
+        { tag: 'topic-b', reason: 'window_unknown' }
+      ]
+    });
+    const err = await lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' }).catch((e) => e);
+    expect(err.code).toBe('FRONTMATTER_VALIDATION_INCOMPLETE');
+    expect(err.message).toContain('window_unknown: 2');
+    expect(err.message).toContain('DATAPREP_MAX_MODEL_LEN');
+  });
+
+  test('an unparseable LLM answer (LLM_PARSE 502) maps to FRONTMATTER_SUGGEST_FAILED 503', async () => {
+    seedRepo({ lifecycle_state: 'approve', version: null });
+    mockDb.query.mockResolvedValueOnce({ all: async () => [7] }); // concept-count gate
+    const fs = require('../services/frontmatter-service');
+    fs.suggestTags.mockRejectedValueOnce(new fs.FrontmatterError('LLM_PARSE', 'LLM returned unparseable JSON', 502));
+    const err = await lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' }).catch((e) => e);
+    expect(err.code).toBe('FRONTMATTER_SUGGEST_FAILED');
+    expect(err.status).toBe(503);
+  });
+
+  test('an upstream error carrying a code and status is still FRONTMATTER_SUGGEST_FAILED', async () => {
+    seedRepo({ lifecycle_state: 'approve', version: null });
+    mockDb.query.mockResolvedValueOnce({ all: async () => [7] }); // concept-count gate
+    const fs = require('../services/frontmatter-service');
+    fs.suggestTags.mockRejectedValueOnce(
+      Object.assign(new Error('upstream 502'), { code: 'ERR_BAD_RESPONSE', status: 502 })
+    );
+    const err = await lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' }).catch((e) => e);
+    expect(err.code).toBe('FRONTMATTER_SUGGEST_FAILED');
+    expect(err.status).toBe(503);
+  });
+
+  test('a deterministic FrontmatterError from suggestTags keeps its code and status', async () => {
+    seedRepo({ lifecycle_state: 'approve', version: null });
+    mockDb.query.mockResolvedValueOnce({ all: async () => [7] }); // concept-count gate
+    const fs = require('../services/frontmatter-service');
+    fs.suggestTags.mockRejectedValueOnce(new fs.FrontmatterError('NO_CONCEPTS', 'Add at least one concept.', 400));
+    const err = await lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' }).catch((e) => e);
+    expect(err.code).toBe('NO_CONCEPTS');
+    expect(err.status).toBe(400);
+  });
+
+  test('the incomplete message counts skipped tags, not the aggregate entry', async () => {
+    seedRepo({ lifecycle_state: 'approve', version: null });
+    mockDb.query.mockResolvedValueOnce({ all: async () => [7] }); // concept-count gate
+    require('../services/frontmatter-service').validateFrontmatter.mockResolvedValueOnce({
+      validated: false,
+      inconsistencies: [],
+      unvalidated: [{ tag: null, reason: 'validation_budget_exhausted', skipped_tags: 8 }]
+    });
+    const err = await lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' }).catch((e) => e);
+    expect(err.code).toBe('FRONTMATTER_VALIDATION_INCOMPLETE');
+    expect(err.status).toBe(409);
+    expect(err.message).toContain('8 unvalidated');
+  });
+
+  test('a suggestTags failure on publish is a 503, not FRONTMATTER_REQUIRED', async () => {
+    seedRepo({ lifecycle_state: 'approve', version: null });
+    mockDb.query.mockResolvedValueOnce({ all: async () => [7] }); // concept-count gate
+    require('../services/frontmatter-service').suggestTags.mockRejectedValueOnce(new Error('upstream timeout'));
+    const err = await lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' }).catch((e) => e);
+    expect(err.code).toBe('FRONTMATTER_SUGGEST_FAILED');
+    expect(err.status).toBe(503);
+    expect(err.message).toContain('upstream timeout');
+  });
+
+  test('a validation fault is reported as FRONTMATTER_VALIDATION_FAILED with its message', async () => {
+    seedRepo({ lifecycle_state: 'approve', version: null });
+    mockDb.query.mockResolvedValueOnce({ all: async () => [7] }); // concept-count gate
+    require('../services/frontmatter-service').validateFrontmatter.mockRejectedValueOnce(
+      new Error('ArangoDB connection refused')
+    );
+    const err = await lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' }).catch((e) => e);
+    expect(err.code).toBe('FRONTMATTER_VALIDATION_FAILED');
+    expect(err.status).toBe(503);
+    expect(err.message).toContain('ArangoDB connection refused');
+  });
+
+  test('validation with no tag verdict is reported as FRONTMATTER_VALIDATION_INCOMPLETE', async () => {
+    seedRepo({ lifecycle_state: 'approve', version: null });
+    mockDb.query.mockResolvedValueOnce({ all: async () => [7] }); // concept-count gate
+    require('../services/frontmatter-service').validateFrontmatter.mockResolvedValueOnce({
+      validated: false,
+      inconsistencies: [],
+      unvalidated: [{ tag: 'topic-a', reason: 'validation_error' }]
+    });
+    await expect(lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' })).rejects.toMatchObject({
+      code: 'FRONTMATTER_VALIDATION_INCOMPLETE',
+      status: 409
+    });
+  });
+
   test('approve → publish: mints, exports the bundle, stamps the registry', async () => {
     seedRepo({ lifecycle_state: 'approve', version: null });
     mockDb.query.mockResolvedValueOnce({ all: async () => [7] }); // concept-count gate

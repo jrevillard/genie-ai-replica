@@ -196,6 +196,82 @@ describe('FrontmatterPanel — Suggest tags (1-8g-m)', () => {
     expect(w.html()).not.toContain('okf-fmp__rejected');
   });
 
+  test('validation issues and unvalidated tags are surfaced before saving', async () => {
+    frontmatterService.suggestFrontmatter.mockResolvedValue({
+      suggested: SUGGESTION,
+      validation: {
+        validated: false,
+        inconsistencies: [{ tag: 'tourism', reason: 'corpus contains the forbidden domain' }],
+        unvalidated: [{ tag: 'religion', reason: 'truncated_sample' }]
+      }
+    });
+    const w = mountPanel();
+    await w.vm.onSuggestTags();
+    expect(w.vm.suggestionError).toBeTruthy();
+    expect(w.vm.suggestionError).toContain('tourism');
+    expect(w.vm.suggestionError).toContain('corpus contains the forbidden domain');
+    expect(w.vm.suggestionError).toContain('religion');
+    expect(w.html()).toContain('okf-fmp__error');
+  });
+
+  test('a budget-exhausted unvalidated entry surfaces its reason and skipped count', async () => {
+    frontmatterService.suggestFrontmatter.mockResolvedValue({
+      suggested: SUGGESTION,
+      validation: {
+        validated: true,
+        inconsistencies: [],
+        unvalidated: [{ tag: null, reason: 'validation_budget_exhausted', skipped_tags: 8 }]
+      }
+    });
+    const w = mountPanel();
+    await w.vm.onSuggestTags();
+    expect(w.vm.suggestionError).toContain('validation time budget exhausted');
+    expect(w.vm.suggestionError).toContain('8 tags skipped');
+    expect(w.html()).toContain('okf-fmp__error');
+  });
+
+  test('unvalidated reasons are rendered as translated labels, not raw codes', async () => {
+    frontmatterService.suggestFrontmatter.mockResolvedValue({
+      suggested: SUGGESTION,
+      validation: {
+        validated: true,
+        inconsistencies: [],
+        unvalidated: [{ tag: 'religion', reason: 'truncated_sample' }]
+      }
+    });
+    const w = mountPanel();
+    await w.vm.onSuggestTags();
+    expect(w.vm.suggestionError).toContain('religion');
+    expect(w.vm.suggestionError).toContain('sample truncated');
+    expect(w.vm.suggestionError).not.toContain('truncated_sample');
+  });
+
+  test('editing the tags clears the previous validation warning', async () => {
+    frontmatterService.suggestFrontmatter.mockResolvedValue({
+      suggested: SUGGESTION,
+      validation: {
+        validated: false,
+        inconsistencies: [{ tag: 'tourism', reason: 'not supported' }]
+      }
+    });
+    const w = mountPanel();
+    await w.vm.onSuggestTags();
+    expect(w.vm.suggestionError).toBeTruthy();
+    w.vm.removeValue('topic', 0);
+    expect(w.vm.suggestionError).toBeNull();
+  });
+
+  test('a validation_error message from suggest is surfaced before saving', async () => {
+    frontmatterService.suggestFrontmatter.mockResolvedValue({
+      suggested: SUGGESTION,
+      validation: { validated: false, inconsistencies: [], validation_error: 'sample store down' }
+    });
+    const w = mountPanel();
+    await w.vm.onSuggestTags();
+    expect(w.vm.suggestionError).toContain('sample store down');
+    expect(w.html()).toContain('okf-fmp__error');
+  });
+
   test('a re-suggest clears the previous provenance notes', async () => {
     frontmatterService.suggestFrontmatter.mockResolvedValue({ suggested: SUGGESTION });
     const w = mountPanel();

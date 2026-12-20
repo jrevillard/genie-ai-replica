@@ -84,6 +84,15 @@ async function getSingleRepo(db, repoId) {
   return rows && rows[0];
 }
 
+// Count unvalidated tags: each real entry is one tag, while budget
+// exhaustion is one aggregate entry carrying skipped_tags.
+function countUnvalidatedTags(entries) {
+  return (Array.isArray(entries) ? entries : []).reduce(
+    (sum, entry) => sum + (entry && entry.tag ? 1 : Number(entry && entry.skipped_tags) || 0),
+    0
+  );
+}
+
 async function processRepo(repo, _opts) {
   const rid = repo.repo_id;
   logger.info('republish-with-tags.start', { repo_id: rid, dry_run: FLAGS.dryRun });
@@ -99,13 +108,46 @@ async function processRepo(repo, _opts) {
     const inconsistencies = await (async () => {
       try {
         const v = await frontmatterService.validateFrontmatter(rid, suggested);
-        return v.inconsistencies || [];
+        if (v.validated === false && (!Array.isArray(v.inconsistencies) || !v.inconsistencies.length)) {
+          return [
+            {
+              tag: '*',
+              reason: v.unvalidated && v.unvalidated.length ? 'validation_incomplete' : 'validation_error',
+              ...(v.validation_error ? { message: v.validation_error } : {}),
+              ...(Array.isArray(v.unvalidated) ? { unvalidated: countUnvalidatedTags(v.unvalidated) } : {})
+            }
+          ];
+        }
+        const flagged = Array.isArray(v.inconsistencies) ? v.inconsistencies : [];
+        if (Array.isArray(v.unvalidated) && v.unvalidated.length) {
+          record(
+            rid,
+            'WARN',
+            `unvalidated=${countUnvalidatedTags(v.unvalidated)}${flagged.length ? '' : ' (continuing)'}`
+          );
+        }
+        return flagged;
       } catch (err) {
         return [{ tag: '*', reason: 'validation_error', message: err.message }];
       }
     })();
     if (inconsistencies.length > 0) {
-      record(rid, 'WARN', `inconsistencies=${inconsistencies.length} (run with --auto-approve to bypass)`);
+      const detail = inconsistencies
+        .map(
+          (i) =>
+            `${i.tag}:${
+              i.reason ||
+              (Number.isFinite(i.match_ratio) ? `inconsistent (match_ratio=${i.match_ratio})` : 'inconsistent')
+            }` +
+            (i.message ? ` (${i.message})` : '') +
+            (Number.isFinite(i.unvalidated) ? ` [unvalidated=${i.unvalidated}]` : '')
+        )
+        .join('; ');
+      record(
+        rid,
+        'WARN',
+        `inconsistencies=${inconsistencies.length}${detail ? ` [${detail}]` : ''} (run with --auto-approve to bypass)`
+      );
       if (FLAGS.dryRun) return;
       // In non-dry-run without --auto-approve, refuse to publish.
       return;

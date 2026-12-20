@@ -28,6 +28,7 @@ const STORE_OPS = [
   'ensureIndex',
   'getRepoById',
   'sampleConceptsByLabel',
+  'sampleConceptBodies',
   'updateRepoField',
   'readRepoFrontmatter',
   'queryRetiredFrontmatterRows'
@@ -40,7 +41,12 @@ function fakeModelCache() {
     deploymentVllmBase: () => 'http://vllm:8000',
     deploymentKey: () => 'dep-key',
     envPin: () => null,
-    resolveCallModel: async () => ({ model: 'test/served-model', apiKey: null, remainingMs: 60000 })
+    getServedWindow: async () => ({ window: 8192, stale: false }),
+    resolveCallModel: async (arg = {}) => ({
+      model: arg.model || 'test/served-model',
+      apiKey: arg.ownKey !== undefined ? arg.ownKey : null,
+      remainingMs: Number.isFinite(arg.budgetMs) ? arg.budgetMs : 60000
+    })
   };
 }
 
@@ -511,6 +517,22 @@ describe('buildVectorizedHead', () => {
     expect(head.text).toMatch(/^Topics: a, b\./);
   });
 
+  test('buildVectorizedHead fails fast when the embedding budget is exhausted', async () => {
+    const postEmbed = jest.fn();
+    const svc = createFrontmatterService(
+      makeDeps({
+        postEmbed,
+        adaptiveChatCompletion: async () => cannedChat(),
+        store: seededStore({ updateRepoField: jest.fn(async () => ({})) })
+      })
+    );
+    await expect(svc.buildVectorizedHead('repo-ncd', { topic: ['a'] }, { budgetMs: 0 })).rejects.toMatchObject({
+      code: 'EMBED_BUDGET_EXHAUSTED',
+      status: 503
+    });
+    expect(postEmbed).not.toHaveBeenCalled();
+  });
+
   test('a wrong-dim vector is EMBED_DIM_MISMATCH at 502', async () => {
     const svc = createFrontmatterService(
       makeDeps({ postEmbed: async (url, body) => ({ data: { data: body.inputs.map(() => [1, 2]) } }) })
@@ -535,10 +557,789 @@ describe('buildVectorizedHead', () => {
 });
 
 describe('validateFrontmatter', () => {
-  test('the chunk source is retired — the validation leg returns clean without any LLM call', async () => {
+  function validationChat(results) {
+    const rows =
+      typeof results === 'string'
+        ? [{ index: 1, match: results, reason: 'checked against the concept bodies' }]
+        : results;
+    return jest.fn(async () => cannedChat(JSON.stringify({ results: rows })));
+  }
+  const BODY_STORE = (bodies = ['Hypertension is managed with diet and exercise.']) =>
+    seededStore({
+      sampleConceptBodies: jest.fn(async () =>
+        bodies.map((body) =>
+          typeof body === 'string' ? { body: body.slice(0, 1500), truncated: body.length > 1500 } : body
+        )
+      )
+    });
+
+  test('samples concept-meta bodies and flags a positive tag the corpus contradicts', async () => {
+    const store = BODY_STORE();
+    const chat = validationChat('no');
+    const svc = createFrontmatterService(makeDeps({ store, adaptiveChatCompletion: chat }));
+    const out = await svc.validateFrontmatter('repo-ncd', { topic: ['urban-finance'] });
+    expect(store.sampleConceptBodies).toHaveBeenCalledWith('repo-ncd', 20);
+    expect(chat).toHaveBeenCalledTimes(1);
+    const prompt = chat.mock.calls[0][0].body.messages[0].content;
+    expect(prompt).toContain('urban-finance');
+    expect(prompt).toContain('[chunk 1]');
+    expect(prompt).toContain('Hypertension is managed with diet and exercise.');
+    expect(out).toEqual({
+      validated: false,
+      inconsistencies: [expect.objectContaining({ tag: 'urban-finance', match_ratio: 0 })]
+    });
+  });
+
+  test('a positive tag matching the corpus validates clean', async () => {
+    const chat = validationChat('yes');
+    const svc = createFrontmatterService(makeDeps({ store: BODY_STORE(), adaptiveChatCompletion: chat }));
+    const out = await svc.validateFrontmatter('repo-ncd', { topic: ['health'] });
+    expect(chat).toHaveBeenCalledTimes(1);
+    expect(out).toEqual({ validated: true, inconsistencies: [] });
+  });
+
+  test('a positive tag supported by one sampled body is not flagged inconsistent', async () => {
+    const bodies = ['Body one', 'Body two', 'Body three', 'Body four', 'Body five'];
+    const chat = validationChat([
+      { index: 1, match: 'yes', reason: 'supports the tag' },
+      { index: 2, match: 'no', reason: 'no mention' },
+      { index: 3, match: 'no', reason: 'no mention' },
+      { index: 4, match: 'no', reason: 'no mention' },
+      { index: 5, match: 'no', reason: 'no mention' }
+    ]);
+    const svc = createFrontmatterService(
+      makeDeps({ store: BODY_STORE(bodies), adaptiveChatCompletion: chat, validateSamplePct: 0.1 })
+    );
+    const out = await svc.validateFrontmatter('repo-ncd', { entity: ['who'] });
+    expect(out).toEqual({ validated: true, inconsistencies: [] });
+  });
+
+  test('a small repo samples and numbers every body in the prompt', async () => {
+    const bodies = ['Body one', 'Body two', 'Body three', 'Body four', 'Body five'];
+    const chat = validationChat('yes');
+    const svc = createFrontmatterService(
+      makeDeps({ store: BODY_STORE(bodies), adaptiveChatCompletion: chat, validateSamplePct: 0.1 })
+    );
+    await svc.validateFrontmatter('repo-ncd', { topic: ['health'] });
+    const prompt = chat.mock.calls[0][0].body.messages[0].content;
+    for (const body of bodies) expect(prompt).toContain(body);
+    expect(prompt).toContain('[chunk 5]');
+  });
+
+  test('a large body sample fits the prompt budget and keeps every numbered chunk', async () => {
+    const bodies = Array.from({ length: 20 }, (_, i) => `body-${i + 1}-` + 'x'.repeat(5000));
+    const chat = validationChat('yes');
+    const svc = createFrontmatterService(makeDeps({ store: BODY_STORE(bodies), adaptiveChatCompletion: chat }));
+    await svc.validateFrontmatter('repo-ncd', { topic: ['health'] });
+    const prompt = chat.mock.calls[0][0].body.messages[0].content;
+    expect((prompt.match(/\[chunk \d+\]/g) || []).length).toBe(20);
+    expect(prompt).toContain('[chunk 20]');
+    expect(chat.mock.calls[0][0].body.max_tokens).toBeGreaterThanOrEqual(800);
+    const sectionStart = prompt.indexOf('CHUNKS:\n') + 'CHUNKS:\n'.length;
+    const section = prompt.slice(sectionStart, prompt.indexOf('\n\nOutput ONLY'));
+    expect(section.length).toBeLessThanOrEqual(22000);
+    const blocks = section.split('\n\n---\n\n');
+    expect(blocks).toHaveLength(20);
+    const bodyLengths = blocks.map((block) => block.split('\n').slice(1).join('\n').length);
+    expect(new Set(bodyLengths).size).toBe(1);
+  });
+
+  test('a partial validation answer is unvalidated, never an inconsistency', async () => {
+    const bodies = Array.from({ length: 20 }, (_, i) => `Body ${i + 1}`);
+    const results = Array.from({ length: 14 }, (_, i) => ({
+      index: i + 1,
+      match: i < 5 ? 'yes' : 'no',
+      reason: 'checked'
+    }));
+    const svc = createFrontmatterService(
+      makeDeps({ store: BODY_STORE(bodies), adaptiveChatCompletion: validationChat(results) })
+    );
+    const out = await svc.validateFrontmatter('repo-ncd', { forbidden: ['health'] });
+    expect(out).toEqual({
+      validated: false,
+      inconsistencies: [],
+      unvalidated: [expect.objectContaining({ tag: 'health', reason: 'partial_answer' })]
+    });
+  });
+
+  test('validation match answers are case-insensitive', async () => {
+    const svc = createFrontmatterService(
+      makeDeps({
+        store: BODY_STORE(),
+        adaptiveChatCompletion: validationChat([{ index: 1, match: 'Yes', reason: 'supports' }])
+      })
+    );
+    const out = await svc.validateFrontmatter('repo-ncd', { topic: ['health'] });
+    expect(out).toEqual({ validated: true, inconsistencies: [] });
+  });
+
+  test('invalid match values do not count as negative votes', async () => {
+    const svc = createFrontmatterService(
+      makeDeps({
+        store: BODY_STORE(),
+        adaptiveChatCompletion: validationChat([{ index: 1, match: 'maybe', reason: 'unsure' }])
+      })
+    );
+    const out = await svc.validateFrontmatter('repo-ncd', { topic: ['health'] });
+    expect(out).toEqual({
+      validated: false,
+      inconsistencies: [],
+      unvalidated: [expect.objectContaining({ tag: 'health', reason: 'parse_failed' })]
+    });
+  });
+
+  test('default validation budget gives a normal tag set headroom', async () => {
+    const chat = validationChat('yes');
+    const svc = createFrontmatterService(makeDeps({ store: BODY_STORE(), adaptiveChatCompletion: chat }));
+    const out = await svc.validateFrontmatter('repo-ncd', {
+      topic: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']
+    });
+    expect(chat).toHaveBeenCalledTimes(8);
+    for (const call of chat.mock.calls) expect(call[0].timeoutMs).toBeGreaterThan(20000);
+    expect(out).toEqual({ validated: true, inconsistencies: [] });
+  });
+
+  test('never exceeds batchSize concurrent tag-validation calls', async () => {
+    let active = 0;
+    let peak = 0;
+    const chat = jest.fn(async () => {
+      active += 1;
+      peak = Math.max(peak, active);
+      await Promise.resolve();
+      active -= 1;
+      return cannedChat(JSON.stringify({ results: [{ index: 1, match: 'yes', reason: 'ok' }] }));
+    });
+    const svc = createFrontmatterService(
+      makeDeps({ store: BODY_STORE(), adaptiveChatCompletion: chat, validateBatchSize: 2 })
+    );
+    const out = await svc.validateFrontmatter('repo-ncd', { topic: ['a', 'b', 'c', 'd'] });
+    expect(chat).toHaveBeenCalledTimes(4);
+    expect(peak).toBeLessThanOrEqual(2);
+    expect(out).toEqual({ validated: true, inconsistencies: [] });
+  });
+
+  test('a truncated body sample never flags a positive tag inconsistent', async () => {
+    const bodies = Array.from({ length: 20 }, (_, i) => `concept-${i + 1}-` + 'x'.repeat(5000));
+    const results = Array.from({ length: 20 }, (_, i) => ({
+      index: i + 1,
+      match: 'no',
+      reason: 'not in the visible excerpt'
+    }));
+    const svc = createFrontmatterService(
+      makeDeps({ store: BODY_STORE(bodies), adaptiveChatCompletion: validationChat(results) })
+    );
+    const out = await svc.validateFrontmatter('repo-ncd', { topic: ['hypertension'] });
+    expect(out).toEqual({
+      validated: false,
+      inconsistencies: [],
+      unvalidated: [expect.objectContaining({ tag: 'hypertension', reason: 'truncated_sample' })]
+    });
+  });
+
+  test('validation fits a 2048-token served model window', async () => {
+    const bodies = Array.from({ length: 20 }, (_, i) => `body-${i + 1}-` + 'x'.repeat(1000));
+    const chat = validationChat('yes');
+    const modelCache = { ...fakeModelCache(), getServedWindow: async () => ({ window: 2048, stale: false }) };
+    const svc = createFrontmatterService(
+      makeDeps({ store: BODY_STORE(bodies), adaptiveChatCompletion: chat, modelCache })
+    );
+    await svc.validateFrontmatter('repo-ncd', { topic: ['health'] });
+    const call = chat.mock.calls[0][0];
+    const prompt = call.body.messages[0].content;
+    const section = prompt.slice(prompt.indexOf('CHUNKS:\n') + 'CHUNKS:\n'.length, prompt.indexOf('\n\nOutput ONLY'));
+    // ASCII text is budgeted conservatively at 3 chars/token: section tokens
+    // plus output plus the 256-token instruction reservation fit the window.
+    expect(Math.ceil(section.length / 3) + call.body.max_tokens).toBeLessThanOrEqual(2048 - 256);
+    expect(call.body.max_tokens).toBeLessThanOrEqual(1024);
+  });
+
+  test('an unknown served window fails closed as unvalidated instead of guessing 2048', async () => {
     const chat = jest.fn();
-    const svc = createFrontmatterService(makeDeps({ adaptiveChatCompletion: chat }));
+    const modelCache = {
+      ...fakeModelCache(),
+      getServedWindow: async () => ({ window: null, stale: false, error: new Error('no max_model_len') })
+    };
+    const svc = createFrontmatterService(
+      makeDeps({ store: BODY_STORE(), adaptiveChatCompletion: chat, modelCache, env: {} })
+    );
+    const out = await svc.validateFrontmatter('repo-ncd', { topic: ['health'] });
+    expect(chat).not.toHaveBeenCalled();
+    expect(out).toEqual({
+      validated: false,
+      inconsistencies: [],
+      unvalidated: [expect.objectContaining({ tag: 'health', reason: 'window_unknown' })]
+    });
+  });
+
+  test('DATAPREP_MAX_MODEL_LEN is the explicit window override when discovery has no max_model_len', async () => {
+    const chat = validationChat('yes');
+    const getServedWindow = jest.fn(async () => ({ window: null, stale: false }));
+    const modelCache = { ...fakeModelCache(), getServedWindow };
+    const svc = createFrontmatterService(
+      makeDeps({
+        store: BODY_STORE(),
+        adaptiveChatCompletion: chat,
+        modelCache,
+        env: { DATAPREP_MAX_MODEL_LEN: '8192' }
+      })
+    );
+    const out = await svc.validateFrontmatter('repo-ncd', { topic: ['health'] });
+    expect(getServedWindow).not.toHaveBeenCalled();
+    expect(out).toEqual({ validated: true, inconsistencies: [] });
+  });
+
+  test('an override on the deployment endpoint probes the override model window before falling back', async () => {
+    const bodies = Array.from({ length: 20 }, (_, i) => `concept-${i + 1}-` + 'x'.repeat(500));
+    const results = Array.from({ length: 20 }, (_, i) => ({ index: i + 1, match: 'yes', reason: 'ok' }));
+    const chat = validationChat(results);
+    const getServedWindow = jest.fn(async () => ({ window: 1024, stale: false }));
+    const modelCache = { ...fakeModelCache(), getServedWindow, deploymentVllmBase: () => 'http://vllm:8000' };
+    const svc = createFrontmatterService(
+      makeDeps({
+        store: BODY_STORE(bodies),
+        adaptiveChatCompletion: chat,
+        modelCache,
+        env: { DATAPREP_MAX_MODEL_LEN: '65536' },
+        resolveModelOverride: async () => ({
+          provider: 'openai',
+          base_url: 'http://vllm:8000',
+          model: 'smaller-model',
+          api_key: 'override-key'
+        })
+      })
+    );
+    const out = await svc.validateFrontmatter('repo-ncd', { topic: ['health'] });
+    expect(getServedWindow).toHaveBeenCalledWith(
+      'http://vllm:8000',
+      expect.objectContaining({ model: 'smaller-model', apiKey: 'override-key' })
+    );
+    const call = chat.mock.calls[0][0];
+    expect(Math.ceil(call.body.messages[0].content.length / 3) + call.body.max_tokens).toBeLessThanOrEqual(1024);
+    expect(out).toEqual({ validated: true, inconsistencies: [] });
+  });
+
+  test('truncated rows stay in the sample when fewer than five complete bodies exist', async () => {
+    const bodies = [
+      { body: 'x'.repeat(1500), truncated: true },
+      { body: 'Complete body text about hypertension.', truncated: false }
+    ];
+    const results = [
+      { index: 1, match: 'no', reason: 'absent' },
+      { index: 2, match: 'no', reason: 'absent' }
+    ];
+    const chat = validationChat(results);
+    const svc = createFrontmatterService(makeDeps({ store: BODY_STORE(bodies), adaptiveChatCompletion: chat }));
+    const out = await svc.validateFrontmatter('repo-ncd', { topic: ['urban-finance'] });
+    expect(out.validated).toBe(false);
+    expect(out.inconsistencies).toEqual([]);
+    expect(out.unvalidated).toEqual([expect.objectContaining({ tag: 'urban-finance', reason: 'truncated_sample' })]);
+  });
+
+  test('twenty 500-character bodies keep the configured sample count', async () => {
+    const bodies = Array.from({ length: 20 }, (_, i) => `concept-${i + 1}-` + 'x'.repeat(500));
+    const results = Array.from({ length: 20 }, (_, i) => ({ index: i + 1, match: 'no', reason: 'absent' }));
+    const chat = validationChat(results);
+    const svc = createFrontmatterService(makeDeps({ store: BODY_STORE(bodies), adaptiveChatCompletion: chat }));
+    const out = await svc.validateFrontmatter('repo-ncd', { topic: ['urban-finance'] });
+    const prompt = chat.mock.calls[0][0].body.messages[0].content;
+    expect((prompt.match(/\[chunk \d+\]/g) || []).length).toBe(20);
+    expect(out.validated).toBe(false);
+    expect(out.inconsistencies).toEqual([expect.objectContaining({ tag: 'urban-finance' })]);
+  });
+
+  test('twenty 1000-character bodies fit the token budget and flag an absent positive tag', async () => {
+    const bodies = Array.from({ length: 20 }, (_, i) => `concept-${i + 1}-` + 'x'.repeat(1000));
+    const results = Array.from({ length: 20 }, (_, i) => ({ index: i + 1, match: 'no', reason: 'not present' }));
+    const svc = createFrontmatterService(
+      makeDeps({ store: BODY_STORE(bodies), adaptiveChatCompletion: validationChat(results) })
+    );
+    const out = await svc.validateFrontmatter('repo-ncd', { topic: ['urban-finance'] });
+    expect(out.validated).toBe(false);
+    expect(out.inconsistencies).toEqual([expect.objectContaining({ tag: 'urban-finance' })]);
+    expect(out.unvalidated).toBeUndefined();
+  });
+
+  test('twenty 1500-character bodies keep all 20 chunks instead of shrinking the sample', async () => {
+    const bodies = Array.from({ length: 20 }, (_, i) => `concept-${i + 1}-` + 'x'.repeat(1500));
+    const results = Array.from({ length: 20 }, (_, i) => ({ index: i + 1, match: 'no', reason: 'not present' }));
+    const chat = validationChat(results);
+    const svc = createFrontmatterService(makeDeps({ store: BODY_STORE(bodies), adaptiveChatCompletion: chat }));
+    const out = await svc.validateFrontmatter('repo-ncd', { topic: ['urban-finance'] });
+    const prompt = chat.mock.calls[0][0].body.messages[0].content;
+    expect((prompt.match(/\[chunk \d+\]/g) || []).length).toBe(20);
+    expect(out.validated).toBe(false);
+    expect(out.inconsistencies).toEqual([]);
+    expect(out.unvalidated).toEqual([expect.objectContaining({ tag: 'urban-finance', reason: 'truncated_sample' })]);
+  });
+
+  test('validation prompts include concept metadata so metadata-only tags can match', async () => {
+    const bodies = [
+      {
+        body: 'General guidance without the acronym.',
+        truncated: false,
+        title: 'WHO guidance',
+        tags: ['who'],
+        labels: ['Health'],
+        summary: 'World Health Organization note'
+      }
+    ];
+    const chat = jest.fn(async (arg) => {
+      const prompt = arg.body.messages[0].content;
+      expect(prompt).toContain('WHO guidance');
+      expect(prompt).toContain('who');
+      expect(prompt).toContain('World Health Organization note');
+      return cannedChat(JSON.stringify({ results: [{ index: 1, match: 'yes', reason: 'metadata matches' }] }));
+    });
+    const svc = createFrontmatterService(makeDeps({ store: BODY_STORE(bodies), adaptiveChatCompletion: chat }));
+    const out = await svc.validateFrontmatter('repo-ncd', { entity: ['who'] });
+    expect(out).toEqual({ validated: true, inconsistencies: [] });
+  });
+
+  test('an override on the deployment endpoint still honors DATAPREP_MAX_MODEL_LEN', async () => {
+    const getServedWindow = jest.fn(async () => ({ window: null, stale: false }));
+    const chat = validationChat('yes');
+    const modelCache = { ...fakeModelCache(), getServedWindow, deploymentVllmBase: () => 'http://vllm:8000' };
+    const svc = createFrontmatterService(
+      makeDeps({
+        store: BODY_STORE(),
+        adaptiveChatCompletion: chat,
+        modelCache,
+        env: { DATAPREP_MAX_MODEL_LEN: '8192' },
+        resolveModelOverride: async () => ({
+          provider: 'openai',
+          base_url: 'http://vllm:8000/',
+          model: 'same-endpoint-model',
+          api_key: 'override-key'
+        })
+      })
+    );
+    const out = await svc.validateFrontmatter('repo-ncd', { topic: ['health'] });
+    expect(getServedWindow).toHaveBeenCalledWith(
+      'http://vllm:8000',
+      expect.objectContaining({ model: 'same-endpoint-model', apiKey: 'override-key' })
+    );
+    expect(out).toEqual({ validated: true, inconsistencies: [] });
+  });
+
+  test('an active model override ignores DATAPREP_MAX_MODEL_LEN and probes the override window', async () => {
+    const bodies = Array.from({ length: 20 }, (_, i) => `body-${i + 1}-` + 'x'.repeat(500));
+    const results = Array.from({ length: 20 }, (_, i) => ({ index: i + 1, match: 'yes', reason: 'ok' }));
+    const chat = validationChat(results);
+    const getServedWindow = jest.fn(async () => ({ window: 1024, stale: false }));
+    const modelCache = { ...fakeModelCache(), getServedWindow };
+    const svc = createFrontmatterService(
+      makeDeps({
+        store: BODY_STORE(bodies),
+        adaptiveChatCompletion: chat,
+        modelCache,
+        env: { DATAPREP_MAX_MODEL_LEN: '65536' },
+        resolveModelOverride: async () => ({
+          provider: 'openai',
+          base_url: 'https://override.example/v1',
+          model: 'small-model',
+          api_key: 'override-key'
+        })
+      })
+    );
+    const out = await svc.validateFrontmatter('repo-ncd', { topic: ['health'] });
+    expect(getServedWindow).toHaveBeenCalledWith(
+      'https://override.example/v1',
+      expect.objectContaining({ model: 'small-model', apiKey: 'override-key' })
+    );
+    const call = chat.mock.calls[0][0];
+    expect(Math.ceil(call.body.messages[0].content.length / 3) + call.body.max_tokens).toBeLessThanOrEqual(1024);
+    expect(out).toEqual({ validated: true, inconsistencies: [] });
+  });
+
+  test('a malformed DATAPREP_MAX_MODEL_LEN is ignored by the shared window rule', async () => {
+    const getServedWindow = jest.fn(async () => ({ window: 8192, stale: false }));
+    const chat = validationChat('yes');
+    const modelCache = { ...fakeModelCache(), getServedWindow };
+    const svc = createFrontmatterService(
+      makeDeps({
+        store: BODY_STORE(),
+        adaptiveChatCompletion: chat,
+        modelCache,
+        env: { DATAPREP_MAX_MODEL_LEN: '1e15' }
+      })
+    );
+    const out = await svc.validateFrontmatter('repo-ncd', { topic: ['health'] });
+    expect(getServedWindow).toHaveBeenCalled();
+    expect(out).toEqual({ validated: true, inconsistencies: [] });
+  });
+
+  test('validation budgets sample text conservatively for non-Latin scripts', async () => {
+    const bodies = Array.from({ length: 20 }, (_, i) => `概念${i + 1}` + '汉'.repeat(500));
+    const results = Array.from({ length: 20 }, (_, i) => ({ index: i + 1, match: 'yes', reason: 'ok' }));
+    const chat = validationChat(results);
+    const modelCache = { ...fakeModelCache(), getServedWindow: async () => ({ window: 2048, stale: false }) };
+    const svc = createFrontmatterService(
+      makeDeps({ store: BODY_STORE(bodies), adaptiveChatCompletion: chat, modelCache })
+    );
+    await svc.validateFrontmatter('repo-ncd', { topic: ['health'] });
+    const call = chat.mock.calls[0][0];
+    const prompt = call.body.messages[0].content;
+    const section = prompt.slice(prompt.indexOf('CHUNKS:\n') + 'CHUNKS:\n'.length, prompt.indexOf('\n\nOutput ONLY'));
+    let ascii = 0;
+    let other = 0;
+    for (const ch of section) {
+      if (ch.codePointAt(0) <= 0x7f) ascii += 1;
+      else other += 1;
+    }
+    const estimatedTokens = Math.ceil(ascii / 3) + other * 2;
+    expect(estimatedTokens + call.body.max_tokens).toBeLessThanOrEqual(2048 - 256);
+  });
+
+  test('the window probe timeouts are capped by the remaining validation deadline', async () => {
+    const now = 1000000;
+    const spy = jest.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      const getServedWindow = jest.fn(async () => ({ window: 8192, stale: false }));
+      const resolveCallModel = jest.fn(async (arg) => ({
+        model: 'served',
+        apiKey: null,
+        remainingMs: arg.budgetMs
+      }));
+      const modelCache = { ...fakeModelCache(), getServedWindow, resolveCallModel };
+      const svc = createFrontmatterService(
+        makeDeps({ store: BODY_STORE(), adaptiveChatCompletion: validationChat('yes'), modelCache })
+      );
+      await svc.validateFrontmatter('repo-ncd', { topic: ['health'] }, { maxDurationMs: 1000 });
+      expect(resolveCallModel.mock.calls[0][0].budgetMs).toBeLessThanOrEqual(500);
+      expect(getServedWindow.mock.calls[0][1].timeoutMs).toBeLessThanOrEqual(500);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test('validation calls disable the adaptive max_tokens budget ladder', async () => {
+    const chat = validationChat('yes');
+    const svc = createFrontmatterService(makeDeps({ store: BODY_STORE(), adaptiveChatCompletion: chat }));
+    await svc.validateFrontmatter('repo-ncd', { topic: ['health'] });
+    expect(chat.mock.calls[0][0].disableBudgetLadder).toBe(true);
+  });
+
+  test('typical bodies that fit the excerpt are not treated as truncated', async () => {
+    const bodies = Array.from({ length: 20 }, (_, i) => `concept-${i + 1}-` + 'x'.repeat(500));
+    const results = Array.from({ length: 20 }, (_, i) => ({ index: i + 1, match: 'no', reason: 'not present' }));
+    const chat = validationChat(results);
+    const svc = createFrontmatterService(makeDeps({ store: BODY_STORE(bodies), adaptiveChatCompletion: chat }));
+    const positive = await svc.validateFrontmatter('repo-ncd', { topic: ['urban-finance'] });
+    expect(positive.validated).toBe(false);
+    expect(positive.inconsistencies).toEqual([expect.objectContaining({ tag: 'urban-finance' })]);
+    expect(positive.unvalidated).toBeUndefined();
+    const forbidden = await svc.validateFrontmatter('repo-ncd', { forbidden: ['travel'] });
+    expect(forbidden).toEqual({ validated: true, inconsistencies: [] });
+  });
+
+  test('the validation deadline includes pre-work such as the window probe', async () => {
+    let now = 1000000;
+    const spy = jest.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      const bodies = ['Hypertension is managed with diet and exercise.'];
+      const chat = jest.fn();
+      const modelCache = {
+        ...fakeModelCache(),
+        getServedWindow: async () => {
+          now += 3000;
+          return { window: 8192, stale: false };
+        }
+      };
+      const svc = createFrontmatterService(
+        makeDeps({ store: BODY_STORE(bodies), adaptiveChatCompletion: chat, modelCache })
+      );
+      const out = await svc.validateFrontmatter('repo-ncd', { topic: ['health'] }, { maxDurationMs: 3000 });
+      expect(chat).not.toHaveBeenCalled();
+      expect(out).toEqual({
+        validated: false,
+        inconsistencies: [],
+        unvalidated: [expect.objectContaining({ reason: 'validation_budget_exhausted', skipped_tags: 1 })]
+      });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test('a small served window reduces the sampled chunk count instead of overflowing', async () => {
+    const bodies = Array.from({ length: 20 }, (_, i) => `body-${i + 1}-` + 'x'.repeat(1000));
+    const results = Array.from({ length: 20 }, (_, i) => ({ index: i + 1, match: 'yes', reason: 'ok' }));
+    const chat = validationChat(results);
+    const modelCache = { ...fakeModelCache(), getServedWindow: async () => ({ window: 1024, stale: false }) };
+    const svc = createFrontmatterService(
+      makeDeps({ store: BODY_STORE(bodies), adaptiveChatCompletion: chat, modelCache })
+    );
+    const out = await svc.validateFrontmatter('repo-ncd', { topic: ['health'] });
+    const call = chat.mock.calls[0][0];
+    const prompt = call.body.messages[0].content;
+    expect(Math.ceil(prompt.length / 3) + call.body.max_tokens).toBeLessThanOrEqual(1024);
+    const chunkCount = (prompt.match(/\[chunk \d+\]/g) || []).length;
+    expect(chunkCount).toBeGreaterThan(0);
+    expect(chunkCount).toBeLessThan(20);
+    expect(out).toEqual({ validated: true, inconsistencies: [] });
+  });
+
+  test('a served window with no room for a sample fails closed as unvalidated', async () => {
+    const chat = jest.fn();
+    const modelCache = { ...fakeModelCache(), getServedWindow: async () => ({ window: 512, stale: false }) };
+    const svc = createFrontmatterService(makeDeps({ store: BODY_STORE(), adaptiveChatCompletion: chat, modelCache }));
+    const out = await svc.validateFrontmatter('repo-ncd', { topic: ['health'] });
+    expect(chat).not.toHaveBeenCalled();
+    expect(out).toEqual({
+      validated: false,
+      inconsistencies: [],
+      unvalidated: [expect.objectContaining({ tag: 'health', reason: 'window_too_small' })]
+    });
+  });
+
+  test('the window probe follows the active model override base, model and credential', async () => {
+    const getServedWindow = jest.fn(async () => ({ window: 4096, stale: false }));
+    const resolveCallModel = jest.fn(async (arg) => ({
+      model: arg.model || 'served-model',
+      apiKey: arg.ownKey !== undefined ? arg.ownKey : 'dep-key',
+      remainingMs: 1500
+    }));
+    const modelCache = { ...fakeModelCache(), getServedWindow, resolveCallModel };
+    const svc = createFrontmatterService(
+      makeDeps({
+        store: BODY_STORE(),
+        adaptiveChatCompletion: validationChat('yes'),
+        modelCache,
+        resolveModelOverride: async () => ({
+          provider: 'openai',
+          base_url: 'https://override.example/v1/',
+          model: 'override-model',
+          api_key: 'override-key'
+        })
+      })
+    );
+    await svc.validateFrontmatter('repo-ncd', { topic: ['health'] });
+    expect(resolveCallModel).toHaveBeenCalledWith(
+      expect.objectContaining({
+        baseUrl: 'https://override.example/v1',
+        ownKey: 'override-key',
+        model: 'override-model'
+      })
+    );
+    expect(getServedWindow).toHaveBeenCalledWith(
+      'https://override.example/v1',
+      expect.objectContaining({
+        apiKey: 'override-key',
+        model: 'override-model'
+      })
+    );
+    expect(getServedWindow.mock.calls[0][1].model).toBe('override-model');
+  });
+
+  test('a store-truncated body sample is unvalidated even when perBody exceeds 1500', async () => {
+    const bodies = [
+      { body: 'x'.repeat(1500), truncated: true },
+      { body: 'y'.repeat(1500), truncated: true }
+    ];
+    const chat = validationChat([
+      { index: 1, match: 'no', reason: 'not visible' },
+      { index: 2, match: 'no', reason: 'not visible' }
+    ]);
+    const svc = createFrontmatterService(makeDeps({ store: BODY_STORE(bodies), adaptiveChatCompletion: chat }));
+    const out = await svc.validateFrontmatter('repo-ncd', { topic: ['hypertension'] });
+    expect(out).toEqual({
+      validated: false,
+      inconsistencies: [],
+      unvalidated: [expect.objectContaining({ tag: 'hypertension', reason: 'truncated_sample' })]
+    });
+  });
+
+  test('a truncated body sample makes a forbidden tag unvalidated instead of clean', async () => {
+    const bodies = [
+      { body: 'x'.repeat(1500), truncated: true },
+      { body: 'y'.repeat(1500), truncated: true }
+    ];
+    const chat = validationChat([
+      { index: 1, match: 'no', reason: 'not visible' },
+      { index: 2, match: 'no', reason: 'not visible' }
+    ]);
+    const svc = createFrontmatterService(makeDeps({ store: BODY_STORE(bodies), adaptiveChatCompletion: chat }));
+    const out = await svc.validateFrontmatter('repo-ncd', { forbidden: ['travel'] });
+    expect(out).toEqual({
+      validated: false,
+      inconsistencies: [],
+      unvalidated: [expect.objectContaining({ tag: 'travel', reason: 'truncated_sample' })]
+    });
+  });
+
+  test('the done log counts skipped tags as unvalidated, not as one entry', async () => {
+    const logger = fakeLogger();
+    const svc = createFrontmatterService(
+      makeDeps({ store: BODY_STORE(), adaptiveChatCompletion: validationChat('yes'), logger })
+    );
+    const out = await svc.validateFrontmatter('repo-ncd', { topic: ['a', 'b'] }, { maxDurationMs: 0 });
+    expect(out.validated).toBe(false);
+    const done = logger.info.mock.calls.find((c) => c[0] === 'frontmatter.validate.done');
+    expect(done).toBeTruthy();
+    expect(done[1].unvalidated_tags).toBe(2);
+    expect(done[1].skipped_tags).toBe(2);
+  });
+
+  test('when no tag receives a verdict the result is not validated', async () => {
+    const chat = jest.fn(async () => {
+      throw new Error('vllm unavailable');
+    });
+    const svc = createFrontmatterService(makeDeps({ store: BODY_STORE(), adaptiveChatCompletion: chat }));
+    const out = await svc.validateFrontmatter('repo-ncd', { topic: ['health'] });
+    expect(out.validated).toBe(false);
+    expect(out.inconsistencies).toEqual([]);
+    expect(out.unvalidated).toEqual([expect.objectContaining({ tag: 'health', reason: 'validation_error' })]);
+  });
+
+  test('numeric-string chunk indices are accepted', async () => {
+    const svc = createFrontmatterService(
+      makeDeps({
+        store: BODY_STORE(),
+        adaptiveChatCompletion: validationChat([{ index: '1', match: 'yes', reason: 'supports' }])
+      })
+    );
+    const out = await svc.validateFrontmatter('repo-ncd', { topic: ['health'] });
+    expect(out).toEqual({ validated: true, inconsistencies: [] });
+  });
+
+  test('fast batches reclaim unused deadline time for later batches', async () => {
+    let now = 1000000;
+    const spy = jest.spyOn(Date, 'now').mockImplementation(() => now);
+    const seenTimeouts = [];
+    try {
+      const chat = jest.fn(async (arg) => {
+        seenTimeouts.push(arg.timeoutMs);
+        now += 1000;
+        return cannedChat(JSON.stringify({ results: [{ index: 1, match: 'yes', reason: 'ok' }] }));
+      });
+      const svc = createFrontmatterService(
+        makeDeps({ store: BODY_STORE(), adaptiveChatCompletion: chat, validateBatchSize: 1 })
+      );
+      const out = await svc.validateFrontmatter('repo-ncd', { topic: ['a', 'b', 'c'] }, { maxDurationMs: 9000 });
+      expect(seenTimeouts).toEqual([3000, 4000, 7000]);
+      expect(out).toEqual({ validated: true, inconsistencies: [] });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test('no tags skips the body sample entirely', async () => {
+    const store = BODY_STORE();
+    const chat = jest.fn();
+    const svc = createFrontmatterService(makeDeps({ store, adaptiveChatCompletion: chat }));
+    const out = await svc.validateFrontmatter('repo-ncd', {});
+    expect(store.sampleConceptBodies).not.toHaveBeenCalled();
+    expect(chat).not.toHaveBeenCalled();
+    expect(out).toEqual({ validated: true, inconsistencies: [] });
+  });
+
+  test('a non-numeric sampleN falls back to the default fetch count', async () => {
+    const store = BODY_STORE();
+    const svc = createFrontmatterService(
+      makeDeps({ store, sampleN: NaN, adaptiveChatCompletion: validationChat('yes') })
+    );
+    await svc.validateFrontmatter('repo-ncd', { topic: ['health'] });
+    expect(store.sampleConceptBodies).toHaveBeenCalledWith('repo-ncd', 20);
+  });
+
+  test('an unparseable validation answer is surfaced as unvalidated', async () => {
+    const svc = createFrontmatterService(makeDeps({ store: BODY_STORE(), adaptiveChatCompletion: validationChat([]) }));
+    const out = await svc.validateFrontmatter('repo-ncd', { topic: ['health'] });
+    expect(out.validated).toBe(false);
+    expect(out.inconsistencies).toEqual([]);
+    expect(out.unvalidated).toEqual([expect.objectContaining({ tag: 'health', reason: 'parse_failed' })]);
+  });
+
+  test('one failing tag call does not abort the rest of the batch', async () => {
+    const chat = jest.fn(async (arg) => {
+      const prompt = arg.body.messages[0].content;
+      if (prompt.includes('"b"')) throw new Error('transient upstream failure');
+      return cannedChat(JSON.stringify({ results: [{ index: 1, match: 'yes', reason: 'ok' }] }));
+    });
+    const svc = createFrontmatterService(
+      makeDeps({ store: BODY_STORE(), adaptiveChatCompletion: chat, validateBatchSize: 2 })
+    );
+    const out = await svc.validateFrontmatter('repo-ncd', { topic: ['a', 'b'] });
+    expect(chat).toHaveBeenCalledTimes(2);
+    expect(out.validated).toBe(false);
+    expect(out.inconsistencies).toEqual([]);
+    expect(out.unvalidated).toEqual([expect.objectContaining({ tag: 'b', reason: 'validation_error' })]);
+  });
+
+  test('a non-numeric batch size falls back to the default instead of spinning', async () => {
+    const times = [0, 0, 0, 100000, 100000];
+    const spy = jest.spyOn(Date, 'now').mockImplementation(() => times.shift() ?? 100000);
+    try {
+      const chat = validationChat('yes');
+      const svc = createFrontmatterService(
+        makeDeps({ store: BODY_STORE(), adaptiveChatCompletion: chat, validateBatchSize: NaN })
+      );
+      const out = await svc.validateFrontmatter('repo-ncd', { topic: ['a'] });
+      expect(chat).toHaveBeenCalledTimes(1);
+      expect(out).toEqual({ validated: true, inconsistencies: [] });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test('a fractional batch size below one falls back to the default', async () => {
+    const chat = validationChat('yes');
+    const svc = createFrontmatterService(
+      makeDeps({ store: BODY_STORE(), adaptiveChatCompletion: chat, validateBatchSize: 0.5 })
+    );
     const out = await svc.validateFrontmatter('repo-ncd', { topic: ['a'] });
+    expect(chat).toHaveBeenCalledTimes(1);
+    expect(out).toEqual({ validated: true, inconsistencies: [] });
+  });
+
+  test('a forbidden tag the corpus matches is flagged inconsistent', async () => {
+    const svc = createFrontmatterService(
+      makeDeps({ store: BODY_STORE(), adaptiveChatCompletion: validationChat('yes') })
+    );
+    const out = await svc.validateFrontmatter('repo-ncd', { forbidden: ['health'] });
+    expect(out).toEqual({
+      validated: false,
+      inconsistencies: [expect.objectContaining({ tag: 'health', match_ratio: 1 })]
+    });
+  });
+
+  test('a forbidden tag absent from the corpus validates clean', async () => {
+    const chat = validationChat('no');
+    const svc = createFrontmatterService(makeDeps({ store: BODY_STORE(), adaptiveChatCompletion: chat }));
+    const out = await svc.validateFrontmatter('repo-ncd', { forbidden: ['travel'] });
+    expect(chat).toHaveBeenCalledTimes(1);
+    expect(out).toEqual({ validated: true, inconsistencies: [] });
+  });
+
+  test('stops starting new batches once the validation deadline is spent', async () => {
+    let now = 1000000;
+    const spy = jest.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      const chat = jest.fn(async () => {
+        now += 20000;
+        return cannedChat(JSON.stringify({ results: [{ index: 1, match: 'yes', reason: 'ok' }] }));
+      });
+      const svc = createFrontmatterService(
+        makeDeps({ store: BODY_STORE(), adaptiveChatCompletion: chat, validateBatchSize: 1 })
+      );
+      const out = await svc.validateFrontmatter('repo-ncd', { topic: ['a', 'b'] }, { maxDurationMs: 10000 });
+      expect(chat).toHaveBeenCalledTimes(1);
+      expect(chat.mock.calls[0][0].timeoutMs).toBeLessThanOrEqual(5000);
+      expect(out).toEqual({
+        validated: false,
+        inconsistencies: [],
+        unvalidated: [expect.objectContaining({ reason: 'validation_budget_exhausted', skipped_tags: 1 })]
+      });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  test('a repo with no concept bodies returns clean without an LLM call', async () => {
+    const store = seededStore({ sampleConceptBodies: jest.fn(async () => []) });
+    const chat = jest.fn();
+    const svc = createFrontmatterService(makeDeps({ store, adaptiveChatCompletion: chat }));
+    const out = await svc.validateFrontmatter('repo-ncd', { topic: ['a'] });
+    expect(store.sampleConceptBodies).toHaveBeenCalledWith('repo-ncd', 20);
     expect(out).toEqual({ validated: true, inconsistencies: [] });
     expect(chat).not.toHaveBeenCalled();
   });

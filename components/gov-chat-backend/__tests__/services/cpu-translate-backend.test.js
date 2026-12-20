@@ -462,9 +462,16 @@ describe('CpuTranslateBackend', () => {
       expect(backend.workerReady).toBe(true);
     });
 
-    it('should handle init failure message', () => {
+    it('should handle init failure message carrying its cause in data', () => {
+      messageHandler({ type: 'init', success: false, data: { success: false, error: 'Load failed' } });
+      expect(backend.workerReady).toBe(false);
+      expect(backend.workerError.message).toBe('[CPU-BACKEND] Worker initialization failed: Load failed');
+    });
+
+    it('should handle init failure message carrying a top-level error', () => {
       messageHandler({ type: 'init', success: false, error: 'Load failed' });
       expect(backend.workerReady).toBe(false);
+      expect(backend.workerError.message).toBe('[CPU-BACKEND] Worker initialization failed: Load failed');
     });
 
     it('should handle fatal worker error message and reject pending translations', () => {
@@ -940,7 +947,11 @@ describe('CpuTranslateBackend', () => {
       // init() polls to its 20-minute default and reports a timeout
       // instead of the model's own error. The message goes through the
       // LIVE worker's handler (a stale one is ignored by identity).
-      lastHandler('message')({ type: 'init', success: false, error: 'model weights not found' });
+      lastHandler('message')({
+        type: 'init',
+        success: false,
+        data: { success: false, error: 'model weights not found' }
+      });
 
       const error = await settled;
       expect(error.message).toMatch(/Worker initialization failed: model weights not found/);
@@ -956,7 +967,11 @@ describe('CpuTranslateBackend', () => {
       // live worker's failure — the current truth — not the stale thread
       // error the poll tick would otherwise report.
       lastHandler('error')(new Error('thread-level failure'));
-      lastHandler('message')({ type: 'init', success: false, error: 'model weights not found' });
+      lastHandler('message')({
+        type: 'init',
+        success: false,
+        data: { success: false, error: 'model weights not found' }
+      });
 
       const error = await settled;
       expect(error.message).toMatch(/Worker initialization failed: model weights not found/);

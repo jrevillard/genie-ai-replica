@@ -2048,6 +2048,48 @@ describe('ChatBotComponent', () => {
       expect(vm.selectedContextItems[0].service).toBe('Tomate');
     });
 
+    it('a restored transcript renders only once its scope is restored (#2990)', async () => {
+      // The Retry affordance rides the restored answer; committing the
+      // transcript before the scope wait opens a window where Retry sends
+      // an unscoped query. The transcript and its scope commit together.
+      let resolveTree;
+      const treePromise = new Promise((resolve) => {
+        resolveTree = resolve;
+      });
+      const serviceTreeService = require('../../services/serviceTreeService');
+      serviceTreeService.getAllCategories.mockReturnValue(treePromise);
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      const chatHistoryService = require('../../services/chatHistoryService');
+      chatHistoryService.getConversation.mockResolvedValueOnce({
+        _key: 'c1',
+        title: 'Saved chat',
+        messages: [
+          { _key: 'm-u', sender: 'user', content: 'restored q' },
+          {
+            _key: 'm-b',
+            sender: 'assistant',
+            content: 'partial',
+            queryId: 'q-1',
+            metadata: { answer_interrupted: true }
+          }
+        ],
+        tags: ['Tomato']
+      });
+
+      const restoring = vm.loadExistingConversation('c1');
+      await flushPromises();
+      expect(vm.openMessages).toHaveLength(0);
+
+      resolveTree([
+        { catKey: '2', name: 'Cultivos', nameEN: 'Crops', children: [{ name: 'Tomate', nameEN: 'Tomato' }] }
+      ]);
+      await restoring;
+
+      expect(vm.openMessages).toHaveLength(2);
+      expect(vm.selectedContextItems[0].serviceKey).toBe('Tomato');
+    });
+
     it('restores a Quick Help button when the config has not loaded yet', async () => {
       // The configuration is fetched asynchronously. A conversation restored
       // before the fetch resolved would find no button for its tag, fall
@@ -2294,6 +2336,60 @@ describe('ChatBotComponent', () => {
       expect(mockSubmitQueryStream).toHaveBeenCalledTimes(1);
       expect(capturedQueryData.userQuestion).toBe('the restored question');
       expect(vm.openMessages.map((m) => m.sender)).toEqual(['user', 'bot']);
+      wrapper.unmount();
+    });
+
+    it('a retry of a restored hidden-prompt turn re-asks the persisted wire query (#2990)', async () => {
+      const chatHistoryService = require('../../services/chatHistoryService');
+      chatHistoryService.getConversation.mockResolvedValueOnce({
+        _key: 'conv-1',
+        messages: [
+          { _key: 'm-u', sender: 'user', content: 'Ask about births' },
+          {
+            _key: 'm-b',
+            sender: 'assistant',
+            content: 'partial ans',
+            queryId: 'q-9',
+            metadata: { answer_interrupted: true, wire_query: 'the hidden births prompt' }
+          }
+        ]
+      });
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      await flushPromises();
+      await vm.loadExistingConversation('conv-1');
+      await flushPromises();
+      mockSubmitQueryStream.mockClear();
+
+      const failedIndex = vm.openMessages.findIndex((m) => m.sender === 'bot' && m.isError);
+      await vm.retryAnswer(failedIndex);
+
+      // The restored answer's metadata carries the wire query; the wire
+      // gets the hidden prompt while the bubble shows the visible text.
+      expect(mockSubmitQueryStream).toHaveBeenCalledTimes(1);
+      expect(capturedQueryData.text).toBe('the hidden births prompt');
+      expect(vm.openMessages.find((m) => m.sender === 'user').content).toBe('Ask about births');
+      // The replacement answer keeps the wire query for a later save/restore.
+      const retriedBot = vm.openMessages.filter((m) => m.sender === 'bot').at(-1);
+      expect(retriedBot._hasHiddenWireQuery).toBe(true);
+      expect(vm.storableMetadata(retriedBot).wire_query).toBe('the hidden births prompt');
+      wrapper.unmount();
+    });
+
+    it('a hidden-prompt send stamps the answer so its saved metadata carries wire_query (#2990)', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      vm.hiddenPromptForNextMessage = 'the hidden prompt';
+      vm.hiddenPromptForText = 'visible question';
+
+      await vm.sendMessageFromText('visible question');
+
+      const bot = vm.openMessages.filter((m) => m.sender === 'bot').at(-1);
+      expect(bot._hasHiddenWireQuery).toBe(true);
+      expect(vm.storableMetadata(bot).wire_query).toBe('the hidden prompt');
+      // An ordinary send does not duplicate the visible text in metadata.
+      const ordinary = { metadata: {}, _query: 'visible question', _hasHiddenWireQuery: false };
+      expect(vm.storableMetadata(ordinary).wire_query).toBeUndefined();
       wrapper.unmount();
     });
 

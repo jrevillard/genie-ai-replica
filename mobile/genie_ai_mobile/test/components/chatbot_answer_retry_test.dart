@@ -26,6 +26,7 @@ class _RetryStreamMockClient extends QuickHelpTreeMockClient {
 
   final List<StreamController<Uint8List>> controllers;
   final List<String> streamBodies = [];
+  final List<String> messageBodies = [];
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
@@ -41,6 +42,7 @@ class _RetryStreamMockClient extends QuickHelpTreeMockClient {
     // The messages route first: its path also contains the conversations
     // prefix.
     if (request.method == 'POST' && request.url.path.contains('/messages')) {
+      messageBodies.add((request as http.Request).body);
       return httpResponseJson(<String, dynamic>{'_id': 'm-saved'}, 201);
     }
     if (request.method == 'POST' &&
@@ -373,6 +375,81 @@ void main() {
         find.text('The partial answer the stream delivered.'),
         findsNothing,
       );
+    },
+  );
+
+  testWidgets(
+    'a restored hidden-prompt answer re-asks the persisted wire query',
+    (tester) async {
+      final c1 = StreamController<Uint8List>();
+      final c2 = StreamController<Uint8List>();
+      final mock = _RestoredRetryMockClient(
+        tree,
+        controllers: [c1, c2],
+        conversationMessages: const [
+          {'sender': 'user', 'content': 'Ask about births'},
+          {
+            'sender': 'assistant',
+            'content': 'The partial answer the stream delivered.',
+            'metadata': {
+              'answer_interrupted': true,
+              'wire_query': 'the hidden births prompt',
+            },
+          },
+        ],
+      );
+      final chatKey = await mount(tester, mock);
+
+      await chatKey.currentState!.loadConversation('conv-1');
+      await tester.pumpAndSettle();
+
+      expect(find.text('Retry'), findsOneWidget);
+      await tapRetry(tester);
+
+      // The restored answer's metadata carries the wire query; the wire
+      // gets the hidden prompt while the bubble shows the visible text.
+      final first = jsonDecode(mock.streamBodies.first) as Map<String, dynamic>;
+      final messages = first['messages'] as List<dynamic>;
+      expect(messages.last['content'], 'the hidden births prompt');
+      expect(find.text('Ask about births'), findsOneWidget);
+      expect(find.text('the hidden births prompt'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'a quick-help completed turn saves its hidden wire query in the answer metadata',
+    (tester) async {
+      final c1 = StreamController<Uint8List>();
+      final mock = _RetryStreamMockClient(tree, [c1]);
+      final chatKey = await mount(tester, mock, withConfig: autoSendConfig);
+
+      await tester.tap(find.text('Births Card'));
+      await tester.pump();
+
+      c1.add(
+        frames([
+          {'type': 'chunk', 'content': 'the answer'},
+          {
+            'type': 'metadata',
+            'source_documents': <dynamic>[],
+            'confidence_score': 0.9,
+            'is_grounded': true,
+          },
+          {'type': 'done', 'queryId': 'q-1'},
+        ]),
+      );
+      await c1.close();
+      await tester.pumpAndSettle();
+
+      expect(find.text('the answer'), findsOneWidget);
+      await chatKey.currentState!.saveConversation();
+      await tester.pumpAndSettle();
+
+      final answer = mock.messageBodies
+          .map((b) => jsonDecode(b) as Map<String, dynamic>)
+          .firstWhere((m) => m['sender'] == 'assistant');
+      final metadata = answer['metadata'] as Map<String, dynamic>;
+      expect(metadata['wire_query'], 'the hidden births prompt');
     },
   );
 

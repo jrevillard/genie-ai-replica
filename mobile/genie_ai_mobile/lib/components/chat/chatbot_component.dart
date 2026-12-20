@@ -1264,9 +1264,9 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// on the answer: `actualContent` is the wire text a quick-help card
   /// rode and `content` the visible text, so the re-ask sends the wire
   /// question while the new bubble shows what the user saw. A restored
-  /// interrupted answer re-asks its VISIBLE text: the save persists
-  /// `content`, not `actualContent`, so a restored card turn has no
-  /// wire-query stamp to send instead.
+  /// hidden-prompt turn reads the wire query the answer's metadata
+  /// persisted (`wire_query`); a turn saved before that key existed
+  /// re-asks its VISIBLE text, the save persists `content`.
   ///
   /// The re-ask rides the FAILED TURN'S scope: the user message carries
   /// the scope it was sent with (`_captureScope`), and the retry installs
@@ -1278,6 +1278,22 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// (review round 1): the state guards and the same scope predicate the
   /// composer reads — a bounced send must not take the failed question
   /// with it.
+  ///
+  /// The wire query of the turn being sent, when it differed from the
+  /// visible text (a Quick Help card's hidden prompt): stamped on the
+  /// answer's metadata so a restored retry re-asks the hidden prompt.
+  /// Null for an ordinary send.
+  String? _pendingWireQuery() {
+    for (int i = _messages.length - 1; i >= 0; i--) {
+      final m = _messages[i];
+      if (m['role'] != 'user') continue;
+      final String display = m['content']?.toString() ?? '';
+      final String? wire = m['actualContent']?.toString();
+      return wire != null && wire.isNotEmpty && wire != display ? wire : null;
+    }
+    return null;
+  }
+
   void _retryAnswer(int index) {
     if (index < 0 || index >= _messages.length) return;
     if (_messages[index]['isError'] != true) return;
@@ -1295,7 +1311,15 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     final int start = userIdx;
     final user = _messages[start];
     final String displayText = user['content']?.toString() ?? '';
-    final String wireText = user['actualContent']?.toString() ?? displayText;
+    final Object? persistedWire = _metadataOf(
+      _messages[index]['metadata'],
+    )?['wire_query'];
+    final String? savedWire =
+        persistedWire is String && persistedWire.trim().isNotEmpty
+        ? persistedWire
+        : null;
+    final String wireText =
+        user['actualContent']?.toString() ?? savedWire ?? displayText;
     // An unwireable question refuses HERE, before the pair leaves the
     // transcript: the send path refuses an empty display text and the
     // quick-help press refuses an empty prompt, but _sendMessage never
@@ -1848,6 +1872,10 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
           : null;
 
       final msg = findStreamingMessage();
+      // A hidden-prompt turn persists the wire query on the answer's
+      // metadata so a restored retry sends the hidden prompt, not the
+      // visible text.
+      final String? wireQuery = _pendingWireQuery();
       if (msg != null) {
         setState(() {
           msg['content'] = accumulatedContent.isNotEmpty
@@ -1892,6 +1920,10 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
             // derives the interrupted state from THIS entry — the same
             // read the restore arm makes on the persisted record.
             'answer_interrupted': ?metadataInterrupted,
+            // The wire query of a hidden-prompt turn (a Quick Help card):
+            // the save uploads this map, and the restored retry reads it
+            // back before falling back to the visible text.
+            'wire_query': ?wireQuery,
           }..removeWhere((key, value) => value == null);
           _stampInterruptedAnswer(msg);
           // The turn's pause, beside the message's fields — the
@@ -2410,6 +2442,14 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         }
       }
 
+      // A hidden-prompt turn persists the wire query on the answer's
+      // metadata so a restored retry sends the hidden prompt, not the
+      // visible text.
+      final String? wireQuery = _pendingWireQuery();
+      final Map<String, dynamic>? answerMetadata = wireQuery == null
+          ? metadata
+          : {...?metadata, 'wire_query': wireQuery};
+
       final assistantMessage = {
         // The bubble handle's discriminator: the queryId when the answer
         // carries one, a generated id otherwise — a null here would make
@@ -2426,7 +2466,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         'timestamp': DateTime.now().toIso8601String(),
         'sources': responseSources,
         'confidence': metadata?['confidence_score'],
-        'metadata': metadata,
+        'metadata': answerMetadata,
         // Whatever the live path sets, this path sets too — the truth
         // table's legacy fallback (is_grounded alone) works on the JSON
         // path the same as on the stream and a restore.

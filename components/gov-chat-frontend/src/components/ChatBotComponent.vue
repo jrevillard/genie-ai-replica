@@ -2624,6 +2624,14 @@ export default {
       if (message.answerTranslationStatus) {
         metadata.answer_translation_status = message.answerTranslationStatus;
       }
+      // A hidden-prompt turn (a Quick Help card): the wire query the user's
+      // visible question did not carry rides the saved answer, so a
+      // restored retry re-asks the same wire query instead of the visible
+      // text. An ordinary turn saves no duplicate — its visible text is
+      // the wire query already.
+      if (message._hasHiddenWireQuery && message._query) {
+        metadata.wire_query = message._query;
+      }
       return metadata;
     },
 
@@ -3043,6 +3051,10 @@ export default {
         sender: 'bot',
         content: '',
         _query: messageForBackend,
+        // Whether the wire query differed from the visible question: the
+        // saved answer folds it into metadata.wire_query so a restored
+        // retry re-asks the hidden prompt.
+        _hasHiddenWireQuery: messageForBackend !== messageForDisplay,
         timestamp: new Date().toISOString(),
         isSaved: false,
         metadata: {},
@@ -3159,10 +3171,13 @@ export default {
       // not stacked. The visible text lives on the user turn being dropped.
       const before = this.openMessages[index - 1];
       const dropUser = before && before.sender === 'user';
-      // A restored turn carries no _query (the save persisted the visible
-      // text, not the wire query): re-ask the preceding user message's
-      // content, the same fallback as the mobile twin.
-      const q = msg._query ?? (dropUser ? before.content : undefined);
+      // A restored turn carries no _query: a hidden-prompt turn persisted
+      // its wire query in the answer metadata, and an older or ordinary
+      // save re-asks the preceding user message's content (the mobile
+      // twin's fallback).
+      const savedWire = msg.metadata?.wire_query;
+      const wireQuery = typeof savedWire === 'string' && savedWire.trim() ? savedWire : undefined;
+      const q = msg._query ?? wireQuery ?? (dropUser ? before.content : undefined);
       const display = dropUser ? before.content : q;
       // The question's own scope, stamped at send time, is what the re-ask
       // must ride: the composer may have moved on since the failure (a
@@ -3198,7 +3213,14 @@ export default {
       if (display !== q) {
         // The retry re-runs the hidden-prompt query, but shows what the user
         // saw — the display text rides the same mechanism the composer uses.
+        // The new answer is a hidden-prompt turn too: stamp it so its saved
+        // metadata keeps the wire query for the next restore.
         this.$store.commit('conversation/setMessageProperty', [this.openMessages.length - 2, 'content', display]);
+        this.$store.commit('conversation/setMessageProperty', [
+          this.openMessages.length - 1,
+          '_hasHiddenWireQuery',
+          true
+        ]);
       }
     },
 
@@ -3399,19 +3421,6 @@ export default {
             isSaved: true
           });
         }
-        // #2830 — the third reload arm: a truncated answer persists as a
-        // complete turn whose metadata carries the marker; the derivation
-        // is the ONE shared one (the store's markPersistedInterruptions),
-        // so this surface cannot drift from the other two.
-        markPersistedInterruptions(restoredMessages);
-        this.$store.commit('conversation/setMessages', restoredMessages);
-
-        // #1817: graft the raw identity onto the rebuilt rows and repair the
-        // PRE-CAP-1 legacy rows live (concept_id → visible repo, titles,
-        // reference-source rows). Non-blocking by contract — every failure
-        // degrades that row to the honest "unavailable" card.
-        this.$store.dispatch('conversation/repairRestoredOkfIdentity').catch(() => {});
-
         let restoredContextItems = [];
         // The backend ALWAYS returns an array (`tags: []` when none were
         // saved), so the array test alone cannot route a category-scoped
@@ -3439,6 +3448,21 @@ export default {
         if (token !== this.loadSeq) {
           return;
         }
+        // The transcript commits WITH the scope, after the scope wait: a
+        // restored turn's Retry button is dead until the scope it rides is
+        // restored, so it cannot send an unscoped query in the wait window.
+        // #2830 — the third reload arm: a truncated answer persists as a
+        // complete turn whose metadata carries the marker; the derivation
+        // is the ONE shared one (the store's markPersistedInterruptions),
+        // so this surface cannot drift from the other two.
+        markPersistedInterruptions(restoredMessages);
+        this.$store.commit('conversation/setMessages', restoredMessages);
+
+        // #1817: graft the raw identity onto the rebuilt rows and repair the
+        // PRE-CAP-1 legacy rows live (concept_id → visible repo, titles,
+        // reference-source rows). Non-blocking by contract — every failure
+        // degrades that row to the honest "unavailable" card.
+        this.$store.dispatch('conversation/repairRestoredOkfIdentity').catch(() => {});
         if (Array.isArray(conversation.tags) && conversation.tags.length > 0) {
           // The tags of a saved conversation are the ids of the items it was
           // scoped by. A Quick Help tag is only recognised once the buttons

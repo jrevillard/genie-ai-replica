@@ -2524,9 +2524,9 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         widget.onRelatedDocumentsUpdate(_relatedDocuments);
       }
     } catch (e) {
+      debugPrint("[CHATBOT] Send error: $e");
       if (!mounted || turn == null || !_messages.contains(turn)) return;
       if (!answerCommitted) _failOpenTurn(e);
-      debugPrint("[CHATBOT] Send error: $e");
     }
   }
 

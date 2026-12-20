@@ -1463,9 +1463,9 @@ function createFrontmatterService(deps) {
         };
       };
       // Prefer the largest sample whose bodies are fully visible (not cut by
-      // the excerpt or by the store cap), so the truncation guard stays the
-      // exception rather than firing on every normal excerpt. If no sample of
-      // at least VALIDATE_MIN_SAMPLE is fully visible, fall back to the largest
+      // the excerpt or by the store cap), down to a single chunk, so the
+      // truncation guard stays the exception rather than firing on every
+      // normal excerpt. If no sample is fully visible, fall back to the largest
       // sample whose prompt fits the served window; truncation is then reported
       // as unvalidated.
       let chosen = null;

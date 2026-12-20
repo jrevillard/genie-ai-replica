@@ -1185,12 +1185,6 @@ function createLifecycle({
                   409
                 );
               }
-              if (Array.isArray(validation.unvalidated) && validation.unvalidated.length) {
-                logger.warn('[OKF-PUBLISH] frontmatter validation partial', {
-                  repo_id: repoId,
-                  unvalidated: countUnvalidatedTags(validation.unvalidated)
-                });
-              }
               // Pre-approve the LLM output (the operator is opting in to
               // auto-suggest by going through the publish flow without
               // supplying frontmatter) and write to the repo doc.

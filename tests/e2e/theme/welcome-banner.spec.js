@@ -80,7 +80,14 @@
 // over different axes — the locale and the layer — and for the same reason.
 
 const { test, expect } = require('@playwright/test');
-const { withWelcomeSession, readVisualLayerState, capturePixels, lum, WCAG_BIND } = require('../helpers/welcome');
+const {
+  withWelcomeSession,
+  waitForQuickHelpGrid,
+  readVisualLayerState,
+  capturePixels,
+  lum,
+  WCAG_BIND
+} = require('../helpers/welcome');
 
 /*
  * The measured floors.
@@ -1306,6 +1313,9 @@ test.describe('Welcome banner invariants', () => {
     for (const vp of VIEWPORTS) {
       for (const theme of ['light', 'dark']) {
         await withWelcomeSession(browser, { viewport: { width: vp.width, height: 800 }, theme }, async (page) => {
+          // The grid is a later request than the banner: it is measured, so
+          // it is waited for.
+          await waitForQuickHelpGrid(page);
           const m = await boxGeometry(page);
           expect(m, `${vp.label}/${theme} banner measurement`).not.toBeNull();
           expect(

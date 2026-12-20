@@ -10,6 +10,7 @@ const {
   clickAgentPauseOption,
   waitForBotResponse,
   getLastBotMessage,
+  botBubbleCount,
   botBubbleTextAt,
   AGENT_PAUSE_CARD
 } = require('../helpers/chatbot');
@@ -143,8 +144,11 @@ test.describe('Chatbot — a pause survives a newer turn and the resumed answer 
     // It completes as its own turn — the send flow pushes the user message
     // and the bot placeholder and the answer streams in; the pause-holding
     // message is no longer the last one.
+    const bubblesBefore = await botBubbleCount(page);
     await sendMessage(page, PLAIN_QUESTION);
-    await waitForBotResponse(page, { timeout: ANSWER_BUDGET_MS }); // the newer turn
+    // The newer turn's OWN bubble: without the count the wait can pass on
+    // the pause turn's bubble while the new placeholder mounts.
+    await waitForBotResponse(page, { timeout: ANSWER_BUDGET_MS, sinceCount: bubblesBefore });
     const newerAnswer = await botBubbleTextAt(page, 0);
     expect(newerAnswer, `the newer turn produced its own answer (observed: ${JSON.stringify(newerAnswer)})`).not.toBe(
       ''

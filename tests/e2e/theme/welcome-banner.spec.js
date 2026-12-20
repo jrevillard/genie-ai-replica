@@ -269,7 +269,7 @@ const LAYER_OFF_VIEWPORTS = VIEWPORTS.filter((vp) => vp.label === '1440' || vp.l
 
 /*
  * `fr` and `id` are the extremes of the shipped title range that remain after
- * `man` was removed (#3037) — the one that wraps first and the one
+ * `man` and `st` left the product (#3037) — the one that wraps first and the one
  * the narrow panel is next-tightest on — so the two are swept for the
  * mechanism (the container, the two tokens it steps, and the geometry those
  * tokens drive), which is the app's own in either state.

@@ -192,9 +192,7 @@ describe('RagasGuideDialog', () => {
     es: [],
     fr: [],
     id: [],
-    man: [],
     pt: [],
-    st: [],
     sw: []
   };
 

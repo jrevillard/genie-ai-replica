@@ -326,6 +326,16 @@ describe('SettingsComponent — resetUserData preserves display preferences', ()
     expect(localStorage.getItem('userLocale')).toBeNull();
   });
 
+  test('a stored locale the build still ships is honoured and kept', async () => {
+    localStorage.setItem('userLocale', 'fr');
+
+    const wrapper = await buildWrapper();
+
+    expect(wrapper.vm.$i18n.locale).toBe('fr');
+    expect(wrapper.vm.settings.language).toBe('fr');
+    expect(localStorage.getItem('userLocale')).toBe('fr');
+  });
+
   test('does not write display-preference keys that were absent before the reset', async () => {
     localStorage.setItem(DISPLAY_PREF_KEYS[0], 'light');
 

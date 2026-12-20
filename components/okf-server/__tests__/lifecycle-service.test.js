@@ -550,6 +550,7 @@ describe('publish — mint + bundle export + serving cleared', () => {
       code: 'FRONTMATTER_REQUIRED',
       status: 409
     });
+    expect(fs.validateFrontmatter).not.toHaveBeenCalled();
     expect(fs.writeFrontmatterToRepoDoc).not.toHaveBeenCalled();
     expect(fs.buildVectorizedHead).not.toHaveBeenCalled();
   });

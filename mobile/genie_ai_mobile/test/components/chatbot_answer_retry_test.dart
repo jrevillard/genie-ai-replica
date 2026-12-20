@@ -1259,6 +1259,10 @@ void main() {
       );
       expect(errored['isError'], isTrue);
       expect(errored['errorKey'], 'chatbot.streamingError');
+      final retriedQuestion = chatKey.currentState!.messages.firstWhere(
+        (m) => m['role'] == 'user',
+      );
+      expect(retriedQuestion['isError'], isTrue);
       expect(
         find.text('Response was interrupted. Please try again.'),
         findsOneWidget,
@@ -1521,6 +1525,10 @@ void main() {
       );
       expect(errored['isError'], isTrue);
       expect(errored['errorKey'], 'chatbot.streamingError');
+      final retriedQuestion = chatKey.currentState!.messages.firstWhere(
+        (m) => m['role'] == 'user',
+      );
+      expect(retriedQuestion['isError'], isTrue);
       expect(
         find.text('Response was interrupted. Please try again.'),
         findsOneWidget,

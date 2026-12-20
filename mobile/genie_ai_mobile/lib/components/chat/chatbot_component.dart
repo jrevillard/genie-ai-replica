@@ -2115,6 +2115,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         setState(() {
           msg['isError'] = true;
           msg['errorKey'] = 'chatbot.streamingError';
+          _markRetryQuestionFailed(msg);
         });
       }
       // A finished resumed turn releases its paused marker even when it
@@ -2736,6 +2737,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         setState(() {
           assistantMessage['isError'] = true;
           assistantMessage['errorKey'] = 'chatbot.streamingError';
+          _markRetryQuestionFailed(assistantMessage);
         });
       }
 

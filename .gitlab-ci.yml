@@ -5411,7 +5411,11 @@ test:integration:
       alias: keycloak
       command: ["start-dev", "--http-port=8080"]
     - name: redis:7.2-alpine
-      alias: redis
+      # A unique alias: the image-derived hostname ("redis") is registered
+      # too, and the runner warned that the explicit alias collided with it
+      # ("Skipping alias"), leaving which container answers "redis" to
+      # chance. The suite addresses this alias explicitly.
+      alias: redis-cache
     - name: $DOCREPO_IMAGE_DIGEST
       alias: doc-repo
       # The runner allows only if-not-present; the name is a digest (resolved
@@ -5473,7 +5477,7 @@ test:integration:
     # The anchored literal (see OKF_IT_KC_ADMIN_PASSWORD): must stay the
     # Keycloak bootstrap password, or the master-token mint fails the suite.
     KEYCLOAK_TEST_ADMIN_PASSWORD: *kc_bootstrap_pw
-    REDIS_TEST_URL: "redis://redis:6379"
+    REDIS_TEST_URL: "redis://redis-cache:6379"
     # The doc-repo stub's gate: presence runs it, absence self-skips. The
     # value IS the address the strict stub binds - port 0 = an ephemeral
     # loopback port, so co-scheduled runs never collide on a fixed one.

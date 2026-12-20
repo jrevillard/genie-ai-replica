@@ -174,6 +174,27 @@ class _SavingPauseMockClient extends _PauseMockClient {
   }
 }
 
+/// The save-side mock whose resumed decision stream settles interrupted:
+/// the answered turn's question and partial answer save together.
+class _InterruptedSavingPauseMockClient extends _SavingPauseMockClient {
+  _InterruptedSavingPauseMockClient(super.tree);
+
+  @override
+  http.StreamedResponse decisionResponse() => _sse(
+    _frames([
+      {'type': 'chunk', 'content': 'Partial resumed answer.'},
+      {
+        'type': 'metadata',
+        'source_documents': <dynamic>[],
+        'confidence_score': 0.5,
+        'is_grounded': true,
+        'answer_interrupted': true,
+      },
+      {'type': 'done', 'queryId': 'q-resumed-interrupted'},
+    ]),
+  );
+}
+
 /// The mock whose decision POST hangs until the test releases it: the
 /// in-flight window between the tap and the endpoint's answer, the window
 /// the controls must close.
@@ -909,6 +930,40 @@ void main() {
 
       expect(mock.savedMessageBodies, isEmpty);
       expect(mock.conversationPosts, 0);
+    },
+  );
+
+  testWidgets(
+    'a paused turn resumed interrupted saves question and answer together',
+    (tester) async {
+      final chatKey = GlobalKey<ChatBotComponentState>();
+      final mock = _InterruptedSavingPauseMockClient(tree);
+      usePhoneSurface(tester);
+      mockChatbotConfigAsset(tester, config);
+      await pumpChatBot(
+        tester,
+        mock,
+        chatKey: chatKey,
+        httpClient: mock,
+        streamBaseUrl: 'http://mock',
+      );
+      await tester.tap(find.text('Births Card'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'book a slot');
+      await tester.tap(find.byIcon(Icons.send));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('agent_pause_card')), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('agent_pause_approve')));
+      await tester.pumpAndSettle();
+
+      await chatKey.currentState!.saveConversation();
+      await tester.pumpAndSettle();
+      final contents = mock.savedMessageBodies
+          .map((body) => body['content'])
+          .toList();
+      expect(contents, contains('book a slot'));
+      expect(contents, contains('Partial resumed answer.'));
     },
   );
 

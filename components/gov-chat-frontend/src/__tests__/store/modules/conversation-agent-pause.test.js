@@ -1006,8 +1006,7 @@ describe('conversation store — agent pause', () => {
     });
   });
 
-  describe('the abandoned pause', () => {
-    it('a resumed paused turn stays non-storable until its done succeeds', async () => {
+  describe('the abandoned pause', () => {    it('a resumed paused turn stays non-storable until its done succeeds', async () => {
       const store = createStoreWithConversation();
       await startPausedTurn(store);
       const messages = store.state.conversation.conversations[store.state.conversation.openId].messages;
@@ -1061,8 +1060,28 @@ describe('conversation store — agent pause', () => {
       store.commit('conversation/beginAgentResume', 'pause-1');
       expect(isStorableTurn(lastMessage(store))).toBeTruthy();
     });
+    it('rehydrating an in-place retry mid-stream interrupts its placeholder, not only the tail', () => {
+      const store = createStoreWithConversation();
+      const openId = store.state.conversation.openId;
+      const entry = store.state.conversation.conversations[openId];
+      entry.messages = [
+        { sender: 'user', content: 'retry question' },
+        { sender: 'bot', content: '', isStreaming: true, timestamp: '2026-11-22T00:00:00.000Z' },
+        { sender: 'user', content: 'later question' },
+        { sender: 'bot', content: 'later answer', queryId: 'q-3', timestamp: '2026-11-22T00:00:02.000Z' }
+      ];
+      entry.isStreaming = true;
+      persistConversation(store.state.conversation);
 
-    it('the stored payload never carries the pause surface', async () => {
+      const restored = createStoreWithConversation();
+      rehydrateConversation(restored.state.conversation);
+      const messages = restored.state.conversation.conversations[openId].messages;
+      expect(messages[1].isStreaming).toBe(false);
+      expect(messages[1].isError).toBe(true);
+      expect(messages[0].isError).toBe(true);
+      expect(messages[3].isStreaming).toBeFalsy();
+      expect(messages[3].isError).toBeUndefined();
+    });    it('the stored payload never carries the pause surface', async () => {
       // Production mutation flipped red: dropping the agentPause strip from
       // persistConversation puts the card back after a reload — exactly the
       // persistence the posture forbids.

@@ -369,9 +369,6 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     if (carried is List && carried.isNotEmpty) return false;
     if (msg['agentPause'] is Map) return false;
     if (msg['_pausedExchange'] == true) return false;
-    if (msg['isStreaming'] == true || msg['_pausedAbandoned'] == true) {
-      return false;
-    }
     return msg['role'] == 'user' || msg['queryId'] != null;
   }
 
@@ -1341,10 +1338,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// re-asks a failed or interrupted turn's question through the
   /// existing send path. The failed pair — the question and its errored
   /// answer — is replaced, not stacked under a second attempt, so no
-  /// half of it leaks into the re-ask's context. The saved halves of a
-  /// persisted pair are deleted from the server after the re-ask is out,
-  /// so a reload cannot show the old pair beside its replacement unless
-  /// the cleanup delete itself fails.
+  /// half of it leaks into the re-ask's context.
   ///
   /// The question is read off the turn's OWN user message, not a stamp
   /// on the answer: `actualContent` is the wire text a quick-help card
@@ -2110,18 +2104,20 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
 
       _releaseStreamingState();
 
-      // The replacement succeeded: only now do the stale saved halves
-      // leave the server (#3000). An interrupted answer keeps the retry
+      // A finished resumed turn releases its paused marker even when it
+      // settles interrupted: the question and the interrupted answer then
+      // save together (or both stay excluded when a retry carries stale
+      // halves). The stale saved halves leave the server only on a
+      // non-error success (#3000); an interrupted answer keeps the retry
       // affordance and the fallback; a pause waits for its decision; a
       // clean EOF without a done frame is not a storable success.
-      if (msg != null &&
-          msg['isError'] != true &&
-          turnPause == null &&
-          streamQueryId != null) {
+      if (msg != null && turnPause == null && streamQueryId != null) {
         final precedingUser = _precedingUserOf(msg);
-        msg.remove('_staleHalves');
         precedingUser?.remove('_pausedExchange');
-        _deleteStaleHalvesFor(precedingUser);
+        if (msg['isError'] != true) {
+          msg.remove('_staleHalves');
+          _deleteStaleHalvesFor(precedingUser);
+        }
       }
 
       // NOTE: _activeServiceLabels is NOT cleared here. Quick Help is a
@@ -2517,11 +2513,21 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       if (streamedResponse == null) return;
 
       final int pausedIndex = _messages.indexOf(message);
+      final Object? rawPausedStale =
+          message['_staleHalves'] ??
+          (pausedIndex > 0 ? _messages[pausedIndex - 1]['_staleHalves'] : null);
+      final List<Map<String, dynamic>>? pausedStaleHalves =
+          rawPausedStale is List
+          ? rawPausedStale
+                .whereType<Map>()
+                .map((m) => Map<String, dynamic>.from(m))
+                .toList()
+          : null;
       setState(() {
         // The decided pause leaves the transcript: a paused turn never
         // joins the conversation, and the resumed run arrives as its own
         // turn below. The preceding user keeps its paused marker until
-        // the resumed run completes successfully.
+        // the resumed run settles.
         _messages.remove(message);
         _resetAgentActivityLine();
       });
@@ -2529,6 +2535,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       _beginTurnStream(
         streamedResponse,
         insertAt: pausedIndex < 0 ? null : pausedIndex,
+        staleHalves: pausedStaleHalves,
       );
     } catch (e) {
       debugPrint('[SSE] Decision error: $e');

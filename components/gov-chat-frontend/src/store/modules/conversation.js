@@ -133,14 +133,25 @@ function isUndecidablePauseFrame(frame) {
 // streaming forever.
 function markEntryInterrupted(entry, target) {
   entry.isStreaming = false;
-  const last = target === undefined ? entry.messages.at(-1) : target;
+  if (target === undefined) {
+    // An unbound interruption can sit mid-transcript (an in-place retry
+    // placeholder reloaded before its stream settled): every streaming
+    // answer row is dead, not only the tail.
+    for (let i = entry.messages.length - 1; i >= 0; i--) {
+      const m = entry.messages[i];
+      if (m && m.sender === 'bot' && m.isStreaming) {
+        m.isStreaming = false;
+        m.isError = true;
+        markTriggeringQuestion(entry.messages, i);
+      }
+    }
+    return;
+  }
+  const last = target;
   if (last && last.sender === 'bot' && last.isStreaming) {
     last.isStreaming = false;
     last.isError = true;
-    markTriggeringQuestion(
-      entry.messages,
-      target === undefined ? entry.messages.length - 1 : entry.messages.indexOf(last)
-    );
+    markTriggeringQuestion(entry.messages, entry.messages.indexOf(last));
   }
 }
 
@@ -857,17 +868,17 @@ function streamHandlers({ commit, state, dispatch }, targetOf, ownsConversation 
       // only now (#3000). A paused run waits — its resumed run's done
       // completes the same target later.
       const resolvedTarget = turnMessage(state, target);
-      const resolvedSuccess =
-        Boolean(
-          resolvedTarget && resolvedTarget.sender === 'bot' && !resolvedTarget.isError && !resolvedTarget.agentPause
-        ) && Boolean(data.queryId);
+      const resolvedTurnDone =
+        Boolean(resolvedTarget && resolvedTarget.sender === 'bot' && !resolvedTarget.agentPause) &&
+        Boolean(data.queryId);
+      if (resolvedTurnDone) commit('clearPausedExchange', { target: resolvedTarget });
+      const resolvedSuccess = resolvedTurnDone && !resolvedTarget.isError;
       if (resolvedSuccess && Array.isArray(resolvedTarget._staleHalves) && resolvedTarget._staleHalves.length) {
         const halves = resolvedTarget._staleHalves;
         const conversationId = resolvedTarget._staleConversationId ?? state.conversations[state.openId].conversationId;
         commit('clearStaleHalves', { target: resolvedTarget });
         deleteStaleSavedHalves(halves, conversationId);
       }
-      if (resolvedSuccess) commit('clearPausedExchange', { target: resolvedTarget });
       // The answer is complete either way; only its language is affected,
       // and only the message carries that — the status stays healthy.
       commit('setLastBotProperty', ['translationFailed', Boolean(data.translationFailed), target]);

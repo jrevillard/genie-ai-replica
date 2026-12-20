@@ -148,8 +148,44 @@ async function ensureStoreSchema(systemDb, database, collections, memoryCollecti
   }
 }
 
+function validateManifest(manifest) {
+  if (!Array.isArray(manifest.memoryCollections)) {
+    // A manifest copy without the key would silently skip ALL index
+    // creation - the drift the manifest's own comment says must fail
+    // loudly instead of half-working (the agent's demand then refuses
+    // every boot).
+    throw new Error(
+      'manifest.json is missing "memoryCollections": the array naming which agentCollections carry the memory store\'s indexes is required'
+    );
+  }
+  if (!Array.isArray(manifest.ttlCollections)) {
+    // The same drift rule for the pause records' erasure list (#2408): a
+    // copy missing it would silently skip the pause collection's ttl
+    // index, and expired pause records would never retire.
+    throw new Error(
+      'manifest.json is missing "ttlCollections": the array naming which agentCollections carry the ttl erasure index is required'
+    );
+  }
+}
+
+/** Provision the agent's collections and indexes into `database` on
+ * `systemDb`. Shared by up() below and the integration lane's throwaway
+ * database provisioning (tests/integration-helpers/agent_store_provision.js),
+ * so the schema the CI proves is the deployment's own. */
+async function provisionStoreSchema(systemDb, database, manifest = readManifest()) {
+  validateManifest(manifest);
+  await ensureStoreSchema(
+    systemDb,
+    database,
+    manifest.agentCollections,
+    manifest.memoryCollections,
+    manifest.ttlCollections
+  );
+}
+
 module.exports = {
   wantedGrants,
+  provisionStoreSchema,
   async up(db) {
     const manifest = readManifest();
     const password = process.env[manifest.passwordEnv];
@@ -164,30 +200,7 @@ module.exports = {
     // The schema the agent DEMANDS at assembly (it never creates it):
     // created here, before the grants, so a failure leaves no
     // half-provisioned credential behind.
-    if (!Array.isArray(manifest.memoryCollections)) {
-      // A manifest copy without the key would silently skip ALL index
-      // creation - the drift the manifest's own comment says must fail
-      // loudly instead of half-working (the agent's demand then refuses
-      // every boot).
-      throw new Error(
-        'manifest.json is missing "memoryCollections": the array naming which agentCollections carry the memory store\'s indexes is required'
-      );
-    }
-    if (!Array.isArray(manifest.ttlCollections)) {
-      // The same drift rule for the pause records' erasure list (#2408): a
-      // copy missing it would silently skip the pause collection's ttl
-      // index, and expired pause records would never retire.
-      throw new Error(
-        'manifest.json is missing "ttlCollections": the array naming which agentCollections carry the ttl erasure index is required'
-      );
-    }
-    await ensureStoreSchema(
-      db,
-      manifest.database,
-      manifest.agentCollections,
-      manifest.memoryCollections,
-      manifest.ttlCollections
-    );
+    await provisionStoreSchema(db, manifest.database, manifest);
 
     const wanted = wantedGrants(manifest);
     for (const grant of wanted) {

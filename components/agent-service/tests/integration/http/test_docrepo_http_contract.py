@@ -9,10 +9,12 @@ resolve", anything else is transient. This suite proves those mappings
 against the deployed service's actual answers instead of a fake transport.
 
 It SELF-SKIPS without ``AGENT_DOCREPO_TEST_URL``. The unit lane collects it and always
-skips it (no URL there); the shared ``test:integration`` job is a Node job,
-so it runs where a real stack is provided (a developer's or the venue's). Optional
-knobs, each an individual skip when absent: ``AGENT_DOCREPO_TEST_BEARER``
-(a caller token) and ``AGENT_DOCREPO_TEST_FILE_ID`` (an existing file id).
+skips it (no URL there); the shared ``test:integration`` job runs it against its
+real doc-repo container, with ``AGENT_DOCREPO_TEST_URL``/``_BEARER``/``_FILE_ID``
+wired from the job's bootstrap, and its guard refuses any skipped test. The
+optional knobs are each an individual skip when absent outside CI:
+``AGENT_DOCREPO_TEST_BEARER`` (a caller token) and ``AGENT_DOCREPO_TEST_FILE_ID``
+(an existing file id).
 """
 
 import asyncio

@@ -136,9 +136,10 @@ describeWithDatabase('the small stores against a real ArangoDB', () => {
 
     await expect(dedup.repoVersionStamp('dd1')).resolves.toEqual({ count: 2, stamp: '2026-02-01' });
     await expect(dedup.repoVersionStamp('empty')).resolves.toEqual({ count: 0, stamp: null });
-    const page = await dedup.loadDedupPage('dd1', 0, 10);
+    // #2579 keyset: the cursor is the last concept_id of the previous page.
+    const page = await dedup.loadDedupPage('dd1', '', 10);
     expect(page.map((r) => r.concept_id)).toEqual(['a', 'b']);
-    const second = await dedup.loadDedupPage('dd1', 1, 10);
+    const second = await dedup.loadDedupPage('dd1', 'a', 10);
     expect(second.map((r) => r.concept_id)).toEqual(['b']);
   });
 

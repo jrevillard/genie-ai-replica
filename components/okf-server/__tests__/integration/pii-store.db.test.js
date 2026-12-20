@@ -30,7 +30,8 @@ describeWithDatabase('pii store against a real ArangoDB', () => {
     const existing = new Set((await db.listCollections()).map((c) => c.name));
     for (const name of [META, REPOS, FILES]) if (!existing.has(name)) await db.createCollection(name);
     await db.collection(META).ensureIndex({ type: 'persistent', fields: ['repo_id', 'concept_id'], unique: true });
-    store = createPiiStore({ getDb: async () => db, aql });
+    // The lease vocabulary is injected (the adapter imports no host module).
+    store = createPiiStore({ getDb: async () => db, aql, runLease: require('../../src/host/http/lib/run-lease') });
   }, HOOK_TIMEOUT_MS);
 
   afterAll(async () => {

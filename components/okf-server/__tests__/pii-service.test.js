@@ -26,7 +26,18 @@ jest.mock('axios', () => ({
   create: jest.fn(() => ({ post: mockSidecarPost }))
 }));
 
-const piiClient = require('../services/pii/pii-client');
+// ONE shared real instance: the barrel's pii composer and this file's
+// handle must be the SAME object, or a spy on scan never reaches the domain
+// (the pre-factory module was a singleton for free).
+jest.mock('../src/adapters/pii/client', () => {
+  const real = jest.requireActual('../src/adapters/pii/client');
+  let shared = null;
+  return {
+    createPiiClient: (deps) => (shared = shared || real.createPiiClient(deps))
+  };
+});
+const { createPiiClient } = require('../src/adapters/pii/client');
+const piiClient = createPiiClient({ config: require('../src/host/config') });
 // ─── pii-client (fail-closed) ───────────────────────────────────────────────
 
 describe('pii-client (fail-closed)', () => {

@@ -665,8 +665,24 @@ function retrievalConfigSvc() {
 // D5c (#2711): the wave-2 accessors — authz-resolver (#2629's dep surfaced)
 // and retrieval-config. The six wave-2 wires compose FRESH below.
 const frontmatterService = () => require('../../services/frontmatter-service');
-const convertersXlsx = () => require('../../services/converters/xlsxSheetConverter');
-const convertersCsv = () => require('../../services/converters/csvSheetConverter');
+const convertersXlsx = () => require('../adapters/xlsx/sheet-converter');
+// D5j (#2711): the CSV converter family composes fresh — the topics
+// service carries the two injected world reads (the model-cache opt-in
+// gate, the frontmatter-service chat primitive), the adapter receives it.
+let _convertersCsv = null;
+function convertersCsv() {
+  if (!_convertersCsv) {
+    const { createCsvSheetConverter } = require('../adapters/csv/sheet-converter');
+    const { createCsvTopicsService } = require('../domain/csv-topics/service');
+    const topics = createCsvTopicsService({
+      logger,
+      requireModelCache: () => vllmModelCacheSvc(),
+      requireChat: () => frontmatterService().vllmChatCompletions
+    });
+    _convertersCsv = createCsvSheetConverter({ topicsService: topics });
+  }
+  return _convertersCsv;
+}
 
 // ── D5h (#2711): the second eight wires compose FRESH (byte-parity to the
 // deleted shims' build(); the getters call THESE now).
@@ -1096,7 +1112,8 @@ function piiService() {
     const dbService = require('../../shared-lib/db-connection-service');
     const { aql } = require('arangojs');
     const { getMeter } = require('../../shared-lib/metrics');
-    const piiClient = require('../../services/pii/pii-client');
+    const { createPiiClient } = require('../adapters/pii/client');
+    const piiClient = createPiiClient({ config: require('./config') });
     const ackCurrency = require('../adapters/arangodb/pii-ack-currency');
     const domain = require('../domain/pii/service');
     const { createJobRegistry } = require('../domain/import/job-registry');

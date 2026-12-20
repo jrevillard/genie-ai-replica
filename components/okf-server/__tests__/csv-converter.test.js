@@ -12,10 +12,32 @@ jest.mock('../shared-lib/logger', () => ({
   logger: { info: jest.fn(), error: jest.fn(), warn: jest.fn(), debug: jest.fn() }
 }));
 
-const { convertCsv, parseCsv, dictionaryForTopics } = require('../services/converters/csvSheetConverter');
-const { convertXlsx } = require('../services/converters/xlsxSheetConverter');
-const { inferType, cellText } = require('../services/converters/tableConcepts');
-const { parseTopics, normalizeTopics } = require('../services/converters/csvTopicsService');
+const { createCsvSheetConverter } = require('../src/adapters/csv/sheet-converter');
+const { createCsvTopicsService } = require('../src/domain/csv-topics/service');
+// The unit-test topics service carries THROWING thunks: these tests inject
+// opts.deriveTopics for every topics-bearing call, so the default leg never
+// runs — and when it does (the binary/empty rejects), parseCsv fails first.
+const topics = createCsvTopicsService({
+  logger: require('../shared-lib/logger').logger,
+  requireModelCache: () => {
+    throw new Error('no engine configured (unit test)');
+  },
+  requireChat: () => {
+    throw new Error('no chat client (unit test)');
+  }
+});
+const { convertCsv, parseCsv, dictionaryForTopics } = createCsvSheetConverter({ topicsService: topics });
+const { convertXlsx } = require('../src/adapters/xlsx/sheet-converter');
+const { inferType, cellText } = require('../src/domain/converters/tableConcepts');
+const { parseTopics, normalizeTopics } = require('../src/domain/csv-topics/service');
+// The barrel-resolving thunks — the same reads the lazy requires carried
+// before the hexagonalization (the doMock of the frontmatter shim binds).
+const makeTopicsService = () =>
+  createCsvTopicsService({
+    logger: require('../shared-lib/logger').logger,
+    requireModelCache: () => require('../src/host/composition').vllmModelCache,
+    requireChat: () => require('../src/host/composition').frontmatterService.vllmChatCompletions
+  });
 const { logger } = require('../shared-lib/logger');
 const { captureEnv } = require('./fixtures/env');
 const XLSX = require('xlsx');
@@ -230,6 +252,11 @@ describe('csvSheetConverter — loud reject (never a silent empty concept)', () 
 });
 
 describe('csvSheetConverter — topics (David: tabular data WITH topics)', () => {
+  // This describe exercises the DEFAULT topics leg (no opts.deriveTopics):
+  // it needs the barrel-resolving thunks (the real opt-in gate), not the
+  // file-top throwing pair the other describes' injected stubs bypass.
+  // eslint-disable-next-line no-shadow
+  const { convertCsv } = createCsvSheetConverter({ topicsService: makeTopicsService() });
   it('stamps the topic set and purpose on EVERY concept', async () => {
     const rows = ['Region,Amount', ...Array.from({ length: 25 }, (_, i) => `R${i},${i}`)].join('\n');
     const { concepts, topics } = await convertCsv(csv(rows), META, {
@@ -335,6 +362,17 @@ describe('csvTopicsService — response handling', () => {
     });
   });
 
+  it('caps topic slugs at 60 — a longer slug would be silently dropped by frontmatter tag normalization (cap 64) (review C1, !1691)', () => {
+    const svc = makeTopicsService();
+    const longName = 'x'.repeat(200) + '.csv';
+    // the fallback path
+    const fb = svc.fallbackTopics(longName, 'fallback-filename');
+    expect(fb.topics).toHaveLength(1);
+    expect(fb.topics[0].length).toBeLessThanOrEqual(60);
+    // the LLM-topic path
+    expect(normalizeTopics(['y'.repeat(200)])).toEqual(['y'.repeat(60)]);
+  });
+
   it('returns null for an unparseable response rather than a half-trusted object', () => {
     expect(parseTopics('not json at all')).toBeNull();
     expect(parseTopics('{"topics":[')).toBeNull(); // truncated object
@@ -358,7 +396,7 @@ describe('csvTopicsService — response handling', () => {
     delete process.env.VLLM_ENDPOINT;
     const called = jest.fn();
     jest.doMock('../services/frontmatter-service', () => ({ vllmChatCompletions: called }));
-    const svc = require('../services/converters/csvTopicsService');
+    const svc = makeTopicsService();
     await expect(
       svc.deriveTopics({ columns: [{ name: 'a', type: 'text', sample: 'x' }], fileName: 'x.csv' })
     ).rejects.toMatchObject({ code: 'llm-not-configured' });
@@ -372,7 +410,7 @@ describe('csvTopicsService — response handling', () => {
         throw new Error('ECONNREFUSED');
       })
     }));
-    const svc = require('../services/converters/csvTopicsService');
+    const svc = makeTopicsService();
     const out = await svc.deriveTopics({ columns: [{ name: 'a', type: 'text', sample: 'x' }], fileName: 'yields.csv' });
     expect(out.source).toBe('fallback-llm-error');
     expect(out.topics).toEqual(['yields']);
@@ -392,7 +430,7 @@ describe('csvTopicsService — response handling', () => {
         }
       }))
     }));
-    const svc = require('../services/converters/csvTopicsService');
+    const svc = makeTopicsService();
     const out = await svc.deriveTopics({ columns: [{ name: 'Region', type: 'text', sample: 'N' }], fileName: 'm.csv' });
     expect(out).toMatchObject({ topics: ['maize-production'], purpose: 'Records maize output.', source: 'llm' });
   });

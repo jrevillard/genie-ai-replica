@@ -40,10 +40,7 @@ const KNOWN_HOST_LEGACY_IMPORTS = [
   'src/host/composition.js -> services/crawl-conversion-service',
   'src/host/composition.js -> services/authz-resolver-service',
   'src/host/composition.js -> services/frontmatter-service',
-  'src/host/composition.js -> services/converters/xlsxSheetConverter',
-  'src/host/composition.js -> services/converters/csvSheetConverter',
-  'src/host/main.js -> services/crawl-conversion-service',
-  'src/host/composition.js -> services/pii/pii-client'
+  'src/host/main.js -> services/crawl-conversion-service'
 ];
 // Non-literal requires (deliberate plugin-style loading of routes and
 // services by name) that exist under src today, one file per line. Shrinks
@@ -57,11 +54,14 @@ const KNOWN_DYNAMIC_REQUIRES = [];
 const KNOWN_ADAPTER_PACKAGES = {
   'adapters/arangodb': ['arangojs', 'shared-lib'],
   'adapters/crawl': ['fs', 'os', 'path', 'readline'],
+  'adapters/csv': ['shared-lib', 'xlsx'],
   'adapters/doc-repo': [],
   'adapters/documents': ['mammoth', 'pdf-parse', 'turndown'],
   'adapters/frontmatter': ['gray-matter'],
   'adapters/http': ['shared-lib'],
   'adapters/markdown': ['markdown-it'],
+  'adapters/pii': ['axios', 'shared-lib'],
+  'adapters/xlsx': ['xlsx'],
   'adapters/zip': ['adm-zip']
 };
 
@@ -528,7 +528,6 @@ describe('architecture: import boundaries', () => {
     expect(gate.serviceBarrelEdges()).toEqual([
       'services/authz-resolver-service.js',
       'services/concept-meta-service.js',
-      'services/converters/csvTopicsService.js',
       'services/crawl-conversion-service.js',
       'services/frontmatter-service.js',
       'services/ingest-service.js'

@@ -807,7 +807,8 @@ HUGGING_FACE_HUB_TOKEN=
 # Restricts the language picker + vue-i18n loaded messages to the listed codes.
 # Default: unset (all locales under src/i18n/locales/ are active)
 # Example (El Salvador): en,es
-# Locale source files are never deleted — this only filters which are exposed.
+# A deployment never deletes locale source files to restrict its locale set
+# — this only filters which are exposed.
 # VUE_APP_AVAILABLE_LOCALES=
 
 # Frontend SSE idle budget in milliseconds: a stream silent past it is

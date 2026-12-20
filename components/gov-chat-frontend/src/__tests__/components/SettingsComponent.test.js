@@ -83,6 +83,7 @@ async function buildWrapper() {
       mocks: {
         $i18n: {
           locale: 'en',
+          availableLocales: ['en', 'fr'],
           t: mockI18nT
         },
         $router: {
@@ -309,6 +310,20 @@ describe('SettingsComponent — resetUserData preserves display preferences', ()
     // else. Combined with the save() drift guard below, both directions of
     // drift between save()'s keys and RESET_PRESERVED_KEYS turn red.
     expect(Object.keys(localStorage).sort()).toEqual([...RESET_PRESERVED_KEYS].sort());
+  });
+
+  test('a stored locale the build no longer ships falls back to English and is cleared', async () => {
+    // A locale removed from the build (or filtered out by the deployment
+    // whitelist) must not be re-applied from storage: vue-i18n would fall
+    // back to English for messages while locale-keyed runtime config still
+    // resolved the stale code, and the picker would render empty.
+    localStorage.setItem('userLocale', 'man');
+
+    const wrapper = await buildWrapper();
+
+    expect(wrapper.vm.$i18n.locale).toBe('en');
+    expect(wrapper.vm.settings.language).toBe('en');
+    expect(localStorage.getItem('userLocale')).toBeNull();
   });
 
   test('does not write display-preference keys that were absent before the reset', async () => {

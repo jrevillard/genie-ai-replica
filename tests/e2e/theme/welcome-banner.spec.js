@@ -269,7 +269,7 @@ const LAYER_OFF_VIEWPORTS = VIEWPORTS.filter((vp) => vp.label === '1440' || vp.l
 
 /*
  * `fr` and `id` are the extremes of the shipped title range that remain after
- * `man` and `st` were removed (#3037) — the one that wraps first and the one
+ * `man` was removed (#3037) — the one that wraps first and the one
  * the narrow panel is next-tightest on — so the two are swept for the
  * mechanism (the container, the two tokens it steps, and the geometry those
  * tokens drive), which is the app's own in either state.
@@ -1329,12 +1329,11 @@ test.describe('Welcome banner invariants', () => {
   // of it at a 1400 px viewport — the longest shipped title does not fit
   // inside 32 px of padding a side, and the veil stops hugging the title:
   // it becomes a band across the whole panel with the title wrapped
-  // inside it. Measured before this file's fix, `man` wrapped at 1440 and
-  // `fr`, `id` and `man` wrapped at 1400; `man` measures 659.1 px against
-  // the 566 px a 630 px panel has to give.
+  // inside it. Measured before this file's fix, `fr` and `id` wrapped at
+  // 1400.
   //
   // Its own test, and its own locale sweep, for three reasons: it is
-  // layout rather than paint, so each of its 36 sessions is a login and
+  // layout rather than paint, so each of its 24 sessions is a login and
   // one evaluate where the pixel test pays seven captures; a failure in
   // it leaves the pixel assertions reporting instead of all six going
   // quiet behind the first red; and the sweep is the point — the same

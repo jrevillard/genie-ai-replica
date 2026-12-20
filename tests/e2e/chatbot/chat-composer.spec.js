@@ -904,7 +904,7 @@ test.describe('welcome bar measure', () => {
     }
 
     // Surface every locale's numbers in one summary so a failure can be
-    // cross-referenced against all 14 measurements in one block.
+    // cross-referenced against all 12 measurements in one block.
     const header = (vp) => `${vp}=rendered/content (field_h bar_h)`;
     for (const vp of VIEWPORTS) {
       const lines = LOCALES.map((l) => {

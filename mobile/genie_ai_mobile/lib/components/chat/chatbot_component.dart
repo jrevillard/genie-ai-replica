@@ -2230,10 +2230,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       _messages.add({
         'id': 'stream_${DateTime.now().millisecondsSinceEpoch}',
         'role': 'assistant',
-        'content': _failureMessage(e),
+        'content': '',
         'timestamp': DateTime.now().toIso8601String(),
         'isSaved': false,
         'isError': true,
+        'errorKey': _failureErrorKey(e),
       });
     });
     _releaseStreamingState();
@@ -2515,9 +2516,9 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         _isLoading = false;
       });
 
-      widget.onRelatedDocumentsUpdate(_relatedDocuments);
       _scrollToBottom();
       _updateQuickHelpVisibility();
+      widget.onRelatedDocumentsUpdate(_relatedDocuments);
     } catch (e) {
       if (!mounted || turn == null || !_messages.contains(turn)) return;
       if (!answerCommitted) _failOpenTurn(e);
@@ -2530,12 +2531,17 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// A refused language is the caller's side of the boundary: the deployment
   /// cannot answer in that language, and saying so is more useful than a
   /// generic failure. Every other failure is shown as the generic one.
-  String _failureMessage(Object error) {
-    if (error is LanguageRefusal && error.code == unsupportedLanguageCode) {
-      return tr('chatbot.unsupportedLanguage');
-    }
-    return tr('chatbot.processingError');
-  }
+  String _failureMessage(Object error) => tr(_failureErrorKey(error));
+
+  /// The i18n key a failed query maps to: a refused language is the
+  /// caller's side of the boundary, every other failure is the generic
+  /// caption. The errored bubble carries the KEY so a locale change
+  /// re-renders the caption at build time, like the streaming
+  /// error-frame path.
+  String _failureErrorKey(Object error) =>
+      error is LanguageRefusal && error.code == unsupportedLanguageCode
+      ? 'chatbot.unsupportedLanguage'
+      : 'chatbot.processingError';
 
   /// The identity a citation row is deduplicated by.
   ///

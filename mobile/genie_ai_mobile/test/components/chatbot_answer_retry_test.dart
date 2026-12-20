@@ -209,6 +209,34 @@ class _HeldNonStreamingFailingMockClient extends QuickHelpTreeMockClient {
   }
 }
 
+/// Holds a non-streaming request open until the test releases it, then
+/// answers one successful response carrying a citation — the late success
+/// whose answer must not land in a replaced transcript.
+class _HeldNonStreamingAnswerMockClient extends QuickHelpTreeMockClient {
+  _HeldNonStreamingAnswerMockClient(super.tree);
+
+  final Completer<void> requestSeen = Completer<void>();
+  final Completer<void> release = Completer<void>();
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.method == 'POST' && request.url.path.endsWith('/api/queries')) {
+      if (!requestSeen.isCompleted) requestSeen.complete();
+      await release.future;
+      return httpResponseJson(<String, dynamic>{
+        'queryId': 'q-late',
+        'response': 'Late answer',
+        'metadata': <String, dynamic>{
+          'sources': <dynamic>[
+            {'id': 'doc-late', 'title': 'Late doc'},
+          ],
+        },
+      }, 201);
+    }
+    return super.send(request);
+  }
+}
+
 /// Answers the non-streaming request with one successful answer.
 class _NonStreamingAnswerMockClient extends QuickHelpTreeMockClient {
   _NonStreamingAnswerMockClient(super.tree);
@@ -519,7 +547,7 @@ void main() {
       final messages = chatKey.currentState!.messages;
       expect(messages.last['role'], 'assistant');
       expect(messages.last['isError'], isTrue);
-      expect(messages.last['content'], 'Error processing your request.');
+      expect(messages.last['errorKey'], 'chatbot.processingError');
       expect(find.text('Error processing your request.'), findsOneWidget);
       expect(find.text('Retry'), findsOneWidget);
       expect(find.byKey(const ValueKey('streaming-indicator')), findsNothing);
@@ -593,6 +621,55 @@ void main() {
       );
       expect(find.text('Error processing your request.'), findsNothing);
       expect(find.text('Retry'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'a late non-streaming success does not land in a replaced transcript',
+    (tester) async {
+      final mock = _HeldNonStreamingAnswerMockClient(tree);
+      final chatKey = GlobalKey<ChatBotComponentState>();
+      final relatedUpdates = <List<dynamic>>[];
+      usePhoneSurface(tester);
+      mockChatbotConfigAsset(tester, config);
+      await pumpChatBot(
+        tester,
+        mock,
+        chatKey: chatKey,
+        queriesApi: QueriesApi(ApiClient()..client = mock),
+        onRelatedDocumentsUpdate: relatedUpdates.add,
+      );
+      await tester.tap(find.text('Births Card'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'permit question');
+      await tester.tap(find.byIcon(Icons.send));
+      await tester.pump();
+      await mock.requestSeen.future;
+
+      await tester.tap(find.byIcon(Icons.add_circle_outline));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text('Discard & New'));
+      await tester.pump();
+      final int updatesAfterReset = relatedUpdates.length;
+
+      mock.release.complete();
+      await tester.pumpAndSettle();
+
+      expect(find.text('Late answer'), findsNothing);
+      expect(
+        chatKey.currentState!.messages.where(
+          (m) => m['content'] == 'Late answer',
+        ),
+        isEmpty,
+      );
+      expect(relatedUpdates.length, updatesAfterReset);
+      expect(
+        relatedUpdates
+            .expand((docs) => docs)
+            .where((d) => d is Map && d['id'] == 'doc-late'),
+        isEmpty,
+      );
     },
   );
 

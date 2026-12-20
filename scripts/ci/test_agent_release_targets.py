@@ -92,6 +92,7 @@ def test_a_test_tree_bump_moves_nothing():
     ride no registry tag — its churn is not a release event."""
     assert targets_for(["components/agent-service/requirements-test.txt"]) == set()
     assert targets_for(["components/agent-service/requirements-test.in"]) == set()
+    assert targets_for(["components/agent-service/requirements-integration.txt"]) == set()
 
 
 def test_a_mixed_diff_moves_the_union():

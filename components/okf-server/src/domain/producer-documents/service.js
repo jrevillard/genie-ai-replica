@@ -6,13 +6,13 @@
 // The producer documents domain (MR 4l of the hexagonal carry-over,
 // #2711 — carried verbatim from services/producer-service.js): the
 // DOCUMENTS import route. One conversion per repository at a time is
-// the SHARED crawl-conversion registry (injected — the crawl shim owns
-// the slot and the failed-record vocabulary); every store effect
+// the SHARED crawl-conversion registry (injected — the crawl conversion
+// service owns the slot and the failed-record vocabulary); every store effect
 // crosses the producer-documents-store port; the doc-repo HTTP legs
 // cross the producer-source adapter; the pdf/docx/html extractors and
 // the xlsx/csv converters arrive as injected tools. The pure
 // segmentation/linking vocabulary stays at module level (exported, ONE
-// identity with the shim re-export).
+// identity with the composed service's re-export).
 
 const { assertPort } = require('../port-check');
 
@@ -117,9 +117,10 @@ function resolveCrossFileLinks(drafts) {
  *   getDb: Function}} deps —
  *   docRepo is the MR 4a client hexagon (fetchDocMeta + docRepoFileFields);
  *   sourceHttp is the producer-source adapter (patchFileMeta/downloadBuffer/
- *   mirrorIngestionLog); crawlConversion is the crawl-conversion shim module
- *   (THE shared registry, slot and failed-record vocabulary — identity, not a
- *   copy); claims is the shim's content-claim registry (issue #1744).
+ *   mirrorIngestionLog); crawlConversion is the composed crawl-conversion
+ *   service (THE shared registry, slot and failed-record vocabulary —
+ *   identity, not a copy); claims is the domain content-claim registry
+ *   (issue #1744).
  */
 function createProducerDocumentsService(deps) {
   const {

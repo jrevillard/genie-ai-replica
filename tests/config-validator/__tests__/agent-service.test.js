@@ -28,7 +28,12 @@ const AGENT_DIR = path.join(ROOT, 'components/agent-service');
 function jobBlock(ciText, job) {
   // The block of ONE job: the file up to the next top-level key. A regex
   // across the whole file would let another job's line satisfy the assertion.
-  return ciText.slice(ciText.indexOf(`${job}:`)).split(/\n(?=\S)/)[0];
+  // The job key matches at a LINE boundary: `test:agent-service` is a prefix
+  // of `test:agent-service-arango`, and indexOf would slice the wrong job
+  // whenever the arango lane is written first.
+  const start = ciText.search(new RegExp(`^${job}:$`, 'm'));
+  if (start < 0) throw new Error(`job ${job} not found in .gitlab-ci.yml`);
+  return ciText.slice(start).split(/\n(?=\S)/)[0];
 }
 
 /**

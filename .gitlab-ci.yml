@@ -3048,6 +3048,65 @@ test:agent-service:
       changes:
         paths: *agent_service_seam_changes
 
+# The agent's real-service connector lane: ArangoDB as a CI service container
+# (the shared test:integration job / tests/integration-helpers model). The
+# ArangoDB-backed suites self-skip without ARANGO_TEST_URL, so the report check
+# refuses a run where everything skipped - a service that failed to start must
+# never let the job go green having run nothing.
+test:agent-service-arango:
+  # After build, like the shared test:integration job: the agent's integration
+  # suites are real-service work, not unit work.
+  stage: e2e
+  image: python:3.11-slim
+  services:
+    # The production pin, the same engine the shared test:integration job runs
+    # (docker-compose.yaml and the chart carry library/arangodb:3.12.14).
+    - name: library/arangodb:3.12.14
+      alias: arangodb
+  variables:
+    # Job level, not services:variables: that is the channel proven to reach
+    # the service containers (the shared job's note).
+    ARANGO_NO_AUTH: "1"
+    ARANGO_TEST_URL: "http://arangodb:8529"
+    ARANGO_TEST_USER: "root"
+    # The service runs with auth disabled; the value only fills the suites'
+    # credential shape.
+    ARANGO_TEST_PASSWORD: "ci-placeholder"
+  before_script:
+    - pip install --no-cache-dir -r components/agent-service/requirements-test.txt
+  script:
+    - cd components/agent-service
+    - mkdir -p reports
+    # --timeout: this lane raises the per-test cap because the first test
+    # waits for the service container to start serving (the suite's own wait
+    # is bounded at 120 s; the project default cap is 60 s).
+    # Only the ArangoDB tree: the http/ contract suites need an OKF or
+    # doc-repo service this job does not serve, and a permanently-skipped
+    # suite must not dilute the report check below.
+    - python -m pytest tests/integration/arangodb -q --timeout=180 --junitxml=reports/pytest-integration.xml
+    - python tests/integration/check_report.py reports/pytest-integration.xml
+  artifacts:
+    when: always
+    reports:
+      junit: components/agent-service/reports/pytest-integration.xml
+    paths:
+      - components/agent-service/reports/
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - if: $CI_PIPELINE_SOURCE == "web"
+      when: never
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes:
+        paths: *agent_service_seam_changes
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes:
+        paths: *agent_service_seam_changes
+    - if: $CI_COMMIT_BRANCH =~ /^release\//
+      changes:
+        paths: *agent_service_seam_changes
+
 # genie-ai-mock-scheduler — the MCP scheduler sidecar the agent service's
 # integration fixture spawns. Its build/scan/promote lanes mirror the
 # agent-service's exactly: the compose service and the ansible

@@ -26,7 +26,7 @@ from agent.run_store import (
     RunUsageEntry,
     ToolAuditEntry,
 )
-from capabilities.adapters.arangodb.run_store import ArangoRunStore
+from capabilities.adapters.arangodb.run_store import ArangoRunStore, _row_material
 
 assert_module_aql_fakes_faithful(Path(__file__))
 
@@ -198,7 +198,10 @@ def _seed_row(db, *, rank: int = 0, mutate: dict | None = None, secret: str = SE
         material.update(mutate)
     doc = dict(material)
     doc["_key"] = f"{RUN_ID}:{rank}"
-    doc["row_mac"] = _row_mac(material, secret)
+    # The reader normalizes integral floats to ints (ArangoDB answers a
+    # written 1.0 as 1): the seeded MAC is over the same material the
+    # adapter defines, or a legitimate seeded row would read red.
+    doc["row_mac"] = _row_mac(_row_material(material), secret)
     db.docs[doc["_key"]] = doc
 
 
@@ -260,7 +263,19 @@ def test_record_tool_call_stores_the_digest_and_mac_never_the_arguments():
     from capabilities.adapters.arangodb.run_store import _ROW_MAC_FIELDS
 
     material = {name: doc[name] for name in _ROW_MAC_FIELDS}
-    assert doc["row_mac"] == _row_mac(material)
+    # Integral floats normalize to ints: ArangoDB answers a written 1.0 as 1,
+    # so the stored MAC is over the adapter's own normalized material (the
+    # same function both store sides use, never a second copy of the rule).
+    assert doc["row_mac"] == _row_mac(_row_material(material))
+
+
+def test_the_writer_material_is_strict_about_every_mac_field():
+    """A field added to the key list but forgotten in the written doc must be
+    a KeyError, never a silently MAC'd null that verifies green forever."""
+    with pytest.raises(KeyError):
+        _row_material({"run_id": RUN_ID}, strict=True)
+    # The reader tolerates a missing field: that absence is its own finding.
+    assert _row_material({"run_id": RUN_ID})["rank"] is None
 
 
 def test_second_call_takes_the_next_rank():
@@ -326,6 +341,41 @@ def test_a_cursorless_answer_at_finish_is_the_store_outage():
         )
 
 
+class _SinglePassRows:
+    """A cursor-shaped answer iterable ONCE: a real driver cursor is
+    consumed, so a second iteration yields nothing."""
+
+    def __init__(self, rows):
+        self._rows = list(rows)
+        self._consumed = False
+
+    def __iter__(self):
+        if self._consumed:
+            return iter(())
+        self._consumed = True
+        return iter(self._rows)
+
+
+def test_the_run_record_match_is_read_once_from_the_cursor():
+    """finish_run reads the matched count ONCE: re-iterating the consumed
+    cursor would read empty and raise a false store outage."""
+    db = FakeDb()
+    store = _store(db)
+    asyncio.run(store.start_run(_run_record()))
+    execute = db.aql.execute
+    db.aql.execute = lambda *args, **kwargs: _SinglePassRows(execute(*args, **kwargs))
+    asyncio.run(
+        store.finish_run(
+            RUN_ID,
+            outcome="answered",
+            finished_at=1010.0,
+            last_seq=4,
+            execution_versions={"runtime": "loop"},
+            audit_call_count=0,
+        )
+    )
+
+
 # --- finalize + the named reader -------------------------------------------
 
 
@@ -382,6 +432,17 @@ def test_verify_is_green_on_a_clean_run():
     assert isinstance(verdict, AuditVerdict)
     assert verdict.ok, verdict.failures
     assert verdict.rows_checked == 1 and verdict.expected_count == 1
+
+
+def test_verify_accepts_an_integral_double_count():
+    """The engine may answer the stored count as 1.0: it is the same number,
+    normalized before the MAC check - not "the run never finalized"."""
+    db = FakeDb()
+    _seed_run(db, count=1.0, count_mac=_count_mac(RUN_ID, 1))
+    _seed_row(db, rank=0)
+    verdict = asyncio.run(_store(db).verify_run_audit(RUN_ID))
+    assert verdict.ok, verdict.failures
+    assert verdict.expected_count == 1
 
 
 def test_verify_is_red_on_a_deleted_row():

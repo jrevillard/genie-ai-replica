@@ -3954,7 +3954,12 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                               ),
 
                             // Footer: Confidence & Feedback
-                            if (!isUser)
+                            // An errored turn carries no queryId (its id
+                            // is the synthetic stream_<ms>), so the
+                            // feedback button could only post a non-query
+                            // id; it also has no confidence to show. The
+                            // web twin gates the same actions on queryId.
+                            if (!isUser && !isErrored)
                               Padding(
                                 padding: const EdgeInsets.only(
                                   top: DsSpacing.md,

@@ -1,0 +1,125 @@
+// The smoke harness (data/okf/smoke-test) and the Testing Lab scripts
+// (scripts/okf-testing-lab) are docker-cp'd into the okf-server container and
+// run with `node` from /app — the image root, which is this component's tree
+// (`COPY okf-server/ ./`). A static require literal in them therefore names a
+// file of this component (or shared-lib, copied to /app/shared-lib): nothing
+// resolves those paths at build time, so a dissolution wave that deletes a
+// shim silently breaks them (the 2026-12-20 audit found the smoke harness and
+// the RAGAS e2e venue seed requiring deleted services/* shims).
+//
+// This guard resolves every static require/import literal of those two
+// directories against the component tree and fails on any that cannot resolve.
+const fs = require('fs');
+const path = require('path');
+
+const ROOT = path.resolve(__dirname, '..'); // components/okf-server == /app in the image
+const REPO = path.resolve(ROOT, '..', '..');
+const SHARED_LIB = path.resolve(ROOT, '..', 'shared', 'lib');
+const SMOKE_DIR = path.join(REPO, 'data', 'okf', 'smoke-test');
+const SCANNED_DIRS = [SMOKE_DIR, path.join(REPO, 'scripts', 'okf-testing-lab')];
+// Sibling files a smoke script is docker-cp'd with, next to /app/<script>.
+const COPIED_SIBLINGS = new Set(['ragas-venue-seed-docs.js']);
+const LITERAL_RE = /(?:require|import)\s*\(\s*['"]([^'"]+)['"]\s*\)/g;
+const COMPOSITION_GETTER_RE =
+  /require\s*\(\s*['"](?:\.\/|\/app\/)?src\/host\/composition(?:\.js)?['"]\s*\)\s*\.\s*([A-Za-z_$][\w$]*)/g;
+
+function walk(dir) {
+  const out = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...walk(full));
+    else if (entry.isFile() && /\.(c|m)?js$/.test(entry.name)) out.push(full);
+  }
+  return out;
+}
+
+function existsAsModule(base, tail) {
+  const p = path.resolve(base, tail);
+  if (fs.existsSync(p) && fs.statSync(p).isFile()) return true;
+  return ['.js', '.json', '.cjs', '.mjs', '/index.js'].some((s) => fs.existsSync(p + s));
+}
+
+function sharedLibResolves(tail) {
+  if (tail === 'shared-lib') return existsAsModule(SHARED_LIB, 'index');
+  if (tail.startsWith('shared-lib/')) return existsAsModule(SHARED_LIB, tail.slice('shared-lib/'.length));
+  return false;
+}
+
+function resolves(spec, file) {
+  if (spec.startsWith('/app/')) {
+    const tail = spec.slice('/app/'.length);
+    if (tail === 'shared-lib' || tail.startsWith('shared-lib/')) return sharedLibResolves(tail);
+    return existsAsModule(ROOT, tail);
+  }
+  if (!spec.startsWith('.')) return true; // bare package or a runtime /tmp path
+  if (path.dirname(file) === SMOKE_DIR) {
+    // Copied to /app/<name>: ./x resolves against the image root (the
+    // component tree) plus the declared sibling copies — never against the
+    // repo directory, which does not exist in the image.
+    const tail = spec.replace(/^\.\//, '');
+    if (tail === 'shared-lib' || tail.startsWith('shared-lib/')) return sharedLibResolves(tail);
+    if (existsAsModule(ROOT, spec)) return true;
+    const sibling = tail.split('/')[0].replace(/\.(c|m)?js$/, '') + '.js';
+    return COPIED_SIBLINGS.has(sibling) && existsAsModule(path.dirname(file), spec);
+  }
+  return existsAsModule(path.dirname(file), spec);
+}
+
+// Top-level property names of the composition barrel (module.exports = {...}).
+function compositionExportNames() {
+  const code = fs.readFileSync(path.join(ROOT, 'src', 'host', 'composition.js'), 'utf8');
+  const block = code.slice(code.lastIndexOf('\nmodule.exports = {'));
+  const names = new Set();
+  const re = /^ {2}(?:get\s+)?([A-Za-z_$][\w$]*)\s*(?:[:(,]|$)/gm;
+  let m;
+  while ((m = re.exec(block))) names.add(m[1]);
+  return names;
+}
+
+describe('in-container scripts: static require/import literals resolve against the component tree', () => {
+  const files = SCANNED_DIRS.flatMap(walk);
+  const checked = [];
+  const unresolved = [];
+  const missingGetters = [];
+  const exports = compositionExportNames();
+
+  for (const file of files) {
+    const text = fs.readFileSync(file, 'utf8');
+    const rel = path.relative(REPO, file);
+    for (const m of text.matchAll(LITERAL_RE)) {
+      const spec = m[1];
+      if (spec.startsWith('.') || spec.startsWith('/app/')) checked.push(rel + ' -> ' + spec);
+      if (!resolves(spec, file)) unresolved.push(rel + ' -> ' + spec);
+    }
+    for (const m of text.matchAll(COMPOSITION_GETTER_RE)) {
+      if (!exports.has(m[1])) missingGetters.push(rel + ' -> composition.' + m[1]);
+    }
+  }
+
+  it('scans the real script set (non-vacuous)', () => {
+    expect(files.length).toBeGreaterThan(20);
+    expect(checked.length).toBeGreaterThan(20);
+    expect(checked).toContain('data/okf/smoke-test/run-smoke.js -> ./src/host/composition');
+    expect(exports.size).toBeGreaterThan(40);
+  });
+
+  it('every literal resolves', () => {
+    expect(unresolved).toEqual([]);
+  });
+
+  it('every composition getter those scripts read is exported', () => {
+    expect(missingGetters).toEqual([]);
+  });
+
+  it('rejects a literal naming a dissolved shim (self-test against a fake script path)', () => {
+    expect(resolves('./services/pii-service', path.join(SMOKE_DIR, 'x.js'))).toBe(false);
+    expect(resolves('/app/services/ragas-suite-service', path.join(ROOT, 'scripts', 'x.js'))).toBe(false);
+  });
+
+  it('resolves a smoke-script sibling only when it is a declared copy', () => {
+    expect(resolves('./ragas-venue-seed-docs', path.join(SMOKE_DIR, 'seed-ragas-venue-docs.js'))).toBe(true);
+    expect(resolves('./run-smoke-happy', path.join(SMOKE_DIR, 'run-smoke.js'))).toBe(false);
+    expect(resolves('./shared-lib', path.join(SMOKE_DIR, 'x.js'))).toBe(true);
+    expect(resolves('/app/shared-lib', path.join(ROOT, 'scripts', 'x.js'))).toBe(true);
+  });
+});

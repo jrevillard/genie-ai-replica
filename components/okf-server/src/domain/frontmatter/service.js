@@ -103,6 +103,18 @@ function sleep(ms) {
 // instead of burning a guaranteed-to-timeout attempt on the phase's dregs.
 const MIN_ATTEMPT_BUDGET_MS = 500;
 
+/** An attempt's clock: never past the cap it was granted, never below the
+ * floor where a retry cannot do useful work (and never 0, which the transport
+ * reads as "no timeout"). */
+function clampAttemptMs(cap, ms) {
+  return Math.max(MIN_ATTEMPT_BUDGET_MS, Math.min(cap, ms));
+}
+
+/** A positive integer option, else the fallback (the env knobs' own rule). */
+function positiveIntOr(value, fallback) {
+  return Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback;
+}
+
 // ---------- LLM call (vLLM OpenAI surface) ----------
 
 const TAG_PROMPT = (
@@ -805,22 +817,28 @@ function createFrontmatterService(deps) {
       response_format: { type: 'json_object' }
     };
     const url = openAiChatUrl(host);
-    const fn = (remainingMs) =>
-      adaptiveChatCompletion({
+    const fn = (remainingMs) => {
+      const attemptMs = Number.isFinite(remainingMs) ? remainingMs : chatTimeoutMs;
+      return adaptiveChatCompletion({
         url,
         headers,
         body,
-        timeoutMs: chatTimeoutMs,
+        // #3015: the transport clock fits the REMAINING phase budget, not the
+        // original grant. Before, every retry re-granted the full chatTimeoutMs
+        // while the budget shrank, so a transient error followed by a hung
+        // attempt could outlive the phase (and Kong's cutoff).
+        timeoutMs: clampAttemptMs(chatTimeoutMs, attemptMs),
         // THIS SINGLE CALL may not hold the wire past the budget it was
         // granted (#1725). #1816: the phase deadline now lives in
         // withVllmRetry — the closure receives the REMAINING phase budget
         // per attempt and passes it down, so a flaky endpoint holds the
         // phase at most ONE chatTimeoutMs total, never the old 4x re-grant.
         // No deadline (null): fall back to the full grant, as before.
-        budgetMs: Number.isFinite(remainingMs) ? remainingMs : chatTimeoutMs,
+        budgetMs: attemptMs,
         disableThinking: viaOverride,
         disableBudgetLadder: Boolean(opts.disableBudgetLadder)
       });
+    };
     const resp = await withVllmRetry(fn, { endpoint: url }, { phaseBudgetMs: chatTimeoutMs });
     // The SERVED model rides the response (the server names what it ran — a
     // gateway may alias the requested id), so callers can log provenance
@@ -905,7 +923,7 @@ function createFrontmatterService(deps) {
       }
       const fn = (attemptRemaining) => {
         const left = Number.isFinite(attemptRemaining) ? attemptRemaining : remaining;
-        const timeout = left === null ? 30000 : Math.max(MIN_ATTEMPT_BUDGET_MS, Math.min(30000, left));
+        const timeout = left === null ? 30000 : clampAttemptMs(30000, left);
         return postEmbed(`${teiEmbedHost}/embed`, body, { headers, timeout });
       };
       const resp = await withTeiRetry(
@@ -955,7 +973,7 @@ function createFrontmatterService(deps) {
     _frontmatterEnsured = true;
   }
 
-  async function sampleConceptsFromRepo(repoId) {
+  async function sampleConceptsFromRepo(repoId, sampleNCap) {
     // Per David 2026-10-08: per-repo frontmatter tags originate ONLY from
     // concept-meta rows. Chunks are NOT a permitted source — at the moment
     // suggestTags runs (inside the publish hook, BEFORE the lifecycle ingest
@@ -1011,7 +1029,7 @@ function createFrontmatterService(deps) {
     // Culture 99 / Economics 68 / Religion 29 / Prehistory 9 / Kingdoms 1).
     // (the grouped COLLECT AQL rides the store adapter verbatim — the AQL
     // text is the contract the legacy comment above documents)
-    const groups = await store.sampleConceptsByLabel(repoId, Math.max(1, Math.min(suggestPerLabelRows, sampleN)));
+    const groups = await store.sampleConceptsByLabel(repoId, Math.max(1, Math.min(suggestPerLabelRows, sampleNCap)));
     return { repo, groups };
   }
 
@@ -1074,10 +1092,16 @@ function createFrontmatterService(deps) {
     return suggestJobs.get(id);
   }
 
-  async function suggestTags(repoId, _opts = {}) {
+  async function suggestTags(repoId, opts = {}) {
+    const o = opts || {};
     return withSpan('okf.frontmatter.suggest', async (span) => {
       span.setAttribute('okf.repo_id', repoId);
-      const { groups } = await sampleConceptsFromRepo(repoId);
+      // #3005: a caller may cap the sample (the migration script asks for 20).
+      // Same validation as the env knob's wiring: a non-positive / non-finite
+      // value falls back to the deployment value rather than reaching the
+      // AQL as a meaningless cap.
+      const requestedSampleN = positiveIntOr(o.sampleN, sampleN);
+      const { groups } = await sampleConceptsFromRepo(repoId, requestedSampleN);
       // 1-8g-n: the builder's second arg is the PROMPT BUDGET (chars), not a
       // row count — the row count is now derived from the label surface and
       // this budget, per David's "can we make it dynamic".
@@ -1128,7 +1152,7 @@ function createFrontmatterService(deps) {
         maxTokens: 1500,
         // The async suggest job gives thinking models minutes; every other
         // caller of this shared primitive keeps the default 60s.
-        timeoutMs: _opts.llmTimeoutMs
+        timeoutMs: o.llmTimeoutMs
       });
       const content =
         resp.data &&
@@ -1351,7 +1375,7 @@ function createFrontmatterService(deps) {
       const validationDurationMs = requestedBudgetMs === null ? VALIDATE_DEFAULT_BUDGET_MS : requestedBudgetMs;
       const deadline = enteredAt + validationDurationMs;
       const pct = Number.isFinite(validateSamplePct) && validateSamplePct > 0 ? validateSamplePct : 0;
-      const safeSampleN = Number.isFinite(sampleN) && sampleN > 0 ? Math.floor(sampleN) : 400;
+      const safeSampleN = positiveIntOr(sampleN, 400);
       const fetchN = Math.max(
         VALIDATE_MIN_SAMPLE,
         Math.min(VALIDATE_MAX_SAMPLE, Math.min(safeSampleN, Math.ceil(safeSampleN * pct)))

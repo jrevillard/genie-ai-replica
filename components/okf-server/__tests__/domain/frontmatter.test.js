@@ -272,6 +272,49 @@ describe('suggestTags', () => {
     expect(Number.isFinite(chat.mock.calls[0][0].timeoutMs)).toBe(true);
   });
 
+  test('a caller-provided sampleN caps the suggestion sample (#3005)', async () => {
+    const store = seededStore();
+    const svc = createFrontmatterService(makeDeps({ store }));
+    await svc.suggestTags('repo-ncd', { sampleN: 2 });
+    expect(store.sampleConceptsByLabel).toHaveBeenCalledWith('repo-ncd', 2);
+  });
+
+  test('a null options argument is treated as no options', async () => {
+    const store = seededStore();
+    const svc = createFrontmatterService(makeDeps({ store }));
+    await expect(svc.suggestTags('repo-ncd', null)).resolves.toMatchObject({ topic: expect.any(Array) });
+    expect(store.sampleConceptsByLabel).toHaveBeenCalledWith('repo-ncd', 4);
+  });
+
+  test('an unusable sampleN option falls back to the deployment value (#3005)', async () => {
+    const store = seededStore();
+    const svc = createFrontmatterService(makeDeps({ store }));
+    await svc.suggestTags('repo-ncd', { sampleN: 0 });
+    expect(store.sampleConceptsByLabel).toHaveBeenCalledWith('repo-ncd', 4);
+  });
+
+  test('a retry never re-grants the full timeout: the transport clock fits the remaining phase budget (#3015)', async () => {
+    jest.useFakeTimers();
+    try {
+      const chat = jest
+        .fn()
+        .mockRejectedValueOnce(Object.assign(new Error('503'), { response: { status: 503 } }))
+        .mockResolvedValueOnce(cannedChat());
+      const svc = createFrontmatterService(
+        makeDeps({ store: seededStore(), adaptiveChatCompletion: chat, isRetriableUpstreamError: () => true })
+      );
+      const p = svc.suggestTags('repo-ncd', { llmTimeoutMs: 5000 });
+      await jest.advanceTimersByTimeAsync(2000);
+      await p;
+      expect(chat).toHaveBeenCalledTimes(2);
+      const retry = chat.mock.calls[1][0];
+      expect(retry.timeoutMs).toBeLessThan(5000);
+      expect(retry.timeoutMs).toBe(retry.budgetMs);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
   test('a suggested forbidden tag the corpus contains is dropped and reported', async () => {
     const store = seededStore();
     const content = JSON.stringify({

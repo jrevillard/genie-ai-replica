@@ -534,6 +534,27 @@ describe('publish — mint + bundle export + serving cleared', () => {
     }
   });
 
+  test('auto-suggested frontmatter under the routing floors is refused 409, never pre-approved (#3014)', async () => {
+    seedRepo({ lifecycle_state: 'approve', version: null });
+    mockDb.query.mockResolvedValueOnce({ all: async () => [7] }); // concept-count gate
+    const fs = require('../services/frontmatter-service');
+    fs.suggestTags.mockResolvedValueOnce({
+      topic: ['only-one'],
+      entity: [],
+      scope: 'demo',
+      forbidden: [],
+      summary: 'demo summary',
+      keyword: []
+    });
+    await expect(lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' })).rejects.toMatchObject({
+      code: 'FRONTMATTER_REQUIRED',
+      status: 409
+    });
+    expect(fs.validateFrontmatter).not.toHaveBeenCalled();
+    expect(fs.writeFrontmatterToRepoDoc).not.toHaveBeenCalled();
+    expect(fs.buildVectorizedHead).not.toHaveBeenCalled();
+  });
+
   test('the incomplete message lists affected tags and keeps the window hint for window_unknown only', async () => {
     seedRepo({ lifecycle_state: 'approve', version: null });
     mockDb.query.mockResolvedValueOnce({ all: async () => [7] }); // concept-count gate

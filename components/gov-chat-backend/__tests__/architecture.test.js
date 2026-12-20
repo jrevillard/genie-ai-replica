@@ -252,20 +252,26 @@ function makeGate(root, allowlist = LEGACY_ALLOWLIST) {
     for (let changed = true; changed;) {
       changed = false;
       for (const d of declarators) {
-        if (d.id.type !== 'Identifier' || requireAliases.has(d.id.name)) continue;
-        if (isRequireRef(d.init)) {
-          requireAliases.add(d.id.name);
-          changed = true;
-        }
-      }
-    }
-    // `const { require: r } = module` mints the same loader under a new name.
-    for (const d of declarators) {
-      if (d.id.type !== 'ObjectPattern') continue;
-      if (!(isRequireRef(d.init) || (d.init.type === 'Identifier' && d.init.name === 'module'))) continue;
-      for (const p of d.id.properties) {
-        if (p.type === 'Property' && p.value.type === 'Identifier' && (p.key.name || p.key.value) === 'require') {
-          requireAliases.add(p.value.name);
+        if (d.id.type === 'Identifier') {
+          if (requireAliases.has(d.id.name)) continue;
+          if (isRequireRef(d.init)) {
+            requireAliases.add(d.id.name);
+            changed = true;
+          }
+        } else if (d.id.type === 'ObjectPattern') {
+          // `const { require: r } = module` mints the same loader under a new name.
+          if (!(isRequireRef(d.init) || (d.init.type === 'Identifier' && d.init.name === 'module'))) continue;
+          for (const p of d.id.properties) {
+            if (
+              p.type === 'Property' &&
+              p.value.type === 'Identifier' &&
+              (p.key.name || p.key.value) === 'require' &&
+              !requireAliases.has(p.value.name)
+            ) {
+              requireAliases.add(p.value.name);
+              changed = true;
+            }
+          }
         }
       }
     }
@@ -1098,9 +1104,11 @@ describe('architecture: import boundaries', () => {
         "assertPort(x, 'aa-store', ['one', 'two']);",
         "assertPort(x, 'cc-store', ['one'].concat(['two']));",
         'const ap = assertPort;',
-        "ap(x, 'aa-store', ['one']);",
+        "ap(x, 'bb-store', ['one']);",
         "const localList = ['one'];",
-        "assertPort(x, 'bb-store', localList);"
+        "assertPort(x, 'bb-store', localList);",
+        "assertPort(x, 'typo-store', ['one']);",
+        "assertPort(x, 'aa-store-deps', ['one'])"
       ].join('\n'),
       'src/domain/bb/service.js': [
         "const { assertPort } = require('../../domain/port-check');",
@@ -1116,8 +1124,10 @@ describe('architecture: import boundaries', () => {
         'ports/ff-store.js (no exported PORT_MEMBERS)',
         'ports/sub/ee-store.js (no exported PORT_MEMBERS)',
         "src/domain/aa/service.js (assertPort 'aa-store' carries an inline list)",
+        "src/domain/aa/service.js (assertPort 'bb-store' carries an inline list)",
         "src/domain/aa/service.js (assertPort 'bb-store' passes 'localList', not that port's PORT_MEMBERS)",
-        "src/domain/aa/service.js (assertPort 'cc-store' carries an inline list)"
+        "src/domain/aa/service.js (assertPort 'cc-store' carries an inline list)",
+        "src/domain/aa/service.js (assertPort 'typo-store' carries an inline list)"
       ]);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
@@ -1140,6 +1150,10 @@ describe('architecture: import boundaries', () => {
         'setImmediate(() => {});',
         'fetch("http://x");',
         'const req = new XMLHttpRequest();',
+        'this.db.query("x");',
+        'this.db.collection("y");',
+        'global.setTimeout(() => {}, 1);',
+        'window.setInterval(() => {}, 1);',
         'console.log("x");'
       ].join('\n'),
       'src/domain/b.js': [
@@ -1150,9 +1164,9 @@ describe('architecture: import boundaries', () => {
     try {
       expect(makeGate(dir).domainPurity()).toEqual({
         'D-ENV': { 'src/domain/a.js': 1 },
-        'D-DB': { 'src/domain/a.js': 3 },
+        'D-DB': { 'src/domain/a.js': 5 },
         'D-NET': { 'src/domain/a.js': 2 },
-        'D-CLOCK': { 'src/domain/a.js': 7 },
+        'D-CLOCK': { 'src/domain/a.js': 9 },
         'D-CONSOLE': { 'src/domain/a.js': 1 }
       });
     } finally {

@@ -282,9 +282,9 @@ above is the target; this table is the delivered state.
 
 | Point | Planned | Shipped |
 | --- | --- | --- |
-| Use-case location | `domain/chat`, `domain/admin`, `domain/translation`, ... | the use cases stayed in `src/host/`: 14 `*-service.js` files, **11 606 lines** (measured on `a3e969f65`), e.g. `src/host/chat/query-service.js` (1 958) and `src/host/admin/logs-service.js` (1 327). `src/domain/` holds the pure core (error vocabulary, translation helpers, security helpers, analytics/user vocabulary), not the orchestration. |
+| Use-case location | `domain/chat`, `domain/admin`, `domain/translation`, ... | the use cases stayed in `src/host/`: 14 `*-service.js` files, **11 606 lines**, e.g. `src/host/chat/query-service.js` (1 958) and `src/host/admin/logs-service.js` (1 327). (all counts on `a3e969f65`, the merge base). `src/domain/` holds the pure core (error vocabulary, translation helpers, security helpers, analytics/user vocabulary), not the orchestration. |
 | Composition root | `src/host/composition.js` | never shipped: the wiring lives in `src/host/main.js` (**1 114 lines**). H1 names `main.js` as the only composition root. |
-| Gate | the import-boundary rules | hardened on 2026-12-20: AST-based scan (espree), C3-P, S1, H1, D-ENV/D-DB/D-NET/D-CLOCK/D-CONSOLE purity, PORT_MEMBERS single-homing. The legacy allowlists are empty; `KNOWN_ADAPTER_PACKAGES` records today's adapter dependencies, and okf-server's D-DB/D-CLOCK and adapter-package ratchets carry entries until the store-port and injection work shrinks them. |
+| Gate | the import-boundary rules | hardened on 2026-12-20: AST-based scan (espree), C3-P, S1, H1, D-ENV/D-DB/D-NET/D-CLOCK/D-CONSOLE purity, PORT_MEMBERS single-homing. In the BFF gate the legacy allowlists are empty and `KNOWN_ADAPTER_PACKAGES` records today's adapter dependencies. In the okf-server gate `LEGACY_ALLOWLIST` still carries `services` and `KNOWN_HOST_LEGACY_IMPORTS` two edges, and the D-DB/D-CLOCK and adapter-package ratchets carry entries until the store-port and injection work shrinks them. |
 
 ### Error vocabulary: the divergence is recorded, not resolved
 

@@ -528,6 +528,13 @@ let activeController = null;
 // qualifier (isSaved, content).
 export function isStorableTurn(message) {
   if (!message || message.isError) return false;
+  // A turn holding a live pause is not an answer yet: it is a partial
+  // answer waiting on a decision, and the pause surface itself is
+  // transient (never persisted). Its queryId arrives with the pause now,
+  // so without this guard a save would store the truncated text as if it
+  // were final. The decision deletes the pause and the resumed answer
+  // becomes storable on its own.
+  if (message.agentPause) return false;
   return message.sender === 'user' || (message.sender === 'bot' && message.queryId);
 }
 

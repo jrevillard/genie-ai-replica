@@ -1007,6 +1007,19 @@ describe('conversation store — agent pause', () => {
   });
 
   describe('the nothing-persisted guarantee (the reload posture)', () => {
+    it('a turn holding a live pause is not storable — the decision makes it so', async () => {
+      // The pause's queryId arrives on the frame, so the old "no queryId yet"
+      // skip no longer protects the save: without this guard a save stores the
+      // truncated partial answer as if it were final, and the transient pause
+      // surface is gone on reload.
+      const { isStorableTurn } = require('@/store/modules/conversation.js');
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      expect(isStorableTurn(lastMessage(store))).toBeFalsy();
+      store.commit('conversation/beginAgentResume', 'pause-1');
+      expect(isStorableTurn(lastMessage(store))).toBeTruthy();
+    });
+
     it('the stored payload never carries the pause surface', async () => {
       // Production mutation flipped red: dropping the agentPause strip from
       // persistConversation puts the card back after a reload — exactly the

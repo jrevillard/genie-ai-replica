@@ -31,6 +31,7 @@ function makeDeps(over) {
       logger: fakeLogger(),
       withSpan,
       env: {},
+      clockNow: () => new Date(),
       stampSweep: jest.fn(),
       onDraftWritten: jest.fn()
     },

@@ -60,7 +60,7 @@ function createModelConfigService(deps) {
     env
   } = deps;
   // the HTTP leg: one read point over the injected http-client port
-  const httpFetch = (...args) => fetchClient.fetch(...args);
+  const httpFetch = fetchClient.fetch;
   assertPort(store, 'model-config-store', PORT_MEMBERS);
   assertPort(fetchClient, 'http-client', HTTP_CLIENT_MEMBERS);
 

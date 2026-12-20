@@ -52,7 +52,7 @@ class ExportError extends Error {
 /**
  * @param {{
  *   rows: {fetchConceptRows: Function},
- *   authedAxios: object,
+ *   docRepoClient: object,
  *   config: object,
  *   logger: {info: Function, error: Function, warn: Function, debug: Function},
  *   withSpan: Function,

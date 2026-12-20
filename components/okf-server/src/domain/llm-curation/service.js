@@ -28,7 +28,7 @@
  */ //
 // Giant wave L15 (#2711): the curation pass leaves services/ as a pure
 // domain factory. Everything the world owns injects at first touch
-// (#2901): the DB connection (per-op getDb), the logger, withSpan, the
+// (#2901): the store port, the logger, withSpan, the
 // model-cache shim view (the L14 wave), the model-config override, the
 // adaptive chat call and the ingest label composer — the last three as
 // LAZY call-time thunks through their legacy paths (jest.mock of those

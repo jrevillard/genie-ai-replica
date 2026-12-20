@@ -29,6 +29,18 @@ function liveEnv() {
     }
   );
 }
+
+// The http-client port over the platform fetch, late-bound: a suite's global
+// fetch mock must stay visible, so the call resolves `fetch` at call time.
+let _fetchClient = null;
+function fetchClient() {
+  if (!_fetchClient) {
+    _fetchClient = require('../adapters/http/fetch-client').createFetchClient({
+      fetchImpl: (...a) => fetch(...a)
+    });
+  }
+  return _fetchClient;
+}
 const { withSpan } = require('../../shared-lib/tracing');
 const { createAccessHolders } = require('../domain/access/holders');
 const { parsePositiveInt } = require('../../shared-lib/validation-utils');
@@ -118,10 +130,9 @@ function ragasSuiteService() {
     const LIVE_ENV = liveEnv();
     _ragasSuite = require('../domain/ragas/suite').createRagasSuite({
       store: ragasStore(),
-      fetchClient: require('../adapters/http/fetch-client').createFetchClient({ fetchImpl: (...a) => fetch(...a) }),
+      fetchClient: fetchClient(),
       logger,
       withSpan,
-      isArangoNotFound: arangoErrors().isArangoNotFound,
       createHash: nodeCrypto.createHash,
       nodeCrypto,
       frontmatterService: frontmatterService(),
@@ -759,7 +770,7 @@ function modelConfigSvc() {
     });
     _modelConfig = require('../domain/model-config/service').createModelConfigService({
       store,
-      fetchClient: require('../adapters/http/fetch-client').createFetchClient({ fetchImpl: (...a) => fetch(...a) }),
+      fetchClient: fetchClient(),
       randomUUID: () => require('node:crypto').randomUUID(),
       isArangoNotFound,
       auditService: audit,
@@ -1325,7 +1336,7 @@ function crawlConversionService() {
     if (svc.releaseConversion === undefined) svc.releaseConversion = runtime.releaseConversion;
     if (svc.acquireSlot === undefined) svc.acquireSlot = runtime.acquireSlot;
     if (svc.releaseSlot === undefined) svc.releaseSlot = runtime.releaseSlot;
-    if (svc.maxSourceBytesFromEnv === undefined) svc.maxSourceBytesFromEnv = maxSourceBytesFromEnv;
+    if (svc.maxSourceBytesFromEnv === undefined) svc.maxSourceBytesFromEnv = runtime.maxSourceBytes;
     if (svc.deriveTitleFromUrl === undefined) svc.deriveTitleFromUrl = identity.deriveTitleFromUrl;
     if (svc.deriveTitleFromBody === undefined) svc.deriveTitleFromBody = identity.deriveTitleFromBody;
     if (svc.cleanTitle === undefined) svc.cleanTitle = identity.cleanTitle;

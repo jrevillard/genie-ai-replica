@@ -6,12 +6,19 @@
 
 const { PORT_MEMBERS } = require('../../ports/head-suite-store');
 const { assertPort } = require('../../domain/port-check');
-const { isArangoNotFound } = require('./absence');
+const { fetchDocOrNull, createCollectionIfAbsent } = require('./absence');
 
 const HEAD_TEST_RUNS_COLLECTION = 'okf_head_test_runs';
 
 function createHeadSuiteStore({ getDb, logger }) {
   let _runsCollectionEnsured = false;
+  // Shared DB connection: cache the RESOLVED handle (not the promise), like
+  // audit-store. getConnection runs a health check on every call.
+  let _db = null;
+  async function resolveDb() {
+    if (!_db) _db = await getDb();
+    return _db;
+  }
 
   const LEASE_REFRESH_AQL =
     'FOR d IN ' +
@@ -29,10 +36,10 @@ function createHeadSuiteStore({ getDb, logger }) {
   const store = {
     ensureCollection: async () => {
       if (_runsCollectionEnsured) return;
-      const db = await getDb();
-      const existing = new Set((await db.listCollections()).map((c) => c.name));
-      if (!existing.has(HEAD_TEST_RUNS_COLLECTION)) {
-        await db.createCollection(HEAD_TEST_RUNS_COLLECTION);
+      const db = await resolveDb();
+      // ragas-store ensures the same shared collection; the create race is
+      // tolerated by the shared rule.
+      if (await createCollectionIfAbsent(db, HEAD_TEST_RUNS_COLLECTION)) {
         logger.info('head-suite.collection_created', { name: HEAD_TEST_RUNS_COLLECTION });
       }
       const col = db.collection(HEAD_TEST_RUNS_COLLECTION);
@@ -46,38 +53,30 @@ function createHeadSuiteStore({ getDb, logger }) {
       _runsCollectionEnsured = true;
     },
 
-    fetchDoc: async (key) => {
-      const db = await getDb();
-      try {
-        return await db.collection(HEAD_TEST_RUNS_COLLECTION).document(key);
-      } catch (e) {
-        if (isArangoNotFound(e)) return null;
-        throw e;
-      }
-    },
+    fetchDoc: async (key) => fetchDocOrNull(await resolveDb(), HEAD_TEST_RUNS_COLLECTION, key),
 
     saveDoc: async (doc) => {
-      const db = await getDb();
+      const db = await resolveDb();
       return db.collection(HEAD_TEST_RUNS_COLLECTION).save(doc);
     },
 
     replaceDoc: async (key, doc) => {
-      const db = await getDb();
+      const db = await resolveDb();
       return db.collection(HEAD_TEST_RUNS_COLLECTION).replace(key, doc);
     },
 
     updateDoc: async (key, patch) => {
-      const db = await getDb();
+      const db = await resolveDb();
       return db.collection(HEAD_TEST_RUNS_COLLECTION).update(key, patch);
     },
 
     removeDoc: async (key) => {
-      const db = await getDb();
+      const db = await resolveDb();
       return db.collection(HEAD_TEST_RUNS_COLLECTION).remove(key);
     },
 
     removeRunsOfSuite: async (repoId, suiteKey) => {
-      const db = await getDb();
+      const db = await resolveDb();
       return (
         await db.query(
           `FOR d IN ${HEAD_TEST_RUNS_COLLECTION} FILTER d.repo_id == @rid && d.suite_key == @k && d.kind == 'run' REMOVE d IN ${HEAD_TEST_RUNS_COLLECTION} RETURN OLD`,
@@ -87,7 +86,7 @@ function createHeadSuiteStore({ getDb, logger }) {
     },
 
     countSuites: async (repoId) => {
-      const db = await getDb();
+      const db = await resolveDb();
       const countRows = await (
         await db.query(
           `FOR d IN ${HEAD_TEST_RUNS_COLLECTION} FILTER d.repo_id == @rid && d.kind == 'suite' COLLECT WITH COUNT INTO n RETURN n`,
@@ -98,7 +97,7 @@ function createHeadSuiteStore({ getDb, logger }) {
     },
 
     siblingContext: async (underTestId, { repoIds, cap } = {}) => {
-      const db = await getDb();
+      const db = await resolveDb();
       const scoped = Array.isArray(repoIds) ? repoIds : null;
       const bindVars = { me: underTestId, cap };
       if (scoped) bindVars.ids = scoped;
@@ -114,7 +113,7 @@ function createHeadSuiteStore({ getDb, logger }) {
     },
 
     probeTopK: async (graphName, emb, k, { withFileIds = false } = {}) => {
-      const db = await getDb();
+      const db = await resolveDb();
       return (
         await db.query(
           `FOR c IN \`${graphName}_SOURCE\` ` +
@@ -129,7 +128,7 @@ function createHeadSuiteStore({ getDb, logger }) {
     },
 
     fileNames: async (fileIds) => {
-      const db = await getDb();
+      const db = await resolveDb();
       return (
         await db.query('FOR f IN files FILTER f._id IN @ids RETURN { id: f._id, name: f.file_name }', {
           ids: fileIds
@@ -138,10 +137,10 @@ function createHeadSuiteStore({ getDb, logger }) {
     },
 
     latestRunOfSuite: async (repoId, suiteKey) => {
-      const db = await getDb();
+      const db = await resolveDb();
       const rows = await (
         await db.query(
-          'FOR r IN okf_head_test_runs FILTER r.repo_id == @k && r.suite_key == @s && r.kind == "run" ' +
+          `FOR r IN ${HEAD_TEST_RUNS_COLLECTION} FILTER r.repo_id == @k && r.suite_key == @s && r.kind == "run" ` +
             'SORT r.created_at DESC LIMIT 1 RETURN r',
           { k: repoId, s: suiteKey }
         )
@@ -150,10 +149,10 @@ function createHeadSuiteStore({ getDb, logger }) {
     },
 
     suiteHasRun: async (repoId, suiteKey) => {
-      const db = await getDb();
+      const db = await resolveDb();
       const runs = await (
         await db.query(
-          'FOR r IN okf_head_test_runs FILTER r.repo_id == @k && r.suite_key == @s && r.kind == "run" ' +
+          `FOR r IN ${HEAD_TEST_RUNS_COLLECTION} FILTER r.repo_id == @k && r.suite_key == @s && r.kind == "run" ` +
             'SORT r.created_at DESC LIMIT 1 RETURN r._key',
           { k: repoId, s: suiteKey }
         )
@@ -162,10 +161,10 @@ function createHeadSuiteStore({ getDb, logger }) {
     },
 
     latestRunOfRepo: async (repoId) => {
-      const db = await getDb();
+      const db = await resolveDb();
       const rows = await (
         await db.query(
-          'FOR r IN okf_head_test_runs FILTER r.repo_id == @k && r.kind == "run" SORT r.created_at DESC LIMIT 1 RETURN r._key',
+          `FOR r IN ${HEAD_TEST_RUNS_COLLECTION} FILTER r.repo_id == @k && r.kind == "run" SORT r.created_at DESC LIMIT 1 RETURN r._key`,
           { k: repoId }
         )
       ).all();
@@ -173,17 +172,17 @@ function createHeadSuiteStore({ getDb, logger }) {
     },
 
     recentRuns: async (repoId, limit) => {
-      const db = await getDb();
+      const db = await resolveDb();
       return (
         await db.query(
-          'FOR r IN okf_head_test_runs FILTER r.repo_id == @k && r.kind == "run" SORT r.created_at DESC LIMIT @n RETURN r',
+          `FOR r IN ${HEAD_TEST_RUNS_COLLECTION} FILTER r.repo_id == @k && r.kind == "run" SORT r.created_at DESC LIMIT @n RETURN r`,
           { k: repoId, n: limit }
         )
       ).all();
     },
 
     listRuns: async (repoId, kind, limit) => {
-      const db = await getDb();
+      const db = await resolveDb();
       // Bind @kind ONLY when the filter clause is present — Arango rejects
       // unused bind parameters (caught live by the MR-B smoke: kind=all 500'd
       // with "bind parameter 'kind' was not declared in the query").
@@ -218,14 +217,12 @@ function createHeadSuiteStore({ getDb, logger }) {
     },
 
     familyRun: async (repoId, runKey, tag) => {
-      const db = await getDb();
+      const db = await resolveDb();
       const rows = await (
         await db.query(
           runKey
-            ? 'FOR r IN okf_head_test_runs FILTER r._key == @rk && r.kind == "run" /* ' + tag + '-named-run */ RETURN r'
-            : 'FOR r IN okf_head_test_runs FILTER r.repo_id == @k && r.kind == "run" /* ' +
-                tag +
-                '-latest-run */ SORT r.created_at DESC LIMIT 1 RETURN r',
+            ? `FOR r IN ${HEAD_TEST_RUNS_COLLECTION} FILTER r._key == @rk && r.kind == "run" /* ${tag}-named-run */ RETURN r`
+            : `FOR r IN ${HEAD_TEST_RUNS_COLLECTION} FILTER r.repo_id == @k && r.kind == "run" /* ${tag}-latest-run */ SORT r.created_at DESC LIMIT 1 RETURN r`,
           runKey ? { rk: runKey } : { k: repoId }
         )
       ).all();
@@ -233,7 +230,7 @@ function createHeadSuiteStore({ getDb, logger }) {
     },
 
     runningDocs: async (kind) => {
-      const db = await getDb();
+      const db = await resolveDb();
       return (
         await db.query(
           `FOR d IN ${HEAD_TEST_RUNS_COLLECTION} FILTER d.kind == '${kind}' && d.status == 'running' RETURN d`
@@ -242,12 +239,12 @@ function createHeadSuiteStore({ getDb, logger }) {
     },
 
     leaseRefresh: async (runKey, instance, at) => {
-      const db = await getDb();
+      const db = await resolveDb();
       return db.query(LEASE_REFRESH_AQL, { key: runKey, instance, at });
     },
 
     leaseRelease: async (runKey, instance) => {
-      const db = await getDb();
+      const db = await resolveDb();
       return db.query(LEASE_RELEASE_AQL, { key: runKey, instance });
     }
   };

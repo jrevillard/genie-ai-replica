@@ -47,7 +47,7 @@
 //
 // Giant wave L17 (#2711): the head-test lab leaves services/ as a pure
 // domain factory. Everything the world owns injects at first touch
-// (#2901): the DB connection (per-op getDb), the logger, withSpan, the
+// (#2901): the store port, the logger, withSpan, the
 // frontmatter shim module (teiEmbed + the doc readers + the LLM chat —
 // call-time property access, exactly the legacy surface), the repository
 // shim module (getById — the guardSuggestions lazy require line dies, the

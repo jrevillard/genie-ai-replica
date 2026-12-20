@@ -220,7 +220,7 @@ describe('llm-curation domain factory (L15)', () => {
     peers.unshift({ id: 'me', title: 'Me' });
     const routes = [
       ['m.concept_id == @c RETURN { concept_id: m.concept_id, title: m.title, body: m.body, links: m.links }', [self]],
-      ['m.concept_id != @c SORT m.concept_id RETURN { id: m.concept_id, title: m.title }', peers]
+      ['m.concept_id != @c SORT m.concept_id LIMIT 200 RETURN { id: m.concept_id, title: m.title }', peers]
     ];
     const chat = JSON.stringify({
       links: [

@@ -8,7 +8,7 @@ const { assertPort } = require('../../domain/port-check');
 const { PORT_MEMBERS } = require('../../ports/http-client');
 
 function createFetchClient({ fetchImpl }) {
-  const port = { fetch: (...args) => fetchImpl(...args) };
+  const port = { fetch: fetchImpl };
   assertPort(port, 'http-client', PORT_MEMBERS);
   return port;
 }

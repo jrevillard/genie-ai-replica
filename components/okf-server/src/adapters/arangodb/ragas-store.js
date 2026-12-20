@@ -6,26 +6,28 @@
 
 const { PORT_MEMBERS } = require('../../ports/ragas-store');
 const { assertPort } = require('../../domain/port-check');
+const { fetchDocOrNull, createCollectionIfAbsent } = require('./absence');
 
 const COLLECTION = 'okf_head_test_runs'; // kinds: ragas_suite | ragas_run | ragas_explain
 
 function createRagasStore({ getDb, logger }) {
   let _collectionEnsured = false;
+  // Shared DB connection: cache the RESOLVED handle (not the promise), like
+  // audit-store. getConnection runs a health check on every call.
+  let _db = null;
+  async function resolveDb() {
+    if (!_db) _db = await getDb();
+    return _db;
+  }
 
   const store = {
     ensureCollection: async () => {
       if (_collectionEnsured) return;
-      const db = await getDb();
-      const existing = new Set((await db.listCollections()).map((c) => c.name));
-      if (!existing.has(COLLECTION)) {
-        try {
-          await db.createCollection(COLLECTION);
-          logger.info('ragas-suite.collection_created', { name: COLLECTION });
-        } catch (e) {
-          // head-suite-service creates the same shared collection — a cold boot
-          // can race it through the same await window. Losing that race is fine.
-          if (!/conflict|duplicate|exists/i.test(String(e && e.message))) throw e;
-        }
+      const db = await resolveDb();
+      // head-suite-store ensures the same shared collection — the create race
+      // is tolerated by the shared rule, not by a per-adapter catch.
+      if (await createCollectionIfAbsent(db, COLLECTION)) {
+        logger.info('ragas-suite.collection_created', { name: COLLECTION });
       }
       const col = db.collection(COLLECTION);
       const idx = (await col.indexes()).map((i) => i.fields.join(','));
@@ -40,34 +42,25 @@ function createRagasStore({ getDb, logger }) {
       _collectionEnsured = true;
     },
 
-    fetchDoc: async (key) => {
-      const db = await getDb();
-      try {
-        return await db.collection(COLLECTION).document(key);
-      } catch (e) {
-        const code = e && (e.errorNum || e.statusCode || e.code);
-        if (code === 404 || code === 1202 || code === 1204) return null;
-        throw e;
-      }
-    },
+    fetchDoc: async (key) => fetchDocOrNull(await resolveDb(), COLLECTION, key),
 
     saveDoc: async (doc) => {
-      const db = await getDb();
+      const db = await resolveDb();
       return db.collection(COLLECTION).save(doc);
     },
 
-    replaceDoc: async (key, doc, opts) => {
-      const db = await getDb();
-      return opts ? db.collection(COLLECTION).replace(key, doc, opts) : db.collection(COLLECTION).replace(key, doc);
+    replaceDoc: async (key, doc) => {
+      const db = await resolveDb();
+      return db.collection(COLLECTION).replace(key, doc);
     },
 
     updateDoc: async (key, patch) => {
-      const db = await getDb();
+      const db = await resolveDb();
       return db.collection(COLLECTION).update(key, patch);
     },
 
     removeSuiteDocs: async (repoId, suiteKey) => {
-      const db = await getDb();
+      const db = await resolveDb();
       const cursor = await db.query(
         `FOR d IN ${COLLECTION} FILTER d.repo_id == @rid AND d.suite_key == @sk REMOVE d IN ${COLLECTION}`,
         { rid: repoId, sk: suiteKey }
@@ -76,7 +69,7 @@ function createRagasStore({ getDb, logger }) {
     },
 
     removeRunAndExplains: async (repoId, suiteKey, runKey) => {
-      const db = await getDb();
+      const db = await resolveDb();
       const cursor = await db.query(
         `FOR d IN ${COLLECTION} FILTER d.repo_id == @rid AND d.suite_key == @sk AND (d._key == @rk OR (d.kind == 'ragas_explain' AND d.payload.run_key == @rk)) REMOVE d IN ${COLLECTION}`,
         { rid: repoId, sk: suiteKey, rk: runKey }
@@ -85,7 +78,7 @@ function createRagasStore({ getDb, logger }) {
     },
 
     listRuns: async (repoId, kinds, limit) => {
-      const db = await getDb();
+      const db = await resolveDb();
       const cursor = await db.query(
         `FOR d IN ${COLLECTION} FILTER d.repo_id == @rid AND d.kind IN @kinds ` +
           'SORT d.created_at DESC LIMIT @lim RETURN MERGE(KEEP(d, ["_key", "repo_id", "kind", "suite_key", ' +
@@ -109,7 +102,7 @@ function createRagasStore({ getDb, logger }) {
     },
 
     latestDoneRunKey: async (repoId, suiteKey) => {
-      const db = await getDb();
+      const db = await resolveDb();
       const rows = await (
         await db.query(
           `FOR d IN ${COLLECTION} FILTER d.repo_id == @rid AND d.suite_key == @sk AND d.kind == "ragas_run" AND d.status == "done" ` +
@@ -121,7 +114,7 @@ function createRagasStore({ getDb, logger }) {
     },
 
     latestExplain: async (repoId, suiteKey, runKey) => {
-      const db = await getDb();
+      const db = await resolveDb();
       const rows = await (
         await db.query(
           `FOR d IN ${COLLECTION} FILTER d.repo_id == @rid AND d.suite_key == @sk AND d.kind == "ragas_explain" AND d.payload.run_key == @rk ` +
@@ -133,7 +126,7 @@ function createRagasStore({ getDb, logger }) {
     },
 
     secondJudgeRun: async (repoId, suiteKey, runKey, parentKey) => {
-      const db = await getDb();
+      const db = await resolveDb();
       const rows = await (
         await db.query(
           `FOR d IN ${COLLECTION} FILTER d.repo_id == @rid AND d.suite_key == @sk AND d.kind == "ragas_run" ` +
@@ -146,7 +139,7 @@ function createRagasStore({ getDb, logger }) {
     },
 
     runningRuns: async () => {
-      const db = await getDb();
+      const db = await resolveDb();
       const cursor = await db.query(
         `FOR d IN ${COLLECTION} FILTER d.kind == "ragas_run" AND d.status == "running" RETURN KEEP(d, ["_key", "suite_key", "sidecar_job_id"])`
       );
@@ -154,7 +147,7 @@ function createRagasStore({ getDb, logger }) {
     },
 
     runningExplains: async () => {
-      const db = await getDb();
+      const db = await resolveDb();
       return (
         await db.query(
           `FOR d IN ${COLLECTION} FILTER d.kind == "ragas_explain" AND d.status == "running" RETURN KEEP(d, ["_key", "suite_key"])`
@@ -163,23 +156,25 @@ function createRagasStore({ getDb, logger }) {
     },
 
     graphNames: async (repoIds) => {
-      const db = await getDb();
-      const names = [];
-      for (const rid of repoIds) {
-        const rows = await (
-          await db.query(
-            'FOR m IN okf_concepts_meta FILTER m.repo_id == @rid AND m.graph_name != null ' +
-              'COLLECT g = m.graph_name RETURN g',
-            { rid }
-          )
-        ).all();
-        if (rows.length) names.push(rows[0]);
-      }
-      return names;
+      const db = await resolveDb();
+      // Independent per-repo reads: run them concurrently, keep the input order.
+      const perRepo = await Promise.all(
+        repoIds.map(async (rid) => {
+          const rows = await (
+            await db.query(
+              'FOR m IN okf_concepts_meta FILTER m.repo_id == @rid AND m.graph_name != null ' +
+                'COLLECT g = m.graph_name RETURN g',
+              { rid }
+            )
+          ).all();
+          return rows.length ? rows[0] : null;
+        })
+      );
+      return perRepo.filter((n) => n !== null);
     },
 
     corpusChunkCount: async (graph) => {
-      const db = await getDb();
+      const db = await resolveDb();
       const countRows = await (
         await db.query(`FOR c IN \`${graph}_SOURCE\` FILTER c.text != null COLLECT WITH COUNT INTO n RETURN n`)
       ).all();
@@ -187,14 +182,14 @@ function createRagasStore({ getDb, logger }) {
     },
 
     corpusChunkKeys: async (graph) => {
-      const db = await getDb();
+      const db = await resolveDb();
       return (
         await (await db.query(`FOR c IN \`${graph}_SOURCE\` FILTER c.text != null SORT c._key RETURN c._key`)).all()
       ).map(String);
     },
 
     corpusChunks: async (graph, limit) => {
-      const db = await getDb();
+      const db = await resolveDb();
       return (
         await db.query(
           `FOR c IN \`${graph}_SOURCE\` FILTER c.text != null SORT c._key LIMIT @lim ` +
@@ -205,7 +200,7 @@ function createRagasStore({ getDb, logger }) {
     },
 
     corpusChunksByKeys: async (graph, keys) => {
-      const db = await getDb();
+      const db = await resolveDb();
       return (
         await db.query(
           `FOR c IN \`${graph}_SOURCE\` FILTER c._key IN @keys SORT c._key RETURN { key: c._key, text: c.text }`,
@@ -215,7 +210,7 @@ function createRagasStore({ getDb, logger }) {
     },
 
     retrieveTopK: async (graph, emb, k) => {
-      const db = await getDb();
+      const db = await resolveDb();
       const cursor = await db.query(
         `FOR c IN \`${graph}_SOURCE\` ` +
           'LET s = APPROX_NEAR_COSINE(c.embedding, @emb) ' +
@@ -227,7 +222,7 @@ function createRagasStore({ getDb, logger }) {
     },
 
     containmentChunks: async (graph, probes, max) => {
-      const db = await getDb();
+      const db = await resolveDb();
       return (
         await db.query(
           `FOR c IN \`${graph}_SOURCE\` ` +
@@ -242,7 +237,7 @@ function createRagasStore({ getDb, logger }) {
     },
 
     rankProbeRows: async (graph, emb, limit) => {
-      const db = await getDb();
+      const db = await resolveDb();
       return (
         await db.query(
           `FOR c IN \`${graph}_SOURCE\` ` +

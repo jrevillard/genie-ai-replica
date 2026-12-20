@@ -18,7 +18,6 @@
 /** Take the DB connection up front, so a CONNECTION failure propagates RAW
  * from the start (the legacy shape) instead of being wrapped by a caller.
  * Throws on a real fault. */
-// probeConnection()
 
 /** Write the conversion record and hand back the record it REPLACED (the
  * AQL RETURN OLD snapshot a refused start restores). Null when there was

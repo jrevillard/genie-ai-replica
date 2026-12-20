@@ -47,7 +47,7 @@
 //
 // Giant wave L16 (#2711): the lifecycle state machine leaves services/ as a
 // pure domain factory. Everything the world owns injects at first touch
-// (#2901): the DB connection (per-op getDb), the logger, withSpan, the
+// (#2901): the store port, the logger, withSpan, the
 // absence pair (the L13 factory view), both clocks (nowIso for luxon R1,
 // now for the Date.now sites), the env-int policy, and every sibling
 // service shim. The three

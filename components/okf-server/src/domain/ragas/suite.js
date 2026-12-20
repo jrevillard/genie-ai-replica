@@ -1011,7 +1011,7 @@ function createRagasSuite({
     const docs = [];
     const coverage = [];
     for (const rid of repoIds) {
-      for (const g of await graphNamesFor([rid])) {
+      for (const g of await store.graphNames([rid])) {
         const total = await store.corpusChunkCount(g);
         if (!total) continue;
         let rows;
@@ -1039,10 +1039,6 @@ function createRagasSuite({
       }
     }
     return { docs, coverage };
-  }
-
-  async function graphNamesFor(repoIds) {
-    return store.graphNames(repoIds);
   }
 
   const genInFlight = new AsyncJobGate(); // repo_id -> suite_key (#78664: one gate, the F12 race fixed in one place)
@@ -2453,7 +2449,7 @@ function createRagasSuite({
       // silently dropped.
       const skippedEntryIndexes = new Set(pairingResult.skipped_rows.map((r) => r.index));
       const carrierGraphNames = carrier && carrier.graph_names ? carrier.graph_names : null;
-      const graphNames = serveGraphNames(carrier, await graphNamesFor(repoIds));
+      const graphNames = serveGraphNames(carrier, await store.graphNames(repoIds));
       // #2274 — an empty serving set over a run that HAS questions is the
       // pre-ingestion state: the run is RECORDED, every question skips with
       // pool_evaporated and its remedy, and nothing is attempted (retrieval
@@ -3429,7 +3425,9 @@ function createRagasSuite({
     await store.ensureCollection();
     await loadSuite(repoId, suiteKey);
     const runKey =
-      typeof payload.run_key === 'string' && payload.run_key ? payload.run_key : await latestRunKey(repoId, suiteKey);
+      typeof payload.run_key === 'string' && payload.run_key
+        ? payload.run_key
+        : await store.latestDoneRunKey(repoId, suiteKey);
     if (!runKey) {
       const err = new Error('no run to explain — run the suite first');
       err.code = 'NO_RUN';
@@ -3505,10 +3503,6 @@ function createRagasSuite({
     return { run_key: runKey, explain_key: explainKey, done };
   }
 
-  async function latestRunKey(repoId, suiteKey) {
-    return store.latestDoneRunKey(repoId, suiteKey);
-  }
-
   async function getExplainFailures(repoId, suiteKey, runKey) {
     await store.ensureCollection();
     const inflight = explainInFlight.get(suiteKey);
@@ -3527,9 +3521,8 @@ function createRagasSuite({
           : null
       };
     }
-    const latest = await store.latestExplain(repoId, suiteKey, runKey);
-    const rows = latest ? [latest] : [];
-    if (!rows.length) {
+    const doc = await store.latestExplain(repoId, suiteKey, runKey);
+    if (!doc) {
       const err = new Error(`no explain found for run ${runKey}`);
       err.code = 'EXPLAIN_NOT_FOUND';
       err.status = 404;
@@ -3539,7 +3532,6 @@ function createRagasSuite({
     // placeholder save and completion) must not read as a healthy poll
     // forever: past the horizon it is honestly FAILED, and the panel's poll
     // renders the interruption instead of an empty advisor.
-    const doc = rows[0];
     if (doc.status === 'running') {
       const ageMs = nowMs() - Date.parse(doc.created_at || '');
       if (Number.isFinite(ageMs) && ageMs > EXPLAIN_STALE_MS) {
@@ -4641,7 +4633,7 @@ function createRagasSuite({
       Array.isArray(runDoc.payload.fidelity.retrieval.graphs) &&
       runDoc.payload.fidelity.retrieval.graphs.length
         ? runDoc.payload.fidelity.retrieval.graphs
-        : null) || (await graphNamesFor(suite.repo_ids || [suite.repo_id]));
+        : null) || (await store.graphNames(suite.repo_ids || [suite.repo_id]));
 
     const evidence = await ragasAttributionService.collectEvidence({ rows: failing, graphs });
     if (evidence.truncated) {
@@ -5391,7 +5383,7 @@ function createRagasSuite({
         throw err;
       }
       const repoIds = suite.repo_ids && suite.repo_ids.length ? suite.repo_ids : [repoId];
-      const graphNames = await graphNamesFor(repoIds);
+      const graphNames = await store.graphNames(repoIds);
       const at = nowIso();
       // verdict: answerable | weak | unanswerable | error. 'error' means the
       // probe itself failed (embed/HTTP/Arango) — NEVER leave the factory

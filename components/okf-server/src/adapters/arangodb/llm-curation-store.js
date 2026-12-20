@@ -64,14 +64,12 @@ function createLlmCurationStore({ getDb }) {
     },
     conceptPeers: async (repoId, conceptId) => {
       const db = await getDb('default');
-      return (
-        await (
-          await db.query(
-            'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.concept_id != @c SORT m.concept_id RETURN { id: m.concept_id, title: m.title }',
-            { r: repoId, c: conceptId }
-          )
-        ).all()
-      ).slice(0, 200);
+      return await (
+        await db.query(
+          'FOR m IN okf_concepts_meta FILTER m.repo_id == @r AND m.concept_id != @c SORT m.concept_id LIMIT 200 RETURN { id: m.concept_id, title: m.title }',
+          { r: repoId, c: conceptId }
+        )
+      ).all();
     },
     patchConceptMeta: async (key, patch) => {
       const db = await getDb('default');

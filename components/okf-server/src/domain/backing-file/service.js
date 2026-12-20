@@ -61,7 +61,7 @@
 // I/O hand (the shared driver through the store, the doc-repo HTTP client,
 // logger, tracing) arriving by INJECTION — the domain imports nothing beyond
 // the port check. The doc-repo HTTP legs stay HERE (same convention as the
-// doc-repo client domain, MR 4a): authedAxios + the config URL are injected,
+// doc-repo client domain, MR 4a): the doc-repo HTTP client is injected,
 // and the axios error-shape classification is a pure classifier. The legacy
 // module is replaced by the wiring shim at the same path (require paths
 // stable). The retract_date clock stays legacy new Date().toISOString()

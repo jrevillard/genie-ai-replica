@@ -1095,11 +1095,10 @@ function createLifecycle({
                   status: suggestErr && suggestErr.status
                 });
                 if (
-                  suggestErr &&
+                  frontmatterService.FrontmatterError &&
+                  suggestErr instanceof frontmatterService.FrontmatterError &&
                   suggestErr.code &&
-                  Number.isInteger(suggestErr.status) &&
-                  suggestErr.status >= 400 &&
-                  suggestErr.status < 600
+                  Number.isInteger(suggestErr.status)
                 ) {
                   throw new LifecycleError(suggestErr.code, message, suggestErr.status);
                 }
@@ -1152,7 +1151,7 @@ function createLifecycle({
                   const reasonText = [...reasonCounts].map(([reason, count]) => `${reason}: ${count}`).join(', ');
                   const windowHint =
                     reasonCounts.has('window_unknown') || reasonCounts.has('window_too_small')
-                      ? ' Set DATAPREP_MAX_MODEL_LEN to the served model window (or use a model with a larger window).'
+                      ? ' Without an active model override, set DATAPREP_MAX_MODEL_LEN to the served model window (or use a model with a larger window).'
                       : '';
                   logger.warn('[OKF-PUBLISH] frontmatter validation incomplete', {
                     repo_id: repoId,

@@ -551,6 +551,18 @@ describe('publish — mint + bundle export + serving cleared', () => {
     expect(err.message).toContain('DATAPREP_MAX_MODEL_LEN');
   });
 
+  test('an upstream error carrying a code and status is still FRONTMATTER_SUGGEST_FAILED', async () => {
+    seedRepo({ lifecycle_state: 'approve', version: null });
+    mockDb.query.mockResolvedValueOnce({ all: async () => [7] }); // concept-count gate
+    const fs = require('../services/frontmatter-service');
+    fs.suggestTags.mockRejectedValueOnce(
+      Object.assign(new Error('upstream 502'), { code: 'ERR_BAD_RESPONSE', status: 502 })
+    );
+    const err = await lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' }).catch((e) => e);
+    expect(err.code).toBe('FRONTMATTER_SUGGEST_FAILED');
+    expect(err.status).toBe(503);
+  });
+
   test('a deterministic FrontmatterError from suggestTags keeps its code and status', async () => {
     seedRepo({ lifecycle_state: 'approve', version: null });
     mockDb.query.mockResolvedValueOnce({ all: async () => [7] }); // concept-count gate

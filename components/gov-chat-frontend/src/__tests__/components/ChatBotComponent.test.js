@@ -2506,7 +2506,23 @@ describe('ChatBotComponent', () => {
       expect(store.isStorableTurn(vm.openMessages[1])).toBe(false);
 
       vm.$store.commit('conversation/beginAgentResume', 'p-1');
-      expect(store.isStorableTurn(vm.openMessages[0])).toBe(true);
+      expect(store.isStorableTurn(vm.openMessages[0])).toBe(false);
+      expect(store.isStorableTurn(vm.openMessages[1])).toBe(false);
+    });
+
+    it('retrying the first turn keeps the sidebar preview and title on its question', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      vm.$store.commit('conversation/setConversationId', 'conv-1');
+      vm.$store.commit('conversation/setMessages', [
+        { sender: 'user', content: 'retry first question', isSaved: true, serverId: 'm-u' },
+        { sender: 'bot', content: '', _query: 'retry first question', isError: true, isSaved: true, serverId: 'm-b' }
+      ]);
+
+      await vm.retryAnswer(1);
+
+      expect(vm.chatPreview).toBe('retry first question');
+      expect(vm.generateChatTitle()).toBe('retry first question');
     });
 
     it('a paused turn creates no conversation and saves nothing', async () => {
@@ -2866,12 +2882,14 @@ describe('ChatBotComponent', () => {
       await flushPromises();
       expect(chatHistoryService.deleteMessage).not.toHaveBeenCalled();
 
+      mockNotificationError.mockClear();
       vm.$store.dispatch('conversation/abortStream');
       await vm.$nextTick();
       await flushPromises();
       await flushPromises();
 
       expect(chatHistoryService.deleteMessage).not.toHaveBeenCalled();
+      expect(mockNotificationError).not.toHaveBeenCalledWith(expect.stringContaining('streamingError'));
       // The abandoned paused replacement is not storable beside the stale
       // pair still on the server.
       expect(vm.openMessages[0].isError).toBe(true);

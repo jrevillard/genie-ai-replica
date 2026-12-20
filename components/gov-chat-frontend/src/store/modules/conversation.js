@@ -414,6 +414,18 @@ const mutations = {
   resetAgentActivity(st) {
     st.agentActivity = freshAgentActivity();
   },
+  clearPausedExchange(st, payload) {
+    const { target } = payload || {};
+    if (!target) return;
+    const list = st.conversations[st.openId]?.messages;
+    if (!list) return;
+    for (let i = list.indexOf(target) - 1; i >= 0; i--) {
+      if (list[i] && list[i].sender === 'user') {
+        delete list[i]._pausedExchange;
+        break;
+      }
+    }
+  },
   clearStaleHalves(st, payload) {
     const { target } = payload || {};
     if (!target) return;
@@ -507,7 +519,7 @@ const mutations = {
     // longer shows, so nothing here is reset and the open turn stays untouched.
     if (!target) return;
     delete target.agentPause;
-    clearPausedQuestion(entry.messages, target);
+    delete target.queryId;
     target.isStreaming = true;
     target.isError = false;
     target.content = '';
@@ -553,14 +565,21 @@ const mutations = {
     if (holder) {
       const stale = holder._staleHalves;
       delete holder.agentPause;
-      clearPausedQuestion(entry.messages, holder);
       // A paused in-place retry abandoned by a new send must not become a
       // storable turn beside the stale pair still on the server.
       if (Array.isArray(stale) && stale.length) {
+        clearPausedQuestion(entry.messages, holder);
         holder.isStreaming = false;
         holder.isError = true;
         holder.errorKey = 'chatbot.streamingError';
+        holder._suppressErrorNotify = true;
         markTriggeringQuestion(entry.messages, entry.messages.indexOf(holder));
+      } else {
+        // An abandoned non-retry pause stays non-storable until replaced:
+        // its question keeps the paused marker and the partial answer is
+        // marked abandoned.
+        holder._pausedAbandoned = true;
+        holder.isStreaming = false;
       }
     }
   }
@@ -617,6 +636,7 @@ export function isStorableTurn(message) {
   if (Array.isArray(message._staleHalves) && message._staleHalves.length) return false;
   if (message.agentPause) return false;
   if (message._pausedExchange) return false;
+  if (message.isStreaming || message._pausedAbandoned) return false;
   if (message.sender === 'user') return true;
   return message.sender === 'bot' && Boolean(message.queryId);
 }
@@ -837,20 +857,17 @@ function streamHandlers({ commit, state, dispatch }, targetOf, ownsConversation 
       // only now (#3000). A paused run waits — its resumed run's done
       // completes the same target later.
       const resolvedTarget = turnMessage(state, target);
-      if (
-        resolvedTarget &&
-        resolvedTarget.sender === 'bot' &&
-        Array.isArray(resolvedTarget._staleHalves) &&
-        resolvedTarget._staleHalves.length &&
-        !resolvedTarget.isError &&
-        !resolvedTarget.agentPause &&
-        data.queryId
-      ) {
+      const resolvedSuccess =
+        Boolean(
+          resolvedTarget && resolvedTarget.sender === 'bot' && !resolvedTarget.isError && !resolvedTarget.agentPause
+        ) && Boolean(data.queryId);
+      if (resolvedSuccess && Array.isArray(resolvedTarget._staleHalves) && resolvedTarget._staleHalves.length) {
         const halves = resolvedTarget._staleHalves;
         const conversationId = resolvedTarget._staleConversationId ?? state.conversations[state.openId].conversationId;
         commit('clearStaleHalves', { target: resolvedTarget });
         deleteStaleSavedHalves(halves, conversationId);
       }
+      if (resolvedSuccess) commit('clearPausedExchange', { target: resolvedTarget });
       // The answer is complete either way; only its language is affected,
       // and only the message carries that — the status stays healthy.
       commit('setLastBotProperty', ['translationFailed', Boolean(data.translationFailed), target]);
@@ -1226,7 +1243,14 @@ export const STORAGE_KEY = 'genie.conversation.v1';
 // The message-scoped transient keys the persisted payload never carries.
 // ONE list: the next message-scoped transient joins here — one entry, not
 // a second inline strip.
-const PERSISTENCE_STRIPPED_MESSAGE_KEYS = ['agentPause', '_pausedExchange', '_staleConversationId', '_restoredError'];
+const PERSISTENCE_STRIPPED_MESSAGE_KEYS = [
+  'agentPause',
+  '_pausedExchange',
+  '_pausedAbandoned',
+  '_suppressErrorNotify',
+  '_staleConversationId',
+  '_restoredError'
+];
 
 // The pause surface is transient by design (agentic-003, the reload
 // posture): the pause lives on the queries record and a paused turn's

@@ -1007,6 +1007,37 @@ describe('conversation store — agent pause', () => {
   });
 
   describe('the abandoned pause', () => {
+    it('a resumed paused turn stays non-storable until its done succeeds', async () => {
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      const messages = store.state.conversation.conversations[store.state.conversation.openId].messages;
+      store.dispatch('conversation/decideAgentPause', {
+        queryId: 'q-turn-1',
+        pauseId: 'pause-1',
+        decision: { call_index: 0, approve: true }
+      });
+      const callbacks = mockSubmitDecisionStream.mock.calls.at(-1)[3];
+      callbacks.onAccepted();
+      const holder = messages.find((m) => m.sender === 'bot');
+      expect(holder.queryId).toBeUndefined();
+      expect(holder.isStreaming).toBe(true);
+      expect(isStorableTurn(messages[0])).toBe(false);
+      expect(isStorableTurn(holder)).toBe(false);
+
+      callbacks.onDone({ queryId: 'q-resumed' });
+      expect(holder.queryId).toBe('q-resumed');
+      expect(isStorableTurn(messages[0])).toBe(true);
+      expect(isStorableTurn(holder)).toBe(true);
+    });
+
+    it('an abandoned non-retry pause stays non-storable', async () => {
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      store.commit('conversation/abandonAgentPause');
+      const messages = store.state.conversation.conversations[store.state.conversation.openId].messages;
+      expect(isStorableTurn(messages[0])).toBe(false);
+      expect(isStorableTurn(messages[1])).toBe(false);
+    });
     it('an abort abandons a pending pause', async () => {
       // Production mutation flipped red: dropping abandonAgentPause from
       // abortStream leaves the card up on a turn whose stream is dead.

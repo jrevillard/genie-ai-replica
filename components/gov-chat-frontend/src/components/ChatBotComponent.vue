@@ -973,6 +973,15 @@ const tightListRenderer = Object.assign(new Renderer(), {
 
 marked.use({ renderer: tightListRenderer });
 
+// A user question that names a conversation: a retry replacement still
+// carries its stale marker while it is in flight, so storable is not the
+// right test here; paused and failed exchanges are not history.
+function isConversationQuestion(msg) {
+  return Boolean(
+    msg && msg.sender === 'user' && !msg.isError && !msg.agentPause && !msg._pausedExchange && !msg._pausedAbandoned
+  );
+}
+
 export default {
   name: 'ChatBotComponent',
   components: {
@@ -1256,7 +1265,7 @@ export default {
 
     chatPreview() {
       // A failed exchange is never stored, so it is never the preview.
-      const userMessage = this.openMessages.find((msg) => isStorableTurn(msg) && msg.sender === 'user');
+      const userMessage = this.openMessages.find((msg) => isConversationQuestion(msg));
       if (userMessage) {
         return userMessage.content.length > 50 ? userMessage.content.substring(0, 47) + '...' : userMessage.content;
       }
@@ -1353,7 +1362,7 @@ export default {
         for (const msg of this.openMessages) {
           if (!msg || msg.sender !== 'bot' || !msg.isError || this._notifiedErrors.has(msg)) continue;
           this._notifiedErrors.add(msg);
-          if (msg._restoredError) continue;
+          if (msg._restoredError || msg._suppressErrorNotify) continue;
           // The failure's reason was chosen by the store (refused request
           // vs. dead deployment vs. server prose); the key rides on the
           // message so the notification renders in this view's locale. A
@@ -3917,7 +3926,7 @@ export default {
 
     generateChatTitle() {
       // Consistent with the preview: failed exchanges are not metadata.
-      const userMessage = this.openMessages.find((msg) => isStorableTurn(msg) && msg.sender === 'user');
+      const userMessage = this.openMessages.find((msg) => isConversationQuestion(msg));
       if (userMessage) {
         return userMessage.content.length > 20 ? userMessage.content.substring(0, 17) + '...' : userMessage.content;
       }

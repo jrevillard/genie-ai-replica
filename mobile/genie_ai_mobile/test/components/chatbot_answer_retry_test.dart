@@ -1288,6 +1288,44 @@ void main() {
   });
 
   testWidgets(
+    'an interrupted replacement is not saved beside the kept saved halves',
+    (tester) async {
+      final c1 = StreamController<Uint8List>();
+      final c2 = StreamController<Uint8List>();
+      final mock = _RestoredDeletingMockClient(
+        tree,
+        controllers: [c1, c2],
+        conversationMessages: _savedInterruptedPair,
+      );
+      final chatKey = await mount(tester, mock);
+      await chatKey.currentState!.loadConversation('conv-1');
+      await tester.pumpAndSettle();
+
+      await tapRetry(tester);
+      c1.add(
+        frames([
+          {'type': 'chunk', 'content': 'The partial replacement.'},
+          {
+            'type': 'metadata',
+            'source_documents': <dynamic>[],
+            'confidence_score': 0.5,
+            'is_grounded': true,
+            'answer_interrupted': true,
+          },
+          {'type': 'done', 'queryId': 'q-interrupted'},
+        ]),
+      );
+      await c1.close();
+      await tester.pumpAndSettle();
+
+      expect(mock.deletedPaths, isEmpty);
+      await chatKey.currentState!.saveConversation();
+      await tester.pumpAndSettle();
+      expect(mock.messageBodies, isEmpty);
+    },
+  );
+
+  testWidgets(
     'a failed non-streaming retry marks its own question, not a later one',
     (tester) async {
       final mock = _RestoredNonStreamingFailingMockClient(

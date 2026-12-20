@@ -369,6 +369,9 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     if (carried is List && carried.isNotEmpty) return false;
     if (msg['agentPause'] is Map) return false;
     if (msg['_pausedExchange'] == true) return false;
+    if (msg['isStreaming'] == true || msg['_pausedAbandoned'] == true) {
+      return false;
+    }
     return msg['role'] == 'user' || msg['queryId'] != null;
   }
 
@@ -1351,6 +1354,9 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// persisted (`wire_query`); a turn saved before that key existed
   /// re-asks its VISIBLE text, the save persists `content`.
   ///
+  /// The saved halves stay on the server as the fallback until the
+  /// replacement succeeds: a failed retry keeps them and carries them
+  /// into the next retry, and only a completed replacement deletes them.
   /// The re-ask rides the FAILED TURN'S scope: the user message carries
   /// the scope it was sent with (`_captureScope`), and the retry installs
   /// that stamp for the send, then puts the composer's own scope back
@@ -1668,6 +1674,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         messagesForApi,
         trimmedText,
         insertAt: assistantAt,
+        staleHalves: staleHalves,
       );
     } else {
       _sendNonStreaming(
@@ -1675,6 +1682,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         messagesForApi,
         trimmedText,
         insertAt: assistantAt,
+        staleHalves: staleHalves,
       );
     }
   }
@@ -1684,6 +1692,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     List<Map<String, dynamic>> messagesForApi,
     String userQuestion, {
     int? insertAt,
+    List<Map<String, dynamic>>? staleHalves,
   }) async {
     // Abandon any previous turn before starting a new one: its request is
     // aborted (not only unsubscribed) so it cannot stream into nobody.
@@ -1746,7 +1755,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
 
       if (streamedResponse == null) return;
 
-      _beginTurnStream(streamedResponse, insertAt: insertAt);
+      _beginTurnStream(
+        streamedResponse,
+        insertAt: insertAt,
+        staleHalves: staleHalves,
+      );
     } catch (e) {
       debugPrint('[SSE] Connection error: $e');
       if (!mounted) return;
@@ -1859,6 +1872,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   void _beginTurnStream(
     http.StreamedResponse streamedResponse, {
     int? insertAt,
+    List<Map<String, dynamic>>? staleHalves,
   }) async {
     String? streamQueryId;
     String accumulatedContent = '';
@@ -1929,6 +1943,8 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       'content': '',
       'timestamp': DateTime.now().toIso8601String(),
       'isSaved': false,
+      if (staleHalves != null && staleHalves.isNotEmpty)
+        '_staleHalves': staleHalves,
     };
     setState(() {
       _isStreaming = true;
@@ -2102,7 +2118,10 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
           msg['isError'] != true &&
           turnPause == null &&
           streamQueryId != null) {
-        _deleteStaleHalvesFor(_precedingUserOf(msg));
+        final precedingUser = _precedingUserOf(msg);
+        msg.remove('_staleHalves');
+        precedingUser?.remove('_pausedExchange');
+        _deleteStaleHalvesFor(precedingUser);
       }
 
       // NOTE: _activeServiceLabels is NOT cleared here. Quick Help is a
@@ -2501,9 +2520,8 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       setState(() {
         // The decided pause leaves the transcript: a paused turn never
         // joins the conversation, and the resumed run arrives as its own
-        // turn below.
-        final user = _precedingUserOf(message);
-        if (user != null) user.remove('_pausedExchange');
+        // turn below. The preceding user keeps its paused marker until
+        // the resumed run completes successfully.
         _messages.remove(message);
         _resetAgentActivityLine();
       });
@@ -2545,6 +2563,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     List<Map<String, dynamic>> messagesForApi,
     String userQuestion, {
     int? insertAt,
+    List<Map<String, dynamic>>? staleHalves,
   }) async {
     // The transcript generation this request answers: a reset or a
     // conversation load advances _loadSeq while the request is in flight,
@@ -2642,6 +2661,8 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       }
 
       final assistantMessage = {
+        if (staleHalves != null && staleHalves.isNotEmpty)
+          '_staleHalves': staleHalves,
         // The bubble handle's discriminator: the queryId when the answer
         // carries one, a generated id otherwise — a null here would make
         // the handle collide with the next id-less entry (the feedback
@@ -2693,7 +2714,10 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
 
       if (assistantMessage['isError'] != true &&
           assistantMessage['queryId'] != null) {
-        _deleteStaleHalvesFor(_precedingUserOf(assistantMessage));
+        final precedingUser = _precedingUserOf(assistantMessage);
+        assistantMessage.remove('_staleHalves');
+        precedingUser?.remove('_pausedExchange');
+        _deleteStaleHalvesFor(precedingUser);
       }
 
       if (_messages.isNotEmpty && identical(_messages.last, assistantMessage)) {

@@ -1,5 +1,5 @@
 /**
- * services/llm-curation-service.js
+ * src/domain/llm-curation/service.js
  *
  * OKF import-time curation engine — Stage-1 fix D-B (issue #980) and the
  * autocorrect PROPOSE endpoint (D-L, issue #990). David's acceptance bar:
@@ -286,7 +286,7 @@ function createLlmCuration({
    * Model-agnostic adaptivity (David 2026-10-20: "work within reason for any
    * selected model"): override-routed calls ask for thinking-disabled and a
    * starved answer gets one budget-raised retry — see
-   * services/adaptive-llm-call.js. Curation's 300-token budget was sized for
+   * src/domain/model-config/adaptive-llm-call.js. Curation's 300-token budget was sized for
    * non-reasoning models; a reasoning model gets room instead of an empty
    * JSON 502. */
   async function callVllm(messages, { timeoutMs = CURATION_TIMEOUT_MS } = {}) {
@@ -313,7 +313,7 @@ function createLlmCuration({
     }
     // No endpoint at all = the deliberate opt-out (compose ships it empty).
     if (!rawBase) throw modelCache.llmNotConfiguredError();
-    // Model-id + credential resolution, !631 policy (services/vllm-model-cache.js)
+    // Model-id + credential resolution, !631 policy (src/domain/model-config/vllm-model-cache.js)
     // — one home for the credential rule, the deployment-vs-foreign
     // classification and the precedence: a named-config base resolves its OWN
     // served model; the deployment path is pin -> /v1/models discovery ->

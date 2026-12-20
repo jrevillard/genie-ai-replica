@@ -13,11 +13,11 @@ scope grammar `okf:{tenant}:{repo}:{read|admin}`, plus the per-repo
 
 | Object | What it is | Where |
 |---|---|---|
-| **Evaluation Context** | A named, versioned, snapshot-resolved authorization principal — the union of a group's memberships, resolved through the ONE authority and FROZEN. | `services/evaluation-context-service.js` |
+| **Evaluation Context** | A named, versioned, snapshot-resolved authorization principal — the union of a group's memberships, resolved through the ONE authority and FROZEN. | `components/okf-server/src/domain/evaluation-context/service.js` |
 | **carrier** | The context's frozen set **narrowed to the CALLER**. A caller's carrier is never the context's set by default. | `carrierFor` / `narrowCarrier` |
 | **binding** | carrier + `out_set` + the two comparison hashes. What a suite minted for a context carries. | `bindingFor` |
 | **out_set** | What the caller MAY read that the context does NOT name. The abstention ("boundary") probes' source. | `bindingFor` |
-| **pairing** | The statement that a suite and a run are about the same thing. | `services/evaluation-pairing-service.js` |
+| **pairing** | The statement that a suite and a run are about the same thing. | `components/okf-server/src/domain/ragas/evaluation-pairing.js` |
 
 ## The two comparison hashes — never the context version
 
@@ -30,7 +30,7 @@ without moving the graph, so the context VERSION says nothing about comparabilit
 Both are over the MEASURED set. A context's own hash is over its FULL frozen set,
 so after a narrowing the two differ — they are named differently on purpose.
 
-## The pairing tiers (`evaluation-pairing-service.js` → `pair()`)
+## The pairing tiers (`components/okf-server/src/domain/ragas/evaluation-pairing.js` → `pair()`)
 
 | tier | condition | behaviour |
 |---|---|---|

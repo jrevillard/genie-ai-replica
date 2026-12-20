@@ -7,7 +7,7 @@
 // carried verbatim from services/graph-lifecycle-service.js).
 //
 // THE NAME GRAMMAR (versionedGraphName / workingGraphName / draftGraphName)
-// arrives INJECTED — services/slug.js stays the slug SSOT (#1190, the leaf
+// arrives INJECTED — src/domain/repository/slug.js stays the slug SSOT (#1190, the leaf
 // that keeps the bundle-export cycle from re-forming) and the shim wires the
 // three pure functions; they are the SAME module-scope functions the shim
 // exports as statics. GraphLifecycleError and the edge shapes are pure and

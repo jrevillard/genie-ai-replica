@@ -3,8 +3,12 @@
 - **Date**: 2026-12-14
 - **Status**: Approved (David, 2026-12-14 — "action these updates to the
   okf-server ... review the plans to ensure it does not break anything")
+- **Outcome (2026-12-20)**: migration complete — `src/{domain,ports,adapters,host}`
+  carry the whole service, the legacy tree is reduced to
+  `services/authz-resolver-service.js` (residual shim, tracked by #2997). The
+  branch merged; see the Outcome section at the bottom.
 - **Component**: `components/okf-server`
-- **Branch**: `refactor/okf-hexagonal` (long-lived; stacked MRs per domain)
+- **Branch**: `refactor/okf-hexagonal` (delivered in stacked MRs; merged to `main` — 2026-12-20 outcome below)
 - **Reference**: the BFF's model — spec
   `docs/superpowers/specs/2026-12-07-bff-hexagonal-refactor-design.md`
   and gate `components/gov-chat-backend/__tests__/architecture.test.js`,
@@ -27,7 +31,7 @@ libraries in product code: arangojs x7, axios x5, express x6, fs/http/https.
 | Delivery | long branch `refactor/okf-hexagonal`, stacked MRs per domain                                                                                                                                                                                                                                           |
 | Layout   | global hexagon: `src/{domain,ports,adapters,host}`                                                                                                                                                                                                                                                     |
 | Interior | onion/DDD: use cases, domain model, domain services                                                                                                                                                                                                                                                    |
-| Gate     | the BFF's `architecture.test.js` carried over AS-IS (rules C1, R1, C2, C3, C4 + H1 + the dynamic-require ratchet); three deltas: the header comment, the seeded `LEGACY_ALLOWLIST`, and the dropped final-state `walk(src)` assertion (src/ carries no .js until the first slice — commented in place) |
+| Gate     | `__tests__/architecture.test.js`, seeded from the BFF's gate and evolved past it: AST scan (acorn) over `require`/`import`/re-export/literal `import()` with string-escape decoding; rules C1, R1, C2, C3, C3-P (adapter packages), C4 (host out-of-src), H1 (composition roots only + absolute specifiers), S1 (services→barrel), dynamic-loader detection, `PORT_MEMBERS` single-homing, symlink ban; domain-purity ratchets D-ENV, D-DB, D-NET, D-CLOCK, D-RANDOM, D-TIMER, D-CONSOLE. Ratchets are equality-pinned per file and shrink-only (#3008) |
 | Ports    | one port per business need, owned by the consuming domain; `assertPort` (`src/domain/port-check.js`) at construction                                                                                                                                                                                   |
 | CQRS bus | not in v1                                                                                                                                                                                                                                                                                              |
 
@@ -110,3 +114,17 @@ names its exact moves.
 
 Each MR branches from the previous one, is reviewed on its slice diff, and
 merges only with a green pipeline.
+
+## Outcome (2026-12-20)
+
+- Delivered: every legacy module moved into `src/{domain,ports,adapters,host}`;
+  entry point `src/host/main.js`; composition barrel `src/host/composition.js`.
+  `LEGACY_ALLOWLIST` holds only `services` — the single surviving shim is
+  `services/authz-resolver-service.js` (pinned in the gate's
+  `KNOWN_HOST_LEGACY_IMPORTS` and `S1` edge list; tracked by #2997).
+- The gate was hardened after the migration (#3008): AST-based scan, the
+  bypass vectors closed, and the domain-purity rules D-* added with
+  equality-pinned ratchets (#3009/#3010 shrink the remaining debt).
+- Open follow-ups: #3009 (domain DB access behind store ports), #3010
+  (transports, clocks, classifier, port asserts), #3011 (composition barrel
+  cleanup), #3012 (docs), #2997 (authz-resolver port).

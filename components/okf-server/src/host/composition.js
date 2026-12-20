@@ -1,17 +1,16 @@
 'use strict';
 
-// The COMPOSITION BARREL (dissolution wave D1, #2711) — the access
-// surface's per-process composition. It requires the SURVIVING SHIMS (the
-// composed singletons the proxies guarantee) and composes fresh ONLY what
-// has no other consumer (the holders cache — composed LAZILY, a memoized
-// build on first access, the same shape every shim at services/ carries: a
-// composition would run assertPort before a consumer's jest.mock lands). This
-// is the seam the later
-// dissolution batches flow through: each batch flips this file's internals
-// from shim-requires to fresh domain compositions as the wires around it
-// dissolve, without touching the controllers again. D2 (the ceiling surface)
-// is the first batch that composed with NO new services edge of its own: the
-// mirror, the window and the ceiling all build from their domain factories.
+// The COMPOSITION BARREL (#2711) — the per-process composition surface the
+// host consumes. Every getter composes its domain service(s) from the domain
+// factories and wires the adapters here (H1: only main.js and this file may
+// require src/adapters) with the injected world (db driver, logger,
+// withSpan, config, clock/uuid). Getters are memoized and build lazily on
+// first access: a composition would run assertPort before a consumer's
+// jest.mock lands.
+//
+// The one surviving legacy edge is services/authz-resolver-service.js,
+// pinned in the architecture gate's KNOWN_HOST_LEGACY_IMPORTS (#2997
+// dissolves it).
 //
 // SINGLE-INSTANCE RULE: the per-process states live HERE, single-homed —
 // producer's content-claim registry (#1744, module-private to the barrel)
@@ -25,13 +24,8 @@ const { parsePositiveInt } = require('../../shared-lib/validation-utils');
 const { createBudgetMirror } = require('../domain/concept-ceiling/budget-mirror');
 const { createConceptCeiling } = require('../domain/concept-ceiling/service');
 const { createLlmWindowService } = require('../domain/model-config/llm-window-service');
-// The five surviving ACCESS shims (D1) require lazily, inside the factories
-// that consume them — see the load-hygiene note above. Each is a lazy Proxy
-// itself, so requiring it at factory-call time is the same first-touch
-// moment the legacy wiring had.
-// D4 (#2711): the repository surface's shims — same lazy-accessor doctrine.
-// Each is a lazy Proxy itself; requiring it at factory-call time is the
-// same first-touch moment the legacy wiring had.
+// Modules a factory consumes are required lazily inside the factory (first
+// touch), never at barrel load: a consumer's jest.mock binds at call time.
 // ── D5b fresh compositions (the wave-1 wires) ────────────────────────────
 // head-suite: the domain factories' closure state (in-flight Maps, cancel
 // sets, AsyncJobGate) makes ONE instance per process load-bearing; the lease

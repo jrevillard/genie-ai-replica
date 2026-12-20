@@ -86,7 +86,7 @@ function harvestAuthedAxiosCallSites(dir, acc = []) {
 
 const callSites = harvestAuthedAxiosCallSites(ROOT);
 // docRepoUrl() is the domain's injected thunk for the same origin:
-// services/pii-service.js wires it to src/host/config's
+// src/host/composition.js (the piiService wiring) binds it to src/host/config's
 // documentRepository.url. The runtime guard (assertAllowedUrl) still
 // rejects any origin that is not the configured pair.
 const BASE_MARKERS = ['${config.documentRepository.url}', '${config.dataprep.url}', '${docRepoUrl()}'];

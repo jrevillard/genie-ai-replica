@@ -864,7 +864,7 @@ describe('guardSuggestions measured impacts (#2337 WI-6 — recovers N / silence
 
 describe('gate v2 knobs are env-tunable', () => {
   // #2061 phase 1b: the knobs are resolved PER RUN through the ONE shared
-  // loader (services/route-knobs.js) — NOT captured at module load. A
+  // loader (src/host/composition.js routeKnobsService) — NOT captured at module load. A
   // production retune therefore takes effect on the next run with no
   // service restart, and the run record carries the values it was scored
   // under. These tests still load their own instance so a value set here

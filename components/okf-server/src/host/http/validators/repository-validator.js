@@ -12,7 +12,7 @@ const aclSchema = Joi.object({
   required_scopes: Joi.array().items(Joi.string()).optional(),
   sensitivity: Joi.string().optional(),
   // Story 6-1c: opt-in per-repo restriction. Absent/false on every historical
-  // repo — enforcement (access-control-service) only consults required_scopes
+  // repo — enforcement (src/domain/access/acl-gate.js + scope-authz.js) only consults required_scopes
   // when true, so default-open keeps working for unrestricted repos.
   restricted: Joi.boolean().optional()
 });

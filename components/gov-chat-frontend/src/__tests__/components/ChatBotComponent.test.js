@@ -2389,7 +2389,7 @@ describe('ChatBotComponent', () => {
       wrapper.unmount();
     });
 
-    it('a retry deletes the saved halves of the failed turn from the server (#2983)', async () => {
+    it('a retry deletes the saved halves of the failed turn from the server once the replacement completes (#2983)', async () => {
       const wrapper = createChatBotWrapper();
       const vm = wrapper.vm;
       const chatHistoryService = require('../../services/chatHistoryService');
@@ -2402,12 +2402,62 @@ describe('ChatBotComponent', () => {
       ]);
 
       await vm.retryAnswer(1);
-      // The deletions are chained (never concurrent), so the second one
-      // settles a microtask after the first.
+      // The replacement stream has not settled yet: the saved halves stay
+      // the fallback until it succeeds.
+      expect(chatHistoryService.deleteMessage).not.toHaveBeenCalled();
+      capturedCallbacks.onDone({ queryId: 'q-2' });
+      await flushPromises();
       await flushPromises();
 
       // Both saved halves are stale after the retry: a reload would
       // otherwise bring the dead pair back beside the new answer.
+      expect(chatHistoryService.deleteMessage).toHaveBeenCalledWith('conv-1', 'm-u');
+      expect(chatHistoryService.deleteMessage).toHaveBeenCalledWith('conv-1', 'm-b');
+    });
+
+    it('a retry whose replacement stream fails keeps the saved halves on the server (#3000)', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      const chatHistoryService = require('../../services/chatHistoryService');
+      chatHistoryService.deleteMessage.mockClear().mockResolvedValue({ deleted: true });
+
+      vm.$store.commit('conversation/setConversationId', 'conv-1');
+      vm.$store.commit('conversation/setMessages', [
+        { sender: 'user', content: 'saved question', isSaved: true, serverId: 'm-u' },
+        { sender: 'bot', content: '', _query: 'saved question', isError: true, isSaved: true, serverId: 'm-b' }
+      ]);
+
+      await vm.retryAnswer(1);
+      capturedCallbacks.onError(new Error('boom'));
+      await flushPromises();
+
+      // The old saved pair is the honest fallback: nothing was deleted.
+      expect(chatHistoryService.deleteMessage).not.toHaveBeenCalled();
+    });
+
+    it('a later retry of the failed replacement still deletes the original saved halves (#3000)', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      const chatHistoryService = require('../../services/chatHistoryService');
+      chatHistoryService.deleteMessage.mockClear().mockResolvedValue({ deleted: true });
+
+      vm.$store.commit('conversation/setConversationId', 'conv-1');
+      vm.$store.commit('conversation/setMessages', [
+        { sender: 'user', content: 'saved question', isSaved: true, serverId: 'm-u' },
+        { sender: 'bot', content: '', _query: 'saved question', isError: true, isSaved: true, serverId: 'm-b' }
+      ]);
+
+      await vm.retryAnswer(1);
+      capturedCallbacks.onError(new Error('boom'));
+      await flushPromises();
+      expect(chatHistoryService.deleteMessage).not.toHaveBeenCalled();
+
+      const failedIndex = vm.openMessages.findIndex((m) => m.sender === 'bot' && m.isError);
+      await vm.retryAnswer(failedIndex);
+      capturedCallbacks.onDone({ queryId: 'q-3' });
+      await flushPromises();
+      await flushPromises();
+
       expect(chatHistoryService.deleteMessage).toHaveBeenCalledWith('conv-1', 'm-u');
       expect(chatHistoryService.deleteMessage).toHaveBeenCalledWith('conv-1', 'm-b');
     });
@@ -2434,6 +2484,8 @@ describe('ChatBotComponent', () => {
       ]);
 
       await vm.retryAnswer(1);
+      capturedCallbacks.onDone({ queryId: 'q-2' });
+      await flushPromises();
       await flushPromises();
 
       // The second delete waits for the first: two concurrent writers of the
@@ -2447,6 +2499,62 @@ describe('ChatBotComponent', () => {
       await flushPromises();
       expect(chatHistoryService.deleteMessage).toHaveBeenCalledTimes(2);
       expect(chatHistoryService.deleteMessage).toHaveBeenLastCalledWith('conv-1', 'm-b');
+    });
+
+    it('a retry inserts the replacement at the failed turn position (#3001)', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      const failedBot = {
+        sender: 'bot',
+        content: '',
+        _query: 'failed question',
+        isError: true
+      };
+      vm.$store.commit('conversation/setMessages', [
+        { sender: 'user', content: 'first question' },
+        { sender: 'bot', content: 'first answer', queryId: 'q-1' },
+        { sender: 'user', content: 'failed question' },
+        failedBot,
+        { sender: 'user', content: 'later question' },
+        { sender: 'bot', content: 'later answer', queryId: 'q-3' }
+      ]);
+
+      await vm.retryAnswer(3);
+
+      expect(vm.openMessages.map((m) => m.sender)).toEqual(['user', 'bot', 'user', 'bot', 'user', 'bot']);
+      expect(vm.openMessages[2].content).toBe('failed question');
+      expect(vm.openMessages[3]).not.toBe(failedBot);
+      expect(vm.openMessages[4].content).toBe('later question');
+      expect(vm.openMessages[5].content).toBe('later answer');
+
+      // The stream writes to the inserted placeholder, not to the later
+      // turn that stays at the tail.
+      capturedCallbacks.onChunk('new answer');
+      expect(vm.openMessages[3].content).toBe('new answer');
+      expect(vm.openMessages[5].content).toBe('later answer');
+      capturedCallbacks.onDone({ queryId: 'q-2' });
+      await vm.$nextTick();
+      expect(vm.openMessages[3].isStreaming).toBe(false);
+      expect(vm.openMessages[3].queryId).toBe('q-2');
+      expect(vm.$store.state.conversation.conversations.open.isStreaming).toBe(false);
+    });
+
+    it('a restored interrupted turn scans back for the user question past assistant rows (#3001)', async () => {
+      const wrapper = createChatBotWrapper();
+      const vm = wrapper.vm;
+      vm.$store.commit('conversation/setMessages', [
+        { sender: 'user', content: 'restored question' },
+        { sender: 'bot', content: 'assistant row', queryId: 'q-old' },
+        { sender: 'bot', content: '', isError: true, errorKey: 'chatbot.streamingError' }
+      ]);
+
+      await vm.retryAnswer(2);
+
+      expect(mockSubmitQueryStream).toHaveBeenCalledTimes(1);
+      expect(capturedQueryData.userQuestion).toBe('restored question');
+      expect(vm.openMessages.map((m) => m.sender)).toEqual(['user', 'bot']);
+      expect(vm.openMessages[0].content).toBe('restored question');
+      expect(vm.openMessages[1].isError).toBeFalsy();
     });
 
     it('an unexpected send error restores the failed pair', async () => {
@@ -2544,10 +2652,13 @@ describe('ChatBotComponent', () => {
       mockSubmitQueryStream.mockClear();
 
       await vm.retryAnswer(1);
-      await flushPromises();
-
       // The stale pair is the honest fallback: the question still goes out.
       expect(mockSubmitQueryStream).toHaveBeenCalledTimes(1);
+      capturedCallbacks.onDone({ queryId: 'q-2' });
+      await flushPromises();
+      await flushPromises();
+
+      expect(chatHistoryService.deleteMessage).toHaveBeenCalled();
     });
 
     it('marks a Quick Help button broken when a declared label left the hierarchy', () => {

@@ -2963,7 +2963,10 @@ export default {
 
     // The one send pathway: takes the query text (and what the user saw, for
     // the dual-prompt case) and runs it. The composer and the retry share it.
-    async sendMessageFromText(content, displayText = content) {
+    // A retry inserts its replacement pair at the failed turn's position
+    // instead of appending at the tail; `staleHalves` are the saved halves
+    // the retry is keeping server-side until this replacement succeeds.
+    async sendMessageFromText(content, displayText = content, options = {}) {
       if (!content) return;
       // A restore in flight owns the transcript: a send would go out with
       // the cleared scope and be replaced when the restored messages land.
@@ -3035,7 +3038,9 @@ export default {
       // newer one (its decision stays bindable to its own message).
       this.$store.dispatch('conversation/abortStream', { keepPause: true });
 
-      this.$store.commit('conversation/appendUserMessage', {
+      const insertAt = Number.isInteger(options.insertAt) ? options.insertAt : null;
+      const staleHalves = Array.isArray(options.staleHalves) ? options.staleHalves : [];
+      const userMessage = {
         sender: 'user',
         content: messageForDisplay,
         timestamp: new Date().toISOString(),
@@ -3044,18 +3049,10 @@ export default {
         // itself: a retry re-asks with the failed turn's scope, not with
         // whatever the composer carries when the user clicks Retry.
         _scope: this.captureScope()
-      });
-
-      this.newMessage = '';
-      this.showQuickHelp = false;
-      this.isLoading = false;
-      // Clear hidden prompt after use
-      this.hiddenPromptForNextMessage = null;
-      this.hiddenPromptForText = null;
-
+      };
       // Placeholder bot message for streaming content; the outgoing query
       // text stays on the message so a failed turn can retry itself.
-      this.$store.commit('conversation/appendBotMessage', {
+      const botMessage = {
         sender: 'bot',
         content: '',
         // Only a hidden-prompt turn carries _query — the wire text the
@@ -3067,13 +3064,30 @@ export default {
         metadata: {},
         isStreaming: true,
         translationFailed: false
-      });
+      };
+      if (staleHalves.length) botMessage._staleHalves = staleHalves;
+      if (insertAt !== null) {
+        this.$store.commit('conversation/insertMessages', [insertAt, [userMessage, botMessage]]);
+      } else {
+        this.$store.commit('conversation/appendUserMessage', userMessage);
+        this.$store.commit('conversation/appendBotMessage', botMessage);
+      }
+
+      this.newMessage = '';
+      this.showQuickHelp = false;
+      this.isLoading = false;
+      // Clear hidden prompt after use
+      this.hiddenPromptForNextMessage = null;
+      this.hiddenPromptForText = null;
 
       if (contextOption === 'conversation-with-labels') {
         // Storable turns only: streaming placeholders are UI stubs, and
         // a synthesized greeting (no queryId) or a failed exchange never
         // delivered model output — none of it enters the model's context.
-        const baseMessages = this.openMessages
+        // A retry inserts at the failed turn's position: its context ends
+        // at the re-asked question, never carrying the later turns.
+        const historyMessages = insertAt !== null ? this.openMessages.slice(0, insertAt + 1) : this.openMessages;
+        const baseMessages = historyMessages
           .filter((msg) => msg && !msg.isStreaming && isStorableTurn(msg))
           .map((msg) => ({
             role: msg.sender === 'user' ? 'user' : 'assistant',
@@ -3114,11 +3128,17 @@ export default {
         };
       }
 
-      this.$store.dispatch('conversation/sendStream', queryData);
+      const streamTarget = insertAt !== null ? this.openMessages[insertAt + 1] : undefined;
+      if (streamTarget) {
+        this.$store.dispatch('conversation/sendStream', { queryData, target: streamTarget });
+      } else {
+        this.$store.dispatch('conversation/sendStream', queryData);
+      }
       this.scrollToBottom();
       if (this.currentChatId) {
         this.updateChatInHistory();
       }
+      return streamTarget;
     },
 
     openFeedbackDialog(index) {
@@ -3175,17 +3195,26 @@ export default {
     async retryAnswer(index) {
       const msg = this.openMessages[index];
       // The failed turn is its question plus the failed answer — replaced,
-      // not stacked. The visible text lives on the user turn being dropped.
-      const before = this.openMessages[index - 1];
-      const dropUser = before && before.sender === 'user';
+      // not stacked. Scan backward for the nearest user turn (the mobile
+      // twin's loop): a restored transcript may carry other assistant rows
+      // between the question and the interrupted marker.
+      let userIndex = -1;
+      for (let i = index - 1; i >= 0; i--) {
+        if (this.openMessages[i]?.sender === 'user') {
+          userIndex = i;
+          break;
+        }
+      }
+      const dropUser = userIndex >= 0;
+      const userMessage = dropUser ? this.openMessages[userIndex] : null;
       // A restored turn carries no _query: a hidden-prompt turn persisted
       // its wire query in the answer metadata, and an older or ordinary
       // save re-asks the preceding user message's content (the mobile
       // twin's fallback).
       const savedWire = msg.metadata?.wire_query;
       const wireQuery = typeof savedWire === 'string' && savedWire.trim() ? savedWire : undefined;
-      const q = msg._query ?? wireQuery ?? (dropUser ? before.content : undefined);
-      const display = dropUser ? before.content : q;
+      const q = msg._query ?? wireQuery ?? (dropUser ? userMessage.content : undefined);
+      const display = dropUser ? userMessage.content : q;
       // The question's own scope, stamped at send time, is what the re-ask
       // must ride: the composer may have moved on since the failure (a
       // sidebar selection, a restored transcript), and a retry answered
@@ -3193,9 +3222,24 @@ export default {
       // restored transcript) keeps the composer's scope. The send is
       // awaited: the borrow lasts exactly as long as it reads the scope,
       // and the composer's own state is handed back whatever the send does.
-      const scope = dropUser ? before._scope : null;
-      const start = dropUser ? index - 1 : index;
-      const removed = dropUser ? [before, msg] : [msg];
+      const scope = dropUser ? userMessage._scope : null;
+      const start = dropUser ? userIndex : index;
+      const removed = dropUser ? this.openMessages.slice(start, index + 1) : [msg];
+      // The saved halves stay on the server until the replacement succeeds:
+      // a failed re-ask keeps them as the honest fallback. A previous failed
+      // retry carries the halves it could not delete yet.
+      const savedHalves = [];
+      const seenIds = new Set();
+      const collectHalf = (half) => {
+        if (!half || half.isSaved !== true || !half.serverId || seenIds.has(half.serverId)) return;
+        seenIds.add(half.serverId);
+        savedHalves.push(half);
+      };
+      for (const half of removed) {
+        collectHalf(half);
+        for (const carried of half._staleHalves || []) collectHalf(carried);
+      }
+      const conversationId = this.conversationId;
       // Nothing is borrowed when the turn carries no stamp: no snapshot, no
       // restore commit.
       const previous = scope ? this.captureScope() : null;
@@ -3206,8 +3250,9 @@ export default {
       // the failed turn goes back (and nothing saved was deleted). Same
       // contract as the mobile twin's retry.
       let sent = false;
+      let replacement;
       try {
-        await this.sendMessageFromText(q, display);
+        replacement = await this.sendMessageFromText(q, display, { insertAt: start, staleHalves: savedHalves });
         sent = this.openMessages.length !== afterSplice;
       } finally {
         if (previous) this.installScope(previous);
@@ -3216,7 +3261,36 @@ export default {
         if (!sent && this.openMessages.length === afterSplice) this.restoreTurn(start, removed);
       }
       if (!sent) return;
-      this.deleteSavedHalves(removed);
+      if (savedHalves.length) {
+        this.deleteSavedHalvesWhenReplacementSucceeds(conversationId, replacement, savedHalves);
+      }
+    },
+
+    // Defer the stale pair's server deletion until the replacement turn
+    // completes successfully (#3000): a failed re-ask leaves the saved
+    // question and partial answer intact on the server. A pause keeps
+    // waiting — its resumed run completes the same turn later.
+    deleteSavedHalvesWhenReplacementSucceeds(conversationId, replacement, halves) {
+      if (!replacement || !halves.length) return;
+      const unwatch = this.$watch(
+        () => ({
+          settled: !replacement.isStreaming,
+          failed: Boolean(replacement.isError),
+          paused: Boolean(replacement.agentPause)
+        }),
+        (state) => {
+          if (!state.settled) return;
+          if (state.failed) {
+            unwatch();
+            return;
+          }
+          if (state.paused) return;
+          unwatch();
+          delete replacement._staleHalves;
+          this.deleteSavedHalves(halves, conversationId);
+        },
+        { immediate: true }
+      );
     },
 
     // Persist ONE turn and record what the server said about it. The save
@@ -3244,11 +3318,8 @@ export default {
     // (and its own Retry button). Best effort BY DESIGN: a failed deletion
     // must not block the re-ask — the stale pair is the current, honest
     // fallback. Unsaved halves exist only locally and are skipped.
-    deleteSavedHalves(halves) {
-      if (!this.conversationId) return;
-      // Captured once: the chain may outlive a conversation switch, and the
-      // halves belong to the conversation they were saved in.
-      const conversationId = this.conversationId;
+    deleteSavedHalves(halves, conversationId = this.conversationId) {
+      if (!conversationId) return;
       const ids = halves.filter((half) => half && half.isSaved && half.serverId).map((half) => half.serverId);
       // Chained, not parallel: every delete updates the conversation's stats
       // document, and two concurrent writers of it make ArangoDB abort one.

@@ -94,6 +94,25 @@ class LifecycleError extends Error {
   }
 }
 
+// The routing floors a published frontmatter must clear: ≥3 topic (the routing
+// surface) and ≥1 forbidden (the veto surface). ONE policy for every source of
+// the set (#3014) — a curator-supplied one and an LLM-suggested one answer the
+// same floor.
+function assertRoutingFloors(fm, remedy) {
+  const topicCount = Array.isArray(fm.topic) ? fm.topic.length : 0;
+  const forbiddenCount = Array.isArray(fm.forbidden) ? fm.forbidden.length : 0;
+  if (topicCount < 3 || forbiddenCount < 1) {
+    throw new LifecycleError(
+      'FRONTMATTER_REQUIRED',
+      'Frontmatter gate failed: need ≥3 topic, ≥1 forbidden ' +
+        `(have topic=${topicCount}, forbidden=${forbiddenCount}). ` +
+        remedy,
+      409
+    );
+  }
+  return { topicCount, forbiddenCount };
+}
+
 const TRANSITIONS = {
   // David, 2026-09-04: Import -> Edit (validate/correct) -> Review (edit/
   // validate/correct) -> Publish -> Ingest -> Retract (edit/validate/correct)
@@ -1032,20 +1051,6 @@ function createLifecycle({
             //    okf_repositories.frontmatter via the same write-through.
             //    ONE policy for both sources: a curator-supplied set and an
             //    LLM-suggested one answer the same floor (#3014).
-            const assertRoutingFloors = (fm, remedy) => {
-              const topicCount = Array.isArray(fm.topic) ? fm.topic.length : 0;
-              const forbiddenCount = Array.isArray(fm.forbidden) ? fm.forbidden.length : 0;
-              if (topicCount < 3 || forbiddenCount < 1) {
-                throw new LifecycleError(
-                  'FRONTMATTER_REQUIRED',
-                  'Frontmatter gate failed: need ≥3 topic, ≥1 forbidden ' +
-                    `(have topic=${topicCount}, forbidden=${forbiddenCount}). ` +
-                    remedy,
-                  409
-                );
-              }
-              return { topicCount, forbiddenCount };
-            };
             if (supplied) {
               const { topicCount, forbiddenCount } = assertRoutingFloors(
                 supplied,

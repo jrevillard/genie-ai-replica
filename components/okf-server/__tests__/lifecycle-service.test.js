@@ -546,9 +546,10 @@ describe('publish — mint + bundle export + serving cleared', () => {
       summary: 'demo summary',
       keyword: []
     });
-    const err = await lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' }).catch((e) => e);
-    expect(err.code).toBe('FRONTMATTER_REQUIRED');
-    expect(err.status).toBe(409);
+    await expect(lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' })).rejects.toMatchObject({
+      code: 'FRONTMATTER_REQUIRED',
+      status: 409
+    });
     expect(fs.writeFrontmatterToRepoDoc).not.toHaveBeenCalled();
     expect(fs.buildVectorizedHead).not.toHaveBeenCalled();
   });

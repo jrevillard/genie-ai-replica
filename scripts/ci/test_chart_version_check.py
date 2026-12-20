@@ -74,7 +74,7 @@ def _init_repo(repo):
     _git(repo, "commit", "-qm", "base")
 
 
-def _commit_step(repo, kind, version, value, message):
+def _commit_step(repo, kind, version, value, message, date=None):
     """One fixture step: a chart commit (content always moves; only
     CHART_BUMP moves the version with it) or a non-chart commit. Returns
     the (version, value) state after the step."""
@@ -91,7 +91,7 @@ def _commit_step(repo, kind, version, value, message):
     else:
         _write(repo, "README.md", f"readme {message}\n")
     _git(repo, "add", "-A")
-    _git(repo, "commit", "-qm", message)
+    _git(repo, "commit", "-qm", message, date=date)
     return version, value
 
 
@@ -1164,6 +1164,125 @@ def test_an_unrelated_remote_ref_does_not_block_the_fork_point_scan(tmp_path):
     code, first = _run(checkout)
     assert code == 0
     assert first == "no chart commits in this change — nothing to check"
+
+
+def test_a_stale_remote_branch_does_not_block_the_fork_point_scan(tmp_path):
+    """An unrelated remote branch that forked from the trunk long ago is
+    not a parent candidate: its fork point lies BELOW the branch's
+    readable fork point with the default branch. In a shallow checkout
+    its merge base cannot be read, and the scan must not take that for a
+    closer parent and ask for the whole history back to it — the gate
+    judges the change from the readable parent's fork point."""
+    source = tmp_path / "stale-branch-source"
+    source.mkdir()
+    _init_repo(source)
+    # The base predates the stale line, so fetching deep enough to include
+    # it still shows the stale branch as strictly older than the trunk.
+    _git(source, "commit", "--amend", "-q", "-m", "base",
+         date="2025-12-01T10:00:00 +0000")
+    # A stale line forks from the base and is never merged: its commits
+    # predate the recent trunk commits the change forks from.
+    _git(source, "checkout", "-q", "-b", "stale")
+    _commit_step(source, OTHER, 1, 0, "stale one", date="2026-01-01T10:00:00 +0000")
+    _commit_step(source, OTHER, 1, 0, "stale two", date="2026-01-02T10:00:00 +0000")
+    _commit_step(source, OTHER, 1, 0, "stale three", date="2026-01-03T10:00:00 +0000")
+    _git(source, "update-ref", "refs/remotes/origin/stale", "HEAD")
+    _git(source, "checkout", "-q", "main")
+    for index in range(8):
+        _commit_step(
+            source,
+            OTHER,
+            1,
+            0,
+            f"main moves on {index}",
+            date=f"2026-02-{index + 1:02d}T10:00:00 +0000",
+        )
+    _git(source, "update-ref", "refs/remotes/origin/main", "HEAD")
+    _git(source, "checkout", "-q", "-b", "feature")
+    _commit_step(
+        source, OTHER, 1, 0, "the change touches no chart",
+        date="2026-02-10T10:00:00 +0000",
+    )
+    _git(source, "update-ref", "refs/remotes/origin/feature", "HEAD")
+
+    # The change's chain reaches the default branch's fork point; the
+    # stale branch's history stops just short of the trunk it forked from.
+    checkout = _shallow_checkout(
+        tmp_path,
+        "stale-branch-checkout",
+        source,
+        [("+refs/heads/*:refs/remotes/origin/*", 3)],
+    )
+    code, first = _run(checkout)
+    assert code == 0
+    assert first == "no chart commits in this change — nothing to check"
+
+
+def _shallow_checkout(tmp_path, name, source, fetch_specs):
+    """A shallow checkout detached at origin/feature after fetching the
+    given (refspec, depth) pairs from `source`."""
+    checkout = tmp_path / name
+    checkout.mkdir()
+    _git(checkout, "init", "-q", "-b", "main")
+    _git(checkout, "remote", "add", "origin", f"file://{source}")
+    for refspec, depth in fetch_specs:
+        _git(checkout, "fetch", "-q", "--depth", str(depth), "origin", refspec)
+    _git(checkout, "checkout", "-q", "--detach", "refs/remotes/origin/feature")
+    return checkout
+
+
+def test_a_parent_branch_with_a_backdated_tip_still_guards_the_fork_point(tmp_path):
+    """A real parent whose chain is cut must keep OUT_OF_REACH even when
+    its whole fetched history is backdated before the selected fork
+    point: the shallow cut's raw parent is present and lies on HEAD's
+    line, so the branch DOES share history past the cut — the graft hid
+    the merge base, and a date comparison must not dismiss it."""
+    source = tmp_path / "backdated-parent-source"
+    source.mkdir()
+    _init_repo(source)
+    for index in range(2):
+        _commit_step(
+            source, OTHER, 1, 0, f"main moves on {index}",
+            date=f"2027-01-0{index + 1}T10:00:00 +0000",
+        )
+    main_tip = _git(source, "rev-parse", "HEAD")
+    _git(source, "update-ref", "refs/remotes/origin/main", main_tip)
+    # The real parent: an unbumped chart commit, then two more commits,
+    # every one dated before the main fork point.
+    _git(source, "checkout", "-q", "-b", "parent")
+    _commit_step(
+        source, CHART_NOBUMP, 1, 0, "parent chart change",
+        date="2026-11-01T10:00:00 +0000",
+    )
+    _commit_step(
+        source, OTHER, 1, 0, "parent moves on",
+        date="2026-11-02T10:00:00 +0000",
+    )
+    _commit_step(
+        source, OTHER, 1, 0, "parent tip backdated",
+        date="2026-11-03T10:00:00 +0000",
+    )
+    _git(source, "update-ref", "refs/remotes/origin/parent", "HEAD")
+    _git(source, "checkout", "-q", "-b", "feature", "HEAD~2")
+    _commit_step(
+        source, OTHER, 1, 0, "the change touches no chart",
+        date="2027-01-05T10:00:00 +0000",
+    )
+    _git(source, "update-ref", "refs/remotes/origin/feature", "HEAD")
+
+    checkout = _shallow_checkout(
+        tmp_path,
+        "backdated-parent-checkout",
+        source,
+        [
+            ("+refs/heads/feature:refs/remotes/origin/feature", 3),
+            ("+refs/heads/main:refs/remotes/origin/main", 3),
+            ("+refs/heads/parent:refs/remotes/origin/parent", 2),
+        ],
+    )
+    code, first = _run(checkout)
+    assert code == 3
+    assert first.startswith("OUT OF REACH:")
 
 
 def test_a_diff_base_whose_ancestry_is_cut_answers_out_of_reach(tmp_path):

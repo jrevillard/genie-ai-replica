@@ -262,6 +262,8 @@ def branch_fork_point():
             and tip_time < selected_time
             and not is_shallow_root(tip)
             and not shallow_cut_links_history(tip, head, selected)
+            and not is_ancestor(head, tip)
+            and not is_ancestor(selected, tip)
         ):
             continue
         if is_shallow():
@@ -366,6 +368,8 @@ def shallow_cut_links_history(tip, head, selected):
         if rc != 0:
             continue
         for line in raw.split("\n"):
+            if not line:
+                break
             if not line.startswith("parent "):
                 continue
             parent = line[len("parent ") :].strip()

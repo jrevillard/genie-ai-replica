@@ -600,6 +600,9 @@ describe('conversation store — agent pause', () => {
         isStreaming: true,
         translationFailed: false
       });
+      // The newer turn owns the conversation-level streaming state, as a live
+      // stream would set it.
+      store.commit('conversation/setStreaming', { isStreaming: true, streamingQueryId: null });
 
       store.dispatch('conversation/decideAgentPause', {
         queryId: 'q-turn-1',
@@ -880,23 +883,11 @@ describe('conversation store — agent pause', () => {
     });
   });
 
-  describe('the abandoned pause', () => {
-    it('a fresh send abandons a pending pause', async () => {
-      // Production mutation flipped red: dropping abandonAgentPause from
-      // sendStream leaves the old card rendered under the new turn.
-      const store = createStoreWithConversation();
-      await startPausedTurn(store);
-      await store.dispatch('conversation/sendStream', { text: 'a different question' });
-      expect(lastMessage(store).agentPause).toBeUndefined();
-    });
-
-    it('abandons the pause on the message that HOLDS it, never only the last one', async () => {
-      // Production bug flipped red: abandonAgentPause deleted agentPause only
-      // from the LAST message, but the send flow pushes the user message and
-      // the new bot placeholder BEFORE dispatching sendStream. With a pending
-      // pause, the holder is never last: the stale card survived, stayed
-      // decidable, and deciding it wrote the resumed answer into the newer
-      // turn's placeholder (appendChunk writes messages.at(-1)).
+  describe('a pause survives a newer turn (#2743)', () => {
+    it('a fresh send keeps the pending pause on the message that HOLDS it', async () => {
+      // Production mutation flipped red: abandoning the pause on every send
+      // deletes the only surface that can decide a still-valid server-side
+      // pause. The newer turn does not own the older pause.
       const store = createStoreWithConversation();
       await startPausedTurn(store);
       const messages = store.state.conversation.conversations[store.state.conversation.openId].messages;
@@ -917,10 +908,79 @@ describe('conversation store — agent pause', () => {
 
       await store.dispatch('conversation/sendStream', { text: 'a different question' });
 
-      expect(holder.agentPause).toBeUndefined();
-      for (const m of messages) expect(m.agentPause).toBeUndefined();
+      expect(holder.agentPause.pauseId).toBe('pause-1');
+      for (const m of messages.filter((m) => m !== holder)) expect(m.agentPause).toBeUndefined();
     });
 
+    it('the send flow’s pre-turn abort keeps the pause; an explicit abort still abandons it', async () => {
+      // Two stores: the first abort detaches activeController, so one store
+      // cannot exercise both readings.
+      const keeping = createStoreWithConversation();
+      await startPausedTurn(keeping);
+      keeping.dispatch('conversation/abortStream', { keepPause: true });
+      expect(lastMessage(keeping).agentPause).toBeDefined();
+
+      jest.clearAllMocks();
+      const abandoning = createStoreWithConversation();
+      await startPausedTurn(abandoning);
+      abandoning.dispatch('conversation/abortStream');
+      expect(lastMessage(abandoning).agentPause).toBeUndefined();
+    });
+
+    it('deciding a pause under a completed newer turn resumes into the holder, never the newer bubble', async () => {
+      // The #2743 corruption end to end: the resumed chunks must land on the
+      // pause-carrying message by identity, and the newer answer stays
+      // byte-identical. Production mutation flipped red: a stream target of
+      // `.at(-1)` overwrites the newer bubble.
+      const store = createStoreWithConversation();
+      await startPausedTurn(store);
+      const entry = store.state.conversation.conversations[store.state.conversation.openId];
+      const holder = entry.messages.find((m) => m.agentPause);
+
+      // The newer turn, the way the send flow runs it: messages first, then sendStream.
+      store.commit('conversation/appendUserMessage', { sender: 'user', content: 'plain', isSaved: false });
+      store.commit('conversation/appendBotMessage', {
+        sender: 'bot',
+        content: '',
+        isSaved: false,
+        metadata: {},
+        isStreaming: true,
+        translationFailed: false
+      });
+      const newer = entry.messages.at(-1);
+      await store.dispatch('conversation/sendStream', { text: 'plain' });
+      const newerStream = mockSubmitQueryStream.mock.calls.at(-1)[1];
+      newerStream.onChunk('the newer answer');
+      newerStream.onDone({ queryId: 'q-newer' });
+      expect(newer.content).toBe('the newer answer');
+      expect(holder.agentPause).toBeDefined();
+
+      // The decision afterwards: every resumed frame is bound to the holder.
+      store.dispatch('conversation/decideAgentPause', {
+        queryId: holder.queryId,
+        pauseId: 'pause-1',
+        decision: { call_index: 0, chosen_option: '10:00' }
+      });
+      const resumed = mockSubmitDecisionStream.mock.calls.at(-1)[3];
+      resumed.onAccepted();
+      resumed.onChunk('the resumed answer');
+      resumed.onMetadata({ confidence_score: 0.9, source_documents: [] });
+      resumed.onDone({ queryId: 'q-resumed' });
+
+      expect(holder.content).toBe('the resumed answer');
+      expect(holder.queryId).toBe('q-resumed');
+      expect(newer.content).toBe('the newer answer');
+      expect(newer.queryId).toBe('q-newer');
+      expect(newer.metadata).toEqual({});
+      // The conversation-level streaming state is the newest turn's: the
+      // resumed stream neither latches nor clears it (a latch would stick
+      // true forever, its terminal never owning the newest turn).
+      expect(entry.isStreaming).toBe(false);
+      expect(entry.streamingQueryId).toBe('q-newer');
+    });
+  });
+
+  describe('the abandoned pause', () => {
     it('an abort abandons a pending pause', async () => {
       // Production mutation flipped red: dropping abandonAgentPause from
       // abortStream leaves the card up on a turn whose stream is dead.

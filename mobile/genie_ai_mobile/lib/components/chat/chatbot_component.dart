@@ -2379,6 +2379,15 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     List<Map<String, dynamic>> messagesForApi,
     String userQuestion,
   ) async {
+    // The user turn this request answers: a reset or a conversation load
+    // replaces the transcript while the request is in flight, and the late
+    // outcome must not land in the new one. A failure after the answer is
+    // committed (a parent callback threw) must not stack an errored answer
+    // over the delivered one.
+    final Map<String, dynamic>? turn = _messages.isNotEmpty
+        ? _messages.last
+        : null;
+    bool answerCommitted = false;
     try {
       final queriesApi = ref.read(queriesApiProvider);
 
@@ -2420,6 +2429,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       );
 
       final res = await queriesApi.apiQueriesPostWithHttpInfo(request);
+      if (!mounted || turn == null || !_messages.contains(turn)) return;
 
       if (res.statusCode != 200 && res.statusCode != 201) {
         // The backend refuses a language the deployment cannot answer in with
@@ -2500,6 +2510,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
 
       setState(() {
         _messages.add(assistantMessage);
+        answerCommitted = true;
         _relatedDocuments = _mergeUniqueDocs(newDocs, _relatedDocuments);
         _isLoading = false;
       });
@@ -2508,8 +2519,8 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       _scrollToBottom();
       _updateQuickHelpVisibility();
     } catch (e) {
-      if (!mounted) return;
-      _failOpenTurn(e);
+      if (!mounted || turn == null || !_messages.contains(turn)) return;
+      if (!answerCommitted) _failOpenTurn(e);
       debugPrint("[CHATBOT] Send error: $e");
     }
   }

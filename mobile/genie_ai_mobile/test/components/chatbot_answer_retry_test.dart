@@ -189,6 +189,43 @@ class _RestoredNonStreamingFailingMockClient extends ChatbotMockClient {
   }
 }
 
+/// Holds a non-streaming request open until the test releases it, then
+/// answers the backend failure — the in-flight window a transcript reset
+/// can happen inside.
+class _HeldNonStreamingFailingMockClient extends QuickHelpTreeMockClient {
+  _HeldNonStreamingFailingMockClient(super.tree);
+
+  final Completer<void> requestSeen = Completer<void>();
+  final Completer<void> release = Completer<void>();
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.method == 'POST' && request.url.path.endsWith('/api/queries')) {
+      if (!requestSeen.isCompleted) requestSeen.complete();
+      await release.future;
+      return httpResponseJson(<String, dynamic>{'message': 'boom'}, 500);
+    }
+    return super.send(request);
+  }
+}
+
+/// Answers the non-streaming request with one successful answer.
+class _NonStreamingAnswerMockClient extends QuickHelpTreeMockClient {
+  _NonStreamingAnswerMockClient(super.tree);
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.method == 'POST' && request.url.path.endsWith('/api/queries')) {
+      return httpResponseJson(<String, dynamic>{
+        'queryId': 'q-1',
+        'response': 'Answer text',
+        'metadata': <String, dynamic>{'sources': <dynamic>[]},
+      }, 201);
+    }
+    return super.send(request);
+  }
+}
+
 /// The saved interrupted pair the deletion scenarios load: the question
 /// and the partial answer carrying the #2857 marker, with the server keys
 /// a retry deletes by.
@@ -475,6 +512,10 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(mock.queryBodies, hasLength(1));
+      final reask = jsonDecode(mock.queryBodies.single) as Map<String, dynamic>;
+      expect(reask['userQuestion'], 'permit question');
+      final reaskMessages = reask['messages'] as List<dynamic>;
+      expect(reaskMessages.last['content'], 'permit question');
       final messages = chatKey.currentState!.messages;
       expect(messages.last['role'], 'assistant');
       expect(messages.last['isError'], isTrue);
@@ -482,6 +523,104 @@ void main() {
       expect(find.text('Error processing your request.'), findsOneWidget);
       expect(find.text('Retry'), findsOneWidget);
       expect(find.byKey(const ValueKey('streaming-indicator')), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'a failed first non-streaming send inserts an errored answer with Retry',
+    (tester) async {
+      final mock = _RestoredNonStreamingFailingMockClient(tree);
+      final chatKey = GlobalKey<ChatBotComponentState>();
+      usePhoneSurface(tester);
+      mockChatbotConfigAsset(tester, config);
+      await pumpChatBot(
+        tester,
+        mock,
+        chatKey: chatKey,
+        queriesApi: QueriesApi(ApiClient()..client = mock),
+      );
+      await tester.tap(find.text('Births Card'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'permit question');
+      await tester.tap(find.byIcon(Icons.send));
+      await tester.pumpAndSettle();
+
+      final messages = chatKey.currentState!.messages;
+      expect(messages.last['role'], 'assistant');
+      expect(messages.last['isError'], isTrue);
+      expect(find.text('Error processing your request.'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+      expect(find.byKey(const ValueKey('streaming-indicator')), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'a late non-streaming failure does not land in a replaced transcript',
+    (tester) async {
+      final mock = _HeldNonStreamingFailingMockClient(tree);
+      final chatKey = GlobalKey<ChatBotComponentState>();
+      usePhoneSurface(tester);
+      mockChatbotConfigAsset(tester, config);
+      await pumpChatBot(
+        tester,
+        mock,
+        chatKey: chatKey,
+        queriesApi: QueriesApi(ApiClient()..client = mock),
+      );
+      await tester.tap(find.text('Births Card'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'permit question');
+      await tester.tap(find.byIcon(Icons.send));
+      await tester.pump();
+      await mock.requestSeen.future;
+
+      // The user resets the chat while the non-streaming request is open.
+      // The loading spinner keeps animating, so the dialog opens without
+      // pumpAndSettle.
+      await tester.tap(find.byIcon(Icons.add_circle_outline));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text('Discard & New'));
+      await tester.pump();
+
+      mock.release.complete();
+      await tester.pumpAndSettle();
+
+      final messages = chatKey.currentState!.messages;
+      expect(
+        messages.where((m) => m['role'] == 'assistant' && m['isError'] == true),
+        isEmpty,
+      );
+      expect(find.text('Error processing your request.'), findsNothing);
+      expect(find.text('Retry'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'a callback failure after the non-streaming answer commits adds no error bubble',
+    (tester) async {
+      final mock = _NonStreamingAnswerMockClient(tree);
+      final chatKey = GlobalKey<ChatBotComponentState>();
+      usePhoneSurface(tester);
+      mockChatbotConfigAsset(tester, config);
+      await pumpChatBot(
+        tester,
+        mock,
+        chatKey: chatKey,
+        queriesApi: QueriesApi(ApiClient()..client = mock),
+        onRelatedDocumentsUpdate: (_) => throw StateError('parent failed'),
+      );
+      await tester.tap(find.text('Births Card'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'permit question');
+      await tester.tap(find.byIcon(Icons.send));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Answer text'), findsOneWidget);
+      expect(find.text('Error processing your request.'), findsNothing);
+      expect(find.text('Retry'), findsNothing);
+      final messages = chatKey.currentState!.messages;
+      expect(messages.where((m) => m['isError'] == true), isEmpty);
     },
   );
 

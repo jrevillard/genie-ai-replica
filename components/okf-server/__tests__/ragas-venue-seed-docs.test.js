@@ -37,7 +37,7 @@ jest.mock('../services/frontmatter-service', () => ({
   vllmChatCompletions: jest.fn(),
   teiEmbed: jest.fn()
 }));
-jest.mock('../services/repository-service', () => ({ getById: jest.fn() }));
+jest.mock('../src/domain/repository/service', () => ({ createRepositoryService: () => ({ getById: jest.fn() }) }));
 
 // Same shrink the main suite uses — the sidecar poller must complete in
 // milliseconds, not 3s hops (see ragas-suite-service.test.js header).

@@ -219,7 +219,7 @@ async function generateEntry(documents, judge) {
  */
 async function suiteJudge(suiteDoc, force) {
   if (force === 'env') return null; // no override — the sidecar's env default
-  const modelConfigService = require('/app/services/model-config-service');
+  const modelConfigService = require('/app/src/host/composition').modelConfigService;
   const pick = (suiteDoc && suiteDoc.payload && suiteDoc.payload.judge_pick) || {};
   const configKey = pick.config_key || null;
   const model = pick.model || null;

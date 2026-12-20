@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Story 2.8 — piiScan controller route test (code-review #15: endpoint auth/report).
 
-jest.mock('../services/repository-service', () => ({
-  getById: jest.fn()
+jest.mock('../src/domain/repository/service', () => ({
+  createRepositoryService: () => ({
+    getById: jest.fn()
+  })
 }));
 jest.mock('../services/pii-service', () => ({
   scanConcept: jest.fn(),
@@ -19,7 +21,7 @@ jest.mock('../shared-lib/logger', () => ({
 }));
 
 const ctrl = require('../src/host/composition').createRepositoryController();
-const repoService = require('../services/repository-service');
+const repoService = require('../src/host/composition').repoService;
 const piiService = require('../services/pii-service');
 
 function req(body, params = {}, user = { sub: 'u', name: 'U' }) {

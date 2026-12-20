@@ -26,10 +26,10 @@ jest.mock('../services/frontmatter-service', () => ({
   vllmChatCompletions: jest.fn(),
   teiEmbed: jest.fn(async () => [[0.1, 0.2, 0.3]])
 }));
-jest.mock('../services/repository-service', () => ({ getById: jest.fn() }));
+jest.mock('../src/domain/repository/service', () => ({ createRepositoryService: () => ({ getById: jest.fn() }) }));
 
 const { __mockDb } = require('../shared-lib/db-connection-service');
-const repositoryService = require('../services/repository-service');
+const repositoryService = require('../src/host/composition').repoService;
 const headTestService = require('../src/host/composition').headTestService;
 
 const CARRIER = {

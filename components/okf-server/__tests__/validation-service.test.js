@@ -16,8 +16,10 @@ jest.mock('../services/concept-meta-service', () => ({
 jest.mock('../services/ingest-service', () => ({
   ingestRepoConcepts: jest.fn(async () => ({ total: 1, created: 1, summary: {} }))
 }));
-jest.mock('../services/repository-service', () => ({
-  getById: jest.fn(async () => ({ repo_id: 'repo-1', lifecycle_state: 'draft', version: null }))
+jest.mock('../src/domain/repository/service', () => ({
+  createRepositoryService: () => ({
+    getById: jest.fn(async () => ({ repo_id: 'repo-1', lifecycle_state: 'draft', version: null }))
+  })
 }));
 
 const db = require('../shared-lib/db-connection-service').__mockDb;

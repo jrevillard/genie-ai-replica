@@ -13,7 +13,7 @@ jest.mock('../shared-lib/logger', () => ({
 
 const axios = require('axios');
 const { logger } = require('../shared-lib/logger');
-const cache = require('../services/vllm-model-cache');
+const cache = require('../src/host/composition').vllmModelCache;
 const { isolateVllmEnv } = require('./vllm-env-helper');
 
 const ENV_KEYS = [
@@ -478,7 +478,7 @@ describe('soft probe failures stay quiet (provenance labels are best-effort)', (
       }));
       try {
         const isolatedLogger = require('../shared-lib/logger').logger;
-        const isolatedCache = require('../services/vllm-model-cache');
+        const isolatedCache = require('../src/host/composition').vllmModelCache;
         isolatedCache.clearModelCache();
         await expect(isolatedCache.servedModelId('http://vllm:8000')).resolves.toBeNull();
         // One line per failure signature: a PRE-probe seam has no negative
@@ -516,7 +516,7 @@ describe('soft probe failures stay quiet (provenance labels are best-effort)', (
       }));
       try {
         const isolatedLogger = require('../shared-lib/logger').logger;
-        const isolatedCache = require('../services/vllm-model-cache');
+        const isolatedCache = require('../src/host/composition').vllmModelCache;
         isolatedCache.clearModelCache();
         await expect(isolatedCache.servedModelId('http://vllm:8000')).resolves.toBeNull();
         const warns = isolatedLogger.warn.mock.calls.filter(
@@ -543,7 +543,7 @@ describe('soft probe failures stay quiet (provenance labels are best-effort)', (
       }));
       try {
         const isolatedLogger = require('../shared-lib/logger').logger;
-        const isolatedCache = require('../services/vllm-model-cache');
+        const isolatedCache = require('../src/host/composition').vllmModelCache;
         isolatedCache.clearModelCache();
         isolatedLogger.warn.mockImplementationOnce(() => {
           throw new Error('transport down');
@@ -578,7 +578,7 @@ describe('soft probe failures stay quiet (provenance labels are best-effort)', (
       }));
       try {
         const isolatedLogger = require('../shared-lib/logger').logger;
-        const isolatedCache = require('../services/vllm-model-cache');
+        const isolatedCache = require('../src/host/composition').vllmModelCache;
         isolatedCache.clearModelCache();
         for (let i = 0; i < 64; i += 1) {
           await isolatedCache.servedModelId(`http://vllm:8000/base-${i}`);

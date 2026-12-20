@@ -69,7 +69,7 @@ async function main() {
   // 0. Cleanup prior runs.
   const prior = await aql('FOR r IN okf_repositories FILTER r.name == @n RETURN r.repo_id', { n: REPO_NAME });
   for (const pid of prior) {
-    const repoService = require('./services/repository-service');
+    const repoService = require('./src/host/composition').repoService;
     await repoService.remove(pid, { sub: 'smoke-run' }).catch(() => {});
     await aql('FOR m IN okf_concepts_meta FILTER m.repo_id == @r REMOVE m IN okf_concepts_meta', { r: pid });
     await aql('FOR v IN okf_versions FILTER v.repo_id == @r REMOVE v IN okf_versions', { r: pid });

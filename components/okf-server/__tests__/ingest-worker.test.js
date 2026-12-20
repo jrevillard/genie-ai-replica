@@ -55,15 +55,21 @@ jest.mock('../src/host/config', () => ({
   dataprep: { url: 'http://dataprep-arango-service:5000', ingestPath: '/v1/dataprep/ingest_file' },
   internal: { secret: '' }
 }));
-jest.mock('../services/edge-service', () => ({
-  writeRepoConceptEdges: jest.fn(async () => ({ written: 0, dropped: [] }))
-}));
+jest.mock('../src/domain/edge/service', () => {
+  const real = jest.requireActual('../src/domain/edge/service');
+  return {
+    normalizeConceptId: real.normalizeConceptId,
+    createEdge: () => ({
+      writeRepoConceptEdges: jest.fn(async () => ({ written: 0, dropped: [] }))
+    })
+  };
+});
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
 const worker = require('../src/host/workers/ingestWorker');
 const conceptMeta = require('../services/concept-meta-service');
 const { authedAxios } = require('../src/host/composition').serviceToken;
-const edgeService = require('../services/edge-service');
+const edgeService = require('../src/host/composition').edgeService;
 
 const REPO = '99999999-9999-4999-8999-999999999999';
 /** The claim value the mocked stamp returns (the server-stamped

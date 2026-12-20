@@ -28,8 +28,10 @@ jest.mock('../services/frontmatter-service', () => ({
   vllmChatCompletions: jest.fn(),
   teiEmbed: jest.fn()
 }));
-jest.mock('../services/repository-service', () => ({
-  getById: jest.fn()
+jest.mock('../src/domain/repository/service', () => ({
+  createRepositoryService: () => ({
+    getById: jest.fn()
+  })
 }));
 jest.mock('../src/domain/head-test/service', () => ({
   createHeadTest: () => ({
@@ -47,7 +49,7 @@ jest.mock('../src/domain/head-test/service', () => ({
 
 const svc = require('../src/host/composition').headSuiteService;
 const frontmatterService = require('../services/frontmatter-service');
-const repositoryService = require('../services/repository-service');
+const repositoryService = require('../src/host/composition').repoService;
 const { __mockDb } = require('../shared-lib/db-connection-service');
 
 const FM = {

@@ -47,7 +47,7 @@ jest.mock('../services/graph-lifecycle-service', () => ({
 }));
 
 const mockDb = require('../shared-lib/db-connection-service').__mockDb;
-const repoService = require('../services/repository-service');
+const repoService = require('../src/host/composition').repoService;
 
 const RID = '55554444-3333-4222-8111-000000000000';
 

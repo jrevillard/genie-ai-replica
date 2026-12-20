@@ -41,8 +41,10 @@ jest.mock('../services/frontmatter-service', () => {
     vllmChatCompletions: jest.fn()
   };
 });
-jest.mock('../services/repository-service', () => ({
-  getById: jest.fn()
+jest.mock('../src/domain/repository/service', () => ({
+  createRepositoryService: () => ({
+    getById: jest.fn()
+  })
 }));
 
 const GDIM = 8;
@@ -68,7 +70,7 @@ describe('#2343 — garbage env degrades to the default (never NaN fail-open)', 
     return require('../src/host/composition').headTestService;
   }
   function freshGuardWiring() {
-    const repositoryService = require('../services/repository-service');
+    const repositoryService = require('../src/host/composition').repoService;
     const frontmatterService = require('../services/frontmatter-service');
     const head = makeHead({
       vector: unit(GDIM, 0),

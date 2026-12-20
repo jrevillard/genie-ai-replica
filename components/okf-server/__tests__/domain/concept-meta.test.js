@@ -104,7 +104,7 @@ function makeDeps(over) {
       CONTENT_TYPES: VOCAB.CONTENT_TYPES,
       STATUS_VALUES: VOCAB.STATUS_VALUES,
       isArangoUniqueViolation: () => false,
-      isArangoNotFound: require('../../services/arango-errors').isArangoNotFound,
+      isArangoNotFound: require('../../src/host/composition').arangoErrors.isArangoNotFound,
       recordOp: () => {},
       graphNameForRepo: async () => 'OKF_r1_v1',
       composeIngestLabels: (repoDoc, labels) => ['t:health', ...(labels || [])],

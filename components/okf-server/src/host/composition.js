@@ -32,12 +32,10 @@ const { createLlmWindowService } = require('../domain/model-config/llm-window-se
 // D4 (#2711): the repository surface's shims — same lazy-accessor doctrine.
 // Each is a lazy Proxy itself; requiring it at factory-call time is the
 // same first-touch moment the legacy wiring had.
-const repoService = () => require('../../services/repository-service');
 const conceptMetaService = () => require('../../services/concept-meta-service');
 const piiService = () => require('../../services/pii-service');
 const ingestService = () => require('../../services/ingest-service');
 const lifecycleService = () => require('../../services/lifecycle-service');
-const conformanceService = () => require('../../services/conformance-service');
 const crawlConversionService = () => require('../../services/crawl-conversion-service');
 // ── D5b fresh compositions (the wave-1 wires) ────────────────────────────
 // head-suite: the domain factories' closure state (in-flight Maps, cancel
@@ -517,7 +515,6 @@ function evaluationContextService() {
   return _evalCtx;
 }
 const authzResolverSvc = () => require('../../services/authz-resolver-service');
-const edgeSvc = () => require('../../services/edge-service');
 const safeFrontmatterSvc = () => require('../adapters/frontmatter/safe-frontmatter');
 
 // ── D5g (#2711): the first ten wires compose FRESH (byte-parity to the
@@ -667,19 +664,251 @@ function retrievalConfigSvc() {
   return _retrievalConfig;
 }
 
-const arangoErrors = () => require('../../services/arango-errors');
 // D5c (#2711): the wave-2 accessors — authz-resolver (#2629's dep surfaced)
 // and retrieval-config. The six wave-2 wires compose FRESH below.
 const frontmatterService = () => require('../../services/frontmatter-service');
-const modelConfigSvc = () => require('../../services/model-config-service');
-const adaptiveLlmCall = () => require('../../services/adaptive-llm-call');
 const convertersXlsx = () => require('../../services/converters/xlsxSheetConverter');
 const convertersCsv = () => require('../../services/converters/csvSheetConverter');
-const vllmModelCacheSvc = () => require('../../services/vllm-model-cache');
 const llmCuration = () => require('../../services/llm-curation-service');
-const parserService = () => require('../../services/parser-service');
 const versionService = () => require('../../services/version-service');
 const graphLifecycleService = () => require('../../services/graph-lifecycle-service');
+
+// ── D5h (#2711): the second eight wires compose FRESH (byte-parity to the
+// deleted shims' build(); the getters call THESE now).
+let _edge = null;
+function edgeSvc() {
+  if (!_edge) {
+    const dbService = require('../../shared-lib/db-connection-service');
+    const { createHash } = require('node:crypto');
+    const { DateTime } = require('luxon');
+    const { getMeter } = require('../../shared-lib/metrics');
+    // The legacy module-scope counter — ONE per process.
+    const edgesCounter = getMeter().createCounter('okf_edges_written_total', {
+      description: 'OKF concept->concept edges written'
+    });
+    const recordEdges = (n) => {
+      try {
+        edgesCounter.add(n || 0, {});
+      } catch {
+        /* meter no-op when observability off */
+      }
+    };
+    const domain = require('../domain/edge/service');
+    const svc = domain.createEdge({
+      store: require('../adapters/arangodb/edge-store').createEdgeStore({
+        getDb: () => dbService.getConnection('default')
+      }),
+      logger,
+      withSpan,
+      audit: auditService(),
+      workingGraphName: graphLifecycleService().workingGraphName,
+      recordEdges,
+      nowIso: () => DateTime.now().toUTC().toISO(),
+      hash24: (v) => createHash('sha256').update(String(v)).digest('hex').slice(0, 24)
+    });
+    Object.assign(svc, { normalizeConceptId: domain.normalizeConceptId });
+    // LEGACY SIGNATURE (db, repo_id): concept-meta-service still calls it
+    // with the db handle first (its own slice lands later). The hexagon owns
+    // the connection through the store — the first arg is ignored (the
+    // deleted shim served exactly this adapter).
+    const rawGraphNameForRepo = svc.graphNameForRepo;
+    svc.graphNameForRepo = (db, repo_id) => rawGraphNameForRepo(repo_id);
+    _edge = svc;
+  }
+  return _edge;
+}
+let _adaptive = null;
+function adaptiveLlmCall() {
+  if (!_adaptive) {
+    const domain = require('../domain/model-config/adaptive-llm-call');
+    const svc = domain.createAdaptiveLlmCall({
+      post: (url, body, config) => require('axios').post(url, body, config),
+      logger
+    });
+    Object.assign(svc, {
+      NO_THINK_PARAMS: domain.NO_THINK_PARAMS,
+      MAX_TOKENS_CEILING: domain.MAX_TOKENS_CEILING
+    });
+    _adaptive = svc;
+  }
+  return _adaptive;
+}
+let _conformance = null;
+function conformanceService() {
+  if (!_conformance) {
+    const dbService = require('../../shared-lib/db-connection-service');
+    const { getMeter } = require('../../shared-lib/metrics');
+    const domain = require('../domain/conformance/service');
+    const opsCounter = getMeter().createCounter('okf_conformance_operations_total', {
+      description: 'OKF conformance validation + metrics operations'
+    });
+    const recordOp = (operation, status) => {
+      try {
+        opsCounter.add(1, { operation, status });
+      } catch {
+        /* no-op when observability off */
+      }
+    };
+    const svc = domain.createConformanceService({
+      store: require('../adapters/arangodb/conformance-store').createConformanceStore({
+        getDb: () => dbService.getConnection('default'),
+        aql: require('arangojs').aql
+      }),
+      conceptMeta: () => conceptMetaService(),
+      statusValues: require('../domain/repository/okf-vocabulary').STATUS_VALUES,
+      utcToday: () => require('luxon').DateTime.now().toUTC().toISODate(),
+      recordOp,
+      withSpan,
+      logger
+    });
+    Object.assign(svc, { HARD_ERROR_CODES: domain.HARD_ERROR_CODES });
+    _conformance = svc;
+  }
+  return _conformance;
+}
+let _modelConfig = null;
+function modelConfigSvc() {
+  if (!_modelConfig) {
+    const dbService = require('../../shared-lib/db-connection-service');
+    const { isArangoNotFound } = arangoErrors();
+    const audit = auditService();
+    const modelCache = vllmModelCacheSvc();
+    const store = require('../adapters/arangodb/model-config-store').createModelConfigStore({
+      getDb: () => dbService.getConnection(),
+      isArangoNotFound,
+      logger
+    });
+    _modelConfig = require('../domain/model-config/service').createModelConfigService({
+      store,
+      randomUUID: () => require('node:crypto').randomUUID(),
+      isArangoNotFound,
+      auditService: audit,
+      modelCache,
+      openAiModelsUrl: (base) => require('../domain/model-config/llm-url').openAiModelsUrl(base),
+      openAiChatUrl: (base) => require('../domain/model-config/llm-url').openAiChatUrl(base),
+      adaptiveChatCompletion: (...a) => adaptiveLlmCall().adaptiveChatCompletion(...a),
+      withSpan,
+      env: process.env
+    });
+  }
+  return _modelConfig;
+}
+let _parser = null;
+function parserService() {
+  if (!_parser) {
+    const { getMeter } = require('../../shared-lib/metrics');
+    const { DateTime } = require('luxon');
+    const domainParser = require('../domain/repository/parser');
+    const opsCounter = getMeter().createCounter('okf_parse_operations_total', {
+      description: 'OKF concept parsing operations'
+    });
+    const recordOp = (status) => {
+      try {
+        opsCounter.add(1, { operation: 'parse', status });
+      } catch {
+        /* meter is a no-op when observability is disabled — ignore */
+      }
+    };
+    const svc = domainParser.createOkfParser({
+      md: require('../adapters/markdown/markdown-it').createMarkdownIt(),
+      safeMatter: require('../adapters/frontmatter/safe-frontmatter').safeMatter,
+      DateTime,
+      withSpan,
+      logger,
+      recordOp
+    });
+    Object.assign(svc, {
+      ParseError: domainParser.ParseError,
+      deriveTrustTier: domainParser.deriveTrustTier,
+      conceptIdFromPath: domainParser.conceptIdFromPath,
+      extractCitationsFromBody: domainParser.extractCitationsFromBody,
+      extractWikiLinks: domainParser.extractWikiLinks
+    });
+    _parser = svc;
+  }
+  return _parser;
+}
+let _repo = null;
+function repoService() {
+  if (!_repo) {
+    const { getMeter } = require('../../shared-lib/metrics');
+    const nodeCrypto = require('node:crypto');
+    _repo = require('../domain/repository/service').createRepositoryService({
+      store: require('../adapters/arangodb/repository-store').createRepositoryStore({
+        ensureTreeIndex: (db, collection, fields) => conceptMetaService().ensureTreeIndex(db, collection, fields)
+      }),
+      logger,
+      withSpan,
+      meter: getMeter(),
+      audit: auditService(),
+      conformance: conformanceService(),
+      pii: piiService(),
+      graphRetract: { retractRepoGraph: graphRetractSvc().retractRepoGraph },
+      backingFiles: backingFileSvc(),
+      graphLifecycle: graphLifecycleService(),
+      availability: require('../domain/ragas/availability-service'),
+      conceptMeta: conceptMetaService(),
+      frontmatter: frontmatterService(),
+      intentName: require('../domain/repository/slug').intentName,
+      uuidv4: require('uuid').v4,
+      mintId: () => nodeCrypto.randomUUID()
+    });
+    // The static vocabulary the callers/suites destructure or instanceof
+    // against (the deleted shim routed these to the model without
+    // constructing the service).
+    const model = require('../domain/repository/model');
+    // Absence-guarded: a suite's factory mock may pre-seed a static (the
+    // write-through seam) — the real vocabulary only fills the gaps.
+    for (const k of ['RepoError', 'LIFECYCLE_STATES', 'headTuningLedgerTsv']) {
+      if (_repo[k] === undefined) _repo[k] = model[k];
+    }
+  }
+  return _repo;
+}
+let _arangoErrors = null;
+function arangoErrors() {
+  if (!_arangoErrors) {
+    const { isExpectedAbsence, hasNotFoundStatus } = require('../../shared-lib/arango-absence');
+    _arangoErrors = require('../domain/arango-errors').createArangoErrors({
+      isExpectedAbsence,
+      hasNotFoundStatus
+    });
+  }
+  return _arangoErrors;
+}
+let _vllm = null;
+function vllmModelCacheSvc() {
+  if (!_vllm) {
+    const nodeCrypto = require('node:crypto');
+    const domain = require('../domain/model-config/vllm-model-cache');
+    // A LIVE VIEW over process.env, never the object itself: suites (and a
+    // config reload) can REPLACE process.env wholesale — a captured reference
+    // would read the stale snapshot forever. The view re-resolves per access.
+    const LIVE_ENV = new Proxy(
+      {},
+      {
+        get(_, key) {
+          return process.env[key];
+        },
+        has(_, key) {
+          return key in process.env;
+        }
+      }
+    );
+    const svc = domain.createVllmModelCache({
+      get: (...args) => require('axios').get(...args),
+      sha256Hex: (key) => nodeCrypto.createHash('sha256').update(key).digest('hex'),
+      logger,
+      env: LIVE_ENV,
+      now: () => Date.now(),
+      random: () => Math.random()
+    });
+    Object.assign(svc, { MAX_SANE_MODEL_WINDOW_TOKENS: domain.MAX_SANE_MODEL_WINDOW_TOKENS });
+    if (svc.coerceWindow === undefined) svc.coerceWindow = domain.coerceWindow;
+    _vllm = svc;
+  }
+  return _vllm;
+}
 
 let _holders = null;
 function buildHolders() {
@@ -731,13 +960,7 @@ function budgetMirror() {
 }
 function llmWindow() {
   if (!_window) {
-    const {
-      getServedWindow,
-      deploymentVllmBase,
-      credentialForBase,
-      coerceWindow,
-      ttlSeconds
-    } = require('../../services/vllm-model-cache');
+    const { getServedWindow, deploymentVllmBase, credentialForBase, coerceWindow, ttlSeconds } = vllmModelCacheSvc();
     _window = createLlmWindowService({
       getServedWindow,
       deploymentVllmBase,

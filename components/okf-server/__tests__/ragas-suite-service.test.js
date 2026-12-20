@@ -24,8 +24,10 @@ jest.mock('../services/frontmatter-service', () => ({
   vllmChatCompletions: jest.fn(),
   teiEmbed: jest.fn()
 }));
-jest.mock('../services/repository-service', () => ({
-  getById: jest.fn()
+jest.mock('../src/domain/repository/service', () => ({
+  createRepositoryService: () => ({
+    getById: jest.fn()
+  })
 }));
 jest.mock('../src/domain/head-test/service', () => ({
   createHeadTest: () => ({
@@ -48,7 +50,7 @@ process.env.OKF_RAGAS_SUBMIT_RETRY_DELAYS_MS = '1,1,1';
 
 const svc = require('../src/host/composition').ragasSuiteService;
 const frontmatterService = require('../services/frontmatter-service');
-const repositoryService = require('../services/repository-service');
+const repositoryService = require('../src/host/composition').repoService;
 const headTestService = require('../src/host/composition').headTestService;
 const { __mockDb } = require('../shared-lib/db-connection-service');
 
@@ -3184,7 +3186,7 @@ describe('rescoreRun — the re-score is a RUN: tracked, visible and cancellable
 });
 
 describe('answerFidelity — the record must name the model that ACTUALLY answered (2026-10-25)', () => {
-  const modelConfigService = require('../services/model-config-service');
+  const modelConfigService = require('../src/host/composition').modelConfigService;
   const OLD_ENV = { ...process.env };
 
   afterEach(() => {
@@ -3238,7 +3240,7 @@ describe('answerFidelity — the record must name the model that ACTUALLY answer
       config_name: 'Answers Config',
       source: 'active'
     });
-    require('../services/vllm-model-cache').clearModelCache();
+    require('../src/host/composition').vllmModelCache.clearModelCache();
     axios.get.mockResolvedValue({ data: { data: [{ id: 'served/answers-8b' }] } });
     const whatif = await svc.answerFidelity({});
     expect(whatif.source).toBe('config');
@@ -4136,7 +4138,7 @@ describe('buildEnvAdvice — the configuration adjustment cycle (2026-10-27)', (
 // pin precedence — the LLM spelling the chatqna container receives —
 // else the served model of the deployment endpoint, never null.
 describe('answerFidelity — the serve-mode model (!631 policy)', () => {
-  const cache = require('../services/vllm-model-cache');
+  const cache = require('../src/host/composition').vllmModelCache;
   const { isolateVllmEnv } = require('./vllm-env-helper');
   const ENV_KEYS = ['VLLM_MODEL_ID', 'VLLM_LLM_MODEL_ID', 'VLLM_ENDPOINT'];
 

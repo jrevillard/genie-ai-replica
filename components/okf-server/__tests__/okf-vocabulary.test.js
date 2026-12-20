@@ -84,13 +84,15 @@ describe('okf-vocabulary', () => {
       // re-exports its statics and restates nothing.
       'llm-curation-service': '../src/domain/llm-curation/service',
       'type-inference-service': '../src/domain/repository/type-inference',
-      'conformance-service': '../services/conformance-service'
+      // D5g: the vocabulary consumer is the WIRING (the barrel composer
+      // passes statusValues into the domain as a dependency).
+      'conformance-service': '../src/host/composition.js'
     };
 
     for (const [name, rel] of Object.entries(consumers)) {
       test(`${name} imports the shared vocabulary`, () => {
         const raw = require('fs').readFileSync(require.resolve(rel), 'utf8');
-        expect(raw).toMatch(/require\('\.\.\/(src\/domain\/)?repository\/okf-vocabulary'\)/);
+        expect(raw).toMatch(/require\('\.\.\/(src\/domain\/|domain\/)?repository\/okf-vocabulary'\)/);
         // Match CODE, not comments: the files explain the drift in prose and
         // quote the old literals verbatim, so stripping comments first is what
         // makes this a statement about the code rather than the prose.

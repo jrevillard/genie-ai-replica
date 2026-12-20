@@ -27,7 +27,13 @@
 // proves the route is registered; a 404 proves it is not.
 
 jest.mock('../shared-lib/keycloak-auth-service', () => ({ verifyToken: jest.fn() }));
-jest.mock('../services/repository-service');
+jest.mock('../src/domain/repository/service', () => ({
+  createRepositoryService: () => ({
+    getById: jest.fn(),
+    update: jest.fn(),
+    list: jest.fn()
+  })
+}));
 jest.mock('../src/domain/audit/service', () => ({
   createAuditService: () => ({ writeAudit: jest.fn().mockResolvedValue(null) })
 }));
@@ -38,7 +44,9 @@ jest.mock('../shared-lib/db-connection-service', () => ({ getConnection: jest.fn
 jest.mock('../services/crawl-conversion-service');
 jest.mock('../services/concept-meta-service');
 jest.mock('../services/llm-curation-service');
-jest.mock('../services/parser-service');
+jest.mock('../src/domain/repository/parser', () => ({
+  createOkfParser: () => ({ parseConcept: jest.fn() })
+}));
 jest.mock('../services/pii-service');
 jest.mock('../services/ingest-service', () => ({
   ingestRepoConcepts: jest.fn(),

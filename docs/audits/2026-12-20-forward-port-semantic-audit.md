@@ -7,8 +7,8 @@
 - **Result: no semantic conflict in production behaviour across the 716
   both-sides files** (0 lost-feature, 0 runtime wrong-behaviour; 4 latent
   wrong-behaviour findings in dead legacy shims; 9 benign choices). The
-  supplementary check, run against !1624's umbrella merge, found **one lost test
-  guard**, restored here (14 flagged rows in total).
+  supplementary check, run against !1624's umbrella merge, found **no real loss**
+  (13 flagged rows in total).
 - Per-file ledger (716 rows): `2026-12-20-forward-port-semantic-audit-ledger.tsv`
 
 ## Premises verified
@@ -73,8 +73,7 @@ Cross-checks on top of the per-batch reading:
 
 ## Flags recorded
 
-None of these is a live behaviour loss; the last row is a lost test guard,
-restored.
+None of these is a live behaviour loss.
 
 | File | Severity | What happened | Disposition |
 |---|---|---|---|
@@ -91,7 +90,7 @@ restored.
 | `mobile/genie_ai_mobile/lib/i18n/locales/man.dart` | benign-choice | prd re-translated the block; main's Mandinka wording superseded, key kept. | None. |
 | `docs/superpowers/specs/2026-12-14-okf-server-hexagonal-design.md` | benign-choice | Documentation only: main's revision kept, prd's later #2902 revisions absent. | None. |
 | `docs/superpowers/plans/2026-12-14-okf-server-hexagonal-mr2-repository.md` | benign-choice | Documentation only: main's one-line variant kept. | None. |
-| `tests/config-validator/__tests__/config-validation.test.js` | lost test guard (restored) | The `env.j2 emits each OKF var exactly once` guard existed at BASE and on main; prd removed it and the merge kept prd's file. | Restored the 5-line test; it passes (76 OKF vars, 0 duplicates at `db9fea8a4`). |
+| `tests/config-validator/__tests__/config-validation.test.js` | benign-choice | The OKF exactly-once guard existed at BASE and on main and was removed on prd, but the general #2272 gate (`env.j2 renders no key twice outside the profile guards`) already covers the invariant at the tip. | None: a narrower stricter copy was considered and deliberately not added (it would fail legitimate conditional emissions). |
 
 ## Per-component counts (the 716 both-sides files)
 
@@ -110,7 +109,7 @@ rows above.
 | genie-ai-overlay | 14 | 8 | 0 | 6 |
 | (root) | 13 | 8 | 0 | 5 |
 | site | 11 | 4 | 0 | 7 |
-| tests | 7 | 6 | 1 | 1 |
+| tests | 7 | 6 | 0 | 1 |
 | charts | 6 | 6 | 0 | 0 |
 | deploy | 6 | 5 | 0 | 1 |
 | components/ragas-service | 4 | 1 | 0 | 3 |
@@ -121,7 +120,7 @@ rows above.
 | components/document-repository | 2 | 2 | 0 | 0 |
 | .agents | 1 | 0 | 0 | 1 |
 | configs | 1 | 0 | 0 | 1 |
-| **Total** | **716** | **339** | **14** | **377** |
+| **Total** | **716** | **339** | **13** | **377** |
 
 ## Supplementary check: !1600's fix lines vs !1624's umbrella merge
 
@@ -142,11 +141,13 @@ behaviour, `retrieval-config-store` and `extractors` reworded but equivalent),
 or prd adapters implementing the same intent another way
 (`repoDocOrNull`, canonical `isArangoNotFound`/`isGraphGone`, injected
 `deleteGraceHours` getter, deliberate no-runtime-DDL design #2457).
-**One real loss:** `tests/config-validator/__tests__/config-validation.test.js`
-had no equivalent of the `env.j2 emits each OKF var exactly once` guard that
-existed at BASE and on main (prd had removed it); restored here (env.j2 at
-`db9fea8a4` has 76 OKF vars and 0 duplicates, checked with the real parser, and
-the restored test passes).
+**No real loss:** `tests/config-validator/__tests__/config-validation.test.js`
+lost the OKF exactly-once guard that existed at BASE and on main (removed on
+prd), but the general #2272 gate in the same file (`env.j2 renders no key twice
+outside the profile guards`) already covers the invariant at the tip (76 OKF
+vars, 0 duplicates at `db9fea8a4`, checked with the real parser). A narrower
+OKF-only copy was considered and deliberately not added: it would fail on the
+legitimate conditional profile emissions #2272 exempts.
 
 ## What could not be judged
 

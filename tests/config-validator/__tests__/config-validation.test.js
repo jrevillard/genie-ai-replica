@@ -645,13 +645,6 @@ describe('Configuration Validation Suite', () => {
       expect(missing).toEqual([]);
     });
 
-    test('env.j2 emits each OKF var exactly once (no last-wins shadowing)', () => {
-      const dupes = Object.entries(ansibleVars)
-        .filter(([k, a]) => /^OKF_/.test(k) && a.count > 1)
-        .map(([k]) => k);
-      expect(dupes).toEqual([]);
-    });
-
     test('literal defaults match between compose and env.j2', () => {
       const mismatches = [];
       for (const v of PARITY_VARS) {

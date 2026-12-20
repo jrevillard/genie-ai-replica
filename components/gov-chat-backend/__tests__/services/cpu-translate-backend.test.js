@@ -530,13 +530,13 @@ describe('CpuTranslateBackend', () => {
       messageHandler({
         type: 'translate',
         success: false,
-        error: 'Translation failed',
+        error: 'Top-level translation failure',
         data: { messageId: 2 }
       });
 
       expect(backend.messageQueue.has(2)).toBe(false);
       expect(reject).toHaveBeenCalledWith(expect.any(Error));
-      expect(reject.mock.calls[0][0].message).toBe('Translation failed');
+      expect(reject.mock.calls[0][0].message).toBe('Top-level translation failure');
     });
 
     it('should log warning for unknown message type', () => {

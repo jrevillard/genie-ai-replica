@@ -650,6 +650,64 @@ describe('validateFrontmatter', () => {
     expect(out).toEqual({ validated: true, inconsistencies: [] });
   });
 
+  test('invalid match values do not count as negative votes', async () => {
+    const svc = createFrontmatterService(
+      makeDeps({
+        store: BODY_STORE(),
+        adaptiveChatCompletion: validationChat([{ index: 1, match: 'maybe', reason: 'unsure' }])
+      })
+    );
+    const out = await svc.validateFrontmatter('repo-ncd', { topic: ['health'] });
+    expect(out).toEqual({
+      validated: true,
+      inconsistencies: [],
+      unvalidated: [expect.objectContaining({ tag: 'health', reason: 'parse_failed' })]
+    });
+  });
+
+  test('default validation budget gives a normal tag set one wave with the full budget', async () => {
+    const chat = validationChat('yes');
+    const svc = createFrontmatterService(makeDeps({ store: BODY_STORE(), adaptiveChatCompletion: chat }));
+    const out = await svc.validateFrontmatter('repo-ncd', {
+      topic: ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']
+    });
+    expect(chat).toHaveBeenCalledTimes(8);
+    for (const call of chat.mock.calls) expect(call[0].timeoutMs).toBeGreaterThan(50000);
+    expect(out).toEqual({ validated: true, inconsistencies: [] });
+  });
+
+  test('batches run concurrently up to the batch limit', async () => {
+    const chat = validationChat('yes');
+    const svc = createFrontmatterService(
+      makeDeps({ store: BODY_STORE(), adaptiveChatCompletion: chat, validateBatchSize: 2 })
+    );
+    const out = await svc.validateFrontmatter('repo-ncd', { topic: ['a', 'b', 'c', 'd'] }, { maxDurationMs: 10000 });
+    expect(chat).toHaveBeenCalledTimes(4);
+    for (const call of chat.mock.calls) expect(call[0].timeoutMs).toBeGreaterThan(9000);
+    expect(out).toEqual({ validated: true, inconsistencies: [] });
+  });
+
+  test('fast batches reclaim unused deadline time for later batches', async () => {
+    let now = 1000000;
+    const spy = jest.spyOn(Date, 'now').mockImplementation(() => now);
+    const seenTimeouts = [];
+    try {
+      const chat = jest.fn(async (arg) => {
+        seenTimeouts.push(arg.timeoutMs);
+        now += 1000;
+        return cannedChat(JSON.stringify({ results: [{ index: 1, match: 'yes', reason: 'ok' }] }));
+      });
+      const svc = createFrontmatterService(
+        makeDeps({ store: BODY_STORE(), adaptiveChatCompletion: chat, validateBatchSize: 1 })
+      );
+      const out = await svc.validateFrontmatter('repo-ncd', { topic: ['a', 'b', 'c'] }, { maxDurationMs: 9000 });
+      expect(seenTimeouts).toEqual([3000, 4000, 7000]);
+      expect(out).toEqual({ validated: true, inconsistencies: [] });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   test('no tags skips the body sample entirely', async () => {
     const store = BODY_STORE();
     const chat = jest.fn();

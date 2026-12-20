@@ -216,7 +216,7 @@ Output ONLY a JSON object: {"results": [{"index": <chunk number>, "match": "yes"
 const VALIDATE_MIN_SAMPLE = 5;
 const VALIDATE_MAX_SAMPLE = 20;
 const VALIDATE_SAMPLE_CHARS = 6000;
-const VALIDATE_DEFAULT_BUDGET_MS = 30000;
+const VALIDATE_DEFAULT_BUDGET_MS = 60000;
 
 // When the model runs out of tokens mid-object the content is a valid JSON
 // PREFIX — the last value is half-written and every bracket is still open.
@@ -1312,24 +1312,29 @@ function createFrontmatterService(deps) {
       const maxDurationMs =
         Number.isFinite(opts.maxDurationMs) && opts.maxDurationMs > 0 ? opts.maxDurationMs : VALIDATE_DEFAULT_BUDGET_MS;
       const deadline = Date.now() + maxDurationMs;
-      const batchCount = Math.max(1, Math.ceil(allTags.length / batchSize));
-      const perBatchBudgetMs = Math.max(MIN_ATTEMPT_BUDGET_MS, Math.floor(maxDurationMs / batchCount));
+      const batches = [];
+      for (let i = 0; i < allTags.length; i += batchSize) batches.push(allTags.slice(i, i + batchSize));
+      const concurrentBatches = batchSize;
       const inconsistencies = [];
       const unvalidated = [];
       let skipped = 0;
-      let cursor = 0;
-      while (cursor < allTags.length) {
+      let batchIndex = 0;
+      while (batchIndex < batches.length) {
         const remainingMs = deadline - Date.now();
         if (remainingMs < MIN_ATTEMPT_BUDGET_MS) {
-          skipped = allTags.length - cursor;
+          skipped = batches.slice(batchIndex).reduce((sum, batch) => sum + batch.length, 0);
           break;
         }
-        const slice = allTags.slice(cursor, cursor + batchSize);
-        if (!slice.length) break;
-        cursor += slice.length;
-        const batchTimeoutMs = Math.min(remainingMs, perBatchBudgetMs);
+        const remainingWaves = Math.ceil((batches.length - batchIndex) / concurrentBatches);
+        const wave = batches.slice(batchIndex, batchIndex + concurrentBatches);
+        batchIndex += wave.length;
+        const batchTimeoutMs = Math.min(
+          remainingMs,
+          Math.max(MIN_ATTEMPT_BUDGET_MS, Math.floor(remainingMs / remainingWaves))
+        );
+        const tasks = wave.flat();
         const settled = await Promise.allSettled(
-          slice.map(async ({ tag, forbidden }) => {
+          tasks.map(async ({ tag, forbidden }) => {
             const resp = await vllmChatCompletions([{ role: 'user', content: VALIDATE_PROMPT(tag, sampleText) }], {
               maxTokens,
               timeoutMs: batchTimeoutMs
@@ -1351,14 +1356,15 @@ function createFrontmatterService(deps) {
             for (const r of results) {
               if (r && Number.isInteger(r.index) && r.index >= 1 && r.index <= sampleSize && !votes.has(r.index)) {
                 const raw = r.match;
-                votes.set(
-                  r.index,
+                const match =
                   raw === true
                     ? 'yes'
-                    : String(raw ?? '')
-                        .trim()
-                        .toLowerCase()
-                );
+                    : raw === false
+                      ? 'no'
+                      : String(raw ?? '')
+                          .trim()
+                          .toLowerCase();
+                if (match === 'yes' || match === 'no') votes.set(r.index, match);
               }
             }
             if (!votes.size) return { tag, inconsistent: false, match_ratio: 0, reason: 'parse_failed' };
@@ -1380,7 +1386,7 @@ function createFrontmatterService(deps) {
             outcome.status === 'fulfilled'
               ? outcome.value
               : {
-                  tag: slice[i].tag,
+                  tag: tasks[i].tag,
                   inconsistent: false,
                   match_ratio: 0,
                   reason: 'validation_error',

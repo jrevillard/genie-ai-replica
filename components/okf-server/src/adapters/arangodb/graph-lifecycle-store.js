@@ -9,6 +9,7 @@
 // import carried now travel here).
 
 const { assertPort } = require('../../domain/port-check');
+const { PORT_MEMBERS } = require('../../ports/graph-lifecycle-store');
 const { isArangoNotFound, isArangoCollectionNotFound, isGraphGone } = require('./absence');
 
 function createGraphLifecycleStore({ getDb }) {
@@ -115,18 +116,7 @@ function createGraphLifecycleStore({ getDb }) {
       );
     }
   };
-  assertPort(store, 'graph-lifecycle-store', [
-    'collectionExists',
-    'dropGraphDefinition',
-    'renameCollection',
-    'dropCollection',
-    'rewriteEdgeEndpoints',
-    'createGraph',
-    'graphDefinitionExists',
-    'dropGraphCascade',
-    'drainedGraphNames',
-    'refreshMetaGraphNames'
-  ]);
+  assertPort(store, 'graph-lifecycle-store', PORT_MEMBERS);
   return store;
 }
 

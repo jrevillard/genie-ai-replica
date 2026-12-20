@@ -8,6 +8,7 @@
 // classification (the self-heal key) travels as Error{code:'STORE_CONFLICT'}.
 
 const { assertPort } = require('../../domain/port-check');
+const { PORT_MEMBERS } = require('../../ports/version-store');
 const { isArangoNotFound, isArangoUniqueViolation, fetchDocOrNull } = require('./absence');
 
 const VERSIONS = 'okf_versions';
@@ -113,18 +114,7 @@ function createVersionStore({ getDb }) {
       }
     }
   };
-  assertPort(store, 'version-store', [
-    'fetchRepoDoc',
-    'fetchCurrentFingerprintRows',
-    'fetchManifest',
-    'hasPendingBundles',
-    'snapshotConcepts',
-    'collectLedgerRows',
-    'saveManifest',
-    'bumpRepoCounter',
-    'listManifests',
-    'updateManifest'
-  ]);
+  assertPort(store, 'version-store', PORT_MEMBERS);
   return store;
 }
 

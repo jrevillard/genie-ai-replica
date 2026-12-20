@@ -10,6 +10,7 @@
 // DOMAIN decision — this adapter carries no credential logic.
 
 const { assertPort } = require('../../domain/port-check');
+const { PORT_MEMBERS } = require('../../ports/tei-embed');
 
 /**
  * @param {{ axiosImpl: object }} deps — axios is injected by the shim
@@ -23,7 +24,7 @@ function createTeiEmbed({ axiosImpl }) {
   }
 
   const port = { postEmbed };
-  assertPort(port, 'tei-embed', ['postEmbed']);
+  assertPort(port, 'tei-embed', PORT_MEMBERS);
   return port;
 }
 

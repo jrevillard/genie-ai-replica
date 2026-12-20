@@ -105,4 +105,24 @@
 // The port file imports NOTHING (C2): the typedefs above are the contract;
 // the connector's shape is asserted at construction (assertPort).
 
-module.exports = {};
+const PORT_MEMBERS = [
+  'findDoc',
+  'findByExample',
+  'insert',
+  'updateFields',
+  'removeDoc',
+  'listPage',
+  'catalogueMarker',
+  'metaCounts',
+  'conceptsByRepo',
+  'insertConceptMetaRow',
+  'purgeConceptMeta',
+  'removeStudioDraft',
+  'nameOf',
+  'ledgerRowsForRepo',
+  'ledgerRowsSince',
+  'repoNames',
+  'appendLedgerRows'
+];
+
+module.exports = { PORT_MEMBERS };

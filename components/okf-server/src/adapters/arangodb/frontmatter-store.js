@@ -11,6 +11,7 @@
 // vocabulary (FrontmatterError).
 
 const { assertPort } = require('../../domain/port-check');
+const { PORT_MEMBERS } = require('../../ports/frontmatter-store');
 
 function createFrontmatterStore({ getDb }) {
   async function listCollectionNames() {
@@ -80,17 +81,7 @@ function createFrontmatterStore({ getDb }) {
     readRepoFrontmatter,
     queryRetiredFrontmatterRows
   };
-  assertPort(port, 'frontmatter-store', [
-    'listCollectionNames',
-    'createCollection',
-    'collectionIndexes',
-    'ensureIndex',
-    'getRepoById',
-    'sampleConceptsByLabel',
-    'updateRepoField',
-    'readRepoFrontmatter',
-    'queryRetiredFrontmatterRows'
-  ]);
+  assertPort(port, 'frontmatter-store', PORT_MEMBERS);
   return port;
 }
 

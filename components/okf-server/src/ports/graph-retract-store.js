@@ -49,4 +49,15 @@
 /** Step 6 — remove the repo's bundle manifest doc (_key = repo_id). @returns {Promise<number>} count */
 // removeBundleManifestByKey(repoId)
 
-module.exports = {};
+const PORT_MEMBERS = [
+  'fetchRepoDoc',
+  'listGraphs',
+  'dropGraphCascade',
+  'dropCollection',
+  'removeMetaByRepo',
+  'removeFilesByRepo',
+  'removeVersionsByRepo',
+  'removeBundleManifestByKey'
+];
+
+module.exports = { PORT_MEMBERS };

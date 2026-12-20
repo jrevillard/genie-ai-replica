@@ -23,6 +23,7 @@
 const { aql } = require('arangojs');
 const dbService = require('../../../shared-lib/db-connection-service');
 const { assertPort } = require('../../domain/port-check');
+const { PORT_MEMBERS } = require('../../ports/repository-store');
 const { isArangoUniqueViolation: ARANGO_UNIQUE_VIOLATION } = require('./absence');
 
 const COLLECTION = 'okf_repositories';
@@ -111,7 +112,7 @@ function createRepositoryStore(deps = {}) {
   // Required, not defaulted: the catalogueMarker's counts leg scales with the
   // corpus without this index, and a silent no-op would hide a composition
   // root that forgot to inject it.
-  assertPort(deps, 'repository-store', ['ensureTreeIndex']);
+  assertPort(deps, 'repository-store-deps', ['ensureTreeIndex']);
   const ensureTreeIndex = deps.ensureTreeIndex;
 
   const store = {
@@ -333,25 +334,7 @@ function createRepositoryStore(deps = {}) {
     }
   };
 
-  assertPort(store, 'repository-store', [
-    'findDoc',
-    'findByExample',
-    'insert',
-    'updateFields',
-    'removeDoc',
-    'listPage',
-    'catalogueMarker',
-    'metaCounts',
-    'conceptsByRepo',
-    'insertConceptMetaRow',
-    'purgeConceptMeta',
-    'removeStudioDraft',
-    'nameOf',
-    'ledgerRowsForRepo',
-    'ledgerRowsSince',
-    'repoNames',
-    'appendLedgerRows'
-  ]);
+  assertPort(store, 'repository-store', PORT_MEMBERS);
   return store;
 }
 

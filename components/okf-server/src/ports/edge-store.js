@@ -62,4 +62,18 @@
 /** The parser-edge save ({overwrite: true}). Throws — the domain warns. */
 // saveEdge(graph, doc)
 
-module.exports = {};
+const PORT_MEMBERS = [
+  'fetchRepoDoc',
+  'fetchAuthorRows',
+  'fetchConceptIds',
+  'fetchMetaRow',
+  'probeRepoConceptIds',
+  'fetchParserEdgeKeys',
+  'removeEdgeByKey',
+  'saveEntity',
+  'saveAuthorEdge',
+  'fetchEdgeCreatedAt',
+  'saveEdge'
+];
+
+module.exports = { PORT_MEMBERS };

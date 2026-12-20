@@ -51,4 +51,14 @@
  * LIMIT 1, verbatim) — null when no live repository holds the content. */
 // fetchDuplicateContentRow(repoId, hashes)
 
-module.exports = {};
+const PORT_MEMBERS = [
+  'patchConversionReturningOld',
+  'closeConversionIfOwned',
+  'patchConversion',
+  'fetchRepoDoc',
+  'repoDocExists',
+  'upsertSourceDocuments',
+  'fetchDuplicateContentRow'
+];
+
+module.exports = { PORT_MEMBERS };

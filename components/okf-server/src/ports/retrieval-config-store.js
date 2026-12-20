@@ -40,4 +40,6 @@
  */
 // fetchServingRows()
 
-module.exports = {};
+const PORT_MEMBERS = ['fetchConfigDoc', 'saveConfigDoc', 'updateConfigDoc', 'fetchServingRows'];
+
+module.exports = { PORT_MEMBERS };

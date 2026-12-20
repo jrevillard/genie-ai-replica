@@ -474,6 +474,21 @@ describe('CpuTranslateBackend', () => {
       expect(backend.workerError.message).toBe('[CPU-BACKEND] Worker initialization failed: Load failed');
     });
 
+    it('should prefer the init failure cause from data when both error fields are present', () => {
+      messageHandler({
+        type: 'init',
+        success: false,
+        error: 'Top-level failure',
+        data: { success: false, error: 'Data failure' }
+      });
+      expect(backend.workerError.message).toBe('[CPU-BACKEND] Worker initialization failed: Data failure');
+    });
+
+    it('should use an explicit fallback when an init failure carries no cause', () => {
+      messageHandler({ type: 'init', success: false, data: { success: false } });
+      expect(backend.workerError.message).toBe('[CPU-BACKEND] Worker initialization failed: unknown error');
+    });
+
     it('should handle fatal worker error message and reject pending translations', () => {
       const reject = jest.fn();
       backend.messageQueue.set(7, { resolve: jest.fn(), reject });
@@ -537,6 +552,29 @@ describe('CpuTranslateBackend', () => {
       expect(backend.messageQueue.has(2)).toBe(false);
       expect(reject).toHaveBeenCalledWith(expect.any(Error));
       expect(reject.mock.calls[0][0].message).toBe('Top-level translation failure');
+    });
+
+    it('should prefer the translate failure cause from data when both error fields are present', () => {
+      const reject = jest.fn();
+      backend.messageQueue.set(2, { resolve: jest.fn(), reject });
+
+      messageHandler({
+        type: 'translate',
+        success: false,
+        error: 'Top-level failure',
+        data: { messageId: 2, success: false, error: 'Data failure' }
+      });
+
+      expect(reject.mock.calls[0][0].message).toBe('Data failure');
+    });
+
+    it('should use the generic translate failure when the worker sends no cause', () => {
+      const reject = jest.fn();
+      backend.messageQueue.set(2, { resolve: jest.fn(), reject });
+
+      messageHandler({ type: 'translate', success: false, data: { messageId: 2 } });
+
+      expect(reject.mock.calls[0][0].message).toBe('Translation failed');
     });
 
     it('should log warning for unknown message type', () => {

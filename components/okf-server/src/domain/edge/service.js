@@ -133,7 +133,7 @@ function createEdge(deps) {
               weight: typeof l.weight === 'number' ? l.weight : 1.0,
               source: 'author',
               bundle_version: typeof m.bundle_version === 'number' ? m.bundle_version : null,
-              created_at: new Date().toISOString()
+              created_at: nowIso()
             });
             written++;
           } catch {

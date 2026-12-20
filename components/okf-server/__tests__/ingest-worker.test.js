@@ -1724,12 +1724,11 @@ describe('settle reconciliation (2026-09-13 wedge fix: www-gov-uk-full-crawl 31h
     // rides the mock, which is what these tests configure).
     const composition = require('../src/host/composition');
     const realSettle = jest.requireActual('../src/domain/lifecycle/service').createLifecycle({
-      getDb: async () => {
-        throw new Error('settle receives db as its first argument');
-      },
+      store: jest.requireActual('../src/adapters/arangodb/lifecycle-store').createLifecycleStore({
+        getDb: async () => mockDb
+      }),
       logger: require('../../shared-lib/logger').logger,
       withSpan: require('../../shared-lib/tracing').withSpan,
-      isArangoNotFound: composition.arangoErrors.isArangoNotFound,
       isArangoLockTimeout: composition.arangoErrors.isArangoLockTimeout,
       nowIso: () => require('luxon').DateTime.now().toUTC().toISO(),
       now: () => Date.now(),

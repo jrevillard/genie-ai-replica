@@ -28,7 +28,6 @@ function createStudioDraftStore({ getDb, logger }) {
     ensured = true;
   };
   const store = {
-    ensureCollection: ensureOn,
     getDraftDoc: async (repo_id) => {
       const db = await getDb();
       await ensureOn(db);

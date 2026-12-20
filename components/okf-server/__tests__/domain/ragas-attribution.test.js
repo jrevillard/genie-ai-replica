@@ -13,10 +13,15 @@ const {
   PROBE_WINDOW_WORDS,
   RANK_PROBE_CAVEAT
 } = require('../../src/domain/ragas/attribution');
+const { createRagasStore } = require('../../src/adapters/arangodb/ragas-store');
 
 function make({ teiEmbed, logger, rows } = {}) {
   const calls = { warns: [] };
+  const db = {
+    query: async () => ({ all: async () => rows || [] })
+  };
   const svc = createRagasAttribution({
+    store: createRagasStore({ getDb: async () => db, logger: { info: () => {}, warn: () => {} } }),
     teiEmbed:
       teiEmbed ||
       (async () => {
@@ -27,9 +32,6 @@ function make({ teiEmbed, logger, rows } = {}) {
       info: () => {}
     }
   });
-  const db = {
-    query: async () => ({ all: async () => rows || [] })
-  };
   return { svc, db, calls };
 }
 
@@ -62,10 +64,10 @@ describe('ragas attribution domain factory (L11)', () => {
   });
 
   test('collectEvidence finds the carrier, reports the method, and never proves a no-needle passage absent', async () => {
-    const { svc, db, calls } = make({
+    const { svc, calls } = make({
       rows: [{ key: 'c1', text: 'alpha beta gamma delta', hits: ['r1#0'] }]
     });
-    const res = await svc.collectEvidence(db, {
+    const res = await svc.collectEvidence({
       rows: [{ id: 'r1', query: 'q', passages: ['alpha beta gamma delta'] }],
       graphs: ['G1']
     });
@@ -80,7 +82,7 @@ describe('ragas attribution domain factory (L11)', () => {
 
     // The UNPROVEN case: a passage too short to needle is recorded as not
     // probeable — the caller must not read that as a corpus gap.
-    const res2 = await svc.collectEvidence(db, {
+    const res2 = await svc.collectEvidence({
       rows: [{ id: 'r2', query: 'q', passages: ['ab cd'] }],
       graphs: ['G1']
     });
@@ -97,7 +99,7 @@ describe('ragas attribution domain factory (L11)', () => {
         { key: 'd', score: 0.6 }
       ]
     });
-    const hit = await svc.probeCandidateRank(db, {
+    const hit = await svc.probeCandidateRank({
       graphs: ['G1'],
       query: 'some query',
       carrierKey: 'carrier'
@@ -106,12 +108,13 @@ describe('ragas attribution domain factory (L11)', () => {
 
     const calls = { warns: [] };
     const svc2 = createRagasAttribution({
+      store: createRagasStore({ getDb: async () => db, logger: { info: () => {}, warn: () => {} } }),
       teiEmbed: async () => {
         throw new Error('embed down');
       },
       logger: { warn: (...a) => calls.warns.push(a), info: () => {} }
     });
-    const miss = await svc2.probeCandidateRank(db, {
+    const miss = await svc2.probeCandidateRank({
       graphs: ['G1'],
       query: 'q',
       carrierKey: 'carrier'
@@ -123,15 +126,17 @@ describe('ragas attribution domain factory (L11)', () => {
 
   test('a failed graph read degrades that graph honestly — the run is not sunk, the fault is logged', async () => {
     const calls = { warns: [] };
-    const { svc } = make({
-      logger: { warn: (...a) => calls.warns.push(a), info: () => {} }
-    });
     const db = {
       query: async () => {
         throw new Error('collection missing');
       }
     };
-    const res = await svc.collectEvidence(db, {
+    const svc = createRagasAttribution({
+      store: createRagasStore({ getDb: async () => db, logger: { info: () => {}, warn: () => {} } }),
+      teiEmbed: async () => [[0.1, 0.2]],
+      logger: { warn: (...a) => calls.warns.push(a), info: () => {} }
+    });
+    const res = await svc.collectEvidence({
       rows: [{ id: 'r1', query: 'q', passages: ['alpha beta gamma delta'] }],
       graphs: ['G1', 'G2']
     });

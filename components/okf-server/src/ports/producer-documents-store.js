@@ -15,6 +15,10 @@
 // plain boolean or row value and the DOMAIN owns the failure vocabulary
 // (SOURCE_REPO_VANISHED, SOURCE_STAMP_FAILED); everything else THROWS.
 
+/** probeConnection() — take the DB connection up front, so a CONNECTION
+ * failure propagates RAW from the start (the legacy shape) instead of being
+ * wrapped by a caller. Throws on a real fault. */
+
 /** Write the conversion record and hand back the record it REPLACED (the
  * AQL RETURN OLD snapshot a refused start restores). Null when there was
  * no previous record. Throws on a real fault. */
@@ -52,6 +56,7 @@
 // fetchDuplicateContentRow(repoId, hashes)
 
 const PORT_MEMBERS = [
+  'probeConnection',
   'patchConversionReturningOld',
   'closeConversionIfOwned',
   'patchConversion',

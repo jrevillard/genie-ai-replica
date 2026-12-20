@@ -7,6 +7,7 @@
 // attribution trio, the ownership gates, and the Arango bind contract.
 
 const { createRagasSuite } = require('../../src/domain/ragas/suite');
+const { createRagasStore } = require('../../src/adapters/arangodb/ragas-store');
 const { isArangoNotFound } = require('../../src/host/composition').arangoErrors;
 const { norm } = require('../../src/host/composition').ragasAttributionService;
 
@@ -59,11 +60,13 @@ function make(over = {}) {
   const rerankTexts = over.rerankTexts || (async () => []);
   const sidecarStub = over.sidecar || { submit: async () => ({}) };
   const deps = {
-    getDb: async () => db,
+    store: createRagasStore({ getDb: async () => db, logger: { info: jest.fn(), warn: jest.fn() } }),
+    fetchClient: { fetch: jest.fn() },
     logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() },
     withSpan: async (name, fn) => fn({ setAttribute: jest.fn() }),
     isArangoNotFound,
     createHash: require('node:crypto').createHash,
+    nodeCrypto: require('node:crypto'),
     frontmatterService: { vllmChatCompletions: jest.fn(), teiEmbed: jest.fn() },
     modelCache: {},
     repositoryService: { getById: jest.fn(async () => ({ _key: 'r1' })) },

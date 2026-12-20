@@ -69,7 +69,9 @@ describeWithDatabase('the small stores against a real ArangoDB', () => {
       index_status: 'rejected',
       body: 'Rejected concept body.'
     });
-    await expect(fm.sampleConceptBodies('fm1', 10)).resolves.toEqual(['Concept body text.']);
+    await expect(fm.sampleConceptBodies('fm1', 10)).resolves.toEqual([
+      { body: 'Concept body text.', truncated: false }
+    ]);
 
     await db.collection('fm_retired').save({ _key: 'r1', repo_id: 'fm1' });
     await db.collection('fm_retired').save({ _key: 'r2', repo_id: 'other' });

@@ -221,6 +221,7 @@ const VALIDATE_MAX_SAMPLE = 20;
 const VALIDATE_SAMPLE_CHARS = 6000;
 const VALIDATE_DEFAULT_BUDGET_MS = 60000;
 const VALIDATE_INSTRUCTION_TOKENS = 256;
+const VALIDATE_MIN_PER_BODY = 16;
 const VALIDATE_FALLBACK_WINDOW_TOKENS = 2048;
 
 // When the model runs out of tokens mid-object the content is a valid JSON
@@ -697,27 +698,15 @@ function createFrontmatterService(deps) {
   const withVllmRetry = (fn, ctx, opts) => withUpstreamRetry('vllm', fn, ctx, opts);
   const withTeiRetry = (fn, ctx, opts) => withUpstreamRetry('tei', fn, ctx, opts);
 
-  /** 8-7 model configs: an ACTIVE configuration checked for opts.service
-   * (default 'okf_tagging' — this one client fronts every
-   * frontmatter/topic/head-test-explain LLM call; the RAGAS benchmark answer
-   * leg passes 'ragas_answers') takes precedence over the env consts.
-   * Openai-wire provider only. Resolution failure falls back to env silently.
-   *
-   * Model-agnostic adaptivity (David 2026-10-20: "work within reason for any
-   * selected model", "not a tactical fix for one model"): override-routed
-   * calls ask for thinking-disabled (the emerging wire convention) and every
-   * call retries with a raised budget when the answer was starved — see
-   * services/adaptive-llm-call.js. Env-path calls behave exactly as before
-   * unless they starve, in which case they too get the budget retry. */
-  async function vllmChatCompletions(systemAndUserMessages, opts = {}) {
+  async function resolveChatTarget(opts = {}) {
     let host = modelCache.deploymentVllmBase();
-    let model = null; // resolved below — explicit pick > pin > discovery (!631)
-    let viaOverride = false;
+    let model = null; // resolved later — explicit pick > pin > discovery (!631)
     // The endpoint's OWN credential, when the call names one (the judge's
     // RAGAS_JUDGE_API_KEY, a named config's api_key); undefined = let the
     // resolver apply the credential rule (deployment key on the deployment
     // endpoint, nothing elsewhere).
     let ownKey;
+    let viaOverride = false;
     // The ENV JUDGE is the .env RAGAS_JUDGE_* pair — the same variables the
     // sidecar's default judge and the OKF panel's "system default" label name.
     // An explicit `config: null` asks for exactly that judge, so it must read
@@ -761,14 +750,27 @@ function createFrontmatterService(deps) {
     } catch {
       /* env fallback — see docblock */
     }
-    // Model-id + credential resolution, !631 policy (services/vllm-model-cache.js)
-    // — one home for the credential rule, the deployment-vs-foreign
-    // classification and the precedence: the explicit picks above (env judge /
-    // named config) win; a named-config base resolves its OWN served model (the
-    // deployment pin never names a foreign endpoint); everything else is pin ->
-    // /v1/models discovery -> loud ModelDiscoveryError. Never a hardcoded
-    // fallback name (#1181). Resolution inside the call budget (the helper
-    // keeps what is left for the chat call — never less than a usable minimum).
+    return { host, model, ownKey, viaOverride };
+  }
+
+  /** 8-7 model configs: an ACTIVE configuration checked for opts.service
+   * (default 'okf_tagging' — this one client fronts every
+   * frontmatter/topic/head-test-explain LLM call; the RAGAS benchmark answer
+   * leg passes 'ragas_answers') takes precedence over the env consts.
+   * Openai-wire provider only. Resolution failure falls back to env silently.
+   *
+   * Model-agnostic adaptivity (David 2026-10-20: "work within reason for any
+   * selected model", "not a tactical fix for one model"): override-routed
+   * calls ask for thinking-disabled (the emerging wire convention) and every
+   * call retries with a raised budget when the answer was starved — see
+   * services/adaptive-llm-call.js. Env-path calls behave exactly as before
+   * unless they starve, in which case they too get the budget retry. */
+  async function vllmChatCompletions(systemAndUserMessages, opts = {}) {
+    const target = await resolveChatTarget(opts);
+    const host = target.host;
+    let model = target.model;
+    const ownKey = target.ownKey;
+    const viaOverride = target.viaOverride;
     const {
       model: resolvedModel,
       apiKey,
@@ -1300,19 +1302,56 @@ function createFrontmatterService(deps) {
         ...(frontmatter.forbidden || []).map((tag) => ({ tag, forbidden: true }))
       ].filter(({ tag }) => tag);
       if (!allTags.length) return { validated: true, inconsistencies: [] };
+      const requestedBudgetMs = Number.isFinite(opts.maxDurationMs) ? Math.max(0, opts.maxDurationMs) : null;
+      if (requestedBudgetMs !== null && requestedBudgetMs < MIN_ATTEMPT_BUDGET_MS) {
+        const unvalidated = [{ tag: null, reason: 'validation_budget_exhausted', skipped_tags: allTags.length }];
+        span.setAttribute('okf.inconsistencies', 0);
+        logger.info('frontmatter.validate.done', {
+          repo_id: repoId,
+          inconsistencies: 0,
+          unvalidated_tags: allTags.length,
+          skipped_tags: allTags.length,
+          validated_tags: 0
+        });
+        return { validated: false, inconsistencies: [], unvalidated };
+      }
       const pct = Number.isFinite(validateSamplePct) && validateSamplePct > 0 ? validateSamplePct : 0;
       const safeSampleN = Number.isFinite(sampleN) && sampleN > 0 ? Math.floor(sampleN) : 400;
       const fetchN = Math.max(VALIDATE_MIN_SAMPLE, Math.min(safeSampleN, Math.ceil(safeSampleN * pct)));
-      const chunks = await store.sampleConceptBodies(repoId, fetchN);
+      const fetched = await store.sampleConceptBodies(repoId, fetchN);
+      const chunks = (Array.isArray(fetched) ? fetched : []).filter(
+        (row) => row && typeof row.body === 'string' && row.body.length > 0
+      );
       if (!chunks.length) return { validated: true, inconsistencies: [] };
-      const sampleSize = Math.min(chunks.length, VALIDATE_MAX_SAMPLE);
-      const sample = chunks.slice(0, sampleSize);
+      const sampleCandidates = chunks.slice(0, Math.min(chunks.length, VALIDATE_MAX_SAMPLE));
       let servedWindowTokens = null;
       try {
         if (typeof modelCache.getServedWindow === 'function') {
-          const probed = await modelCache.getServedWindow(modelCache.deploymentVllmBase(), {
+          const target = await resolveChatTarget({ service: 'okf_tagging' });
+          let apiKey;
+          let probeModel = target.model;
+          if (typeof modelCache.resolveCallModel === 'function') {
+            try {
+              const resolved = await modelCache.resolveCallModel({
+                baseUrl: target.host,
+                ownKey: target.ownKey,
+                model: target.model,
+                budgetMs: 1500,
+                probeBudgetMs: 1500
+              });
+              if (resolved && resolved.model) probeModel = resolved.model;
+              if (resolved && resolved.apiKey !== undefined) apiKey = resolved.apiKey;
+            } catch {
+              apiKey = undefined;
+            }
+          }
+          if (apiKey === undefined) {
+            apiKey = target.ownKey !== undefined ? target.ownKey : target.viaOverride ? '' : modelCache.deploymentKey();
+          }
+          const probed = await modelCache.getServedWindow(target.host, {
             timeoutMs: 1500,
-            apiKey: modelCache.deploymentKey()
+            apiKey,
+            model: probeModel || undefined
           });
           if (probed && Number.isFinite(probed.window) && probed.window > 0) servedWindowTokens = probed.window;
         }
@@ -1320,28 +1359,53 @@ function createFrontmatterService(deps) {
         servedWindowTokens = null;
       }
       const tokenWindow = servedWindowTokens || VALIDATE_FALLBACK_WINDOW_TOKENS;
-      const maxTokens = Math.min(1024, Math.max(256, sampleSize * 40));
-      // 1:1 chars:tokens is the only assumption that holds for every script
-      // (CJK/dense text measures ~1 token per char): a budget assuming 2
-      // chars/token overflows the served window and the call is rejected.
-      const sampleCharBudget = Math.max(
-        600,
-        Math.min(VALIDATE_SAMPLE_CHARS, tokenWindow - VALIDATE_INSTRUCTION_TOKENS - maxTokens)
+      const instructionTokens = Math.max(
+        VALIDATE_INSTRUCTION_TOKENS,
+        ...allTags.map(({ tag }) => VALIDATE_PROMPT(tag, '').length)
       );
-      const chunkHeaders = sample.map((_, i) => `[chunk ${i + 1}]\n`);
       const separator = '\n\n---\n\n';
-      const headersLen = chunkHeaders.reduce((sum, header) => sum + header.length, 0);
-      const separatorsLen = Math.max(0, sample.length - 1) * separator.length;
-      const perBody = Math.max(1, Math.floor((sampleCharBudget - headersLen - separatorsLen) / sample.length));
-      const anyTruncated = sample.some((body) => body.length > perBody);
-      const sampleText = sample
-        .map((body, i) => `${chunkHeaders[i]}${body.slice(0, perBody)}`)
-        .join(separator)
-        .slice(0, sampleCharBudget);
+      let sample = [];
+      let perBody = 0;
+      let maxTokens = 0;
+      let sampleText = '';
+      // Pick the largest sample whose prompt fits the served window at 1:1
+      // chars:tokens (the only assumption that holds for every script: CJK
+      // measures ~1 token per char). Shrinking the chunk count also shrinks
+      // the output reservation (k * 40 tokens); no floor may push the prompt
+      // past the window.
+      for (let k = sampleCandidates.length; k >= 1; k -= 1) {
+        const candidateMaxTokens = Math.min(1024, Math.max(256, k * 40));
+        const room = tokenWindow - instructionTokens - candidateMaxTokens;
+        const budget = Math.min(VALIDATE_SAMPLE_CHARS, room);
+        if (budget <= 0) continue;
+        const headers = sampleCandidates.slice(0, k).map((_, i) => `[chunk ${i + 1}]\n`);
+        const headersLen = headers.reduce((sum, header) => sum + header.length, 0);
+        const separatorsLen = Math.max(0, k - 1) * separator.length;
+        const bodiesRoom = budget - headersLen - separatorsLen;
+        if (bodiesRoom < k) continue;
+        const candidatePerBody = Math.floor(bodiesRoom / k);
+        if (candidatePerBody < VALIDATE_MIN_PER_BODY) continue;
+        sample = sampleCandidates.slice(0, k);
+        perBody = candidatePerBody;
+        maxTokens = candidateMaxTokens;
+        sampleText = sample.map((chunk, i) => `${headers[i]}${chunk.body.slice(0, perBody)}`).join(separator);
+        break;
+      }
+      if (!sample.length) {
+        const unvalidated = allTags.map(({ tag }) => ({ tag, reason: 'window_too_small' }));
+        span.setAttribute('okf.inconsistencies', 0);
+        logger.warn('frontmatter.validate.window_too_small', {
+          repo_id: repoId,
+          token_window: tokenWindow,
+          tags: allTags.length
+        });
+        return { validated: false, inconsistencies: [], unvalidated };
+      }
+      const sampleSize = sample.length;
+      const anyTruncated = sample.some((chunk) => chunk.truncated || chunk.body.length > perBody);
       const batchSize =
         Number.isFinite(validateBatchSize) && Math.floor(validateBatchSize) >= 1 ? Math.floor(validateBatchSize) : 4;
-      const maxDurationMs =
-        Number.isFinite(opts.maxDurationMs) && opts.maxDurationMs > 0 ? opts.maxDurationMs : VALIDATE_DEFAULT_BUDGET_MS;
+      const maxDurationMs = requestedBudgetMs === null ? VALIDATE_DEFAULT_BUDGET_MS : requestedBudgetMs;
       const deadline = Date.now() + maxDurationMs;
       const batches = [];
       for (let i = 0; i < allTags.length; i += batchSize) batches.push(allTags.slice(i, i + batchSize));
@@ -1411,7 +1475,9 @@ function createFrontmatterService(deps) {
               return { tag, inconsistent: false, match_ratio, reason: 'partial_answer' };
             }
             if (forbidden) {
-              return { tag, inconsistent: match_ratio > inconsistencyThreshold, match_ratio };
+              if (match_ratio > inconsistencyThreshold) return { tag, inconsistent: true, match_ratio };
+              if (anyTruncated) return { tag, inconsistent: false, match_ratio, reason: 'truncated_sample' };
+              return { tag, inconsistent: false, match_ratio };
             }
             if (yes === 0) {
               if (anyTruncated) return { tag, inconsistent: false, match_ratio, reason: 'truncated_sample' };
@@ -1446,11 +1512,15 @@ function createFrontmatterService(deps) {
         unvalidated.push({ tag: null, reason: 'validation_budget_exhausted', skipped_tags: skipped });
       }
       const noVerdict = validatedCount === 0 && allTags.length > 0;
+      const unvalidatedTags = unvalidated.reduce(
+        (sum, entry) => sum + (entry.tag ? 1 : Number(entry.skipped_tags) || 0),
+        0
+      );
       span.setAttribute('okf.inconsistencies', inconsistencies.length);
       logger.info('frontmatter.validate.done', {
         repo_id: repoId,
         inconsistencies: inconsistencies.length,
-        unvalidated_tags: unvalidated.length,
+        unvalidated_tags: unvalidatedTags,
         skipped_tags: skipped,
         validated_tags: validatedCount
       });

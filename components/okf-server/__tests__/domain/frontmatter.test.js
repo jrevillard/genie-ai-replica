@@ -549,7 +549,11 @@ describe('validateFrontmatter', () => {
     return jest.fn(async () => cannedChat(JSON.stringify({ results: rows })));
   }
   const BODY_STORE = (bodies = ['Hypertension is managed with diet and exercise.']) =>
-    seededStore({ sampleConceptBodies: jest.fn(async () => bodies) });
+    seededStore({
+      sampleConceptBodies: jest.fn(async () =>
+        bodies.map((body) => (typeof body === 'string' ? { body, truncated: false } : body))
+      )
+    });
 
   test('samples concept-meta bodies and flags a positive tag the corpus contradicts', async () => {
     const store = BODY_STORE();
@@ -728,6 +732,125 @@ describe('validateFrontmatter', () => {
     // 2048 window - 256 instruction - 800 output = 992 chars at 1:1
     expect(section.length).toBeLessThanOrEqual(992);
     expect(call.body.max_tokens).toBeLessThanOrEqual(1024);
+  });
+
+  test('a small served window reduces the sampled chunk count instead of overflowing', async () => {
+    const bodies = Array.from({ length: 20 }, (_, i) => `body-${i + 1}-` + 'x'.repeat(1000));
+    const results = Array.from({ length: 20 }, (_, i) => ({ index: i + 1, match: 'yes', reason: 'ok' }));
+    const chat = validationChat(results);
+    const modelCache = { ...fakeModelCache(), getServedWindow: async () => ({ window: 1024, stale: false }) };
+    const svc = createFrontmatterService(
+      makeDeps({ store: BODY_STORE(bodies), adaptiveChatCompletion: chat, modelCache })
+    );
+    const out = await svc.validateFrontmatter('repo-ncd', { topic: ['health'] });
+    const call = chat.mock.calls[0][0];
+    const prompt = call.body.messages[0].content;
+    expect(prompt.length + call.body.max_tokens).toBeLessThanOrEqual(1024);
+    const chunkCount = (prompt.match(/\[chunk \d+\]/g) || []).length;
+    expect(chunkCount).toBeGreaterThan(0);
+    expect(chunkCount).toBeLessThan(20);
+    expect(out).toEqual({ validated: true, inconsistencies: [] });
+  });
+
+  test('a served window with no room for a sample fails closed as unvalidated', async () => {
+    const chat = jest.fn();
+    const modelCache = { ...fakeModelCache(), getServedWindow: async () => ({ window: 512, stale: false }) };
+    const svc = createFrontmatterService(makeDeps({ store: BODY_STORE(), adaptiveChatCompletion: chat, modelCache }));
+    const out = await svc.validateFrontmatter('repo-ncd', { topic: ['health'] });
+    expect(chat).not.toHaveBeenCalled();
+    expect(out).toEqual({
+      validated: false,
+      inconsistencies: [],
+      unvalidated: [expect.objectContaining({ tag: 'health', reason: 'window_too_small' })]
+    });
+  });
+
+  test('the window probe follows the active model override base, model and credential', async () => {
+    const getServedWindow = jest.fn(async () => ({ window: 4096, stale: false }));
+    const resolveCallModel = jest.fn(async (arg) => ({
+      model: arg.model || 'served-model',
+      apiKey: arg.ownKey !== undefined ? arg.ownKey : 'dep-key',
+      remainingMs: 1500
+    }));
+    const modelCache = { ...fakeModelCache(), getServedWindow, resolveCallModel };
+    const svc = createFrontmatterService(
+      makeDeps({
+        store: BODY_STORE(),
+        adaptiveChatCompletion: validationChat('yes'),
+        modelCache,
+        resolveModelOverride: async () => ({
+          provider: 'openai',
+          base_url: 'https://override.example/v1/',
+          model: 'override-model',
+          api_key: 'override-key'
+        })
+      })
+    );
+    await svc.validateFrontmatter('repo-ncd', { topic: ['health'] });
+    expect(resolveCallModel).toHaveBeenCalledWith(
+      expect.objectContaining({
+        baseUrl: 'https://override.example/v1',
+        ownKey: 'override-key',
+        model: 'override-model'
+      })
+    );
+    expect(getServedWindow).toHaveBeenCalledWith(
+      'https://override.example/v1',
+      expect.objectContaining({
+        apiKey: 'override-key',
+        model: 'override-model'
+      })
+    );
+    expect(getServedWindow.mock.calls[0][1].model).toBe('override-model');
+  });
+
+  test('a store-truncated body sample is unvalidated even when perBody exceeds 1500', async () => {
+    const bodies = [
+      { body: 'x'.repeat(1500), truncated: true },
+      { body: 'y'.repeat(1500), truncated: true }
+    ];
+    const chat = validationChat([
+      { index: 1, match: 'no', reason: 'not visible' },
+      { index: 2, match: 'no', reason: 'not visible' }
+    ]);
+    const svc = createFrontmatterService(makeDeps({ store: BODY_STORE(bodies), adaptiveChatCompletion: chat }));
+    const out = await svc.validateFrontmatter('repo-ncd', { topic: ['hypertension'] });
+    expect(out).toEqual({
+      validated: false,
+      inconsistencies: [],
+      unvalidated: [expect.objectContaining({ tag: 'hypertension', reason: 'truncated_sample' })]
+    });
+  });
+
+  test('a truncated body sample makes a forbidden tag unvalidated instead of clean', async () => {
+    const bodies = [
+      { body: 'x'.repeat(1500), truncated: true },
+      { body: 'y'.repeat(1500), truncated: true }
+    ];
+    const chat = validationChat([
+      { index: 1, match: 'no', reason: 'not visible' },
+      { index: 2, match: 'no', reason: 'not visible' }
+    ]);
+    const svc = createFrontmatterService(makeDeps({ store: BODY_STORE(bodies), adaptiveChatCompletion: chat }));
+    const out = await svc.validateFrontmatter('repo-ncd', { forbidden: ['travel'] });
+    expect(out).toEqual({
+      validated: false,
+      inconsistencies: [],
+      unvalidated: [expect.objectContaining({ tag: 'travel', reason: 'truncated_sample' })]
+    });
+  });
+
+  test('the done log counts skipped tags as unvalidated, not as one entry', async () => {
+    const logger = fakeLogger();
+    const svc = createFrontmatterService(
+      makeDeps({ store: BODY_STORE(), adaptiveChatCompletion: validationChat('yes'), logger })
+    );
+    const out = await svc.validateFrontmatter('repo-ncd', { topic: ['a', 'b'] }, { maxDurationMs: 0 });
+    expect(out.validated).toBe(false);
+    const done = logger.info.mock.calls.find((c) => c[0] === 'frontmatter.validate.done');
+    expect(done).toBeTruthy();
+    expect(done[1].unvalidated_tags).toBe(2);
+    expect(done[1].skipped_tags).toBe(2);
   });
 
   test('when no tag receives a verdict the result is not validated', async () => {

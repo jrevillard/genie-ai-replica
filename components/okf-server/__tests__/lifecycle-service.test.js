@@ -501,6 +501,36 @@ describe('#2536 — the publish race: per-repo transition serialization', () => 
 });
 
 describe('publish — mint + bundle export + serving cleared', () => {
+  test('auto-tagging on publish bounds suggest and validation by the remaining request budget', async () => {
+    seedRepo({ lifecycle_state: 'approve', version: null });
+    mockDb.query.mockResolvedValueOnce({ all: async () => [7] }); // concept-count gate
+    const fs = require('../services/frontmatter-service');
+    let now = 1000000;
+    const spy = jest.spyOn(Date, 'now').mockImplementation(() => now);
+    fs.suggestTags.mockImplementationOnce(async () => {
+      now += 40000;
+      return {
+        topic: ['alpha', 'beta', 'gamma'],
+        entity: [],
+        scope: 'demo',
+        forbidden: ['excluded-topic'],
+        summary: 'demo summary',
+        keyword: []
+      };
+    });
+    try {
+      await lifecycleService.transition(REPO, 'publish', { sub: 'steward-1' });
+      const suggestOpts = fs.suggestTags.mock.calls.at(-1)[1];
+      expect(suggestOpts.llmTimeoutMs).toBeGreaterThan(0);
+      expect(suggestOpts.llmTimeoutMs).toBeLessThanOrEqual(50000);
+      const validateOpts = fs.validateFrontmatter.mock.calls.at(-1)[2];
+      expect(validateOpts.maxDurationMs).toBeGreaterThan(0);
+      expect(validateOpts.maxDurationMs).toBeLessThanOrEqual(10000);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   test('a validation fault is reported as FRONTMATTER_VALIDATION_FAILED with its message', async () => {
     seedRepo({ lifecycle_state: 'approve', version: null });
     mockDb.query.mockResolvedValueOnce({ all: async () => [7] }); // concept-count gate

@@ -431,8 +431,17 @@ export default {
         if (validation && (validation.validated === false || unvalidated.length)) {
           const inconsistencies =
             validation && Array.isArray(validation.inconsistencies) ? validation.inconsistencies : [];
-          const tags = [...inconsistencies, ...unvalidated]
-            .map((entry) => (entry && entry.tag) || null)
+          const issues = [...inconsistencies, ...unvalidated]
+            .map((entry) => {
+              if (!entry) return null;
+              if (entry.tag) return entry.reason ? `${entry.tag} (${entry.reason})` : String(entry.tag);
+              if (entry.reason) {
+                return entry.skipped_tags
+                  ? `${entry.reason} (${entry.skipped_tags} tags skipped)`
+                  : String(entry.reason);
+              }
+              return null;
+            })
             .filter(Boolean);
           const detail = validation.validation_error ? String(validation.validation_error) : '';
           this.suggestionError =
@@ -440,7 +449,7 @@ export default {
               'okf.frontmatter.suggestValidationIssues',
               'Validation flagged issues in the suggested tags — review them before saving.'
             ) +
-            (tags.length ? ` ${tags.join(', ')}` : '') +
+            (issues.length ? ` ${issues.join(', ')}` : '') +
             (detail ? ` (${detail})` : '');
         }
       } catch (e) {

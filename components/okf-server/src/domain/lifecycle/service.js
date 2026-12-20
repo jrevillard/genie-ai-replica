@@ -67,6 +67,13 @@
 // (src/domain/import/keyed-gate.js — the mechanism’s single home).
 const { withKeyedGate } = require('../import/keyed-gate');
 
+// The Kong okf-server service cuts the request at 60 s. The synchronous
+// publish auto-tag path (suggestTags + validateFrontmatter) bounds itself by
+// the remaining request budget and leaves room for the post-validation write
+// and response.
+const PUBLISH_REQUEST_BUDGET_MS = 55000;
+const PUBLISH_POST_VALIDATION_RESERVE_MS = 5000;
+
 const REPOS = 'okf_repositories';
 const META = 'okf_concepts_meta';
 
@@ -653,6 +660,7 @@ function createLifecycle({
    * @returns {Promise<{ok:true, action, lifecycle_state, ...transition-specific}>}
    */
   async function transition(repoId, action, actor, opts = {}) {
+    const requestDeadline = Date.now() + PUBLISH_REQUEST_BUDGET_MS;
     const spec = TRANSITIONS[action];
     if (!spec) {
       throw new LifecycleError('VALIDATION_ERROR', `action must be one of ${ACTIONS.join('|')}`, 400);
@@ -1062,10 +1070,17 @@ function createLifecycle({
               // 4. No frontmatter in the repo doc and none supplied — run the
               //    LLM auto-suggest path (the same as Story 1.6, but the
               //    write target is the repo doc, not the old collection).
-              const suggested = await frontmatterService.suggestTags(repoId, {});
+              const autoTagBudgetMs = Math.max(1, requestDeadline - Date.now() - PUBLISH_POST_VALIDATION_RESERVE_MS);
+              const suggested = await frontmatterService.suggestTags(repoId, { llmTimeoutMs: autoTagBudgetMs });
               let validation;
               try {
-                validation = await frontmatterService.validateFrontmatter(repoId, suggested);
+                const validationBudgetMs = Math.max(
+                  0,
+                  requestDeadline - Date.now() - PUBLISH_POST_VALIDATION_RESERVE_MS
+                );
+                validation = await frontmatterService.validateFrontmatter(repoId, suggested, {
+                  maxDurationMs: validationBudgetMs
+                });
               } catch (validationErr) {
                 validation = {
                   validated: false,

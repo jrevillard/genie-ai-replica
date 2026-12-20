@@ -80,7 +80,9 @@ function seedDb({ concepts = CONCEPT_ROWS } = {}) {
       return Promise.resolve({ all: async () => [REPO_ROW] });
     }
     if (text.includes('LEFT(m.body')) {
-      return Promise.resolve({ all: async () => concepts.map((c) => c.body).filter(Boolean) });
+      return Promise.resolve({
+        all: async () => concepts.filter((c) => c.body).map((c) => ({ body: c.body, truncated: false }))
+      });
     }
     if (text.includes('okf_concepts_meta')) {
       return Promise.resolve({ all: async () => groupConcepts(concepts) });

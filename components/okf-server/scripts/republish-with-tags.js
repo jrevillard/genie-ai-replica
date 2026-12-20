@@ -103,7 +103,9 @@ async function processRepo(repo, _opts) {
           return [
             {
               tag: '*',
-              reason: v.unvalidated && v.unvalidated.length ? 'validation_incomplete' : 'validation_error'
+              reason: v.unvalidated && v.unvalidated.length ? 'validation_incomplete' : 'validation_error',
+              ...(v.validation_error ? { message: v.validation_error } : {}),
+              ...(Array.isArray(v.unvalidated) ? { unvalidated: v.unvalidated.length } : {})
             }
           ];
         }
@@ -116,7 +118,19 @@ async function processRepo(repo, _opts) {
       }
     })();
     if (inconsistencies.length > 0) {
-      record(rid, 'WARN', `inconsistencies=${inconsistencies.length} (run with --auto-approve to bypass)`);
+      const detail = inconsistencies
+        .map(
+          (i) =>
+            `${i.tag}:${i.reason}` +
+            (i.message ? ` (${i.message})` : '') +
+            (Number.isFinite(i.unvalidated) ? ` [unvalidated=${i.unvalidated}]` : '')
+        )
+        .join('; ');
+      record(
+        rid,
+        'WARN',
+        `inconsistencies=${inconsistencies.length}${detail ? ` [${detail}]` : ''} (run with --auto-approve to bypass)`
+      );
       if (FLAGS.dryRun) return;
       // In non-dry-run without --auto-approve, refuse to publish.
       return;

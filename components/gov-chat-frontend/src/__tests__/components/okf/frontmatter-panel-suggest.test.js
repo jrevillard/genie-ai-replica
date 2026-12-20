@@ -213,6 +213,22 @@ describe('FrontmatterPanel — Suggest tags (1-8g-m)', () => {
     expect(w.html()).toContain('okf-fmp__error');
   });
 
+  test('a budget-exhausted unvalidated entry surfaces its reason and skipped count', async () => {
+    frontmatterService.suggestFrontmatter.mockResolvedValue({
+      suggested: SUGGESTION,
+      validation: {
+        validated: true,
+        inconsistencies: [],
+        unvalidated: [{ tag: null, reason: 'validation_budget_exhausted', skipped_tags: 8 }]
+      }
+    });
+    const w = mountPanel();
+    await w.vm.onSuggestTags();
+    expect(w.vm.suggestionError).toContain('validation_budget_exhausted');
+    expect(w.vm.suggestionError).toContain('8');
+    expect(w.html()).toContain('okf-fmp__error');
+  });
+
   test('a validation_error message from suggest is surfaced before saving', async () => {
     frontmatterService.suggestFrontmatter.mockResolvedValue({
       suggested: SUGGESTION,

@@ -97,6 +97,29 @@ def _mac(mac_key: bytes, domain: bytes, material: bytes) -> str:
     return hmac.new(mac_key, domain + material, hashlib.sha256).hexdigest()
 
 
+def _row_material(row: dict, *, strict: bool = False) -> dict:
+    """The MAC'd fields of one row, integral floats normalized to ints.
+
+    The driver may answer an integral number in either spelling (a stored
+    ``1.0`` can read back as ``1``, and a stored ``1`` as ``1.0``), so
+    without the normalization the writer's material and the reader's would
+    differ for a legitimate row and the integrity gate would report a false
+    red. Both sides go through this ONE function.
+
+    ``strict`` is the WRITE side: a field the doc lacks is a KeyError there
+    (a field added to ``_ROW_MAC_FIELDS`` but forgotten in the doc must not
+    be silently MAC'd as null); the reader tolerates a missing field, which
+    is itself a finding it reports.
+    """
+    material = {}
+    for name in _ROW_MAC_FIELDS:
+        value = row[name] if strict else row.get(name)
+        if isinstance(value, float) and value.is_integer():
+            value = int(value)
+        material[name] = value
+    return material
+
+
 class ArangoRunStore:
     """The runs' at-rest evidence home in the agent's store; implements
     the :class:`agent.run_store.RunStore` port. One instance per process;
@@ -237,7 +260,9 @@ class ArangoRunStore:
         # The MAC material IS the doc's own fields — the writer and the
         # reader share ONE key list, so neither can drift apart.
         doc["row_mac"] = _mac(
-            self._mac_key, b"row\0", canonical_json({k: doc[k] for k in _ROW_MAC_FIELDS}).encode("utf-8")
+            self._mac_key,
+            b"row\0",
+            canonical_json(_row_material(doc, strict=True)).encode("utf-8"),
         )
         try:
             await asyncio.to_thread(self._db.collection(_AUDIT).insert, doc)
@@ -265,9 +290,12 @@ class ArangoRunStore:
         failures: list[str] = []
         try:
             record = await asyncio.to_thread(self._db.collection(_RUNS).get, run_id)
-            rows = await asyncio.to_thread(self._db.aql.execute, _ROWS_AQL, bind_vars={"run_id": run_id})
-            # Iteration, never list(): its length hint reads __len__.
-            rows = [row for row in rows]
+            # Materialized INSIDE the thread: past the first driver batch the
+            # fetch is blocking HTTP, and it must never run on the loop (the
+            # memory adapter's discipline).
+            rows = await asyncio.to_thread(
+                lambda: [row for row in self._db.aql.execute(_ROWS_AQL, bind_vars={"run_id": run_id})]
+            )
         except Exception as failure:  # noqa: BLE001 - classified to the outage
             raise RunStoreUnavailable(f"the audit read failed: {type(failure).__name__}: {failure}") from failure
         if record is None:
@@ -278,6 +306,11 @@ class ArangoRunStore:
                 failures=("the run record is absent: nothing to verify",),
             )
         count = record.get("audit_call_count")
+        # The driver may answer the count in either spelling (int or
+        # integral float): normalize it like the row material, or a
+        # legitimate record would read as "never finalized".
+        if isinstance(count, float) and count.is_integer():
+            count = int(count)
         count_mac = record.get("audit_call_count_mac")
         if not isinstance(count, int) or not isinstance(count_mac, str):
             failures.append("the run record carries no MAC'd call count: the run never finalized")
@@ -288,7 +321,7 @@ class ArangoRunStore:
                 failures.append("the run record's count MAC does not verify")
         ranks: list[int] = []
         for row in rows:
-            material = {name: row.get(name) for name in _ROW_MAC_FIELDS}
+            material = _row_material(row)
             if row.get("row_mac") != _mac(self._mac_key, b"row\0", canonical_json(material).encode("utf-8")):
                 failures.append(f"row rank={row.get('rank')}: its MAC does not verify (modified or foreign-keyed)")
             ranks.append(row.get("rank"))

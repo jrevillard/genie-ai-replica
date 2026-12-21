@@ -1045,6 +1045,10 @@ void main() {
       await tester.tap(find.byIcon(Icons.send));
       await tester.pumpAndSettle();
 
+      // The answer RENDERED: the test is about the save predicate, not
+      // about a dropped answer that would trivially save nothing.
+      expect(find.textContaining('the answer'), findsOneWidget);
+
       await chatKey.currentState!.saveConversation();
       await tester.pumpAndSettle();
 

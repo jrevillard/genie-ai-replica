@@ -2492,13 +2492,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
 
     _abandonTurn();
 
-    final pause = message['agentPause'];
     // The guard above proved both ids usable: the URL carries the SAME
     // trimmed ids it validated, never the raw padded text.
     final String queryId = _usableQueryId(message['queryId'])!;
-    final String pauseId = pause is Map<String, dynamic>
-        ? (pause['pauseId'] as String).trim()
-        : '';
+    final pause = message['agentPause'] as Map<String, dynamic>;
+    final String pauseId = (pause['pauseId'] as String).trim();
 
     // The decision endpoint is served at /api/queries (the query router's
     // mount) — the SAME mount the turn's own stream call below uses, never
@@ -3360,7 +3358,8 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                           .user
                     : ApiChatConversationsConversationIdMessagesPostRequestSenderEnum
                           .assistant,
-                queryId: msg['queryId']?.toString(),
+                // The id this loop validated: trimmed, blank as absent.
+                queryId: _usableQueryId(msg['queryId']),
                 metadata: msg['metadata'] as Map<String, dynamic>?,
               );
 

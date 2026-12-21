@@ -16,8 +16,9 @@
 #      snapshot's 1 MiB Secret cap — issue #3051);
 #   2. the template's dashboard list matches the files on disk — a copied
 #      file the template does not list is never rendered, and a listed
-#      file that is missing leaves the CR with json and gzipJson both
-#      empty (no content source — the operator fails that CR's reconcile).
+#      file that is missing fails the RENDER (the template's `required`
+#      guard turns the empty gzipJson into a render-time error naming
+#      this script).
 #
 # Usage: scripts/sync-chart-dashboards.sh [--check]
 #   (no flag)  write the copy into the chart
@@ -39,24 +40,6 @@ mode=write
 [ -d "${src}/dashboards" ] || {
   echo "missing ${src}/dashboards — run from a full checkout" >&2
   exit 1
-}
-
-# Compress one dashboard JSON into the chart's .json.gz copy.
-# Stable per build (compresslevel 9, no stored name, mtime 0): re-running
-# this script on the same host produces the same bytes. Deflate output
-# still differs across zlib builds, which is why compare_gz DECOMPRESSES
-# instead of byte-comparing — drift in the compressed bytes is harmless
-# as long as they decompress to the source.
-gzip_json() {
-  python3 - "$1" "$2" <<'PY'
-import gzip, sys
-src, dst = sys.argv[1], sys.argv[2]
-data = open(src, "rb").read()
-with open(dst, "wb") as fh:
-    with gzip.GzipFile(filename="", mode="wb", fileobj=fh,
-                       compresslevel=9, mtime=0) as gz:
-        gz.write(data)
-PY
 }
 
 # The chart vendors the application dashboards, the observability folder
@@ -85,9 +68,14 @@ if [ "${mode}" = "write" ]; then
         echo "pruned stale $(basename "$stale")"
       fi
     done
+    # -n zeroes the header name and timestamp: re-running on the same
+    # host produces the same bytes (the same convention
+    # regen-keycloak-theme.sh uses for the theme tarball). Deflate
+    # output still differs across zlib builds — compare_gz DECOMPRESSES,
+    # so drift in the compressed bytes is harmless.
     for f in "${src}/${pair}"/*.json; do
       [ -f "$f" ] || continue
-      gzip_json "$f" "${out}/${pair}/$(basename "$f").gz"
+      gzip -9n -c "$f" > "${out}/${pair}/$(basename "$f").gz"
     done
   done
   cp "${src}/alerting/alert-rules.yml" "${out}/alerting/alert-rules.yml"

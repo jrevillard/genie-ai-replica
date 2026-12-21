@@ -5162,9 +5162,9 @@ chart:lint:
     # it carries a copy of configs/grafana/provisioning. The check also
     # compares the template's dashboard list against the files on disk —
     # a copied file the template does not list is never rendered, and a
-    # listed file that is missing leaves the CR with json and gzipJson
-    # both empty (no content source — the operator fails that CR's
-    # reconcile).
+    # listed file that is missing fails the RENDER (the template's
+    # `required` guard turns the empty gzipJson into a render-time error
+    # naming `make chart-dashboards`).
     - ./scripts/sync-chart-dashboards.sh --check || { echo "grafana dashboard drift - run 'make chart-dashboards' and commit the result"; exit 1; }
     - helm lint charts/genieai-umbrella --strict --kube-version $(cat charts/ci/kube-version)
     # The render-time guards, EXERCISED. `helm lint --strict` downgrades

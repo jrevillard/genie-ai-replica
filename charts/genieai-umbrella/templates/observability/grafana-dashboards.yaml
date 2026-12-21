@@ -25,6 +25,16 @@
   documented substitution surface and is rendered only for the tiers this
   environment actually has (the CR must not name an absent datasource).
 */}}
+{{- define "genieai-umbrella.dashboardGzipJson" -}}
+{{- /* One GrafanaDashboard content line: the vendored .json.gz copy,
+       base64-encoded. `required` turns a missing copy into a render-time
+       failure instead of an empty gzipJson the operator would reject at
+       reconcile (same idiom as the keycloak theme ConfigMap). The
+       operator reads `json` FIRST when both fields are set — render
+       exactly one; the file header carries the v5.25.0 verification. */}}
+  gzipJson: {{ .assets.Files.Get .path | b64enc | required (printf "missing %s in genieai-assets — run 'make chart-dashboards' and commit the copies" .path) }}
+{{- end -}}
+
 {{- define "genieai-umbrella.dashboardDatasources" -}}
 {{- $e := .entry -}}
 {{- $t := .tier -}}
@@ -170,9 +180,7 @@ spec:
   # one unknown field rejects every dashboard.
   resyncPeriod: 30s
 {{- include "genieai-umbrella.dashboardDatasources" (dict "root" $ "entry" . "tier" $tierOn) }}
-  # gzipJson (base64 of the .json.gz copy), never `json` alongside it:
-  # the operator reads `json` first and would ignore the compressed form.
-  gzipJson: {{ $assets.Files.Get (printf "files/observability/dashboards/%s.gz" .file) | b64enc }}
+{{- include "genieai-umbrella.dashboardGzipJson" (dict "assets" $assets "path" (printf "files/observability/dashboards/%s.gz" .file)) }}
 {{- end }}
 {{- end }}
 {{- range $dashboardsObservability }}
@@ -196,9 +204,7 @@ spec:
   # one unknown field rejects every dashboard.
   resyncPeriod: 30s
 {{- include "genieai-umbrella.dashboardDatasources" (dict "root" $ "entry" . "tier" $tierOn) }}
-  # gzipJson (base64 of the .json.gz copy), never `json` alongside it:
-  # the operator reads `json` first and would ignore the compressed form.
-  gzipJson: {{ $assets.Files.Get (printf "files/observability/dashboards/observability/%s.gz" .file) | b64enc }}
+{{- include "genieai-umbrella.dashboardGzipJson" (dict "assets" $assets "path" (printf "files/observability/dashboards/observability/%s.gz" .file)) }}
 {{- end }}
 {{- end }}
 {{- $alertFile := $assets.Files.Get "files/observability/alerting/alert-rules.yml" }}

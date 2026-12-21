@@ -228,6 +228,40 @@ void main() {
     expect(mock.createdConversations, 1);
     expect(mock.savedMessages, hasLength(2));
   });
+
+  testWidgets('a save after a failed stream open persists nothing', (
+    tester,
+  ) async {
+    // The open-failure arm (_failOpenTurn) marks the triggering question
+    // with its dead bubble too — the same unit rule a mid-stream failure
+    // applies (#3049): neither half is storable, so the save creates no
+    // conversation and the question cannot orphan on the server.
+    final mock = _OpenFailureSaveMockClient(
+      tree,
+      StreamController<Uint8List>(),
+    );
+    final chatKey = GlobalKey<ChatBotComponentState>();
+    usePhoneSurface(tester);
+    mockChatbotConfigAsset(tester, config);
+    await pumpChatBot(
+      tester,
+      mock,
+      chatKey: chatKey,
+      httpClient: mock,
+      streamBaseUrl: 'http://mock',
+    );
+    await tester.tap(find.text('Births Card'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, 'permit question');
+    await tester.tap(find.byIcon(Icons.send));
+    await tester.pumpAndSettle();
+
+    await chatKey.currentState!.saveConversation();
+    await tester.pump();
+
+    expect(mock.createdConversations, 0);
+    expect(mock.savedMessages, isEmpty);
+  });
 }
 
 /// Answers the turn-stream route with an open stream the test drives, and
@@ -263,6 +297,20 @@ class _StreamSaveMockClient extends QuickHelpTreeMockClient {
       createdConversations++;
       if (createGate != null) await createGate!.future;
       return httpResponseJson(<String, dynamic>{'_key': 'conv-new'}, 201);
+    }
+    return super.send(request);
+  }
+}
+
+/// The save mock whose QUESTION stream never opens: the connection dies
+/// before the first byte, the arm _failOpenTurn serves.
+class _OpenFailureSaveMockClient extends _StreamSaveMockClient {
+  _OpenFailureSaveMockClient(super.tree, super.controller);
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.url.path.endsWith('/api/queries/stream')) {
+      throw http.ClientException('connection refused');
     }
     return super.send(request);
   }

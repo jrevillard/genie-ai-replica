@@ -1042,6 +1042,7 @@ const Map<String, dynamic> enLocale = {
     "saveChat": "Save Chat",
     "chatSaved": "Chat Saved",
     "saveWhileGenerating": "Wait for the answer to finish before saving.",
+    "nothingToSave": "Nothing to save",
     "chatTitle": "Chat Title",
     "chatTitlePlaceholder": "Enter a title for this chat",
     "selectFolder": "Select Folder",

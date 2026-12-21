@@ -2464,6 +2464,18 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         _messages.insert(_clampInsertIndex(insertAt), errorMessage);
       }
       _markRetryQuestionFailed(errorMessage);
+      // The failed exchange leaves the transcript as a unit — the same
+      // marking failTurn applies to a stream that failed after opening,
+      // and the web twin's markTriggeringQuestion: the dead bubble joins
+      // its question here, so a save skips BOTH halves. An open failure
+      // is never the interrupted exception (the honesty marker rides a
+      // partial answer; this bubble has none), so no exemption applies.
+      for (int i = _messages.length - 2; i >= 0; i--) {
+        if (_messages[i]['role'] == 'user') {
+          _messages[i]['isError'] = true;
+          break;
+        }
+      }
     });
     // Only a tail bubble deserves the bottom-scroll (#3045): since !1710
     // the insert path above drops the bubble at a failed mid-transcript

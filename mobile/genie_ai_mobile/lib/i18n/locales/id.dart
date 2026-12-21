@@ -1039,6 +1039,7 @@ const Map<String, dynamic> idLocale = {
     "saveChat": "Simpan Obrolan",
     "chatSaved": "Obrolan Disimpan",
     "saveWhileGenerating": "Tunggu jawaban selesai sebelum menyimpan.",
+    "nothingToSave": "Tidak ada yang bisa disimpan",
     "chatTitle": "Judul Obrolan",
     "chatTitlePlaceholder": "Masukkan judul untuk obrolan ini",
     "selectFolder": "Pilih Folder",

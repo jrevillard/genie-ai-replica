@@ -1031,6 +1031,7 @@ const Map<String, dynamic> arLocale = {
     "saveChat": "حفظ المحادثة",
     "chatSaved": "تم حفظ المحادثة",
     "saveWhileGenerating": "انتظر انتهاء الإجابة قبل الحفظ.",
+    "nothingToSave": "لا يوجد شيء للحفظ",
     "chatTitle": "عنوان المحادثة",
     "chatTitlePlaceholder": "أدخل عنواناً لهذه المحادثة",
     "selectFolder": "اختر المجلد",

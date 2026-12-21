@@ -1029,6 +1029,7 @@ const Map<String, dynamic> thLocale = {
     "saveChat": "บันทึกแชท",
     "chatSaved": "บันทึกแชทแล้ว",
     "saveWhileGenerating": "โปรดรอให้คำตอบเสร็จสิ้นก่อนบันทึก",
+    "nothingToSave": "ไม่มีอะไรให้บันทึก",
     "chatTitle": "ชื่อแชท",
     "chatTitlePlaceholder": "ป้อนชื่อสำหรับแชทนี้",
     "selectFolder": "เลือกโฟลเดอร์",

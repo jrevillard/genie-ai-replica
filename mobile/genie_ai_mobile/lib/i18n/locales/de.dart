@@ -1058,6 +1058,7 @@ const Map<String, dynamic> deLocale = {
     "chatSaved": "Chat gespeichert",
     "saveWhileGenerating":
         "Warten Sie, bis die Antwort abgeschlossen ist, bevor Sie speichern.",
+    "nothingToSave": "Nichts zu speichern",
     "chatTitle": "Chat-Titel",
     "chatTitlePlaceholder": "Gib einen Titel für diesen Chat ein",
     "selectFolder": "Ordner auswählen",

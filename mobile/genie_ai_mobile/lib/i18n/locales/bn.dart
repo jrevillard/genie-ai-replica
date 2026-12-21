@@ -1047,6 +1047,7 @@ const Map<String, dynamic> bnLocale = {
     "chatSaved": "চ্যাট সংরক্ষিত হয়েছে",
     "saveWhileGenerating":
         "সংরক্ষণের আগে উত্তরটি শেষ হওয়ার জন্য অপেক্ষা করুন।",
+    "nothingToSave": "সংরক্ষণ করার মতো কিছু নেই",
     "chatTitle": "চ্যাটের শিরোনাম",
     "chatTitlePlaceholder": "এই চ্যাটের জন্য একটি শিরোনাম লিখুন",
     "selectFolder": "ফোল্ডার নির্বাচন করুন",

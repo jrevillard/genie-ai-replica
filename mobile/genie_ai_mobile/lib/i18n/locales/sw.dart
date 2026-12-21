@@ -1046,6 +1046,7 @@ const Map<String, dynamic> swLocale = {
     "saveChat": "Hifadhi Gumzo",
     "chatSaved": "Gumzo Imehifadhiwa",
     "saveWhileGenerating": "Subiri jibu likamilike kabla ya kuhifadhi.",
+    "nothingToSave": "Hakuna kitu cha kuhifadhi",
     "chatTitle": "Kichwa cha Gumzo",
     "chatTitlePlaceholder": "Weka kichwa cha gumzo hili",
     "selectFolder": "Chagua Folda",

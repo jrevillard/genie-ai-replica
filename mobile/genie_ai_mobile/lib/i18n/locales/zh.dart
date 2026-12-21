@@ -934,6 +934,7 @@ const Map<String, dynamic> zhLocale = {
     "saveChat": "保存聊天",
     "chatSaved": "聊天已保存",
     "saveWhileGenerating": "请等待回答完成后保存。",
+    "nothingToSave": "没有可保存的内容",
     "chatTitle": "聊天标题",
     "chatTitlePlaceholder": "为此聊天输入标题",
     "selectFolder": "选择文件夹",

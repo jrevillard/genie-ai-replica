@@ -1047,6 +1047,7 @@ const Map<String, dynamic> esLocale = {
     "chatSaved": "Chat guardado",
     "saveWhileGenerating":
         "Espere a que termine la respuesta antes de guardar.",
+    "nothingToSave": "Nada que guardar",
     "chatTitle": "Título del chat",
     "chatTitlePlaceholder": "Ingresa un título para este chat",
     "selectFolder": "Seleccionar carpeta",

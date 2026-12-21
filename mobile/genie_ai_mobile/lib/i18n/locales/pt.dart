@@ -1048,6 +1048,7 @@ const Map<String, dynamic> ptLocale = {
     "saveChat": "Salvar Chat",
     "chatSaved": "Chat Salvo",
     "saveWhileGenerating": "Aguarde o fim da resposta antes de guardar.",
+    "nothingToSave": "Nada para salvar",
     "chatTitle": "Título do Chat",
     "chatTitlePlaceholder": "Digite um título para este chat",
     "selectFolder": "Selecionar Pasta",

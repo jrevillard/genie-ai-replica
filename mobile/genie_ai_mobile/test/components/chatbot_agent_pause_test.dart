@@ -129,12 +129,11 @@ class _PauseMockClient extends QuickHelpTreeMockClient {
   }
 }
 
-/// A stream that emits [frames] on the question path: the input-pause and
-/// malformed-pause tests vary only the frame sequence.
-class _FramesPauseMockClient extends _PauseMockClient {
-  _FramesPauseMockClient(super.tree, this.frames);
-
-  final List<Map<String, dynamic>> frames;
+/// The ONE override that plays [frames] on the question path: the mocks
+/// that take a frames list mix it in, so the stream mechanics (path
+/// predicate + response shape) are defined once for them.
+mixin _PlaysQuestionFrames on _PauseMockClient {
+  List<Map<String, dynamic>> get frames;
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
@@ -143,6 +142,16 @@ class _FramesPauseMockClient extends _PauseMockClient {
     }
     return super.send(request);
   }
+}
+
+/// A stream that emits [frames] on the question path: the input-pause and
+/// malformed-pause tests vary only the frame sequence.
+class _FramesPauseMockClient extends _PauseMockClient
+    with _PlaysQuestionFrames {
+  _FramesPauseMockClient(super.tree, this.frames);
+
+  @override
+  final List<Map<String, dynamic>> frames;
 }
 
 /// The pause mock that also plays the SAVE side: every messages-post
@@ -193,6 +202,16 @@ class _InterruptedSavingPauseMockClient extends _SavingPauseMockClient {
       {'type': 'done', 'queryId': 'q-resumed-interrupted'},
     ]),
   );
+}
+
+/// The saving mock that plays a chosen question stream: the save capture
+/// of [_SavingPauseMockClient] over the frame sequence a test needs.
+class _SavingFramesMockClient extends _SavingPauseMockClient
+    with _PlaysQuestionFrames {
+  _SavingFramesMockClient(super.tree, this.frames);
+
+  @override
+  final List<Map<String, dynamic>> frames;
 }
 
 /// The mock whose decision POST hangs until the test releases it: the
@@ -452,9 +471,9 @@ void main() {
   setUp(resetChatbotTestState);
   tearDown(resetChatbotTestState);
 
-  /// Mounts the chatbot on the [mock]'s paused stream: the question is
-  /// sent, the pause lands, the turn finalizes. Returns nothing — the
-  /// card is on screen. [chatKey] captures the component state for the
+  /// Mounts the chatbot on the [mock]'s question stream — paused or not:
+  /// the question is sent, the mock's frames play, the turn finalizes.
+  /// Returns nothing. [chatKey] captures the component state for the
   /// tests that assert on the settled message records.
   Future<void> mountPaused(
     WidgetTester tester,
@@ -632,6 +651,44 @@ void main() {
       expect(find.textContaining('Booked. Confirmed.'), findsOneWidget);
     },
   );
+
+  testWidgets('the decision URL carries the trimmed ids the guard validated', (
+    tester,
+  ) async {
+    // The guard accepts a padded id (non-blank after trim): the URL must
+    // carry the SAME trimmed id, not the raw one as %20-padded text.
+    final mock = _FramesPauseMockClient(tree, [
+      {...approvalPauseFrame, 'pauseId': ' p-approval-1 '},
+      {'type': 'done', 'queryId': ' q-pause-1 '},
+    ]);
+    await mountPaused(tester, mock);
+
+    await tester.tap(find.byKey(const ValueKey('agent_pause_approve')));
+    await tester.pumpAndSettle();
+
+    expect(
+      mock.decisionPaths.single,
+      '/api/queries/q-pause-1/agent-pause/p-approval-1/decision',
+    );
+  });
+
+  testWidgets('a whitespace-only query id leaves the decision pair disabled', (
+    tester,
+  ) async {
+    // The strictness the trim added: '   ' is no id a decision can be
+    // keyed by (the old isNotEmpty accepted it and produced a
+    // %-encoded-whitespace URL), so the card mounts but its pair stays
+    // disabled — pinning the case a revert to isNotEmpty would re-enable.
+    final mock = _FramesPauseMockClient(tree, [
+      {...approvalPauseFrame, 'pauseId': ' p-approval-1 '},
+      {'type': 'done', 'queryId': '   '},
+    ]);
+    await mountPaused(tester, mock);
+
+    expect(find.byKey(const ValueKey('agent_pause_card')), findsOneWidget);
+    expect(pauseButtonOf(tester, 'agent_pause_approve').onPressed, isNull);
+    expect(pauseButtonOf(tester, 'agent_pause_decline').onPressed, isNull);
+  });
 
   testWidgets('tapping decline posts approve false', (tester) async {
     final mock = _PauseMockClient(tree);
@@ -983,4 +1040,79 @@ void main() {
     expect(messages, hasLength(2));
     expect(messages.last['content'], 'later question');
   });
+
+  testWidgets(
+    'an answer the server acknowledged with a blank query id is not saved',
+    (tester) async {
+      // A blank id is no server id: the answer is not history (the web
+      // twin gates on the id's truthiness). The question still saves.
+      final chatKey = GlobalKey<ChatBotComponentState>();
+      final mock = _SavingFramesMockClient(tree, [
+        {'type': 'chunk', 'content': 'the answer'},
+        {'type': 'done', 'queryId': ''},
+      ]);
+      await mountPaused(tester, mock, chatKey: chatKey);
+
+      // The answer RENDERED: the test is about the save predicate, not
+      // about a dropped answer that would trivially save nothing.
+      expect(find.textContaining('the answer'), findsOneWidget);
+
+      await chatKey.currentState!.saveConversation();
+      await tester.pumpAndSettle();
+
+      expect(mock.savedMessageBodies.map((body) => body['sender']), ['user']);
+    },
+  );
+
+  testWidgets(
+    'a whitespace-only done query id settles the answer unacknowledged',
+    (tester) async {
+      // The acknowledged gate reads the SAME trimmed authority as the
+      // save predicate (#3046): '   ' is no id a save can key by, so the
+      // turn settles like a blank one — errored (Retry reachable), never
+      // a normal answer whose acknowledged path would delete the saved
+      // fallback halves while the save loop refuses the answer.
+      final chatKey = GlobalKey<ChatBotComponentState>();
+      final mock = _SavingFramesMockClient(tree, [
+        {'type': 'chunk', 'content': 'the answer'},
+        {'type': 'done', 'queryId': '   '},
+      ]);
+      await mountPaused(tester, mock, chatKey: chatKey);
+
+      final answer = chatKey.currentState!.messages
+          .where((m) => m['role'] == 'assistant')
+          .last;
+      expect(answer['isError'], isTrue);
+      expect(answer['errorKey'], 'chatbot.streamingError');
+
+      await chatKey.currentState!.saveConversation();
+      await tester.pumpAndSettle();
+
+      expect(mock.savedMessageBodies.map((body) => body['sender']), ['user']);
+    },
+  );
+
+  testWidgets(
+    'the save persists the trimmed query id the predicate validated',
+    (tester) async {
+      // The positive control of the blank-id case: a padded id is usable,
+      // so the answer saves — carrying the same trimmed id the pause URL
+      // and the storable predicate read, never the padded text.
+      final chatKey = GlobalKey<ChatBotComponentState>();
+      final mock = _SavingFramesMockClient(tree, [
+        {'type': 'chunk', 'content': 'the answer'},
+        {'type': 'done', 'queryId': ' q-padded '},
+      ]);
+      await mountPaused(tester, mock, chatKey: chatKey);
+
+      await chatKey.currentState!.saveConversation();
+      await tester.pumpAndSettle();
+
+      expect(mock.savedMessageBodies.map((body) => body['sender']), [
+        'user',
+        'assistant',
+      ]);
+      expect(mock.savedMessageBodies.last['queryId'], 'q-padded');
+    },
+  );
 }

@@ -1065,6 +1065,34 @@ void main() {
   );
 
   testWidgets(
+    'a whitespace-only done query id settles the answer unacknowledged',
+    (tester) async {
+      // The acknowledged gate reads the SAME trimmed authority as the
+      // save predicate (#3046): '   ' is no id a save can key by, so the
+      // turn settles like a blank one — errored (Retry reachable), never
+      // a normal answer whose acknowledged path would delete the saved
+      // fallback halves while the save loop refuses the answer.
+      final chatKey = GlobalKey<ChatBotComponentState>();
+      final mock = _SavingFramesMockClient(tree, [
+        {'type': 'chunk', 'content': 'the answer'},
+        {'type': 'done', 'queryId': '   '},
+      ]);
+      await mountPaused(tester, mock, chatKey: chatKey);
+
+      final answer = chatKey.currentState!.messages
+          .where((m) => m['role'] == 'assistant')
+          .last;
+      expect(answer['isError'], isTrue);
+      expect(answer['errorKey'], 'chatbot.streamingError');
+
+      await chatKey.currentState!.saveConversation();
+      await tester.pumpAndSettle();
+
+      expect(mock.savedMessageBodies.map((body) => body['sender']), ['user']);
+    },
+  );
+
+  testWidgets(
     'the save persists the trimmed query id the predicate validated',
     (tester) async {
       // The positive control of the blank-id case: a padded id is usable,

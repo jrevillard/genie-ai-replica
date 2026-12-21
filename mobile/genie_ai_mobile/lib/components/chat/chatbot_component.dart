@@ -368,9 +368,6 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     return carried is List && carried.isNotEmpty;
   }
 
-  bool _hasQueryId(Object? queryId) =>
-      queryId != null && queryId.toString().isNotEmpty;
-
   /// The insertion index of an in-place turn: inside the transcript, never
   /// past its end. ONE clamp for every insertion path.
   int _clampInsertIndex(int index) =>
@@ -2127,10 +2124,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
 
       _releaseStreamingState();
 
-      // A stream that ends without a server query id is not an
-      // acknowledged answer: surface the failed state so Retry stays
-      // reachable and save never treats it as completed.
-      final bool acknowledged = _hasQueryId(streamQueryId);
+      // A stream that ends without a usable server query id is not an
+      // acknowledged answer (#3046: blank-after-trim is no id): surface
+      // the failed state so Retry stays reachable and save never treats
+      // it as completed — the SAME gate the save predicate reads.
+      final bool acknowledged = _usableQueryId(streamQueryId) != null;
       if (msg != null &&
           msg['isError'] != true &&
           turnPause == null &&
@@ -2750,7 +2748,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       // preceding user, not the last user of the whole transcript.
       _stampWireQuery(assistantMessage);
       if (assistantMessage['isError'] != true &&
-          !_hasQueryId(assistantMessage['queryId'])) {
+          _usableQueryId(assistantMessage['queryId']) == null) {
         setState(() {
           assistantMessage['isError'] = true;
           assistantMessage['errorKey'] = 'chatbot.streamingError';
@@ -2759,7 +2757,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       }
 
       if (assistantMessage['isError'] != true &&
-          _hasQueryId(assistantMessage['queryId'])) {
+          _usableQueryId(assistantMessage['queryId']) != null) {
         final precedingUser = _precedingUserOf(assistantMessage);
         assistantMessage.remove('_staleHalves');
         precedingUser?.remove('_pausedExchange');

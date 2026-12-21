@@ -66,12 +66,19 @@
 
   Dashboards: configs/grafana/provisioning/dashboards/*.json +
   dashboards/observability/*.json — carried by the genieai-assets cargo
-  dependency and inlined via `$assets.Files.Get` (the
-  largest is ~263 KiB, well under the 1 MiB ConfigMap threshold where
-  the spec.url+ConfigMap fallback would be safer; carrying the bytes in
-  a dependency also keeps them out of the helm release snapshot — see
-  that chart's description). Helm's `toString` keeps the raw JSON
-  intact in a block scalar.
+  dependency as deterministic .json.gz copies (make chart-dashboards)
+  and rendered as `spec.gzipJson` (base64 of the gzip) via
+  `$assets.Files.Get` + `b64enc`. Raw JSON cannot ride the manifest:
+  the 9 dashboards inline ~797 KiB, which pushed the helm release
+  snapshot (one Secret, 1 MiB API-server cap) over the limit (#3051);
+  the compressed form is ~81 KiB. Verified against grafana-operator
+  v5.25.0 (the pinned prerequisite): the resolver decompresses
+  gzipJson BEFORE applying the spec.datasources substitution, and it
+  reads `json` FIRST when both fields are set — render exactly one.
+  Carrying the bytes in a dependency keeps the chart FILES out of the
+  snapshot, but whatever these templates RENDER still rides the
+  snapshot's manifest — which is why the JSON itself had to shrink
+  (see that chart's description).
 
   Alert rules: configs/grafana/provisioning/alerting/alert-rules.yml
   is the only file with `groups:` (contact-points and
@@ -162,8 +169,9 @@ spec:
   # one unknown field rejects every dashboard.
   resyncPeriod: 30s
 {{- include "genieai-umbrella.dashboardDatasources" (dict "root" $ "entry" . "tier" $tierOn) }}
-  json: |-
-{{ $assets.Files.Get (printf "files/observability/dashboards/%s" .file) | indent 4 }}
+  # gzipJson (base64 of the .json.gz copy), never `json` alongside it:
+  # the operator reads `json` first and would ignore the compressed form.
+  gzipJson: {{ $assets.Files.Get (printf "files/observability/dashboards/%s.gz" .file) | b64enc }}
 {{- end }}
 {{- end }}
 {{- range $dashboardsObservability }}
@@ -187,8 +195,9 @@ spec:
   # one unknown field rejects every dashboard.
   resyncPeriod: 30s
 {{- include "genieai-umbrella.dashboardDatasources" (dict "root" $ "entry" . "tier" $tierOn) }}
-  json: |-
-{{ $assets.Files.Get (printf "files/observability/dashboards/observability/%s" .file) | indent 4 }}
+  # gzipJson (base64 of the .json.gz copy), never `json` alongside it:
+  # the operator reads `json` first and would ignore the compressed form.
+  gzipJson: {{ $assets.Files.Get (printf "files/observability/dashboards/observability/%s.gz" .file) | b64enc }}
 {{- end }}
 {{- end }}
 {{- $alertFile := $assets.Files.Get "files/observability/alerting/alert-rules.yml" }}

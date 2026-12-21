@@ -10,10 +10,13 @@
 # drift before chart:lint started comparing it.
 #
 # Two things are checked:
-#   1. the vendored copy matches the source, byte for byte;
+#   1. the vendored copy matches the source (the dashboards are vendored
+#      as .json.gz — deterministic gzip, checked by DECOMPRESSING, since
+#      raw JSON on the rendered manifest breached the helm release
+#      snapshot's 1 MiB Secret cap — issue #3051);
 #   2. the template's dashboard list matches the files on disk — a copied
 #      file the template does not list is never rendered, and a listed
-#      file that is missing inlines as an empty dashboard.
+#      file that is missing renders an empty dashboard.
 #
 # Usage: scripts/sync-chart-dashboards.sh [--check]
 #   (no flag)  write the copy into the chart
@@ -37,6 +40,24 @@ mode=write
   exit 1
 }
 
+# Compress one dashboard JSON into the chart's .json.gz copy.
+# Deterministic on purpose (compresslevel 9, no stored name, mtime 0):
+# the same source compresses to the same bytes on every host and gzip
+# build, so a re-run of this script diffs clean. The operator
+# decompresses the copy again — only the bytes matter, never the gzip
+# header fields.
+gzip_json() {
+  python3 - "$1" "$2" <<'PY'
+import gzip, sys
+src, dst = sys.argv[1], sys.argv[2]
+data = open(src, "rb").read()
+with open(dst, "wb") as fh:
+    with gzip.GzipFile(filename="", mode="wb", fileobj=fh,
+                       compresslevel=9, mtime=0) as gz:
+        gz.write(data)
+PY
+}
+
 # The chart vendors the application dashboards, the observability folder
 # and the alert rules. The provisioning INDEX (dashboards.yml) and the
 # contact points stay in the source tree: the chart's Grafana CRs do not
@@ -48,17 +69,24 @@ if [ "${mode}" = "write" ]; then
     # left its copy behind, and the copy was not a copy of anything —
     # the check then reported drift, and re-running this script
     # reproduced the identical state, so the documented remedy did not
-    # fix it and the CI message named the wrong cause.
+    # fix it and the CI message named the wrong cause. The chart
+    # carries .json.gz only since #3051: plain-.json copies (the old
+    # vendoring layout) are always pruned.
     for stale in "${out}/${pair}"/*.json; do
       [ -f "$stale" ] || continue
-      if [ ! -f "${src}/${pair}/$(basename "$stale")" ]; then
+      rm -f "$stale"
+      echo "pruned stale $(basename "$stale") (the chart carries .json.gz only)"
+    done
+    for stale in "${out}/${pair}"/*.json.gz; do
+      [ -f "$stale" ] || continue
+      if [ ! -f "${src}/${pair}/$(basename "$stale" .gz)" ]; then
         rm -f "$stale"
         echo "pruned stale $(basename "$stale")"
       fi
     done
     for f in "${src}/${pair}"/*.json; do
       [ -f "$f" ] || continue
-      cp "$f" "${out}/${pair}/$(basename "$f")"
+      gzip_json "$f" "${out}/${pair}/$(basename "$f").gz"
     done
   done
   cp "${src}/alerting/alert-rules.yml" "${out}/alerting/alert-rules.yml"
@@ -70,31 +98,34 @@ fi
 # --- check mode -------------------------------------------------------
 rc=0
 
-compare() {
-  # $1 = source dir, $2 = destination dir, $3 = file pattern
-  for f in "${src}/$1"/$3; do
+compare_gz() {
+  # $1 = source dir, $2 = destination dir. The chart carries
+  # <name>.json.gz copies; they are checked by DECOMPRESSING — the gzip
+  # bytes themselves are never compared, they differ across gzip builds.
+  for f in "${src}/$1"/*.json; do
     [ -f "$f" ] || continue
     base=$(basename "$f")
-    if [ ! -f "${out}/$2/${base}" ]; then
-      echo "DRIFT: ${out}/$2/${base} is missing (source ${f})" >&2
+    gz="${out}/$2/${base}.gz"
+    if [ ! -f "$gz" ]; then
+      echo "DRIFT: $gz is missing (source $f)" >&2
       rc=1
-    elif ! diff -q "$f" "${out}/$2/${base}" >/dev/null 2>&1; then
-      echo "DRIFT: ${out}/$2/${base} differs from ${f}" >&2
+    elif ! gzip -dc "$gz" 2>/dev/null | diff -q "$f" - >/dev/null 2>&1; then
+      echo "DRIFT: $gz does not decompress to $f" >&2
       rc=1
     fi
   done
-  for f in "${out}/$2"/$3; do
-    [ -f "$f" ] || continue
-    base=$(basename "$f")
+  for gz in "${out}/$2"/*.json.gz; do
+    [ -f "$gz" ] || continue
+    base=$(basename "$gz" .gz)
     if [ ! -f "${src}/$1/${base}" ]; then
-      echo "DRIFT: ${out}/$2/${base} has no source in ${src}/$1" >&2
+      echo "DRIFT: $gz has no source in ${src}/$1" >&2
       rc=1
     fi
   done
 }
 
-compare dashboards dashboards '*.json'
-compare dashboards/observability dashboards/observability '*.json'
+compare_gz dashboards dashboards
+compare_gz dashboards/observability dashboards/observability
 
 # The chart vendors the alert rules only — the contact points and the
 # notification policies are not part of the CR set.
@@ -122,12 +153,12 @@ general = group("dashboardsGeneral")
 observability = group("dashboardsObservability")
 
 on_disk_general = {
-    f for f in os.listdir(os.path.join(out, "dashboards"))
-    if f.endswith(".json")
+    f[:-3] for f in os.listdir(os.path.join(out, "dashboards"))
+    if f.endswith(".json.gz")
 }
 on_disk_observability = {
-    f for f in os.listdir(os.path.join(out, "dashboards", "observability"))
-    if f.endswith(".json")
+    f[:-3] for f in os.listdir(os.path.join(out, "dashboards", "observability"))
+    if f.endswith(".json.gz")
 }
 
 problems = []

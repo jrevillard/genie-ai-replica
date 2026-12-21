@@ -98,7 +98,7 @@ conflicts from the pre-`0cedb1952` era. The resolution is therefore a
 | `ELIGIBLE_ROW` composed into the store AQLs via backtick templates | A single-quoted patch interpolates nothing: the literal `${ELIGIBLE_ROW}` ships inside the SQL | fakeDb route test in `validation-service.test.js` |
 | Ledger read mock breaks same-ms ties by insertion index | `nowIso()` reads the real clock (not the spied `Date.now`); back-to-back saves tie on `applied_at` and the plain stable sort answered "recent first" with the OLDEST row — a pre-existing timing flake this run lost deterministically | `repository-service.test.js` — green (105 tests) |
 | C4 ratchet carries the 7 `ingestWorker → services/*` edges | The merged worker (PRD file) legitimately requires the kept shims; main's 2-entry ratchet goes red | `architecture.test.js` C4 — green (32 tests) |
-| Chart version kept at the PRD side (0.2.272) | The PRD chart axis is ahead (main at 0.2.205); precedent `3ee534594` (#2991) keeps the newer side and makes no deliberate bump for a carried comment-only template delta | `charts/genieai-umbrella/Chart.yaml` |
+| Chart version: PRD side kept (0.2.272), then bumped to **0.2.273** when chart:lint enforced the mandatory-bump rule on the carried template delta (the #2991 no-bump precedent does not hold for this gate's range read) | `charts/genieai-umbrella/Chart.yaml` |
 | `ragas-abstention-backfill.js` stays deleted | PRD purged the scratch script; main's delta only repointed comments inside it — keeping the deletion carries both intents | `tests/okf-smoke-routes` gate green (175 citations resolve) |
 
 ## Verification

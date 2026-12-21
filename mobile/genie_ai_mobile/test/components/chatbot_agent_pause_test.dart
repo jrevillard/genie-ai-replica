@@ -163,11 +163,15 @@ class _SavingPauseMockClient extends _PauseMockClient {
   final List<Map<String, dynamic>> savedMessageBodies = [];
   int conversationPosts = 0;
 
+  /// How many conversation-create POSTs arrived.
+  int createdConversations = 0;
+
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     if (request.method == 'POST' &&
         request.url.path.endsWith('/api/chat/conversations')) {
       conversationPosts++;
+      createdConversations++;
       return httpResponseJson(<String, dynamic>{'_key': 'conv-save'}, 200);
     }
     if (request.method == 'POST' &&
@@ -214,12 +218,10 @@ class _SavingFramesMockClient extends _SavingPauseMockClient
   final List<Map<String, dynamic>> frames;
 }
 
-/// The mock whose decision POST hangs until the test releases it: the
-/// in-flight window between the tap and the endpoint's answer, the window
-/// the controls must close.
-class _HangingDecisionMockClient extends _PauseMockClient {
-  _HangingDecisionMockClient(super.tree);
-
+/// The hang-gate the in-flight-decision windows hold the turn on: the
+/// decision route answers only when [releaseDecision] replays the
+/// resumed-run fixture. Decision capture stays with the base class.
+mixin _HangingDecisionGate on _PauseMockClient {
   Completer<http.StreamedResponse>? _gate;
 
   void releaseDecision() {
@@ -240,14 +242,29 @@ class _HangingDecisionMockClient extends _PauseMockClient {
           r'^/api/queries/[^/]+/agent-pause/[^/]+/decision$',
         ).firstMatch(request.url.path) !=
         null) {
+      _gate = Completer<http.StreamedResponse>();
+      return _gate!.future;
+    }
+    return super.send(request);
+  }
+}
+
+class _HangingDecisionMockClient extends _PauseMockClient
+    with _HangingDecisionGate {
+  _HangingDecisionMockClient(super.tree);
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (RegExp(
+          r'^/api/queries/[^/]+/agent-pause/[^/]+/decision$',
+        ).firstMatch(request.url.path) !=
+        null) {
       decisionPaths.add(request.url.path);
       decisionBodies.add(
         (jsonDecode((request as http.Request).body)
                 as Map<String, dynamic>)['decision']
             as Map<String, dynamic>,
       );
-      _gate = Completer<http.StreamedResponse>();
-      return _gate!.future;
     }
     return super.send(request);
   }
@@ -1115,4 +1132,62 @@ void main() {
       expect(mock.savedMessageBodies.last['queryId'], 'q-padded');
     },
   );
+
+  testWidgets(
+    'a save while a pause card waits persists nothing of the exchange',
+    (tester) async {
+      // A paused turn never joins the conversation while the decision
+      // waits: the question carries _pausedExchange and the answer
+      // carries the live agentPause, so BOTH halves are non-storable
+      // (the web twin's isStorableTurn agentPause exclusion, plus the
+      // exchange marker) and the save persists nothing — the truncated
+      // text must never store as a final, and its question never travels
+      // without it.
+      final mock = _SavingPauseMockClient(tree);
+      final chatKey = GlobalKey<ChatBotComponentState>();
+      await mountPaused(tester, mock, chatKey: chatKey);
+      expect(find.byKey(const ValueKey('agent_pause_card')), findsOneWidget);
+
+      await chatKey.currentState!.saveConversation();
+      await tester.pumpAndSettle();
+
+      expect(mock.savedMessageBodies, isEmpty);
+      expect(mock.createdConversations, 0);
+    },
+  );
+
+  testWidgets('a save during the decision POST is refused', (tester) async {
+    // The decision POST is a turn in flight (the same triple the send
+    // path refuses on): the save must refuse while it runs, then go
+    // through once the resumed turn has settled.
+    final mock = _HangingSavingPauseMockClient(tree);
+    final chatKey = GlobalKey<ChatBotComponentState>();
+    await mountPaused(tester, mock, chatKey: chatKey);
+    await tester.tap(find.byKey(const ValueKey('agent_pause_approve')));
+    await tester.pump(); // the decision POST hangs in flight
+
+    await chatKey.currentState!.saveConversation();
+    await tester.pump();
+
+    expect(mock.createdConversations, 0);
+    expect(mock.savedMessageBodies, isEmpty);
+
+    mock.releaseDecision();
+    await tester.pumpAndSettle();
+
+    await chatKey.currentState!.saveConversation();
+    await tester.pumpAndSettle();
+
+    // The settled pair: the question and the resumed answer.
+    expect(mock.createdConversations, 1);
+    expect(mock.savedMessageBodies, hasLength(2));
+    expect(mock.savedMessageBodies.last['queryId'], 'q-resume-1');
+  });
+}
+
+/// The save-side mock whose DECISION POST hangs until the test releases
+/// it: the in-flight decision window the save must refuse on.
+class _HangingSavingPauseMockClient extends _SavingPauseMockClient
+    with _HangingDecisionGate {
+  _HangingSavingPauseMockClient(super.tree);
 }

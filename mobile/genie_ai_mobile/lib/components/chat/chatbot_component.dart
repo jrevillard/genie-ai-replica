@@ -2442,10 +2442,9 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       }
       _markRetryQuestionFailed(errorMessage);
     });
-    // Defensive (#3045): the add above appends, so the errored bubble is
-    // the transcript's tail today and the scroll is always right — but if
-    // it ever becomes an insert at a failed turn's position, skipping the
-    // scroll here is what keeps a mid-transcript bubble from being hidden.
+    // Only a tail bubble deserves the bottom-scroll (#3045): since !1710
+    // the insert path above drops the bubble at a failed mid-transcript
+    // turn's position, where scrolling to the tail would hide it.
     if (_messages.isNotEmpty && identical(_messages.last, errorMessage)) {
       _scrollToBottom();
     }

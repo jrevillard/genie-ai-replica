@@ -13,6 +13,7 @@ import 'package:genie_ai_mobile/components/chat/answer_sources_bar.dart';
 import 'package:genie_ai_mobile/components/chat/chat_response_feedback_dialog.dart';
 import 'package:genie_ai_mobile/design_system/components/ds_button.dart';
 import 'package:genie_ai_mobile/design_system/components/ds_card.dart';
+import 'package:genie_ai_mobile/design_system/components/ds_spinner.dart';
 import 'package:genie_ai_mobile/design_system/tokens/app_tokens.dart';
 import 'package:genie_ai_mobile/design_system/tokens/color_utils.dart';
 import 'package:genie_ai_mobile/design_system/tokens/radii.dart';
@@ -113,6 +114,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   int _sendSeq = 0;
   bool _isLoading = false;
   bool _isStreaming = false;
+  String? _streamingPlaceholderId;
   // A pause decision POST is in flight: between the tap and the resumed
   // stream's opening the turn is still on screen and `_isStreaming` is
   // still false, so this flag is what closes the double-decision window
@@ -181,6 +183,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     setState(() {
       _isStreaming = false;
       _isLoading = false;
+      _streamingPlaceholderId = null;
       _resetAgentActivityLine();
     });
   }
@@ -358,9 +361,29 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// interrupted one the backend marked (#2857), and an answer the
   /// server never acknowledged (no done frame) is not either. ONE
   /// predicate for the save loop and the unsaved-changes read.
+  /// Whether a message carries the saved halves of the turn it replaces.
+  bool _hasStaleHalves(Map<String, dynamic>? msg) {
+    final carried = msg?['_staleHalves'];
+    return carried is List && carried.isNotEmpty;
+  }
+
+  bool _hasQueryId(Object? queryId) =>
+      queryId != null && queryId.toString().isNotEmpty;
+
+  /// The insertion index of an in-place turn: inside the transcript, never
+  /// past its end. ONE clamp for every insertion path.
+  int _clampInsertIndex(int index) =>
+      index < 0 ? 0 : (index > _messages.length ? _messages.length : index);
+
   bool _isStorableTurn(Map<String, dynamic> msg) {
     if (msg['isError'] == true && !_isInterruptedAnswer(msg)) return false;
-    return msg['role'] == 'user' || msg['queryId'] != null;
+    // A retry keeping the original saved pair as the server-side fallback
+    // must not save its replacement beside it; a paused turn never joins
+    // the conversation until its decision resumes to a completed answer.
+    if (_hasStaleHalves(msg)) return false;
+    if (msg['agentPause'] is Map) return false;
+    if (msg['_pausedExchange'] == true) return false;
+    return msg['role'] == 'user' || _hasQueryId(msg['queryId']);
   }
 
   @override
@@ -684,6 +707,45 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         }
       }
     });
+  }
+
+  /// Whether the streaming placeholder is the transcript's last row: a
+  /// tail row may show the in-flight indicator at the end; an in-place
+  /// retry renders it inside the replaced turn instead.
+  bool get _streamTargetIsTail {
+    final id = _streamingPlaceholderId;
+    if (id == null || _messages.isEmpty) return true;
+    return _messages.last['id'] == id;
+  }
+
+  Widget _buildStreamingIndicator() {
+    final tokens = ThemeManager().tokens;
+    if (_agentLineActive) {
+      return AgentActivityLine(
+        status: _agentStatus,
+        operation: _agentOperation,
+      );
+    }
+    return Padding(
+      // The test handle the web declares on the same surface
+      // (streaming-indicator).
+      key: const ValueKey('streaming-indicator'),
+      padding: const EdgeInsets.symmetric(vertical: DsSpacing.md),
+      child: Row(
+        children: [
+          const DsSpinner(size: DsSpinnerSize.sm, strokeWidth: 2),
+          const SizedBox(width: 12),
+          // The label flexes: the row's full width is the list's, and the
+          // localized strings clip on phone widths otherwise.
+          Expanded(
+            child: Text(
+              _isStreaming ? tr('chatbot.generating') : tr('chatbot.thinking'),
+              style: TextStyle(color: tokens.fg),
+            ),
+          ),
+        ],
+      ),
+    );
   }
 
   /// The live hierarchy at locale=en — the label vocabulary the corpus
@@ -1271,7 +1333,8 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// when it differed from the visible text (a Quick Help card): a
   /// restored retry re-asks the hidden prompt. No-op for an ordinary send.
   void _stampWireQuery(Map<String, dynamic> msg) {
-    final String? wireQuery = _pendingWireQuery();
+    final Map<String, dynamic>? user = _precedingUserOf(msg);
+    final String? wireQuery = _pendingWireQuery(user);
     if (wireQuery == null) return;
     final Map<String, dynamic> metadata =
         _metadataOf(msg['metadata']) ?? <String, dynamic>{};
@@ -1279,29 +1342,22 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     msg['metadata'] = metadata;
   }
 
-  /// The wire query of the turn being sent, when it differed from the
-  /// visible text (a Quick Help card's hidden prompt): stamped on the
-  /// answer's metadata so a restored retry re-asks the hidden prompt.
+  /// The wire query of the turn the answer belongs to, when it differed
+  /// from the visible text (a Quick Help card's hidden prompt): stamped on
+  /// the answer's metadata so a restored retry re-asks the hidden prompt.
   /// Null for an ordinary send.
-  String? _pendingWireQuery() {
-    for (int i = _messages.length - 1; i >= 0; i--) {
-      final m = _messages[i];
-      if (m['role'] != 'user') continue;
-      final String display = m['content']?.toString() ?? '';
-      final String? wire = m['actualContent']?.toString();
-      return wire != null && wire.isNotEmpty && wire != display ? wire : null;
-    }
-    return null;
+  String? _pendingWireQuery(Map<String, dynamic>? user) {
+    if (user == null) return null;
+    final String display = user['content']?.toString() ?? '';
+    final String? wire = user['actualContent']?.toString();
+    return wire != null && wire.isNotEmpty && wire != display ? wire : null;
   }
 
   /// The answer-level Retry (the web `retryAnswer`'s twin, #2961):
   /// re-asks a failed or interrupted turn's question through the
   /// existing send path. The failed pair — the question and its errored
   /// answer — is replaced, not stacked under a second attempt, so no
-  /// half of it leaks into the re-ask's context. The saved halves of a
-  /// persisted pair are deleted from the server after the re-ask is out,
-  /// so a reload cannot show the old pair beside its replacement unless
-  /// the cleanup delete itself fails.
+  /// half of it leaks into the re-ask's context.
   ///
   /// The question is read off the turn's OWN user message, not a stamp
   /// on the answer: `actualContent` is the wire text a quick-help card
@@ -1311,6 +1367,9 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// persisted (`wire_query`); a turn saved before that key existed
   /// re-asks its VISIBLE text, the save persists `content`.
   ///
+  /// The saved halves stay on the server as the fallback until the
+  /// replacement succeeds: a failed retry keeps them and carries them
+  /// into the next retry, and only a completed replacement deletes them.
   /// The re-ask rides the FAILED TURN'S scope: the user message carries
   /// the scope it was sent with (`_captureScope`), and the retry installs
   /// that stamp for the send, then puts the composer's own scope back
@@ -1369,13 +1428,43 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         return;
       }
       removed = _messages.sublist(start, index + 1);
+      // The saved halves stay on the server until the replacement succeeds:
+      // a failed re-ask keeps them as the honest fallback. A previous failed
+      // retry carries the halves it could not delete yet.
+      final savedHalves = <Map<String, dynamic>>[];
+      final seenIds = <String>{};
+      void collectHalf(dynamic half) {
+        if (half is! Map) return;
+        final serverId = half['serverId']?.toString();
+        if (half['isSaved'] != true || serverId == null || serverId.isEmpty) {
+          return;
+        }
+        if (!seenIds.add(serverId)) return;
+        savedHalves.add(Map<String, dynamic>.from(half));
+      }
+
+      for (final half in removed) {
+        collectHalf(half);
+        final carried = half['_staleHalves'];
+        if (carried is List) {
+          for (final previousHalf in carried) {
+            collectHalf(previousHalf);
+          }
+        }
+      }
       setState(() {
         _messages.removeRange(start, index + 1);
       });
       afterSplice = _messages.length;
       // The send reads the wire facts in its synchronous prefix; the
-      // composer's scope goes back in the finally below.
-      _sendMessage(displayText, hiddenPrompt: wireText);
+      // composer's scope goes back in the finally below. The replacement
+      // pair is inserted at the failed turn's position, not appended.
+      _sendMessage(
+        displayText,
+        hiddenPrompt: wireText,
+        insertAt: start,
+        staleHalves: savedHalves,
+      );
     } finally {
       setState(() => _installScopeFields(previous));
     }
@@ -1386,7 +1475,6 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       setState(() => _messages.insertAll(start, removed));
       return;
     }
-    unawaited(_deleteSavedHalves(removed));
   }
 
   /// Whether the message carries the backend's truncated-stream marker
@@ -1500,7 +1588,12 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     return null;
   }
 
-  void _sendMessage(String text, {String? hiddenPrompt}) async {
+  void _sendMessage(
+    String text, {
+    String? hiddenPrompt,
+    int? insertAt,
+    List<Map<String, dynamic>>? staleHalves,
+  }) async {
     final String trimmedText = text.trim();
     // The deciding window refuses sends, the web twin's composer guard:
     // a question sent while the decision POST is in flight would
@@ -1541,40 +1634,75 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       // shows later (the web retry's twin).
       'scope': _captureScope(),
       'isSaved': false,
+      if (staleHalves != null && staleHalves.isNotEmpty)
+        '_staleHalves': staleHalves,
     };
 
+    final int? userAt = insertAt == null ? null : _clampInsertIndex(insertAt);
     setState(() {
-      _messages.add(userMessage);
+      if (userAt == null) {
+        _messages.add(userMessage);
+      } else {
+        _messages.insert(userAt, userMessage);
+      }
       _isLoading = true;
       _resetAgentActivityLine();
     });
 
     _inputController.clear();
-    _scrollToBottom();
+    if (userAt == null || userAt == _messages.length - 1) {
+      _scrollToBottom();
+    }
     _updateQuickHelpVisibility();
 
     final String sessionId =
         _currentConversationId ?? 'session_${widget.userId}';
 
-    final List<Map<String, dynamic>> messagesForApi = _messages.map((m) {
-      return {'role': m['role'], 'content': m['actualContent'] ?? m['content']};
-    }).toList();
+    // A retry inserted at the failed turn's position: its wire history
+    // ends at the re-asked question, never carrying the later turns.
+    final Iterable<Map<String, dynamic>> historyMessages = userAt == null
+        ? _messages
+        : _messages.take(userAt + 1);
+    final List<Map<String, dynamic>> messagesForApi = historyMessages
+        .where((m) => m['_pausedExchange'] != true && m['agentPause'] is! Map)
+        .map((m) {
+          return {
+            'role': m['role'],
+            'content': m['actualContent'] ?? m['content'],
+          };
+        })
+        .toList();
 
     // The visible text of the last user turn: the backend records it as the
     // query text (pickUserText prefers userQuestion over the messages tail,
     // which carries the hidden prompt for a Quick Help card).
+    final int? assistantAt = userAt == null ? null : userAt + 1;
     if (_canStream) {
-      _sendStreaming(sessionId, messagesForApi, trimmedText);
+      _sendStreaming(
+        sessionId,
+        messagesForApi,
+        trimmedText,
+        insertAt: assistantAt,
+        staleHalves: staleHalves,
+      );
     } else {
-      _sendNonStreaming(sessionId, messagesForApi, trimmedText);
+      _sendNonStreaming(
+        sessionId,
+        messagesForApi,
+        trimmedText,
+        insertAt: assistantAt,
+        staleHalves: staleHalves,
+      );
     }
   }
 
   void _sendStreaming(
     String sessionId,
     List<Map<String, dynamic>> messagesForApi,
-    String userQuestion,
-  ) async {
+    String userQuestion, {
+    int? insertAt,
+    List<Map<String, dynamic>>? staleHalves,
+  }) async {
     // Abandon any previous turn before starting a new one: its request is
     // aborted (not only unsubscribed) so it cannot stream into nobody.
     _abandonTurn();
@@ -1636,11 +1764,15 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
 
       if (streamedResponse == null) return;
 
-      _beginTurnStream(streamedResponse);
+      _beginTurnStream(
+        streamedResponse,
+        insertAt: insertAt,
+        staleHalves: staleHalves,
+      );
     } catch (e) {
       debugPrint('[SSE] Connection error: $e');
       if (!mounted) return;
-      _failOpenTurn(e);
+      _failOpenTurn(e, insertAt: insertAt);
     }
   }
 
@@ -1755,7 +1887,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// run (the POST /decision response is an SSE stream of exactly the
   /// same frames, so the resumed answer renders exactly like a new
   /// answer).
-  void _beginTurnStream(http.StreamedResponse streamedResponse) async {
+  void _beginTurnStream(
+    http.StreamedResponse streamedResponse, {
+    int? insertAt,
+    List<Map<String, dynamic>>? staleHalves,
+  }) async {
     String? streamQueryId;
     String accumulatedContent = '';
     // The last server error frame's prose: an error frame is the turn's
@@ -1819,17 +1955,27 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     // streaming placeholder exists at a time and it mutates in place.
     final String streamingId =
         'stream_${DateTime.now().millisecondsSinceEpoch}';
+    final Map<String, dynamic> placeholder = {
+      'id': streamingId,
+      'role': 'assistant',
+      'content': '',
+      'timestamp': DateTime.now().toIso8601String(),
+      'isSaved': false,
+      if (staleHalves != null && staleHalves.isNotEmpty)
+        '_staleHalves': staleHalves,
+    };
     setState(() {
       _isStreaming = true;
-      _messages.add({
-        'id': streamingId,
-        'role': 'assistant',
-        'content': '',
-        'timestamp': DateTime.now().toIso8601String(),
-        'isSaved': false,
-      });
+      _streamingPlaceholderId = streamingId;
+      if (insertAt == null) {
+        _messages.add(placeholder);
+      } else {
+        _messages.insert(_clampInsertIndex(insertAt), placeholder);
+      }
     });
-    _scrollToBottom();
+    if (_messages.isNotEmpty && identical(_messages.last, placeholder)) {
+      _scrollToBottom();
+    }
 
     Map<String, dynamic>? findStreamingMessage() {
       try {
@@ -1855,6 +2001,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
               : (message ?? '');
           msg['isError'] = true;
           if (errorKey != null) msg['errorKey'] = errorKey;
+          _markRetryQuestionFailed(msg);
         });
       }
 
@@ -1961,17 +2108,50 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
           }..removeWhere((key, value) => value == null);
           _stampWireQuery(msg);
           _stampInterruptedAnswer(msg);
+          if (msg['isError'] == true) _markRetryQuestionFailed(msg);
           // The turn's pause, beside the message's fields — the
           // card renders from it and the decision POST reads it.
           // It rides NO save vocabulary: the pause is live-SSE
           // state, and a paused turn never joins the conversation.
           if (turnPause != null) {
             msg['agentPause'] = turnPause;
+            final user = _precedingUserOf(msg);
+            if (user != null) user['_pausedExchange'] = true;
           }
         });
       }
 
       _releaseStreamingState();
+
+      // A stream that ends without a server query id is not an
+      // acknowledged answer: surface the failed state so Retry stays
+      // reachable and save never treats it as completed.
+      final bool acknowledged = _hasQueryId(streamQueryId);
+      if (msg != null &&
+          msg['isError'] != true &&
+          turnPause == null &&
+          !acknowledged) {
+        setState(() {
+          msg['isError'] = true;
+          msg['errorKey'] = 'chatbot.streamingError';
+          _markRetryQuestionFailed(msg);
+        });
+      }
+      // A finished resumed turn releases its paused marker even when it
+      // settles interrupted: the question and the interrupted answer then
+      // save together (or both stay excluded when a retry carries stale
+      // halves). The stale saved halves leave the server only on a
+      // non-error success (#3000); an interrupted answer keeps the retry
+      // affordance and the fallback; a pause waits for its decision; a
+      // clean EOF without a done frame is not a storable success.
+      if (msg != null && turnPause == null && acknowledged) {
+        final precedingUser = _precedingUserOf(msg);
+        precedingUser?.remove('_pausedExchange');
+        if (msg['isError'] != true) {
+          msg.remove('_staleHalves');
+          _deleteStaleHalvesFor(precedingUser);
+        }
+      }
 
       // NOTE: _activeServiceLabels is NOT cleared here. Quick Help is a
       // persistent mode (parity with web: the selection stays in
@@ -2025,7 +2205,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                       msg['content'] = accumulatedContent;
                       _agentChunkSeen = true;
                     });
-                    _scrollToBottom();
+                    if (identical(_messages.last, msg)) _scrollToBottom();
                   case SseAgentActivityEvent(:final operation, :final status):
                     // The line renders BEFORE the first chunk only: a
                     // frame seen after it (the answer already streaming)
@@ -2037,7 +2217,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                         _agentOperation = operation;
                         _agentStatus = status;
                       });
-                      _scrollToBottom();
+                      if (identical(_messages.last, msg)) _scrollToBottom();
                     }
                   case SseAgentPauseEvent pauseEvent:
                     // The turn pauses: captured, like the verdict — the
@@ -2093,7 +2273,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                       msg['content'] = content;
                       _agentChunkSeen = true;
                     });
-                    _scrollToBottom();
+                    if (identical(_messages.last, msg)) _scrollToBottom();
                   case SseDoneEvent(
                     :final queryId,
                     :final translationFailed,
@@ -2238,11 +2418,11 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// created inside [_beginTurnStream], after the stream opens — so the
   /// failure bubble is created HERE, with the same failure text and
   /// state reset the opened-stream path produces.
-  void _failOpenTurn(Object e) {
+  void _failOpenTurn(Object e, {int? insertAt}) {
     if (!mounted) return;
     final String errorKey = _failureErrorKey(e);
     setState(() {
-      _messages.add({
+      final Map<String, dynamic> errorMessage = {
         'id': 'stream_${DateTime.now().millisecondsSinceEpoch}',
         'role': 'assistant',
         'content': '',
@@ -2250,7 +2430,13 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         'isSaved': false,
         'isError': true,
         'errorKey': errorKey,
-      });
+      };
+      if (insertAt == null) {
+        _messages.add(errorMessage);
+      } else {
+        _messages.insert(_clampInsertIndex(insertAt), errorMessage);
+      }
+      _markRetryQuestionFailed(errorMessage);
     });
     _scrollToBottom();
     _releaseStreamingState();
@@ -2352,15 +2538,31 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       );
       if (streamedResponse == null) return;
 
+      final int pausedIndex = _messages.indexOf(message);
+      final Object? rawPausedStale =
+          message['_staleHalves'] ??
+          (pausedIndex > 0 ? _messages[pausedIndex - 1]['_staleHalves'] : null);
+      final List<Map<String, dynamic>>? pausedStaleHalves =
+          rawPausedStale is List
+          ? rawPausedStale
+                .whereType<Map>()
+                .map((m) => Map<String, dynamic>.from(m))
+                .toList()
+          : null;
       setState(() {
         // The decided pause leaves the transcript: a paused turn never
         // joins the conversation, and the resumed run arrives as its own
-        // turn below.
+        // turn below. The preceding user keeps its paused marker until
+        // the resumed run settles.
         _messages.remove(message);
         _resetAgentActivityLine();
       });
 
-      _beginTurnStream(streamedResponse);
+      _beginTurnStream(
+        streamedResponse,
+        insertAt: pausedIndex < 0 ? null : pausedIndex,
+        staleHalves: pausedStaleHalves,
+      );
     } catch (e) {
       debugPrint('[SSE] Decision error: $e');
       if (!mounted) return;
@@ -2392,8 +2594,10 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   void _sendNonStreaming(
     String sessionId,
     List<Map<String, dynamic>> messagesForApi,
-    String userQuestion,
-  ) async {
+    String userQuestion, {
+    int? insertAt,
+    List<Map<String, dynamic>>? staleHalves,
+  }) async {
     // The transcript generation this request answers: a reset or a
     // conversation load advances _loadSeq while the request is in flight,
     // and the late outcome must not land in the new one. A failure after
@@ -2490,6 +2694,8 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       }
 
       final assistantMessage = {
+        if (staleHalves != null && staleHalves.isNotEmpty)
+          '_staleHalves': staleHalves,
         // The bubble handle's discriminator: the queryId when the answer
         // carries one, a generated id otherwise — a null here would make
         // the handle collide with the next id-less entry (the feedback
@@ -2516,19 +2722,43 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
       // The non-streaming response keeps the backend's metadata map
       // verbatim, marker included: the shared stamps derive the
       // interrupted state and hidden wire query from it like the stream.
-      _stampWireQuery(assistantMessage);
       _stampInterruptedAnswer(assistantMessage);
 
       final List<dynamic> newDocs = responseSources;
 
       setState(() {
-        _messages.add(assistantMessage);
+        if (insertAt == null) {
+          _messages.add(assistantMessage);
+        } else {
+          _messages.insert(_clampInsertIndex(insertAt), assistantMessage);
+        }
         answerCommitted = true;
         _relatedDocuments = _mergeUniqueDocs(newDocs, _relatedDocuments);
         _isLoading = false;
       });
+      // After insertion: the wire query belongs to this answer's own
+      // preceding user, not the last user of the whole transcript.
+      _stampWireQuery(assistantMessage);
+      if (assistantMessage['isError'] != true &&
+          !_hasQueryId(assistantMessage['queryId'])) {
+        setState(() {
+          assistantMessage['isError'] = true;
+          assistantMessage['errorKey'] = 'chatbot.streamingError';
+          _markRetryQuestionFailed(assistantMessage);
+        });
+      }
 
-      _scrollToBottom();
+      if (assistantMessage['isError'] != true &&
+          _hasQueryId(assistantMessage['queryId'])) {
+        final precedingUser = _precedingUserOf(assistantMessage);
+        assistantMessage.remove('_staleHalves');
+        precedingUser?.remove('_pausedExchange');
+        _deleteStaleHalvesFor(precedingUser);
+      }
+
+      if (_messages.isNotEmpty && identical(_messages.last, assistantMessage)) {
+        _scrollToBottom();
+      }
       try {
         _updateQuickHelpVisibility();
       } finally {
@@ -2537,7 +2767,7 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     } catch (e) {
       debugPrint("[CHATBOT] Send error: $e");
       if (!mounted || seq != _loadSeq) return;
-      if (!answerCommitted) _failOpenTurn(e);
+      if (!answerCommitted) _failOpenTurn(e, insertAt: insertAt);
     }
   }
 
@@ -3036,7 +3266,12 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   }
 
   Future<void> saveConversation({String? folderId}) async {
-    if (_messages.isEmpty) {
+    // Nothing new to save when the only unsaved rows are non-storable
+    // (a paused exchange, stale retry halves, a failed turn). A transcript
+    // holding only already-saved rows — e.g. the welcome bubble — still
+    // saves its scope tags as before.
+    final hasUnsaved = _messages.any((m) => m['isSaved'] != true);
+    if (_messages.isEmpty || (hasUnsaved && !_messages.any(_isStorableTurn))) {
       NotificationService.info("Nothing to save");
       return;
     }
@@ -3175,6 +3410,40 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   /// id shape the chat-history API paths take.
   String? get _conversationKey =>
       _currentConversationId?.replaceFirst('conversations/', '');
+
+  /// The nearest user message before [message] in the open transcript.
+  Map<String, dynamic>? _precedingUserOf(Map<String, dynamic>? message) {
+    if (message == null) return null;
+    final index = _messages.indexOf(message);
+    if (index < 0) return null;
+    for (int i = index - 1; i >= 0; i--) {
+      if (_messages[i]['role'] == 'user') return _messages[i];
+    }
+    return null;
+  }
+
+  /// A failed replacement of a saved turn must not become storable beside
+  /// the original saved pair still kept on the server as the fallback.
+  void _markRetryQuestionFailed(Map<String, dynamic>? answer) {
+    final user = _precedingUserOf(answer);
+    if (user != null && _hasStaleHalves(user)) {
+      user['isError'] = true;
+    }
+  }
+
+  /// A failed retry carries the saved halves it could not delete yet on its
+  /// user message; a successful replacement deletes them now (#3000).
+  void _deleteStaleHalvesFor(Map<String, dynamic>? user) {
+    if (user == null) return;
+    final carried = user['_staleHalves'];
+    if (carried is! List || carried.isEmpty) return;
+    final halves = carried
+        .whereType<Map>()
+        .map((half) => Map<String, dynamic>.from(half))
+        .toList();
+    user.remove('_staleHalves');
+    unawaited(_deleteSavedHalves(halves));
+  }
 
   /// Deletes the server copies of saved halves a retry removed from the
   /// transcript, one at a time: each delete runs its own multi-collection
@@ -3685,47 +3954,20 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                   padding: const EdgeInsets.all(DsSpacing.md),
                   itemCount:
                       _messages.length +
-                      ((_isLoading || _isStreaming) && !_agentLineCollapsed
+                      ((_isLoading || _isStreaming) &&
+                              !_agentLineCollapsed &&
+                              _streamTargetIsTail
                           ? 1
                           : 0),
                   itemBuilder: (context, index) {
                     if (index == _messages.length &&
-                        (_isLoading || _isStreaming)) {
+                        (_isLoading || _isStreaming) &&
+                        _streamTargetIsTail) {
                       // The agent activity line: from the turn's first
                       // agent_activity frame it supersedes the legacy
                       // in-flight indicator; the collapse removed the slot
                       // entirely (never reached here).
-                      if (_agentLineActive) {
-                        return AgentActivityLine(
-                          status: _agentStatus,
-                          operation: _agentOperation,
-                        );
-                      }
-                      return Padding(
-                        // The test handle the web declares on the same
-                        // surface (streaming-indicator).
-                        key: const ValueKey('streaming-indicator'),
-                        padding: const EdgeInsets.symmetric(
-                          vertical: DsSpacing.md,
-                        ),
-                        child: Row(
-                          children: [
-                            const CircularProgressIndicator(strokeWidth: 2),
-                            const SizedBox(width: 12),
-                            // The label flexes: the row's full width is
-                            // the list's, and the localized strings clip
-                            // on phone widths otherwise.
-                            Expanded(
-                              child: Text(
-                                _isStreaming
-                                    ? tr('chatbot.generating')
-                                    : tr('chatbot.thinking'),
-                                style: TextStyle(color: tokens.fg),
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
+                      return _buildStreamingIndicator();
                     }
 
                     final msg = _messages[index];
@@ -3771,6 +4013,15 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                     // whatever a stale field suggests: no footer.
                     final bool showFooter =
                         !isUser && (!isErrored || hasQueryId) && hasFooterFacts;
+                    // The retry-in-place placeholder (#3023 follow-up): a
+                    // streaming answer whose turn was replaced in place is
+                    // not the transcript tail, so the tile carries its own
+                    // streaming marker instead of the list-tail one.
+                    final bool isStreamingMid =
+                        _streamingPlaceholderId != null &&
+                        !isUser &&
+                        msg['id'] == _streamingPlaceholderId &&
+                        !identical(_messages.last, msg);
 
                     return Align(
                       alignment: isUser
@@ -3860,6 +4111,9 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
                             // the answer body when the frame carried one,
                             // and this row names the localized reason the
                             // body cannot (timeout, generic failure).
+                            if (isStreamingMid && !_agentLineCollapsed)
+                              _buildStreamingIndicator(),
+
                             if (isErrored && msg['errorKey'] is String)
                               Padding(
                                 padding: const EdgeInsets.only(

@@ -74,6 +74,7 @@ class _RestoredRetryMockClient extends ChatbotMockClient {
 
   final List<StreamController<Uint8List>> controllers;
   final List<String> streamBodies = [];
+  final List<String> messageBodies = [];
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
@@ -87,6 +88,7 @@ class _RestoredRetryMockClient extends ChatbotMockClient {
       );
     }
     if (request.method == 'POST' && request.url.path.contains('/messages')) {
+      messageBodies.add((request as http.Request).body);
       return httpResponseJson(<String, dynamic>{'_id': 'm-saved'}, 201);
     }
     return super.send(request);
@@ -127,6 +129,7 @@ class _RestoredDeletingMockClient extends _RestoredRetryMockClient {
     super.conversationMessages,
     this.failFirstDelete = 0,
     this.holdFirstDelete,
+    this.decisionFrames,
   });
 
   final int failFirstDelete;
@@ -134,10 +137,28 @@ class _RestoredDeletingMockClient extends _RestoredRetryMockClient {
   /// Holds the FIRST delete open until completed: a parallel delete chain
   /// would issue the second one while it waits, a sequential one cannot.
   final Completer<void>? holdFirstDelete;
+  final List<Map<String, dynamic>>? decisionFrames;
   final List<String> deletedPaths = [];
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.method == 'POST' &&
+        decisionFrames != null &&
+        RegExp(
+          r'^/api/queries/[^/]+/agent-pause/[^/]+/decision$',
+        ).hasMatch(request.url.path)) {
+      return http.StreamedResponse(
+        http.ByteStream.fromBytes(
+          Uint8List.fromList(
+            utf8.encode(
+              decisionFrames!.map((f) => 'data: ${jsonEncode(f)}\n\n').join(),
+            ),
+          ),
+        ),
+        200,
+        headers: {'content-type': 'text/event-stream'},
+      );
+    }
     if (request.method == 'DELETE' && request.url.path.contains('/messages/')) {
       deletedPaths.add(request.url.path);
       if (deletedPaths.length == 1 && holdFirstDelete != null) {
@@ -152,7 +173,38 @@ class _RestoredDeletingMockClient extends _RestoredRetryMockClient {
   }
 }
 
-/// The live-turn twin: the retry-stream mock plus the DELETE capture.
+/// The non-streaming send mock: answers POST /api/queries with a configurable
+/// status/body and captures DELETE + message POST calls.
+class _RestoredNonStreamingFailingMockClient extends ChatbotMockClient {
+  _RestoredNonStreamingFailingMockClient(
+    super.tree, {
+    super.conversationMessages,
+    this.status = 500,
+    this.body = const <String, dynamic>{'message': 'boom'},
+  });
+
+  final int status;
+  final Map<String, dynamic> body;
+  final List<String> messageBodies = [];
+  final List<String> deletedPaths = [];
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.method == 'POST' && request.url.path.endsWith('/api/queries')) {
+      return httpResponseJson(body, status);
+    }
+    if (request.method == 'DELETE' && request.url.path.contains('/messages/')) {
+      deletedPaths.add(request.url.path);
+      return httpResponseJson(<String, dynamic>{'deleted': true}, 200);
+    }
+    if (request.method == 'POST' && request.url.path.contains('/messages')) {
+      messageBodies.add((request as http.Request).body);
+      return httpResponseJson(<String, dynamic>{'_id': 'm-saved'}, 201);
+    }
+    return super.send(request);
+  }
+}
+
 class _RetryDeletingMockClient extends _RetryStreamMockClient {
   _RetryDeletingMockClient(super.tree, super.controllers);
 
@@ -996,6 +1048,18 @@ void main() {
     await tester.pumpAndSettle();
 
     await tapRetry(tester);
+    // The replacement stream has not settled yet: the saved halves stay
+    // the server-side fallback.
+    expect(mock.deletedPaths, isEmpty);
+
+    c1.add(
+      frames([
+        {'type': 'chunk', 'content': 'the new answer'},
+        {'type': 'done', 'queryId': 'q-2'},
+      ]),
+    );
+    await c1.close();
+    await tester.pumpAndSettle();
     // The first delete is held open: a second one issued now would be the
     // concurrent pair the backend aborts.
     expect(mock.deletedPaths, hasLength(1));
@@ -1029,14 +1093,14 @@ void main() {
     await tester.pumpAndSettle();
 
     await tapRetry(tester);
-    c2.add(
+    c1.add(
       frames([
         {'type': 'chunk', 'content': 'the new answer'},
         {'type': 'done', 'queryId': 'q-2'},
       ]),
     );
     // Not awaited: the done future waits for a listener to drain.
-    c2.close();
+    await c1.close();
     await tester.pumpAndSettle();
 
     // The removed halves left the server: the replacement is not saved,
@@ -1078,6 +1142,13 @@ void main() {
     await tester.pumpAndSettle();
 
     await tapRetry(tester);
+    c1.add(
+      frames([
+        {'type': 'chunk', 'content': 'the new answer'},
+        {'type': 'done', 'queryId': 'q-2'},
+      ]),
+    );
+    await c1.close();
     await tester.pumpAndSettle();
 
     expect(mock.deletedPaths, hasLength(2));
@@ -1106,12 +1177,8 @@ void main() {
     expect(mock.deletedPaths, isEmpty);
 
     await tapRetry(tester);
-    // The saved question half is deleted; the answer half was never saved.
-    expect(mock.deletedPaths, hasLength(1));
-    expect(
-      mock.deletedPaths.single,
-      endsWith('/conversations/conv-new/messages/m-saved'),
-    );
+    // Not yet: the saved halves wait for the replacement stream.
+    expect(mock.deletedPaths, isEmpty);
 
     c2.add(
       frames([
@@ -1123,8 +1190,632 @@ void main() {
     c2.close();
     await tester.pumpAndSettle();
 
+    // The saved question half is deleted; the answer half was never saved.
+    expect(mock.deletedPaths, hasLength(1));
+    expect(
+      mock.deletedPaths.single,
+      endsWith('/conversations/conv-new/messages/m-saved'),
+    );
+
     chatKey.currentState!.loadConversation('conv-2');
     await tester.pumpAndSettle();
     expect(find.text('Load Conversation?'), findsOneWidget);
+  });
+
+  testWidgets('a failed replacement keeps the saved halves on the server', (
+    tester,
+  ) async {
+    final c1 = StreamController<Uint8List>();
+    final c2 = StreamController<Uint8List>();
+    final mock = _RestoredDeletingMockClient(
+      tree,
+      controllers: [c1, c2],
+      conversationMessages: _savedInterruptedPair,
+    );
+    final chatKey = await mount(tester, mock);
+    await chatKey.currentState!.loadConversation('conv-1');
+    await tester.pumpAndSettle();
+
+    await tapRetry(tester);
+    c1.addError(Exception('transport died'));
+    await tester.pumpAndSettle();
+
+    // The old saved pair is the honest fallback: nothing was deleted.
+    expect(mock.deletedPaths, isEmpty);
+
+    // The failed retry's replacement is not storable beside the fallback.
+    await chatKey.currentState!.saveConversation();
+    await tester.pumpAndSettle();
+    expect(mock.messageBodies, isEmpty);
+  });
+
+  testWidgets(
+    'a clean stream EOF without a done frame keeps the saved halves',
+    (tester) async {
+      final c1 = StreamController<Uint8List>();
+      final c2 = StreamController<Uint8List>();
+      final mock = _RestoredDeletingMockClient(
+        tree,
+        controllers: [c1, c2],
+        conversationMessages: _savedInterruptedPair,
+      );
+      final chatKey = await mount(tester, mock);
+      await chatKey.currentState!.loadConversation('conv-1');
+      await tester.pumpAndSettle();
+
+      await tapRetry(tester);
+      c1.add(
+        frames([
+          {'type': 'chunk', 'content': 'partial replacement'},
+        ]),
+      );
+      await c1.close();
+      await tester.pumpAndSettle();
+
+      // No done frame: the replacement is not a successful, storable answer,
+      // and Retry stays reachable.
+      expect(mock.deletedPaths, isEmpty);
+      final errored = chatKey.currentState!.messages.firstWhere(
+        (m) => m['role'] == 'assistant',
+      );
+      expect(errored['isError'], isTrue);
+      expect(errored['errorKey'], 'chatbot.streamingError');
+      final retriedQuestion = chatKey.currentState!.messages.firstWhere(
+        (m) => m['role'] == 'user',
+      );
+      expect(retriedQuestion['isError'], isTrue);
+      expect(
+        find.text('Response was interrupted. Please try again.'),
+        findsOneWidget,
+      );
+      expect(find.text('Retry'), findsWidgets);
+
+      await chatKey.currentState!.saveConversation();
+      await tester.pumpAndSettle();
+      expect(mock.messageBodies, isEmpty);
+    },
+  );
+
+  testWidgets('a paused retry is not storable beside the kept saved pair', (
+    tester,
+  ) async {
+    final c1 = StreamController<Uint8List>();
+    final c2 = StreamController<Uint8List>();
+    final mock = _RestoredDeletingMockClient(
+      tree,
+      controllers: [c1, c2],
+      conversationMessages: _savedInterruptedPair,
+    );
+    final chatKey = await mount(tester, mock);
+    await chatKey.currentState!.loadConversation('conv-1');
+    await tester.pumpAndSettle();
+
+    await tapRetry(tester);
+    c1.add(
+      frames([
+        {
+          'type': 'agent_pause',
+          'version': 1,
+          'pauseId': 'p-1',
+          'kind': 'approval',
+          'items': [
+            {
+              'tool': 'book_slot',
+              'label': 'Book the slot',
+              'argument_summary': '{}',
+              'risk': 'write',
+            },
+          ],
+          'options': <dynamic>[],
+          'mintedAt': 1.0,
+          'lifetimeS': 60,
+        },
+        {'type': 'done', 'queryId': 'q-paused'},
+      ]),
+    );
+    await c1.close();
+    await tester.pumpAndSettle();
+
+    expect(mock.deletedPaths, isEmpty);
+    await chatKey.currentState!.saveConversation();
+    await tester.pumpAndSettle();
+    expect(mock.messageBodies, isEmpty);
+  });
+
+  testWidgets(
+    'a paused retry resumed interrupted deletes nothing and saves nothing',
+    (tester) async {
+      final c1 = StreamController<Uint8List>();
+      final c2 = StreamController<Uint8List>();
+      final mock = _RestoredDeletingMockClient(
+        tree,
+        controllers: [c1, c2],
+        conversationMessages: _savedInterruptedPair,
+        decisionFrames: [
+          {'type': 'chunk', 'content': 'The partial resumed answer.'},
+          {
+            'type': 'metadata',
+            'source_documents': <dynamic>[],
+            'confidence_score': 0.5,
+            'is_grounded': true,
+            'answer_interrupted': true,
+          },
+          {'type': 'done', 'queryId': 'q-resumed-interrupted'},
+        ],
+      );
+      final chatKey = await mount(tester, mock);
+      await chatKey.currentState!.loadConversation('conv-1');
+      await tester.pumpAndSettle();
+
+      await tapRetry(tester);
+      c1.add(
+        frames([
+          {
+            'type': 'agent_pause',
+            'version': 1,
+            'pauseId': 'p-1',
+            'kind': 'approval',
+            'items': [
+              {
+                'tool': 'book_slot',
+                'label': 'Book the slot',
+                'argument_summary': '{}',
+                'risk': 'write',
+              },
+            ],
+            'options': <dynamic>[],
+            'mintedAt': 1.0,
+            'lifetimeS': 60,
+          },
+          {'type': 'done', 'queryId': 'q-paused'},
+        ]),
+      );
+      await c1.close();
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('agent_pause_approve')));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining('The partial resumed answer.'),
+        findsOneWidget,
+      );
+      expect(mock.deletedPaths, isEmpty);
+      await chatKey.currentState!.saveConversation();
+      await tester.pumpAndSettle();
+      expect(mock.messageBodies, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'an interrupted replacement is not saved beside the kept saved halves',
+    (tester) async {
+      final c1 = StreamController<Uint8List>();
+      final c2 = StreamController<Uint8List>();
+      final mock = _RestoredDeletingMockClient(
+        tree,
+        controllers: [c1, c2],
+        conversationMessages: _savedInterruptedPair,
+      );
+      final chatKey = await mount(tester, mock);
+      await chatKey.currentState!.loadConversation('conv-1');
+      await tester.pumpAndSettle();
+
+      await tapRetry(tester);
+      c1.add(
+        frames([
+          {'type': 'chunk', 'content': 'The partial replacement.'},
+          {
+            'type': 'metadata',
+            'source_documents': <dynamic>[],
+            'confidence_score': 0.5,
+            'is_grounded': true,
+            'answer_interrupted': true,
+          },
+          {'type': 'done', 'queryId': 'q-interrupted'},
+        ]),
+      );
+      await c1.close();
+      await tester.pumpAndSettle();
+
+      expect(mock.deletedPaths, isEmpty);
+      await chatKey.currentState!.saveConversation();
+      await tester.pumpAndSettle();
+      expect(mock.messageBodies, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'a failed non-streaming retry marks its own question, not a later one',
+    (tester) async {
+      final mock = _RestoredNonStreamingFailingMockClient(
+        tree,
+        conversationMessages: const [
+          {'_key': 'u-1', 'sender': 'user', 'content': 'failed old question'},
+          {
+            '_key': 'a-1',
+            'sender': 'assistant',
+            'content': 'partial answer',
+            'metadata': {'answer_interrupted': true},
+          },
+          {'_key': 'u-2', 'sender': 'user', 'content': 'later question'},
+          {'_key': 'a-2', 'sender': 'assistant', 'content': 'later answer'},
+        ],
+      );
+      final chatKey = GlobalKey<ChatBotComponentState>();
+      usePhoneSurface(tester);
+      mockChatbotConfigAsset(tester, config);
+      await pumpChatBot(
+        tester,
+        mock,
+        chatKey: chatKey,
+        queriesApi: QueriesApi(ApiClient()..client = mock),
+      );
+      await chatKey.currentState!.loadConversation('conv-1');
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(
+        find.text('Retry'),
+        -120,
+        scrollable: find.byType(Scrollable).first,
+        maxScrolls: 100,
+      );
+      await tester.pump();
+      await tapRetry(tester);
+      await tester.pumpAndSettle();
+
+      final messages = chatKey.currentState!.messages;
+      final retriedQuestion = messages.firstWhere(
+        (m) => m['content'] == 'failed old question',
+      );
+      final laterQuestion = messages.firstWhere(
+        (m) => m['content'] == 'later question',
+      );
+      expect(retriedQuestion['isError'], isTrue);
+      expect(laterQuestion['isError'], isNot(isTrue));
+      expect(mock.deletedPaths, isEmpty);
+
+      await chatKey.currentState!.saveConversation();
+      await tester.pumpAndSettle();
+      expect(mock.messageBodies, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'a done frame with an empty queryId keeps the saved halves and offers Retry',
+    (tester) async {
+      final c1 = StreamController<Uint8List>();
+      final c2 = StreamController<Uint8List>();
+      final mock = _RestoredDeletingMockClient(
+        tree,
+        controllers: [c1, c2],
+        conversationMessages: _savedInterruptedPair,
+      );
+      final chatKey = await mount(tester, mock);
+      await chatKey.currentState!.loadConversation('conv-1');
+      await tester.pumpAndSettle();
+
+      await tapRetry(tester);
+      c1.add(
+        frames([
+          {'type': 'chunk', 'content': 'partial empty id answer'},
+          {'type': 'done', 'queryId': ''},
+        ]),
+      );
+      await c1.close();
+      await tester.pumpAndSettle();
+
+      expect(mock.deletedPaths, isEmpty);
+      final errored = chatKey.currentState!.messages.firstWhere(
+        (m) => m['role'] == 'assistant',
+      );
+      expect(errored['isError'], isTrue);
+      expect(errored['errorKey'], 'chatbot.streamingError');
+      final retriedQuestion = chatKey.currentState!.messages.firstWhere(
+        (m) => m['role'] == 'user',
+      );
+      expect(retriedQuestion['isError'], isTrue);
+      expect(find.text('Retry'), findsWidgets);
+      await chatKey.currentState!.saveConversation();
+      await tester.pumpAndSettle();
+      expect(mock.messageBodies, isEmpty);
+    },
+  );
+
+  for (final entry in const [
+    {
+      'label': 'a missing queryId',
+      'body': {'response': 'the new answer'},
+    },
+    {
+      'label': 'an empty queryId',
+      'body': {'response': 'the new answer', 'queryId': ''},
+    },
+  ]) {
+    testWidgets(
+      'a non-streaming response with ${entry['label']} keeps the saved halves',
+      (tester) async {
+        final mock = _RestoredNonStreamingFailingMockClient(
+          tree,
+          status: 200,
+          body: entry['body'] as Map<String, dynamic>,
+          conversationMessages: const [
+            {'_key': 'u-1', 'sender': 'user', 'content': 'saved question'},
+            {
+              '_key': 'a-1',
+              'sender': 'assistant',
+              'content': 'partial answer',
+              'metadata': {'answer_interrupted': true},
+            },
+          ],
+        );
+        final chatKey = GlobalKey<ChatBotComponentState>();
+        usePhoneSurface(tester);
+        mockChatbotConfigAsset(tester, config);
+        await pumpChatBot(
+          tester,
+          mock,
+          chatKey: chatKey,
+          queriesApi: QueriesApi(ApiClient()..client = mock),
+        );
+        await chatKey.currentState!.loadConversation('conv-1');
+        await tester.pumpAndSettle();
+
+        await tester.scrollUntilVisible(
+          find.text('Retry'),
+          -120,
+          scrollable: find.byType(Scrollable).first,
+          maxScrolls: 100,
+        );
+        await tester.pump();
+        await tapRetry(tester);
+        await tester.pumpAndSettle();
+
+        expect(mock.deletedPaths, isEmpty);
+        final errored = chatKey.currentState!.messages.firstWhere(
+          (m) => m['role'] == 'assistant',
+        );
+        expect(errored['isError'], isTrue);
+        expect(errored['errorKey'], 'chatbot.streamingError');
+        final retriedQuestion = chatKey.currentState!.messages.firstWhere(
+          (m) => m['role'] == 'user',
+        );
+        expect(retriedQuestion['isError'], isTrue);
+        expect(
+          find.text('Response was interrupted. Please try again.'),
+          findsOneWidget,
+        );
+        expect(find.text('Retry'), findsWidgets);
+        await chatKey.currentState!.saveConversation();
+        await tester.pumpAndSettle();
+        expect(mock.messageBodies, isEmpty);
+      },
+    );
+  }
+
+  testWidgets(
+    'a later retry of the failed replacement deletes the original halves',
+    (tester) async {
+      final c1 = StreamController<Uint8List>();
+      final c2 = StreamController<Uint8List>();
+      final mock = _RestoredDeletingMockClient(
+        tree,
+        controllers: [c1, c2],
+        conversationMessages: _savedInterruptedPair,
+      );
+      final chatKey = await mount(tester, mock);
+      await chatKey.currentState!.loadConversation('conv-1');
+      await tester.pumpAndSettle();
+
+      await tapRetry(tester);
+      c1.addError(Exception('transport died'));
+      await tester.pumpAndSettle();
+      expect(mock.deletedPaths, isEmpty);
+
+      await tester.scrollUntilVisible(
+        find.text('Retry'),
+        100,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pump();
+      await tapRetry(tester);
+      c2.add(
+        frames([
+          {'type': 'chunk', 'content': 'the new answer'},
+          {'type': 'done', 'queryId': 'q-2'},
+        ]),
+      );
+      await c2.close();
+      await tester.pumpAndSettle();
+
+      expect(mock.deletedPaths, hasLength(2));
+      expect(
+        mock.deletedPaths.first,
+        endsWith('/conversations/conv-1/messages/u-1'),
+      );
+      expect(
+        mock.deletedPaths.last,
+        endsWith('/conversations/conv-1/messages/a-1'),
+      );
+    },
+  );
+
+  testWidgets('a retry of an older failed turn replaces it in place', (
+    tester,
+  ) async {
+    final c1 = StreamController<Uint8List>();
+    final c2 = StreamController<Uint8List>();
+    final c3 = StreamController<Uint8List>();
+    final mock = _RetryStreamMockClient(tree, [c1, c2, c3]);
+    await mount(tester, mock);
+
+    await sendQuestion(tester, 'first question');
+    c1.addError(Exception('transport died'));
+    await tester.pumpAndSettle();
+
+    await sendQuestion(tester, 'second question');
+    c2.add(
+      frames([
+        {'type': 'chunk', 'content': 'second answer'},
+        {'type': 'done', 'queryId': 'q-2'},
+      ]),
+    );
+    await c2.close();
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('Retry'),
+      100,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pump();
+    await tapRetry(tester);
+
+    // The in-flight indicator renders at the replaced turn, not off-screen
+    // at the transcript tail.
+    expect(find.byKey(const ValueKey('streaming-indicator')), findsOneWidget);
+
+    final retryBody = jsonDecode(mock.streamBodies[2]) as Map<String, dynamic>;
+    final retryMessages = retryBody['messages'] as List<dynamic>;
+    expect(retryMessages.last['content'], 'first question');
+    expect(
+      retryMessages.where((m) => m['content'] == 'second question'),
+      isEmpty,
+    );
+
+    c3.add(
+      frames([
+        {'type': 'chunk', 'content': 'retried answer'},
+        {'type': 'done', 'queryId': 'q-3'},
+      ]),
+    );
+    await c3.close();
+    await tester.pumpAndSettle();
+
+    expect(find.text('retried answer'), findsOneWidget);
+    expect(find.text('second answer'), findsOneWidget);
+    final retriedTop = tester.getTopLeft(find.text('retried answer')).dy;
+    final secondQuestionTop = tester
+        .getTopLeft(find.text('second question'))
+        .dy;
+    expect(retriedTop, lessThan(secondQuestionTop));
+  });
+
+  testWidgets(
+    'an in-place retry stamps its own hidden wire query, not a later turn\'s',
+    (tester) async {
+      final c1 = StreamController<Uint8List>();
+      final c2 = StreamController<Uint8List>();
+      final c3 = StreamController<Uint8List>();
+      final mock = _RetryStreamMockClient(tree, [c1, c2, c3]);
+      final chatKey = await mount(tester, mock, withConfig: autoSendConfig);
+
+      await tester.tap(find.text('Births Card'));
+      await tester.pumpAndSettle();
+      c1.addError(Exception('transport died'));
+      await tester.pumpAndSettle();
+
+      await sendQuestion(tester, 'later question');
+      c2.add(
+        frames([
+          {'type': 'chunk', 'content': 'later answer'},
+          {'type': 'done', 'queryId': 'q-2'},
+        ]),
+      );
+      await c2.close();
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(
+        find.text('Retry'),
+        100,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pump();
+      await tapRetry(tester);
+      c3.add(
+        frames([
+          {'type': 'chunk', 'content': 'retried answer'},
+          {'type': 'done', 'queryId': 'q-3'},
+        ]),
+      );
+      await c3.close();
+      await tester.pumpAndSettle();
+
+      await chatKey.currentState!.saveConversation();
+      await tester.pumpAndSettle();
+
+      final assistants = mock.messageBodies
+          .map((body) => jsonDecode(body) as Map<String, dynamic>)
+          .where((m) => m['sender'] == 'assistant')
+          .toList();
+      final retried = assistants.firstWhere(
+        (m) => m['content'] == 'retried answer',
+      );
+      final later = assistants.firstWhere(
+        (m) => m['content'] == 'later answer',
+      );
+      expect(
+        (retried['metadata'] as Map<String, dynamic>)['wire_query'],
+        'the hidden births prompt',
+      );
+      expect(
+        (later['metadata'] as Map<String, dynamic>?)?.containsKey('wire_query'),
+        isNot(true),
+      );
+    },
+  );
+
+  testWidgets('an in-place retry keeps the view on the replaced turn', (
+    tester,
+  ) async {
+    final restored = <Map<String, dynamic>>[
+      {'_key': 'u-0', 'sender': 'user', 'content': 'failed question'},
+      {
+        '_key': 'a-0',
+        'sender': 'assistant',
+        'content': 'partial answer',
+        'metadata': {'answer_interrupted': true},
+      },
+      for (int i = 1; i <= 10; i++) ...[
+        {'_key': 'u-$i', 'sender': 'user', 'content': 'question $i'},
+        {'_key': 'a-$i', 'sender': 'assistant', 'content': 'answer $i'},
+      ],
+    ];
+    final c1 = StreamController<Uint8List>();
+    final mock = _RestoredRetryMockClient(
+      tree,
+      controllers: [c1],
+      conversationMessages: restored,
+    );
+    final chatKey = await mount(tester, mock);
+    await chatKey.currentState!.loadConversation('conv-1');
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('Retry'),
+      -120,
+      scrollable: find.byType(Scrollable).first,
+      maxScrolls: 100,
+    );
+    await tester.pump();
+    final before = tester
+        .state<ScrollableState>(find.byType(Scrollable).first)
+        .position
+        .pixels;
+    await tapRetry(tester);
+    c1.add(
+      frames([
+        {'type': 'chunk', 'content': 'retried answer'},
+        {'type': 'done', 'queryId': 'q-2'},
+      ]),
+    );
+    await c1.close();
+    await tester.pumpAndSettle();
+
+    final position = tester
+        .state<ScrollableState>(find.byType(Scrollable).first)
+        .position;
+    expect(position.pixels, before);
+    expect(position.pixels, lessThan(position.maxScrollExtent));
   });
 }

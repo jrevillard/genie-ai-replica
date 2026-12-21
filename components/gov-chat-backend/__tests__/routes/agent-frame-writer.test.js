@@ -3661,6 +3661,9 @@ describe('POST /api/queries/stream — the pause projection (plan-3 Task 1)', ()
     expect(frames).toContainEqual({
       type: 'agent_pause',
       version: 1,
+      // The turn's key rides the pause itself: the decision is keyed by it and
+      // the terminal `done` may never land (a newer send aborts the stream).
+      queryId: 'q1',
       pauseId: PAUSE_REQUESTED.pause_id,
       kind: PAUSE_REQUESTED.kind,
       items: PAUSE_REQUESTED.items,

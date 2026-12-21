@@ -5,6 +5,9 @@ const {
   sendMessage,
   waitForBotResponse,
   getLastBotMessage,
+  readStreamingState,
+  lastBotGroundingStatusOf,
+  NOT_READABLE,
   LOGIN_BUDGET_TIMEOUT_MS,
   ANSWER_BUDGET_MS
 } = require('../helpers/chatbot');
@@ -45,22 +48,48 @@ test.describe('Chatbot — a real answer cites the web through the real agent ch
     const answer = await getLastBotMessage(page);
     expect(answer, `the agent produced an answer (raw answer: ${JSON.stringify(answer)})`).not.toBe('');
 
-    // The metadata frame rode the turn: the sources section renders.
-    await expect(page.locator('[data-testid="answer-sources"]'), 'the metadata frame rode the turn').toBeVisible({
+    // The VERDICT premise comes first: the turn's grounding_status, read
+    // from the metadata frame, asserted exact before anything else about
+    // the sources section (#3054). The card list's DEFAULT state follows
+    // this verdict, not this spec's guess about the corpus (#2366: the
+    // store opens the basis of every answer whose grounding_status is not
+    // 'ungrounded'). The question is unanswerable from the corpus, but
+    // the agent's evidence pool is POOL-WIDE — retrieval rows AND SearXNG
+    // rows are citable evidence, so a web-only-sourced answer is verdicted
+    // `grounded` by design and its panel opens (operator ruling:
+    // spec-side). The premise is the verdict itself: read it, assert it,
+    // and never assume which verdict this venue records.
+    const read = await page.evaluate(readStreamingState);
+    const groundingStatus = lastBotGroundingStatusOf(read);
+    expect(
+      ['grounded', 'unverified', 'ungrounded'],
+      `the turn carries a tri-state grounding verdict (observed: ${
+        groundingStatus === NOT_READABLE ? 'NOT_READABLE (broken store contract)' : JSON.stringify(groundingStatus)
+      })`
+    ).toContain(groundingStatus);
+
+    // The turn served citations: the sources section renders. A turn that
+    // served none (a legitimate `unverified` verdict rides no sources)
+    // cannot carry the WEB badge this spec exists for — it reds HERE,
+    // naming the verdict it read, instead of a causeless 45 s timeout.
+    await expect(
+      page.locator('[data-testid="answer-sources"]'),
+      `the turn served citations to read (verdict: ${groundingStatus})`
+    ).toBeVisible({
       timeout: 45000
     });
 
-    // The card list starts COLLAPSED for an ungrounded answer (#2366: no
-    // library document backs it), so the section being visible is not the
-    // cards being visible. The question is chosen to be unanswerable from
-    // the corpus, so the collapsed state is this spec's premise: it is
-    // asserted, then the toggle is the user's door that opens it.
     const toggle = page.locator('[data-testid="answer-sources-toggle"]');
-    await expect(toggle, 'the sources list is collapsed for an ungrounded answer').toHaveAttribute(
+    await expect(toggle, `the sources panel follows the recorded verdict (${groundingStatus})`).toHaveAttribute(
       'aria-expanded',
-      'false'
+      groundingStatus === 'ungrounded' ? 'false' : 'true'
     );
-    await toggle.click();
+    if (groundingStatus === 'ungrounded') {
+      // The user's door: an ungrounded answer keeps its rows collapsed,
+      // and this spec opens them through the app's own toggle before
+      // reading the cards.
+      await toggle.click();
+    }
 
     // At least one projected source card renders. The card set is
     // handle-resolved; the count is not pinned to one — the agent may cite

@@ -9,11 +9,14 @@ those mappings against the deployed service's actual answers instead of a
 fake transport.
 
 It SELF-SKIPS without ``AGENT_OKF_TEST_URL`` (a developer without a stack is
-not a failure). The unit lane collects it and always skips it (no URL there); the
-shared ``test:integration`` job is a Node job that serves no okf-server
-HTTP surface, so it runs where a real stack is provided (a developer's or
-the venue's). Optional knobs, each an individual skip when absent:
-``AGENT_OKF_TEST_BEARER`` (a caller token), ``AGENT_OKF_TEST_CONCEPT``
+not a failure). The unit lane collects it and always skips it (no URL there). The
+shared ``test:integration`` job explicitly excludes this file (#3022): it serves
+no okf-server HTTP surface, and standing one up (schema, realm scopes, a seeded
+repo/concept) is out of scope for that lane. The exclusion is documented in
+``.gitlab-ci.yml`` and the lane refuses any skipped test, so this suite never
+self-skips silently inside CI; it runs where a real okf-server stack is provided
+(a developer's or the venue's). Optional knobs, each an individual skip when
+absent: ``AGENT_OKF_TEST_BEARER`` (a caller token), ``AGENT_OKF_TEST_CONCEPT``
 (``<repo_id>/<concept_id>`` that exists).
 """
 

@@ -415,15 +415,16 @@ function readStreamingState() {
   if (!hasGetter) return { state: 'no-getter' };
   if (!open) return { state: 'no-open-conversation' };
   // Only what the decision needs: each message's sender, streaming flag,
-  // the metadata frame's responseTime and the done frame's translation
-  // verdict. The whole conversation would cross the wire on every poll
-  // tick — and WHICH messages are the bot's is decided on this side, where
-  // it is unit tested.
+  // the metadata frame's responseTime and grounding verdict, and the done
+  // frame's translation verdict. The whole conversation would cross the
+  // wire on every poll tick — and WHICH messages are the bot's is decided
+  // on this side, where it is unit tested.
   const messages = open.messages
     ? open.messages.map((m) => ({
         sender: m.sender,
         isStreaming: m.isStreaming,
         responseTime: m.metadata ? m.metadata.responseTime : undefined,
+        groundingStatus: m.metadata ? m.metadata.grounding_status : undefined,
         translationFailed: m.translationFailed
       }))
     : [];
@@ -538,6 +539,36 @@ function lastBotResponseTimeOf(read) {
   const last = lastBotMessageOf(read);
   if (last === undefined) return undefined;
   return last.responseTime;
+}
+
+/**
+ * The metadata frame's grounding_status of the last bot message, from a
+ * read of the store's public getter (the same shape the other deciders
+ * read). Pure, and OUT of the page — the same decider pattern, so the
+ * read's named causes stay decidable where they are unit tested.
+ *
+ * The verdict is the agent verification's tri-state
+ * `grounded | unverified | ungrounded` (components/agent-service/agent/
+ * verification.py), recorded on the metadata frame; the sources panel's
+ * default state derives from it (the store's #2366 rule: collapsed only
+ * for `ungrounded`, whatever the evidence pool that grounded the answer
+ * — a web-only-sourced answer is verdicted `grounded` by design, #3054).
+ * NOT_READABLE / undefined mean what they mean in lastBotResponseTimeOf:
+ * a broken store contract is the caller's to report; a bot row without
+ * the field (the welcome bubble, a backend whose metadata frame predates
+ * the agent verdict) reads as undefined — the caller decides whether its
+ * premise tolerates that.
+ *
+ * @param {{state: string, messages?: object[]}} read - what the page read
+ * @returns {string|undefined|symbol} the verdict, undefined, or NOT_READABLE
+ */
+function lastBotGroundingStatusOf(read) {
+  if (!read || (read.state !== 'ok' && read.state !== 'no-open-conversation')) {
+    return NOT_READABLE;
+  }
+  const last = lastBotMessageOf(read);
+  if (last === undefined) return undefined;
+  return last.groundingStatus;
 }
 
 /**
@@ -774,6 +805,7 @@ module.exports = {
   readStreamingState,
   streamingFlagOf,
   lastBotResponseTimeOf,
+  lastBotGroundingStatusOf,
   lastBotTranslationFailedOf,
   NOT_READABLE,
   botStreamingFlag,

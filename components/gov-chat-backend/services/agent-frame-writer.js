@@ -970,6 +970,13 @@ async function proxyAgentRun({
         const pauseFrame = {
           type: 'agent_pause',
           version: 1,
+          // The turn's own key, on the surface that needs it: the decision
+          // endpoint is /queries/:queryId/agent-pause/:pauseId/decision.
+          // The terminal `done` carries it too, but a client may legally
+          // preempt that terminal (a newer send aborts the paused turn's
+          // stream), and a card whose decision key only arrived on a later
+          // frame is undecidable forever.
+          queryId,
           pauseId: event.payload?.pause_id,
           kind: event.payload?.kind,
           items: event.payload?.items,

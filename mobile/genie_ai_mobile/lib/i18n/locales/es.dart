@@ -1037,6 +1037,8 @@ const Map<String, dynamic> esLocale = {
         "Esta respuesta fue interrumpida y puede estar incompleta.",
     "unsupportedLanguage":
         'Este idioma no está disponible para este despliegue.',
+    "nothingToSave":
+        "Nada que guardar todavía: todas las respuestas fallaron. Reintente primero la conversación.",
     "noResponse": "No se recibió ninguna respuesta.",
     "streamTimeout": "El asistente no responde: la solicitud ha expirado.",
     "streamingError": "Se interrumpió la respuesta. Inténtelo de nuevo.",
@@ -1047,7 +1049,6 @@ const Map<String, dynamic> esLocale = {
     "chatSaved": "Chat guardado",
     "saveWhileGenerating":
         "Espere a que termine la respuesta antes de guardar.",
-    "nothingToSave": "Nada que guardar",
     "chatTitle": "Título del chat",
     "chatTitlePlaceholder": "Ingresa un título para este chat",
     "selectFolder": "Seleccionar carpeta",

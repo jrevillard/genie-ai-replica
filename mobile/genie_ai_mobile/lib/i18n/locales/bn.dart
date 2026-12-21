@@ -1037,6 +1037,8 @@ const Map<String, dynamic> bnLocale = {
     "answerInterrupted":
         "এই উত্তরটি বাধাপ্রাপ্ত হয়েছে এবং অসম্পূর্ণ হতে পারে।",
     "unsupportedLanguage": 'এই ভাষা এই ডিপ্লয়মেন্টে উপলব্ধ নয়।',
+    "nothingToSave":
+        "এখনও সংরক্ষণ করার কিছু নেই — সব উত্তর ব্যর্থ হয়েছে। প্রথমে কথোপকথনটি আবার চেষ্টা করুন।",
     "noResponse": "কোনো উত্তর পাওয়া যায়নি।",
     "streamTimeout": "সহকারী সাড়া দিচ্ছে না — অনুরোধের সময় শেষ হয়েছে।",
     "streamingError":
@@ -1047,7 +1049,6 @@ const Map<String, dynamic> bnLocale = {
     "chatSaved": "চ্যাট সংরক্ষিত হয়েছে",
     "saveWhileGenerating":
         "সংরক্ষণের আগে উত্তরটি শেষ হওয়ার জন্য অপেক্ষা করুন।",
-    "nothingToSave": "সংরক্ষণ করার মতো কিছু নেই",
     "chatTitle": "চ্যাটের শিরোনাম",
     "chatTitlePlaceholder": "এই চ্যাটের জন্য একটি শিরোনাম লিখুন",
     "selectFolder": "ফোল্ডার নির্বাচন করুন",

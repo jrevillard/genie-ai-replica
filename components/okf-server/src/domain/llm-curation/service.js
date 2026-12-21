@@ -40,7 +40,6 @@
 //
 'use strict';
 
-
 // DOMAIN-INTERNAL imports (C1-legal): the bounded sanitizer, the shared
 // vocabulary (CONTENT_TYPES — the reserved root type is deliberately not
 // offered), the slug rule and the ONE chat-URL rule.

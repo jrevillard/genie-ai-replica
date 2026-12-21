@@ -38,10 +38,7 @@ function createLlmCurationStore({ getDb }) {
     conceptRows: async (repoId) => {
       const db = await getDb('default');
       return (
-        await db.query(
-          `FOR m IN okf_concepts_meta FILTER ${ELIGIBLE_ROW} SORT m.concept_id RETURN m`,
-          { r: repoId }
-        )
+        await db.query(`FOR m IN okf_concepts_meta FILTER ${ELIGIBLE_ROW} SORT m.concept_id RETURN m`, { r: repoId })
       ).all();
     },
     conceptRowsForPropose: async (repoId, conceptId) => {

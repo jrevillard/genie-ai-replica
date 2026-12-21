@@ -2965,7 +2965,12 @@ no markdown fences.`;
       suiteRunInFlight.delete(suiteKey);
       throw e;
     }
-    const releaseLease = runLease.startLeaseHeartbeat(await getDb(), HEAD_TEST_RUNS_COLLECTION, runKey, LEASE_HEARTBEAT_MS);
+    const releaseLease = runLease.startLeaseHeartbeat(
+      await getDb(),
+      HEAD_TEST_RUNS_COLLECTION,
+      runKey,
+      LEASE_HEARTBEAT_MS
+    );
     logger.info('head-suite.run_started', {
       repo_id: repoId,
       suite_key: suiteKey,
@@ -3658,7 +3663,12 @@ no markdown fences.`;
       explainInFlight.delete(suiteKey);
       throw e;
     }
-    const releaseLease = runLease.startLeaseHeartbeat(await getDb(), HEAD_TEST_RUNS_COLLECTION, runKey, LEASE_HEARTBEAT_MS);
+    const releaseLease = runLease.startLeaseHeartbeat(
+      await getDb(),
+      HEAD_TEST_RUNS_COLLECTION,
+      runKey,
+      LEASE_HEARTBEAT_MS
+    );
     logger.info('head-suite.explain_started', { repo_id: repoId, suite_key: suiteKey, run_key: runKey });
     const done = explainSuiteFailures(repoId, suiteKey, { ...opts, runKey })
       .catch(async (e) => {

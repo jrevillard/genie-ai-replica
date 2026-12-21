@@ -914,7 +914,7 @@ describe('cloneRepository (Story 4.8 — D-V5)', () => {
     ];
     rows.forEach((r, i) => {
       if (!db._stores.okf_concepts_meta) db._stores.okf_concepts_meta = {};
-    db._stores.okf_concepts_meta[`src-meta-${i}`] = {
+      db._stores.okf_concepts_meta[`src-meta-${i}`] = {
         _key: `src-meta-${i}`,
         repo_id: src.repo_id,
         graph_name: `OKF_${src.repo_id}`,

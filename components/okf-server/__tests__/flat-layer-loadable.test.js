@@ -8,8 +8,14 @@ test('every flat-layer file resolves its requires', () => {
   const fs = require('fs');
   const path = require('path');
   const files = [
-    ...fs.readdirSync(path.join(__dirname, '../services')).filter((f) => f.endsWith('.js')).map((f) => '../services/' + f),
-    ...fs.readdirSync(path.join(__dirname, '../controllers')).filter((f) => f.endsWith('.js')).map((f) => '../controllers/' + f)
+    ...fs
+      .readdirSync(path.join(__dirname, '../services'))
+      .filter((f) => f.endsWith('.js'))
+      .map((f) => '../services/' + f),
+    ...fs
+      .readdirSync(path.join(__dirname, '../controllers'))
+      .filter((f) => f.endsWith('.js'))
+      .map((f) => '../controllers/' + f)
   ];
   const broken = [];
   for (const f of files) {

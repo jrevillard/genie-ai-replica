@@ -215,6 +215,27 @@ test.describe("the page-side read keeps the flag's ABSENCE an absence", () => {
     // Not a broken contract: the wait continues.
     expect(streamingFlagOf(read)).toBe(null);
   });
+
+  test('the read maps the metadata frame grounding_status onto groundingStatus', async ({ page }) => {
+    // The #3054 premise's first link: the page-side read carries the
+    // metadata frame's tri-state beside the responseTime. Pinned HERE
+    // because the pure decider runs over hand-built reads — it cannot
+    // see this mapping line, and a renamed key or field would otherwise
+    // stay green in the unit suite and red only on the live venue.
+    await pageWith(page, [
+      { sender: 'bot', content: '', isStreaming: false, metadata: { grounding_status: 'grounded' } }
+    ]);
+    const read = await page.evaluate(readStreamingState);
+    expect(read.messages[0].groundingStatus).toBe('grounded');
+  });
+
+  test('a bot row with no metadata frame carries no groundingStatus', async ({ page }) => {
+    // The welcome bubble (and a backend predating the agent verdict): the
+    // field's ABSENCE crosses as undefined — never coerced.
+    await pageWith(page, [{ sender: 'bot', content: 'Welcome!', isStreaming: undefined }]);
+    const read = await page.evaluate(readStreamingState);
+    expect(read.messages[0].groundingStatus).toBeUndefined();
+  });
 });
 
 test.describe('the last bot message metadata responseTime is read through the same store getter', () => {

@@ -669,6 +669,24 @@ void main() {
     );
   });
 
+  testWidgets('a whitespace-only query id leaves the decision pair disabled', (
+    tester,
+  ) async {
+    // The strictness the trim added: '   ' is no id a decision can be
+    // keyed by (the old isNotEmpty accepted it and produced a
+    // %-encoded-whitespace URL), so the card mounts but its pair stays
+    // disabled — pinning the case a revert to isNotEmpty would re-enable.
+    final mock = _FramesPauseMockClient(tree, [
+      {...approvalPauseFrame, 'pauseId': ' p-approval-1 '},
+      {'type': 'done', 'queryId': '   '},
+    ]);
+    await mountPaused(tester, mock);
+
+    expect(find.byKey(const ValueKey('agent_pause_card')), findsOneWidget);
+    expect(pauseButtonOf(tester, 'agent_pause_approve').onPressed, isNull);
+    expect(pauseButtonOf(tester, 'agent_pause_decline').onPressed, isNull);
+  });
+
   testWidgets('tapping decline posts approve false', (tester) async {
     final mock = _PauseMockClient(tree);
     await mountPaused(tester, mock);

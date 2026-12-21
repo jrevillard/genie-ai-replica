@@ -120,6 +120,10 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
   // still false, so this flag is what closes the double-decision window
   // (the web `agentPauseDeciding` getter's twin).
   bool _agentPauseDeciding = false;
+  // The save's reentrancy latch (the web twin's isSaving): a second save
+  // entering while one is still posting would create a second conversation
+  // and POST every unsaved turn twice.
+  bool _isSaving = false;
 
   // The agent activity line's per-turn state. `active` flips on the first
   // agent_activity frame of the turn — which is the ONLY turn phase the
@@ -2005,7 +2009,25 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
               : (message ?? '');
           msg['isError'] = true;
           if (errorKey != null) msg['errorKey'] = errorKey;
+          // A failed retry whose saved halves could not be deleted keeps
+          // them as the fallback (!1710): errored with the dead replacement.
           _markRetryQuestionFailed(msg);
+          // The failed exchange leaves the transcript as a unit (the web
+          // twin's markTriggeringQuestion): the question that triggered
+          // the dead answer is marked errored too, so a save skips BOTH
+          // halves — the question alone would otherwise persist and
+          // orphan on the server (#3049). The interrupted turn keeps its
+          // question: the honesty marker makes that partial pair storable
+          // on purpose (#2857), and marking the question would split it.
+          if (!_isInterruptedAnswer(msg)) {
+            final int idx = _messages.indexOf(msg);
+            for (int i = idx - 1; i >= 0; i--) {
+              if (_messages[i]['role'] == 'user') {
+                _messages[i]['isError'] = true;
+                break;
+              }
+            }
+          }
         });
       }
 
@@ -3335,6 +3357,24 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
           : _titleController.text.trim();
     });
 
+    // The storable set is taken ONCE, before ANY await: the create/patch
+    // and every message POST await the network, and a send started during
+    // those windows appends a question whose answer is still streaming.
+    // Reading the live list would save that half; the snapshot cannot see
+    // a message that did not exist when it was taken.
+    final List<Map<String, dynamic>> storable = [
+      for (final msg in _messages)
+        // A failed turn is not history: saving it used to reload as a
+        // normal answer. The interrupted turn is the exception (#2857):
+        // its metadata carries the backend's honesty marker, the restore
+        // derives the interrupted state from it, and on a mobile-created
+        // conversation this loop is the answer's ONLY persistence path —
+        // the query that carried it named no conversation yet. Skipping
+        // it lost the partial answer for good.
+        if (msg['isSaved'] != true && _isStorableTurn(msg)) msg,
+    ];
+
+    _isSaving = true;
     try {
       dynamic conversationResponse;
       final chatHistoryApi = ref.read(chatHistoryApiProvider);
@@ -3380,22 +3420,6 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
         'conversations/',
         '',
       );
-
-      // The set is taken ONCE, before the first await: the loop awaits one
-      // POST per message, and a send started during that window appends a
-      // question whose answer is still streaming. Reading the live list
-      // would save that half; the snapshot cannot see it.
-      final List<Map<String, dynamic>> storable = [
-        for (final msg in _messages)
-          // A failed turn is not history: saving it used to reload as a
-          // normal answer. The interrupted turn is the exception (#2857):
-          // its metadata carries the backend's honesty marker, the restore
-          // derives the interrupted state from it, and on a mobile-created
-          // conversation this loop is the answer's ONLY persistence path —
-          // the query that carried it named no conversation yet. Skipping
-          // it lost the partial answer for good.
-          if (msg['isSaved'] != true && _isStorableTurn(msg)) msg,
-      ];
 
       for (int i = 0; i < storable.length; i++) {
         final msg = storable[i];
@@ -3465,6 +3489,8 @@ class ChatBotComponentState extends ConsumerState<ChatBotComponent> {
     } catch (e) {
       debugPrint("[SAVE] ERROR: $e");
       NotificationService.error(tr('chatbot.errorUpdatingChat'));
+    } finally {
+      _isSaving = false;
     }
   }
 

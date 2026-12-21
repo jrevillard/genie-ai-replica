@@ -163,11 +163,15 @@ class _SavingPauseMockClient extends _PauseMockClient {
   final List<Map<String, dynamic>> savedMessageBodies = [];
   int conversationPosts = 0;
 
+  /// How many conversation-create POSTs arrived.
+  int createdConversations = 0;
+
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     if (request.method == 'POST' &&
         request.url.path.endsWith('/api/chat/conversations')) {
       conversationPosts++;
+      createdConversations++;
       return httpResponseJson(<String, dynamic>{'_key': 'conv-save'}, 200);
     }
     if (request.method == 'POST' &&
@@ -1115,4 +1119,84 @@ void main() {
       expect(mock.savedMessageBodies.last['queryId'], 'q-padded');
     },
   );
+
+  testWidgets(
+    'a save while a pause card waits stores the question but not the truncated answer',
+    (tester) async {
+      // The pause turn is not history yet (the web twin's isStorableTurn
+      // agentPause exclusion): its queryId is set but the text is a
+      // partial answer waiting on a decision, so a save persists the
+      // question and leaves the answer out entirely — never as a final.
+      final mock = _SavingPauseMockClient(tree);
+      final chatKey = GlobalKey<ChatBotComponentState>();
+      await mountPaused(tester, mock, chatKey: chatKey);
+      expect(find.byKey(const ValueKey('agent_pause_card')), findsOneWidget);
+
+      await chatKey.currentState!.saveConversation();
+      await tester.pumpAndSettle();
+
+      expect(mock.savedMessageBodies, hasLength(1));
+      expect(mock.savedMessageBodies.single['sender'], 'user');
+    },
+  );
+
+  testWidgets('a save during the decision POST is refused', (tester) async {
+    // The decision POST is a turn in flight (the same triple the send
+    // path refuses on): the save must refuse while it runs, then go
+    // through once the resumed turn has settled.
+    final mock = _HangingSavingPauseMockClient(tree);
+    final chatKey = GlobalKey<ChatBotComponentState>();
+    await mountPaused(tester, mock, chatKey: chatKey);
+    await tester.tap(find.byKey(const ValueKey('agent_pause_approve')));
+    await tester.pump(); // the decision POST hangs in flight
+
+    await chatKey.currentState!.saveConversation();
+    await tester.pump();
+
+    expect(mock.createdConversations, 0);
+    expect(mock.savedMessageBodies, isEmpty);
+
+    mock.releaseDecision();
+    await tester.pumpAndSettle();
+
+    await chatKey.currentState!.saveConversation();
+    await tester.pumpAndSettle();
+
+    // The settled pair: the question and the resumed answer.
+    expect(mock.createdConversations, 1);
+    expect(mock.savedMessageBodies, hasLength(2));
+    expect(mock.savedMessageBodies.last['queryId'], 'q-resume-1');
+  });
+}
+
+/// The save-side mock whose DECISION POST hangs until the test releases
+/// it: the in-flight decision window the save must refuse on.
+class _HangingSavingPauseMockClient extends _SavingPauseMockClient {
+  _HangingSavingPauseMockClient(super.tree);
+
+  Completer<http.StreamedResponse>? _gate;
+
+  void releaseDecision() {
+    _gate?.complete(
+      _sse(
+        _frames([
+          {'type': 'chunk', 'content': 'Booked. '},
+          {'type': 'chunk', 'content': 'Confirmed.'},
+          {'type': 'done', 'queryId': 'q-resume-1'},
+        ]),
+      ),
+    );
+  }
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (RegExp(
+          r'^/api/queries/[^/]+/agent-pause/[^/]+/decision$',
+        ).firstMatch(request.url.path) !=
+        null) {
+      _gate = Completer<http.StreamedResponse>();
+      return _gate!.future;
+    }
+    return super.send(request);
+  }
 }

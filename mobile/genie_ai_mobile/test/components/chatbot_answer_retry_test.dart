@@ -29,6 +29,9 @@ class _RetryStreamMockClient extends QuickHelpTreeMockClient {
   final List<String> streamBodies = [];
   final List<String> messageBodies = [];
 
+  /// How many conversation-create POSTs arrived.
+  int createdConversations = 0;
+
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
     if (request.url.path.endsWith('/api/queries/stream')) {
@@ -48,6 +51,7 @@ class _RetryStreamMockClient extends QuickHelpTreeMockClient {
     }
     if (request.method == 'POST' &&
         request.url.path.contains('/api/chat/conversations')) {
+      createdConversations++;
       return httpResponseJson(<String, dynamic>{
         '_key': 'conv-new',
         '_id': 'conversations/conv-new',
@@ -1082,16 +1086,18 @@ void main() {
     tester,
   ) async {
     final c1 = StreamController<Uint8List>();
-    final c2 = StreamController<Uint8List>();
     final mock = _RestoredDeletingMockClient(
       tree,
-      controllers: [c1, c2],
+      controllers: [c1],
       conversationMessages: _savedInterruptedPair,
     );
     final chatKey = await mount(tester, mock);
     await chatKey.currentState!.loadConversation('conv-1');
     await tester.pumpAndSettle();
 
+    // The restored pair came from the server (no stream request before
+    // it), so the retry's re-ask is the FIRST stream this mock serves —
+    // c1. The replacement completes on it: chunk then done.
     await tapRetry(tester);
     c1.add(
       frames([
@@ -1100,8 +1106,9 @@ void main() {
       ]),
     );
     // Not awaited: the done future waits for a listener to drain.
-    await c1.close();
+    c1.close();
     await tester.pumpAndSettle();
+    expect(find.textContaining('the new answer'), findsWidgets);
 
     // The removed halves left the server: the replacement is not saved,
     // so switching conversations must ask first.
@@ -1158,49 +1165,51 @@ void main() {
     );
   });
 
-  testWidgets('a half-saved pair still counts as unsaved after its retry', (
-    tester,
-  ) async {
-    // The save persists the question and skips the failed answer: the
-    // retried pair is half saved, the shape a length watermark reads as
-    // clean. The per-message predicate must still ask before a switch.
-    final c1 = StreamController<Uint8List>();
-    final c2 = StreamController<Uint8List>();
-    final mock = _RetryDeletingMockClient(tree, [c1, c2]);
-    final chatKey = await mount(tester, mock);
-    await sendQuestion(tester, 'permit question');
-    c1.addError(Exception('transport died'));
-    await tester.pumpAndSettle();
+  testWidgets(
+    'a failed exchange saves nothing and its retry still counts as unsaved',
+    (tester) async {
+      // The failed exchange leaves the transcript as a unit (#3049): the
+      // question that triggered the dead answer is marked errored with it,
+      // so the save refuses (a question saved alone here would orphan on
+      // the server), the retry deletes no server copy, and the completed
+      // replacement is unsaved — the per-message predicate must still ask
+      // before a switch.
+      final c1 = StreamController<Uint8List>();
+      final c2 = StreamController<Uint8List>();
+      final mock = _RetryDeletingMockClient(tree, [c1, c2]);
+      final chatKey = await mount(tester, mock);
+      await sendQuestion(tester, 'permit question');
+      c1.addError(Exception('transport died'));
+      await tester.pumpAndSettle();
 
-    await chatKey.currentState!.saveConversation();
-    await tester.pumpAndSettle();
-    expect(mock.deletedPaths, isEmpty);
+      await chatKey.currentState!.saveConversation();
+      await tester.pumpAndSettle();
+      expect(mock.deletedPaths, isEmpty);
+      expect(mock.createdConversations, 0);
+      expect(mock.messageBodies, isEmpty);
 
-    await tapRetry(tester);
-    // Not yet: the saved halves wait for the replacement stream.
-    expect(mock.deletedPaths, isEmpty);
+      // The failed exchange saved NOTHING (the gate refused it): the
+      // retry finds no server copy to keep or delete.
+      expect(mock.createdConversations, 0);
+      expect(mock.messageBodies, isEmpty);
+      await tapRetry(tester);
+      expect(mock.deletedPaths, isEmpty);
 
-    c2.add(
-      frames([
-        {'type': 'chunk', 'content': 'the new answer'},
-        {'type': 'done', 'queryId': 'q-2'},
-      ]),
-    );
-    // Not awaited: the done future waits for a listener to drain.
-    c2.close();
-    await tester.pumpAndSettle();
+      c2.add(
+        frames([
+          {'type': 'chunk', 'content': 'the new answer'},
+          {'type': 'done', 'queryId': 'q-2'},
+        ]),
+      );
+      // Not awaited: the done future waits for a listener to drain.
+      c2.close();
+      await tester.pumpAndSettle();
 
-    // The saved question half is deleted; the answer half was never saved.
-    expect(mock.deletedPaths, hasLength(1));
-    expect(
-      mock.deletedPaths.single,
-      endsWith('/conversations/conv-new/messages/m-saved'),
-    );
-
-    chatKey.currentState!.loadConversation('conv-2');
-    await tester.pumpAndSettle();
-    expect(find.text('Load Conversation?'), findsOneWidget);
-  });
+      chatKey.currentState!.loadConversation('conv-2');
+      await tester.pumpAndSettle();
+      expect(find.text('Load Conversation?'), findsOneWidget);
+    },
+  );
 
   testWidgets('a failed replacement keeps the saved halves on the server', (
     tester,

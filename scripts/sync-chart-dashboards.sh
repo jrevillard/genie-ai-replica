@@ -95,22 +95,27 @@ compare_gz() {
     [ -f "$f" ] || continue
     base=$(basename "$f")
     gz="${out}/$2/${base}.gz"
-    # Decompress to a temp file with the gzip STATUS captured: the
-    # pipeline form (gzip -dc | diff) would let a corrupt stream pass on
-    # diff's exit code while gzip's trailing-garbage warning dies in
-    # /dev/null — the vendored copy renders into spec.gzipJson verbatim
-    # and the operator's Gunzip fails at reconcile.
-    tmp="$(mktemp "${TMPDIR:-/tmp}/sync-dash.XXXXXX")"
-    if ! gzip -dc "$gz" > "$tmp" 2> "$tmp.err"; then
-      # gzip's warning (e.g. "trailing garbage ignored") is preceded by a
-      # blank line — grep the first non-empty line.
-      echo "DRIFT: $gz is corrupt ($(grep -m1 . "$tmp.err"))" >&2
+    if [ ! -f "$gz" ]; then
+      echo "DRIFT: $gz is missing (source $f)" >&2
+      rc=1
+      continue
+    fi
+    # Decompress with the STREAM validated, not just the content: gzip
+    # CLIs disagree on trailing garbage (GNU warns and exits 2, busybox
+    # — the chart:lint image's gzip — ignores it silently and exits 0,
+    # so a pipeline or status capture over the CLI misses it exactly
+    # where CI runs) and the vendored copy renders into spec.gzipJson
+    # verbatim — the operator's Gunzip fails on garbage at reconcile.
+    # python3's zlib reports the unused tail and the stream end
+    # explicitly, identically on every flavor.
+    tmp="${TMPDIR:-/tmp}/sync-dash.$$"
+    if ! gunzip_verify "$gz" "$tmp"; then
       rc=1
     elif ! diff -q "$f" "$tmp" >/dev/null 2>&1; then
       echo "DRIFT: $gz does not decompress to $f" >&2
       rc=1
     fi
-    rm -f "$tmp" "$tmp.err"
+    rm -f "$tmp"
   done
   for gz in "${out}/$2"/*.json.gz; do
     [ -f "$gz" ] || continue
@@ -127,6 +132,29 @@ compare_gz() {
     echo "DRIFT: $(basename "$stale") is a plain-.json copy (the chart carries .json.gz only) — run 'make chart-dashboards'" >&2
     rc=1
   done
+}
+
+# Decompress one vendored .json.gz, validating the whole gzip STREAM:
+# fails on trailing garbage (unused bytes after the stream end) and on
+# truncation (no proper stream end), which gzip CLIs disagree about.
+# $1 = the .gz, $2 = the output path. A failure prints the reason to
+# stderr and exits nonzero.
+gunzip_verify() {
+  python3 - "$1" "$2" <<'PY'
+import sys, zlib
+src, dst = sys.argv[1], sys.argv[2]
+d = zlib.decompressobj(31)
+try:
+    out = d.decompress(open(src, "rb").read()) + d.flush()
+except zlib.error as exc:
+    sys.exit(f"{src}: corrupt gzip stream: {exc}")
+if d.unused_data:
+    sys.exit(f"{src}: trailing garbage after the gzip stream "
+             f"({len(d.unused_data)} bytes)")
+if not d.eof:
+    sys.exit(f"{src}: truncated gzip stream")
+open(dst, "wb").write(out)
+PY
 }
 
 compare_gz dashboards dashboards

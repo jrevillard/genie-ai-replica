@@ -195,6 +195,22 @@ class _InterruptedSavingPauseMockClient extends _SavingPauseMockClient {
   );
 }
 
+/// The saving mock that plays a chosen question stream: the save capture
+/// of [_SavingPauseMockClient] over the frame sequence a test needs.
+class _SavingFramesMockClient extends _SavingPauseMockClient {
+  _SavingFramesMockClient(super.tree, this.frames);
+
+  final List<Map<String, dynamic>> frames;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    if (request.url.path.endsWith('/api/queries/stream')) {
+      return _sse(_frames(frames));
+    }
+    return super.send(request);
+  }
+}
+
 /// The mock whose decision POST hangs until the test releases it: the
 /// in-flight window between the tap and the endpoint's answer, the window
 /// the controls must close.
@@ -633,6 +649,26 @@ void main() {
     },
   );
 
+  testWidgets('the decision URL carries the trimmed ids the guard validated', (
+    tester,
+  ) async {
+    // The guard accepts a padded id (non-blank after trim): the URL must
+    // carry the SAME trimmed id, not the raw one as %20-padded text.
+    final mock = _FramesPauseMockClient(tree, [
+      {...approvalPauseFrame, 'pauseId': ' p-approval-1 '},
+      {'type': 'done', 'queryId': ' q-pause-1 '},
+    ]);
+    await mountPaused(tester, mock);
+
+    await tester.tap(find.byKey(const ValueKey('agent_pause_approve')));
+    await tester.pumpAndSettle();
+
+    expect(
+      mock.decisionPaths.single,
+      '/api/queries/q-pause-1/agent-pause/p-approval-1/decision',
+    );
+  });
+
   testWidgets('tapping decline posts approve false', (tester) async {
     final mock = _PauseMockClient(tree);
     await mountPaused(tester, mock);
@@ -983,4 +1019,36 @@ void main() {
     expect(messages, hasLength(2));
     expect(messages.last['content'], 'later question');
   });
+
+  testWidgets(
+    'an answer the server acknowledged with a blank query id is not saved',
+    (tester) async {
+      // A blank id is no server id: the answer is not history (the web
+      // twin gates on the id's truthiness). The question still saves.
+      final chatKey = GlobalKey<ChatBotComponentState>();
+      final mock = _SavingFramesMockClient(tree, [
+        {'type': 'chunk', 'content': 'the answer'},
+        {'type': 'done', 'queryId': ''},
+      ]);
+      usePhoneSurface(tester);
+      mockChatbotConfigAsset(tester, config);
+      await pumpChatBot(
+        tester,
+        mock,
+        chatKey: chatKey,
+        httpClient: mock,
+        streamBaseUrl: 'http://mock',
+      );
+      await tester.tap(find.text('Births Card'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, 'a question');
+      await tester.tap(find.byIcon(Icons.send));
+      await tester.pumpAndSettle();
+
+      await chatKey.currentState!.saveConversation();
+      await tester.pumpAndSettle();
+
+      expect(mock.savedMessageBodies.map((body) => body['sender']), ['user']);
+    },
+  );
 }

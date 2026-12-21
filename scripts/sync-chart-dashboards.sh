@@ -95,13 +95,22 @@ compare_gz() {
     [ -f "$f" ] || continue
     base=$(basename "$f")
     gz="${out}/$2/${base}.gz"
-    if [ ! -f "$gz" ]; then
-      echo "DRIFT: $gz is missing (source $f)" >&2
+    # Decompress to a temp file with the gzip STATUS captured: the
+    # pipeline form (gzip -dc | diff) would let a corrupt stream pass on
+    # diff's exit code while gzip's trailing-garbage warning dies in
+    # /dev/null — the vendored copy renders into spec.gzipJson verbatim
+    # and the operator's Gunzip fails at reconcile.
+    tmp="$(mktemp "${TMPDIR:-/tmp}/sync-dash.XXXXXX")"
+    if ! gzip -dc "$gz" > "$tmp" 2> "$tmp.err"; then
+      # gzip's warning (e.g. "trailing garbage ignored") is preceded by a
+      # blank line — grep the first non-empty line.
+      echo "DRIFT: $gz is corrupt ($(grep -m1 . "$tmp.err"))" >&2
       rc=1
-    elif ! gzip -dc "$gz" 2>/dev/null | diff -q "$f" - >/dev/null 2>&1; then
+    elif ! diff -q "$f" "$tmp" >/dev/null 2>&1; then
       echo "DRIFT: $gz does not decompress to $f" >&2
       rc=1
     fi
+    rm -f "$tmp" "$tmp.err"
   done
   for gz in "${out}/$2"/*.json.gz; do
     [ -f "$gz" ] || continue

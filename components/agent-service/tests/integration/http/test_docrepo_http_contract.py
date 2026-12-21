@@ -44,14 +44,19 @@ def read(file_id, bearer):
 
 def test_an_unauthenticated_read_never_returns_metadata():
     """The fail-closed shape: without a caller token the real service refuses
-    with its auth answer - never a file record. A transport failure or a 5xx
-    is not an acceptable pass: it would prove nothing about the mapping."""
+    with its auth answer - never a file record. The configured file is
+    targeted when known so an existing record cannot leak; a 404 does not pass
+    as a refusal, and a transport failure or a 5xx is not an acceptable pass:
+    it would prove nothing about the mapping. ``AGENT_DOCREPO_TEST_URL`` must
+    name the document-repository service itself: an edge that refuses every
+    unauthenticated request would satisfy this check without proving the
+    service's own authentication."""
     try:
-        metadata = read("no-such-file", None)
+        read(FILE_ID or "no-such-file", None)
     except TransientError as failure:
         assert "status 401" in str(failure) or "status 403" in str(failure), failure
         return
-    assert metadata is None
+    pytest.fail("unauthenticated read was not refused (a 404 or a record is not an auth rejection)")
 
 
 def test_an_unknown_file_under_a_bearer_does_not_resolve():
